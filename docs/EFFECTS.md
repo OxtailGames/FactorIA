@@ -5,7 +5,9 @@ LOOK, change one thing, film again. This guide is the loop and three effects mad
 commands: no effect is shipped in the engine for you to copy. The pieces are the ones in [ASSETS.md](ASSETS.md)
 ("Animations drawn with code": `assets.animate_svg` with `ramp` and `layers`) and [GAME_FEEL.md](GAME_FEEL.md) (shake, hit-stop,
 flash, knockback, squash, and the same as data in clip events). Their numbers are examples to start from: change them for your
-game.
+game. Effects that work on a picture you already have (an outline, a hit flash, a shine, a glow, a dissolve, a burn, a drop shadow) are
+not drawn at all: the `SpriteFx` component does them on any sprite or tile map and a script or a clip animates its numbers
+(SHADERS_SPRITES.md, "Built-in effects (SpriteFx)").
 
 ## The loop
 

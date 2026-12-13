@@ -1109,3 +1109,281 @@ TEST_CASE("emitter materials: an emitter part of a *.vfx.json takes material and
     CHECK(g.renderer.stats().materialFallbacks.empty());
     CHECK(log.messages().empty());
 }
+
+// ---- SpriteFx (M105): the built-in stackable effects ----
+
+namespace {
+
+// A sprite of 60x40 at the middle of the 320x180 target (pixels x 130..190, y 70..110), colour (0.8, 0.7, 0.9), with the SpriteFx `setup`
+// sets, and the frame it draws.
+template <class F>
+Image fx_frame(Gfx& g, F&& setup, const char* material = "", Vec2 size = {60, 40}) {
+    World w;
+    camera2d(w);
+    Entity e = sprite(w, {0, 0, 0}, material, size);
+    setup(w.add<SpriteFx>(e));
+    return g.render(w);
+}
+
+int count_lit(const Image& img, int x0, int y0, int x1, int y1) {  // the pixels of the box that are not black
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            const Color c = img.pixel(x, y);
+            if (c.r + c.g + c.b > 0.15f) ++n;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("SpriteFx: an outline is drawn around the silhouette, as wide as asked and no further") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.outlineWidth = 4.0f;
+        fx.outlineColor = Color{1, 0, 0, 1};
+    });
+    near(img.pixel(160, 90), 0.8f, 0.7f, 0.9f);  // the picture itself is untouched
+    near(img.pixel(128, 90), 1, 0, 0);           // left of the sprite
+    near(img.pixel(192, 90), 1, 0, 0);           // right
+    near(img.pixel(160, 68), 1, 0, 0);           // above
+    near(img.pixel(160, 112), 1, 0, 0);          // below
+    near(img.pixel(120, 90), 0, 0, 0);           // past the width: nothing
+    near(img.pixel(160, 60), 0, 0, 0);
+}
+
+TEST_CASE("SpriteFx: an inner outline lines the inside of the edge") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.innerOutlineWidth = 3.0f;
+        fx.innerOutlineColor = Color{0, 0, 1, 1};
+    });
+    near(img.pixel(160, 90), 0.8f, 0.7f, 0.9f);
+    near(img.pixel(131, 90), 0, 0, 1);  // the first pixel inside the left edge
+    near(img.pixel(160, 71), 0, 0, 1);  // inside the top edge
+    near(img.pixel(120, 90), 0, 0, 0);  // nothing outside
+}
+
+TEST_CASE("SpriteFx: the hit flash mixes the colour towards the flash colour and keeps the alpha") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image full = fx_frame(g, [](SpriteFx& fx) { fx.flashAmount = 1.0f; });
+    near(full.pixel(160, 90), 1, 1, 1);
+    near(full.pixel(100, 90), 0, 0, 0);  // the flash does not grow the sprite
+    const Image half = fx_frame(g, [](SpriteFx& fx) {
+        fx.flashAmount = 0.5f;
+        fx.flashColor = Color{1, 0, 0, 1};
+    });
+    near(half.pixel(160, 90), 0.9f, 0.35f, 0.45f);
+}
+
+TEST_CASE("SpriteFx: a shine band sweeps across the picture with its progress") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto frame = [&](float progress) {
+        return fx_frame(g, [&](SpriteFx& fx) {
+            fx.shineProgress = progress;
+            fx.shineAngle = 0.0f;
+            fx.shineWidth = 0.4f;
+            fx.shineColor = Color{1, 1, 1, 1};
+        });
+    };
+    const Image mid = frame(0.5f);
+    near(mid.pixel(160, 90), 1, 1, 1);           // the band is over the middle
+    near(mid.pixel(135, 90), 0.8f, 0.7f, 0.9f);  // and not over the left side
+    const Image left = frame(0.2f);
+    CHECK(left.pixel(160, 90).r < 0.9f);                 // the band moved away from the middle
+    CHECK(left.pixel(134, 90).g > 0.95f);                // and is over the left
+    near(frame(0.0f).pixel(160, 90), 0.8f, 0.7f, 0.9f);  // at 0 the effect is off
+    near(frame(1.0f).pixel(160, 90), 0.8f, 0.7f, 0.9f);
+}
+
+TEST_CASE("SpriteFx: a glow lights the surroundings under the picture and fades with the distance") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.glowAmount = 1.0f;
+        fx.glowRadius = 8.0f;
+        fx.glowColor = Color{0, 1, 0, 1};
+    });
+    near(img.pixel(160, 90), 0.8f, 0.7f, 0.9f);
+    const Color near_edge = img.pixel(128, 90), far_edge = img.pixel(124, 90);
+    CHECK(near_edge.g > 0.3f);
+    CHECK(near_edge.r < 0.05f);
+    CHECK(far_edge.g < near_edge.g);
+    CHECK(far_edge.g > 0.0f);
+    near(img.pixel(100, 90), 0, 0, 0);
+}
+
+TEST_CASE("SpriteFx: a drop shadow is the silhouette moved by its offset, under the picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.shadowColor = Color{1, 0, 0, 1};
+        fx.shadowOffset = Vec2{10, -10};  // right and down
+        fx.shadowSoftness = 0.0f;
+    });
+    near(img.pixel(160, 90), 0.8f, 0.7f, 0.9f);
+    near(img.pixel(195, 115), 1, 0, 0);          // past the corner of the picture, inside the moved copy
+    near(img.pixel(135, 75), 0.8f, 0.7f, 0.9f);  // the picture covers the shadow
+    near(img.pixel(135, 115), 0, 0, 0);          // below the left part: outside the copy
+    near(img.pixel(195, 75), 0, 0, 0);
+}
+
+TEST_CASE("SpriteFx: dissolve eats the picture with a noise, deterministic, up to nothing at 1") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto frame = [&](float amount) {
+        return fx_frame(g, [&](SpriteFx& fx) {
+            fx.dissolveAmount = amount;
+            fx.dissolveEdgeWidth = 0.1f;
+            fx.dissolveEdgeColor = Color{1, 0, 0, 1};
+            fx.noiseScale = 2.0f;
+        });
+    };
+    const int total = count_lit(frame(0.001f), 130, 70, 190, 110);
+    CHECK(total > 2300);  // 2400 pixels, hardly any gone
+    const Image half = frame(0.5f);
+    const int alive = count_lit(half, 130, 70, 190, 110);
+    CHECK(alive > 600);
+    CHECK(alive < 1800);
+    CHECK(count_lit(frame(1.0f), 130, 70, 190, 110) == 0);
+    // The same amount twice is the same picture.
+    CHECK(diff_images(half, frame(0.5f), 0.0f).maxError == 0.0);
+    // The edge colour is on some pixel of the half dissolved picture.
+    bool red = false;
+    for (int y = 70; y < 110 && !red; ++y)
+        for (int x = 130; x < 190; ++x) {
+            const Color c = half.pixel(x, y);
+            if (c.r > 0.9f && c.g < 0.3f && c.b < 0.3f) {
+                red = true;
+                break;
+            }
+        }
+    CHECK(red);
+}
+
+TEST_CASE("SpriteFx: a burn runs across the picture along its angle and leaves a char edge") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto frame = [&](float amount) {
+        return fx_frame(g, [&](SpriteFx& fx) {
+            fx.burnAmount = amount;
+            fx.burnAngle = 0.0f;  // the front travels towards +x
+        });
+    };
+    CHECK(count_lit(frame(1.0f), 130, 70, 190, 110) == 0);
+    const Image half = frame(0.5f);
+    const int leftAlive = count_lit(half, 130, 70, 160, 110), rightAlive = count_lit(half, 160, 70, 190, 110);
+    CHECK(leftAlive != rightAlive);
+    CHECK(std::abs(leftAlive - rightAlive) > 400);  // one side is burnt away, the other is not (of 1200 pixels each)
+    CHECK(count_lit(frame(0.001f), 130, 70, 190, 110) > 2300);
+}
+
+TEST_CASE("SpriteFx: a component with no active effect draws the picture of the sprite without one, in its batch") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto frame = [&](bool withFx) {
+        World w;
+        camera2d(w);
+        for (int i = 0; i < 4; ++i) {
+            Entity e = sprite(w, {float(i) * 50.0f - 75.0f, 0, 0}, "", {40, 40});
+            if (withFx) w.add<SpriteFx>(e);  // every amount and width 0
+        }
+        return g.render(w);
+    };
+    const Image without = frame(false);
+    const int callsWithout = g.renderer.stats().drawCalls;
+    const Image with = frame(true);
+    CHECK(g.renderer.stats().drawCalls == callsWithout);
+    CHECK(diff_images(without, with, 0.0f).maxError == 0.0);
+}
+
+TEST_CASE("SpriteFx: fifty sprites with different effects are drawn in the draw calls of fifty without") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    auto calls = [&](bool withFx) {
+        World w;
+        camera2d(w);
+        for (int i = 0; i < 50; ++i) {
+            const float x = float(i % 10) * 30.0f - 135.0f, y = float(i / 10) * 30.0f - 60.0f;
+            Entity e = sprite(w, {x, y, 0}, "", {20, 20});
+            if (!withFx) continue;
+            SpriteFx& fx = w.add<SpriteFx>(e);
+            switch (i % 5) {
+                case 0: fx.outlineWidth = 1.0f + float(i % 3); break;
+                case 1: fx.flashAmount = 0.1f + 0.02f * float(i); break;
+                case 2:
+                    fx.glowAmount = 0.5f;
+                    fx.glowRadius = 3.0f;
+                    break;
+                case 3: fx.dissolveAmount = 0.02f * float(i); break;
+                default:
+                    fx.shadowColor = Color{0, 0, 0, 0.5f};
+                    fx.shadowOffset = Vec2{float(i % 4), -2.0f};
+                    break;
+            }
+        }
+        const Image img = g.render(w);
+        (void)img;
+        return g.renderer.stats().drawCalls;
+    };
+    const int plain = calls(false);
+    CHECK(calls(true) == plain);
+    CHECK(log.messages().empty());
+}
+
+TEST_CASE("SpriteFx: the effects stack on a sprite material, which still shades the picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    ProblemLog log;
+    World w;
+    camera2d(w);
+    Entity e = sprite(w, {0, 0, 0}, kTint, {60, 40});
+    w.get<Sprite>(e)->color = Color{1, 1, 1, 1};
+    SpriteFx& fx = w.add<SpriteFx>(e);
+    fx.outlineWidth = 3.0f;
+    fx.outlineColor = Color{0, 1, 0, 1};
+    const Image img = g.render(w);
+    near(img.pixel(160, 90), 1.0f, 0.25f, 0.25f);  // the material's tint, as without the effect
+    near(img.pixel(128, 90), 0, 1, 0);             // and the outline around it
+    CHECK(g.renderer.stats().materials >= 1);
+    CHECK(g.renderer.stats().materialFallbacks.empty());
+    CHECK(log.messages().empty());
+}
+
+TEST_CASE("SpriteFx: a flipped sprite keeps the shadow's offset on screen and the effects are on a Tilemap's tiles") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    camera2d(w);
+    Entity e = sprite(w, {0, 0, 0}, "", {60, 40});
+    w.get<Sprite>(e)->flipX = true;
+    w.get<Sprite>(e)->flipY = true;
+    SpriteFx& fx = w.add<SpriteFx>(e);
+    fx.shadowColor = Color{1, 0, 0, 1};
+    fx.shadowOffset = Vec2{10, -10};
+    fx.shadowSoftness = 0.0f;
+    const Image img = g.render(w);
+    near(img.pixel(195, 115), 1, 0, 0);
+    near(img.pixel(135, 115), 0, 0, 0);
+
+    World t;
+    camera2d(t);
+    Entity m = make(t, "tiles", Vec3{-24, -24, 0});
+    auto& tm = t.add<Tilemap>(m);
+    tm.tileSize = {16, 16};
+    set_tilemap_grid(tm, 3, 3, std::vector<int>(9, 0));
+    tm.color = Color::white();
+    t.add<SpriteFx>(m).flashAmount = 1.0f;
+    t.get<SpriteFx>(m)->flashColor = Color{1, 0, 0, 1};
+    const Image tiles = g.render(t);
+    const Color c = brightest(tiles, 130, 190);
+    CHECK(c.r > 0.9f);
+    CHECK(c.g < 0.1f);
+    CHECK(c.b < 0.1f);
+}

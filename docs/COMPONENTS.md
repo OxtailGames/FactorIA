@@ -95,6 +95,40 @@ Draws a textured (or solid color) quad. Use `region` to pick a frame from a spri
 | `instances` | int | `0` | 0 (default) = the sprite draws its one quad. N > 0 = ONE draw of N quads (GPU particles, 2D crowds), whose data the material reads from compute buffers (the sprite material declares "buffers", and materialParams gives the id of a compute buffer for each: {"particles": 3}; docs/shaders/SHADERS_COMPUTE.md, "Sprites from a compute buffer"). The sprite's own quad (its Transform, size, pivot, texture, region and colour) is the template every instance starts from: the material's vertex() gets the instance number as fa_instance_index (0..N-1) (fragment() gets it too) and moves the corners of the quad to where that instance is (QuadVertex.world_pos, uv, color). Every buffer the material reads must hold at least N elements (otherwise the sprite is not drawn and the log says why), and N is at most 16777216: size the buffers for it. The instances are one item of the sprite's layer, drawn on top of the sprites below it and under those above, and never batched with other sprites. A sprite with instances ignores meshColumns, slice, SpriteSkin and a Parallax repeat (it is its one plain quad). Needs a sprite material with buffers, on Metal, D3D11 or OpenGL 4.3 (not GLES3, WebGL2 or macOS OpenGL); with another material, or none, instances > 0 draws nothing and logs why. Range 0..16777216. (since 0.32.0) |
 | `reactive` | float | `-1.0` | -1..1: how much the temporal antialiasing and the temporal upscaler (PostProcess.temporalAAEnabled, render.upscaler "temporal") trust this sprite over their history, for a sprite that changes faster than its motion shows: a glowing or fading overlay, a world-space HUD element, a flash. Above 0 the sprite writes this value, times its alpha, into the reactive mask (PostProcess.temporalAAReactiveScale scales it) instead of its motion vector, so the resolve uses the current frame there. 0 = never reactive, an Additive sprite too (it then writes neither the mask nor a vector: it is resolved like the rest of the picture and may leave a trail). Any negative value (the default, -1) leaves it to the blend mode: an Additive sprite counts as 1 (a glow has no velocity and would leave a trail), any other writes its motion vector. A sprite with a material of its own is marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. Nothing changes without a temporal effect. Range -1.0..1.0. (since 0.36.0) |
 
+### SpriteFx
+
+Not released yet (on main after 0.59.0).
+
+Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on Text or UI widgets (part 2 of the effects family covers them).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `outlineWidth` | float | `0.0` | Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its alpha is above 0), outside it. 0 = no outline. At most 64. Needs the margin around the quad (see the component's doc). Range 0.0..64.0. |
+| `outlineColor` | color | `[0.0,0.0,0.0,1.0]` | Colour of the outer outline; its alpha is the outline's opacity. Accepts [r,g,b,a], "#rrggbb" or a name. |
+| `innerOutlineWidth` | float | `0.0` | Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the edge of the sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64. Range 0.0..64.0. |
+| `innerOutlineColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the inner outline; its alpha is the line's opacity. |
+| `flashAmount` | float | `0.0` | Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat flashColor); the alpha of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack. Range 0.0..1.0. |
+| `flashColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash). |
+| `shineProgress` | float | `0.0` | Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 (just past the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 for one sweep and the value 0 (default) draws nothing. Range 0.0..1.0. |
+| `shineWidth` | float | `0.25` | Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine. Range 0.0..1.0. |
+| `shineAngle` | float | `30.0` | Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = upwards); the band is perpendicular to it. |
+| `shineColor` | color | `[1.0,1.0,1.0,0.8]` | Shine: colour of the band; its alpha is the strength at the middle of the band (the colour moves towards it by that much). |
+| `glowAmount` | float | `0.0` | Glow: brightness of a soft halo around the silhouette, 0 (none) to 1 (full colour at the edge). Needs the margin around the quad (see the component's doc). Range 0.0..1.0. |
+| `glowColor` | color | `[1.0,0.9,0.4,1.0]` | Glow colour; its alpha multiplies the amount. |
+| `glowRadius` | float | `4.0` | Glow: how far the halo reaches from the silhouette, in texture pixels. At most 64. Range 0.0..64.0. |
+| `dissolveAmount` | float | `0.0` | Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow and shadow fade out with it. Range 0.0..1.0. |
+| `dissolveEdgeWidth` | float | `0.1` | Dissolve: width of the coloured edge that burns along the pixels about to vanish, as a share of the noise range (0 = no edge, 0.1 default, up to 1). Range 0.0..1.0. |
+| `dissolveEdgeColor` | color | `[1.0,0.5,0.1,1.0]` | Dissolve: colour of that edge; its alpha is the edge's opacity. |
+| `burnAmount` | float | `0.0` | Burn: how far the burning front has travelled across the picture along burnAngle, 0 (not started) to 1 (all burnt away). The front is ragged by a fixed noise pattern; behind it nothing is left, at it a glowing edge shows and ahead of it the picture chars. The outline, glow and shadow fade out with it. Range 0.0..1.0. |
+| `burnEdgeWidth` | float | `0.08` | Burn: width of the glowing edge as a fraction of the picture along the front (0 = no edge). The charred zone ahead of it is twice as wide. Range 0.0..1.0. |
+| `burnAngle` | float | `90.0` | Burn: direction the front travels, in degrees in the sprite's own axes (90 = upwards, 0 = to the right). |
+| `burnEdgeColor` | color | `[1.0,0.45,0.05,1.0]` | Burn: colour of the glowing edge; its alpha is the edge's opacity. |
+| `burnCharColor` | color | `[0.05,0.03,0.02,1.0]` | Burn: colour the picture turns to ahead of the front (charred); its alpha is how strongly. |
+| `noiseScale` | float | `4.0` | Size of one cell of the noise pattern of dissolve and burn, in texture pixels (1 = grainy, 8 = blotchy). At least 0.5. Range 0.5..64.0. |
+| `shadowColor` | color | `[0.0,0.0,0.0,0.0]` | Drop shadow: colour of the silhouette copy drawn under the picture; its alpha is the shadow's opacity and 0 (default) = no shadow. Needs the margin around the quad (see the component's doc). |
+| `shadowOffset` | vec2 | `[2.0,-2.0]` | Drop shadow: [x, y] distance of the shadow from the picture in texture pixels, in the sprite's own axes (+x right, +y up), so the default [2, -2] drops it down and to the right. At most 64 on each axis. |
+| `shadowSoftness` | float | `1.0` | Drop shadow: how far its edge is blurred, in texture pixels (0 = sharp). At most 16. Range 0.0..16.0. |
+
 ### Tint
 
 Since 0.4.0.
@@ -21191,6 +21225,149 @@ declare module "factoria" {
     reactive: number;
   }
   /**
+   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on Text or UI widgets (part 2 of the effects family covers them).
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface SpriteFxComponent {
+    /**
+     * Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its alpha is above 0), outside it. 0 = no outline. At most 64. Needs the margin around the quad (see the component's doc).
+     * @since unreleased
+     */
+    outlineWidth: number;
+    /**
+     * Colour of the outer outline; its alpha is the outline's opacity. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since unreleased
+     */
+    get outlineColor(): Color;
+    set outlineColor(value: ColorLike);
+    /**
+     * Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the edge of the sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64.
+     * @since unreleased
+     */
+    innerOutlineWidth: number;
+    /**
+     * Colour of the inner outline; its alpha is the line's opacity.
+     * @since unreleased
+     */
+    get innerOutlineColor(): Color;
+    set innerOutlineColor(value: ColorLike);
+    /**
+     * Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat flashColor); the alpha of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack.
+     * @since unreleased
+     */
+    flashAmount: number;
+    /**
+     * Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).
+     * @since unreleased
+     */
+    get flashColor(): Color;
+    set flashColor(value: ColorLike);
+    /**
+     * Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 (just past the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 for one sweep and the value 0 (default) draws nothing.
+     * @since unreleased
+     */
+    shineProgress: number;
+    /**
+     * Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine.
+     * @since unreleased
+     */
+    shineWidth: number;
+    /**
+     * Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = upwards); the band is perpendicular to it.
+     * @since unreleased
+     */
+    shineAngle: number;
+    /**
+     * Shine: colour of the band; its alpha is the strength at the middle of the band (the colour moves towards it by that much).
+     * @since unreleased
+     */
+    get shineColor(): Color;
+    set shineColor(value: ColorLike);
+    /**
+     * Glow: brightness of a soft halo around the silhouette, 0 (none) to 1 (full colour at the edge). Needs the margin around the quad (see the component's doc).
+     * @since unreleased
+     */
+    glowAmount: number;
+    /**
+     * Glow colour; its alpha multiplies the amount.
+     * @since unreleased
+     */
+    get glowColor(): Color;
+    set glowColor(value: ColorLike);
+    /**
+     * Glow: how far the halo reaches from the silhouette, in texture pixels. At most 64.
+     * @since unreleased
+     */
+    glowRadius: number;
+    /**
+     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow and shadow fade out with it.
+     * @since unreleased
+     */
+    dissolveAmount: number;
+    /**
+     * Dissolve: width of the coloured edge that burns along the pixels about to vanish, as a share of the noise range (0 = no edge, 0.1 default, up to 1).
+     * @since unreleased
+     */
+    dissolveEdgeWidth: number;
+    /**
+     * Dissolve: colour of that edge; its alpha is the edge's opacity.
+     * @since unreleased
+     */
+    get dissolveEdgeColor(): Color;
+    set dissolveEdgeColor(value: ColorLike);
+    /**
+     * Burn: how far the burning front has travelled across the picture along burnAngle, 0 (not started) to 1 (all burnt away). The front is ragged by a fixed noise pattern; behind it nothing is left, at it a glowing edge shows and ahead of it the picture chars. The outline, glow and shadow fade out with it.
+     * @since unreleased
+     */
+    burnAmount: number;
+    /**
+     * Burn: width of the glowing edge as a fraction of the picture along the front (0 = no edge). The charred zone ahead of it is twice as wide.
+     * @since unreleased
+     */
+    burnEdgeWidth: number;
+    /**
+     * Burn: direction the front travels, in degrees in the sprite's own axes (90 = upwards, 0 = to the right).
+     * @since unreleased
+     */
+    burnAngle: number;
+    /**
+     * Burn: colour of the glowing edge; its alpha is the edge's opacity.
+     * @since unreleased
+     */
+    get burnEdgeColor(): Color;
+    set burnEdgeColor(value: ColorLike);
+    /**
+     * Burn: colour the picture turns to ahead of the front (charred); its alpha is how strongly.
+     * @since unreleased
+     */
+    get burnCharColor(): Color;
+    set burnCharColor(value: ColorLike);
+    /**
+     * Size of one cell of the noise pattern of dissolve and burn, in texture pixels (1 = grainy, 8 = blotchy). At least 0.5.
+     * @since unreleased
+     */
+    noiseScale: number;
+    /**
+     * Drop shadow: colour of the silhouette copy drawn under the picture; its alpha is the shadow's opacity and 0 (default) = no shadow. Needs the margin around the quad (see the component's doc).
+     * @since unreleased
+     */
+    get shadowColor(): Color;
+    set shadowColor(value: ColorLike);
+    /**
+     * Drop shadow: [x, y] distance of the shadow from the picture in texture pixels, in the sprite's own axes (+x right, +y up), so the default [2, -2] drops it down and to the right. At most 64 on each axis.
+     * @since unreleased
+     */
+    get shadowOffset(): Vec2;
+    set shadowOffset(value: Vec2Like);
+    /**
+     * Drop shadow: how far its edge is blurred, in texture pixels (0 = sharp). At most 16.
+     * @since unreleased
+     */
+    shadowSoftness: number;
+  }
+  /**
    * Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. Put it on the root of a group to fade it out (color [1, 1, 1, 0.5]), turn it red (a damage flash), or darken a whole room, without touching each visual. The tints of an entity and all its ancestors multiply together, so nested groups compose; alpha is multiplied too (a 0.5 inside a 0.5 shows at 0.25), and a visual whose resulting opacity is 0 is not drawn. It multiplies the colours the visual already has (Sprite.color, Shape2D.color and color2 and every gradient stop, Text.color, Tilemap.color, a particle's own colour over its life, Panel.color) and does not affect 3D MeshRenderer, lights, the debug draw or the camera. Entities without a Tint ancestor cost nothing extra: the renderer only walks the parents when at least one Tint exists in the scene.
    * 
    * Category: 2D
@@ -27890,6 +28067,7 @@ declare module "factoria" {
     Transform: TransformComponent;
     Camera: CameraComponent;
     Sprite: SpriteComponent;
+    SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
     Interpolation: InterpolationComponent;
@@ -27967,6 +28145,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
+    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
     Interpolation: { mode?: "inherit" | "on" | "off" };

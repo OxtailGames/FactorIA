@@ -2,7 +2,7 @@
 
 Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every page).
 
-The renderer's side of the big worlds of M75 (occlusion, floating origin, terrain, levels of detail) is on the page [rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md).
+Big worlds (M75: occlusion, floating origin, terrain, LOD): [rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md). `SpriteFx`: [2D effects](ARCHITECTURE_RENDERING_SPRITEFX.md).
 
 The engine's GPU interface (`fa::gpu`: Device, CommandList, the sokol backend and RecordingDevice; M77), which the
 renderer moves onto from sokol_gfx's calls, is on the page [rendering, the GPU interface](ARCHITECTURE_RENDERING_GPU.md); its Vulkan backend is on the page

@@ -14,6 +14,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 - [Files and block codecs](ARCHITECTURE_FILES.md): `fa::fs`, the file rules, block codecs, where Windows looks for libraries.
 - [Game loop, jobs and loading](ARCHITECTURE_THREADS.md): the game loop, jobs and threads, systems that run as jobs, background loading.
 - [Rendering](ARCHITECTURE_RENDERING.md): coordinates and units, rendering, start-up order and the shader cache, textures, bounds (the PostProcess stack and the big worlds have their own pages below).
+- [Rendering, the stackable 2D effects](ARCHITECTURE_RENDERING_SPRITEFX.md): `SpriteFx` (M105): the per-frame table texture of the effect rows, what the quads carry, the shader, the padding of the quads, the cap.
 - [Rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md): the renderer's side of M75: occlusion culling on the CPU and the GPU (depth pyramid), the floating origin, terrain, levels of detail.
 - [Rendering, the GPU interface](ARCHITECTURE_RENDERING_GPU.md): `fa::gpu` (M77): Device and CommandList, the handle and threading rules, barriers inside the backends, how sokol maps, RecordingDevice, how to convert an `sg_*` call site.
 - [Rendering, the D3D12 backend](ARCHITECTURE_RENDERING_D3D12.md): the engine's own Direct3D 12 device (M77): descriptors and heaps, shaders and pipelines, passes, timers, asynchronous reads, the window, its tests.

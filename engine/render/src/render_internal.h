@@ -61,8 +61,11 @@ struct Vertex2D {
     float u, v;
     std::uint32_t color;  // 0xAABBGGRR
     float mode, aux;
-    std::uint32_t color2 = 0;    // kModeShape: gradient end colour
-    float halfW = 0, halfH = 0;  // kModeShape: half size of the shape's box in local units
+    std::uint32_t color2 = 0;  // kModeShape: gradient end colour
+    float halfW = 0,
+          halfH =
+              0;  // kModeShape: half size of the shape's box in local units. halfH of a textured or lit quad (modes 0,
+                  // 5, 6): the first texel of its SpriteFx row in the table of the frame, 0 = none (QuadList::flatten)
     std::uint16_t radius = 0,
                   softness = 0;  // kModeShape: corner radius and soft edge width in local units, as IEEE half floats
 };
@@ -662,6 +665,11 @@ constexpr int kMaterialSpriteFirstView = 4, kMaterialSpriteFirstSampler = 3;
 // vertex copies included (views 12, 13 and 14; the scene colour of fa_scene_color is 15, below): the sprite materials' views
 // 4..11 stay where they were. They use the samplers the engine's views use (smp, light_smp).
 constexpr int kQuadEmissiveView = 12, kQuadCookieView = 13, kQuadGiView = 14;
+// The table of the SpriteFx rows (M105, sprite_fx.h): fa_fx_tex, view 30 of the quad fragment program (slots 16..23 are the storage buffers of a material with buffers; 30 is where the mesh
+// programs keep their palette image), read with
+// texelFetch through the nonfiltering sampler fa_fx_smp, sampler 11 (the last of the 12 sokol has; the mesh programs use it for the joint
+// palettes, which a quad program never declares). Only `fs` declares it, never the lean fs_plain.
+constexpr int kQuadFxView = 30, kQuadFxSampler = 11;
 // The 2D vertex stream is vertex buffer 0; the instanced params of a sprite material are buffer 1 at the attributes
 // from 7.
 constexpr int kQuadInstBuffer = 1, kQuadInstAttr = 7;
@@ -1098,6 +1106,9 @@ struct QuadItem {
     std::uint32_t instFirst = 0;       // use->instVec4 > 0: where the item's instanced values start in QuadList::inst
     int instances = 0;                 // QuadList::set_buffer_draw(): > 0 draws the item's one quad this many times
     QuadFx fx;                         // QuadList::set_fx(): emission, light layers, rim light
+    // QuadList::set_sprite_fx(): where the item's SpriteFx row is in QuadList::spriteFx (in texels) and its length in texels; 0 texels = none.
+    // The item never splits a batch for it: flatten() writes the row's place in the table of the frame into the item's vertices.
+    std::uint32_t fxFirst = 0, fxTexels = 0;
     std::uint32_t effect =
         0;  // QuadList::set_effect(): 1 + the index in QuadList::effects of the built-in 2D effect; 0 = none
     // M76-P1d, the motion of the item for the velocity image. QuadList::set_motion_source(): the owner's Entity::bits() (0 = the item is
@@ -1156,6 +1167,15 @@ struct QuadBatch {
 // `instances` sits in the padding after `lit`; the M74 QuadFx adds 48 bytes.
 static_assert(sizeof(QuadBatch) <= 144, "QuadBatch grew: keep new 32-bit fields next to the other small ones");
 
+// The table of the SpriteFx rows of a frame's quad lists, built by QuadList::flatten (every list of the stream appends to it): RGBA32F
+// texels, texel 0 an empty one (a row never starts there, so index 0 means "no row"). `capTexels` = 0 takes no rows at all; a row that
+// would pass it is left out (the item draws without effects) and `clipped` says so.
+struct SpriteFxStream {
+    std::vector<float> texels;
+    std::size_t capTexels = 0;
+    bool clipped = false;
+};
+
 // Collects quads for one render space, then sorts and flattens them.
 class QuadList {
 public:
@@ -1163,6 +1183,8 @@ public:
     std::vector<QuadItem> items;
     std::vector<float> inst;    // the instanced values of the items that have them (QuadItem::instFirst)
     std::vector<Fx2D> effects;  // the built-in 2D effects of the items that have one (QuadItem::effect)
+    std::vector<float>
+        spriteFx;  // the SpriteFx rows of the items that have one, 4 floats per texel (QuadItem::fxFirst)
 
     void begin_item(int layer, float secondary, TextureAsset* tex, SamplerKind smp, BlendMode blend = BlendMode::Alpha,
                     const Rect& clip = Rect{});
@@ -1215,6 +1237,13 @@ public:
     void set_reactive(float amount) { cur_.reactive = std::clamp(amount, 0.0f, 1.0f); }
     // Makes the item opened by begin_item() the built-in 2D effect `fx` (Water2D, DistortionZone2D): its one quad is the area the
     // effect covers, drawn by WaterFx from the picture drawn so far. Such an item is a batch of its own.
+    void set_sprite_fx(const float* texels, int count) {
+        if (count <= 0) return;
+        cur_.fxFirst = std::uint32_t(spriteFx.size() / 4);
+        cur_.fxTexels = std::uint32_t(count);
+        spriteFx.insert(spriteFx.end(), texels, texels + std::size_t(count) * 4);
+        cur_.plain = false;  // the row is read by the full quad program only
+    }
     void set_effect(const Fx2D& e) {
         effects.push_back(e);
         cur_.effect = std::uint32_t(effects.size());
@@ -1230,13 +1259,16 @@ public:
     // instance data.
     // `motionOut` (when not null, M76-P1d) receives kQuadMotionStride bytes for every vertex appended to `out` (how far the vertex moved: QuadItem::motion and
     // QuadItem::turn, then the reactive value), so the two streams stay index for index; the caller passes it to every flatten() of the stream or to none.
+    // `fxOut` (when not null, M105) takes the SpriteFx rows of the items that have one, and each such item's vertices carry the index of
+    // its row's first texel in the table (Vertex2D::halfH); without it those items draw without effects.
     void flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batches, std::vector<float>* instOut = nullptr,
-                 std::vector<float>* motionOut = nullptr);
+                 std::vector<float>* motionOut = nullptr, SpriteFxStream* fxOut = nullptr);
     void clear() {
         raw.clear();
         items.clear();
         inst.clear();
         effects.clear();
+        spriteFx.clear();
         open_ = false;
     }
     // Moves the items of `part` (a list a job filled, with no item open) after the items of this one, in their order:
@@ -1258,6 +1290,8 @@ private:
     QuadItem cur_;
     std::uint32_t seq_ = 0;
     std::vector<std::size_t> offsets_;  // flatten's scratch when it copies as jobs, kept from frame to frame
+    std::vector<std::uint32_t>
+        fxStarts_;  // flatten's scratch: the table index of each item's row (0 = none), kept from frame to frame
 };
 
 // ---------------------------------------------------------------------------
