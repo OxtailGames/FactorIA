@@ -1,8 +1,10 @@
 // kit.compose, kit.check and kit.random (docs/animation/ANIMATION_KITS.md): the commands of character kits (*.kit.json,
 // engine/scene/include/fa/scene/character_kit.h), and kit.restore, the undo of kit.compose. kit.compose bakes a frames kit to one
-// sprite sheet; `as: "prefab"` and the rig mode answer with an error that says they come later.
+// sprite sheet (`as: "sheet"`), or either mode to a prefab with its pictures next to it (`as: "prefab"`).
 #include <algorithm>
+#include <cctype>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "assets_anim3d_internal.h"
@@ -10,6 +12,8 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/command.h"
 #include "fa/core/strings.h"
+#include "fa/scene/character_kit.h"
+#include "fa/scene/serialize.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
 
@@ -30,12 +34,6 @@ Json boolean(const char* what, bool def) {
 Json map_of_strings(const char* what) {
     return Json::object(
         {{"type", "object"}, {"additionalProperties", Json::object({{"type", "string"}})}, {"description", what}});
-}
-
-[[noreturn]] void later(const char* command, const std::string& what) {
-    throw CommandError("unavailable", std::string(command) + ": " + what + " is not available yet.",
-                       "It arrives in a later package of the character kits. Today kit.compose bakes a kit of mode "
-                       "\"frames\" with `as` \"sheet\" (docs/animation/ANIMATION_KITS.md, \"Commands\").");
 }
 
 constexpr std::uintmax_t kMaxUndoBytes = 8u << 20;  // the picture an undo carries (base64 in the result)
@@ -223,29 +221,125 @@ Image read_kit_picture(const char* command, const std::string& projectDir, const
     return std::move(*img);
 }
 
+// The colour ramp of `item` called `ramp` laid on `img`, pixel by pixel (no ramp: nothing changes).
+void apply_ramp(Image& img, const KitItem& item, const std::string& ramp) {
+    if (ramp.empty()) return;
+    for (const KitRamp& r : item.ramps)
+        if (r.name == ramp)
+            for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
+                const auto c = kit_ramp_color(r, {img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]});
+                for (int k = 0; k < 4; ++k) img.rgba[i + std::size_t(k)] = c[std::size_t(k)];
+            }
+}
+
+// A path as the comparison of `out` with the inputs sees it: normalized (./, //, \) and lower case.
+std::string compare_key(const std::string& path) {
+    auto n = fs::normalize_checked(path);
+    return to_lower(n.ok() ? *n : path);
+}
+
+// A file kit.compose writes: a picture (`png`) or a text file (`text`), and the assets.json fields of its entry.
+struct Planned {
+    std::string rel;
+    std::vector<std::uint8_t> png;
+    std::string text;
+    Json sheet;  // the `sheet` entry of a picture; null: none
+    bool prefab = false;
+};
+
+// What a file and its assets.json entry were before kit.compose touched them (null: there was none), kept for the undo.
+struct FileState {
+    std::string rel;
+    Json data;  // base64 of the bytes, or null
+    Json entry;
+};
+
+constexpr std::size_t kMaxUndoFiles = 256;
+
+// Needs a ProjectRootGuard.
+FileState capture_state(const char* command, const std::string& projectDir, const std::string& rel) {
+    FileState s{rel, nullptr, nullptr};
+    const stdfs::path file = project_write_file(projectDir, rel);
+    std::error_code ec;
+    if (stdfs::is_regular_file(file, ec)) {
+        if (stdfs::file_size(file, ec) > kMaxUndoBytes)
+            fail("invalid_argument",
+                 std::string(command) + ": '" + rel + "' exists and is too big to keep for an undo (over 8 MiB).",
+                 "Move or delete the file first, or write to another path.");
+        auto bytes = tooling_detail::read_file(file);
+        if (!bytes)
+            fail("failed", std::string(command) + ": cannot read the existing '" + rel + "'.",
+                 "Check that it is not open elsewhere.");
+        s.data = base64_encode(bytes->data(), bytes->size());
+    }
+    const Json e = assets::entry(rel);
+    if (e.is_object() && !e.empty()) s.entry = e;
+    return s;
+}
+
+// Puts a captured state back: the file (deleted when `data` is null) and the entry. Returns what went wrong, "" when all is back.
+// Needs a ProjectRootGuard.
+std::string apply_state(const std::string& projectDir, const FileState& s) {
+    const stdfs::path file = project_write_file(projectDir, s.rel);
+    if (s.data.is_null()) {
+        std::error_code ec;
+        stdfs::remove(file, ec);
+        if (ec) return "Cannot delete '" + s.rel + "': " + ec.message();
+    } else {
+        const auto bytes = base64_decode(s.data.get<std::string>());
+        std::string err;
+        if (!tooling_detail::write_file(file, std::string(bytes.begin(), bytes.end()), &err))
+            return "Cannot write '" + s.rel + "': " + err;
+    }
+    auto up = assets::update_entry(s.rel, [&](Json& e) { e = s.entry.is_object() ? s.entry : Json::object(); });
+    if (!up.ok()) return "assets.json was not updated for '" + s.rel + "': " + up.error().message;
+    return "";
+}
+
+Json state_json(const FileState& s) { return Json::object({{"path", s.rel}, {"data", s.data}, {"entry", s.entry}}); }
+
+// The entity called `name` anywhere under `node` (depth first), or null.
+Json* find_entity(Json& node, const std::string& name) {
+    if (!node.is_object()) return nullptr;
+    if (node.contains("name") && node["name"].is_string() && node["name"].get<std::string>() == name) return &node;
+    if (node.contains("children") && node["children"].is_array())
+        for (Json& c : node["children"])
+            if (Json* hit = find_entity(c, name)) return hit;
+    return nullptr;
+}
+
+bool plain_file_name(const std::string& name) {
+    if (name.empty() || name.size() > 100) return false;
+    for (char c : name)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) return false;
+    return name != "." && name != "..";
+}
+
 Json kit_compose_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("kit.compose", a, "", {"kit", "out", "as", "items", "ramps", "random", "seed", "overwrite"});
     const std::string as = a.contains("as") && a["as"].is_string() ? a["as"].get<std::string>() : "sheet";
     if (a.contains("as") && (!a["as"].is_string() || (as != "sheet" && as != "prefab")))
         arg_error("kit.compose", "/as", "must be \"sheet\" or \"prefab\", got " + describe_json_value(a["as"]) + ".",
-                  "\"sheet\" bakes one picture.");
+                  "\"sheet\" bakes one picture, \"prefab\" a prefab with its pictures.");
     if (!a.contains("out") || !a["out"].is_string() || a["out"].get<std::string>().empty())
         arg_error("kit.compose", "/out", "give `out`, where to write.", "Example: \"assets/hero_red.png\".");
     auto outNorm = fs::normalize_checked(a["out"].get<std::string>());
-    const char* want = as == "sheet" ? ".png" : ".prefab.json";
+    const bool prefab = as == "prefab";
+    const char* want = prefab ? ".prefab.json" : ".png";
     if (!outNorm.ok() || outNorm->empty() || !ends_with(to_lower(*outNorm), want))
         arg_error("kit.compose", "/out",
                   "'" + a["out"].get<std::string>() + "' is not a project path ending in " + want + ".",
-                  std::string("Example: \"") + (as == "sheet" ? "assets/hero_red.png" : "prefabs/hero.prefab.json") +
-                      "\".");
+                  std::string("Example: \"") + (prefab ? "prefabs/hero.prefab.json" : "assets/hero_red.png") + "\".");
     const std::string out = *outNorm;
     const bool overwrite = tooling_detail::arg_bool(a, "overwrite", false);
     check_can_write("kit.compose", projectDir, out, overwrite);  // before any work
     const std::string kitRel = kit_path_arg("kit.compose", a, "kit");
     const std::uint64_t seed = seed_arg("kit.compose", a);
-    if (as == "prefab") later("kit.compose", "`as` \"prefab\" (a prefab with a CharacterAppearance)");
     const auto kit = read_kit("kit.compose", projectDir, kitRel);
-    if (kit->mode == KitMode::Rig) later("kit.compose", "baking a kit of mode \"rig\"");
+    const bool rig = kit->mode == KitMode::Rig;
+    if (rig && !prefab)
+        arg_error("kit.compose", "/as", "`as` \"sheet\" does not apply to the kit '" + kitRel + "' (mode \"rig\").",
+                  "a rig kit has no sheet: use as: \"prefab\"");
 
     KitAppearance app;
     if (tooling_detail::arg_bool(a, "random", false)) app = kit_random(*kit, seed);
@@ -270,131 +364,313 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         fail("invalid_argument", "kit.compose: " + join(resolved.problems, " "),
              "kit.random shows a valid appearance.");
 
-    // The pictures: every visible item has the size of the base sheet.
-    Image canvas = read_kit_picture("kit.compose", projectDir, kit->sheet);
-    std::fill(canvas.rgba.begin(), canvas.rgba.end(), std::uint8_t(0));
-    std::set<std::string> inputs = {kitRel, kit->sheet};
-    bool ai = false;
-    for (const KitLayer& layer : resolved.layers) {
-        const KitItem* item = kit->find_item(layer.item);
-        Image img = read_kit_picture("kit.compose", projectDir, item->sheet);
-        if (img.width != canvas.width || img.height != canvas.height)
+    // What it writes besides `out`, judged before any picture is read: next to the prefab, a sheet (frames) or a folder with one
+    // picture per dressed bone (rig).
+    const std::string stem = out.substr(0, out.size() - std::string(".prefab.json").size());
+    std::vector<Planned> plan;
+    if (!prefab || !rig) {
+        Planned p;
+        p.rel = prefab ? stem + ".png" : out;
+        plan.push_back(std::move(p));
+    } else {
+        for (const auto& [bone, layers] : resolved.bones) {
+            if (!plain_file_name(bone))
+                fail("invalid_argument", "kit.compose: the bone '" + bone + "' has no name that can be a file name.",
+                     "Use letters, digits, _, - and . in the names of bones that a kit dresses.");
+            Planned p;
+            p.rel = stem + "_parts/" + bone + ".png";
+            plan.push_back(std::move(p));
+        }
+    }
+    for (const Planned& p : plan)
+        if (p.rel != out) check_can_write("kit.compose", projectDir, p.rel, overwrite);
+
+    auto norm_in = [](const std::string& p) {
+        auto n = fs::normalize_checked(p);
+        return n.ok() ? *n : p;
+    };
+    std::set<std::string> inputs = {kitRel};
+    Json prefabDoc;  // rig: the copy of the kit's prefab that gets the pictures
+    std::string rigRel;
+    Image canvas;  // frames: the stacked sheet
+    if (!rig) {
+        // every visible item has the size of the base sheet
+        canvas = read_kit_picture("kit.compose", projectDir, kit->sheet);
+        std::fill(canvas.rgba.begin(), canvas.rgba.end(), std::uint8_t(0));
+        inputs.insert(norm_in(kit->sheet));
+        for (const KitLayer& layer : resolved.layers) {
+            const KitItem* item = kit->find_item(layer.item);
+            Image img = read_kit_picture("kit.compose", projectDir, item->sheet);
+            if (img.width != canvas.width || img.height != canvas.height)
+                fail("invalid_argument",
+                     std::format("kit.compose: item '{}' ('{}') is {}x{} px, the base sheet '{}' is {}x{} px.",
+                                 item->id, item->sheet, img.width, img.height, kit->sheet, canvas.width, canvas.height),
+                     "Every item must have the size and grid of the base sheet; kit.check names the items that "
+                     "differ.");
+            apply_ramp(img, *item, layer.ramp);
+            for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) alpha_over(&canvas.rgba[i], &img.rgba[i]);
+            inputs.insert(norm_in(item->sheet));
+        }
+        plan[0].png = encode_png(canvas);
+    } else {
+        rigRel = norm_in(kit->rig);
+        auto where = resolve_project_path(projectDir, rigRel);
+        auto text = where.ok() ? tooling_detail::read_file(*where) : std::nullopt;
+        std::optional<Json> parsed;
+        if (text)
+            if (auto pj = parse_json(*text, rigRel); pj.ok()) parsed = *pj;
+        if (!parsed || !parsed->is_object() || !parsed->contains("entity"))
             fail("invalid_argument",
-                 std::format("kit.compose: item '{}' ('{}') is {}x{} px, the base sheet '{}' is {}x{} px.", item->id,
-                             item->sheet, img.width, img.height, kit->sheet, canvas.width, canvas.height),
-                 "Every item must have the size and grid of the base sheet; kit.check names the items that differ.");
-        if (!layer.ramp.empty())
-            for (const KitRamp& ramp : item->ramps)
-                if (ramp.name == layer.ramp)
-                    for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
-                        const auto c =
-                            kit_ramp_color(ramp, {img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]});
-                        for (int k = 0; k < 4; ++k) img.rgba[i + std::size_t(k)] = c[std::size_t(k)];
-                    }
-        for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) alpha_over(&canvas.rgba[i], &img.rgba[i]);
-        inputs.insert(item->sheet);
+                 "kit.compose: the rig prefab '" + kit->rig + "' of the kit does not exist or is not a prefab.",
+                 "Make it with rig2d.create, or change `rig` in the kit (kit.check says where).");
+        prefabDoc = *parsed;
+        inputs.insert(rigRel);
+        std::size_t index = 0;
+        for (const auto& [bone, layers] : resolved.bones) {
+            Planned& p = plan[index++];
+            Image acc;
+            bool first = true;
+            for (const KitBoneLayer& layer : layers) {
+                const KitItem* item = kit->find_item(layer.item);
+                const std::string ptr = "/items/" + std::to_string(item - kit->items.data()) + "/parts/" + bone;
+                Image img = read_kit_picture("kit.compose", projectDir, layer.image);
+                if (first) {
+                    acc = img;
+                    std::fill(acc.rgba.begin(), acc.rgba.end(), std::uint8_t(0));
+                    first = false;
+                } else if (img.width != acc.width || img.height != acc.height)
+                    fail("invalid_argument",
+                         std::format("kit.compose: {}: the picture '{}' of item '{}' for bone '{}' is {}x{} px, the "
+                                     "pictures under it are {}x{} px, so they cannot be stacked in one.",
+                                     ptr, layer.image, item->id, bone, img.width, img.height, acc.width, acc.height),
+                         "Draw every picture of a bone on a canvas of the same size (kit.check says it before).");
+                std::string ramp;
+                for (const KitLayer& l : resolved.layers)
+                    if (l.slot == layer.slot) ramp = l.ramp;
+                apply_ramp(img, *item, ramp);
+                for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) alpha_over(&acc.rgba[i], &img.rgba[i]);
+                inputs.insert(norm_in(layer.image));
+            }
+            p.png = encode_png(acc);
+            Json* art = find_entity(prefabDoc["entity"], bone + "_art");
+            if (!art)
+                fail("invalid_argument",
+                     "kit.compose: the rig prefab '" + kit->rig + "' has no entity '" + bone +
+                         "_art' to take the picture.",
+                     "rig2d.create makes one `<bone>_art` per bone; kit.check lists the parts that are not bones.");
+            (*art)["components"]["Sprite"]["texture"] = p.rel;
+        }
     }
 
-    for (const std::string& in : inputs)
-        if (to_lower(in) == to_lower(out))
-            fail("invalid_argument", "kit.compose: `out` '" + out + "' is one of the pictures the kit is made of.",
-                 "Write to another path, e.g. assets/hero_red.png: this call would overwrite the art of the kit.");
+    std::vector<std::string> written;
+    for (const Planned& p : plan) written.push_back(p.rel);
+    written.push_back(out);
+    for (const std::string& w : written)
+        for (const std::string& in : inputs)
+            if (compare_key(in) == compare_key(w))
+                fail("invalid_argument", "kit.compose: `out` '" + w + "' is one of the pictures the kit is made of.",
+                     "Write to another path, e.g. assets/hero_red.png: this call would overwrite the art of the kit.");
     ProjectRootGuard root(projectDir);
     require_usable_manifest(projectDir);
+    bool ai = false;
     for (const std::string& in : inputs)
         if (assets::entry(in).value("provenance", Json::object()).value("ai", false)) ai = true;
-    const Json baseEntry = assets::entry(kit->sheet);
-    Json sheet = baseEntry.is_object() ? baseEntry.value("sheet", Json()) : Json();
-    if (!sheet.is_object())
-        fail("invalid_argument",
-             "kit.compose: the base sheet '" + kit->sheet + "' has no `sheet` entry in assets.json.",
-             "Run assets.slice_sheet on it first, so the kit has its grid and clips.");
+    Json sheet;
+    if (!rig) {
+        const Json baseEntry = assets::entry(kit->sheet);
+        sheet = baseEntry.is_object() ? baseEntry.value("sheet", Json()) : Json();
+        if (!sheet.is_object())
+            fail("invalid_argument",
+                 "kit.compose: the base sheet '" + kit->sheet + "' has no `sheet` entry in assets.json.",
+                 "Run assets.slice_sheet on it first, so the kit has its grid and clips.");
+        plan[0].sheet = sheet;
+    }
+    if (prefab && !rig) {
+        // the prefab: the baked sheet, played by the clips of the base sheet
+        Json clips = sheet.value("clips", Json::array());
+        Json animator = Json::object({{"columns", sheet.value("columns", 1)}, {"rows", sheet.value("rows", 1)}});
+        if (clips.is_array() && !clips.empty() && clips[0].is_object()) animator["clip"] = clips[0].value("name", "");
+        const std::size_t slash = out.rfind('/');
+        Json root = Json::object(
+            {{"name", stem.substr(slash == std::string::npos ? 0 : slash + 1)},
+             {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
+                                          {"Sprite", Json::object({{"texture", plan[0].rel}, {"pixelArt", true}})},
+                                          {"SpriteAnimator", animator}})}});
+        prefabDoc = Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
+    }
+    if (prefab) {
+        Planned p;
+        p.rel = out;
+        p.text = dump_scene_json(prefabDoc);
+        p.prefab = true;
+        plan.push_back(std::move(p));
+    }
 
     // what the undo puts back
-    const stdfs::path outFile = project_write_file(projectDir, out);
-    Json previousPng = nullptr;
-    std::error_code ec;
-    if (stdfs::is_regular_file(outFile, ec)) {
-        if (stdfs::file_size(outFile, ec) > kMaxUndoBytes)
-            fail("invalid_argument",
-                 "kit.compose: '" + out + "' exists and is too big to keep for an undo (over 8 MiB).",
-                 "Move or delete the file first, or write to another path.");
-        auto bytes = tooling_detail::read_file(outFile);
-        if (!bytes)
-            fail("failed", "kit.compose: cannot read the existing '" + out + "'.",
-                 "Check that it is not open elsewhere.");
-        previousPng = base64_encode(bytes->data(), bytes->size());
-    }
-    const Json previousEntry = assets::entry(out);
+    if (plan.size() > kMaxUndoFiles)
+        fail("invalid_argument", "kit.compose: the appearance dresses " + std::to_string(plan.size()) + " files.",
+             "A kit can dress up to 255 bones at once.");
+    std::vector<FileState> before;
+    for (const Planned& p : plan) before.push_back(capture_state("kit.compose", projectDir, p.rel));
 
-    Json args = recipe_args(a, {{"kit", kitRel}, {"out", out}, {"as", "sheet"}, {"random", nullptr}});
+    Json args = recipe_args(a, {{"kit", kitRel}, {"out", out}, {"as", as}, {"random", nullptr}});
     args["items"] = appearance_json(app)["items"];
     args["ramps"] = appearance_json(app)["ramps"];
     args["seed"] = seed;
     Json recipe =
         make_recipe(projectDir, "kit.compose", std::move(args), std::vector<std::string>(inputs.begin(), inputs.end()));
-    std::string err;
-    if (!write_png_with_recipe(outFile, encode_png(canvas), recipe, &err)) fail("failed", err);
     Json notes = Json::array();
     for (const KitLayer& l : resolved.layers) notes.push_back(l.item + (l.ramp.empty() ? "" : ":" + l.ramp));
-    const Json provenance =
-        Json::object({{"origin", "original"},
-                      {"ai", ai},
-                      {"kind", "kit"},
-                      {"provider", "factoria kit.compose"},
-                      {"author", "factoria"},
-                      {"notes", "Baked from " + kitRel + ": " +
-                                    join(std::vector<std::string>(notes.begin(), notes.end()), ", ") + "."},
-                      {"date", assets::today()},
-                      {"recipe", recipe}});
-    auto up = assets::update_entry(out, [&](Json& e) {
-        e["sheet"] = sheet;
-        Json merged = provenance;
-        if (e.contains("provenance") && e["provenance"].is_object())
-            for (const char* key : {"license", "notes", "author"})
-                if (e["provenance"].contains(key)) merged[key] = e["provenance"][key];
-        e["provenance"] = merged;
-    });
-    if (!up.ok()) {
-        // put the old picture back, so the failure leaves nothing half done
-        std::error_code rec;
-        bool back = false;
-        if (previousPng.is_null())
-            back = stdfs::remove(outFile, rec) || !rec;
-        else {
-            const auto old = base64_decode(previousPng.get<std::string>());
-            back = tooling_detail::write_file(outFile, std::string(old.begin(), old.end()), nullptr);
-        }
-        fail("failed",
-             "The sheet was written, but assets.json was not updated: " + up.error().message +
-                 (back ? " The previous picture was put back." : " The previous picture could not be put back."),
-             up.error().hint);
-    }
-    embed_recorded_source(projectDir, out);
+    const std::string noteText =
+        "Baked from " + kitRel + ": " + join(std::vector<std::string>(notes.begin(), notes.end()), ", ") + ".";
+    Json provenance = Json::object({{"origin", "original"},
+                                    {"ai", ai},
+                                    {"kind", "kit"},
+                                    {"provider", "factoria kit.compose"},
+                                    {"author", "factoria"},
+                                    {"notes", noteText},
+                                    {"date", assets::today()},
+                                    {"recipe", recipe}});
 
-    Json r = Json::object({{"out", out}, {"as", "sheet"}, {"kit", kitRel}});
+    // Writes everything; on a failure puts every file back, so nothing is left half done.
+    auto rollback = [&](const std::string& why, const std::string& hint) {
+        bool back = true;
+        for (const FileState& s : before) back = apply_state(projectDir, s).empty() && back;
+        fail("failed",
+             why + (back ? " The previous files were put back." : " The previous files could not all be put back."),
+             hint);
+    };
+    for (const Planned& p : plan) {
+        const stdfs::path file = project_write_file(projectDir, p.rel);
+        std::string err;
+        const bool wrote = p.prefab ? tooling_detail::write_file(file, p.text, &err)
+                                    : write_png_with_recipe(file, p.png, recipe, &err);
+        if (!wrote) rollback(err.empty() ? "Cannot write '" + p.rel + "'." : err, "Check that the folder is writable.");
+        auto up = assets::update_entry(p.rel, [&](Json& e) {
+            if (!p.sheet.is_null()) e["sheet"] = p.sheet;
+            Json merged = provenance;
+            if (p.prefab) merged["kind"] = "prefab";
+            if (e.contains("provenance") && e["provenance"].is_object())
+                for (const char* key : {"license", "notes", "author"})
+                    if (e["provenance"].contains(key)) merged[key] = e["provenance"][key];
+            e["provenance"] = merged;
+        });
+        if (!up.ok())
+            rollback("'" + p.rel + "' was written, but assets.json was not updated: " + up.error().message,
+                     up.error().hint);
+    }
+    for (const Planned& p : plan)
+        if (!p.prefab) embed_recorded_source(projectDir, p.rel);
+
+    Json r = Json::object({{"out", out}, {"as", as}, {"kit", kitRel}});
     r["layers"] = layers_json(resolved);
     r["appearance"] = appearance_json(app);
     r["hidden"] = string_list(resolved.hidden);
-    r["imageSize"] = Json::array({canvas.width, canvas.height});
-    r["sheet"] = sheet;
-    r["undo"] = Json::object(
-        {{"command", "kit.restore"},
-         {"args", Json::object({{"path", out},
-                                {"png", previousPng},
-                                {"entry", previousEntry.is_object() && !previousEntry.empty() ? previousEntry
-                                                                                              : Json(nullptr)}})}});
+    if (!rig) {
+        r["imageSize"] = Json::array({canvas.width, canvas.height});
+        r["sheet"] = sheet;
+    }
+    if (prefab) r["written"] = string_list(written);
+    if (!prefab) {
+        r["undo"] = Json::object(
+            {{"command", "kit.restore"},
+             {"args", Json::object({{"path", out}, {"png", before[0].data}, {"entry", before[0].entry}})}});
+    } else {
+        Json files = Json::array();
+        for (const FileState& s : before) files.push_back(state_json(s));
+        r["undo"] = Json::object({{"command", "kit.restore"}, {"args", Json::object({{"files", files}})}});
+    }
     Json steps = Json::array();
-    steps.push_back("Play it: a Sprite with \"texture\": \"" + out +
-                    "\" and a SpriteAnimator with a clip of the sheet (the clips of '" + kit->sheet +
-                    "' were copied).");
+    if (!prefab)
+        steps.push_back("Play it: a Sprite with \"texture\": \"" + out +
+                        "\" and a SpriteAnimator with a clip of the sheet (the clips of '" + kit->sheet +
+                        "' were copied).");
+    else if (!rig)
+        steps.push_back("Put the prefab '" + out +
+                        "' in a scene (entities.instantiate or the editor): it plays the clips of '" + kit->sheet +
+                        "' on the baked sheet '" + plan[0].rel + "'.");
+    else
+        steps.push_back(
+            "Put the prefab '" + out + "' in a scene: it is the rig of '" + kit->rig +
+            "' with the pictures of the dressing baked into the art of each bone. For a character that can change its "
+            "clothes while it plays, put a CharacterAppearance on an entity instead.");
     steps.push_back("assets.regenerate remakes it after the kit or its pictures change.");
     r["nextSteps"] = steps;
     return r;
 }
 
+// `files` of kit.restore: [{path, data, entry}] (see FileState), applied together.
+Json kit_restore_files(const std::string& projectDir, const Json& list) {
+    if (!list.is_array() || list.empty() || list.size() > kMaxUndoFiles)
+        arg_error("kit.restore", "/files", "must be a list of 1 to 256 files {path, data, entry}.",
+                  "Use the `undo` kit.compose returned.");
+    std::vector<FileState> wanted;
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Json& f = list[i];
+        const std::string ptr = "/files/" + std::to_string(i);
+        if (!f.is_object() || !f.contains("path") || !f["path"].is_string())
+            arg_error("kit.restore", ptr, "must be an object {path, data, entry}.",
+                      "Use the `undo` kit.compose returned.");
+        auto norm = fs::normalize_checked(f["path"].get<std::string>());
+        const bool png = norm.ok() && ends_with(to_lower(*norm), ".png");
+        if (!norm.ok() || norm->empty() || (!png && !ends_with(to_lower(*norm), ".prefab.json")))
+            arg_error("kit.restore", ptr + "/path",
+                      "'" + f["path"].get<std::string>() + "' is not a project path ending in .png or .prefab.json.",
+                      "Use the `undo` kit.compose returned.");
+        (void)project_write_file(projectDir, *norm);
+        if (!seen.insert(to_lower(*norm)).second)
+            arg_error("kit.restore", ptr + "/path", "'" + *norm + "' is listed twice.", "");
+        const Json data = f.contains("data") ? f["data"] : Json(nullptr);
+        const Json entry = f.contains("entry") ? f["entry"] : Json(nullptr);
+        if (!data.is_null() && !data.is_string())
+            arg_error("kit.restore", ptr + "/data", "must be a base64 string or null.",
+                      "Pass the `data` the undo returned.");
+        if (!entry.is_null() && !entry.is_object())
+            arg_error("kit.restore", ptr + "/entry", "must be an object or null.",
+                      "Pass the `entry` the undo returned.");
+        if (png && data.is_string()) {
+            const auto bytes = base64_decode(data.get<std::string>());
+            static const unsigned char kSig[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+            if (bytes.size() < 8 || !std::equal(kSig, kSig + 8, bytes.begin()))
+                arg_error("kit.restore", ptr + "/data", "is not a base64 PNG picture.",
+                          "Copy the `data` of the `undo` as it is, without changing it.");
+        }
+        wanted.push_back({*norm, data, entry});
+    }
+    require_usable_manifest(projectDir);
+    ProjectRootGuard root(projectDir);
+    std::vector<FileState> current;
+    for (const FileState& s : wanted) current.push_back(capture_state("kit.restore", projectDir, s.rel));
+    Json written = Json::array();
+    int deleted = 0;
+    for (const FileState& s : wanted) {
+        const std::string err = apply_state(projectDir, s);
+        if (!err.empty()) {
+            for (const FileState& back : current) (void)apply_state(projectDir, back);
+            fail("failed", "kit.restore: " + err + " The files already put back were changed again.",
+                 "Check that no file is open elsewhere.");
+        }
+        written.push_back(s.rel);
+        if (s.data.is_null()) ++deleted;
+    }
+    Json files = Json::array();
+    for (const FileState& s : current) files.push_back(state_json(s));
+    return Json::object(
+        {{"files", written},
+         {"restored", int(wanted.size()) - deleted},
+         {"deleted", deleted},
+         {"undo", Json::object({{"command", "kit.restore"}, {"args", Json::object({{"files", files}})}})}});
+}
+
 Json kit_restore_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("kit.restore", a, "", {"path", "png", "entry"});
+    check_arg_keys("kit.restore", a, "", {"path", "png", "entry", "files"});
+    if (a.contains("files")) {
+        if (a.contains("path") || a.contains("png") || a.contains("entry"))
+            arg_error("kit.restore", "/files", "`files` cannot be given with `path`, `png` or `entry`.",
+                      "Use the `undo` kit.compose returned as it is.");
+        return kit_restore_files(projectDir, a["files"]);
+    }
     if (!a.contains("path") || !a["path"].is_string())
         arg_error("kit.restore", "/path", "`path` is required: the picture to put back.",
                   "Use the `undo` kit.compose returned.");
@@ -441,8 +717,7 @@ Json kit_restore_command(const std::string& projectDir, const Json& a) {
                       "Copy the `png` of the `undo` as it is, without changing it.");
         std::string err;
         if (!tooling_detail::write_file(file, std::string(bytes.begin(), bytes.end()), &err))
-            fail("failed", "Cannot write '" + *norm + "': " + (err.empty() ? "empty picture" : err),
-                 "Check that the folder is writable.");
+            fail("failed", "Cannot write '" + *norm + "': " + err, "Check that the folder is writable.");
     }
     auto up = assets::update_entry(*norm, [&](Json& e) { e = entry.is_object() ? entry : Json::object(); });
     if (!up.ok())
@@ -533,8 +808,8 @@ void register_kit_commands(CommandRegistry& registry, const std::string& project
         info.category = "assets";
         info.readOnly = false;
         info.summary =
-            "Dress a character kit: bake the chosen items into one sprite sheet, or build a prefab that wears "
-            "them (CharacterAppearance).";
+            "Dress a character kit: bake the chosen items into one sprite sheet, or into a prefab (with its pictures "
+            "next to it).";
         info.description =
             "Takes one item per slot from `items` (slot -> item; required slots left out take their default, `hides` "
             "applies) or, with `random`, from kit.random's `seed`. `ramps` (slot -> ramp name) recolours an item by "
@@ -542,12 +817,20 @@ void register_kit_commands(CommandRegistry& registry, const std::string& project
             "with "
             "the kit's grid and clips, and adds its `sheet` entry to assets.json with a recipe, so assets.regenerate "
             "remakes "
-            "it; the sheet carries the clips of the base sheet and its provenance kind is \"kit\". `as` \"prefab\" (a "
-            "prefab "
-            "with a CharacterAppearance) and kits of mode \"rig\" answer \"unavailable\": they come later. Refuses to "
-            "replace a file "
-            "unless `overwrite`. Result: {out, as, kit, layers, appearance, hidden, imageSize, sheet, undo "
-            "(kit.restore)}. "
+            "it; the sheet carries the clips of the base sheet and its provenance kind is \"kit\". `as` \"prefab\" "
+            "BAKES the dressing (the prefab does not need the kit at runtime; for a character that changes its clothes "
+            "while "
+            "it plays put a CharacterAppearance on an entity instead). Mode \"frames\": `out` is the prefab, with a "
+            "Sprite on the "
+            "baked sheet and a SpriteAnimator on the clips of the base sheet; the sheet is written next to it, "
+            "<out without .prefab.json>.png. Mode \"rig\": a copy of the kit's rig prefab where the art of every bone "
+            "that has layers (`<bone>_art`) is one picture, the layers of that bone recoloured and stacked in drawing "
+            "order, "
+            "in <out without .prefab.json>_parts/<bone>.png (the pictures of one bone must have the same size); bones "
+            "without layers keep their art. A rig kit has no sheet: `as` \"sheet\" is an error. Every file written "
+            "carries the recipe, so assets.regenerate of any of them remakes all. Refuses to replace a file "
+            "unless `overwrite`. Result: {out, as, kit, layers, appearance, hidden, imageSize, sheet (frames), written "
+            "(prefab), undo (kit.restore)}. "
             "Example: {\"kit\":\"assets/kits/hero.kit.json\",\"items\":{\"hair\":\"hair_short\"},"
             "\"ramps\":{\"hair\":\"brown\"},\"out\":\"assets/hero_red.png\"}";
         info.inputSchema = Json::object(
@@ -558,12 +841,10 @@ void register_kit_commands(CommandRegistry& registry, const std::string& project
               props_of(
                   {{"kit", str("The kit file, project-relative, ending in .kit.json.")},
                    {"out", str("Where to write: a .png for `as` \"sheet\", a .prefab.json for `as` \"prefab\".")},
-                   {"as",
-                    Json::object(
-                        {{"enum", Json::array({"sheet", "prefab"})},
-                         {"default", "sheet"},
-                         {"description",
-                          "\"sheet\": bake one sprite sheet. \"prefab\": a prefab with a CharacterAppearance."}})},
+                   {"as", Json::object({{"enum", Json::array({"sheet", "prefab"})},
+                                        {"default", "sheet"},
+                                        {"description", "\"sheet\": bake one sprite sheet (mode frames). \"prefab\": "
+                                                        "bake a prefab with its pictures next to it (both modes)."}})},
                    {"items", map_of_strings(
                                  "Slot id -> item id. Slots left out are empty, or take their default when required.")},
                    {"ramps", map_of_strings("Slot id -> ramp name of that slot's item.")},
@@ -583,25 +864,47 @@ void register_kit_commands(CommandRegistry& registry, const std::string& project
         info.name = "kit.restore";
         info.category = "assets";
         info.readOnly = false;
-        info.summary = "Put back the picture and the assets.json entry that kit.compose replaced (its undo), or delete "
-                       "the new one.";
-        info.description = "The undo that kit.compose returns: writes `png` (base64 of the old file) to `path`, or "
-                           "deletes the file when `png` is "
-                           "null, and sets the assets.json entry of `path` to `entry` (null removes it). Result: "
-                           "{path, restored, deleted, undo} "
-                           "where `undo` is the call that redoes it. Use the `undo` of kit.compose as it is.";
+        info.summary =
+            "Put back the pictures, the prefab and the assets.json entries that kit.compose replaced (its undo), "
+            "or delete the new ones.";
+        info.description =
+            "The undo that kit.compose returns. One picture: writes `png` (base64 of the old file) to `path`, or "
+            "deletes the file when `png` is null, and sets the assets.json entry of `path` to `entry` (null "
+            "removes it); result {path, restored, deleted, undo}. Several files (a prefab and its pictures): "
+            "`files`, each {path, data (base64 or null), entry}, all put back together; result {files, restored, "
+            "deleted, undo}. `undo` is the call that redoes it. Use the `undo` of kit.compose as it is.";
         info.inputSchema = Json::object(
             {{"type", "object"},
-             {"required", Json::array({"path", "png", "entry"})},
              {"additionalProperties", false},
              {"properties",
-              props_of({{"path", str("The picture, project-relative, ending in .png.")},
-                        {"png",
-                         Json::object({{"type", Json::array({"string", "null"})},
-                                       {"description", "Base64 of the picture to put back; null deletes the file."}})},
-                        {"entry",
-                         Json::object({{"type", Json::array({"object", "null"})},
-                                       {"description", "The assets.json entry to put back; null removes it."}})}})}});
+              props_of(
+                  {{"path", str("The picture, project-relative, ending in .png (with `png` and `entry`).")},
+                   {"files",
+                    Json::object(
+                        {{"type", "array"},
+                         {"description", "Several files to put back together: [{path, data, entry}]."},
+                         {"items",
+                          Json::object(
+                              {{"type", "object"},
+                               {"properties",
+                                props_of(
+                                    {{"path",
+                                      Json::object({{"type", "string"},
+                                                    {"x-fa-path", "write"},
+                                                    {"description", "A .png or .prefab.json of the project."}})},
+                                     {"data", Json::object({{"type", Json::array({"string", "null"})},
+                                                            {"description",
+                                                             "Base64 of the file to put back; null deletes it."}})},
+                                     {"entry",
+                                      Json::object({{"type", Json::array({"object", "null"})},
+                                                    {"description",
+                                                     "The assets.json entry to put back; null removes it."}})}})}})}})},
+                   {"png",
+                    Json::object({{"type", Json::array({"string", "null"})},
+                                  {"description", "Base64 of the picture to put back; null deletes the file."}})},
+                   {"entry",
+                    Json::object({{"type", Json::array({"object", "null"})},
+                                  {"description", "The assets.json entry to put back; null removes it."}})}})}});
         mark_paths(info.inputSchema, "write", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return kit_restore_command(projectDir, args.is_null() ? Json::object() : args);
