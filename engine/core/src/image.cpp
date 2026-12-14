@@ -551,6 +551,7 @@ Result<void> png_text_set(std::vector<std::uint8_t>& png, std::string_view key, 
 }
 
 Result<std::optional<std::string>> png_text_find(std::span<const std::uint8_t> png, std::string_view key) {
+    if (key.empty()) return std::optional<std::string>();  // a PNG keyword has 1 to 79 bytes
     std::vector<PngChunk> chunks;
     std::string why;
     (void)walk_png_chunks(png, chunks, why);  // a cut file still gives the chunks before the cut
@@ -576,7 +577,10 @@ Result<std::optional<std::string>> png_text_find(std::span<const std::uint8_t> p
             return out;
         };
         auto inflate = [&](std::size_t from) -> Result<std::string> {
-            auto r = zlib_decompress(std::string_view(d + from, c.size - from), 0, ImportLimits{}, where);
+            // A text chunk holds a small document: a hostile file must not make a reader unpack a gigabyte.
+            ImportLimits textLimits;
+            textLimits.maxDecompressedBytes = std::uint64_t(16) << 20;
+            auto r = zlib_decompress(std::string_view(d + from, c.size - from), 0, textLimits, where);
             if (!r.ok())
                 return make_error(where + " is compressed and cannot be unpacked: " + r.error().message,
                                   "The chunk is damaged: write the text again, or remove it.");

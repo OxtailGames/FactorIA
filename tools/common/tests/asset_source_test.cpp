@@ -403,15 +403,10 @@ TEST_CASE("embedded source in a PNG: invalid UTF-8 in a caption never reaches th
     Json prov = parse(R"({"origin":"original"})");
     prov["caption"] = std::string("bad \xC3\x28 caption");  // not UTF-8 (a lone lead byte)
     auto r = write_png_source(png, embedded_source_of(prov));
-    if (r.ok()) {
-        // Replaced by U+FFFD: what is written parses and carries the replacement.
-        auto got = read_png_source(png);
-        REQUIRE_MESSAGE(got.ok(), got.error().message);
-        REQUIRE(got->has_value());
-        CHECK((**got)["provenance"]["caption"].get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
-    } else {
-        CHECK_FALSE(r.error().message.empty());
-        CHECK_FALSE(r.error().hint.empty());
-        CHECK(png == small_png());
-    }
+    REQUIRE_MESSAGE(r.ok(), r.error().message);
+    // Replaced by U+FFFD: what is written parses and carries the replacement.
+    auto got = read_png_source(png);
+    REQUIRE_MESSAGE(got.ok(), got.error().message);
+    REQUIRE(got->has_value());
+    CHECK((**got)["provenance"]["caption"].get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
 }
