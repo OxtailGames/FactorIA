@@ -404,9 +404,26 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
 // Every maker of an asset file calls this right after it recorded the file's provenance in assets.json: the record (what assets.json
 // says now, a person's license and author kept) goes into the file itself (fa::embed_source_for: PNG, WAV, OGG, glTF, GLB; any other
 // file is left alone), so the file says where it came from when it is copied out of the project. Best effort: the file is good
-// without the note, so a failure changes nothing and is not reported. Returns the size of the file afterwards (0 when it cannot be
-// read), which a maker reports as `bytes`.
+// without the note, so a failure changes nothing and the command goes on; the failure is a `warnings` entry of the command's result
+// ("<path> does not carry its source: <why> assets.json has the record.") once wrap_embed_warnings wrapped the command. Returns the
+// size of the file afterwards (0 when it cannot be read), which a maker reports as `bytes`.
 std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel);
+// Collects, while it lives, what embed_recorded_source could not do on this thread (scopes nest: the innermost collects; with none the
+// failure goes to the log). The wrapper of wrap_embed_warnings holds one per call; an export holds one around its bakes.
+class EmbedWarningScope {
+public:
+    EmbedWarningScope();
+    ~EmbedWarningScope();
+    EmbedWarningScope(const EmbedWarningScope&) = delete;
+    EmbedWarningScope& operator=(const EmbedWarningScope&) = delete;
+    std::vector<std::string> warnings;
+
+private:
+    EmbedWarningScope* outer_ = nullptr;
+};
+// Wraps every command of `registry` that is not read-only and is not in `already` (the names before the asset commands were
+// registered) so that what embed_recorded_source could not do during the call is added to its object result as `warnings`.
+void wrap_embed_warnings(CommandRegistry& registry, const std::set<std::string>& already);
 // Whether `file` holds `fresh` (the bytes a bake just made, without a source) once an embedded source is taken out of it: a bake of an
 // unchanged document does not write its file again, and embed_recorded_source then only replaces the source when that changed.
 bool file_holds_bytes_but_source(const stdfs::path& file, std::string_view fresh);

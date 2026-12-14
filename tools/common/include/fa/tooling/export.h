@@ -261,6 +261,9 @@ struct ExportReport {
     // ("quantize + compress", "compress", "quantize"); empty when no model was looked at.
     std::vector<ExportGeometry> geometry;
     std::string meshSteps;
+    // How many shipped files (PNG, WAV, Ogg, glTF, GLB) had the embedded asset source (fa/tooling/asset_source.h) removed:
+    // 0 when export.keepAssetSource is true or no file carried one.
+    std::uint64_t assetSourceStripped = 0;
     std::vector<ExportSize>
         largestFolders;  // the folders (at most two levels deep) that weigh most in what ships, biggest first (at most 5)
     std::vector<ExportSize>

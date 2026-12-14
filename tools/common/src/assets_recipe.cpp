@@ -5,11 +5,13 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
@@ -176,6 +178,39 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
                                       err);
 }
 
+namespace {
+// The innermost EmbedWarningScope of this thread (null: nobody collects).
+EmbedWarningScope*& current_embed_scope() {
+    thread_local EmbedWarningScope* scope = nullptr;
+    return scope;
+}
+}  // namespace
+
+EmbedWarningScope::EmbedWarningScope() : outer_(current_embed_scope()) { current_embed_scope() = this; }
+EmbedWarningScope::~EmbedWarningScope() { current_embed_scope() = outer_; }
+
+void wrap_embed_warnings(CommandRegistry& registry, const std::set<std::string>& already) {
+    std::vector<std::string> names;
+    for (const CommandInfo* c : registry.list())
+        if (!c->readOnly && !already.contains(c->name)) names.push_back(c->name);
+    for (const std::string& name : names) {
+        CommandHandler inner = registry.handler(name);
+        const CommandInfo* info = registry.info(name);
+        if (!inner || !info) continue;
+        CommandInfo copy = *info;
+        registry.add(std::move(copy), [inner = std::move(inner)](const Json& args) {
+            // A command that runs another (assets.regenerate) keeps its own list apart from the inner one's.
+            EmbedWarningScope scope;
+            Json result = inner(args);
+            if (!scope.warnings.empty() && result.is_object()) {
+                if (!result.contains("warnings") || !result["warnings"].is_array()) result["warnings"] = Json::array();
+                for (std::string& w : scope.warnings) result["warnings"].push_back(std::move(w));
+            }
+            return result;
+        });
+    }
+}
+
 std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel) {
     Json provenance;
     {
@@ -185,7 +220,20 @@ std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::s
     }
     auto file = project_write_path(projectDir, rel);
     if (!file.ok()) return 0;
-    if (provenance.is_object()) (void)embed_source_for(*file, provenance);
+    if (provenance.is_object()) {
+        if (auto done = embed_source_for(*file, provenance); !done.ok()) {
+            std::string why = done.error().message;
+            if (const std::string name = fs::path_to_utf8(*file) + ": "; why.rfind(name, 0) == 0)
+                why.erase(0, name.size());
+            std::string note = rel + " does not carry its source: " + why +
+                               (done.error().hint.empty() ? "" : " " + done.error().hint) +
+                               " assets.json has the record.";
+            if (EmbedWarningScope* scope = current_embed_scope())
+                scope->warnings.push_back(std::move(note));
+            else
+                FA_WARN("assets", "{}", note);  // nobody collects (a bake the editor runs): the log has it
+        }
+    }
     std::error_code ec;
     const std::uintmax_t size = stdfs::file_size(*file, ec);
     return ec ? 0 : size;
