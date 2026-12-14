@@ -54,6 +54,7 @@ CommandRegistry capability_registry(std::map<std::string, int>& ran) {
     add("scene.list_entities", true, {});
     add("anim.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
     add("vfx.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
+    add("anim.exposure", false, CapabilitySet{Capability::Read, Capability::State});
     add("scene.export_anywhere", false, CapabilitySet{Capability::Read, Capability::WriteAnywhere});
     return r;
 }
@@ -90,17 +91,19 @@ TEST_CASE(
     "role capabilities: the filmstrips are play tools, scene.save is not, and a play tool must fit the critics' set") {
     std::map<std::string, int> ran;
     CommandRegistry reg = capability_registry(ran);
-    for (const char* name : {"anim.filmstrip", "vfx.filmstrip"})
+    for (const char* name : {"anim.filmstrip", "vfx.filmstrip", "anim.exposure"})
         CHECK_MESSAGE(is_read_only_tool(*info_of(reg, name)), name);
     CHECK_FALSE(is_read_only_tool(*info_of(reg, "scene.save")));
     CHECK_FALSE(is_read_only_tool(*info_of(reg, "scene.export_anywhere")));
     const auto ro = tool_names(tools_from_registry(reg, false, true));
     CHECK(contains(ro, "anim_filmstrip"));
     CHECK(contains(ro, "vfx_filmstrip"));
+    CHECK(contains(ro, "anim_exposure"));
     CHECK_FALSE(contains(ro, "scene_save"));
     const auto rev = cli_disallowed_tools(reg, kRoleReviewer, false);
     CHECK_FALSE(contains(rev, "mcp__factoria__anim_filmstrip"));
     CHECK_FALSE(contains(rev, "mcp__factoria__vfx_filmstrip"));
+    CHECK_FALSE(contains(rev, "mcp__factoria__anim_exposure"));
     CHECK(contains(rev, "mcp__factoria__scene_save"));
     // A play command that declares more than the critics may do (a process) is not a play command, whatever its name.
     CommandRegistry other;

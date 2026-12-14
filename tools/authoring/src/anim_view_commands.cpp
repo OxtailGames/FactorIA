@@ -413,9 +413,9 @@ std::string rig_model_path(const std::string& want) {
 // Animator's `model`, the entity's MeshRenderer mesh when it is a model file, the model the Animator already loaded. Without one
 // `notes` says so (the clip checks that need no rig still run).
 std::shared_ptr<const SkeletonAsset> rig_for_anim3d_check(Engine::Impl& I, Entity root, const std::string& label,
-                                                          const std::string& rigArg, const Anim3DClip& clip,
-                                                          const Animator* animator, std::string& rigPath,
-                                                          std::vector<std::string>& notes) {
+                                                          const std::string& command, const std::string& rigArg,
+                                                          const Anim3DClip& clip, const Animator* animator,
+                                                          std::string& rigPath, std::vector<std::string>& notes) {
     std::vector<std::string> candidates;
     if (!rigArg.empty()) candidates.push_back(rigArg);
     if (!clip.rig.empty()) candidates.push_back(clip.rig);
@@ -440,7 +440,7 @@ std::shared_ptr<const SkeletonAsset> rig_for_anim3d_check(Engine::Impl& I, Entit
             problem = sk.ok() ? "it has no skin" : sk.error().message;
         }
         if (i == 0 && !rigArg.empty())
-            throw CommandError("invalid_argument", "anim.check: `rig` '" + rigArg + "' is not a baked rig: " + problem,
+            throw CommandError("invalid_argument", command + ": `rig` '" + rigArg + "' is not a baked rig: " + problem,
                                "Pass the .rig.glb that rig.bake wrote, e.g. \"assets/models/hero.rig.glb\".");
         tried += (tried.empty() ? "" : "; ") + want + ": " + problem;
     }
@@ -991,7 +991,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     }
                     std::string rigPath;
                     std::shared_ptr<const SkeletonAsset> skeleton =
-                        rig_for_anim3d_check(I, root, item.label, rigArg, **clip3, an, rigPath, notes);
+                        rig_for_anim3d_check(I, root, item.label, "anim.check", rigArg, **clip3, an, rigPath, notes);
                     const Rig3D rig3 = skeleton ? make_rig3d(*skeleton) : Rig3D{};
                     check_anim3d_clip(item.label, item.file, **clip3, skeleton ? &rig3 : nullptr, rigPath, findings,
                                       notes);

@@ -206,3 +206,82 @@ TEST_CASE("anim.exposure finds a one-frame jump of a 3D clip and teaches on bad 
     CHECK_FALSE(p.run(bad).ok);
     CHECK(contains(error({{"clip", "anim/nope.anim.json"}}), "does not exist"));
 }
+
+TEST_CASE(
+    "anim.exposure: the 600-pose cap counts the closing pose, and limits are validated before they are measured") {
+    ExposureProject p;
+    const Json base = {{"clip", "anim/hero_walk.anim.json"}, {"rig", kHero}, {"width", 256}};
+    const double duration = p.clip("anim/hero_walk.anim.json")["duration"].get<double>();
+    Json args = base;
+    args["step"] = duration / 599.0;  // exactly 600 poses, the last one at `to`
+    CommandResult r = p.run(args);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["samples"] == 600);
+    args["step"] = duration / 598.5;  // 599 on the grid + the closing pose = 600
+    r = p.run(args);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["samples"] == 600);
+    args["step"] = duration / 599.5;  // 600 on the grid + the closing pose = 601
+    r = p.run(args);
+    REQUIRE_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "over the cap of 600"));
+    // The default is 24 steps: 25 poses.
+    r = p.run(base);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["samples"] == 25);
+
+    auto error = [&](Json limits) {
+        Json a = base;
+        a["limits"] = limits;
+        CommandResult e = p.run(a);
+        REQUIRE_FALSE(e.ok);
+        return e.error.dump();
+    };
+    CHECK(contains(error(Json::array()), "/limits"));
+    CHECK(contains(error(Json::object({{"root", 5}})), "/limits/root"));
+    const std::string axis = error(Json::object({{"root", Json::object({{"w", Json::array({0, 1})}})}}));
+    CHECK(contains(axis, "/limits/root/w"));
+    CHECK(contains(axis, "not an axis"));
+    // A malformed range of a bone the clip has no rotation track for is still an error, not a silent skip.
+    CHECK(contains(error(Json::object({{"root", Json::object({{"x", Json::array({1})}})}})), "[min, max]"));
+    // A bone with no rotation track: a note.
+    Json noTrack = base;
+    noTrack["limits"] = Json::object({{"root", Json::object({{"x", Json::array({0, 1})}})}});
+    r = p.run(noTrack);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(contains(r.result["notes"].dump(), "no rotation track for 'root'"));
+}
+
+TEST_CASE("anim.exposure: notes for an unknown contact bone and for quaternion clips, capped at 10 and 'and N more'") {
+    ExposureProject p;
+    Json clip = p.clip("anim/hero_walk.anim.json");
+    const double duration = clip["duration"].get<double>();
+    Json contacts = Json::array();
+    for (int i = 0; i < 12; ++i)
+        contacts.push_back(Json{{"bone", std::format("ghost_{}", i)}, {"from", 0.0}, {"to", duration * 0.5}});
+    clip["contacts"] = contacts;
+    write_all(p.file("anim/ghost.anim.json"), clip.dump(1));
+    CommandResult r = p.run({{"clip", "anim/ghost.anim.json"}, {"rig", kHero}, {"width", 256}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json& notes = r.result["notes"];
+    CHECK(contains(notes.dump(), "ghost_0"));
+    REQUIRE(notes.size() == 11);
+    CHECK(contains(notes[10].get<std::string>().c_str(), "more"));
+
+    // A quaternion clip cannot check euler limits: a note, no error.
+    Json quat = p.clip("anim/hero_walk.anim.json");
+    quat["rotation"] = "quat";
+    for (Json& tr : quat["tracks"])
+        if (tr["channel"] == "rotation")
+            for (Json& k : tr["keys"]) {
+                k["value"] = Json::array({0, 0, 0, 1});
+                k.erase("interp");
+            }
+    write_all(p.file("anim/quat.anim.json"), quat.dump(1));
+    r = p.run({{"clip", "anim/quat.anim.json"},
+               {"rig", kHero},
+               {"width", 256},
+               {"limits", Json::object({{"root", Json::object({{"x", Json::array({0, 1})}})}})}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(contains(r.result["notes"].dump(), "quaternion"));
+}

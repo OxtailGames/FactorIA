@@ -536,6 +536,38 @@ TEST_CASE(
     CHECK(itemA == 1);  // on a case-insensitive disk too: one file, not two
 }
 
+TEST_CASE("assets.search: a manifest key with a colon is a file name, and an exact key beats a case twin") {
+    Project p;
+    Json manifest = Json::object({{"format", "factoria.assets/1"}, {"assets", Json::object()}});
+    auto caption = [](const char* word) {
+        return Json::object({{"provenance", Json::object({{"origin", "original"}, {"caption", word}})}});
+    };
+#ifndef _WIN32
+    p.write("assets/img/a:b.png", png_bytes(8, 8, 255, 0, 0));
+    manifest["assets"]["assets/img/a:b.png"] = caption("quokka");
+#endif
+    manifest["assets"]["C:/windows/quokka.png"] = caption("quokka");  // a drive letter is never a project file
+    // Two files that differ only in case: only a case-sensitive disk keeps both.
+    p.write("assets/img/Twin.png", png_bytes(8, 8, 255, 0, 0));
+    p.write("assets/img/twin.png", png_bytes(8, 8, 0, 0, 255));
+    const bool caseSensitive = stdfs::exists(p.dir.path / "assets/img/Twin.png") &&
+                               stdfs::exists(p.dir.path / "assets/img/twin.png") &&
+                               fa::testing::read_all(p.dir.path / "assets/img/Twin.png") !=
+                                   fa::testing::read_all(p.dir.path / "assets/img/twin.png");
+    manifest["assets"]["assets/img/twin.png"] = caption("zebra");
+    p.write("assets.json", manifest.dump());
+#ifndef _WIN32
+    const auto q = p.search("quokka");
+    CHECK(find_hit(q, "assets/img/a:b.png") != nullptr);
+    for (const auto& h : q.hits) CHECK(h.path.find("windows") == std::string::npos);
+#endif
+    if (caseSensitive) {
+        const auto z = p.search("zebra");
+        CHECK(find_hit(z, "assets/img/twin.png") != nullptr);
+        CHECK(find_hit(z, "assets/img/Twin.png") == nullptr);
+    }
+}
+
 TEST_CASE("assets.search: the cache drops the files that are gone, also when a kind is asked") {
     Project p;
     p.search("red");

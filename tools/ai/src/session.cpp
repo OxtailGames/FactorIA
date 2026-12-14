@@ -188,7 +188,7 @@ bool is_read_only_tool(const CommandInfo& info) {
         // One PNG of poses / frames (a filmstrip): {read, state}, so not readOnly. By default it is
         // an engine-chosen temporary picture under .factoria/; a `path` needs writeProject, which
         // these roles lack. The art critic and the reviewers look at an animation or an effect.
-        "anim.filmstrip", "vfx.filmstrip",
+        "anim.filmstrip", "vfx.filmstrip", "anim.exposure",
         // The commands that look at an asset or a sound (M92.1b2a): they are {read,state}, not readOnly,
         // because each can also keep its picture at a caller-given path. By default they write only an
         // engine-chosen temporary picture; a path of the caller (`out`, `path`, `pictureOut`) needs

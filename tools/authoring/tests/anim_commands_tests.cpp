@@ -682,6 +682,7 @@ TEST_CASE("anim.exposure reports a Bone2D driven past its angle limits") {
     auto r = c.call("anim.exposure", Json{{"entity", "hero"}, {"clip", "walk"}, {"step", 0.25}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     REQUIRE(r.result["limitCount"] == 1);
+    CHECK(r.result["notes"].dump().find("A 2D clip has no foot contacts") != std::string::npos);
     const Json& hit = r.result["limits"][0];
     CHECK(hit["joint"] == "body/arm");
     CHECK(hit["t"].get<double>() == doctest::Approx(0.5));

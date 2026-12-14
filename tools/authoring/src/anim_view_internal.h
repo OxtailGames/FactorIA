@@ -51,11 +51,11 @@ void pose_entity(World& w, Entity e, const std::string& clip, float t);
 std::shared_ptr<const ClipAsset> load_clip_or_throw(const std::string& file, const std::string& what);
 bool is_anim3d_file(const std::string& file);
 float leg_length(const Rig3D& rig, int node);
-// The baked rig of a 3D clip (see anim_view_commands.cpp); `root` may be kNullEntity. `rigArg` is the caller's `rig`.
+// The baked rig of a 3D clip (see anim_view_commands.cpp); `root` may be kNullEntity. `rigArg` is the caller's `rig`; `command` names the caller in errors.
 std::shared_ptr<const SkeletonAsset> rig_for_anim3d_check(Engine::Impl& I, Entity root, const std::string& label,
-                                                          const std::string& rigArg, const Anim3DClip& clip,
-                                                          const Animator* animator, std::string& rigPath,
-                                                          std::vector<std::string>& notes);
+                                                          const std::string& command, const std::string& rigArg,
+                                                          const Anim3DClip& clip, const Animator* animator,
+                                                          std::string& rigPath, std::vector<std::string>& notes);
 
 }  // namespace anim_internal
 
