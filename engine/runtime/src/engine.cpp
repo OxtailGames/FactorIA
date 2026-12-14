@@ -37,6 +37,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
@@ -965,6 +966,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // pose after them: IK2D turns its chains so the tip reaches the target, and what it moves is what gets drawn.
             // The renderer (which deforms skinned sprites from the bones), bounds and the next physics step read the
             // result. The order "clips, then IK, then drawing" is the contract in docs/ANIMATION.md, "Bones and IK".
+            // Puppet2D adds the offsets of its parameters to the bones the clips just posed, so IK2D and the skin see them.
+            update_puppets2d(world, float(fixedDt * scale));
             update_ik2d(world, [this](Vec2 from, Vec2 to, std::int32_t mask, Entity ignore) -> std::optional<Vec2> {
                 RaycastOptions ro;
                 ro.mask = mask;
