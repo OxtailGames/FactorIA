@@ -507,6 +507,10 @@ public:
         return *t;
     }
 
+    // Owned by update_puppets2d (puppet2d.h): the runtime state of every Puppet2D, so a puppet whose component was removed is
+    // noticed and its bones get their pose back. Nothing else touches it.
+    std::shared_ptr<void> puppet2dStates;
+
 private:
     struct Impl;
     // add<T>() of a type the profile did not register: stops with a message that says what to do.

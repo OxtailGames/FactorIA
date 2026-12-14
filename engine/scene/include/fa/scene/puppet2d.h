@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -41,10 +42,13 @@ struct Puppet2DRuntime {
     };
     std::vector<Entry> entries;
     std::vector<Slot> slots;
-    Json key;                  // the `deformations` the lists above were built from
+    Json key;  // the `deformations` the lists above were built from
     bool built = false;
-    bool hasProblems = false;  // some entry could not be resolved: looked up again when the scene gained or lost an entity
+    bool hasProblems =
+        false;           // some entry could not be resolved: looked up again when the scene gained or lost an entity
+    int sinceBuild = 0;  // steps since the lists were built (a problem is looked up again after 30 at the earliest)
     bool warned = false;
+    bool registered = false;  // listed in the table of the World (update_puppets2d)
     std::size_t sceneEntities = 0;
 };
 
@@ -60,7 +64,28 @@ struct Puppet2D {
     float breath = 0.0f;
     float lean = 0.0f;
     Json deformations = Json::array();
-    Puppet2DRuntime rt;
+    // The state of the system, shared with the table of the World (update_puppets2d): a copy of the component starts without one.
+    std::shared_ptr<Puppet2DRuntime> rt = std::make_shared<Puppet2DRuntime>();
+
+    Puppet2D() = default;
+    Puppet2D(const Puppet2D& o)
+        : headTurn(o.headTurn), headTilt(o.headTilt), eyeOpen(o.eyeOpen), browRaise(o.browRaise),
+          mouthOpen(o.mouthOpen), mouthSmile(o.mouthSmile), breath(o.breath), lean(o.lean),
+          deformations(o.deformations) {}
+    Puppet2D& operator=(const Puppet2D& o) {
+        headTurn = o.headTurn;
+        headTilt = o.headTilt;
+        eyeOpen = o.eyeOpen;
+        browRaise = o.browRaise;
+        mouthOpen = o.mouthOpen;
+        mouthSmile = o.mouthSmile;
+        breath = o.breath;
+        lean = o.lean;
+        deformations = o.deformations;
+        return *this;  // the state stays the one of this component: the table is rebuilt when it differs
+    }
+    Puppet2D(Puppet2D&&) = default;
+    Puppet2D& operator=(Puppet2D&&) = default;
 };
 
 // The parameter names, in the order the deformations are applied: "headTurn", "headTilt", "eyeOpen", ...
@@ -74,7 +99,11 @@ std::vector<std::string> puppet2d_problems(const World& world, Entity e);
 
 // Runs on the engine's fixed step after update_animators and before update_ik2d: every Puppet2D adds the offsets its parameters
 // give to the animated local transform of the bones in its table. The offsets are applied on top of the pose the clips left, so
-// they never pile up from step to step. The editor's views call it too, so what they show is what the game plays.
+// they never pile up from step to step. A puppet that is deactivated, or whose component was removed, gives its bones their
+// pose back.
+// Limit: the systems that run after it write the bone again, so an entry whose bone is rotated by an IK2D chain, swung by a
+// SpringBones2D chain or deformed by another Puppet2D is a problem (puppet2d_problems) and is left out; deform the parent of
+// the chain, or move the IK target.
 void update_puppets2d(World& world, float dt);
 
 // Registers Puppet2D (components.cpp, next to the other component groups).

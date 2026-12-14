@@ -6,9 +6,11 @@
 #include <cstring>
 #include <string>
 
+#include "fa/scene/bones2d.h"
 #include "fa/scene/components.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -148,7 +150,8 @@ TEST_CASE("puppet2d: a problem in the table names the pointer, teaches and leave
     p.run();  // the valid entry still works
     CHECK(p.t(p.head).position.x == doctest::Approx(7.0f));
     // a path and an id name a bone too
-    p.pd().deformations = Json::parse(R"([{"param":"breath","bone":"body/head/brow","at":[{"value":1,"rotation":3}]}])");
+    p.pd().deformations =
+        Json::parse(R"([{"param":"breath","bone":"body/head/brow","at":[{"value":1,"rotation":3}]}])");
     CHECK(puppet2d_problems(p.w, p.root).empty());
 }
 
@@ -183,4 +186,104 @@ TEST_CASE("puppet2d: the component survives a save and a load") {
     CHECK(q->mouthOpen == 0.0f);
     CHECK(q->deformations == turn_table());
     CHECK(puppet2d_problems(w2, w2.find_by_id("root")).empty());
+}
+
+TEST_CASE("puppet2d: a deactivated puppet and a removed component give the bones their pose back") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.t(p.head).position = {10, 0, 0};
+    p.run(3);
+    CHECK(p.t(p.head).position.x == doctest::Approx(14.0f));
+    p.w.set_active(p.root, false);
+    p.run();
+    CHECK(p.t(p.head).position.x == doctest::Approx(10.0f));
+    CHECK(p.t(p.head).rotation.z == doctest::Approx(0.0f));
+    CHECK(p.t(p.head).scale.x == doctest::Approx(1.0f));
+    p.w.set_active(p.root, true);
+    p.run(3);
+    CHECK(p.t(p.head).position.x == doctest::Approx(14.0f));
+    p.w.remove<Puppet2D>(p.root);
+    p.run();
+    CHECK(p.t(p.head).position.x == doctest::Approx(10.0f));
+    CHECK(p.t(p.head).rotation.z == doctest::Approx(0.0f));
+    p.run(5);
+    CHECK(p.t(p.head).position.x == doctest::Approx(10.0f));
+}
+
+TEST_CASE("puppet2d: a bone of an IK2D chain is a problem and the pose is the one without the puppet") {
+    float rot[2];
+    for (int with = 0; with < 2; ++with) {
+        Puppet p;
+        const Entity target = p.w.create("target", "target");
+        p.w.get<Transform>(target)->position = {8, 8, 0};
+        IK2D& ik = p.w.add<IK2D>(p.head);
+        ik.target = target;
+        ik.solver = IKSolver::Ccd;
+        ik.chainLength = 2;
+        if (with) {
+            p.pd().deformations = turn_table();
+            p.pd().headTurn = 1.0f;
+            const std::vector<std::string> problems = puppet2d_problems(p.w, p.root);
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0].find("IK2D") != std::string::npos);
+            CHECK(problems[0].find("/deformations/0/bone") != std::string::npos);
+        }
+        for (int i = 0; i < 200; ++i) {
+            update_puppets2d(p.w, 1.0f / 60.0f);
+            update_ik2d(p.w);
+        }
+        rot[with] = p.t(p.head).rotation.z;
+    }
+    CHECK(bits_of(rot[0]) == bits_of(rot[1]));
+}
+
+TEST_CASE("puppet2d: a bone of a SpringBones2D chain is a problem and does not pile up") {
+    float rot[2];
+    for (int with = 0; with < 2; ++with) {
+        Puppet p;
+        p.w.add<SpringBones2D>(p.body);
+        if (with) {
+            p.pd().deformations = turn_table();
+            p.pd().headTurn = 1.0f;
+            const std::vector<std::string> problems = puppet2d_problems(p.w, p.root);
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0].find("SpringBones2D") != std::string::npos);
+        }
+        for (int i = 0; i < 200; ++i) {
+            update_puppets2d(p.w, 1.0f / 60.0f);
+            update_spring_bones2d(p.w, 1.0f / 60.0f);
+        }
+        rot[with] = p.t(p.head).rotation.z;
+        CHECK(std::isfinite(rot[with]));
+    }
+    CHECK(bits_of(rot[0]) == bits_of(rot[1]));
+}
+
+TEST_CASE("puppet2d: a bone already deformed by another Puppet2D is a problem") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.w.add<Puppet2D>(p.body).deformations = turn_table();
+    p.w.get<Puppet2D>(p.body)->headTurn = 1.0f;
+    p.run(100);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));  // one application, not two or a growing sum
+    CHECK(puppet2d_problems(p.w, p.body).size() == 1);
+    CHECK(puppet2d_problems(p.w, p.body)[0].find("Puppet2D") != std::string::npos);
+}
+
+TEST_CASE("puppet2d: a bone destroyed while deformed, and a bone created after the puppet") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.run(3);
+    p.w.destroy_immediate(p.head);
+    p.run(3);  // no crash; the entry has no bone now
+    CHECK(!puppet2d_problems(p.w, p.root).empty());
+    const Entity again = p.bone("head", p.body);
+    p.run(40);  // the lookup is repeated when the scene gained an entity, at most every 30 steps
+    CHECK(puppet2d_problems(p.w, p.root).empty());
+    CHECK(p.t(again).position.x == doctest::Approx(4.0f));
+    p.run(100);
+    CHECK(p.t(again).position.x == doctest::Approx(4.0f));
 }
