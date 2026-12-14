@@ -1,6 +1,7 @@
 // anim2d.generate and the cycle kinds (idle, breath, blink, walk, run) of M106 P5.
 #include <doctest.h>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -21,8 +22,8 @@ using namespace fa::assets_detail;
 namespace {
 
 // A prefab of the template at height 10 world units: bones nested as the template says, IK2D on the template's chains (when
-// `withIk`), their targets as children of the root, a Puppet2D on the root when `puppet`.
-Json prefab_of(const Rig2DTemplate& t, bool withIk, bool puppet = false) {
+// `withIk`; also the hands' when `handIk`), their targets as children of the root, a Puppet2D on the root when `puppet`.
+Json prefab_of(const Rig2DTemplate& t, bool withIk, bool puppet = false, bool handIk = false) {
     const double H = 10.0, W = t.aspect * H;
     auto wx = [&](const Rig2DBoneDef& b) { return (b.x - 0.5) * W; };
     auto wy = [&](const Rig2DBoneDef& b) { return (1.0 - b.y) * H; };
@@ -44,7 +45,7 @@ Json prefab_of(const Rig2DTemplate& t, bool withIk, bool puppet = false) {
              {"Bone2D", Json::object({{"length", b.length * H}, {"minAngle", b.minAngle}, {"maxAngle", b.maxAngle}})}});
         if (withIk)
             for (const Rig2DIkDef& d : t.ik)
-                if (d.bone == b.name && d.byDefault)
+                if (d.bone == b.name && (d.byDefault || (handIk && d.kind == "hand")))
                     comps["IK2D"] =
                         Json::object({{"target", d.target}, {"bend", d.bendNegative ? "negative" : "positive"}});
         nodes[b.name] = Json::object({{"name", b.name}, {"components", comps}});
@@ -65,22 +66,31 @@ Json prefab_of(const Rig2DTemplate& t, bool withIk, bool puppet = false) {
         if (b.parent.empty()) kids.push_back(build(b.name));
     if (withIk)
         for (const Rig2DIkDef& d : t.ik)
-            if (d.byDefault) {
+            if (d.byDefault || (handIk && d.kind == "hand")) {
                 const Rig2DBoneDef& tip = *t.find(d.bone);
-                // the target sits at the tip of the chain: its x is the joint of the foot, its y the ground
+                // the target sits at the tip of the chain: its x is the joint of the foot, its y the ground (a hand of a humanoid:
+                // where the hand bone starts)
+                double tx = wx(tip), ty = 0;
+                if (!d.byDefault)
+                    for (const Rig2DBoneDef& c : t.bones)
+                        if (c.parent == d.bone) {
+                            tx = wx(c);
+                            ty = wy(c);
+                        }
                 kids.push_back(Json::object(
                     {{"name", d.target},
                      {"components",
-                      Json::object({{"Transform", Json::object({{"position", Json::array({wx(tip), 0, 0})}})}})}}));
+                      Json::object({{"Transform", Json::object({{"position", Json::array({tx, ty, 0})}})}})}}));
             }
     root["children"] = kids;
     return Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
 }
 
 struct Gen : AssetsProject {
-    void rig(const std::string& id, bool withIk = true, bool puppet = false, const std::string& name = "hero") {
+    void rig(const std::string& id, bool withIk = true, bool puppet = false, const std::string& name = "hero",
+             bool handIk = false) {
         write_all(file("prefabs/" + name + ".prefab.json"),
-                  prefab_of(*find_rig2d_template(id), withIk, puppet).dump(2));
+                  prefab_of(*find_rig2d_template(id), withIk, puppet, handIk).dump(2));
     }
     Json clip(const std::string& rel) const { return parse_json(read_all(file(rel)), rel).value(); }
     CommandResult make(const std::string& kind, const Json& params = Json::object(), const std::string& out = "",
@@ -355,7 +365,7 @@ TEST_CASE("anim2d.generate idle, breath and blink") {
     Gen p;
     p.rig("humanoid_side");
     for (const char* kind : {"idle", "breath"}) {
-        CAPTURE(kind);
+        CAPTURE(std::string(kind));
         p.made(kind);
         const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
         check_parses(clip);
@@ -482,37 +492,39 @@ TEST_CASE("anim2d.generate walk and run: the hips sink enough that every planted
     const double H = 10.0, L = (t.find("leg_upper_l")->length + t.find("leg_lower_l")->length) * H;
     const double restY = (1.0 - t.find("hips")->y) * H;
     for (const char* kind : {"walk", "run"})
-        for (const double stride : {-1.0, 1.5}) {
-            Gen p;
-            p.rig("humanoid_side");
-            Json params = Json::object();
-            if (stride > 0) params["stride"] = stride;
-            p.made(kind, params);
-            const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
-            const Json* hips = find_track(clip, "hips", "position.y");
-            REQUIRE(hips != nullptr);
-            int planted = 0;
-            for (const char* target : {"ik_foot_l", "ik_foot_r"}) {
-                const Json& xs = (*find_track(clip, target, "position.x"))["keys"];
-                const Json& ys = (*find_track(clip, target, "position.y"))["keys"];
-                double lo = 1e9, hi = -1e9;
-                for (const Json& k : xs) {
-                    lo = std::min(lo, k["value"].get<double>());
-                    hi = std::max(hi, k["value"].get<double>());
+        for (const double stride : {-1.0, 1.5})
+            for (const double bounce : {1.0, 0.0}) {  // bounce 0: the hips still sink as far as a planted foot needs
+                Gen p;
+                p.rig("humanoid_side");
+                Json params = Json::object({{"bounce", bounce}});
+                if (stride > 0) params["stride"] = stride;
+                p.made(kind, params);
+                const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
+                const Json* hips = find_track(clip, "hips", "position.y");
+                REQUIRE(hips != nullptr);
+                int planted = 0;
+                for (const char* target : {"ik_foot_l", "ik_foot_r"}) {
+                    const Json& xs = (*find_track(clip, target, "position.x"))["keys"];
+                    const Json& ys = (*find_track(clip, target, "position.y"))["keys"];
+                    double lo = 1e9, hi = -1e9;
+                    for (const Json& k : xs) {
+                        lo = std::min(lo, k["value"].get<double>());
+                        hi = std::max(hi, k["value"].get<double>());
+                    }
+                    for (std::size_t i = 0; i < xs.size(); ++i) {
+                        if (ys[i]["value"].get<double>() > 1e-6) continue;  // swinging: in the air
+                        ++planted;
+                        const double x = xs[i]["value"].get<double>() - (lo + hi) * 0.5;
+                        const double drop = restY - (*hips)["keys"][i]["value"].get<double>();
+                        CAPTURE(std::string(kind));
+                        CAPTURE(stride);
+                        CAPTURE(bounce);
+                        CAPTURE(i);
+                        CHECK(std::sqrt(x * x + (L - drop) * (L - drop)) <= L + 2e-3);
+                    }
                 }
-                for (std::size_t i = 0; i < xs.size(); ++i) {
-                    if (ys[i]["value"].get<double>() > 1e-6) continue;  // swinging: in the air
-                    ++planted;
-                    const double x = xs[i]["value"].get<double>() - (lo + hi) * 0.5;
-                    const double drop = restY - (*hips)["keys"][i]["value"].get<double>();
-                    CAPTURE(kind);
-                    CAPTURE(stride);
-                    CAPTURE(i);
-                    CHECK(std::sqrt(x * x + (L - drop) * (L - drop)) <= L + 2e-3);
-                }
+                CHECK(planted > 10);
             }
-            CHECK(planted > 10);
-        }
 }
 
 TEST_CASE("anim2d.generate: the undo restores the file and the assets.json record (a new clip, an overwrite)") {
@@ -537,6 +549,7 @@ TEST_CASE("anim2d.generate: the undo restores the file and the assets.json recor
     const Json first = p.made("walk");
     REQUIRE(p.exists(rel));
     CHECK(p.manifest()["assets"][rel]["provenance"]["recipe"]["command"] == "anim2d.generate");
+    CHECK(p.manifest()["assets"][rel]["provenance"]["kind"] == "anim2d");
     const CommandResult undo1 = call("anim.restore", first["undo"]["args"]);
     REQUIRE_MESSAGE(undo1.ok, undo1.error.dump());
     CHECK_FALSE(p.exists(rel));
@@ -608,7 +621,7 @@ TEST_CASE("anim2d.generate actions: every kind on every template plays once, sta
     for (const char* templ : {"humanoid_side", "humanoid_front", "quadruped", "bird"})
         for (const bool ik : {true, false})
             for (int k = 0; k < 4; ++k) {
-                CAPTURE(templ);
+                CAPTURE(std::string(templ));
                 CAPTURE(ik);
                 CAPTURE(kinds[k]);
                 Gen p;
@@ -649,7 +662,7 @@ TEST_CASE("anim2d.generate death: the last key stays, the figure sinks to the gr
     const Json& keys = (*find_track(clip, "hips", "position.y"))["keys"];
     const double rest = keys[0]["value"].get<double>();
     CHECK(keys[keys.size() - 1]["value"].get<double>() < rest - 3.0);  // a 10 unit figure: the hips go down
-    // still from 85% of the clip on: the last four keys are the same
+    // still from 85% of the clip on: the last three keys are the same
     for (std::size_t i = keys.size() - 3; i < keys.size(); ++i) CHECK(keys[i]["value"] == keys.back()["value"]);
     // the direction decides the sign of the fall
     CHECK(key_value(clip, "hips", "rotation.z", 20) < 90.0);
@@ -658,13 +671,23 @@ TEST_CASE("anim2d.generate death: the last key stays, the figure sinks to the gr
     CHECK(key_value(back, "hips", "rotation.z", 20) > 90.0);
     CHECK(key_value(back, "hips", "position.x", 20) < 0.0);
     CHECK(key_value(clip, "hips", "position.x", 20) > 0.0);
+    // the feet are planted while it staggers: the hips never go above the rest height
+    for (const char* templ : {"humanoid_side", "humanoid_front", "quadruped", "bird"}) {
+        CAPTURE(std::string(templ));
+        Gen d;
+        d.rig(templ);
+        d.made("death");
+        const Json dead = d.clip("anim/hero_death.anim.json");
+        const Json& ys = (*find_track(dead, "hips", "position.y"))["keys"];
+        for (const Json& k : ys) CHECK(k["value"].get<double>() <= ys[0]["value"].get<double>() + 1e-9);
+    }
 }
 
 TEST_CASE("anim2d.generate jump: the hips rise by the height, and a foot on the ground always reaches its target") {
     const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
     const double L = (t.find("leg_upper_l")->length + t.find("leg_lower_l")->length) * 10.0;
     for (const char* templ : {"humanoid_side", "humanoid_front", "quadruped", "bird"}) {
-        CAPTURE(templ);
+        CAPTURE(std::string(templ));
         Gen p;
         p.rig(templ);
         const Json r = p.made("jump", {{"height", 1.0}, {"crouch", 0.3}});
@@ -708,7 +731,7 @@ TEST_CASE("anim2d.generate attack and hit: side, from and swing change the direc
     Gen p;
     p.rig("humanoid_side");
     const double rest = [&] {
-        p.made("attack");
+        p.made("attack", {{"side", "right"}});
         return key_value(p.clip("anim/hero_attack.anim.json"), "hips/spine/chest/arm_upper_r", "rotation.z", 0);
     }();
     const Json right = p.clip("anim/hero_attack.anim.json");
@@ -764,11 +787,122 @@ TEST_CASE("anim2d.generate attack and hit: side, from and swing change the direc
           key_value(fright, "hips/spine/chest/arm_upper_r", "rotation.z", 0) - 50.0);
 }
 
+// ---- the geometry of a clip: where a shoulder or hip is at a key, from the rest pose and the keyed tracks ----
+struct Fk {
+    const Rig2D& rig;
+    const Json& clip;
+    double val(const std::string& path, const char* field, int k, double rest) const {
+        const Json* t = k < 0 ? nullptr : find_track(clip, path, field);  // k -1: the rest pose
+        return t ? (*t)["keys"][std::size_t(k)]["value"].get<double>() : rest;
+    }
+    std::array<double, 3> joint(const Rig2DBoneInfo& b, int k) const {
+        std::vector<const Rig2DBoneInfo*> chain;
+        for (const Rig2DBoneInfo* c = &b; c;
+             c = c->parentIndex >= 0 ? &rig.bones[std::size_t(c->parentIndex)] : nullptr)
+            chain.push_back(c);
+        double x = 0, y = 0, a = 0;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const double lx = val((*it)->path, "position.x", k, (*it)->x),
+                         ly = val((*it)->path, "position.y", k, (*it)->y);
+            const double r = a * 3.14159265358979 / 180.0;
+            x += std::cos(r) * lx - std::sin(r) * ly;
+            y += std::sin(r) * lx + std::cos(r) * ly;
+            a += val((*it)->path, "rotation.z", k, (*it)->rotation);
+        }
+        return {x, y, a};
+    }
+    // How far the target of an IK chain is beyond the reach of its two bones (negative: inside it), at key k.
+    double overreach(const Rig2DIkChain& ik, int k) const {
+        const Rig2DBoneInfo& low = rig.bones[std::size_t(ik.boneIndex)];
+        const Rig2DBoneInfo& up = rig.bones[std::size_t(low.parentIndex)];
+        const auto sh = joint(up, k);
+        const double tx = val(ik.targetPath, "position.x", k, ik.targetX),
+                     ty = val(ik.targetPath, "position.y", k, ik.targetY);
+        return std::hypot(tx - sh[0], ty - sh[1]) - (up.length + low.length);
+    }
+};
+
+// Every IK chain of the rig (`kind` "" = all) reaches its target at every key of the clip.
+void check_reach(const std::string& dir, const Json& clip, const std::string& kind, double eps = 0.02) {
+    auto rig = read_rig2d(dir, "prefabs/hero.prefab.json", std::nullopt);
+    REQUIRE_MESSAGE(rig.ok(), rig.error().message);
+    const Fk fk{rig.value(), clip};
+    const Rig2D& r = rig.value();
+    int checked = 0;
+    for (const Rig2DIkChain& ik : r.ik) {
+        if (!kind.empty() && ik.kind != kind) continue;
+        CAPTURE(ik.target);
+        for (int k = 0; k <= 20; ++k) {
+            CAPTURE(k);
+            CHECK(fk.overreach(ik, k) <= std::max(0.0, fk.overreach(ik, -1)) + eps);
+        }
+        ++checked;
+    }
+    CHECK(checked > 0);
+}
+
+TEST_CASE("anim2d.generate actions: a hand IK target follows the shoulder, so the arm never has to stretch") {
+    for (const char* templ : {"humanoid_side", "humanoid_front"})
+        for (const char* kind : {"walk", "run", "jump", "attack", "hit", "death"}) {
+            CAPTURE(std::string(templ));
+            CAPTURE(std::string(kind));
+            Gen p;
+            p.rig(templ, true, false, "hero", true);
+            p.made(kind);
+            const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
+            if (std::string(kind) == "walk" || std::string(kind) == "run") {
+                // the cycles key 16 or 24 steps: check the arms at their own keys
+                auto rig = read_rig2d(p.dir, "prefabs/hero.prefab.json", std::nullopt);
+                REQUIRE(rig.ok());
+                const Fk fk{rig.value(), clip};
+                const std::size_t n = (*find_track(clip, "hips", "position.y"))["keys"].size();
+                for (const Rig2DIkChain& ik : rig.value().ik)
+                    if (ik.kind == "hand")
+                        for (std::size_t k = 0; k < n; ++k)
+                            CHECK(fk.overreach(ik, int(k)) <= std::max(0.0, fk.overreach(ik, -1)) + 0.02);
+            } else {
+                check_reach(p.dir, clip, "hand");
+            }
+        }
+}
+
+TEST_CASE(
+    "anim2d.generate attack and hit: every foot and paw on its IK target reaches it, the quadruped's front legs too") {
+    for (const char* templ : {"humanoid_side", "humanoid_front", "quadruped", "bird"})
+        for (const char* kind : {"attack", "hit"}) {
+            CAPTURE(std::string(templ));
+            CAPTURE(std::string(kind));
+            Gen p;
+            p.rig(templ);
+            p.made(kind, std::string(kind) == "hit" ? Json({{"force", 2.0}}) : Json::object());
+            check_reach(p.dir, p.clip(std::string("anim/hero_") + kind + ".anim.json"), "");
+            if (std::string(kind) == "hit") {
+                p.made(kind, {{"from", "back"}, {"force", 2.0}});
+                check_reach(p.dir, p.clip("anim/hero_hit.anim.json"), "");
+            }
+        }
+}
+
+TEST_CASE("anim2d.generate without IK: a front view keeps its legs straight, whatever the action") {
+    for (const char* kind : {"jump", "attack", "hit", "death"}) {
+        CAPTURE(std::string(kind));
+        Gen p;
+        p.rig("humanoid_front", false);
+        p.made(kind);
+        const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
+        for (const char* path : {"hips/leg_upper_l/leg_lower_l", "hips/leg_upper_r/leg_lower_r"}) {
+            const Json* t = find_track(clip, path, "rotation.z");
+            if (!t) continue;
+            for (const Json& k : (*t)["keys"]) CHECK(k["value"] == (*t)["keys"][0]["value"]);
+        }
+    }
+}
+
 TEST_CASE("anim2d.generate actions: a chain and a rig without legs get errors that say what the kind accepts") {
     Gen c;
     c.rig("chain");
     for (const char* kind : {"jump", "attack", "hit", "death"}) {
-        CAPTURE(kind);
+        CAPTURE(std::string(kind));
         const CommandResult bad = c.make(kind);
         REQUIRE_FALSE(bad.ok);
         const std::string e = bad.error.dump();

@@ -97,9 +97,22 @@ double reach_drop(const std::vector<Leg>& legs, double dx) {
     return need;
 }
 
+// How far the hips must go down at step `i` so the front legs of a quadruped (arm bones, with the paw on the ground) still reach it
+// once the torso above the hips has turned: the shoulder rises (or moves aside) with the spine. Call it after the bones above
+// the shoulders are keyed and before the hips are.
+double shoulder_need(const Sampler& s, const std::vector<Leg>& legs, int i) {
+    double need = 0;
+    for (const Leg& l : legs) {
+        if (!l.isArm) continue;
+        const Sampler::Pose c = s.carried(*l.up, i);
+        need = std::max(need, std::max(0.0, c.y) + reach_drop({l}, std::abs(c.x)));
+    }
+    return need;
+}
+
 // Keys the legs for hips lowered by `depth(i)` (world units, >= 0) and the feet lifted by `lift(i)`: the targets of an IK2D
-// chain follow (their height by `lift`, their x by `slide`); without IK the legs fold, thigh and knee as a symmetric squat
-// (knee bend 2a with the hips down by len * (1 - cos a)), the foot kept flat. `tuck` (degrees) folds the legs in the air.
+// chain follow (their height by `lift`, their x by `slide`); without IK the legs of a side view fold, thigh and knee as a symmetric squat
+// (knee bend 2a with the hips down by len * (1 - cos a)), the foot kept flat (a front view without IK keeps its legs straight). `tuck` (degrees) folds the legs in the air.
 template <class Depth, class Lift, class Tuck, class Slide>
 void key_legs(Sampler& s, const std::vector<Leg>& legs, bool front, Depth depth, Lift lift, Tuck tuck, Slide slide) {
     for (const Leg& l : legs) {
@@ -108,20 +121,23 @@ void key_legs(Sampler& s, const std::vector<Leg>& legs, bool front, Depth depth,
             if (!front) s.target(*l.ik, 'x', slide);
             continue;
         }
+        if (front)
+            continue;  // seen from the front a leg is a vertical bar: folding the knee would swing the foot sideways
         const int knee = s.bend_dir(*l.low, l.isArm ? 1 : -1);
         const double len = l.length();
         auto fold = [=](int i) {  // degrees of thigh swing
             const double d = std::min(depth(i), 0.9 * len);
             return (d <= 1e-9 ? 0.0 : deg_of(det::acos(std::clamp(1.0 - d / len, -1.0, 1.0)))) + tuck(i);
         };
-        if (!front) s.rot(l.up->name, [=](int i) { return -knee * fold(i); });
+        s.rot(l.up->name, [=](int i) { return -knee * fold(i); });
         s.rot(l.low->name, [=](int i) { return knee * 2.0 * fold(i); });
-        if (!front) s.rot(l.end, [=](int i) { return -knee * fold(i); });  // the foot stays flat
+        s.rot(l.end, [=](int i) { return -knee * fold(i); });  // the foot stays flat
     }
 }
 
 // An arm of a humanoid: its upper bone swings to `deg(i)` degrees from hanging down (positive = forwards in a side view, outwards
-// and up in a front view), the elbow bends by `bend(i)`; an IK2D hand follows the same swing.
+// and up in a front view), the elbow bends by `bend(i)`; an IK2D hand follows the same swing and the movement of the shoulder
+// (the hips and the bones above the arm must be keyed before this is called).
 template <class Deg, class Bend>
 void key_arm(Sampler& s, const Anim2DRequest& q, bool front, char side, Deg deg, Bend bend) {
     const std::string sfx = std::string("_") + side;
@@ -131,8 +147,9 @@ void key_arm(Sampler& s, const Anim2DRequest& q, bool front, char side, Deg deg,
     const double sg = front ? side_sign(*up) : 1.0;
     if (const Rig2DIkChain* hand = low ? q.rig.find_ik(low->name) : nullptr) {
         const double R = up->length + low->length;
-        s.target(*hand, 'x', [=](int i) { return sg * R * sn(rad_of(deg(i))); });
-        s.target(*hand, 'y', [=](int i) { return R * (1.0 - cs(rad_of(deg(i)))); });
+        // the target is a child of the prefab root: it carries the shoulder along with the hips and turns with the torso
+        s.target(*hand, 'x', [&s, up, R, sg, deg](int i) { return s.hand_shift(*up, R, i, sg * deg(i)).x; });
+        s.target(*hand, 'y', [&s, up, R, sg, deg](int i) { return s.hand_shift(*up, R, i, sg * deg(i)).y; });
         return;
     }
     s.rot(up->name, [=](int i) { return sg * deg(i); });
@@ -218,7 +235,7 @@ Result<Json> make_attack(const Anim2DRequest& q) {
     const Rig2DBoneInfo* hips = s.bone("hips");
     const std::vector<Leg> legs = legs_of(s, q);
     if (!hips || legs.empty()) return missing_bones(q, "attack", "a hips bone and leg bones (leg_upper_l, ...)");
-    const bool right = q.params.value("side", std::string("right")) == "right";
+    const bool right = q.params.value("side", std::string("left")) == "right";
     const double swing = num(q, "swing");
     const double L = mean_length(legs);
     auto u_of = [](int i) { return double(i) / kSteps; };
@@ -229,11 +246,14 @@ Result<Json> make_attack(const Anim2DRequest& q) {
     // the hips step into the blow (a side view); a planted foot needs them lower the further they go
     const double step = 0.1 * L;
     auto hips_x = [&](int i) { return front || !humanoid ? 0.0 : step * b(i); };
-    s.pos(hips->name, 'y', [&](int i) { return -(front || !humanoid ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))); });
-    if (humanoid && !front) s.pos(hips->name, 'x', hips_x);
-    key_legs(
-        s, legs, front, [&](int i) { return front || !humanoid ? 0.0 : reach_drop(legs, std::abs(hips_x(i))); },
-        [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
+    auto drop = [&](int i) {
+        return (front || !humanoid ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))) + shoulder_need(s, legs, i);
+    };
+    auto place_hips = [&]() {  // after the torso is keyed: the shoulders' rise with the spine sinks the hips
+        s.pos(hips->name, 'y', [&](int i) { return -drop(i); });
+        if (humanoid && !front) s.pos(hips->name, 'x', hips_x);
+        key_legs(s, legs, front, drop, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
+    };
 
     if (humanoid) {
         // the sign of a back-swing: a side view swings forward (+) and back (-); a front view raises the arm outwards and chops
@@ -243,13 +263,6 @@ Result<Json> make_attack(const Anim2DRequest& q) {
             front ? Pts{{0, 0}, {0.3, 70}, {0.5, 10}, {1, 0}} : Pts{{0, 0}, {0.3, 60}, {0.5, 5}, {0.65, 20}, {1, 0}};
         const Pts otherPts =
             front ? Pts{{0, 0}, {0.3, 10}, {0.5, 20}, {1, 0}} : Pts{{0, 0}, {0.3, 15}, {0.5, -20}, {1, 0}};
-        const char mainSide = right ? 'r' : 'l', otherSide = right ? 'l' : 'r';
-        key_arm(
-            s, q, front, mainSide, [&](int i) { return curve(u_of(i), armPts); },
-            [&](int i) { return curve(u_of(i), elbowPts); });
-        key_arm(
-            s, q, front, otherSide, [&](int i) { return curve(u_of(i), otherPts); },
-            [&](int i) { return curve(u_of(i), Pts{{0, 0}, {0.3, 10}, {0.65, 10}, {1, 0}}); });
         if (!front) {
             s.rot("spine", [&](int i) { return -12.0 * b(i); });
             s.rot("chest", [&](int i) { return -10.0 * b(i); });
@@ -259,6 +272,14 @@ Result<Json> make_attack(const Anim2DRequest& q) {
             s.rot("chest", [&](int i) { return sg * 8.0 * b(i); });
             s.rot("head", [&](int i) { return -sg * 4.0 * b(i); });
         }
+        place_hips();
+        const char mainSide = right ? 'r' : 'l', otherSide = right ? 'l' : 'r';
+        key_arm(
+            s, q, front, mainSide, [&](int i) { return curve(u_of(i), armPts); },
+            [&](int i) { return curve(u_of(i), elbowPts); });
+        key_arm(
+            s, q, front, otherSide, [&](int i) { return curve(u_of(i), otherPts); },
+            [&](int i) { return curve(u_of(i), Pts{{0, 0}, {0.3, 10}, {0.65, 10}, {1, 0}}); });
     } else {
         // a quadruped or a bird strikes with the head: the neck rears back, then snaps forward and down
         s.rot("neck", [&](int i) { return -0.5 * swing * b(i) * (b(i) < 0 ? 0.5 : 1.0); });
@@ -266,6 +287,7 @@ Result<Json> make_attack(const Anim2DRequest& q) {
         s.rot("chest", [&](int i) { return -5.0 * b(i); });
         s.rot("spine", [&](int i) { return -4.0 * b(i); });
         for (const char* tail : {"tail_1", "tail_2", "tail_3"}) s.rot(tail, [&](int i) { return 8.0 * b(i); });
+        place_hips();
     }
     return finish(q, "attack", s, Json::object({{"side", right ? "right" : "left"}}));
 }
@@ -292,11 +314,9 @@ Result<Json> make_hit(const Anim2DRequest& q) {
     const double dx = 0.12 * L * force;
     auto hips_x = [&](int i) { return front ? 0.0 : -dir * dx * a(i); };
     auto dip = [&](int i) {
-        return (front ? 0.06 * L * force * a(i) : 0.0) + (front ? 0.0 : reach_drop(legs, std::abs(hips_x(i))));
+        return (front ? 0.06 * L * force * a(i) : 0.0) + (front ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))) +
+               shoulder_need(s, legs, i);
     };
-    s.pos(hips->name, 'y', [&](int i) { return -dip(i); });
-    if (!front) s.pos(hips->name, 'x', hips_x);
-    key_legs(s, legs, front, dip, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
     if (!front) {
         s.rot("spine", [&](int i) { return dir * 8.0 * force * a(i); });
         s.rot("chest", [&](int i) { return dir * 7.0 * force * a(i); });
@@ -309,6 +329,10 @@ Result<Json> make_hit(const Anim2DRequest& q) {
     if (q.tmpl.id == "quadruped" || q.tmpl.id == "bird")
         for (const char* tail : {"tail_1", "tail_2", "tail_3"})
             s.rot(tail, [&](int i) { return dir * 10.0 * force * g(i); });
+    // the torso is keyed: the hips go down as far as the legs need, then the arms follow the shoulders
+    s.pos(hips->name, 'y', [&](int i) { return -dip(i); });
+    if (!front) s.pos(hips->name, 'x', hips_x);
+    key_legs(s, legs, front, dip, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
     if (humanoid)
         for (char side : {'l', 'r'})
             key_arm(
@@ -338,7 +362,7 @@ Result<Json> make_death(const Anim2DRequest& q) {
     };
     auto u_of = [](int i) { return double(i) / kSteps; };
     const double sink = 0.85 * hipH;
-    const Pts sinkPts = {{0, 0}, {0.1, 0.03 * hipH}, {0.65, -sink}, {0.75, -sink * 0.93}, {0.85, -sink}, {1, -sink}};
+    const Pts sinkPts = {{0, 0}, {0.1, 0}, {0.65, -sink}, {0.75, -sink * 0.93}, {0.85, -sink}, {1, -sink}};
     auto hips_y = [&](int i) { return curve(u_of(i), sinkPts); };
     const double slide = (front || !humanoid) ? 0.0 : -s_ * 0.22 * H;
     auto hips_x = [&](int i) { return curve(u_of(i), fall(slide, 0.1)); };
@@ -407,11 +431,14 @@ void add_anim2d_action_kinds(std::vector<Anim2DKind>& kinds) {
               anim2d_number(
                   "swing", 100, 20, 160,
                   "Degrees the striking arm sweeps from hanging down to the end of the blow (a side view: forwards "
-                  "from the wind-up behind the body). A quadruped or a bird strikes with the neck and head, which "
+                  "from the wind-up behind the body). Ignored by humanoid_front, whose arm chops outwards and down "
+                  "by a fixed pose. A quadruped or a bird strikes with the neck and head, which "
                   "sweep half of it."),
-              anim2d_choice("side", "right", {"left", "right"},
-                            "The striking arm of a humanoid (`_l` is the character's own left); the other arm counter-"
-                            "balances. Ignored by a quadruped and a bird.")},
+              anim2d_choice("side", "left", {"left", "right"},
+                            "The striking arm of a humanoid; the other arm counter-balances. `_l` is the near limb in "
+                            "humanoid_side (so the default `left` strikes with the near arm; `right` strikes with the "
+                            "far one) and the character's own left in humanoid_front. Ignored by a quadruped and a "
+                            "bird.")},
              make_attack));
     kinds.push_back(kind(
         "hit", "A short recoil from a blow and back to the pose, once.", 0.35,

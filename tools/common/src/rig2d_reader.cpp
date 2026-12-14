@@ -8,6 +8,7 @@
 #include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_fs.h"
 #include "rig2d_internal.h"
 #include "util.h"
 
@@ -27,6 +28,7 @@ const Rig2DIkChain* Rig2D::find_ik(std::string_view boneName) const {
 
 namespace {
 
+constexpr double kPi = 3.14159265358979;
 constexpr int kMaxDepth = 64;
 constexpr std::size_t kMaxEntities = 4096;
 
@@ -71,7 +73,9 @@ struct Walker {
 
     explicit Walker(std::string p, Rig2D& r) : prefab(std::move(p)), rig(r) {}
 
-    void walk(const Json& node, const std::string& parentPath, int parentEnt, int parentBone, int depth) {
+    // `ptr` is the JSON pointer of `node` in the prefab file ("/entity", "/entity/children/2"), for the errors.
+    void walk(const Json& node, const std::string& ptr, const std::string& parentPath, int parentEnt, int parentBone,
+              int depth) {
         if (!error.empty()) return;
         if (depth > kMaxDepth || ents.size() >= kMaxEntities) {
             error = std::format("{}: the entity tree is deeper than {} levels or has more than {} entities", prefab,
@@ -79,12 +83,12 @@ struct Walker {
             return;
         }
         if (!node.is_object()) {
-            error = std::format("{}: an entity is not an object", prefab);
+            error = std::format("{} {}: an entity is not an object", prefab, ptr);
             return;
         }
         Ent e;
         if (node.contains("name") && !node["name"].is_string()) {
-            error = std::format("{} {}/name: must be a string, got {}. Name every entity.", prefab, parentPath,
+            error = std::format("{} {}/name: must be a string, got {}. Name every entity.", prefab, ptr,
                                 describe_json_value(node["name"]));
             return;
         }
@@ -110,7 +114,7 @@ struct Walker {
             py = p.wy;
             pa = p.wa;
         }
-        const double rad = pa * 3.14159265358979 / 180.0;
+        const double rad = pa * kPi / 180.0;
         const double c = double(det::cos(float(rad))), s = double(det::sin(float(rad)));
         e.wx = px + c * e.x - s * e.y;
         e.wy = py + s * e.x + c * e.y;
@@ -151,8 +155,9 @@ struct Walker {
         ents.push_back(e);
         const std::string myPath = ents[std::size_t(me)].path;  // a copy: `ents` grows below
         if (node.contains("children") && node["children"].is_array())
-            for (const Json& kid : node["children"])
-                walk(kid, myPath, me, boneHere >= 0 ? boneHere : parentBone, depth + 1);
+            for (std::size_t k = 0; k < node["children"].size(); ++k)
+                walk(node["children"][k], std::format("{}/children/{}", ptr, k), myPath, me,
+                     boneHere >= 0 ? boneHere : parentBone, depth + 1);
     }
 };
 
@@ -160,14 +165,15 @@ struct Walker {
 
 Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefabPath,
                          std::optional<std::string> templateId) {
-    namespace stdfs = std::filesystem;
     auto norm = fs::normalize_checked(prefabPath);
     if (!norm.ok() || norm->empty())
         return make_error(std::format("rig2d: '{}' is not a path inside the project", prefabPath),
                           "Give the prefab's project-relative path, e.g. \"prefabs/hero.prefab.json\".");
-    const std::u8string rel8(norm->begin(), norm->end());
-    const stdfs::path abs = stdfs::path(projectDir) / stdfs::path(rel8);
-    auto text = tooling_detail::read_file(abs);
+    // resolve_project_path refuses ".." and a symbolic link that leads out of the project, as every other reader does
+    auto abs = resolve_project_path(projectDir, *norm);
+    if (!abs.ok())
+        return make_error(std::format("rig2d: '{}' cannot be read: {}", *norm, abs.error().message), abs.error().hint);
+    auto text = tooling_detail::read_file(*abs);
     if (!text)
         return make_error(std::format("rig2d: the rig prefab '{}' does not exist", *norm),
                           "rig2d.create writes one; the path is project-relative, e.g. \"prefabs/hero.prefab.json\".");
@@ -184,7 +190,7 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
     rig.puppetEyeOpen = root.contains("components") && root["components"].is_object() &&
                         root["components"].contains("Puppet2D") && root["components"]["Puppet2D"].is_object();
     Walker w(*norm, rig);
-    w.walk(root, "", -1, -1, 0);
+    w.walk(root, "/entity", "", -1, -1, 0);
     if (!w.error.empty()) return make_error(w.error, "Fix the prefab (or run rig2d.create again).");
     if (rig.bones.empty())
         return make_error(std::format("{}: no entity has a Bone2D component, so it is not a rig", *norm),
@@ -194,7 +200,7 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
     rig.minX = rig.minY = 1e30;
     rig.maxX = rig.maxY = -1e30;
     for (const Rig2DBoneInfo& b : rig.bones) {
-        const double rad = b.worldAngle * 3.14159265358979 / 180.0;
+        const double rad = b.worldAngle * kPi / 180.0;
         const double tx = b.worldX + b.length * double(det::cos(float(rad)));
         const double ty = b.worldY + b.length * double(det::sin(float(rad)));
         for (auto [px, py] : {std::pair{b.worldX, b.worldY}, std::pair{tx, ty}}) {
@@ -229,7 +235,7 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
         if (id.rfind("humanoid", 0) == 0 || id == "quadruped") {
             const int sp = rig.find_bone("spine");
             if (sp >= 0) {
-                const double a = rig.bones[std::size_t(sp)].worldAngle * 3.14159265358979 / 180.0;
+                const double a = rig.bones[std::size_t(sp)].worldAngle * kPi / 180.0;
                 const bool horizontal = std::abs(double(det::cos(float(a)))) > std::abs(double(det::sin(float(a))));
                 if (horizontal)
                     id = "quadruped";

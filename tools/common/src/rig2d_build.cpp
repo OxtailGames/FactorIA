@@ -14,6 +14,7 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 #include "fa/scene/serialize.h"
 #include "image_edit.h"
@@ -109,7 +110,7 @@ struct PuppetRule {
 
 // What a world offset (dx, dy) is in the frame of a parent whose x axis points at `parentAngle` degrees.
 Pt in_parent_frame(double parentAngle, double dx, double dy) {
-    const double rad = parentAngle * kPi / 180.0, c = std::cos(rad), s = std::sin(rad);
+    const double rad = parentAngle * kPi / 180.0, c = det::f64::cos(rad), s = det::f64::sin(rad);
     return {dx * c + dy * s, -dx * s + dy * c};
 }
 
@@ -148,12 +149,14 @@ Json build_puppet_table(const Rig2DTemplate& tmpl, const std::vector<Node>& node
     const bool front = tmpl.facing == "front";
 
     std::vector<PuppetRule> rules;
-    // the head turns: a small rotation, and in a front view the head and the face parts slide sideways (x is the world's)
+    // the head turns: a small rotation, and in a front view the head and the face parts slide sideways (x is the world's).
+    // headTurn -1 moves the head and face toward +x (the viewer's right), +1 toward -x. In a front view the
+    // head leans the way it slides (clockwise = negative rotation when it slides to +x), so the tilt and the slide agree.
     rules.push_back({"headTurn",
                      {"head"},
-                     {{-1, front ? 0.2 * unit : 0.0, 0, front ? 4.0 : 6.0},
+                     {{-1, front ? 0.2 * unit : 0.0, 0, front ? -4.0 : 6.0},
                       {0},
-                      {1, front ? -0.2 * unit : 0.0, 0, front ? -4.0 : -6.0}}});
+                      {1, front ? -0.2 * unit : 0.0, 0, front ? 4.0 : -6.0}}});
     for (const char* face : {"eye_l", "nose", "mouth"})
         rules.push_back(
             {"headTurn", {face}, {{-1, 0.35 * unit, 0}, {0}, {1, -0.35 * unit, 0}}, std::string(face) == "eye_l"});
@@ -355,11 +358,12 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
         if (n.part < 0) continue;
         const Rig2DBoneDef& d = *n.def;
         const double rad = d.angle * kPi / 180.0;
-        const double tipX = d.x + d.length * std::cos(rad) / tmpl.aspect, tipY = d.y - d.length * std::sin(rad);
+        const double tipX = d.x + d.length * det::f64::cos(rad) / tmpl.aspect,
+                     tipY = d.y - d.length * det::f64::sin(rad);
         for (int k : n.kids) {
             const Rig2DBoneDef& c = *nodes[std::size_t(k)].def;
             if (c.parent != d.name) continue;  // only a direct child continues a bone
-            if (std::hypot((c.x - tipX) * tmpl.aspect, c.y - tipY) < 0.015) {
+            if (det::f64::hypot((c.x - tipX) * tmpl.aspect, c.y - tipY) < 0.015) {
                 n.mainChild = k;
                 break;
             }
@@ -407,9 +411,9 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
         if (n.mainChild >= 0) {
             const Node& c = nodes[std::size_t(n.mainChild)];
             const double dx = c.world.x - n.world.x, dy = c.world.y - n.world.y;
-            const double len = std::hypot(dx, dy);
+            const double len = det::f64::hypot(dx, dy);
             if (len > 1e-6) {
-                n.angle = std::atan2(dy, dx) * 180.0 / kPi;
+                n.angle = det::f64::atan2(dy, dx) * 180.0 / kPi;
                 n.length = len;
             }
         }
@@ -428,7 +432,7 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
             if (p.mainChild == int(i)) {
                 n.local = {p.length, 0};
             } else {
-                const double rad = -p.angle * kPi / 180.0, cs = std::cos(rad), sn = std::sin(rad);
+                const double rad = -p.angle * kPi / 180.0, cs = det::f64::cos(rad), sn = det::f64::sin(rad);
                 const double dx = n.world.x - p.world.x, dy = n.world.y - p.world.y;
                 n.local = {cs * dx - sn * dy, sn * dx + cs * dy};
             }
@@ -512,7 +516,7 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
             if (d.target != t) continue;
             const Node& n = nodes[std::size_t(tmpl.index(d.bone))];
             const double rad = n.angle * kPi / 180.0;
-            const Pt tip{n.world.x + n.length * std::cos(rad), n.world.y + n.length * std::sin(rad)};
+            const Pt tip{n.world.x + n.length * det::f64::cos(rad), n.world.y + n.length * det::f64::sin(rad)};
             rootKids.push_back(Json::object(
                 {{"name", t},
                  {"id", t},  // IK2D.target names an entity by id, so the target needs one (a name is not looked up)

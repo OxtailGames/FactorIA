@@ -289,8 +289,10 @@ Result<Json> make_gait(const Anim2DRequest& q, bool run) {
             };
             if (const Rig2DIkChain* hand = low ? q.rig.find_ik(low->name) : nullptr) {
                 const double R = up->length + low->length;
-                s.target(*hand, 'x', [&](int i) { return R * sn(rad_of(arm_deg(i))); });
-                s.target(*hand, 'y', [&](int i) { return R * (cs(rad_of(arm_deg(i))) - 1.0); });
+                // an arm hanging from the shoulder swung by a degrees puts the hand at (R sin a, -R cos a) from it: R (1 - cos a)
+                // above the rest height; the shoulder moves with the hips and the spine, the target does not
+                s.target(*hand, 'x', [&](int i) { return s.hand_shift(*up, R, i, arm_deg(i)).x; });
+                s.target(*hand, 'y', [&](int i) { return s.hand_shift(*up, R, i, arm_deg(i)).y; });
                 continue;
             }
             s.rot(up->name, arm_deg);

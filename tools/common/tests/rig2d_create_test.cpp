@@ -425,7 +425,8 @@ TEST_CASE("rig2d.create errors point at the part and teach") {
     again["overwrite"] = false;
     r = p.call("rig2d.create", again);
     REQUIRE_FALSE(r.ok);
-    CHECK(r.error.dump().find("exists") != std::string::npos);
+    CHECK(r.error["code"] == "exists");
+    CHECK(read_all(p.file("prefabs/hero.prefab.json")) == "not json");
 }
 
 TEST_CASE("rig2d.create from a folder orders the layers by the template and reports a bad picture at /image") {
@@ -478,6 +479,85 @@ TEST_CASE("rig2d.restore refuses paths outside the project, other files and docu
     write_all(p.file("prefabs/x.prefab.json"), "garbage");
     CHECK_FALSE(p.call("rig2d.restore", Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", nullptr}})).ok);
     CHECK(p.exists("prefabs/x.prefab.json"));
+}
+
+TEST_CASE("rig2d.restore checks the format of the document it writes, and writes nothing for a bad one") {
+    AssetsProject p;
+    const Json good = Json::object({{"format", "factoria.prefab/1"}, {"entity", Json::object({{"name", "x"}})}});
+    Json wrongFormat = good;
+    wrongFormat["format"] = "factoria.prefab/2";
+    Json noFormat = Json::object({{"entity", Json::object({{"name", "x"}})}});
+    Json noEntity = Json::object({{"format", "factoria.prefab/1"}});
+    for (const Json* bad : {&wrongFormat, &noFormat, &noEntity}) {
+        CAPTURE(bad->dump());
+        CommandResult r = p.call("rig2d.restore", Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", *bad}}));
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "invalid_argument");
+        CHECK(r.error.dump().find("/prefab") != std::string::npos);
+        CHECK_FALSE(p.exists("prefabs/x.prefab.json"));
+    }
+    p.ok("rig2d.restore", Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", good}}));
+    CHECK(p.exists("prefabs/x.prefab.json"));
+}
+
+// ---- read_rig2d: error pointers and the project's walls ------------------------------------------------------------------------
+
+TEST_CASE("read_rig2d: a bad entity name is reported at the entity itself, not at its parent") {
+    AssetsProject p;
+    const Json doc = Json::object(
+        {{"format", "factoria.prefab/1"},
+         {"entity",
+          Json::object({{"name", "root"},
+                        {"children", Json::array({Json::object({{"name", "ok"}}), Json::object({{"name", 5}})})}})}});
+    write_all(p.file("prefabs/bad.prefab.json"), doc.dump());
+    auto r = read_rig2d(p.dir, "prefabs/bad.prefab.json", std::nullopt);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/entity/children/1/name") != std::string::npos);
+    CHECK(r.error().message.find("must be a string") != std::string::npos);
+
+    Json rootBad = doc;
+    rootBad["entity"]["name"] = Json::array();
+    write_all(p.file("prefabs/bad.prefab.json"), rootBad.dump());
+    r = read_rig2d(p.dir, "prefabs/bad.prefab.json", std::nullopt);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/entity/name") != std::string::npos);
+}
+
+TEST_CASE("read_rig2d: IK2D chainLength and bend errors point at the field") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    p.ok("rig2d.create", args_for("humanoid_side", write_parts(p, t, true)));
+    for (const char* field : {"chainLength", "bend"}) {
+        CAPTURE(field);
+        Json prefab = prefab_json(p);
+        Json* leg = const_cast<Json*>(entity_named(prefab["entity"], "leg_lower_l"));
+        REQUIRE(leg != nullptr);
+        REQUIRE((*leg)["components"].contains("IK2D"));
+        (*leg)["components"]["IK2D"][field] = std::string(field) == "bend" ? Json(3) : Json("long");
+        write_all(p.file("prefabs/ik.prefab.json"), dump_scene_json(prefab));
+        auto r = read_rig2d(p.dir, "prefabs/ik.prefab.json", std::nullopt);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/components/IK2D/" + std::string(field)) != std::string::npos);
+        CHECK(r.error().message.find("leg_lower_l") != std::string::npos);
+    }
+}
+
+TEST_CASE("read_rig2d: a link inside the project that leads to a prefab outside is not read") {
+    AssetsProject p;
+    TempDir elsewhere;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    p.ok("rig2d.create", args_for("humanoid_side", write_parts(p, t, true)));
+    CHECK(read_rig2d(p.dir, "prefabs/hero.prefab.json", std::nullopt).ok());
+    write_all(elsewhere.path / "outside.prefab.json", read_all(p.file("prefabs/hero.prefab.json")));
+    std::error_code ec;
+    std::filesystem::create_symlink(elsewhere.path / "outside.prefab.json", p.file("prefabs/link.prefab.json"), ec);
+    if (ec) {
+        MESSAGE("no symbolic links here: ", ec.message());
+        return;
+    }
+    auto r = read_rig2d(p.dir, "prefabs/link.prefab.json", std::nullopt);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("link.prefab.json") != std::string::npos);
 }
 
 // ---- Puppet2D (M106 P7) ------------------------------------------------------------------------------------------------------
@@ -599,4 +679,121 @@ TEST_CASE("rig2d.create: the Puppet2D of the prefab moves the bones in the engin
     step();
     CHECK(world.get<Transform>(chest)->scale.x == doctest::Approx(chestRest.scale.x));
     CHECK(world.get<Transform>(head)->position.y == doctest::Approx(headRest.position.y));
+}
+
+namespace {
+
+// The parts of write_parts as the builder takes them.
+std::vector<Rig2DPart> rig_parts(const Json& parts) {
+    std::vector<Rig2DPart> out;
+    for (const Json& j : parts) {
+        Rig2DPart part;
+        part.name = j["name"].get<std::string>();
+        part.image = j["image"].get<std::string>();
+        part.x = j.value("x", 0);
+        part.y = j.value("y", 0);
+        out.push_back(std::move(part));
+    }
+    return out;
+}
+
+// Instantiates a prefab of the project in `world` (the project root moves there while it loads).
+Entity load_prefab(World& world, const AssetsProject& p, const std::string& rel, LoadReport& report) {
+    const std::filesystem::path saved = fs::project_root();
+    fs::set_project_root(std::filesystem::path(p.dir));
+    const Entity root = instantiate_prefab(world, rel, kNullEntity, report);
+    fs::set_project_root(saved);
+    return root;
+}
+
+}  // namespace
+
+TEST_CASE("rig2d.create: the default prefab (IK2D feet and a Puppet2D) loads and runs without a Puppet2D problem") {
+    for (const char* id : {"humanoid_side", "humanoid_front", "quadruped", "bird"}) {
+        CAPTURE(id);
+        AssetsProject p;
+        const Rig2DTemplate& t = *find_rig2d_template(id);
+        const std::string out = std::string("prefabs/") + id + ".prefab.json";
+        Json r = p.ok("rig2d.create", args_for(id, write_parts(p, t, true, true, std::string("assets/") + id), out));
+        CHECK(r["puppet"]["deformations"].get<int>() > 0);
+        World world;
+        LoadReport report;
+        const Entity root = load_prefab(world, p, out, report);
+        REQUIRE_MESSAGE(report.ok(), report.summary());
+        REQUIRE(bool(root));
+        for (int i = 0; i < 4; ++i) update_puppets2d(world, 1.0f / 60.0f);
+        const std::vector<std::string> problems = puppet2d_problems(world, root);
+        CHECK_MESSAGE(problems.empty(), std::string(problems.empty() ? "" : problems.front()));
+        Puppet2D* pup = world.get<Puppet2D>(root);
+        REQUIRE(pup != nullptr);
+        pup->headTurn = 1.0f;
+        pup->breath = 1.0f;
+        for (int i = 0; i < 4; ++i) update_puppets2d(world, 1.0f / 60.0f);
+        CHECK(puppet2d_problems(world, root).empty());
+    }
+}
+
+TEST_CASE("rig2d.create: a Puppet2D deformation is left out of a bone IK2D or a SpringBones2D chain moves") {
+    // A test template that forces a rule onto such bones: the IK2D chain ends at the head (headTurn and headTilt are rules on
+    // the head), and the chest is a spring bone (breath is a rule on the chest).
+    AssetsProject p;
+    Rig2DTemplate t = *find_rig2d_template("humanoid_side");
+    t.ik.push_back({"ik_head_target", "head", 1, false, "foot", true});
+    t.bones[std::size_t(t.index("chest"))].spring = true;
+    const Json parts = write_parts(p, *find_rig2d_template("humanoid_side"), true);
+    auto build = [&](const char* out, bool ik, bool springs) {
+        Rig2DBuildOptions o;
+        o.out = out;
+        o.ik = ik;
+        o.springs = springs;
+        auto r = build_rig2d(p.dir, t, rig_parts(parts), o);
+        REQUIRE_MESSAGE(r.ok(), std::string(r.ok() ? "" : r.error().message));
+        return parse_json(read_all(p.file(out)), out).value();
+    };
+    Json both = build("prefabs/both.prefab.json", true, true);
+    CHECK(puppet_bones(both, "headTurn").empty());
+    CHECK(puppet_bones(both, "headTilt").empty());
+    CHECK(puppet_bones(both, "breath").empty());
+    CHECK(puppet_bones(both, "lean") == std::set<std::string>{"spine"});  // not blocked: still there
+    Json noIk = build("prefabs/noik.prefab.json", false, true);
+    CHECK(puppet_bones(noIk, "headTurn") == std::set<std::string>{"head"});
+    CHECK(puppet_bones(noIk, "breath").empty());  // the spring still blocks the chest
+    Json noSprings = build("prefabs/nosprings.prefab.json", true, false);
+    CHECK(puppet_bones(noSprings, "headTurn").empty());
+    CHECK(puppet_bones(noSprings, "breath") == std::set<std::string>{"chest"});
+}
+
+TEST_CASE("rig2d.create: headTurn slides the front view's head along the world x, tilting the way it slides") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_front");
+    Json args = args_for("humanoid_front", write_parts(p, t, true));
+    args["ik"] = false;
+    p.ok("rig2d.create", args);
+    World world;
+    LoadReport report;
+    const Entity root = load_prefab(world, p, "prefabs/hero.prefab.json", report);
+    REQUIRE_MESSAGE(report.ok(), report.summary());
+    REQUIRE(bool(root));
+    const Entity head = find_bone2d(world, root, "head");
+    REQUIRE(bool(head));
+    const double unit = world.get<Bone2D>(head)->length;
+    REQUIRE(unit > 0);
+    for (int i = 0; i < 4; ++i) update_puppets2d(world, 1.0f / 60.0f);
+    const Vec3 rest = world.world_position(head);
+    const float restRot = world.get<Transform>(head)->rotation.z;
+    Puppet2D* pup = world.get<Puppet2D>(root);
+    REQUIRE(pup != nullptr);
+    for (const float turn : {1.0f, -1.0f}) {
+        CAPTURE(turn);
+        pup->headTurn = turn;
+        for (int i = 0; i < 4; ++i) update_puppets2d(world, 1.0f / 60.0f);
+        const Vec3 now = world.world_position(head);
+        const double dx = now.x - rest.x, dy = now.y - rest.y;
+        CHECK(dx == doctest::Approx(-turn * 0.2 * unit).epsilon(0.02));
+        CHECK(std::abs(dy) < 0.002 * unit);
+        // headTurn -1: toward +x, clockwise (negative rotation); +1 the other way: the tilt agrees with the slide
+        const double dRot = world.get<Transform>(head)->rotation.z - restRot;
+        CHECK((dx > 0) == (dRot < 0));
+        CHECK(std::abs(dRot) > 1.0);
+    }
 }

@@ -92,9 +92,53 @@ public:
         tracks.push_back(std::move(t));
     }
 
+    // Where the joint of `b` is (prefab-root space) and its world angle (degrees) at step `idx`, from the rest pose and the
+    // position and rotation tracks keyed so far: key the bones above an arm BEFORE asking for its pose.
+    struct Pose {
+        double x = 0, y = 0, angle = 0;
+    };
+    Pose pose_at(const Rig2DBoneInfo& b, int idx) const {
+        std::vector<const Rig2DBoneInfo*> chain;
+        for (const Rig2DBoneInfo* c = &b; c;) {
+            chain.push_back(c);
+            c = c->parentIndex >= 0 ? &rig_.bones[std::size_t(c->parentIndex)] : nullptr;
+        }
+        Pose p;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const Rig2DBoneInfo& c = **it;
+            const double lx = keyed(c.path, "position.x", idx, c.x), ly = keyed(c.path, "position.y", idx, c.y);
+            const double ca = cs(rad_of(p.angle)), sa = sn(rad_of(p.angle));
+            p.x += ca * lx - sa * ly;
+            p.y += sa * lx + ca * ly;
+            p.angle += keyed(c.path, "rotation.z", idx, c.rotation);
+        }
+        return p;
+    }
+    // How far the shoulder of the arm `up` has moved from rest at step `idx` and how much the bones above it have turned it (degrees):
+    // an IK2D hand target is a child of the prefab root, so it has to follow the hips and the spine by itself.
+    Pose carried(const Rig2DBoneInfo& up, int idx) const {
+        const Pose rest = pose_at(up, -1), now = pose_at(up, idx);
+        return {now.x - rest.x, now.y - rest.y, now.angle - rest.angle};
+    }
+    // Where the IK2D hand target of the straight arm `up` (reach `R`) goes, from its rest, when the arm is swung `swingDeg` degrees
+    // (counter-clockwise) beyond what the torso carries it: the hand turns about the shoulder from the rest direction of the arm.
+    Pose hand_shift(const Rig2DBoneInfo& up, double R, int idx, double swingDeg) const {
+        const Pose c = carried(up, idx);
+        const double a0 = rad_of(up.worldAngle), a1 = rad_of(up.worldAngle + c.angle + swingDeg);
+        return {c.x + R * (cs(a1) - cs(a0)), c.y + R * (sn(a1) - sn(a0)), 0};
+    }
+
     std::vector<Anim2DTrack> tracks;
 
 private:
+    double keyed(const std::string& path, const char* field, int idx, double rest) const {
+        if (idx < 0) return rest;
+        for (const Anim2DTrack& t : tracks)
+            if (t.path == path && t.field == field && std::size_t(idx) < t.keys.size() &&
+                t.keys[std::size_t(idx)].value.is_number())
+                return t.keys[std::size_t(idx)].value.get<double>();
+        return rest;
+    }
     int at(int i) const { return wrap_ ? i % n_ : i; }
     double time(int i) const { return q_.duration * double(i) / double(n_); }
     static Anim2DTrack track(const std::string& path, const char* component, const char* field) {
@@ -116,7 +160,8 @@ inline std::string bone_list(const Rig2D& rig) {
     return out;
 }
 
-inline Result<Json> finish(const Anim2DRequest& q, const char* kindId, Sampler& s, Json extraGenerated = Json::object()) {
+inline Result<Json> finish(const Anim2DRequest& q, const char* kindId, Sampler& s,
+                           Json extraGenerated = Json::object()) {
     Json generated =
         Json::object({{"kind", kindId}, {"params", q.params}, {"rig", q.rig.prefab}, {"template", q.tmpl.id}});
     for (auto it = extraGenerated.begin(); it != extraGenerated.end(); ++it) generated[it.key()] = *it;

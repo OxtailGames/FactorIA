@@ -307,6 +307,7 @@ Json anim2d_generate_command(const std::string& projectDir, const Json& a) {
                     recipe_args(a, {{"rig", rigPath}, {"kind", kind}, {"params", params}, {"out", out}}), {rigPath});
     const Json provenance = Json::object({{"origin", "original"},
                                           {"ai", false},
+                                          {"kind", "anim2d"},
                                           {"provider", "factoria anim2d.generate"},
                                           {"license", "CC0-1.0"},
                                           {"author", "factoria"},
