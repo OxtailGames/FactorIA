@@ -492,6 +492,25 @@ of their source with hooks added before each statement (line numbers do not chan
 normal `factoria run`, a test run and an export are untouched. Other DAP clients (Neovim, Emacs, JetBrains with a DAP
 plugin) can launch `factoria dap` with the same launch arguments.
 
+## What an edit changed: `scene.diff`
+
+When a scene looks wrong after a series of edits, ask for the difference instead of reading the whole scene again.
+
+- `scene.diff {"mark":"before"}` keeps the running scene in memory under a name (at most 8 marks; a ninth drops the oldest, the same name replaces itself; they are gone when the engine stops). After the edits, `scene.diff {"since":"before"}` lists the entities added and removed (`id`, `name`, `path`) and, for each changed entity, the components added or removed and every field change as a JSON pointer with `before` and `after` (`{"op":"replace","pointer":"/components/Sprite/color/1","before":0,"after":1}`). Arrays compare by index. The result is ordered by entity id and field name, so the same change always reads the same.
+- `scene.diff {"a":"scenes/old.scene.json","b":"scenes/new.scene.json"}` compares two scene files without touching the running scene; with only `a` the file is compared with the running scene (entities a script spawned at runtime are left out).
+- `limit` (entities per list, default 100) and `maxChanges` (field changes, default 200) cap the output; `counts` always has the real numbers and `omitted` says what the lists left out.
+- Any of `scene.spawn`, `scene.destroy`, `scene.set_parent`, `scene.set_component` and `scene.remove_component` takes `diff: true` and returns the same shape under `diff`, for the entities that call touched. Without it the result is what it always was.
+
+Since a mark, an entity whose edit revision did not move is not read: the result counts them as `counts.notRead` and a `note` says that `identical` then means "no edit moved a revision". The revision moves for commands, the editor, undo, script calls that patch components and for the tilemap, terrain and foliage commands. It does not move for what physics, animation and script field assignments write every frame, nor for any code that writes component memory directly without `bump_revision`. Pass `full: true` to read every entity and see all of it (slower).
+
+Other things to know:
+
+- Each mark holds a full JSON copy of the scene (entities with every field, defaults included), up to 8 marks. On a big scene (tens of thousands of entities, large tilemaps) that is real memory: take a mark when you need one and re-use names, which replace the old copy.
+- A `scene.destroy` with `diff: true` inside a frame is applied at the end of the frame: its `diff` lists the entities as removed and carries `pending: true`.
+- `scene.set_component` on `SceneSettings` returns a `diff` with a `note`: scene settings are not compared.
+- A changed entity whose field changes did not all fit under `maxChanges` says how many it lost in `changesOmitted`.
+- A file against the running scene leaves out the entities scripts spawned and the streamed cells, and `warningsA` / `warningsB` carry the load warnings of the files.
+
 ## Limits
 
 - **Exported games cannot be debugged** (they hold bytecode and no instrumenter). Debug the project.

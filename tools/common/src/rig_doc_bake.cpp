@@ -303,7 +303,7 @@ Result<RigBakeResult> bake_rig_document(const std::string& projectDir, const std
         std::string err;
         bool same = false;
         const std::string_view view(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        if (auto old = tooling_detail::read_file(*outPath)) same = *old == view;
+        same = assets_detail::file_holds_bytes_but_source(*outPath, view);
         if (!same && !tooling_detail::write_file(*outPath, view, &err))
             return make_error("Cannot write '" + result.output + "': " + err, "Check that the folder is writable.");
         result.written = true;
@@ -346,6 +346,11 @@ Result<RigBakeResult> bake_rig_document(const std::string& projectDir, const std
             return make_error("The skinned model was written, but assets.json was not updated: " +
                                   updated.error().message,
                               updated.error().hint);
+        // the file carries its provenance too (a copy out of the project keeps it): its bytes and hash are the file's now
+        if (const std::uintmax_t n = assets_detail::embed_recorded_source(projectDir, result.output)) {
+            result.bytes = static_cast<decltype(result.bytes)>(n);
+            if (auto h = sha256_file_hex(*outPath); h.ok()) result.sha256 = *h;
+        }
     } catch (const CommandError& e) {
         return make_error(e.what(), e.hint);
     }

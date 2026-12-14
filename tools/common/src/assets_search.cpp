@@ -104,7 +104,8 @@ const char* const kSynonymGroups[][8] = {
     {"fire", "flame", "blaze", nullptr},
     {"wind", "breeze", "gust", nullptr},
     {"bright", "shrill", "brilliant", nullptr},
-    {"dark", "deep", "bass", "low", nullptr},
+    {"dark", "dim", nullptr},
+    {"deep", "bass", "rumble", nullptr},
     {"noisy", "noise", "hiss", "static", nullptr},
     {"tonal", "tone", "pitched", "beep", nullptr},
     {"sound", "audio", "sfx", nullptr},
@@ -571,7 +572,7 @@ void add_feature_words(std::vector<DocWord>& doc, const Features& f) {
             if (f.w * 2 >= f.h * 3) word("size", "wide", kWSize);
             if (f.h * 2 >= f.w * 3) word("size", "tall", kWSize);
             if (std::abs(f.w - f.h) * 10 <= std::max(f.w, f.h)) word("size", "square", kWSize);
-            if (f.transparentPm >= 20 || f.partialPm >= 20) {
+            if (f.transparentPm >= 200 || f.partialPm >= 200) {  // a fifth of the pixels
                 word("transparency", "transparent", kWTransparency);
             } else {
                 word("transparency", "opaque", kWTransparency);
@@ -595,7 +596,10 @@ void add_feature_words(std::vector<DocWord>& doc, const Features& f) {
             }
             if (f.timbre) {
                 if (f.centroidHz >= 3000) word("timbre", "bright", kWTimbre);
-                if (f.centroidHz <= 600) word("timbre", "dark", kWTimbre);
+                if (f.centroidHz <= 600) {
+                    word("timbre", "dark", kWTimbre);
+                    word("timbre", "bass", kWTimbre);
+                }
                 if (f.flatnessPm >= 150) word("timbre", "noisy", kWTimbre);
                 if (f.flatnessPm <= 40) word("timbre", "tonal", kWTimbre);
             }
@@ -806,6 +810,11 @@ std::optional<std::string> normalize_kind(const std::string& kind) {
     return std::nullopt;
 }
 
+// A path with a part that starts with a dot (.factoria/x.png, assets/.cache/y.png) is not an asset of the project.
+bool is_hidden_path(const std::string& path) {
+    return (!path.empty() && path.front() == '.') || path.find("/.") != std::string::npos;
+}
+
 bool twin_of_other(const std::set<std::string>& all, const std::string& path) {
     const std::string ext = fs::extension(path);
     const std::string base = path.substr(0, path.size() - ext.size());
@@ -900,21 +909,41 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
         manifest = text && !text->empty() ? parse_json_lenient(*text) : Json();
     }
     std::set<std::string> listed;
+    std::map<std::string, std::string>
+        manifestKey;  // the path on disk -> the key of assets.json, when they differ in case
     if (manifest.is_object()) {
+        // assets.json comes with the project (a downloaded one too): a key is a project-relative path, never one that leaves
+        // the project, is absolute or is hidden. A key that differs only in case from a file already listed (a
+        // case-insensitive disk) is that file, not another one.
+        std::map<std::string, std::string> byLower;
+        for (const std::string& p : all) byLower.emplace(fa::to_lower(p), p);
         const auto assets = manifest.find("assets");
         if (assets != manifest.end() && assets->is_object())
-            for (const auto& [path, v] : assets->items()) {
+            for (const auto& [rawKey, v] : assets->items()) {
+                if (rawKey.empty() || !v.is_object() || rawKey.front() == '/' ||
+                    rawKey.find(':') != std::string::npos || rawKey.find('\\') != std::string::npos)
+                    continue;
+                const auto norm = fs::normalize_checked(rawKey);
+                if (!norm || norm->empty()) continue;
+                const std::string& path = *norm;
+                if (is_hidden_path(path)) continue;
+                const auto known = byLower.find(fa::to_lower(path));
+                if (known != byLower.end()) {
+                    if (known->second != path) manifestKey.emplace(known->second, path);
+                    listed.insert(known->second);
+                    continue;
+                }
                 std::error_code ec;
-                if (!path.empty() && v.is_object() &&
-                    stdfs::is_regular_file(fs::os_path(projectDir / fs::path_from_utf8(path)), ec)) {
+                if (stdfs::is_regular_file(fs::os_path(projectDir / fs::path_from_utf8(path)), ec)) {
                     listed.insert(path);
                     all.insert(path);
+                    byLower.emplace(fa::to_lower(path), path);
                 }
             }
     }
     std::vector<std::string> files;
     for (const std::string& p : all) {
-        if (p.empty() || p.find("/.") != std::string::npos || twin_of_other(all, p)) continue;
+        if (p.empty() || is_hidden_path(p) || twin_of_other(all, p)) continue;
         const assets::AssetKind k = assets::kind_of(p);
         if (k == assets::AssetKind::Other && !listed.count(p)) continue;
         files.push_back(p);
@@ -930,7 +959,9 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
     std::map<std::string, CacheEntry> fresh;  // the cache as it will be saved
     bool changed = !cacheLoaded;
     std::vector<Entry> entries;
-    for (const std::string& rel : files) {
+    std::size_t next = 0;  // the file the loop is at; the ones after a cancel keep the entries they had
+    for (; next < files.size(); ++next) {
+        const std::string& rel = files[next];
         if (options.cancel && options.cancel->load()) {
             stats.cancelled = true;
             break;
@@ -953,7 +984,10 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
             const stdfs::path file = projectDir / fs::path_from_utf8(rel);
             tooling_detail::FileStamp stamp;
             std::string why;
-            if (!tooling_detail::file_stamp(fs::os_path(file), stamp, why)) {
+            if (!tooling_detail::file_stamp(fs::os_path(file), stamp,
+                                            why)) {  // not now (locked, being written): as it was
+                if (old != cache.end()) fresh.insert(*old);
+                ++stats.skipped;
                 entries.push_back(std::move(e));
                 continue;
             }
@@ -971,14 +1005,17 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
                 if (stamp.size > 0 && stamp.size <= kMaxFeatureBytes) {
                     const auto bytes = tooling_detail::read_file(file);
                     ++stats.filesRead;
-                    if (bytes) {
-                        if (k == assets::AssetKind::Texture)
-                            ce.ok = measure_image(*bytes, rel, ce.features);
-                        else if (k == assets::AssetKind::Audio)
-                            ce.ok = measure_audio(*bytes, fs::extension(rel), ce.features);
-                        else
-                            ce.ok = measure_model(*bytes, rel, ce.features);
+                    if (!bytes) {  // a read that failed (a file another program holds open) is not a fact about the file: not cached
+                        ++stats.skipped;
+                        entries.push_back(std::move(e));
+                        continue;
                     }
+                    if (k == assets::AssetKind::Texture)
+                        ce.ok = measure_image(*bytes, rel, ce.features);
+                    else if (k == assets::AssetKind::Audio)
+                        ce.ok = measure_audio(*bytes, fs::extension(rel), ce.features);
+                    else
+                        ce.ok = measure_model(*bytes, rel, ce.features);
                 }
                 ++stats.computed;
                 if (!ce.ok) ++stats.skipped;
@@ -990,7 +1027,12 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
         }
         entries.push_back(std::move(e));
     }
-    if (!changed && fresh.size() != cache.size()) changed = true;  // a file that is gone
+    // A cancelled search keeps what it measured and what it did not get to (in the editor every key cancels the one before, so a
+    // big project without a cache would otherwise never get one).
+    for (std::size_t i = next; i < files.size(); ++i)
+        if (const auto old = cache.find(files[i]); old != cache.end()) fresh.insert(*old);
+    for (const auto& kv : cache)  // an entry whose file is gone (or hidden now) is dropped: the cache changes
+        if (!fresh.count(kv.first)) changed = true;
 
     // Scoring.
     std::vector<Hit> hits;
@@ -1000,7 +1042,8 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
             break;
         }
         Hit hit;
-        if (score_asset(query, e, text_of(manifest, e.path), hit)) hits.push_back(std::move(hit));
+        if (score_asset(query, e, text_of(manifest, manifestKey.count(e.path) ? manifestKey.at(e.path) : e.path), hit))
+            hits.push_back(std::move(hit));
     }
     std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
         const long x = std::lround(a.score * 100.0), y = std::lround(b.score * 100.0);
@@ -1011,7 +1054,7 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
     if (hits.size() > std::size_t(limit)) hits.resize(std::size_t(limit));
     result.hits = std::move(hits);
 
-    if (changed && options.saveCache && !stats.cancelled) {
+    if (changed && options.saveCache && (!stats.cancelled || stats.computed > 0)) {
         std::string err;
         if (tooling_detail::write_file(projectDir / fs::path_from_utf8(kCacheFile), cache_text(fresh), &err)) {
             stats.cacheSaved = true;

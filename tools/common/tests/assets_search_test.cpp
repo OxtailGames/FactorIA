@@ -3,12 +3,14 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <fstream>
 #include <numbers>
 
 #include "audio_test_wav.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/strings.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/tooling/assets_search.h"
 #include "fa/tooling/tooling.h"
@@ -480,3 +482,98 @@ TEST_CASE("assets.search: a project with no assets, and one that is not a folder
     REQUIRE(again.ok());
     CHECK(again.value().hits.size() == 1);
 }
+
+TEST_CASE("assets.search: a picture is transparent when a fifth of its pixels are clear") {
+    Project p;
+    auto with_clear = [&](const char* rel, int clearRows) {  // 10 rows of 10 pixels, the first rows clear
+        Image img;
+        img.width = img.height = 10;
+        img.rgba.assign(10 * 10 * 4, 255);
+        for (int i = 0; i < clearRows * 10; ++i) img.rgba[std::size_t(i) * 4 + 3] = 0;
+        const auto bytes = encode_png(img);
+        p.write(rel, std::string(bytes.begin(), bytes.end()));
+    };
+    with_clear("assets/img/ghost_few.png", 1);   // 10% clear
+    with_clear("assets/img/ghost_many.png", 4);  // 40% clear
+    auto r = p.search("transparent", "texture");
+    const auto* many = find_hit(r, "assets/img/ghost_many.png");
+    REQUIRE(many != nullptr);
+    CHECK(has_why(*many, "transparency", "transparent"));
+    const auto* few = find_hit(r, "assets/img/ghost_few.png");
+    CHECK((few == nullptr || !has_why(*few, "transparency", "transparent")));
+    CHECK(find_hit(r, "assets/img/item_a.png") == nullptr);  // an opaque picture is not transparent
+}
+
+TEST_CASE(
+    "assets.search: a path of assets.json that leaves the project, is absolute, hidden or only differs in case is no "
+    "other file") {
+    Project p;
+    const stdfs::path outside = p.dir.path.parent_path() / "fa_search_outside_red.png";
+    fa::testing::write_all(outside, png_bytes(8, 8, 255, 0, 0));
+    p.write(".factoria/hidden_red.png", png_bytes(8, 8, 255, 0, 0));
+    p.write("assets/.cache/hidden_red2.png", png_bytes(8, 8, 255, 0, 0));
+    const std::size_t before = p.search("red").stats.assets;
+    const std::string absolute = fa::fs::path_to_utf8(outside);
+    Json manifest = Json::object({{"format", "factoria.assets/1"}, {"assets", Json::object()}});
+    for (const std::string& key :
+         {std::string("../fa_search_outside_red.png"), std::string("assets/../../fa_search_outside_red.png"), absolute,
+          std::string(".factoria/hidden_red.png"), std::string("assets/.cache/hidden_red2.png"),
+          std::string("Assets/Img/ITEM_A.PNG")})
+        manifest["assets"][key] =
+            Json::object({{"provenance", Json::object({{"origin", "original"}, {"caption", "red"}})}});
+    p.write("assets.json", manifest.dump());
+    const auto r = p.search("red");
+    std::error_code ec;
+    stdfs::remove(outside, ec);
+    CHECK(r.stats.assets == before);
+    for (const auto& h : r.hits) {
+        INFO(h.path);
+        CHECK(h.path.find("outside") == std::string::npos);
+        CHECK(h.path.find("hidden") == std::string::npos);
+    }
+    int itemA = 0;
+    for (const auto& h : r.hits) itemA += fa::to_lower(h.path) == "assets/img/item_a.png" ? 1 : 0;
+    CHECK(itemA == 1);  // on a case-insensitive disk too: one file, not two
+}
+
+TEST_CASE("assets.search: the cache drops the files that are gone, also when a kind is asked") {
+    Project p;
+    p.search("red");
+    CHECK(fa::testing::read_all(p.cache()).find("item_b.png") != std::string::npos);
+    stdfs::remove(p.dir.path / "assets/img/item_b.png");
+    stdfs::remove(p.dir.path / "assets/sfx/zap.wav");
+    const auto r = p.search("red", "texture");
+    CHECK(r.stats.cacheSaved);
+    const std::string text = fa::testing::read_all(p.cache());
+    CHECK(text.find("item_b.png") == std::string::npos);
+    CHECK(text.find("zap.wav") == std::string::npos);
+    CHECK(text.find("pad.wav") != std::string::npos);             // not looked at this time, still there
+    CHECK(p.search("red", "texture").stats.cacheSaved == false);  // and then nothing changes: no rewrite
+}
+
+TEST_CASE("assets.search: low and deep are not dark, and dark finds a dark colour") {
+    Project p;
+    CHECK(find_hit(p.search("low poly"), "assets/img/item_c.png") == nullptr);
+    CHECK(find_hit(p.search("deep"), "assets/img/item_c.png") == nullptr);
+    CHECK(find_hit(p.search("dark", "texture"), "assets/img/item_c.png") != nullptr);
+}
+
+#if !defined(_WIN32)
+TEST_CASE("assets.search: a file that cannot be read now is not cached as one that has no features") {
+    Project p;
+    const stdfs::path locked = p.dir.path / "assets/img/locked.png";
+    p.write("assets/img/locked.png", png_bytes(8, 8, 255, 0, 0));
+    stdfs::permissions(locked, stdfs::perms::none);
+    if (std::ifstream(locked, std::ios::binary).good()) {  // running as root: the file is readable anyway
+        stdfs::permissions(locked, stdfs::perms::owner_all);
+        return;
+    }
+    const auto first = p.search("red");
+    CHECK(find_hit(first, "assets/img/locked.png") == nullptr);
+    CHECK(first.stats.skipped >= 1);
+    CHECK(fa::testing::read_all(p.cache()).find("locked.png") == std::string::npos);
+    stdfs::permissions(locked, stdfs::perms::owner_all);
+    const auto second = p.search("red");
+    CHECK(find_hit(second, "assets/img/locked.png") != nullptr);  // measured as soon as it can be read
+}
+#endif

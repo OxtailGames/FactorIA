@@ -19,7 +19,7 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   panel says "Searching..." and stays usable); the features are cached in `.factoria/assets-search.json`, so the next
   search is instant. The files are listed best first, one row each: the thumbnail, the path, the score with the reasons
   (`colour blue, name potion`) and the caption of `assets.json`. The type filter still applies; rows drag, open and
-  show their right-click menu like the tiles. It searches again when the query, the type or the project's files
+  show their right-click menu like the tiles. The chosen folder is ignored: it searches the whole project. It searches again when the query, the type or the project's files
   change. `(some files not measured yet: search again)` means the project has more new files than one search measures
   (1500): the next search measures the rest. See docs/ASSETS.md, "Finding an asset: assets.search".
 - The listing is cached: the panel does not read the disk every frame. It reads again on **Refresh**, when you click into the

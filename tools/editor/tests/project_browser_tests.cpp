@@ -255,11 +255,14 @@ TEST_CASE(
         CHECK(got.hits.size() == 2);
         CHECK_FALSE(h.valid());
     }
-    {  // dropped while running, over and over: never crashes or hangs
-        for (int i = 0; i < 20; ++i) {
+    {  // dropped while running a few times: the destructor waits at most kCloseWaitMs each, never crashes or hangs
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 5; ++i) {
             MeaningSearchHandle h;
             h.start(project, "blue", "all");
         }
+        CHECK(std::chrono::steady_clock::now() - begin <
+              std::chrono::seconds(5 * MeaningSearchHandle::kCloseWaitMs / 1000 + 10));
     }
     std::error_code removeEc;
     stdfs::remove_all(dir, removeEc);

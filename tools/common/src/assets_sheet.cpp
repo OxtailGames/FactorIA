@@ -481,6 +481,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
         });
         if (!r.ok()) fail("failed", r.error().message, r.error().hint);
     }
+    if (!sheetPng.empty()) embed_recorded_source(projectDir, target);  // the new picture carries its provenance too
 
     const double fps = a.value("fps", 10.0);
     Json result = Json::object({{"path", target},

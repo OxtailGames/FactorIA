@@ -624,6 +624,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "review.list",
                                                    "rig.info",
                                                    "scene.copy_entities",
+                                                   "scene.diff",
                                                    "scene.get_entity",
                                                    "scene.list_entities",
                                                    "script.errors",

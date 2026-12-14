@@ -190,6 +190,9 @@ Contact: [CONTACT EMAIL]
 - [ ] Accounts, if any: players can delete their account from inside the app.
 - [ ] Children: I decided whether the game is for them, set the age rating and target audience to match, and asked a
       lawyer if it is.
+- [ ] The licence of every asset is recorded and `assets.check_licenses` has no error (a non-commercial licence cannot ship
+      in a game that is sold), and the credits (`project.credits {"write":true}`) name whoever the licences ask for
+      ([Exporting](EXPORTING.md#asset-source-and-licence-check)).
 - [ ] EULA: the store's covers me, or I added my own (direct sales, multiplayer, user content, mods).
 - [ ] A contact e-mail that works is in the policy and on the store page.
 - [ ] I will update the policy and the forms when I add an SDK, plugin or server.

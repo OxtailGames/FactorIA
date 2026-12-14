@@ -277,6 +277,8 @@ Do these once, in this order. Each is a full section elsewhere.
 - [ ] Age rating questionnaires filled (IARC covers Google Play, Microsoft and Epic; Steam and Apple have their own).
 - [ ] Store page texts in every language you ship, screenshots made from the real game, store images at each store's sizes
       ([Store page material](exporting/EXPORTING_STORES.md#store-page-material)), trailer if the store wants one.
+- [ ] Asset licences: `assets.check_licenses` has no error and the warnings are read, `project.credits {"write":true}` was run
+      so the credits screen names the authors the licences ask for ([Exporting](EXPORTING.md#asset-source-and-licence-check)).
 - [ ] Support contact (e-mail or URL), a license/credits screen, and the crash log location known
       (`log.txt` in the save folder).
 - [ ] Accounts: identity/tax/bank forms accepted (this is the step that takes days; start it first), fees paid.

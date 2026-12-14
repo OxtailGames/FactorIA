@@ -122,7 +122,8 @@ void Editor::draw_project_panel() {
     at_track("proj:search");
     ImGui::SetItemTooltip(
         "Case-insensitive part of a path; a search looks through the whole project, not only the chosen folder.\n"
-        "With Meaning on, describe what the asset shows or sounds like (assets.search).");
+        "With Meaning on, describe what the asset shows or sounds like (assets.search); it looks at the "
+        "whole project, whatever folder is chosen.");
     ImGui::SameLine();
     ImGui::Checkbox("Meaning", &pb.byMeaning);
     at_track("proj:meaning");

@@ -1395,6 +1395,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
             if (!r.ok())
                 fail("failed", "The rig was written, but assets.json was not updated: " + r.error().message,
                      r.error().hint);
+            embed_recorded_source(projectDir, pic);  // the picture carries its provenance too
         }
     }
 

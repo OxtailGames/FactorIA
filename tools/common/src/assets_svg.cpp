@@ -225,6 +225,7 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
             fail("failed", "The picture was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
     }
+    embed_recorded_source(projectDir, rel);  // the picture carries its provenance too
     Json result = Json::object({{"path", rel},
                                 {"width", w},
                                 {"height", h},

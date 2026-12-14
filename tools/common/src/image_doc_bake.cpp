@@ -195,8 +195,8 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
         const Json previousProv = previous.is_object() ? previous.value("provenance", Json()) : Json();
         std::string err;
         bool same = false;
-        if (auto old = tooling_detail::read_file(*outPath))
-            same = *old == std::string_view(reinterpret_cast<const char*>(png.data()), png.size());
+        same = assets_detail::file_holds_bytes_but_source(
+            *outPath, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()));
         if (!same && !tooling_detail::write_file(
                          *outPath, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
             return make_error("Cannot write '" + result.output + "': " + err, "Check that the folder is writable.");
@@ -259,6 +259,9 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
         if (!updated.ok())
             return make_error("The picture was written, but assets.json was not updated: " + updated.error().message,
                               updated.error().hint);
+        // the picture carries its provenance too: its bytes and hash are the file's now
+        if (assets_detail::embed_recorded_source(projectDir, result.output))
+            if (auto h = sha256_file_hex(*outPath); h.ok()) result.sha256 = *h;
         // a provider layer's record: when the picture has none in assets.json yet, the document's goes there
         for (const ImageLayer* p : providers) {
             if (!p->provenance.is_object()) continue;

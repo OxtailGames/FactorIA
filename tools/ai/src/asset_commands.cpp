@@ -23,6 +23,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/asset_source.h"
 #include "fa/tooling/licenses.h"
 #include "fa/tooling/palette.h"
 #include "fa/tooling/review.h"
@@ -312,19 +313,43 @@ Json generated_provenance(const Json& args, const ProviderConfig& provider, cons
     return p;
 }
 
+// Puts the provenance a file was just recorded with into the file itself (a PNG, WAV, Ogg Vorbis, glTF or GLB: the formats that
+// can carry it), so a copy taken out of the project keeps its prompt, model and licence. Best effort: a file the format code
+// does not take (another codec, a damaged file) stays as the provider made it, and assets.json has the record either way.
+// Returns the size of the file as it is now, 0 when it was left as it was.
+std::size_t embed_provenance(const std::string& path, const Json& provenance) {
+    if (source_format_for(path) == SourceFormat::None) return 0;
+    auto bytes = fs::read_bytes(path);
+    if (!bytes) return 0;
+    auto done = embed_source_in_bytes(path, *bytes, provenance);
+    if (!done || !*done) return 0;
+    if (!fs::write_bytes(path, bytes->data(), bytes->size())) return 0;
+    return bytes->size();
+}
+
 // Stores the provenance (and the sheet layout) of a file that was just written. A new file replaces what the tools measured
-// or sliced from the old one.
-void record(const std::string& path, const Json& provenance, const Json& sheet = nullptr) {
+// or sliced from the old one. `embed`: the file carries the source too (what a generator wants; not a record of a file that
+// was already there).
+std::size_t record(const std::string& path, const Json& provenance, const Json& sheet = nullptr, bool embed = true) {
+    Json recorded = provenance;
     auto r = assets::update_entry(path, [&](Json& entry) {
         entry.erase("analysis");
         entry.erase("sheet");
-        // What the picture is for (style role) does not change because it was made again.
-        Json role;
-        if (entry.contains("provenance") && entry["provenance"].is_object() && entry["provenance"].contains("role") &&
-            !provenance.contains("role"))
-            role = entry["provenance"]["role"];
-        entry["provenance"] = provenance;
-        if (!role.is_null()) entry["provenance"]["role"] = role;
+        // What the picture is for (style role), the tags and a caption someone wrote by hand do not change because it was
+        // made again. A caption is the hand-written one when it is not what short_caption makes of its own prompt.
+        const Json none;
+        const Json& old = entry.contains("provenance") && entry["provenance"].is_object() ? entry["provenance"] : none;
+        auto text = [](const Json& j, const char* key) {
+            return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string();
+        };
+        if (old.is_object() && old.contains("role") && !recorded.contains("role")) recorded["role"] = old["role"];
+        if (old.is_object() && old.contains("tags") && !recorded.contains("tags")) recorded["tags"] = old["tags"];
+        const std::string oldCaption = text(old, "caption");
+        const std::string newCaption = text(recorded, "caption");
+        const bool oldByHand = !oldCaption.empty() && oldCaption != short_caption(text(old, "prompt"));
+        const bool newByHand = !newCaption.empty() && newCaption != short_caption(text(recorded, "prompt"));
+        if (oldByHand && !newByHand) recorded["caption"] = oldCaption;
+        entry["provenance"] = recorded;
         if (sheet.is_object()) entry["sheet"] = sheet;
     });
     if (!r) {
@@ -333,6 +358,7 @@ void record(const std::string& path, const Json& provenance, const Json& sheet =
             std::format("'{}' was written, but its provenance could not be recorded: {}", path, r.error().message),
             (r.error().hint.empty() ? "" : r.error().hint + " ") + "Then run assets.set_provenance for the file.");
     }
+    return embed ? embed_provenance(path, recorded) : 0;
 }
 
 AiConfig load_ai_config(const Ctx& ctx) {
@@ -507,12 +533,12 @@ Json generate_image_file(const Ctx& ctx, const Json& args, const ImageJob& job) 
     const Json provenance =
         generated_provenance(args, *target.provider, *made, MediaKind::Image, request.prompt,
                              made->usedReferences ? plan.referencePaths : std::vector<std::string>(), written.notes);
-    record(job.path, provenance, job.sheet);
+    const std::size_t fileBytes = record(job.path, provenance, job.sheet);  // 0: the file has no source in it
 
     Json out = Json::object({{"path", job.path},
                              {"width", written.image.width},
                              {"height", written.image.height},
-                             {"bytes", written.bytes},
+                             {"bytes", fileBytes ? fileBytes : written.bytes},
                              {"provenance", provenance}});
     add_cost(out, guard, warnings);
     if (!warnings.empty()) out["warnings"] = warnings;
@@ -697,8 +723,13 @@ Json generate_image_candidates(const Ctx& ctx, const Json& args, const ImageJob&
                                               result->usedReferences ? plan.referencePaths : std::vector<std::string>(),
                                               picture.notes);
             provenance["candidate"] = Json::object({{"slot", job.path}, {"n", i + 1}, {"count", count}});
+            if (record(paths[std::size_t(i)], provenance)) {
+                // the file carries its source now: assets.pick compares the sheet's hash with the file's
+                if (auto now = sha256_file_hex(fs::os_path(fs::resolve(paths[std::size_t(i)])))) picture.sha256 = *now;
+                if (const std::int64_t size = fs::file_size(paths[std::size_t(i)]); size >= 0)
+                    picture.bytes = static_cast<decltype(picture.bytes)>(size);
+            }
             meta["sha256"].push_back(picture.sha256);
-            record(paths[std::size_t(i)], provenance);
         } catch (const CommandError& e) {
             fail_part_way(i + 1, i + 1, e.what(),
                           e.hint + (fileWritten ? " The file was written but its provenance was not recorded." : ""));
@@ -1164,7 +1195,7 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                                                                {"lastFrame", static_cast<int>(frameImages.size()) - 1},
                                                                {"fps", fps},
                                                                {"loop", true}})})}});
-        record(r.path, provenance, sheet);
+        if (const std::size_t n = record(r.path, provenance, sheet)) r.bytes = n;  // the file with its source in it
         r.written = true;
     };
     CleanDirectionOptions cleanOptions;
@@ -1477,9 +1508,9 @@ Json generate_silent_voice(const Json& args, const std::string& path, const std:
                                                         " s standing in for the spoken line; replace it with a real "
                                                         "recording or assets.generate_voice before shipping."},
                                           {"date", assets::today()}});
-    record(path, provenance);
+    const std::size_t fileBytes = record(path, provenance);
     return Json::object({{"path", path},
-                         {"bytes", bytes.size()},
+                         {"bytes", fileBytes ? fileBytes : bytes.size()},
                          {"kind", "voice"},
                          {"seconds", seconds},
                          {"silent", true},
@@ -1539,10 +1570,12 @@ Json generate_file(const Ctx& ctx, const Json& args, MediaKind kind) {
     const Json provenance =
         generated_provenance(args, *target.provider, *made, kind, prompt, {},
                              voice && !made->voice.empty() ? "Voice: " + made->voice + "." : std::string());
-    record(path, provenance);
+    const std::size_t fileBytes = record(path, provenance);
 
-    Json out = Json::object(
-        {{"path", path}, {"bytes", made->bytes.size()}, {"kind", media_kind_name(kind)}, {"provenance", provenance}});
+    Json out = Json::object({{"path", path},
+                             {"bytes", fileBytes ? fileBytes : made->bytes.size()},
+                             {"kind", media_kind_name(kind)},
+                             {"provenance", provenance}});
     add_cost(out, guard, warnings);
     if (!warnings.empty()) out["warnings"] = warnings;
     out["next"] =
@@ -2404,7 +2437,7 @@ Json image_provenance(const Json& args, const ProviderConfig& provider, const As
                       const std::string& prompt, const std::vector<std::string>& references, const std::string& notes) {
     return generated_provenance(args, provider, made, MediaKind::Image, prompt, references, notes);
 }
-void record_provenance(const std::string& path, const Json& provenance) { record(path, provenance); }
+void record_provenance(const std::string& path, const Json& provenance) { record(path, provenance, nullptr, false); }
 
 }  // namespace asset_support
 

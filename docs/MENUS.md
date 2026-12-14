@@ -152,6 +152,12 @@ What the command does, file by file; do it by hand when you want to see each fil
    `scripts/ui/menu_stack.js` opens panels over each other and goes back. It also moves them: presets and screen transitions (docs/menus/MENUS_HOW.md, "Motion and screen transitions"); `tests/menu_stack.test.js` checks that.
 3. **Main menu and credits.** `scenes/menu.scene.json`, `scripts/main_menu.js` and `scripts/ui/credits.js`. Put the
    game's name in the `title` Text and its first level in `MainMenu.firstScene`.
+   The credits panel also shows the credits of the game's assets when `data/credits.json` exists: run
+   `project.credits {"write":true}` (and again whenever the assets change). It lists one block per author (the
+   `attribution` text of each asset, else a line built from author, licence and source), then the AI-made assets under the
+   string `credits.aiMade`, then the software inside the engine. Without the file the panel shows what it always did.
+   `assets.check_licenses` says which assets still need a licence or an author first
+   ([Exporting](EXPORTING.md#asset-source-and-licence-check)).
 4. **Options.** `prefabs/ui/options.prefab.json` and `scripts/ui/options.js`. The Controls tab lists every action the game has in
    `input.actions` except the `ui_*` ones, labelled with the string `options.action.<action>` (the action's own name when the
    game has no such string). To pick and order them, set the `actions` property of the prefab's Script:
