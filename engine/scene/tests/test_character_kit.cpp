@@ -2,9 +2,15 @@
 // defaults) and kit_random (deterministic, required slots, never an item in a hidden slot).
 #include <doctest.h>
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 
+#include "fa/core/fs.h"
+#include "fa_test_paths.h"
 #include "fa/scene/character_kit.h"
 
 using namespace fa;
@@ -55,7 +61,8 @@ std::vector<KitIssue> issues_of(const Json& j) {
 
 bool has_issue(const std::vector<KitIssue>& v, const std::string& pointer, const std::string& text) {
     for (const KitIssue& i : v)
-        if (i.pointer == pointer && (i.message.find(text) != std::string::npos || i.hint.find(text) != std::string::npos))
+        if (i.pointer == pointer &&
+            (i.message.find(text) != std::string::npos || i.hint.find(text) != std::string::npos))
             return true;
     return false;
 }
@@ -267,4 +274,218 @@ TEST_CASE("kit_random: the same seed gives the same character, required slots ar
         seen.insert(key);
     }
     CHECK(seen.size() > 3);
+}
+
+TEST_CASE("kit_ramp_color: lightness picks the ramp colour, alpha is kept, alpha 0 is left alone") {
+    auto kit = parse_ok(Json::parse(R"({
+      "format": "factoria.kit/1", "mode": "frames", "sheet": "a.png",
+      "slots": [{"id": "hair"}],
+      "items": [{"id": "h", "slot": "hair", "sheet": "h.png", "ramps": {
+        "three": ["#102030", "#405060", "#a0b0c0"], "one": ["#ff0000"]}}]})"));
+    const KitRamp& three = kit->items[0].ramps[0];
+    const KitRamp& one = kit->items[0].ramps[1];
+    using Px = std::array<std::uint8_t, 4>;
+    CHECK(kit_ramp_color(three, Px{0, 0, 0, 255}) == Px{0x10, 0x20, 0x30, 255});        // black: the first colour
+    CHECK(kit_ramp_color(three, Px{255, 255, 255, 255}) == Px{0xa0, 0xb0, 0xc0, 255});  // white: the last
+    CHECK(kit_ramp_color(three, Px{128, 128, 128, 90}) ==
+          Px{0x40, 0x50, 0x60, 90});                                         // mid grey: the middle, alpha kept
+    CHECK(kit_ramp_color(three, Px{10, 200, 30, 0}) == Px{10, 200, 30, 0});  // transparent: untouched
+    CHECK(kit_ramp_color(one, Px{0, 0, 0, 255}) == Px{255, 0, 0, 255});
+    CHECK(kit_ramp_color(one, Px{255, 255, 255, 1}) == Px{255, 0, 0, 1});
+    CHECK(kit_ramp_color(KitRamp{}, Px{1, 2, 3, 4}) == Px{1, 2, 3, 4});
+}
+
+TEST_CASE("kit_resolve: a rig kit lists the pictures of each bone in drawing order") {
+    Json j = rig_kit();
+    j["slots"].push_back({{"id", "hair"}, {"order", 3}});
+    j["items"].push_back(Json::parse(R"({"id": "wig", "slot": "hair", "parts": {"head": "wig.png"}})"));
+    auto kit = parse_ok(j);
+    KitAppearance a;
+    a.items = {{"hat", "cap"}, {"hair", "wig"}};
+    KitResolved r = kit_resolve(*kit, a);
+    REQUIRE(r.bones.count("head"));
+    const auto& head = r.bones["head"];
+    REQUIRE(head.size() == 3);
+    CHECK(head[0].slot == "body");
+    CHECK(head[0].image == "a.png");
+    CHECK(head[1].slot == "hair");
+    CHECK(head[1].image == "wig.png");
+    CHECK(head[2].slot == "hat");
+    CHECK(head[2].item == "cap");
+    REQUIRE(r.bones["torso"].size() == 1);
+    CHECK(r.bones.count("arm") == 0);
+    // A hidden layer gives nothing to its bone.
+    j["items"][1]["hides"] = Json::array({"hair"});
+    auto kit2 = parse_ok(j);
+    CHECK(kit_resolve(*kit2, a).bones["head"].size() == 2);
+    // A frames kit has no bones.
+    CHECK(kit_resolve(*parse_ok(frames_kit()), KitAppearance{}).bones.empty());
+}
+
+TEST_CASE("kit_resolve: a hidden item hides nothing, behind or in front; a cycle is won by the higher order") {
+    Json j = Json::parse(R"({
+      "format": "factoria.kit/1", "mode": "frames", "sheet": "a.png",
+      "slots": [{"id": "cloak", "order": 1}, {"id": "hair", "order": 3}, {"id": "hat", "order": 4}],
+      "items": [
+        {"id": "cloak1", "slot": "cloak", "sheet": "c.png", "hides": ["hat"]},
+        {"id": "hair1", "slot": "hair", "sheet": "h.png"},
+        {"id": "hat1", "slot": "hat", "sheet": "t.png", "hides": ["hair"]}]})");
+    auto kit = parse_ok(j);
+    KitAppearance a;
+    a.items = {{"cloak", "cloak1"}, {"hair", "hair1"}, {"hat", "hat1"}};
+    KitResolved r = kit_resolve(*kit, a);
+    // The cloak (behind) hides the hat, so the hat no longer hides the hair.
+    REQUIRE(r.layers.size() == 2);
+    CHECK(r.layers[0].slot == "cloak");
+    CHECK(r.layers[1].slot == "hair");
+    CHECK(r.hidden == std::vector<std::string>{"hat"});
+    // A cycle: hair hides hat and hat hides hair; the hat has the higher order.
+    j["items"][0]["hides"] = Json::array();
+    j["items"][1]["hides"] = Json::array({"hat"});
+    auto cyc = parse_ok(j);
+    KitResolved c = kit_resolve(*cyc, a);
+    REQUIRE(c.layers.size() == 2);
+    CHECK(c.layers[1].slot == "hat");
+    CHECK(c.hidden == std::vector<std::string>{"hair"});
+    // Equal order: the slot first in `slots` wins.
+    j["slots"][1]["order"] = 4;
+    auto tie = parse_ok(j);
+    CHECK(kit_resolve(*tie, a).hidden == std::vector<std::string>{"hat"});
+    // kit_random follows the same rule: never an item in a slot the rule hides.
+    for (std::uint64_t seed = 0; seed < 50; ++seed) {
+        KitAppearance ra = kit_random(*cyc, seed);
+        CHECK_FALSE((ra.items.count("hair") && ra.items.count("hat")));
+        CHECK(kit_resolve(*cyc, ra).hidden.empty());
+    }
+}
+
+TEST_CASE("kit_resolve: a ramp of an unknown, empty or hidden slot is a problem") {
+    auto kit = parse_ok(frames_kit());
+    KitAppearance a;
+    a.items = {{"hair", "hair_short"}, {"hat", "helmet"}};
+    a.ramps = {{"hiar", "brown"}, {"hair", "brown"}, {"hat", "red"}};
+    KitResolved r = kit_resolve(*kit, a);
+    REQUIRE(r.problems.size() == 3);
+    // In slot-name order: hair (hidden by the helmet), hat (the helmet has no ramps), hiar (not a slot).
+    CHECK(r.problems[0].find("hidden") != std::string::npos);
+    CHECK(r.problems[1].find("no ramps") != std::string::npos);
+    CHECK(r.problems[2].find("does not have") != std::string::npos);
+    CHECK(r.problems[2].find("hair") != std::string::npos);  // did you mean
+    a.items = {{"hair", "hair_short"}};
+    a.ramps = {{"hat", "red"}};
+    CHECK(kit_resolve(*kit, a).problems[0].find("no item") != std::string::npos);
+    a.ramps = {{"hair", "brwon"}};
+    CHECK(kit_resolve(*kit, a).problems[0].find("brown") != std::string::npos);
+}
+
+TEST_CASE("kit: a default on an optional slot, a bad id, and a bad order are errors that teach") {
+    Json j = frames_kit();
+    j["slots"][1]["default"] = "hair_long";
+    CHECK(has_issue(issues_of(j), "/slots/1/default", "required"));
+    j = frames_kit();
+    j["items"][3]["id"] = "h\u00e9";
+    auto v = issues_of(j);
+    CHECK(has_issue(v, "/items/3/id", "letters, digits"));
+    j = frames_kit();
+    j["items"][3]["id"] = "bad id";
+    j["items"][3]["slot"] = "nope";
+    CHECK(has_issue(issues_of(j), "/items/3/slot", "the item at /items/3"));
+    j = frames_kit();
+    j["slots"][1]["order"] = 1.5;
+    CHECK(has_issue(issues_of(j), "/slots/1/order", "integer"));
+    j = frames_kit();
+    j["slots"][1]["order"] = -2;  // negative is allowed: drawn behind the body
+    CHECK(parse_kit(j, "k.kit.json").ok());
+}
+
+namespace {
+struct TempKitProject {
+    std::filesystem::path dir, oldRoot;
+    TempKitProject() {
+        oldRoot = fs::project_root();
+        dir = std::filesystem::temp_directory_path() /
+              ("fa_test_kit_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(dir);
+        fs::set_project_root(dir);
+        clear_kit_cache();
+    }
+    ~TempKitProject() {
+        fs::set_project_root(oldRoot);
+        clear_kit_cache();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void write(const std::string& path, const std::string& text) { REQUIRE(fs::write_text(path, text).ok()); }
+};
+}  // namespace
+
+TEST_CASE(
+    "load_kit: reads the file, shares the cached kit, reads again when the size changes, and says what is wrong") {
+    TempKitProject p;
+    const std::string text = frames_kit().dump();
+    p.write("a.kit.json", text);
+    auto a = load_kit("a.kit.json");
+    REQUIRE_MESSAGE(a.ok(), (a.ok() ? std::string() : a.error().message));
+    auto b = load_kit("a.kit.json");
+    REQUIRE(b.ok());
+    CHECK(a->get() == b->get());  // one shared KitDoc
+    CHECK((*a)->path == "a.kit.json");
+    // Changed size (the modification time may be the same on a slow file system): read again.
+    Json j = frames_kit();
+    j["doc"] = "now with a longer description of the kit";
+    p.write("a.kit.json", j.dump());
+    auto c = load_kit("a.kit.json");
+    REQUIRE(c.ok());
+    CHECK((*c)->doc == "now with a longer description of the kit");
+    CHECK(c->get() != a->get());
+    // CRLF and a byte order mark.
+    std::string crlf;
+    for (char ch : frames_kit().dump(2)) {
+        if (ch == '\n') crlf += '\r';
+        crlf += ch;
+    }
+    p.write("crlf.kit.json", crlf);
+    CHECK(load_kit("crlf.kit.json").ok());
+    p.write("bom.kit.json", std::string("\xEF\xBB\xBF") + frames_kit().dump());
+    CHECK(load_kit("bom.kit.json").ok());
+    // Broken JSON, a file that does not exist, and a kit with a problem.
+    p.write("broken.kit.json", "{\"format\": ");
+    auto broken = load_kit("broken.kit.json");
+    REQUIRE_FALSE(broken.ok());
+    CHECK(broken.error().message.find("broken.kit.json") != std::string::npos);
+    auto missing = load_kit("nope.kit.json");
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find("nope.kit.json: cannot read the kit") != std::string::npos);
+    CHECK_FALSE(missing.error().hint.empty());
+    Json bad = frames_kit();
+    bad["mode"] = "frame";
+    p.write("bad.kit.json", bad.dump());
+    std::vector<KitIssue> issues;
+    auto badKit = load_kit("bad.kit.json", &issues);
+    REQUIRE_FALSE(badKit.ok());
+    CHECK(badKit.error().message.find("bad.kit.json /mode") != std::string::npos);
+    CHECK(has_issue(issues, "/mode", "frames"));
+}
+
+TEST_CASE("kit docs: the two examples of docs/animation/ANIMATION_KITS.md pass the parser") {
+    std::ifstream f(std::string(FA_REPO_ROOT) + "/docs/animation/ANIMATION_KITS.md", std::ios::binary);
+    REQUIRE(f.good());
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string text = ss.str();
+    int found = 0;
+    std::set<std::string> modes;
+    for (std::size_t at = text.find("```json"); at != std::string::npos; at = text.find("```json", at + 7)) {
+        const std::size_t begin = text.find('\n', at) + 1;
+        const std::size_t end = text.find("```", begin);
+        REQUIRE(end != std::string::npos);
+        auto json = parse_json(text.substr(begin, end - begin), "ANIMATION_KITS.md");
+        REQUIRE_MESSAGE(json.ok(), (json.ok() ? std::string() : json.error().message));
+        auto kit = parse_kit(*json, "ANIMATION_KITS.md example");
+        CHECK_MESSAGE(kit.ok(), (kit.ok() ? std::string() : kit.error().message));
+        if (kit.ok()) modes.insert(kit_mode_name((*kit)->mode));
+        ++found;
+    }
+    CHECK(found == 2);
+    CHECK(modes == std::set<std::string>{"frames", "rig"});
 }

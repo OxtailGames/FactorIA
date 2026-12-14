@@ -81,7 +81,7 @@
           "type": "integer",
           "minimum": -100000,
           "maximum": 100000,
-          "description": "Draw order: lower numbers are drawn first (behind), higher ones in front. Default: the slot's position in `slots`."
+          "description": "Draw order, an integer (negative allowed): lower numbers are drawn first (behind), higher ones in front; equal orders are drawn in file order. Default: the slot's position in `slots`."
         },
         "required": {
           "type": "boolean",
@@ -120,7 +120,7 @@
         },
         "parts": {
           "type": "object",
-          "description": "Mode \"rig\" only (required there): bone name -> picture, project-relative. The picture replaces the art of that bone (`<bone>_art`) of the kit's rig while the item is worn.",
+          "description": "Mode \"rig\" only (required there): bone name -> picture, project-relative. While the item is worn and visible it adds a sprite `<bone>_art_<slotId>` under that bone, drawn in slot `order` over the other layers of the bone, and the prefab's own `<bone>_art` is hidden. Layers stack: they do not replace each other.",
           "minProperties": 1,
           "additionalProperties": {
             "type": "string"
@@ -128,7 +128,7 @@
         },
         "ramps": {
           "type": "object",
-          "description": "Colour choices of this item: ramp name -> colours from dark to light. A character picks one by name (CharacterAppearance.ramps, kit.compose `ramps`) and the item's colours are recoloured by lightness to it.",
+          "description": "Colour choices of this item: ramp name -> colours from dark to light. A character picks one by name (CharacterAppearance.ramps, kit.compose `ramps`) and every pixel of the item's art takes the ramp colour at index round(lightness * (n - 1)), lightness being OKLab L (0..1), with no blending; alpha is kept. Draw recolourable art in greys or in the tones of one ramp.",
           "additionalProperties": {
             "type": "array",
             "minItems": 1,
@@ -142,7 +142,7 @@
         },
         "hides": {
           "type": "array",
-          "description": "Slots this item covers while it is worn and visible: a helmet hides [\"hair\"]. The ids must be declared slots other than the item's own. An item that is itself hidden hides nothing.",
+          "description": "Slots this item covers while it is worn and visible: a helmet hides [\"hair\"]. The ids must be declared slots other than the item's own. An item that is itself hidden hides nothing, in front or behind; when items hide each other in a cycle, the slot with the higher `order` (an equal `order`: the one first in `slots`) stays visible.",
           "items": {
             "type": "string"
           }

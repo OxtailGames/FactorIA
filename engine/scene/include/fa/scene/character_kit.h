@@ -28,36 +28,36 @@ const char* kit_mode_name(KitMode mode);
 // One colour ramp: a name and its colours from dark to light, as written ("#rrggbb") and as bytes.
 struct KitRamp {
     std::string name;
-    std::vector<std::string> hex;                      // "#rrggbb", lower case
+    std::vector<std::string> hex;                     // "#rrggbb", lower case
     std::vector<std::array<std::uint8_t, 3>> colors;  // the same colours as sRGB bytes
 };
 
 struct KitSlot {
     std::string id;
     std::string doc;
-    int order = 0;               // draw order: lower first (behind), higher last (in front)
-    bool required = false;       // a character always has an item here (kit_resolve fills it in)
-    std::string defaultItem;     // the item a required slot takes when the appearance has none ("" = the first one)
+    int order = 0;            // draw order: lower first (behind), higher last (in front)
+    bool required = false;    // a character always has an item here (kit_resolve fills it in)
+    std::string defaultItem;  // the item a required slot takes when the appearance has none ("" = the first one)
 };
 
 struct KitItem {
     std::string id;
     std::string slot;
     std::string doc;
-    std::string sheet;                        // frames mode: the item's sprite sheet picture, project-relative
+    std::string sheet;                         // frames mode: the item's sprite sheet picture, project-relative
     std::map<std::string, std::string> parts;  // rig mode: bone name -> picture that replaces the art of that bone
-    std::vector<KitRamp> ramps;               // the colour choices the item offers, in file order
-    std::vector<std::string> hides;           // slot ids this item covers while it is visible
+    std::vector<KitRamp> ramps;                // the colour choices the item offers, in file order
+    std::vector<std::string> hides;            // slot ids this item covers while it is visible
 };
 
 struct KitDoc {
-    std::string path;            // project-relative file ("" for a kit parsed from memory)
-    std::int64_t mtime = -1;     // modification time the file had when it was read
+    std::string path;         // project-relative file ("" for a kit parsed from memory)
+    std::int64_t mtime = -1;  // modification time the file had when it was read
     std::int64_t size = -1;
     std::string doc;
     KitMode mode = KitMode::Frames;
-    std::string sheet;           // frames mode: the base sprite sheet (its assets.json `sheet` entry has the grid and the clips)
-    std::string rig;             // rig mode: the rig2d prefab whose bones the items dress
+    std::string sheet;  // frames mode: the base sprite sheet (its assets.json `sheet` entry has the grid and the clips)
+    std::string rig;    // rig mode: the rig2d prefab whose bones the items dress
     std::vector<KitSlot> slots;  // in file order
     std::vector<KitItem> items;  // in file order
 
@@ -88,8 +88,10 @@ void clear_kit_cache();
 // What a character wears: the item of each slot, the ramp of each slot's item, and the seed that made it (kept so the same
 // character can be made again; kit_resolve does not use it).
 struct KitAppearance {
-    std::map<std::string, std::string> items;  // slot id -> item id ("" or absent = nothing, unless the slot is required)
-    std::map<std::string, std::string> ramps;  // slot id -> ramp name of that slot's item ("" or absent = the art as drawn)
+    std::map<std::string, std::string>
+        items;  // slot id -> item id ("" or absent = nothing, unless the slot is required)
+    std::map<std::string, std::string>
+        ramps;  // slot id -> ramp name of that slot's item ("" or absent = the art as drawn)
     std::uint64_t seed = 0;
 };
 
@@ -100,24 +102,45 @@ struct KitLayer {
     std::string ramp;  // "" = no recolour
 };
 
-struct KitResolved {
-    std::vector<KitLayer> layers;        // the visible layers, back to front: ascending `order`, then file order
-    std::vector<std::string> hidden;     // slots that have an item but are covered by a visible item's `hides`, in file order
-    std::vector<std::string> problems;   // what the appearance asked that the kit does not have (it is ignored): unknown slot or
-                                         // item, an item of another slot, an unknown ramp; each says how to fix it
+// One picture of a rig kit on one bone: the layer's slot and item and the picture of the item's `parts[bone]`.
+struct KitBoneLayer {
+    std::string slot;
+    std::string item;
+    std::string image;
 };
 
+struct KitResolved {
+    std::vector<KitLayer> layers;  // the visible layers, back to front: ascending `order`, then file order
+    std::vector<std::string>
+        hidden;  // slots that have an item but are covered by a visible item's `hides`, in file order
+    std::vector<std::string>
+        problems;  // what the appearance asked that the kit does not have (it is ignored): unknown slot or
+                   // item, an item of another slot, an unknown ramp, a ramp of an empty or hidden slot
+    // Rig kits: bone -> the pictures that dress it, in drawing order (the layers' order). Each one is drawn by a sprite
+    // `<bone>_art_<slotId>` that is a sibling under that bone, so layers stack; the prefab's own `<bone>_art` is hidden for
+    // every bone that has an entry. Empty for a frames kit. Bones the rig does not have are NOT checked here (kit.check does).
+    std::map<std::string, std::vector<KitBoneLayer>> bones;
+};
+
+// The colour a ramp gives to one pixel (RGBA bytes). The ramp runs from dark to light: the pixel's OKLab lightness L (0..1, from
+// its sRGB colour) picks the colour at index round(L * (n - 1)) clamped to [0, n - 1], with no blending between colours. The
+// alpha is kept, and a pixel with alpha 0 is returned unchanged. An empty ramp returns the pixel unchanged. The one recolour
+// of the runtime (CharacterAppearance) and of kit.compose, so the baked sheet and the live character look the same: the art of
+// a recolourable item is drawn in greys, or in the tones of one ramp.
+std::array<std::uint8_t, 4> kit_ramp_color(const KitRamp& ramp, std::array<std::uint8_t, 4> rgba);
+
 // Which item shows in each slot. Steps: (1) a slot the appearance leaves empty takes its `defaultItem`, or the first of its
-// items, when it is `required`; (2) the items are visited from the front (highest `order`) to the back, and a visible item
-// hides the slots in its `hides` (a hidden item hides nothing, so two items that hide each other do not make everything
-// disappear: the front one wins); (3) the remaining items are the layers. Nothing is thrown: a wrong entry of the appearance is
+// items, when it is `required`; (2) visibility is the fixed point of "an item is hidden when a VISIBLE item hides its slot"
+// (an item that is itself hidden hides nothing, in front or behind); (3) when items hide each other in a cycle, the slot
+// with the highest `order` stays visible (an equal `order`: the one that comes first in `slots`), and the rest follows;
+// (4) the visible items are the layers. A required slot can end up hidden. Nothing is thrown: a wrong entry of the appearance is
 // dropped and listed in `problems`.
 KitResolved kit_resolve(const KitDoc& doc, const KitAppearance& appearance);
 
 // A valid character made from `seed` with fa::Rng (PCG32; no clock, no rand()): the same kit and seed give the same
-// appearance on every machine. A required slot always gets an item, an optional one is filled with probability 1/2, a slot
-// covered by an item already chosen (slots are decided from the front to the back) stays empty, and the ramp is one of the
-// chosen item's. The returned appearance has `seed` set.
+// appearance on every machine. A required slot gets an item and an optional one is filled with probability 1/2; then the
+// slots hidden by the rule of kit_resolve are emptied (so a required slot may stay empty when something covers it), and the
+// ramp is one of the item's. The returned appearance has `seed` set.
 KitAppearance kit_random(const KitDoc& doc, std::uint64_t seed);
 
 }  // namespace fa

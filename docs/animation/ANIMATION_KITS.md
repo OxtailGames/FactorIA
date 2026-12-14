@@ -54,7 +54,10 @@ sprite per slot is drawn, in slot order, all playing the same clip frame; `kit.c
 ### Mode `rig`
 
 The kit names a rig2d prefab; each item gives a picture per bone (`<bone>` to picture), which replaces the art of that bone
-(`<bone>_art`) while the item is worn. The items share the bones, so every clip of `anim2d.generate` plays on any dressing.
+(`<bone>_art`). The items share the bones, so every clip of `anim2d.generate` plays on any dressing. Layers stack: each visible
+item that gives a picture to a bone adds a sprite `<bone>_art_<slotId>` as a sibling under that bone, ordered by the slot's
+`order`; the prefab's own `<bone>_art` is hidden as soon as one visible layer gives a picture to that bone. `kit_resolve` lists
+them in `bones` (bone to the pictures in drawing order), the one list the runtime and `kit.compose` read.
 
 ```json
 {
@@ -63,6 +66,7 @@ The kit names a rig2d prefab; each item gives a picture per bone (`<bone>` to pi
   "rig": "prefabs/hero.prefab.json",
   "slots": [
     {"id": "body", "order": 0, "required": true},
+    {"id": "hair", "order": 3},
     {"id": "hat", "order": 4}
   ],
   "items": [
@@ -74,22 +78,27 @@ The kit names a rig2d prefab; each item gives a picture per bone (`<bone>` to pi
 }
 ```
 
-(`hides` of a slot the kit does not declare is an error, so a kit that uses `"hides": ["hair"]` also declares a `hair` slot.)
+(A `hides` toward a slot the kit does not declare is an error, which is why this kit declares `hair`.)
 
 ## Colour ramps
 
 `ramps` of an item: name to a list of `"#rrggbb"` colours from dark to light (1 to 64). A character picks one ramp per slot by
-name; the item's colours are recoloured to it by lightness.
+name. The recolour (`kit_ramp_color`, the same in the game and in `kit.compose`) works pixel by pixel: a pixel with alpha 0 is
+left alone; for the others the OKLab lightness L (0 to 1) of the pixel's sRGB colour picks the ramp colour at index
+`round(L * (n - 1))`, clamped to 0 to n-1, with no blending between colours; the alpha is kept. So black gives the first
+colour, white the last, and a ramp of one colour paints the whole item with it. The art of a recolourable item is drawn in
+greys, or in the tones of one ramp, so its shading survives the change.
 
 ## Rules
 
-- **Hides.** A visible item hides the slots in its `hides`. An item that is itself hidden hides nothing, and the slots are
-  visited from the front (highest `order`) to the back, so two items that hide each other leave the front one visible.
+- **Hides.** An item is hidden when a visible item hides its slot; a hidden item hides nothing, in front or behind (a cloak
+  behind a hat that hides the hat also frees the hair the hat would have hidden). When items hide each other in a cycle, the
+  slot with the highest `order` stays visible (an equal `order`: the one first in `slots`). Equal `order` are drawn in file order.
 - **`kit_resolve(kit, appearance)`.** An appearance is `{items: slot -> item, ramps: slot -> ramp, seed}`. A required slot the
   appearance leaves empty takes its `default` (else its first item); the result lists the layers to draw, back to front, the
-  hidden slots, and the entries of the appearance that the kit does not have (they are ignored, each with a "did you mean").
+  hidden slots, the pictures per bone, and the entries of the appearance that the kit does not have (also a ramp of a slot that is empty or hidden) (they are ignored, each with a "did you mean").
 - **`kit_random(kit, seed)`.** A valid appearance from the seed with the engine's deterministic generator: required slots
-  always get an item, optional slots about half of the time, never an item in a slot already hidden, and one of the item's
+  get an item, optional slots about half of the time, the slots that a visible item hides are emptied (so a required slot can stay empty), and one of the item's
   ramps. The same kit and seed give the same character on every machine.
 
 ## Errors
