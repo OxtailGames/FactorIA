@@ -2,6 +2,24 @@
 
 # Commands: play
 
+## `design.review`
+
+Since 0.61.0.
+
+Grade play sessions against game-design rules (stuck, broken, slow first stage, lopsided pacing, too easy, too hard, perf) with the evidence and what to fix.
+
+Capabilities: read
+
+Reads recorded play sessions (the latest by default; `session`, `sessions` or `last` pick others) and applies the rule table: each finding has a rule id, a severity (error, warning, info), the session and phase, the numbers it is based on, a fix and the section of docs/GAME_DESIGN.md it comes from. Run play.auto first, several seeds for a set. Changes nothing. Example: {"last":3}.
+
+Rules: D01 ended broken; D02 ended stuck; D03 script errors; D04 problem marks (fall, menu, not finite, exception loop, hook); D05 the first stage change (second phase) comes after 30 s of game time; D06 a long run with no game.phase marks (info); D07 a phase at least 20 s long and over 4 times the median of the other phases; D08 p95 frame over 33.3 ms; D09 a frame over 200 ms; D10 at least 3 play.auto sessions, every one won with no error or warning (too easy, info); D11 at least 3 play.auto sessions lost or timed out and none won (too hard, or the bot has no hook; stuck, broken, aborted and quit runs do not count; ignore it for an endless game). D12 a session recorded in the editor, which has no end state (info). Returns {sessions, graded, verdict (ok, warnings, errors), counts, findings: [{rule, name, severity, sessions, phase?, evidence, fix, doc}], note}. A bot is not a person: a clean verdict means the build works and its numbers are sane, not that the game is fun.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | One session folder name from play.sessions. Cannot be combined with sessions or last. |
+| `sessions` | array | no | Session folder names to grade together (a set of play.auto runs, to find too easy and too hard). |
+| `last` | integer | no | Grade this many of the newest sessions. Default (when no session is picked): 1, the latest. Cannot be combined with session or sessions. |
+
 ## `play.auto` (modifies state)
 
 Since 0.18.0.

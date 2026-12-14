@@ -150,6 +150,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim.add_track`](commands/anim.md#animadd_track-modifies-state): Add a track to a clip, with keys or the part's current value as its first key. _Since 0.7.0._
 - [`anim.check`](commands/anim.md#animcheck-modifies-state): Find what is wrong with a clip, and with how it fits its character. _Since 0.7.0._
 - [`anim.create_clip`](commands/anim.md#animcreate_clip-modifies-state): Write a new keyframed 2D clip file (*.anim.json). _Since 0.7.0._
+- [`anim.exposure`](commands/anim.md#animexposure-modifies-state): One still picture of a 2D or 3D clip over time (ghost poses, joint trails, skeleton, foot contacts) plus the numbers: foot slides, pops and joints past their limits. CLI, editor, MCP only (not in the exported player). _Since 0.61.0._
 - [`anim.filmstrip`](commands/anim.md#animfilmstrip-modifies-state): One picture with a grid of a clip's poses, to see the whole motion at once. CLI, editor, MCP only (not in the exported player). _Since 0.7.0._
 - [`anim.list`](commands/anim.md#animlist): List the 2D clips of an entity's Animator (or of a clip file): tracks, events, layers and the current state. CLI, editor, MCP only (not in the exported player). _Since 0.7.0._
 - [`anim.move_event`](commands/anim.md#animmove_event-modifies-state): Move an event of a clip to another time. _Since 0.7.0._
@@ -214,6 +215,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.bake_directions`](commands/assets.md#assetsbake_directions-modifies-state): Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette. _Since 0.51.0._
 - [`assets.bake_sheet`](commands/assets.md#assetsbake_sheet-modifies-state): Bake an entity the engine draws (a prefab, or an entity of a scene) into a sprite sheet: Shape2D, tweens, particles and scripts play and are captured frame by frame. _Since 0.6.0._
 - [`assets.check_art`](commands/assets.md#assetscheck_art-modifies-state): Check pictures against the house style and how they read in the game: palette fit, contrast over the real backgrounds, readability at phone and desktop size, halos on alpha edges, and set consistency; returns an annotated picture. _Since 0.16.0._
+- [`assets.check_licenses`](commands/assets.md#assetscheck_licenses): Check the licence of every asset: missing, unclear, forbidden for a sold game, credit missing. _Since 0.61.0._
 - [`assets.check_mix`](commands/assets.md#assetscheck_mix-modifies-state): Measure every sound of the project together: loudness per bus, music masking effects, clicks, loop seams, clipping, true peak; each finding has a fix. _Since 0.16.0._
 - [`assets.check_set`](commands/assets.md#assetscheck_set-modifies-state): Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix. _Since 0.51.0._
 - [`assets.compare_models`](commands/assets.md#assetscompare_models): Compare two models (an original and its LOD, simplified or compressed copy) as one picture, before on the left and after on the right from the same camera, with triangles, vertices, materials, file bytes, bounds and what changed. _Since 0.54.0._
@@ -246,6 +248,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.rasterize_svg`](commands/assets.md#assetsrasterize_svg-modifies-state): Turn an SVG (text or a project file) into a PNG at a given size, offline: art you write as vector shapes, no provider and no key. _Since 0.4.0._
 - [`assets.regenerate`](commands/assets.md#assetsregenerate-modifies-state): Make a made asset again from the recipe its provenance records, and say what changed. _Since 0.6.0._
 - [`assets.review`](commands/assets.md#assetsreview-modifies-state): A cheap one-shot vision review of the pictures you made: a verdict and concrete fixes, grounded on assets.check_art and the style references. _Since 0.16.0._
+- [`assets.search`](commands/assets.md#assetssearch): Find an asset by what it shows or sounds like ("a red potion", "footstep on gravel"): ranked paths with why each matched. _Since 0.61.0._
 - [`assets.set_provenance`](commands/assets.md#assetsset_provenance-modifies-state): Record where an asset came from (hand-made, imported, or made with AI elsewhere). _Since 0.1.6._
 - [`assets.slice_sheet`](commands/assets.md#assetsslice_sheet-modifies-state): Make an image playable by SpriteAnimator: check its frame grid, or find the frames of an uneven sheet and repack them. _Since 0.1.6._
 - [`assets.spectrogram`](commands/assets.md#assetsspectrogram-modifies-state): See a sound: a picture of its waveform, spectrogram (log frequency) and loudness curve, with the clipped samples and the loop seam marked. _Since 0.16.0._
@@ -540,6 +543,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`game.resume`](commands/game.md#gameresume-modifies-state): Resume the simulation after game.pause.
 - [`game.rumble`](commands/game.md#gamerumble-modifies-state): Rumble a gamepad (the heavy and the light motor, 0..1, for some seconds), stop it, or just read what every pad does and whether it can rumble. _Since 0.30.0._
 - [`game.screenshot`](commands/game.md#gamescreenshot-modifies-state): Capture the game view as a PNG and show it: whole, a magnified region, or a filmstrip of frames.
+- [`game.screenshot_diff`](commands/game.md#gamescreenshot_diff-modifies-state): Compare two screenshots of the game and list the regions that changed (boxes, areas, colours), with a picture of them. _Since 0.61.0._
 - [`game.state`](commands/game.md#gamestate): Dump the game state as JSON: entities, physics, script errors, recent warnings, render stats.
 - [`game.state_hash`](commands/game.md#gamestate_hash): One 64-bit hash of the whole simulation state: every entity, component and field, the live particles of every emitter, the clock and the random generator. _Since 0.19.0._
 - [`game.step`](commands/game.md#gamestep-modifies-state): Advance the simulation by N fixed frames (deterministic) and return a state summary.
@@ -634,6 +638,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [play](commands/play.md)
 
+- [`design.review`](commands/play.md#designreview): Grade play sessions against game-design rules (stuck, broken, slow first stage, lopsided pacing, too easy, too hard, perf) with the evidence and what to fix. _Since 0.61.0._
 - [`play.auto`](commands/play.md#playauto-modifies-state): Let the game play itself, headless and fast, and write the run as a play session: phases, score, how it ended, problems found, pictures. _Since 0.18.0._
 - [`play.best_window`](commands/play.md#playbest_window-modifies-state): Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers). _Since 0.50.0._
 - [`play.check`](commands/play.md#playcheck-modifies-state): Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins. _Since 0.52.0._
@@ -657,6 +662,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.add_menu_kit`](commands/project.md#projectadd_menu_kit-modifies-state): Copy the menu kit (main menu, options, pause, loading screen, ...) into the game and merge its strings into the locales. _Since 0.3.0._
 - [`project.create`](commands/project.md#projectcreate-modifies-state): Create a new game project from a template.
 - [`project.create_storage_secret`](commands/project.md#projectcreate_storage_secret-modifies-state): Create the random secret that makes storage.set(..., {encrypt: true}) work, in factoria.json. _Since 0.30.0._
+- [`project.credits`](commands/project.md#projectcredits-modifies-state): List the game's credit lines (assets by author, AI-made assets, engine software); write data/credits.json. _Since 0.61.0._
 - [`project.examples`](commands/project.md#projectexamples-modifies-state): List the example games of the installed FactorIA version: what each shows and the docs to read first. _Since 0.30.0._
 - [`project.export`](commands/project.md#projectexport-modifies-state): Package the game for a platform: a desktop bundle, an Android APK/AAB, an iOS project, or a web page (HTML5). _Since 0.1.2._
 - [`project.graph`](commands/project.md#projectgraph): Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks. _Since 0.53.0._
@@ -721,6 +727,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.ascii_edit`](commands/scene.md#sceneascii_edit-modifies-state): Edit the ASCII map of a level file (a scene.import_ascii args file) with operations instead of rewriting rows, then rebuild the level. _Since 0.2.0._
 - [`scene.copy_entities`](commands/scene.md#scenecopy_entities): Write entities of the running world, with their subtrees, as one JSON text. _Since 0.30.0._
 - [`scene.destroy`](commands/scene.md#scenedestroy-modifies-state): Destroy an entity and its children.
+- [`scene.diff`](commands/scene.md#scenediff): See what changed in a scene: entities added, removed and changed, field by field. _Since 0.61.0._
 - [`scene.format`](commands/scene.md#sceneformat-modifies-state): Rewrite scene and prefab files in the canonical compact layout, without loading them.
 - [`scene.get_entity`](commands/scene.md#sceneget_entity): Get one entity with every component field (including defaults and runtime values) and its revision.
 - [`scene.import_ascii`](commands/scene.md#sceneimport_ascii-modifies-state): Build a Tilemap level and the objects standing on it (coins, enemies, spawn points) from ASCII rows and a legend.

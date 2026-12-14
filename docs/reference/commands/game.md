@@ -476,6 +476,7 @@ WITHOUT `path` the picture is temporary: the result is {width, height, frame, te
 
 Examples: game.screenshot {"path":"shots/start.png","scale":1.5}; game.screenshot {"region":[600,0,80,720],"zoom":8}; game.screenshot {"frames":48,"everyFrames":4,"region":[400,200,480,300]}
 
+`keep` (1 to 32 characters of a-z 0-9 _ -) keeps the picture as `.factoria/screenshots/keep_<name>.png` (the result has `path` and `kept`): nobody deletes it after showing it and it needs no writeProject, so a read-only role can take a before and an after and pass them to game.screenshot_diff (as "keep:<name>"); the newest 16 kept pictures stay, older ones are removed, and the same name replaces its file. Not with `path`.
 `scale` (0.25 to 4, default 1) draws the same frame into an image scale times larger, sharp and not upscaled, for store screenshots: HUD, camera and visible area stay the same, so a 1280x720 game at scale 1.5 gives a 1920x1080 PNG.
 A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame is drawn with the HDR tonemap and what it puts above white is clipped, so the brightest areas look flatter than on the screen; a run without a window draws in the standard range, the SDR look (see docs/RENDERING.md, "HDR output").
 `region` [x, y, width, height] (design pixels, origin top-left) with `zoom` (0.25 to 32) shows only that part magnified: use it to look at a seam, a join, a gradient end or a one-pixel gap that is invisible in the whole view. Up to zoom 4 the frame is drawn again at that render scale and cropped (lines, text and shapes are sharp, the HUD is included); above 4 the 4x picture is enlarged with nearest-neighbour sampling (hard pixel blocks, nothing blurred). The result is round(width * zoom) x round(height * zoom), at most 8192 px a side; the region is clamped to the view. `zoom` without `region` magnifies the whole view the same way.
@@ -486,6 +487,7 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary picture that the client deletes after reading it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `keep` | string | no | Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or "keep:<name>") to game.screenshot_diff. Not together with path. |
 | `scale` | number | no | Render scale of the whole view (default 1): image size = design size * scale, drawn natively (sharp), same HUD and visible area. 1.5 on 1280x720 = 1920x1080. Not together with zoom. |
 | `region` | array | no | [x, y, width, height] in design pixels (origin top-left): only this part of the view is captured, magnified by zoom. |
 | `zoom` | number | no | Magnification of the region (or of the whole view): up to 4 a native sharp re-render, above 4 nearest-neighbour enlargement of the 4x picture. Default 1 (a filmstrip without zoom: sized to a sheet about 2048 px wide). |
@@ -494,6 +496,28 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 | `columns` | integer | no | Filmstrip: tiles per row (default: the grid closest to square). |
 | `simulate` | string ["none","greyscale","protanopia","deuteranopia","tritanopia"] | no | Convert the picture to what a colour-blind viewer sees (Machado 2009, severity 1.0, linear light) to check that things read without colour. The player's view is unchanged. Default "none". |
 | `forceTouch` | boolean | no | true: show the touch interface (the touch-only TouchStick and TouchButton) before the picture; false: the real last input. Only for this call: the previous setting is restored afterwards (ui.force_touch keeps it). |
+
+## `game.screenshot_diff` (modifies state)
+
+Since 0.61.0.
+
+Compare two screenshots of the game and list the regions that changed (boxes, areas, colours), with a picture of them.
+
+Capabilities: read, state
+
+`a` (before) and `b` (after) are two PNGs of the same size inside the project, e.g. the `path` of two game.screenshot calls (or a golden image and a new picture). Returns `identical`, `diffPixels`, `percent`, `regions` (largest first: `box` [x,y,w,h], `area`, `meanDiff`, `maxDiff`, mean RGB `before` and `after`) and `$image`: a and b side by side with the boxes numbered, then a before|after crop of the largest regions. Needs no GPU. Different sizes are an error: capture both the same way.
+
+A pixel differs when a colour or alpha channel differs by more than `threshold` (0..254, default 24 of 255); changes a few pixels apart are one region; groups under `minArea` pixels (default 16) are noise and counted in `noiseRegions`; boxes that overlap or lie close are merged; `maxRegions` (1..64, default 12) caps the list (`regionCount` says how many there were; at most 512 groups are merged, the smallest beyond that are counted in `droppedRegions`). `a` and `b` also take "keep:<name>", the picture of game.screenshot {"keep":"<name>"}, which a read-only role can take. `path` keeps the picture (a .png inside the project; needs writeProject; refuses an existing file unless `overwrite`); without it the picture is a temporary file under .factoria/screenshots/. No picture when the images are identical. Example: {"a":".factoria/screenshots/before.png","b":".factoria/screenshots/after.png"}. Docs: docs/DEBUGGING.md, "Seeing what changed".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `a` | string | yes | The picture before: a PNG in the project (game.screenshot returns its path) or "keep:<name>" for game.screenshot {keep}. Path the command reads. |
+| `b` | string | yes | The picture after; the same size as a. Path the command reads. |
+| `threshold` | integer | no | A pixel differs when a channel differs by more than this (of 255). Default 24. |
+| `minArea` | integer | no | Differing pixels a region needs; fewer is noise. Default 16. |
+| `maxRegions` | integer | no | Regions listed, largest first. Default 12. |
+| `path` | string | no | Keep the picture here (a .png inside the project; needs writeProject). Omitted: a temporary picture that the client deletes after reading it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the file at path when it exists (default false: an error). |
 
 ## `game.state`
 
