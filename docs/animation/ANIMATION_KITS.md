@@ -9,9 +9,9 @@ animation of the kit, so a hat, a shirt and a sword all follow the walk clip of 
 and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h`.
 
 Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`), the `CharacterAppearance` component
-that dresses an entity from a `frames` kit at runtime (see "At runtime") and the commands `kit.random`, `kit.check` and
-`kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The prefab output, the rig mode (of the
-component and of `kit.compose`) and the editor's dress-up panel are in development.
+that dresses an entity from a `frames` or a `rig` kit at runtime (see "At runtime") and the commands `kit.random`, `kit.check`
+and `kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The prefab output, the rig mode of
+`kit.compose` and the editor's dress-up panel are in development.
 
 ## The file
 
@@ -111,7 +111,7 @@ required slot with no item, a bad colour. `parse_kit` lists them all.
 
 ## At runtime
 
-The component `CharacterAppearance` dresses an entity from a kit of mode `frames`. Put on ONE entity: a `Sprite` with the kit's
+The component `CharacterAppearance` dresses an entity from a kit of mode `frames` or `rig` (see the bullet "Mode `rig`"). Mode `frames`: put on ONE entity: a `Sprite` with the kit's
 base sheet (the picture the kit's grid and clips are made for), a `SpriteAnimator` that plays the clips, and a
 `CharacterAppearance {kit, items, ramps, seed, enabled}`. From then on the entity wears one child entity per visible slot, named
 after the slot id (`body`, `hair`), each with a `Sprite` of the item's sheet, drawn from the slot with the lowest `order` to the
@@ -150,10 +150,34 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   `emissiveIntensity`, `rimColor`, `rimIntensity`, `rimWidth`, `normalFrom` and `normalStrength`. Not copied: `normalMap`,
   `heightMap` and `emissiveMap`, pictures laid out like the BASE sheet that do not fit the sheet of an item (with `normalFrom:
   "sprite"` each layer's own picture makes its normals).
-- **Problems are said once.** A kit that does not load, an item or ramp the kit does not have and a rig kit are logged once per
-  entity, with the file, what is wrong and a "did you mean". A kit that does not load leaves the entity drawing its own
-  `Sprite`; a wrong entry of `items` is ignored and the rest of the character is dressed. A kit of mode `rig` logs that dressing
-  rigs comes in a later step and does nothing.
+- **Mode `rig`.** Put `CharacterAppearance {kit, items, ramps, seed, enabled}` on the ROOT of an instance of the kit's rig prefab
+  (the entity `rig2d.create` makes; it needs no `Sprite` and no `SpriteAnimator`). The system looks for the `Bone2D` entities under
+  it by name and, for every bone of `KitResolved::bones` and every picture of that bone, makes a transient child `Sprite` named
+  `<bone>_art_<slotId>` (id `<owner id>_<bone>_art_<slotId>`) under THAT bone, in the order of the slots. Each layer has the
+  local transform, `size`, `pivot`, `layer`, `region`, `color`, flips, `blend`, `pixelArt`, `lit`, `lightLayers`, `slice`, `skew`
+  and the look (`material`, `materialParams`, `emissive*`, `rim*`, `normalFrom`, `normalStrength`) of the prefab's own
+  `<bone>_art`, copied again every step, plus the picture of the part (recoloured by the slot's ramp, with the same shared cache
+  and limits as above). So **draw each part on the same canvas as the rig's own part**: the layer is drawn in that box, with that
+  pivot. Because the layers are children of the bone, clips, `IK2D`, `SpringBones2D` and `Puppet2D` move them and a `Tint` or
+  `Flash` above reaches them; nothing is copied through the owner.
+  - **The prefab's art.** While at least one visible layer gives a picture to a bone, the prefab's `<bone>_art` of that bone is
+    not drawn (a helmet that gives `head` a picture replaces the bare head; take the helmet off and the hair, or the bare art,
+    is back). Its `Sprite` is not edited, so the saved scene and the prefab instance stay as they were, and the art is drawn
+    again as soon as no layer gives its bone a picture, or the component is removed or `enabled` is false. A `SpriteFx` or a
+    `SpriteSkin` on the prefab's `<bone>_art` is NOT carried to the layers: a skinned rig (the `rig2d.create` default) is dressed
+    with rigid parts, so make the rig with `skin: false` to dress it.
+  - **Draw order.** A layer has the same `layer` and the same place in the y sort as the `<bone>_art` it replaces. Where two
+    sprites are exactly tied there (two layers of one bone, or two characters standing on the same y), the layers of one character
+    stay together and go in the order of their slots (the renderer's sort block, as in mode `frames`), so rotating or mirroring
+    the character never changes it.
+  - **Problems.** A bone the kit names that the entity does not have is said once ("did you mean"), the rest is dressed, and it is
+    looked for again once per frame (a prefab that is still filling gets its layers when its bones exist). A bone without a
+    `<bone>_art` child that has a `Sprite` is said once and draws nothing.
+  - **Saving.** The layers are children of the prefab's own bones but transient: never in `scene.save`, a snapshot or a
+    prefab instance's differences, and not shown in the Hierarchy.
+- **Problems are said once.** A kit that does not load, an item or ramp the kit does not have and, in mode `rig`, a bone the entity
+  lacks are logged once per entity, with the file, what is wrong and a "did you mean". A kit that does not load leaves the entity
+  drawing its own `Sprite`; a wrong entry of `items` is ignored and the rest of the character is dressed.
 - **Reload.** The kit file and the recoloured pictures are checked for changes once per frame (hot reload), each file once per frame
   however many characters wear it: edit the file and the character is rebuilt (an item that now names another sheet, or a ramp with
   other colours, gets its layer made again). A picture that could not be recoloured is tried again when its file changes, and the
@@ -235,4 +259,4 @@ deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it)
 The undo of `kit.compose`; use the `undo` it returned as it is. `png` is the base64 of the old picture (null deletes the file)
 and `entry` the old `assets.json` entry (null removes it). It returns its own `undo`, which redoes the change.
 
-The rig mode (of `CharacterAppearance` and of `kit.compose`), `as: "prefab"` and the editor's dress-up panel come after them.
+The rig mode of `kit.compose`, `as: "prefab"` and the editor's dress-up panel come after them.

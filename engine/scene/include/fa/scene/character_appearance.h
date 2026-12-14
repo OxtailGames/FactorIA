@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -22,7 +23,12 @@ namespace fa {
 // One layer the system keeps: the child entity and what it was built from (so that only a change is rebuilt).
 struct CharacterLayerState {
     std::string slot, item, ramp;
-    std::string sheet;       // the item's sheet picture (project-relative)
+    std::string sheet;  // the item's sheet picture (project-relative); rig mode: the picture of the part
+    // Rig mode only: the bone the layer hangs from, that bone's entity and the prefab's own `<bone>_art` it replaces, and the rank of
+    // the layer's slot (1 = the slot drawn first) that makes its sort block.
+    std::string bone;
+    Entity boneEntity = kNullEntity, artEntity = kNullEntity;
+    std::uint32_t rank = 0;
     std::string texture;     // what the child's Sprite shows: `sheet`, or the recoloured run-time texture "runtime:N"
     std::string recolorKey;  // "" = not recoloured; else the key of the cache entry `texture` came from
     Entity entity = kNullEntity;
@@ -52,22 +58,51 @@ struct CharacterAppearanceRuntime {
     std::string
         failedStamp;  // the (time, size) of the kit file that last failed to load: it is not read again until it changes
     std::vector<CharacterLayerState> layers;  // back to front
+    // Rig mode (the kit's `rig`): one layer per (bone, picture) of KitResolved::bones, bone by bone, each bone's pictures back to front.
+    // The layers hang from their bone, so the bone's pose moves them. `layers` is empty then, and `dressed` stays false (the owner of
+    // a rig has no driver Sprite to hide).
+    std::vector<CharacterLayerState> rigLayers;
+    // The prefab's `<bone>_art` entities that stay undrawn while a layer above gives their bone a picture (never edited: the store's
+    // rigMarks make the renderer skip them).
+    std::vector<Entity> hiddenArts;
+    bool rigRetry =
+        false;  // a bone the kit names was not found: looked for again once per frame (the prefab may still be filling)
+    // What this state put in the store's rigMarks (so they can be taken out again).
+    std::vector<Entity> marked;
     // True while at least one layer exists: the entity's own Sprite (the animator's driver) is then not drawn, the layers are.
     bool dressed = false;
     bool registered = false;       // listed in the store of the World
     std::set<std::string> warned;  // problems already logged for this entity (each one is said once)
 };
 
+// What the renderer needs to know about an entity of a rig kit's dressing (CharacterAppearanceStore::rigMarks).
+struct CharacterRigMark {
+    Entity entity = kNullEntity;
+    std::uint64_t block = 0;  // a layer: its sort block (QuadItem::block); 0 for a hidden `<bone>_art`
+    bool hidden = false;      // a prefab `<bone>_art` that a layer replaces: it is not drawn
+};
+
 // The runtime state of every CharacterAppearance of one World (World::clear() empties it), so a component that was removed is noticed and
-// its layers go. Owned by the World; only update_character_appearance uses it.
+// its layers go. Owned by the World; only update_character_appearance uses it (and the renderer, through the two functions below).
 class CharacterAppearanceStore {
 public:
     std::vector<std::shared_ptr<CharacterAppearanceRuntime>> all;
-    void clear() { all.clear(); }
+    // Rig kits: Entity::index -> the mark of that entity (a rig layer or a hidden `<bone>_art`), so the renderer asks in O(1) and
+    // nothing is written into the saved fields of the rig.
+    std::unordered_map<std::uint32_t, CharacterRigMark> rigMarks;
+    void clear() {
+        all.clear();
+        rigMarks.clear();
+    }
 };
 // The store of `world`. Internal to update_character_appearance (and its tests).
 CharacterAppearanceStore& character_appearance_store(World& world);
 const CharacterAppearanceStore& character_appearance_store(const World& world);
+
+// The sort block of `e` when it is a layer of a rig kit (the same ordering role as a frames layer's block, scene2d.cpp), else 0.
+std::uint64_t character_rig_block(const World& world, Entity e);
+// True when `e` is the prefab's own `<bone>_art` of a rig kit while a visible layer gives its bone a picture: the renderer skips it.
+bool character_rig_hidden(const World& world, Entity e);
 
 // Dresses the entity from a character kit. Reflected as "CharacterAppearance".
 struct CharacterAppearance {

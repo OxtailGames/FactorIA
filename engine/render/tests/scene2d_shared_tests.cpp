@@ -645,3 +645,72 @@ TEST_CASE("Scene2D: the layers of a dressed character are drawn together, in the
     for (std::size_t i = 0; i + 1 < order.size(); ++i)
         if (order[i] / 10 == order[i + 1] / 10) CHECK(order[i] < order[i + 1]);  // back to front within a character
 }
+
+// A rig kit's layers hang from the bones, not from the owner: the store of the World gives each one its block, and the prefab's
+// `<bone>_art` that they replace is not drawn. Two characters at the same y, one rotated and one mirrored, never interleave their layers
+// (exact ties of the y sort are the case that matters: the layers sit where the art sits). Made by hand (what update_character_appearance
+// does is tested in the runtime module), created in an order that is not the rank.
+TEST_CASE("Scene2D: the layers of a rig kit are drawn in the order of their slots and the replaced art is not drawn") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = camera_entity(w, "cam", {0, 0, 0});
+    struct Spot {
+        Vec3 at;
+        float roll = 0;
+        float flipY = 1;
+    };
+    const Spot spots[] = {{{0, 0, 0}}, {{30, 0, 0}}, {{60, 0, 0}, 180.0f, 1}, {{90, 0, 0}, 0, -1}};
+    CharacterAppearanceStore& store = character_appearance_store(w);
+    int k = 0;
+    for (const Spot& sp : spots) {
+        ++k;
+        Entity owner = make(w, "owner", sp.at);
+        Transform& t = *w.get<Transform>(owner);
+        t.rotation.z = sp.roll;
+        t.scale.y = sp.flipY;
+        w.add<CharacterAppearance>(owner);
+        Entity bone = make(w, "head", {0, 0, 0});
+        w.set_parent(bone, owner);
+        Entity art = make(w, "head_art", {0, 0, 0});  // the prefab's own art: replaced by the layers, so not drawn
+        w.add<Sprite>(art).size = {99, 8};
+        w.set_parent(art, bone);
+        store.rigMarks[art.index] = CharacterRigMark{art, 0, true};
+        Entity other = make(w, "torso_art", {0, 0, 0});  // an art nobody replaces stays drawn
+        w.add<Sprite>(other).size = {3, 8};
+        w.set_parent(other, owner);
+        for (int rank : {2, 1}) {  // created front to back
+            Entity layer = make(w, "head_art_x", {0, 0, 0});
+            Sprite& s = w.add<Sprite>(layer);
+            s.size = {float(10 * k + rank), 8};
+            w.set_parent(layer, bone);
+            w.info(layer).streamedProxy = true;
+            store.rigMarks[layer.index] =
+                CharacterRigMark{layer, (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(rank), false};
+        }
+    }
+    Rig rig(g);
+    Run run;
+    gather_all(w, rig, {ortho(cam, {0, 0}, 200, 90)}, true, run);
+    QuadList& list = run.frames[0].world;
+    REQUIRE(list.items.size() == 12);  // 4 x (2 layers + the torso art); the 4 replaced arts are not drawn
+    std::vector<Vertex2D> out;
+    std::vector<QuadBatch> batches;
+    list.flatten(out, batches);
+    std::vector<int> order;  // the widths of the layers, in drawing order
+    for (const QuadItem& it : list.items) {
+        float lo = 1e9f, hi = -1e9f;
+        for (std::uint32_t v = 0; v < 4; ++v) {
+            lo = std::min(lo, list.raw[it.firstVert + v].x);
+            hi = std::max(hi, list.raw[it.firstVert + v].x);
+        }
+        const int width = int(std::lround(hi - lo));
+        CHECK(width != 99);
+        if (width >= 10) order.push_back(width);
+    }
+    REQUIRE(order.size() == 8);
+    for (std::size_t i = 0; i < order.size(); i += 2) {
+        CHECK(order[i] / 10 == order[i + 1] / 10);  // a character's two layers are side by side
+        CHECK(order[i] + 1 == order[i + 1]);        // rank 1 behind rank 2
+    }
+}
