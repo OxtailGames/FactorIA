@@ -831,6 +831,7 @@ Json animate(const std::string& projectDir, const Json& a) {
                      r.error().message,
                  r.error().hint);
         }
+        embed_recorded_source(projectDir, layerRels[li]);  // the sheet carries its provenance too
         if (layered) {
             const char* use =
                 layer == "back" ? "a Sprite behind the character: a Sprite.layer lower than the character's"

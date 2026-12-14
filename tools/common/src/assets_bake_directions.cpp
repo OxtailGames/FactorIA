@@ -1094,6 +1094,7 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         if (!r.ok())
             fail("failed", "The sheet was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
+        embed_recorded_source(projectDir, v.sheetPath);  // the sheet carries its provenance too
 
         // ---- the prefab: written last, when the sheet and its record are in place
         if (spec.prefab.enabled) {

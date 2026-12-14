@@ -25,6 +25,7 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
+#include "fa/tooling/credits.h"
 #include "fa/tooling/audio_doc.h"
 #include "fa/tooling/export_playable_check.h"
 #include "fa/tooling/model_bake.h"
@@ -701,6 +702,50 @@ struct PlayableCheckEntry {
 };
 std::map<std::string, PlayableCheckEntry> g_playableCheckEntries;  // by project folder, under g_scriptCheckMutex
 
+// export.licenseCheck (docs/EXPORTING.md, "Asset source and licence check"): the licence check of assets.check_licenses on the files
+// that ship, the game counting as commercial. "error" stops the export on a licence that forbids the use (a non-commercial one);
+// a missing record, an unclear text and the notes on share-alike and no-derivatives are warnings in every mode; a project
+// with no provenance record at all is not checked (nothing says it started on licences), so an old project still exports quietly. "warn" turns the stopping findings into warnings too, "off" skips the check.
+static Result<void> check_licenses_of(const Project& p, const stdfs::path& outDirAbs,
+                                      std::vector<std::string>& warnings) {
+    if (p.settings.licenseCheck == "off") return {};
+    Json manifest = Json::object();
+    if (auto text = read_file(p.dir / assets::kManifestFile))
+        if (auto parsed = parse_json(*text, assets::kManifestFile); parsed.ok()) manifest = *parsed;
+    // A project that records no provenance at all has not started on licences: the export says nothing about the files it
+    // lacks (assets.check_licenses lists them), instead of a warning on every export of every older project.
+    bool anyRecord = false;
+    if (auto records = manifest.find("assets"); records != manifest.end() && records->is_object())
+        for (const auto& [path, entry] : records->items())
+            anyRecord = anyRecord || (entry.is_object() && entry.contains("provenance"));
+    if (!anyRecord) return {};
+    const std::vector<LicenseFinding> findings = check_asset_licenses(manifest, collect_game_files(p, outDirAbs), true);
+    if (findings.empty()) return {};
+    std::vector<LicenseFinding> errors, others;
+    for (const LicenseFinding& f : findings) (f.severity == "error" ? errors : others).push_back(f);
+    if (p.settings.licenseCheck == "error" && !errors.empty())
+        return err(
+            "export: " + std::to_string(errors.size()) + (errors.size() == 1 ? " asset has" : " assets have") +
+                " a licence that does not allow a game that is sold:\n" + format_license_findings(errors),
+            "replace the asset or record the licence you bought (assets.set_provenance with licenseId "
+            "LicenseRef-Proprietary); assets.check_licenses {\"for\":\"noncommercial\"} checks a free game. To export "
+            "anyway, set \"export\": {\"licenseCheck\": \"warn\"} in factoria.json");
+    for (const LicenseFinding& f : errors)
+        warnings.push_back("licence check: " + f.path + ": " + f.message + " (export.licenseCheck is \"warn\")");
+    // One line per kind: an old project can have hundreds of assets without a record.
+    std::map<std::string, std::vector<const LicenseFinding*>> byKind;
+    for (const LicenseFinding& f : others) byKind[f.kind].push_back(&f);
+    for (const auto& [kind, list] : byKind) {
+        std::string names;
+        for (std::size_t i = 0; i < list.size() && i < 3; ++i) names += (i ? ", " : "") + list[i]->path;
+        if (list.size() > 3) names += ", ...";
+        warnings.push_back("licence check (" + kind + "): " + std::to_string(list.size()) + " asset" +
+                           (list.size() == 1 ? "" : "s") + " (" + names + "): " + list.front()->message +
+                           "; assets.check_licenses lists every one with its fix");
+    }
+    return {};
+}
+
 // check_playable_features on the project's shipped files. With `maxAgeMs` > 0 (the editor's repeated plans) the result of the last
 // check of this project is reused while it is that young, and after that while the output folder, the scenes, prefabs, scripts and
 // factoria.json keep their names, sizes and times (a walk and a stat per file, no read); forget_script_check() drops it. 0 = read everything now.
@@ -1094,6 +1139,10 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     // a dry run of project.export checks them (`checkTables`).
     if (forExport || checkTables)
         if (auto e = data_table_error(p)) return *e;
+    if (forExport || checkTables)
+        if (auto r = check_licenses_of(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent, plan.warnings);
+            !r.ok())
+            return r.error();
     // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
     // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) shows the last result while the files are as
     // they were, so the Export window shows the check before Export; an export always reads them.

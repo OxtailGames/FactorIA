@@ -1038,6 +1038,7 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
             fail("failed", "The sheet was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
     }
+    embed_recorded_source(projectDir, spec.path);  // the sheet carries its provenance too
 
     Json result = Json::object({{"path", spec.path},
                                 {"width", sheet.width},

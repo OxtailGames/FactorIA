@@ -401,6 +401,15 @@ std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const J
 // Every maker of a picture that records a recipe writes it through this, so the recipe in the file and in assets.json are one.
 bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> png, const Json& recipe,
                            std::string* err = nullptr);
+// Every maker of an asset file calls this right after it recorded the file's provenance in assets.json: the record (what assets.json
+// says now, a person's license and author kept) goes into the file itself (fa::embed_source_for: PNG, WAV, OGG, glTF, GLB; any other
+// file is left alone), so the file says where it came from when it is copied out of the project. Best effort: the file is good
+// without the note, so a failure changes nothing and is not reported. Returns the size of the file afterwards (0 when it cannot be
+// read), which a maker reports as `bytes`.
+std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel);
+// Whether `file` holds `fresh` (the bytes a bake just made, without a source) once an embedded source is taken out of it: a bake of an
+// unchanged document does not write its file again, and embed_recorded_source then only replaces the source when that changed.
+bool file_holds_bytes_but_source(const stdfs::path& file, std::string_view fresh);
 // The recipe a PNG carries (see kPngRecipeKey), or null when the bytes are not a PNG, have no such chunk, or the chunk is not a recipe
 // (an object with a string `command` and an object `args`).
 Json recipe_from_png(std::span<const std::uint8_t> png);

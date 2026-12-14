@@ -32,6 +32,8 @@ Tilemap& need_tilemap(Engine::Impl& I, const Json& a, Entity& e) {
         throw CommandError(
             "invalid_argument", "Entity '" + I.world.id_of(e) + "' has no Tilemap component",
             "Pass the id of the entity that holds the Tilemap (scene.place_ascii names it 'tilemap' by default).");
+    I.world.bump_revision(
+        e);  // the command writes the Tilemap in place: that is an edit (scene.diff since, expectedRevision)
     return *tm;
 }
 

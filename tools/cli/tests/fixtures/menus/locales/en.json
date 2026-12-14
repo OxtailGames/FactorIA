@@ -75,6 +75,8 @@
   },
   "credits": {
     "madeWith": "Made with FactorIA",
+    "assets": "Art, sound and models:",
+    "aiMade": "Made with AI",
     "software": "This game uses the following software:",
     "licenses": "The full license texts are in FACTORIA_NOTICES.txt, shipped with the game."
   },

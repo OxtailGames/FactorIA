@@ -333,7 +333,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     const std::string pngBytes(png.begin(), png.end());
     const std::string tableText = doc.dump(1) + "\n";
     std::string err;
-    const bool pngChanged = tooling_detail::read_file(outFile).value_or("") != pngBytes;
+    const bool pngChanged = !file_holds_bytes_but_source(outFile, pngBytes);  // a source in the file is not a change
     const bool tableChanged = tooling_detail::read_file(tableFile).value_or("") != tableText;
     if (pngChanged && !tooling_detail::write_file(outFile, pngBytes, &err)) fail("failed", err);
     if (tableChanged && !tooling_detail::write_file(tableFile, tableText, &err)) fail("failed", err);
@@ -354,6 +354,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
             fail("failed", "The atlas was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
     }
+    embed_recorded_source(projectDir, *out);  // the atlas carries its provenance too
 
     Json added = Json::array(), moved = Json::array(), removed = Json::array();
     int kept = 0;

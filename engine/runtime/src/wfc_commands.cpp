@@ -2051,6 +2051,7 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
                 "Keep the Tilemap entity alive until the generation finishes, or leave `into` out and place the rows "
                 "yourself.");
     }
+    if (hasInto) I.world.bump_revision(r.intoEntity);  // the level is written into the Tilemap in place
     const std::vector<int>& cellsOut = g.output();
     std::vector<int> tiles = r.tiles_of(cellsOut);
     std::vector<std::string> glyphOfCell(cellsOut.size());

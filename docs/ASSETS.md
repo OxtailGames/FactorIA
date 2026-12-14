@@ -277,12 +277,46 @@ Three optional fields describe an asset for search and credits (an old record wi
   share-alike or forbids derivatives (`fa/tooling/licenses.h`); a `LicenseRef-*` has no known terms.
 - `attribution`: the credit line the licence asks for, as it should read in the credits.
 
+`assets.check_licenses` lists what is wrong with the licence of each asset (no licence, free text instead of an id, a
+non-commercial licence in a game that is sold, a credit the licence asks for with nobody to credit, share-alike and
+no-derivatives notes), each with the `assets.set_provenance` call that fixes it, and `project.credits` turns the records
+into the credit lines (`data/credits.json`, which the menu kit's credits screen shows). `factoria export` runs the check
+(`export.licenseCheck`); see [Exporting](EXPORTING.md#asset-source-and-licence-check).
+
 **Embedded source.** A file can also carry its provenance inside itself, as `{"factoria": "assetSource/1",
-"provenance": {...}, "recipe": {...}}` (`recipe` optional; `fa/tooling/asset_source.h`). A PNG keeps it in a text chunk
-named `factoria.source`, next to the `factoria.recipe` chunk of a baked picture, which is not touched. When both
-exist, a field written in `assets.json` wins over the embedded one. An export strips the embedded source from the files
-it ships unless `export.keepAssetSource` is true ([Exporting](EXPORTING.md#asset-source-and-licence-check)). Only PNG
-is implemented so far; sound and model files follow in the same version.
+"provenance": {...}, "recipe": {...}}` (`recipe` optional; `fa/tooling/asset_source.h`), so it keeps its prompt, author,
+licence, AI model and recipe when it is copied out of the project. Where it lives, per format:
+
+| Format | Where the source is | Other metadata |
+|---|---|---|
+| PNG | a text chunk (`iTXt`) named `factoria.source`, next to the `factoria.recipe` chunk of a baked picture | every other chunk stays |
+| WAV | a `LIST`/`INFO` chunk at the end of the file with one private sub-chunk, `FSRC` (the JSON, NUL-ended, padded to an even size) | other tools' `LIST`/`INFO` chunks (`ICMT`, `INAM`...) are not touched; the RIFF size is updated |
+| Ogg Vorbis (`.ogg`) | the comment `FACTORIA_SOURCE=<json>` in the comment header (the second packet), found whatever the case of its key | other comments stay |
+| glTF (`.gltf`) | `asset.extras.factoria` in the JSON | other `asset.extras` keys stay |
+| GLB (`.glb`) | `asset.extras.factoria` in the JSON chunk, padded with spaces to a multiple of 4 bytes, its length and the file length updated | the BIN chunk and any other chunk are copied as they are |
+
+Ogg Opus, MP3, FLAC and every other format cannot carry it yet: a file of those formats keeps its record in `assets.json`
+only, and nothing reports an error. Each format has write, read and strip. Strip gives back the file as it was without the
+source, byte for byte, for a PNG, a WAV, a glTF/GLB that was written by the engine (or any compact or indented JSON) and
+an Ogg Vorbis made by the engine's encoder. An Ogg Vorbis from another encoder (libvorbis, ffmpeg) is rewritten with the
+engine's header layout, since the comment packet changes size and the header pages are cut again: its pages after the
+headers are copied as they are (their sequence numbers and checksums are updated), and it decodes to the same samples,
+but a strip does not give back the exact bytes of its header pages. Bytes that are not a whole file of the format
+(a cut-off WAV, a header that says another size, a page with a wrong checksum, a JSON chunk that does not parse) are
+refused with an error that says what is wrong, and the file is not changed.
+
+The generators write it right after the file, from the same record they write to `assets.json`: the AI providers
+(`assets.generate_image`, `generate_sound`, `generate_music`, `generate_voice`, `generate_model`, `generate_sprite_sheet`
+and the direction sheets), the sound makers (`assets.synth_sound`, `assets.generate_loop`, `assets.convert_audio`,
+`sfx.render`, `music.render`, `audio.bake`), `model.bake` and `rig.bake` (the baked `.glb`; the LOD files, prefabs and texture
+layers a bake also writes are not marked) and the picture makers (`assets.generate_texture`, `assets.rasterize_svg`,
+`assets.draw_icon`, `assets.draw_capsules`, `assets.pack_atlas`, `assets.bake_sheet`, `assets.bake_directions`,
+`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `vector.to_rig`). Writing the source is
+best effort: a file the format code cannot take stays as the maker wrote it and `assets.json` has the record. The source holds
+the date and the recipe (with the path it was made at), so the same recipe written to another path, or on another day, gives
+a different file; the sound, mesh or picture inside is the same. When both exist, a field written in `assets.json` wins over
+the embedded one. An export strips the embedded source from the files it ships unless `export.keepAssetSource` is true
+([Exporting](EXPORTING.md#asset-source-and-licence-check)).
 
 - `assets.provenance {"path": "assets/hero.png"}` shows one record; without `path` it lists all of them, how many are AI-made
   and the art, sound and model files under `assets/` that have no record yet.

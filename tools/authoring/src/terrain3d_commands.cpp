@@ -122,6 +122,7 @@ Entity need_terrain_entity(Engine::Impl& I, const Json& a, Terrain3D*& t) {
                            "Entity '" + I.world.id_of(e) + "' has no Terrain component (at /entity).",
                            "Make a terrain with terrain.create, or add the component: scene.set_component {\"id\":\"" +
                                I.world.id_of(e) + "\",\"component\":\"Terrain\"}.");
+    I.world.bump_revision(e);  // the brushes write in place: that is an edit (scene.diff since, expectedRevision)
     return e;
 }
 

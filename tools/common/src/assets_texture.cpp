@@ -840,6 +840,7 @@ void write_png_asset(const std::string& projectDir, const std::string& rel, cons
     if (!r.ok())
         fail("failed", "'" + rel + "' was written, but assets.json was not updated: " + r.error().message,
              r.error().hint);
+    embed_recorded_source(projectDir, rel);  // the picture carries its provenance too
 }
 
 std::string checked_png_path(const std::string& path) {
