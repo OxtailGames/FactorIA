@@ -232,6 +232,29 @@ cannot call them (a game plays clips with the `Animator` component and `entity.a
 others, and an `IK2D` target the bones cannot reach in some poses. A clip with a track that names no part is reported once as
 `unknown_part` and the posed checks are skipped for it until it is fixed. `leaves_view` needs an orthographic primary Camera.
 
+### Generating clips: anim2d.generate
+
+`anim2d.generate {rig, kind, params?, out, overwrite?}` writes a clip made from a rig's own proportions (a prefab made by
+`rig2d.create`, "Rigging from parts" below), so a character with bones and no hand-keyed animation moves in one call. `anim2d.generators`
+lists the kinds with their parameters. Every key is an absolute value (the bone's rest value plus an offset), rotations stay inside the
+bones' limits, the same call writes the same bytes, and the clip records how it was made in `generated`, so `assets.regenerate`
+remakes it when the rig changes and the undo (`anim.restore`) puts the old file back.
+
+The kinds that play once (`loop` false) are the actions, for the templates `humanoid_side`, `humanoid_front`, `quadruped` and `bird` (a
+`chain` has no body: the error says so); a rig that lacks a bone the kind needs gets the list of its bones:
+
+| Kind | What it does | Parameters |
+|---|---|---|
+| `jump` | Crouch (hips down, knees bent), take off with the legs extended and the arms up, hang in the air, land with a cushion and come back to the rest pose. | `height` (hips rise, in leg lengths, default 0.6), `crouch` (in leg lengths, 0.25). The height reached, in world units, is `generated.jumpHeight`. |
+| `attack` | Wind up, strike and recover. A humanoid strikes with one arm (the torso and the hips go with it, the other arm balances); a quadruped and a bird strike with the neck and head. Ends in the rest pose. | `swing` (degrees, 100), `side` (`left` or `right`, the humanoid's striking arm). |
+| `hit` | A short recoil of the hips, spine and head (the head lags) and back to the rest pose. | `force` (1), `from` (`front` pushes the body back, `back` forwards). |
+| `death` | A stagger, then the fall to the ground with a small bounce; the last key stays, the clip does not return to the rest pose. | `direction` (`forward` or `backward`). |
+
+A foot on the ground keeps its `IK2D` target in a jump: the hips never rise above the rest height while it is planted, and when the
+hips move sideways (attack, hit) they sink as far as the leg's reach needs. A rig without IK gets its legs folded by rotation
+instead. A front view (`humanoid_front`) has no sideways movement of the feet: its arms raise outwards and chop, and it buckles and
+rolls in a death. `idle`, `breath`, `blink`, `walk` and `run` are the kinds that loop (blink plays once).
+
 ### Exposure: a still of a motion
 
 `anim.exposure {entity, clip, from?, to?, step?, mode?}` draws ONE image of a clip over time, like a long-exposure photograph, so a bug
