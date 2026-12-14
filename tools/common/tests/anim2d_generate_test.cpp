@@ -883,6 +883,39 @@ TEST_CASE(
         }
 }
 
+TEST_CASE("anim2d.generate attack and hit without IK: the folded legs keep every foot on the ground") {
+    for (const char* templ : {"humanoid_side", "humanoid_front", "quadruped", "bird"})
+        for (const char* kind : {"attack", "hit"}) {
+            CAPTURE(std::string(templ));
+            CAPTURE(std::string(kind));
+            Gen p;
+            p.rig(templ, false);
+            p.made(kind, std::string(kind) == "hit" ? Json({{"force", 2.0}}) : Json::object());
+            const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
+            auto rig = read_rig2d(p.dir, "prefabs/hero.prefab.json", std::nullopt);
+            REQUIRE(rig.ok());
+            const Fk fk{rig.value(), clip};
+            const Rig2D& r = rig.value();
+            int checked = 0;
+            for (const char* name : {"foot_l", "foot_r", "hand_l", "hand_r"}) {
+                const int bi = r.find_bone(name);
+                // the paws of a quadruped count (hand_*), the hands of a humanoid swing
+                if (bi < 0 ||
+                    (r.templateId == "humanoid_side" || r.templateId == "humanoid_front" ? name[0] == 'h' : false))
+                    continue;
+                const double restY = fk.joint(r.bones[std::size_t(bi)], -1)[1];
+                for (int k = 0; k <= 20; ++k) {
+                    CAPTURE(std::string(name));
+                    CAPTURE(k);
+                    CHECK(fk.joint(r.bones[std::size_t(bi)], k)[1] ==
+                          doctest::Approx(restY).epsilon(0.0).scale(1.0).epsilon(0.06));
+                }
+                ++checked;
+            }
+            CHECK(checked >= 2);
+        }
+}
+
 TEST_CASE("anim2d.generate without IK: a front view keeps its legs straight, whatever the action") {
     for (const char* kind : {"jump", "attack", "hit", "death"}) {
         CAPTURE(std::string(kind));

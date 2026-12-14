@@ -99,7 +99,7 @@ double reach_drop(const std::vector<Leg>& legs, double dx) {
 
 // How far the hips must go down at step `i` so the front legs of a quadruped (arm bones, with the paw on the ground) still reach it
 // once the torso above the hips has turned: the shoulder rises (or moves aside) with the spine. Call it after the bones above
-// the shoulders are keyed and before the hips are.
+// the shoulders are keyed and BEFORE any hips track is, and only once per step (keep the result).
 double shoulder_need(const Sampler& s, const std::vector<Leg>& legs, int i) {
     double need = 0;
     for (const Leg& l : legs) {
@@ -125,11 +125,20 @@ void key_legs(Sampler& s, const std::vector<Leg>& legs, bool front, Depth depth,
             continue;  // seen from the front a leg is a vertical bar: folding the knee would swing the foot sideways
         const int knee = s.bend_dir(*l.low, l.isArm ? 1 : -1);
         const double len = l.length();
+        // a front leg hangs from the shoulder, which the torso moves: it folds by how far the shoulder is below its rest height,
+        // from the tracks keyed so far (the hips' included; keyed once, before the leg's own tracks)
+        std::vector<double> below(std::size_t(s.n()) + 1, 0.0);
+        if (l.isArm)
+            for (int i = 0; i <= s.n(); ++i) below[std::size_t(i)] = std::max(0.0, -s.carried(*l.up, i).y);
         auto fold = [=](int i) {  // degrees of thigh swing
-            const double d = std::min(depth(i), 0.9 * len);
+            const double d = std::min(l.isArm ? below[std::size_t(i)] : depth(i), 0.9 * len);
             return (d <= 1e-9 ? 0.0 : deg_of(det::acos(std::clamp(1.0 - d / len, -1.0, 1.0)))) + tuck(i);
         };
-        s.rot(l.up->name, [=](int i) { return -knee * fold(i); });
+        // a front leg hangs from the chest: it turns the opposite way to what the torso carries (keyed once, before the leg's own tracks)
+        std::vector<double> counter(std::size_t(s.n()) + 1, 0.0);
+        if (l.isArm)
+            for (int i = 0; i <= s.n(); ++i) counter[std::size_t(i)] = -s.carried(*l.up, i).angle;
+        s.rot(l.up->name, [=](int i) { return -knee * fold(i) + counter[std::size_t(i)]; });
         s.rot(l.low->name, [=](int i) { return knee * 2.0 * fold(i); });
         s.rot(l.end, [=](int i) { return -knee * fold(i); });  // the foot stays flat
     }
@@ -177,14 +186,15 @@ Result<Json> make_jump(const Anim2DRequest& q) {
     // down again on landing (0.7) and back up. Never above the rest while a foot is on the ground, so it always reaches it.
     const Pts crouch = {{0, 0}, {0.2, -c}, {0.3, 0}};
     const Pts land = {{0.7, 0}, {0.8, -c * 0.9}, {1.0, 0}};
+    const bool straightLegs = front && std::any_of(legs.begin(), legs.end(), [](const Leg& l) { return !l.ik; });
     auto hips_y = [=](int i) {
         const double u = double(i) / kSteps;
-        if (u < 0.3 - 1e-9) return curve(u, crouch);
+        if (u < 0.3 - 1e-9) return straightLegs ? 0.0 : curve(u, crouch);  // straight legs cannot crouch (see key_legs)
         if (u <= 0.7 + 1e-9) {
             const double w = (u - 0.5) / 0.2;
             return h * (1.0 - w * w);
         }
-        return curve(u, land);
+        return straightLegs ? 0.0 : curve(u, land);
     };
     auto in_air = [](int i) { return i > 0.3 * kSteps + 1e-9 && i < 0.7 * kSteps - 1e-9; };
     auto bell = [&](int i) { return in_air(i) ? sn(kPi * (double(i) / kSteps - 0.3) / 0.4) : 0.0; };
@@ -250,9 +260,13 @@ Result<Json> make_attack(const Anim2DRequest& q) {
         return (front || !humanoid ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))) + shoulder_need(s, legs, i);
     };
     auto place_hips = [&]() {  // after the torso is keyed: the shoulders' rise with the spine sinks the hips
-        s.pos(hips->name, 'y', [&](int i) { return -drop(i); });
+        // once per step, before any hips track exists: shoulder_need reads the tracks keyed so far
+        std::vector<double> down;
+        for (int i = 0; i <= kSteps; ++i) down.push_back(drop(i));
+        auto depth = [&down](int i) { return down[std::size_t(i)]; };
+        s.pos(hips->name, 'y', [&](int i) { return -depth(i); });
         if (humanoid && !front) s.pos(hips->name, 'x', hips_x);
-        key_legs(s, legs, front, drop, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
+        key_legs(s, legs, front, depth, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
     };
 
     if (humanoid) {
@@ -313,9 +327,11 @@ Result<Json> make_hit(const Anim2DRequest& q) {
     auto g = [&](int i) { return curve(double(i) / kSteps, lag); };
     const double dx = 0.12 * L * force;
     auto hips_x = [&](int i) { return front ? 0.0 : -dir * dx * a(i); };
+    // a front view without IK keeps its legs straight (key_legs), so the hips cannot sink without the feet sinking with them
+    const bool straightLegs = front && std::any_of(legs.begin(), legs.end(), [](const Leg& l) { return !l.ik; });
     auto dip = [&](int i) {
-        return (front ? 0.06 * L * force * a(i) : 0.0) + (front ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))) +
-               shoulder_need(s, legs, i);
+        return (front && !straightLegs ? 0.06 * L * force * a(i) : 0.0) +
+               (front ? 0.0 : reach_drop(legs, std::abs(hips_x(i)))) + shoulder_need(s, legs, i);
     };
     if (!front) {
         s.rot("spine", [&](int i) { return dir * 8.0 * force * a(i); });
@@ -330,9 +346,13 @@ Result<Json> make_hit(const Anim2DRequest& q) {
         for (const char* tail : {"tail_1", "tail_2", "tail_3"})
             s.rot(tail, [&](int i) { return dir * 10.0 * force * g(i); });
     // the torso is keyed: the hips go down as far as the legs need, then the arms follow the shoulders
-    s.pos(hips->name, 'y', [&](int i) { return -dip(i); });
+    std::vector<double>
+        down;  // once per step, before any hips track exists: shoulder_need reads the tracks keyed so far
+    for (int i = 0; i <= kSteps; ++i) down.push_back(dip(i));
+    auto depth = [&down](int i) { return down[std::size_t(i)]; };
+    s.pos(hips->name, 'y', [&](int i) { return -depth(i); });
     if (!front) s.pos(hips->name, 'x', hips_x);
-    key_legs(s, legs, front, dip, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
+    key_legs(s, legs, front, depth, [](int) { return 0.0; }, [](int) { return 0.0; }, [](int) { return 0.0; });
     if (humanoid)
         for (char side : {'l', 'r'})
             key_arm(
