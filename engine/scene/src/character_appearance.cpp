@@ -16,7 +16,7 @@ static const CharacterRigMark* rig_mark(const World& world, Entity e) {
     return it != marks.end() && it->second.entity == e ? &it->second : nullptr;
 }
 
-const std::string& character_texture_source(const World& world, const std::string& texture) {
+std::string character_texture_source(const World& world, const std::string& texture) {
     const auto& sources = character_appearance_store(world).textureSources;
     if (sources.empty()) return texture;
     const auto it = sources.find(texture);
@@ -31,6 +31,11 @@ std::uint64_t character_rig_block(const World& world, Entity e) {
 bool character_rig_hidden(const World& world, Entity e) {
     const CharacterRigMark* m = rig_mark(world, e);
     return m && m->hidden;
+}
+
+bool character_sprite_hidden(const World& world, Entity e) {
+    const CharacterAppearance* c = world.get<CharacterAppearance>(e);
+    return (c && c->rt && c->rt->dressed) || character_rig_hidden(world, e);
 }
 
 namespace {

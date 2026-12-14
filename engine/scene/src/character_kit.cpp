@@ -482,9 +482,13 @@ const KitRamp* find_ramp(const KitItem& item, std::string_view name) {
 }
 
 // The slots that stay hidden when each slot of `chosen` (slot -> item) wears its item. The fixed point of "hidden = covered by a
-// VISIBLE item's `hides`": a slot nobody chosen covers is visible; a slot covered by a visible item is hidden; what is left is a
-// cycle (items that hide each other), settled by priority: the highest `order` stays visible, an equal `order` goes to the slot
-// that comes first in `slots`. Deterministic, no floats.
+// VISIBLE item's `hides`": a slot nobody chosen covers is visible; a slot covered by a visible item is hidden; a slot whose coverers are
+// all hidden is visible. What is left is a cycle of items that hide each other (and the slots they cover): it is settled by priority.
+// Among the slots of a cycle that nothing outside the cycle covers (the "top" of the chain, not a slot it hides), the one with the
+// highest `order` stays visible and the rest follows from it; an equal `order` goes to the slot that comes first in `slots` (the file
+// order). A slot that is only covered by a cycle is never chosen as the winner: it follows its coverers. The result depends only on the
+// kit and on `chosen`, never on the order of a map (the deductions below are monotone, so the order they are made in does not matter).
+// The winner stays visible even when another item that ends up visible covers it (an odd cycle has no consistent answer). No floats.
 std::set<std::string> hidden_slots(const KitDoc& doc, const std::map<std::string, std::string>& chosen) {
     enum class State { Unknown, Visible, Hidden };
     std::map<std::string, State> state;
@@ -516,13 +520,49 @@ std::set<std::string> hidden_slots(const KitDoc& doc, const std::map<std::string
                 st = State::Visible, changed = true;  // nobody that shows covers it (also: nobody covers it)
         }
         if (changed) continue;
+        // The slots still unknown: cycles and what they cover. `covers[u]` lists the unknown slots that u hides.
+        std::vector<std::string> unknown;
+        std::map<std::string, std::size_t> index;
+        for (const auto& [slot, st] : state)
+            if (st == State::Unknown) {
+                index[slot] = unknown.size();
+                unknown.push_back(slot);
+            }
+        if (unknown.empty()) break;
+        const std::size_t n = unknown.size();
+        std::vector<std::vector<std::size_t>> covers(n);
+        for (std::size_t v = 0; v < n; ++v)
+            for (const std::string& c : coveredBy[unknown[v]]) {
+                const auto u = index.find(c);
+                if (u != index.end()) covers[u->second].push_back(v);
+            }
+        // reach[u][v]: u hides v, directly or through other unknown slots.
+        std::vector<std::vector<char>> reach(n, std::vector<char>(n, 0));
+        for (std::size_t from = 0; from < n; ++from) {
+            std::vector<std::size_t> todo = covers[from];
+            while (!todo.empty()) {
+                const std::size_t v = todo.back();
+                todo.pop_back();
+                if (reach[from][v]) continue;
+                reach[from][v] = 1;
+                todo.insert(todo.end(), covers[v].begin(), covers[v].end());
+            }
+        }
+        // A candidate is in a cycle that nothing else reaches into: whoever reaches it, it reaches back.
+        auto candidate = [&](std::size_t v) {
+            for (std::size_t u = 0; u < n; ++u)
+                if (u != v && reach[u][v] && !reach[v][u]) return false;
+            return true;
+        };
         const KitSlot* pick = nullptr;
-        for (const KitSlot* s : priority)
-            if (state[s->id] == State::Unknown) {
+        for (const KitSlot* s : priority) {
+            const auto at = index.find(s->id);
+            if (at != index.end() && candidate(at->second)) {
                 pick = s;
                 break;
             }
-        if (!pick) break;
+        }
+        if (!pick) break;  // cannot happen (a chain of unknown slots always starts in a cycle); never loop
         state[pick->id] = State::Visible;  // a cycle: its best member wins
     }
     std::set<std::string> hidden;

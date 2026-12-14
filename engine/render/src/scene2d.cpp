@@ -31,10 +31,7 @@ bool entity_active(const World& w, const Frame& f, Entity e) { return entity_act
 // The Sprite of a CharacterAppearance that is dressed only drives its SpriteAnimator: its layers (children) are what shows. In mode
 // `rig` the prefab's own `<bone>_art` of a bone that a layer gives a picture to is not drawn either (the field is never touched:
 // the store of the World says so, character_rig_hidden).
-static bool is_dressed_driver(const World& world, Entity e) {
-    const CharacterAppearance* c = world.get<CharacterAppearance>(e);
-    return (c && c->rt->dressed) || character_rig_hidden(world, e);
-}
+static bool is_dressed_driver(const World& world, Entity e) { return character_sprite_hidden(world, e); }
 
 // The sort block of a Sprite that is a layer of a dressed CharacterAppearance (QuadItem::block), else 0. The layers are children at the
 // owner's position, so they share the owner's secondary key; the block keeps one character's layers together (a character at the same

@@ -132,8 +132,9 @@ std::array<std::uint8_t, 4> kit_ramp_color(const KitRamp& ramp, std::array<std::
 // Which item shows in each slot. Steps: (1) a slot the appearance leaves empty takes its `defaultItem`, or the first of its
 // items, when it is `required`; (2) visibility is the fixed point of "an item is hidden when a VISIBLE item hides its slot"
 // (an item that is itself hidden hides nothing, in front or behind); (3) when items hide each other in a cycle, the slot
-// with the highest `order` stays visible (an equal `order`: the one that comes first in `slots`), and the rest follows;
-// (4) the visible items are the layers. A required slot can end up hidden. Nothing is thrown: a wrong entry of the appearance is
+// with the highest `order` among the cycle's members stays visible (an equal `order`: the one that comes first in `slots`; never
+// an alphabetical or map order), and the rest follows from it: what it hides is hidden, a slot only a cycle covers is never the
+// winner, and the winner stays visible even if an item that ends up visible also covers it; (4) the visible items are the layers. A required slot can end up hidden. Nothing is thrown: a wrong entry of the appearance is
 // dropped and listed in `problems`.
 KitResolved kit_resolve(const KitDoc& doc, const KitAppearance& appearance);
 

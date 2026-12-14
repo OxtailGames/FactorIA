@@ -95,7 +95,11 @@ greys, or in the tones of one ramp, so its shading survives the change.
 
 - **Hides.** An item is hidden when a visible item hides its slot; a hidden item hides nothing, in front or behind (a cloak
   behind a hat that hides the hat also frees the hair the hat would have hidden). When items hide each other in a cycle, the
-  slot with the highest `order` stays visible (an equal `order`: the one first in `slots`). Equal `order` are drawn in file order.
+  slot with the highest `order` among the cycle's slots stays visible and the rest follows from it (what it hides is hidden; a slot
+  that only the cycle covers is never the winner, it follows its coverers); an equal `order` goes to the slot first in `slots`, so
+  the answer never depends on slot names or on any hash or map order. The winner stays visible even when another item that
+  ends up visible also covers it (an odd cycle, A hides B, B hides C, C hides A, has no consistent answer). Equal `order` are drawn
+  in file order.
 - **`kit_resolve(kit, appearance)`.** An appearance is `{items: slot -> item, ramps: slot -> ramp, seed}`. A required slot the
   appearance leaves empty takes its `default` (else its first item); the result lists the layers to draw, back to front, the
   hidden slots, the pictures per bone, and the entries of the appearance that the kit does not have (also a ramp of a slot that is empty or hidden) (they are ignored, each with a "did you mean").
@@ -141,7 +145,9 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   add components to them: they are rebuilt. Every layer sits at the owner's position (local 0); the renderer draws the layers
   of one character as a block, from the slot with the lowest `order` to the highest, at the place the owner has in the y sort
   (`Sprite.layer`, then `position.y`): two characters never interleave their layers, and rotating or mirroring the entity does
-  not change the order. A layer's entity id is `<owner id>_<slot>`; when a layer is made again (an item taken off and put on) the id
+  not change the order. A layer carries a sort block (a number above 0): at the same `layer` and the same y, a sprite with a block
+  is drawn AFTER every sprite without one (a shadow or a prop with no block and the same `layer` and y goes behind the layers, not
+  between them); give such a sprite another `layer` or y to put it in front. A layer's entity id is `<owner id>_<slot>`; when a layer is made again (an item taken off and put on) the id
   may carry a suffix (`hero_hair_2`) because the earlier one is still being removed: find a layer by its name (the slot), not by its id.
   A `Tint` or `Flash` on the entity or an ancestor reaches every layer; `SpriteFx` on the entity's own `Sprite` does not (it is not
   drawn): put the effect on the layers or use `Tint`/`Flash`.
@@ -149,17 +155,21 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   `pixelArt`, `blend`, `anchor`, `safeArea`, `lit`, `lightLayers`, and the look: `material`, `materialParams`, `emissive`,
   `emissiveIntensity`, `rimColor`, `rimIntensity`, `rimWidth`, `normalFrom` and `normalStrength`. Not copied: `normalMap`,
   `heightMap` and `emissiveMap`, pictures laid out like the BASE sheet that do not fit the sheet of an item (with `normalFrom:
-  "sprite"` each layer's own picture makes its normals).
+  "sprite"` each layer's own picture makes its normals, except a layer that shows a RECOLOURED picture: it is a run-time texture with no
+  file, so its normals stay flat; `normalFrom: "height"` makes none for any layer, because `heightMap` is not copied).
 - **Mode `rig`.** Put `CharacterAppearance {kit, items, ramps, seed, enabled}` on the ROOT of an instance of the kit's rig prefab
   (the entity `rig2d.create` makes; it needs no `Sprite` and no `SpriteAnimator`). The system looks for the `Bone2D` entities under
   it by name and, for every bone of `KitResolved::bones` and every picture of that bone, makes a transient child `Sprite` named
   `<bone>_art_<slotId>` (id `<owner id>_<bone>_art_<slotId>`) under THAT bone, in the order of the slots. Each layer has the
   local transform, `size`, `pivot`, `layer`, `region`, `color`, flips, `blend`, `pixelArt`, `lit`, `lightLayers`, `slice`, `skew`
   and the look (`material`, `materialParams`, `emissive*`, `rim*`, `normalFrom`, `normalStrength`) of the prefab's own
-  `<bone>_art`, copied again every step, plus the picture of the part (recoloured by the slot's ramp, with the same shared cache
+  `<bone>_art`, copied again every step (`normalFrom: "sprite"` makes no normals for a layer that shows a recoloured picture, a run-time
+  texture with no file: it stays flat; an un-recoloured layer shows the file and has them), plus the picture of the part (recoloured by the slot's ramp, with the same shared cache
   and limits as above). So **draw each part on the same canvas as the rig's own part**: the layer is drawn in that box, with that
   pivot. Because the layers are children of the bone, clips, `IK2D`, `SpringBones2D` and `Puppet2D` move them and a `Tint` or
-  `Flash` above reaches them; nothing is copied through the owner.
+  `Flash` above reaches them; nothing is copied through the owner. A `ShadowCaster2D` is not copied either: a `SpriteAlpha`
+  caster on a `<bone>_art` that layers replace casts no 2D GI shadow (its art is not drawn), so put the caster on the layers'
+  owner as a `Box` or `Polygon` shape if the dressed character must cast one.
   - **The prefab's art.** While at least one visible layer gives a picture to a bone, the prefab's `<bone>_art` of that bone is
     not drawn (a helmet that gives `head` a picture replaces the bare head; take the helmet off and the hair, or the bare art,
     is back). Its `Sprite` is not edited, so the saved scene and the prefab instance stay as they were, and the art is drawn
@@ -178,8 +188,9 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
     stay together and go in the order of their slots (the renderer's sort block, as in mode `frames`), so rotating or mirroring
     the character never changes it.
   - **Problems.** A bone the kit names that the entity does not have is said once ("did you mean"), the rest is dressed, and it is
-    looked for again as soon as the number of entities under the owner changes, and in any case every 60 frames (a prefab that is
-    still filling gets its layers when its bones exist). A bone without a
+    looked for again when the number of entities under the owner changes (counted every 8 frames, a walk over the owner's whole subtree:
+    a kit that names a bone the rig never has pays that walk every 8 frames for as long as it lives, so fix the bone's name), and in
+    any case every 60 frames (a prefab that is still filling gets its layers when its bones exist). A bone without a
     `<bone>_art` child that has a `Sprite` is said once and draws nothing.
   - **Saving.** The layers are children of the prefab's own bones but transient: never in `scene.save`, a snapshot or a
     prefab instance's differences, and not shown in the Hierarchy.

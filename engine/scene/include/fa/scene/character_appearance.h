@@ -39,6 +39,10 @@ struct CharacterLayerState {
     // The layer has a ramp and a cache to recolour with: its picture is looked at again when the file changes, also when the last
     // recolour failed (recolorKey is then empty and the layer shows the sheet as drawn).
     bool recolorWanted = false;
+    // Rig mode: the signature of the art's skin (bones, weights, bind pose, outline) the layer's SpriteSkin was last copied from, so the
+    // copy is not compared in depth in every step (`hasSkin`: the layer has a copy).
+    std::uint64_t skinSig = 0;
+    bool hasSkin = false;
 };
 
 // What update_character_appearance keeps per CharacterAppearance. Never serialized.
@@ -67,8 +71,9 @@ struct CharacterAppearanceRuntime {
     std::vector<Entity> hiddenArts;
     bool rigRetry =
         false;  // a bone or a `<bone>_art` the kit needs was not found: looked for again when the entities under the owner change
-    // What rigRetry waits on: the number of entities under the owner when the rig was last looked at, and the frames since (a retry
-    // also happens every kRigRetryFrames frames, for a bone that was only renamed).
+    // What rigRetry waits on: the number of entities under the owner when the rig was last looked at, and the frames since. While
+    // rigRetry is set the entities under the owner are counted (a walk of the whole subtree) only every kRigCountFrames frames, and
+    // the rig is looked at again every kRigRetryFrames frames anyway (for a bone that was only renamed).
     std::size_t rigSeen = 0;
     std::int32_t rigRetryFrames = 0;
     // What this state put in the store's rigMarks (so they can be taken out again).
@@ -97,10 +102,14 @@ public:
     // A recoloured picture's run-time texture ("runtime:N") -> the file it was made from, so a SpriteSkin outline on a layer traces the
     // alpha of the file (a recolour keeps the alpha), which a run-time texture has no file for (character_texture_source).
     std::unordered_map<std::string, std::string> textureSources;
+    // The CharacterAppearanceCache the textures above were made by (0 = none yet): the ids "runtime:N" belong to ONE cache, so a World
+    // that is given another cache starts its table again (update_character_appearance).
+    std::uint64_t cacheId = 0;
     void clear() {
         all.clear();
         rigMarks.clear();
         textureSources.clear();
+        cacheId = 0;
     }
 };
 // The store of `world`. Internal to update_character_appearance (and its tests).
@@ -108,13 +117,17 @@ CharacterAppearanceStore& character_appearance_store(World& world);
 const CharacterAppearanceStore& character_appearance_store(const World& world);
 
 // The picture file whose alpha `texture` has: the file a recoloured run-time texture ("runtime:N") of a CharacterAppearance layer was
-// made from, else `texture` itself. What SpriteSkin.outline reads (bones2d.cpp).
-const std::string& character_texture_source(const World& world, const std::string& texture);
+// made from, else `texture` itself (a copy: the answer never points into the table, which a pass changes). What SpriteSkin.outline reads
+// (bones2d.cpp).
+std::string character_texture_source(const World& world, const std::string& texture);
 
 // The sort block of `e` when it is a layer of a rig kit (the same ordering role as a frames layer's block, scene2d.cpp), else 0.
 std::uint64_t character_rig_block(const World& world, Entity e);
 // True when `e` is the prefab's own `<bone>_art` of a rig kit while a visible layer gives its bone a picture: the renderer skips it.
 bool character_rig_hidden(const World& world, Entity e);
+// True when the renderer does not draw `e`'s Sprite: the Sprite of a dressed CharacterAppearance in mode `frames` (it only drives its
+// SpriteAnimator; its layers show) or a hidden `<bone>_art` (character_rig_hidden). The 2D renderer and its GI ask the same question.
+bool character_sprite_hidden(const World& world, Entity e);
 
 // Dresses the entity from a character kit. Reflected as "CharacterAppearance".
 struct CharacterAppearance {
