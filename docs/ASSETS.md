@@ -264,10 +264,13 @@ Every generated asset gets a `provenance` record in assets.json:
 whether AI made the content; `kind` tells sound effects, music and voice apart; `license` is the provider's `license`
 field in `ai.json`, or a note saying where its terms are (check them: commercial use often depends on your plan).
 
-Three optional fields describe an asset for search and credits (an old record without them stays valid):
+Four optional fields describe an asset for search and credits (an old record without them stays valid):
 
 - `caption`: a short plain-text description of what the asset shows or sounds like ("a knight in blue armour, side
-  view"), up to 1000 characters; a later `assets.search` matches it.
+  view"), up to 1000 characters; `assets.search` matches it (see "Finding an asset: assets.search"). An asset made by
+  `assets.generate_*` gets one from its prompt (the first paragraph, up to 160 characters).
+- `tags`: up to 32 words (1 to 40 characters each) someone would search the asset by (`["forest", "low-poly"]`);
+  `assets.search` matches them, second in weight after the file name. `assets.set_provenance` takes them.
 - `licenseId`: the licence as an SPDX identifier, so tools can read it; `license` stays the free text for terms an
   identifier cannot say. Known ids: `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `CC-BY-SA-3.0`, `CC-BY-SA-4.0`,
   `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-ND-4.0`, `OFL-1.1`, `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`,
@@ -354,3 +357,54 @@ the top of the export folder whenever any asset has `ai: true`, and says so in `
 paste into the store form, not part of the game; the store's current form is what counts.
 
 The shipped `assets.json` does not carry provenance (exports keep the import settings only).
+
+## Finding an asset: assets.search
+
+`assets.search {query, kind?, limit?}` finds an asset by what it shows or sounds like: `"a red potion"`, `"footstep on
+gravel"`, `"a tree with no leaves"`, `"short loud sound"`, `"a 2 second explosion"`. It is read-only and offline (no
+network, no model): the words of the query are matched against text and against features measured on the files
+themselves, and the answer is the best matches first, each with `why` (the field, the word of the asset and the word of
+the query that found it, with the points it added). The same project and query always give the same order (ties by path).
+
+- **Text it reads**: the file name and the folders of the path, the `kind`, and in `assets.json` the `provenance` `tags`,
+  `caption`, `prompt` and the other text of the record (`notes`, `author`, `provider`, `model`, `origin`, the name of the `source`). Words split at `_`, `-`, camelCase
+  and digits (`FootstepGravel_01` is `footstep gravel 01`). Plurals and a table of near words are understood
+  (`potion` finds `elixir`, `footstep` finds `step`), a word of 4 or more letters also matches a longer word that starts
+  with it. Stop words ("a", "the", "of", "with"...) are dropped. `no`, `not` and `without` before a word say the asset must
+  not have it (`"tree with no leaves"`): such an asset keeps a quarter of its score and shows `excluded` in `why`.
+- **Features measured from the file** (the colour, size and length words are what the query's colour, "big", "short"
+  words match):
+  - a picture: its dominant colours named from a fixed table (`red`, `dark green`, `light grey`...; the nearest in OKLab,
+    a colour counts by its share of the pixels, at least 0.3 of its weight), its shape and size (`small` up to 64 px a
+    side, `large` from 1024, `wide`, `tall`, `square`), `transparent` when a fifth of the pixels are clear or partly clear
+    (else `opaque`), and `pixel` (at most 256 px a side, 2 to 48 colours, no partial transparency) or `smooth` (more than
+    256 colours);
+  - a sound: its length (`short` under 1 s, `long` from 8 s, and a number: `"2 seconds"`, `"1.5s"` matches a sound within
+    20%), its loudness (`loud` from -14 LUFS, `quiet` to -30 LUFS, `silent`) and its timbre from the first 10 s (`bright` with a
+    spectral centroid from 3000 Hz, `dark` to 600 Hz, `noisy` for a flat spectrum, `tonal` for a peaky one);
+  - a model (`.glb`, `.gltf` with the data inside the file): its size (`small` under 1 m, `large` from 10 m, `tall`,
+    `wide`), its parts (node names) and its materials.
+    A `.gltf` that points at an outside `.bin` is listed by its text only.
+- **Weights** (points per matching query word, times the match quality: exact 1, near word 0.7, prefix 0.5): name 10,
+  tags 8, caption 6, colour 6 (times the colour's share), a length in numbers 6, material 5, path 4, `short`/`long` 4, part 4,
+  prompt 3, kind 3, size 3, transparency 3, style (`pixel`, `smooth`) 3, loudness 3, timbre 3, other text 2. The score is the sum times
+  `0.5 + 0.5 * coverage`, where `coverage` is the share of the query's words that found something; it is rounded to 2
+  decimals.
+- **`kind`** narrows the search: `texture` (also `image`, `picture`, `sprite`), `audio` (`sound`, `sfx`, `music`), `model`
+  (`mesh`, `3d`), `font`, `video`, `hdri`. A kind word inside the query ("a red sprite") only scores the kind (3
+  points), it does not filter. `limit` is 1 to 200 (default 20).
+  `.qoa` and `.ktx2` twins of a `.wav` or a `.png` are not listed twice, and hidden folders are skipped.
+- **The index** is cached in `.factoria/assets-search.json` (format `factoria.assets-search/1`), one entry per file keyed
+  by its size, times and identity: a second search opens no asset file, and a changed file is the only one measured
+  again. `index` in the answer says how many files were `reused`, `computed` and `filesRead`. A missing, old or damaged
+  cache is rebuilt, never an error; a cache that cannot be written (another program holds it open, a read-only folder)
+  is a `cacheNote`, and the search still answers. The cache is a generated file: keep it out of version control
+  (`.factoria/` is already ignored by the new-project `.gitignore`).
+- **Caps** (counts, never time, so the answer does not depend on the machine): 20000 files looked at (`truncated` says
+  more exist), a query of at most 500 characters and 12 words, at most 1500 files measured per call (`index.pending`
+  counts the rest: search again and they are measured), a file over 64 MB or a picture over 16 megapixels is listed by
+  its text only, sounds are measured on their first 10 seconds.
+
+The Project panel's **Meaning** checkbox runs the same search from the editor (docs/editor/EDITOR_PANELS.md, "Project
+panel"). The result carries the project's own text (captions and prompts), so for an AI session it is project content
+like `design.review` and `assets.list` results.

@@ -451,6 +451,7 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     const Json one = game.ok("assets.provenance", {{"path", "assets/gem.png"}});
     CHECK(one["exists"] == true);
     CHECK(one["provenance"]["provider"] == "fake");
+    CHECK(one["provenance"]["caption"] == "a gem");  // the prompt, as the caption assets.search reads
     const Json none = game.ok("assets.provenance", {{"path", "assets/hero.png"}});
     CHECK(none["exists"] == true);
     CHECK(none["provenance"].is_null());
@@ -490,6 +491,18 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK(spdx["provenance"]["licenseId"] == "CC-BY-4.0");
     CHECK(game.provenance("assets/hero.png")["attribution"] == "Hero by Ana (CC-BY-4.0)");
     CHECK(game.provenance("assets/hero.png")["caption"] == "a knight");
+    game.ok("assets.set_provenance", {{"path", "assets/hero.png"},
+                                      {"origin", "imported"},
+                                      {"licenseId", "CC-BY-4.0"},
+                                      {"tags", Json::array({"knight", "low-poly"})}});
+    CHECK(game.provenance("assets/hero.png")["tags"] == Json::array({"knight", "low-poly"}));
+    auto badTags = game.call("assets.set_provenance",
+                             {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", Json::array({"ok", ""})}});
+    REQUIRE_FALSE(badTags.ok);
+    CHECK(badTags.error.dump().find("tags") != std::string::npos);
+    CHECK_FALSE(
+        game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", "knight"}})
+            .ok);
     auto nearMiss = game.call("assets.set_provenance",
                               {{"path", "assets/hero.png"}, {"origin", "imported"}, {"licenseId", "CC-BY-4"}});
     REQUIRE_FALSE(nearMiss.ok);
@@ -513,6 +526,36 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK_FALSE(
         game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "original"}, {"date", "yesterday"}})
             .ok);
+}
+
+TEST_CASE(
+    "generating a picture again keeps its tags and a hand-written caption, and renews a caption made from the prompt") {
+    Game game(fake_config());
+    const Json args = {{"prompt", "a flame"}, {"path", "assets/fx/flame.png"}, {"width", 16}, {"height", 16}};
+    game.ok("assets.generate_image", args);
+    CHECK(game.provenance("assets/fx/flame.png")["caption"] == "a flame");
+    // made again with another prompt: the caption that came from the old prompt follows the new one
+    game.ok("assets.generate_image", {{"prompt", "a bigger flame\n\nStyle: pixel art"},
+                                      {"path", "assets/fx/flame.png"},
+                                      {"width", 16},
+                                      {"height", 16},
+                                      {"overwrite", true}});
+    CHECK(game.provenance("assets/fx/flame.png")["caption"] == "a bigger flame");
+    // someone wrote a caption and tags: making it again (assets.generate_image, as Regenerate does) keeps both
+    game.ok("assets.set_provenance", {{"path", "assets/fx/flame.png"},
+                                      {"origin", "generated"},
+                                      {"ai", true},
+                                      {"caption", "torch fire for the cave"},
+                                      {"tags", Json::array({"fire", "cave"})}});
+    game.ok("assets.generate_image", {{"prompt", "a roaring flame"},
+                                      {"path", "assets/fx/flame.png"},
+                                      {"width", 16},
+                                      {"height", 16},
+                                      {"overwrite", true}});
+    const Json again = game.provenance("assets/fx/flame.png");
+    CHECK(again["prompt"] == "a roaring flame");
+    CHECK(again["caption"] == "torch fire for the cave");
+    CHECK(again["tags"] == Json::array({"fire", "cave"}));
 }
 
 TEST_CASE("assets.set_provenance: a role is kept when left out, removed with \"\" or null, and kept when the picture "

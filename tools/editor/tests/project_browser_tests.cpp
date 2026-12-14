@@ -8,6 +8,7 @@
 #include "doctest.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
+#include "fa/core/image.h"
 #include "fa/core/math.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
@@ -189,6 +190,81 @@ TEST_CASE("project browser: the Delete scan handle finishes, can be taken once, 
         CHECK(b.take().ok);
     }
     std::error_code removeEc;  // a scan still reading on a slow VM may hold a file: never throw from the cleanup
+    stdfs::remove_all(dir, removeEc);
+}
+
+TEST_CASE(
+    "project browser: the search by meaning ranks files by what they show, filters by type and runs on a handle") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fa::fs::make_temp_dir_until_exit("fa_browser_meaning_test").value();
+    const auto swatch = [&](const std::string& rel, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+        Image img;
+        img.width = img.height = 8;
+        img.rgba.assign(8 * 8 * 4, 255);
+        for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
+            img.rgba[i] = r;
+            img.rgba[i + 1] = g;
+            img.rgba[i + 2] = b;
+        }
+        stdfs::create_directories((dir / rel).parent_path());
+        REQUIRE(save_png(img, (dir / rel).string()).ok());
+    };
+    swatch("assets/potion_a.png", 220, 20, 20);
+    swatch("assets/potion_b.png", 20, 60, 230);
+    swatch("assets/sub/gem.png", 20, 60, 230);
+    stdfs::create_directories(dir / "scripts");
+    std::ofstream(dir / "scripts/blue.js") << "export const v = 1;\n";
+    const std::string project = dir.string();
+
+    CHECK(meaning_kind_of_type("texture") == "texture");
+    CHECK(meaning_kind_of_type("mesh") == "model");
+    CHECK(meaning_kind_of_type("all").empty());
+    CHECK(meaning_kind_of_type("script").empty());
+
+    const MeaningResult red = run_meaning_search(project, "a red potion", "all");
+    REQUIRE(red.error.empty());
+    REQUIRE_FALSE(red.hits.empty());
+    CHECK(red.hits[0].file.path == "assets/potion_a.png");
+    CHECK(red.hits[0].file.type == "texture");
+    CHECK(red.hits[0].file.size > 0);
+    CHECK(red.hits[0].score > 0);
+    CHECK(red.hits[0].why.find("red") != std::string::npos);
+    for (std::size_t i = 1; i < red.hits.size(); ++i) CHECK(red.hits[i - 1].score >= red.hits[i].score);
+
+    const MeaningResult blue = run_meaning_search(project, "blue", "texture");
+    REQUIRE(blue.hits.size() == 2);
+    CHECK(blue.hits[0].file.path == "assets/potion_b.png");  // equal scores: the path order
+    CHECK(blue.hits[1].file.path == "assets/sub/gem.png");
+    CHECK(blue.pending == 0);
+    const MeaningResult scripts = run_meaning_search(project, "blue", "script");
+    for (const MeaningHit& h : scripts.hits) CHECK(h.file.type == "script");  // the type filter keeps only that type
+
+    CHECK_FALSE(
+        run_meaning_search(project, "the of a", "all").error.empty());  // only stop words: the command's own message
+
+    {  // on a handle: ready, taken once; a second start replaces the first
+        MeaningSearchHandle h;
+        h.start(project, "red", "all");
+        h.start(project, "blue", "texture");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!h.ready() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        REQUIRE(h.ready());
+        const MeaningResult got = h.take();
+        CHECK(got.query == "blue");
+        CHECK(got.hits.size() == 2);
+        CHECK_FALSE(h.valid());
+    }
+    {  // dropped while running a few times: the destructor waits at most kCloseWaitMs each, never crashes or hangs
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 5; ++i) {
+            MeaningSearchHandle h;
+            h.start(project, "blue", "all");
+        }
+        CHECK(std::chrono::steady_clock::now() - begin <
+              std::chrono::seconds(5 * MeaningSearchHandle::kCloseWaitMs / 1000 + 10));
+    }
+    std::error_code removeEc;
     stdfs::remove_all(dir, removeEc);
 }
 
