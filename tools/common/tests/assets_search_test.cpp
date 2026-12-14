@@ -97,7 +97,8 @@ struct Project {
     }
 
     void write(const std::string& rel, const std::string& bytes) const {
-        fa::testing::write_all(dir.path / rel, bytes);
+        // From UTF-8: a std::string path is read in the ANSI code page on Windows, which would name café.png cafÃ©.png
+        fa::testing::write_all(dir.path / fa::fs::path_from_utf8(rel), bytes);
     }
 
     assets_search::SearchResult search(const std::string& query, const std::string& kind = {}, int limit = 20) const {
