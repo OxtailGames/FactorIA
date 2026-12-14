@@ -6,6 +6,14 @@ Older versions, one file per minor version with its patch releases: [0.60](chang
 
 ## Unreleased
 
+- `rig2d.create`: builds a 2D character prefab (a `Bone2D` tree with a `Sprite` per part, `SpriteSkin`, `IK2D` on the legs, `SpringBones2D` on tails, ears and hair and a `Puppet2D` on the root) from PNG parts named after the body or from a layered `.image.json` (a PSD import); the templates `humanoid_side`, `humanoid_front`, `quadruped`, `bird` and `chain` are detected from the part names (`template` overrides), and `ik`, `springs`, `skin` and `puppet` switch each piece off. `rig2d.templates` lists them, `rig2d.restore` undoes it.
+- `rig2d.split`: rigs ONE flat picture of a character: you mark the joints, it cuts the parts and extends each parent under its child (automatic depth: the larger of 4% of the height and half the cut's width plus 1, at most 128 pixels; `extend` sets it) so a bent joint shows no hole.
+- `anim2d.generate` and `anim2d.generators`: clips made from a rig's own proportions, kinds `idle`, `breath`, `blink`, `walk`, `run`, `jump`, `attack`, `hit` and `death`. A clip records its recipe in `generated`, so `assets.regenerate` remakes it when the rig changes, `anim.restore` is the undo and editing its keys by hand drops the recipe.
+- `Puppet2D`: a component of named parameters (`headTurn`, `headTilt`, `eyeOpen`, `browRaise`, `mouthOpen`, `mouthSmile`, `breath`, `lean`) and a `deformations` table that blends bone offsets piecewise-linearly. It runs after the clips and before `IK2D`; a bone that `IK2D`, `SpringBones2D` or another `Puppet2D` also moves is reported and skipped, and `factoria validate` warns about it (two `Puppet2D` on the same bone included). `rig2d.create` and `rig2d.split` add the `Puppet2D` by default and answer `puppet: {params, deformations}`; `puppet: false` leaves it out.
+- Editor: Auto-rig in the Bone tools and "Generate a clip" in the Animation 2D panel.
+- `anim2d.generate`: `attack`'s `side` defaults to `left` (the near arm of `humanoid_side`); hand IK targets follow the shoulder in every kind; a front view without IK does not fold the legs in `jump`, `attack`, `hit` and `death`; the provenance has `kind: "anim2d"` and clips made with `ai: true` are listed in the "2D animation" category of the AI declaration.
+- Docs: ANIMATION_2D.md covers part-name matching, `rig2d.split` and `Puppet2D`; the AI guide has a new recipe, 9.25.4, that takes a drawn character to an animated one.
+
 ## 0.61.0
 
 Assets and design you can check (M117): a game design guide with principles tied to the numbers a play session gives and `design.review` to grade sessions against them; `scene.diff`, `game.screenshot_diff` and `anim.exposure` to see what an edit, a frame or a clip changed; `assets.search` to find an asset by what it shows or sounds like; asset files that carry their own source and licence, credits built from the records and a licence check at export.

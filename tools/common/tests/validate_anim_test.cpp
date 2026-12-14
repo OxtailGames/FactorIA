@@ -379,3 +379,79 @@ TEST_CASE("validate: a clip with a `generated` record passes, a `generated` that
     REQUIRE(gi);
     CHECK(gi->pointer == "/generated");
 }
+
+namespace {
+int count_puppet_warnings(const ValidationReport& r, const std::string& file, const std::string& text) {
+    int n = 0;
+    for (const ValidationIssue& w : r.warnings)
+        if (w.file == file && w.message.find(text) != std::string::npos) ++n;
+    return n;
+}
+}  // namespace
+
+TEST_CASE("validate: a Puppet2D table that names an unknown bone is a warning at the entry's pointer") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    Json puppet = Json::parse(
+        R"({"id":"doll","name":"doll","components":{"Puppet2D":{"deformations":[
+          {"param":"headTurn","bone":"upper","at":[{"value":1,"rotation":5}]},
+          {"param":"headTurn","bone":"uper","at":[{"value":1,"rotation":5}]}]}},
+          "children":[{"id":"upper","name":"upper","components":{"Bone2D":{}}}]})");
+    (*scene)["entities"].push_back(puppet);
+    // an empty Puppet2D gives no warning
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"blank","name":"blank","components":{"Puppet2D":{}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    for (const auto& e : r.errors) MESSAGE(e.to_string());
+    CHECK(r.ok);  // a warning, not an error: the engine skips the entry
+    const ValidationIssue* bad = find_in(r.warnings, "scenes/main.scene.json", "uper");
+    REQUIRE(bad);
+    CHECK(bad->pointer == "/entities/2/components/Puppet2D/deformations/1/bone");
+    CHECK(bad->message.find("doll") != std::string::npos);
+    CHECK(count_puppet_warnings(r, "scenes/main.scene.json", "Puppet2D") == 1);
+}
+
+TEST_CASE("validate: two Puppet2D that deform the same bone are named once") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    // both puppets reach the bone by its id
+    (*scene)["entities"].push_back(Json::parse(
+        R"({"id":"a","name":"a","components":{"Puppet2D":{"deformations":[{"param":"lean","bone":"shared","at":[{"value":1,"rotation":3}]}]}}})"));
+    (*scene)["entities"].push_back(Json::parse(
+        R"({"id":"b","name":"b","components":{"Puppet2D":{"deformations":[{"param":"breath","bone":"shared","at":[{"value":1,"rotation":3}]}]}}})"));
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"shared","name":"shared","components":{"Bone2D":{}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    CHECK(r.ok);
+    const ValidationIssue* c = find_in(r.warnings, "scenes/main.scene.json", "another Puppet2D");
+    REQUIRE(c);
+    CHECK(c->pointer == "/entities/2/components/Puppet2D/deformations/0/bone");
+    CHECK(c->message.find("'a' and 'b'") != std::string::npos);
+    CHECK(count_puppet_warnings(r, "scenes/main.scene.json", "Puppet2D") == 1);
+}
+
+TEST_CASE(
+    "validate: a Puppet2D problem of a prefab is reported in the prefab, once, not in each scene that places it") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({})");
+    testing::write_all(
+        dir / "prefabs/doll.prefab.json",
+        R"({"format":"factoria.prefab/1","entity":{"id":"doll","name":"doll","components":{"Puppet2D":{"deformations":[
+          {"param":"lean","bone":"nope","at":[{"value":1,"rotation":3}]}]}},
+          "children":[{"id":"limb","name":"limb","components":{"Bone2D":{}}}]}})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"d1","name":"d1","prefab":"prefabs/doll.prefab.json"})"));
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"d2","name":"d2","prefab":"prefabs/doll.prefab.json"})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    CHECK(count_puppet_warnings(r, "scenes/main.scene.json", "Puppet2D") == 0);
+    CHECK(count_puppet_warnings(r, "prefabs/doll.prefab.json", "'nope'") == 1);
+    const ValidationIssue* w = find_in(r.warnings, "prefabs/doll.prefab.json", "'nope'");
+    REQUIRE(w);
+    CHECK(w->pointer == "/entity/components/Puppet2D/deformations/0/bone");
+}
