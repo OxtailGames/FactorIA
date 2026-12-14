@@ -216,6 +216,22 @@ struct Sprite {
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
 };
 
+// How a Billboard turns toward the camera (Billboard.mode).
+enum class BillboardMode : std::int32_t { None, Spherical, Cylindrical };
+
+// M109: puts the Sprite of the same entity in a 3D scene as a lit, shadow-casting, depth-tested cutout. The renderer draws it
+// through the mesh pipeline (a quad with an alpha cutout), so the 3D Lights (ambient, sun with its shadows, point and spot)
+// light it and it casts a shadow of its alpha shape; the Sprite then no longer draws in the 2D pass.
+struct Billboard {
+    BillboardMode mode = BillboardMode::
+        Cylindrical;  // none: the Transform's own plane; spherical: faces the camera; cylindrical: turns about Y only
+    float alphaCutoff = 0.5f;    // texels with alpha below this are not drawn and cast no shadow (0..1)
+    bool castShadows = true;     // the sprite's alpha shape shadows the scene
+    bool receiveShadows = true;  // the sprite is darkened by the shadows of the scene
+    bool unlit = false;          // ignore the lights: the texture colour as it is
+    float pixelsPerUnit = 100;   // world size of a sprite whose Sprite.size is 0: its region in pixels divided by this
+};
+
 // Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
 // entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
 // effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a

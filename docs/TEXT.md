@@ -311,7 +311,8 @@ it has a size in meters, it looks smaller far away and it follows the entity's r
   The sum is made once per Text, at its origin (a long banner is not shaded along its length), without shadows and without
   specular; the result is capped at `color` (a bright light does not make a Text brighter than its colour). It does nothing in
   screen space, and under a Camera with `lighting: "studio"` the Text stays unlit. Lit text in a 2D scene is shaded by the
-  3D `Light` entities, not by `Light2D`: put a Sprite or Shape2D with `lit` where `Light2D` must act.
+  3D `Light` entities, not by `Light2D`: put a Sprite or Shape2D with `lit` where `Light2D` must act. A Sprite that the 3D `Light` entities must light and shade (and that casts a shadow) takes a `Billboard`
+  ([Sprites in 3D](rendering/RENDERING_BILLBOARDS.md)).
 
 ## Measuring
 

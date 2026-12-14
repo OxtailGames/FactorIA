@@ -401,6 +401,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"rendering-transmission",
          "Rendering, part: glass and liquids (transmission, thickness, attenuation) and the material cost view.",
          aud({kGameAi})},
+        {"rendering-billboards",
+         "Rendering, part: Billboard, a Sprite drawn as a lit, shadow-casting quad in a 3D scene.", aud({kGameAi})},
         {"rendering-retro3d",
          "Rendering, part: the retro 3D look: vertex snapping, affine mapping, nearest filter, colour depth, linear "
          "fog.",

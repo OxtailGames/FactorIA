@@ -697,6 +697,26 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
                          " but Sprite.lit is false, so no rim light is drawn",
                      "Set \"lit\": true and add a Light2D entity, or set rimIntensity to 0.");
         }
+        if (world_.get<Billboard>(e)) {
+            const Sprite* sp = world_.get<Sprite>(e);
+            if (!sp)
+                warn(cptr + "/Billboard",
+                     "Billboard on " + who + " has no Sprite on the same entity, so nothing is drawn",
+                     "Add a Sprite (texture, region, size, pivot) to the entity: the Billboard draws it in the 3D "
+                     "scene.");
+            else if (sp->space == RenderSpace::Screen)
+                warn(cptr + "/Sprite/space",
+                     "Billboard on " + who +
+                         " needs a world-space sprite, but Sprite.space is \"screen\", so the Billboard "
+                         "does nothing and the sprite stays a flat screen-space picture",
+                     "Set \"space\": \"world\" on the Sprite, or remove the Billboard.");
+            else if (sp->lit)
+                warn(cptr + "/Sprite/lit",
+                     "Sprite.lit is true on " + who +
+                         " that also has a Billboard: the Billboard is lit by the 3D Lights "
+                         "and Sprite.lit (Light2D) is not used",
+                     "Set \"lit\": false, or remove the Billboard to light the sprite with Light2D.");
+        }
         if (const Light2D* li = world_.get<Light2D>(e)) {
             if (li->type == Light2DType::Directional && !li->cookie.empty())
                 warn(cptr + "/Light2D/cookie",

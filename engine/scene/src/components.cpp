@@ -2473,6 +2473,41 @@ static void register_core_and_2d(TypeRegistry& r) {
 // Feature::Mesh3D
 static void register_meshes_and_lights(TypeRegistry& r) {
     // --------------------------------------------------------------- 3D ---
+    r.add<Billboard>(
+         "Billboard",
+         "Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun "
+         "with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha "
+         "shape. The entity needs a Sprite (texture, region or SpriteAnimator frame, size, pivot, flipX/flipY, "
+         "pixelArt, colour and emissive are read from it) and a perspective Camera. The Sprite then draws only "
+         "through the mesh pipeline, so its 2D-only fields do nothing: `layer`, `space`, `blend`, `lit`, `normalMap`, "
+         "`material`, `skew`, mesh grids, 9-slice and SpriteFx, and the alpha of `color` (the cutout is hard; a "
+         "texel is drawn or not). The Transform places the pivot of the sprite and its scale multiplies the size "
+         "(docs/rendering/RENDERING_BILLBOARDS.md, \"Sprites in 3D (billboards)\"). Needs the Mesh3D feature.",
+         "3D")
+        .enum_field("mode", &Billboard::mode, {"none", "spherical", "cylindrical"},
+                    "How the sprite turns toward the camera. none: a flat quad in the plane of the entity's own "
+                    "Transform (its rotation applies). spherical: always faces the camera, tilting with it. "
+                    "cylindrical (default): turns about the world's Y axis only, so it stays upright like a tree or "
+                    "a character seen from above. Spherical and cylindrical ignore the entity's rotation (its "
+                    "position and scale still apply).")
+        .field("alphaCutoff", &Billboard::alphaCutoff,
+               "0..1: texels of the sprite with an alpha below this are not drawn and cast no shadow; the others "
+               "are fully opaque. Default 0.5. A soft edge needs a higher or lower value to look right.")
+        .range(0, 1)
+        .field("castShadows", &Billboard::castShadows,
+               "true (default) = the sprite shadows the scene, with the shape of its alpha cutout. Needs a light that "
+               "casts shadows.")
+        .field("receiveShadows", &Billboard::receiveShadows,
+               "true (default) = the shadows of the scene darken the sprite.")
+        .field("unlit", &Billboard::unlit,
+               "true = the lights do not shade the sprite: it shows its texture colour (and emissive) as it is. "
+               "Default false.")
+        .field("pixelsPerUnit", &Billboard::pixelsPerUnit,
+               "When the Sprite's `size` is [0, 0], the sprite measures its region (or its whole texture) in pixels "
+               "divided by this, in world units: 100 (default) makes a 64x128 image 0.64 x 1.28 units. 0.001..100000. "
+               "Ignored when `size` is set.")
+        .range(0.001f, 100000);
+
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "
                         "materials are read). Needs a perspective Camera and (unless unlit) "

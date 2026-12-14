@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.62](chang
 
 ## Unreleased
 
+Sprites in 3D (M109): a `Billboard` component on a `Sprite` draws it as a billboard in a 3D scene (modes none, spherical and cylindrical), with depth against the meshes, lit by the 3D `Light` entities and casting a shadow with the shape of its alpha (`alphaCutoff`, `castShadows`, `receiveShadows`, `unlit`, `pixelsPerUnit`); see [Sprites in 3D](docs/rendering/RENDERING_BILLBOARDS.md).
+
 ## 0.63.0
 
 Character kits (M106.4-M106.5): a `CharacterAppearance` dresses a sprite-sheet character (`frames` kits) or a 2D rig (`rig` kits) from a kit of slots and items, with palette ramps, items that hide others, `kit.random`, `kit.check` and `kit.compose` (a sheet, or a prefab with the art baked in); the editor's Dress-up window dresses the selected entity, and `sprite.generate` draws small pixel-art pictures and rig parts from a seed.

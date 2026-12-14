@@ -448,7 +448,10 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (mesh3d && meshes) {
+        const bool billboards =
+            mesh3d &&
+            world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
+        if (mesh3d && (meshes || billboards)) {
             const bool shadows = gpu->shadows_supported();
             // The skinned programs (the mesh fragment shader again, ~100 KB of GLSL) only where a mesh can be drawn
             // skinned: an entity with an Animator. One added later makes them on its first draw.
@@ -470,7 +473,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
             });
             // The programs of a material with alphaMode "clip" (renderer_clip.cpp: six more shaders): where a mesh of the world's store has a
             // clip submesh. A glTF with a MASK material makes them when it is loaded (Assets::set_clip_part_hook).
-            bool clipParts = false;
+            bool clipParts = billboards;
             world.each<MeshRenderer>([&](Entity, MeshRenderer& mr) {
                 if (clipParts) return;
                 if (const MeshStore::Entry* e = world.meshes().find(mr.mesh))

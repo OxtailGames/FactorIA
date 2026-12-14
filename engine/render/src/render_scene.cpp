@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/sprite_animator.h"
 #include "color_space.h"
 #include "morph.h"
 #include "render_jobs.h"
@@ -328,6 +329,56 @@ void RenderScene::add_hlod_proxies(World& world, Assets& assets, Entity scopeRoo
     });
 }
 
+// The sprites of the Billboards (M109): for each active entity with a Sprite (in world space, colour not transparent) and a Billboard, one more
+// mesh of the scene whose MeshRenderer is made from them, so the sprite is lit, shadowed, batched, sorted and culled as any mesh. Its quad is
+// chosen in build() (it needs the texture's size) and placed per camera in gather_meshes. Reads the animator's frame from the components (the
+// simulation step settled it), never steps it.
+void RenderScene::add_billboards(World& world, Assets& assets, Entity scopeRoot) {
+    world.each<Billboard>([&](Entity e, Billboard& b) {
+        const Sprite* s = world.get<Sprite>(e);
+        if (!s || s->space != RenderSpace::World || !(s->color.a > 0.0f)) return;
+        if (!entity_active_in_scope(world, scopeRoot, e)) return;
+        const TextureAsset* tex = s->texture.empty() ? nullptr : assets.texture(s->texture);
+        Rect region = s->region;
+        Vec2 pivot = s->pivot;
+        if (const SpriteAnimator* anim = world.get<SpriteAnimator>(e)) {
+            const SpriteAnimPlan plan = sprite_animator_plan(*anim, s->texture);
+            if (tex) region = sprite_frame_rect(plan, anim->frame, tex->width, tex->height);
+            pivot = sprite_effective_pivot(*s, *anim, plan);
+        }
+        const float regionW = region.w > 0.0f ? region.w : (tex ? float(tex->width) : 1.0f);
+        const float regionH = region.h > 0.0f ? region.h : (tex ? float(tex->height) : 1.0f);
+        const Vec2 size = billboard_base_size(s->size, regionW, regionH, b.pixelsPerUnit);
+        if (!(size.x > 0.0f) || !(size.y > 0.0f) || !std::isfinite(size.x) || !std::isfinite(size.y)) return;
+        MeshRenderer& r = billboardRenderers_.emplace_back();
+        r.mesh = "quad";
+        r.texture = s->texture;
+        r.color = Color{s->color.r, s->color.g, s->color.b,
+                        1.0f};  // an alpha below 1 would make the mesh blended: the cutout is hard
+        r.filter = s->pixelArt ? MeshFilter::Nearest : MeshFilter::Linear;
+        r.roughness = 1.0f;  // a flat painted picture, no highlight
+        r.emissive = s->emissive;
+        r.emissiveStrength = s->emissiveIntensity;
+        r.unlit = b.unlit;
+        r.castShadows = b.castShadows;
+        r.receiveShadows = b.receiveShadows;
+        r.lightmapScale = 0.0f;  // no lightmap was baked for it
+        r.receiveGI = false;
+        r.contributeGI = false;
+        SceneMesh& sm = meshes_.emplace_back();
+        sm.mr = &r;
+        sm.entity = e;
+        sm.billboard = true;
+        sm.bb.mode = b.mode;
+        sm.bb.size = size;
+        sm.bb.pivot = pivot;
+        sm.bb.region = region;
+        sm.bb.flipX = s->flipX;
+        sm.bb.flipY = s->flipY;
+        sm.bb.cutoff = b.alphaCutoff;
+    });
+}
+
 void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
                         const std::vector<ProbeVolume>* probeVolumes) {
     meshes_.clear();
@@ -337,6 +388,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // The slim player draws no mesh (M89): nothing is gathered, so no model, material, lightmap, probe or LodGroup is read, and
         // none of their code is in that player. The scene is built and empty, as a world with no MeshRenderer.
         hlodRenderers_.clear();
+        billboardRenderers_.clear();
         lodGroups_.clear();
         lodChains_.clear();
         anyLods_ = false;
@@ -360,6 +412,8 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     hlodRenderers_.clear();
     if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>())
         add_hlod_proxies(world, assets, scopeRoot);
+    billboardRenderers_.clear();
+    if (world.any<Billboard>()) add_billboards(world, assets, scopeRoot);
 
     // The asset lookups stay on this thread (a mesh, texture or material may be loaded), and so do the cache entries (a map
     // that grows); the jobs below only read the assets and write their own items and entries. Every active MeshRenderer is
@@ -377,8 +431,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     for (std::size_t i = 0; i < meshes_.size(); ++i) {
         SceneMesh& sm = meshes_[i];
         const MeshRenderer& mr = *sm.mr;
-        sm.mesh = assets.mesh(mr.mesh);
         sm.tex = mr.texture.empty() ? nullptr : assets.texture(mr.texture);
+        sm.mesh = sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
+                               : assets.mesh(mr.mesh);
         sm.material = mr.material.empty() ? nullptr : assets.material(mr.material);
         if (sm.material && sm.material->ok && sm.material->kind != MaterialKind::Mesh) {
             // A mesh is drawn with the programs of a mesh material only: a sprite material (quad programs) would be
@@ -430,6 +485,10 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         for (std::size_t i = c.begin; i < c.end; ++i) {
             SceneMesh& sm = meshes_[i];
             sm.model = world.drawn_matrix(sm.entity);
+            if (sm.billboard) {  // for a camera that looks along -Z; every camera places it again (gather_meshes)
+                sm.entityModel = sm.model;
+                sm.model = billboard_model(sm.bb.mode, sm.entityModel, sm.bb.size, sm.bb.pivot, BillboardView{});
+            }
             if (!anyFlash) continue;
             for (Entity x = sm.entity; x != kNullEntity; x = world.parent(x))
                 if (const auto flash = world.feel().flash_of(x)) {  // feel.h: flashing items never share a draw
