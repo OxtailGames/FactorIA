@@ -11,6 +11,7 @@
 #include "renderer_foliage.h"
 #include "renderer_test_access.h"
 #include "fa/scene/foliage.h"
+#include "fa/scene/wind.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -400,7 +401,7 @@ struct Gathered {
 };
 
 Gathered gather_all(render::FoliageRenderer& fr, render::Assets& assets, World& world, std::uint64_t serial,
-                    std::size_t maxItems = render::kFoliageMaxItems) {
+                    std::size_t maxItems = render::kFoliageMaxItems, float time = 0.0f) {
     render::FoliageRenderer::View v;
     v.world = &world;
     v.assets = &assets;
@@ -408,6 +409,7 @@ Gathered gather_all(render::FoliageRenderer& fr, render::Assets& assets, World& 
     v.camera = {0, 0, 0};
     v.serial = serial;
     v.maxItems = maxItems;
+    v.time = time;
     Gathered out;
     std::vector<char> blended;
     out.counts = fr.gather(v, out.items, blended);
@@ -424,6 +426,75 @@ void set_foliage(World& w, Entity e, const std::string& file, float fadeEnd = 10
 }
 
 }  // namespace
+
+TEST_CASE(
+    "foliage scene wind: the gust is read at each instance, so two plants either side of a chunk border lean the same, "
+    "and the wind does not change what is culled") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string file = foliage_path("foliage_scene_wind.foliage");
+    std::vector<FoliageInstance> in;
+    for (float z : {-20.0f, -25.0f, -30.0f, -35.0f}) {  // pairs 0.5 m apart across the chunk border at x = 32
+        for (float x : {31.75f, 32.25f}) {
+            FoliageInstance f;
+            f.position = {x, 0.0f, z};
+            f.scale = 1.0f;
+            in.push_back(f);
+        }
+    }
+    FoliageInstance far;  // beyond fadeEnd: culled with the wind and without it
+    far.position = {0.0f, 0.0f, 400.0f};
+    in.push_back(far);
+    write_instances(file, in);
+    World w;
+    const Entity field = make(w, "field");
+    set_foliage(w, field, file, 200.0f);
+    w.get<Foliage>(field)->windFrequency = 0.5f;
+    render::FoliageRenderer fr;
+    render::Assets assets(*render::renderer_gpu(g.renderer));
+    gather_all(fr, assets, w, 1);
+    fr.wait_loaded();
+    const Gathered calm = gather_all(fr, assets, w, 2);
+    REQUIRE(calm.items.size() == 8);
+
+    w.settings().wind = {10.0f, 0.0f, 3.0f};
+    w.settings().windGust = 1.0f;
+    w.settings().windGustFrequency = 1.0f;
+    const float time = 2.5f;
+    const Gathered windy = gather_all(fr, assets, w, 3, render::kFoliageMaxItems, time);
+    REQUIRE(windy.items.size() == 8);
+    CHECK(windy.counts.culled == calm.counts.culled);  // the wind moves no instance in or out of the picture
+    CHECK(windy.counts.items == calm.counts.items);
+
+    // the lean of an instance: where the top of its mesh goes sideways
+    auto lean = [](const render::MeshItem& mi) {
+        const Vec3 up = mi.model.transform_dir({0, 1, 0}) * std::max(mi.bmax.y, 0.05f);
+        return Vec3{up.x, 0.0f, up.z};
+    };
+    int checked = 0;
+    float biggestChunkStep = 0.0f;
+    for (const render::MeshItem& mi : windy.items) {
+        const Vec3 at = mi.model.translation();
+        // exactly what the wind of the scene gives at this very place
+        const Vec3 w3 = scene_wind_at(w.settings(), at, double(time));
+        float ex = 0, ez = 0;
+        render::foliage_wind_sway(w3.x, w3.z, 0.5f, time, at.x, at.z, ex, ez);
+        CHECK(lean(mi).x == doctest::Approx(ex).epsilon(0.01));
+        CHECK(lean(mi).z == doctest::Approx(ez).epsilon(0.01));
+        ++checked;
+    }
+    CHECK(checked == 8);
+    // the gust itself is smooth: 0.5 m apart it hardly changes, where the middles of two chunks (32 m apart) differ a lot
+    for (float z : {-20.0f, -25.0f, -30.0f, -35.0f}) {
+        const Vec3 a = scene_wind_at(w.settings(), {31.75f, 0, z}, double(time));
+        const Vec3 b = scene_wind_at(w.settings(), {32.25f, 0, z}, double(time));
+        CHECK(length(a - b) < 0.1f * length(w.settings().wind));
+        const Vec3 m0 = scene_wind_at(w.settings(), {16.0f, 0, z}, double(time));
+        const Vec3 m1 = scene_wind_at(w.settings(), {48.0f, 0, z}, double(time));
+        biggestChunkStep = std::max(biggestChunkStep, length(m0 - m1));
+    }
+    CHECK(biggestChunkStep > 0.0f);
+}
 
 TEST_CASE("foliage: a camera takes at most 262144 instances, whole nearest chunks first, and counts "
           "the rest as culled") {

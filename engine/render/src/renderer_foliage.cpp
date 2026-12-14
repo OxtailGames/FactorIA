@@ -425,13 +425,6 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             it.sortKey = kFoliageSortKey;
             return gr;
         };
-        // The scene's wind is read once per chunk (a gust is far wider than a chunk), at its middle.
-        float chunkWindX = 0.0f, chunkWindZ = 0.0f;
-        if (job.sceneWind > 0.0f) {
-            const Vec3 w = job.windField.at(job.model.transform_point((ch.lo + ch.hi) * 0.5f)) * job.sceneWind;
-            chunkWindX = w.x;
-            chunkWindZ = w.z;
-        }
         for (std::uint32_t k = 0; k < ch.count; ++k) {
             const FoliagePacked& p = data.items[ch.first + k];
             if (p.rank >= job.below) continue;
@@ -453,7 +446,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 if (job.wind > 0.0f) foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
                 if (job.sceneWind > 0.0f) {
                     float wx = 0.0f, wz = 0.0f;
-                    foliage_wind_sway(chunkWindX, chunkWindZ, job.freq, view.time, p.position.x, p.position.z, wx, wz);
+                    // read at the instance's own place, so two plants either side of a chunk border get the same gust
+                    const Vec3 sw = job.windField.at(wp) * job.sceneWind;
+                    foliage_wind_sway(sw.x, sw.z, job.freq, view.time, p.position.x, p.position.z, wx, wz);
                     dx += wx;
                     dz += wz;
                 }

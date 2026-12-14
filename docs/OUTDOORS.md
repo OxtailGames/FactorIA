@@ -24,9 +24,10 @@ things at 300 units a second.
 What reads it (the multiplier is a field of each component):
 
 - **Foliage** (`sceneWind`, 0..4): adds a lean along the wind to the sway of `windStrength`: about 0.04 m of lean at the top of an
-  instance for every m/s of wind (at most 3 m), with a flutter of a third on top that follows the position. It is read once for
-  each chunk of instances, in the middle of the chunk, so the grass of a field bends together, and a chunk grows its bounds for the
-  lean so it is not culled while it leans into view.
+  instance for every m/s of wind (at most 3 m), with a flutter of a third on top that follows the position. The wind is read at
+  each instance's own place, so a gust is smooth across the field and two plants either side of a chunk border lean alike; a chunk
+  grows its bounds for the lean so it is not culled while it leans into view, and the wind never changes which instances are drawn.
+  Reduce Motion does not affect the foliage.
 - **SpriteFx** (`sceneWind`, 0..4): adds to the effect's wind sway half a pixel of `windLean` for every m/s of wind along x (a wind
   to the left leans left) and a quarter of a pixel of `windStrength` for every m/s of wind along x and y (the sway, at `windSpeed`),
   on top of what the effect sets. A SpriteFx with `windStrength` and `windLean` at 0 sways in the wind all the same while `sceneWind`
@@ -35,11 +36,17 @@ What reads it (the multiplier is a field of each component):
 - **ParticleEmitter** (`sceneWind`, 0..10): the wind is a force that acts through `drag`: every step the velocity moves towards
   the wind's velocity by the share `drag` takes from it. A particle with no `drag` is not pushed; one with a high `drag` follows the
   wind closely (smoke, dust, leaves); a `worldSpace` emitter only, since the particles of a local-space emitter are carried by the
-  emitter. A screen-space emitter ignores it.
-- **SpringBones** and **SpringBones2D** (`sceneWind`, 0..10): an acceleration of 0.6 per m/s of the wind at the place of the chain's
-  root (gusts included) is added to `gravity`: hair, a tail or a cape blow downwind. A chain in the wind never goes to sleep.
+  emitter. A screen-space emitter ignores it. Reduce Motion does not affect the particles.
+- **SpringBones** and **SpringBones2D** (`sceneWind`, 0..10): an acceleration of 0.6 per m/s of the wind (gusts included) is added to `gravity`: hair, a tail or a cape blow downwind. `SpringBones` reads the wind at the entity that holds
+  the component, `SpringBones2D` at its first bone. A chain in the wind never goes to sleep; it falls asleep again after the wind
+  stops and the chain hangs still.
 - **Clouds** (`skyModel` `physical`): drift along `cloudWind` plus the horizontal scene wind (x and z). `cloudWind` stays, for a sky
-  that moves on its own; set `wind` for one that follows the grass. The clouds follow the steady wind, not the gusts.
+  that moves on its own; set `wind` for one that follows the grass. The clouds follow the steady wind, not the gusts. The cloud offset is the wind
+  times the game time, so changing `wind` or `cloudWind` while the game runs makes the clouds jump to where the new wind would have
+  carried them: set the wind before the scene starts, or change it between scenes.
 - **Water2D** does not read the wind.
+
+Reduce Motion: only `SpriteFx` changes (it drops the gusts and the sway and keeps the steady lean); foliage, particles and spring
+bones blow as usual.
 
 Where it is not read: the editor's particle preview and the particle-budget estimate (`vfx.*`) show an effect in still air.

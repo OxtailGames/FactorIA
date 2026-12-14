@@ -279,6 +279,25 @@ TEST_CASE("spring bones: the scene wind bends the chain downwind, a calm scene o
     CHECK(same_bits(g1.a->palette, g2.a->palette));
 }
 
+TEST_CASE("spring bones: a sleeping chain wakes when the scene wind starts, and sleeps again when it stops") {
+    SpringScene s;
+    s.sb->stiffness = 0.0f;
+    s.sb->damping = 0.3f;
+    s.run(900);
+    REQUIRE(s.sb->rt.asleep);
+    const Vec3 hung = s.head(3);
+    s.world.settings().wind = {10.0f, 0.0f, 0.0f};
+    s.run(5);
+    CHECK_FALSE(s.sb->rt.asleep);
+    CHECK(s.sb->status[0]["active"] == true);
+    s.run(300);
+    CHECK(s.head(3).x > hung.x + 0.05f);  // it was blown aside
+    s.world.settings().wind = {0.0f, 0.0f, 0.0f};
+    s.run(1500);
+    CHECK(s.sb->rt.asleep);  // the wind is gone: it hangs again and goes to sleep
+    CHECK(std::fabs(s.head(3).x - hung.x) < 0.02f);
+}
+
 TEST_CASE("spring bones: an Animator copies its solved pose only for an entity with SpringBones") {
     SpringScene without(false);
     without.run(3);
