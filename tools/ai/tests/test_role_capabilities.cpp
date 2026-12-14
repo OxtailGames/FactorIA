@@ -54,6 +54,8 @@ CommandRegistry capability_registry(std::map<std::string, int>& ran) {
     add("scene.list_entities", true, {});
     add("anim.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
     add("vfx.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
+    add("game.screenshot_diff", false, CapabilitySet{Capability::Read, Capability::State});
+    add("scene.diff", true, {});
     add("scene.export_anywhere", false, CapabilitySet{Capability::Read, Capability::WriteAnywhere});
     return r;
 }
@@ -97,6 +99,11 @@ TEST_CASE(
     const auto ro = tool_names(tools_from_registry(reg, false, true));
     CHECK(contains(ro, "anim_filmstrip"));
     CHECK(contains(ro, "vfx_filmstrip"));
+    // The diffs are offered to the critics too: a play tool that only looks.
+    CHECK(is_read_only_tool(*info_of(reg, "game.screenshot_diff")));
+    CHECK(is_read_only_tool(*info_of(reg, "scene.diff")));
+    CHECK(contains(ro, "game_screenshot_diff"));
+    CHECK(contains(ro, "scene_diff"));
     CHECK_FALSE(contains(ro, "scene_save"));
     const auto rev = cli_disallowed_tools(reg, kRoleReviewer, false);
     CHECK_FALSE(contains(rev, "mcp__factoria__anim_filmstrip"));
