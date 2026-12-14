@@ -147,6 +147,9 @@ const std::vector<Writer>& project_writers() {
         {"sprite.generate", "out",
          [](const std::string& p) { return Json{{"kind", "creature"}, {"seed", 1}, {"out", p + ".png"}}; }},
         {"sprite.restore", "path", [](const std::string& p) { return Json{{"path", p + ".png"}, {"png", nullptr}}; }},
+        // a set of pictures: `out` is a folder (judged as a folder, then each file of it)
+        {"sprite.generate", "out",
+         [](const std::string& p) { return Json{{"kind", "creature_parts"}, {"seed", 1}, {"out", p}}; }},
     };
     return list;
 }

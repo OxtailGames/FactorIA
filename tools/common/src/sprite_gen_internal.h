@@ -5,8 +5,9 @@
 // same seed and parameters give the same indices on every platform (integer arithmetic and fa::Rng only; the palette comes from
 // generate_ramps, whose colours are rounded to bytes).
 //
-// To add a family (the parts-based creature of P5, `creature_parts`): write its `SpriteFamily` in a new file, declare it below and
-// add ONE line to `sprite_families()` in sprite_gen_core.cpp. sprite.generate and sprite.generators read only that table.
+// To add a family: write its `SpriteFamily` in a new file, declare it below and add ONE line to `sprite_families()` in
+// sprite_gen_core.cpp. sprite.generate and sprite.generators read only that table. A family that makes a SET of pictures
+// (`creature_parts`: one per bone of a rig template) fills `makeParts` and `partNames` instead of `make`; its `out` is a folder.
 #pragma once
 
 #include <algorithm>
@@ -52,17 +53,27 @@ struct SpriteMade {
     PixelPalette palette;
 };
 
+// One picture of a set: its name is the file's stem (`arm_upper_l`).
+struct SpritePart {
+    std::string name;
+    SpriteMade made;
+};
+
 struct SpriteFamily {
     std::string id;
     std::string doc;
     std::vector<SpriteParamDef> params;
-    SpriteMade (*make)(const SpriteInput& in) = nullptr;
+    SpriteMade (*make)(const SpriteInput& in) = nullptr;  // null for a family of parts
     // The side of the picture in pixels (width, height) for the resolved parameters: what `scale` multiplies.
     void (*dimensions)(const SpriteInput& in, int& width, int& height) = nullptr;
     // The version of the algorithm, recorded in every recipe as `generatorVersion`. CHANGING WHAT A FAMILY DRAWS FOR THE SAME
     // KIND, PARAMS AND SEED (an algorithm, a table, a colour) REQUIRES RAISING THIS: the golden test of sprite_generate_test.cpp
     // fails until the new hashes are put in with the new version.
     int version = 1;
+    // A family of parts (optional): the pictures of the set, and their names alone (cheap: assets.regenerate lists the files a recipe
+    // writes from it). `out` of such a call is a folder under assets/ and `<out>/<name>.png` is each file.
+    std::vector<SpritePart> (*makeParts)(const SpriteInput& in) = nullptr;
+    std::vector<std::string> (*partNames)(const SpriteInput& in) = nullptr;
 };
 
 // The table, in the order sprite.generators lists it; nullptr when `id` is not a family.
@@ -76,6 +87,9 @@ Json sprite_resolve_params(const char* command, const SpriteFamily& family, cons
 
 // The family's table as JSON for sprite.generators.
 Json sprite_family_json(const SpriteFamily& family);
+
+// The names of the parts of a family of parts for `resolvedParams` (empty for a family of one picture).
+std::vector<std::string> sprite_part_names(const SpriteFamily& family, const Json& resolvedParams);
 
 // Runs the family. The seed is mixed with the family id, so two families given the same seed do not draw the same noise.
 SpriteMade sprite_make(const SpriteFamily& family, const Json& resolvedParams, std::uint32_t seed);
@@ -121,6 +135,6 @@ void sprite_finish(SpriteMade& made, const SpriteInput& in, double lightDegrees,
                    const std::vector<std::uint8_t>& skipShade);
 
 // The families (one per file).
-extern const SpriteFamily kCreatureFamily, kFishFamily, kShipFamily, kPlantFamily, kFaceFamily;
+extern const SpriteFamily kCreatureFamily, kFishFamily, kShipFamily, kPlantFamily, kFaceFamily, kCreaturePartsFamily;
 
 }  // namespace fa::assets_detail

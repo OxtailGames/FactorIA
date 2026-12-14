@@ -228,6 +228,7 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "anim2d.generate",
         {{"rig", "prefabs/doll.prefab.json"}, {"kind", "idle"}, {"out", "anim/doll_idle.anim.json"}});
     run(p, "sprite.generate", {{"kind", "creature"}, {"seed", 1}, {"out", "assets/sprites/x.png"}});
+    run(p, "sprite.generate", {{"kind", "creature_parts"}, {"seed", 1}, {"out", "assets/creatures/beetle"}});
 
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;

@@ -8,6 +8,7 @@
 #include <system_error>
 
 #include "assets_internal.h"
+#include "rig2d_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -82,6 +83,7 @@ struct Request {
     std::string rel;
     std::vector<std::uint32_t> seeds;  // one for a picture, 2..16 for the variants
     bool variants = false;
+    bool parts = false;  // a family of parts: `rel` is a folder
     int scale = 1;
     int width = 0, height = 0;  // of the written picture
     bool overwrite = false;
@@ -102,14 +104,26 @@ Request read_request(const Json& a) {
     if (!r.family)
         arg_error(kGenerate, "/kind", std::format("unknown kind '{}'.", kind),
                   did_you_mean(kind, sprite_family_ids()) + " Kinds: " + join(sprite_family_ids(), ", ") + ".");
+    r.parts = r.family->makeParts != nullptr;
     if (!a.contains("out") || !a["out"].is_string())
-        arg_error(kGenerate, "/out", "`out` is required: where to write the picture.",
-                  "Use a project path under assets/ ending in .png, such as \"assets/sprites/slime.png\".");
-    r.rel = checked_assets_png(a["out"].get<std::string>(), kGenerate, "picture", "assets/sprites/slime.png");
+        arg_error(kGenerate, "/out",
+                  r.parts ? "`out` is required: the folder to write the pictures into."
+                          : "`out` is required: where to write the picture.",
+                  r.parts ? "Use a folder under assets/, such as \"assets/creatures/beetle\"."
+                          : "Use a project path under assets/ ending in .png, such as \"assets/sprites/slime.png\".");
+    r.rel = r.parts
+                ? checked_assets_folder(a["out"].get<std::string>(), kGenerate, "pictures", "assets/creatures/beetle")
+                : checked_assets_png(a["out"].get<std::string>(), kGenerate, "picture", "assets/sprites/slime.png");
 
     // The seeds and the count contradict each other or not, before anything is drawn.
     const bool hasSeeds = a.contains("seeds") && !a["seeds"].is_null();
     const bool hasCount = a.contains("count") && !a["count"].is_null();
+    if (r.parts && (hasSeeds || hasCount))
+        arg_error(
+            kGenerate, hasSeeds ? "/seeds" : "/count",
+            std::format("kind '{}' makes one creature per call, so `{}` does not apply.", r.family->id,
+                        hasSeeds ? "seeds" : "count"),
+            "Call once per seed with a different `out` (assets/creatures/beetle_1, assets/creatures/beetle_2...).");
     const std::int64_t count = int_arg(a, "count", 1, 1, kMaxVariants);
     if (hasSeeds) {
         if (!a["seeds"].is_array())
@@ -312,6 +326,250 @@ Json generate_one(const std::string& projectDir, const Request& r) {
     return out;
 }
 
+// One file to put back: its previous bytes (base64) or null for no file, and its previous provenance.
+struct RestoreItem {
+    std::string rel;
+    Json png = nullptr;
+    Json provenance = nullptr;
+    std::vector<unsigned char> bytes;
+};
+
+RestoreItem read_restore_item(const Json& a, const std::string& pointer) {
+    if (!a.is_object())
+        arg_error(kRestore, pointer, "must be an object {path, png, provenance}.",
+                  "Pass the `undo` sprite.generate returned.");
+    RestoreItem item;
+    if (!a.contains("path") || !a["path"].is_string())
+        arg_error(kRestore, pointer + "/path", "`path` is required: the picture to put back.",
+                  "Use the `undo` sprite.generate returned.");
+    item.rel = checked_assets_png(a["path"].get<std::string>(), kRestore, "picture", "assets/sprites/slime.png");
+    if (!a.contains("png"))
+        fail("invalid_argument", "sprite.restore: give `png`, the previous file as base64, or null to delete the file.",
+             "sprite.generate returns the call that undoes it as `undo`.");
+    item.png = a["png"];
+    if (!item.png.is_null() && !item.png.is_string())
+        arg_error(kRestore, pointer + "/png", "must be base64 text or null.", "Pass the `png` the undo returned.");
+    item.provenance = a.contains("provenance") ? a["provenance"] : Json(nullptr);
+    if (!item.provenance.is_null() && !item.provenance.is_object())
+        arg_error(kRestore, pointer + "/provenance", "must be an object or null.",
+                  "Pass the `provenance` the undo returned.");
+    if (item.png.is_string()) {
+        item.bytes = base64_decode(item.png.get<std::string>());
+        if (item.bytes.size() < 8 || item.bytes[1] != 'P' || item.bytes[2] != 'N' || item.bytes[3] != 'G')
+            arg_error(kRestore, pointer + "/png", "is not the base64 of a PNG file.",
+                      "Pass the `png` the undo returned.");
+    }
+    return item;
+}
+
+// What the file was just before a restore: the arguments of the call that puts it back.
+Json restore_args_of(const std::string& rel, const Json& current, const Json& previous) {
+    return Json::object({{"path", rel}, {"png", current}, {"provenance", previous}});
+}
+
+// Judges the file before anything is changed (confinement, size, readable), so a set is not half-restored for a refusable file.
+struct Prepared {
+    stdfs::path abs;
+    Json current = nullptr;
+};
+
+Prepared prepare_restore(const std::string& projectDir, const RestoreItem& item) {
+    Prepared p;
+    p.abs = project_write_file(projectDir, item.rel);
+    std::error_code ec;
+    if (stdfs::exists(p.abs, ec)) {
+        const std::uintmax_t size = stdfs::file_size(p.abs, ec);
+        if (ec || size > kMaxUndoBytes)
+            fail("invalid_argument",
+                 std::format("'{}' is larger than {} bytes, so sprite.restore could not give it back on undo.",
+                             item.rel, kMaxUndoBytes),
+                 "Move or delete the file first.");
+        const auto now = tooling_detail::read_file(p.abs);
+        if (!now) fail("failed", std::format("Cannot read '{}'.", item.rel), "Close it where it is open.");
+        p.current = base64_encode(now->data(), now->size());
+    }
+    return p;
+}
+
+// Puts the file back; returns the previous provenance (what the file had until now) for the undo.
+Json apply_restore(const std::string& projectDir, const RestoreItem& item, const Prepared& prep, bool& deleted) {
+    std::error_code ec;
+    deleted = false;
+    if (item.png.is_null()) {
+        stdfs::remove(prep.abs, ec);
+        if (ec)
+            fail("failed", std::format("Cannot delete '{}': {}", item.rel, ec.message()),
+                 "Check that the file is not open elsewhere.");
+        deleted = true;
+    } else {
+        std::string err;
+        if (!write_png_with_recipe(prep.abs, std::vector<std::uint8_t>(item.bytes.begin(), item.bytes.end()), Json(),
+                                   &err))
+            fail("failed", std::format("Cannot write '{}': {}", item.rel, err), "Check that the folder is writable.");
+    }
+    Json previous = nullptr;
+    ProjectRootGuard root(projectDir);
+    auto r = assets::update_entry(item.rel, [&](Json& e) {
+        if (e.contains("provenance") && e["provenance"].is_object()) previous = e["provenance"];
+        if (item.provenance.is_object())
+            e["provenance"] = item.provenance;
+        else
+            e.erase("provenance");
+    });
+    if (!r.ok())
+        fail("failed", "The picture was restored, but assets.json was not updated: " + r.error().message,
+             r.error().hint);
+    return previous;
+}
+
+// ---- a family of parts: a folder of pictures, one per bone ----------------------------------------------------------------------
+
+struct PartsState {
+    std::string rel;          // the project path of the file
+    Json before = nullptr;    // its previous bytes (base64), null when it did not exist
+    Json previous = nullptr;  // its previous provenance
+};
+
+// Puts back the files of `states` that were already written (a failure part way through a set), for the error message.
+void roll_back(const std::string& projectDir, const std::vector<PartsState>& states, std::size_t written) {
+    for (std::size_t i = 0; i < written; ++i) {
+        try {
+            RestoreItem item;
+            item.rel = states[i].rel;
+            item.png = states[i].before;
+            item.provenance = states[i].previous;
+            if (item.png.is_string()) item.bytes = base64_decode(item.png.get<std::string>());
+            const Prepared prep{project_write_file(projectDir, item.rel), nullptr};
+            bool deleted = false;
+            (void)apply_restore(projectDir, item, prep, deleted);
+        } catch (const CommandError&) {
+        }
+    }
+}
+
+std::string last_component(const std::string& rel) {
+    const std::size_t slash = rel.find_last_of('/');
+    return slash == std::string::npos ? rel : rel.substr(slash + 1);
+}
+
+Json generate_parts(const std::string& projectDir, const Request& r) {
+    require_usable_manifest(projectDir);
+    const std::uint32_t seed = r.seeds.front();
+    SpriteInput in;
+    in.params = r.params;
+    in.seed = seed;
+    const std::vector<SpritePart> parts = r.family->makeParts(in);
+    std::vector<std::string> paths;
+    for (const SpritePart& p : parts) paths.push_back(r.rel + "/" + p.name + ".png");
+
+    // Everything that can be refused is refused before a file is written: confinement, files that exist, files too big for the undo.
+    std::vector<PartsState> states;
+    std::vector<std::string> taken;
+    std::error_code ec;
+    for (const std::string& rel : paths) {
+        const stdfs::path abs = project_write_file(projectDir, rel);
+        PartsState st;
+        st.rel = rel;
+        if (stdfs::exists(abs, ec)) {
+            taken.push_back(rel);
+            if (r.overwrite) {
+                const std::uintmax_t size = stdfs::file_size(abs, ec);
+                if (ec || size > kMaxUndoBytes)
+                    fail(
+                        "invalid_argument",
+                        std::format("'{}' is larger than {} bytes (or unreadable), so sprite.restore could not give it "
+                                    "back on undo.",
+                                    rel, kMaxUndoBytes),
+                        "Move or delete the file first, or write to another folder.");
+                const auto old = tooling_detail::read_file(abs);
+                if (!old)
+                    fail("failed", std::format("Cannot read '{}' to keep it for the undo.", rel),
+                         "Close it where it is open.");
+                st.before = base64_encode(old->data(), old->size());
+            }
+        }
+        st.previous = provenance_now(projectDir, rel);
+        states.push_back(std::move(st));
+    }
+    if (!taken.empty() && !r.overwrite)
+        fail("exists",
+             std::format(
+                 "sprite.generate /out: {} of the {} files already exist: {}.", taken.size(), paths.size(),
+                 join(std::vector<std::string>(taken.begin(), taken.begin() + std::min<std::size_t>(taken.size(), 4)),
+                      ", ") +
+                     (taken.size() > 4 ? ", ..." : "")),
+             "Pass overwrite:true to replace the set (the answer's `undo` puts the old files back), or choose another "
+             "folder.");
+
+    const Json provenance = provenance_of(projectDir, r, seed);
+    std::vector<std::vector<std::uint8_t>> pngs;
+    Json files = Json::array();
+    std::vector<bool> used;
+    std::vector<std::string> palette;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const Image img = sprite_render(parts[i].made, r.scale);
+        pngs.push_back(encode_png(img));
+        files.push_back(
+            Json::object({{"bone", parts[i].name}, {"path", paths[i]}, {"width", img.width}, {"height", img.height}}));
+        if (used.empty()) used.assign(parts[i].made.palette.entries.size(), false);
+        for (int v : parts[i].made.grid.v)
+            if (v >= 0 && std::size_t(v) < used.size()) used[std::size_t(v)] = true;
+    }
+    if (!parts.empty())
+        for (std::size_t i = 0; i < used.size(); ++i)
+            if (used[i]) palette.push_back(hex_of(parts[0].made.palette.entries[i].rgb));
+
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        try {
+            write_sprite(projectDir, paths[i], pngs[i], provenance);
+        } catch (const CommandError& e) {
+            roll_back(projectDir, states, i + 1);
+            throw CommandError(
+                e.code,
+                std::format("sprite.generate: the file {} of {} ('{}') failed: {} The files already written "
+                            "were put back as they were.",
+                            i + 1, parts.size(), paths[i], e.what()),
+                e.hint);
+        }
+    }
+
+    Json undoFiles = Json::array();
+    for (const PartsState& st : states) undoFiles.push_back(restore_args_of(st.rel, st.before, st.previous));
+    const std::string name = last_component(r.rel), templateId = r.params.value("template", std::string());
+    const Rig2DTemplate* tmpl = find_rig2d_template(templateId);
+    const bool chain = tmpl && tmpl->facing == "chain";  // anim2d.generate has no kind for a chain: it is posed by hand
+    const std::string prefab = "prefabs/" + name + ".prefab.json";
+    Json out = Json::object({{"kind", r.family->id},
+                             {"seed", seed},
+                             {"params", r.params},
+                             {"folder", r.rel},
+                             {"files", files},
+                             {"count", int(parts.size())},
+                             {"palette", palette},
+                             {"provenance", provenance}});
+    out["undo"] = Json::object({{"command", kRestore}, {"args", Json::object({{"files", undoFiles}})}});
+    if (r.recipeVersion != 0 && r.recipeVersion != r.family->version)
+        out["warnings"] = Json::array(
+            {std::format("The recipe was made with version {} of the {} generator and this engine draws version {}: "
+                         "the pictures are not the ones the recipe first made.",
+                         r.recipeVersion, r.family->id, r.family->version)});
+    Json steps = Json::array();
+    steps.push_back("Build the rig: rig2d.create {\"image\":\"" + r.rel + "\",\"template\":\"" + templateId +
+                    "\",\"out\":\"" + prefab +
+                    "\",\"pixelArt\":true} (every picture of the folder matches a bone, so `unmatched` "
+                    "is empty). Keep the folder to these pictures: any other PNG in it is read as a part too.");
+    if (chain)
+        steps.push_back("A chain has no anim2d.generate kind: pose it with anim.set_keys on the rig's prefab.");
+    else
+        steps.push_back("Then move it: anim2d.generate {\"rig\":\"" + prefab + "\",\"kind\":\"walk\",\"out\":\"anim/" +
+                        name + "_walk.anim.json\"}.");
+    steps.push_back("assets.regenerate {\"path\":\"" + paths.front() +
+                    "\"} draws the whole set again from the recipe; "
+                    "another `seed` (with another `out`) is another creature.");
+    out["nextSteps"] = std::move(steps);
+    return out;
+}
+
 std::vector<std::string> candidate_files(const std::string& slot, int count) {
     std::vector<std::string> out;
     const std::string dir = fs::parent(slot);
@@ -382,8 +640,9 @@ Json generate_variants(const std::string& projectDir, const Request& r) {
             Json provenance = provenance_of(
                 projectDir, r, seed);  // the recipe writes the SLOT with this seed, as assets.pick keeps it
             provenance["candidate"] = Json::object({{"slot", r.rel}, {"n", i + 1}, {"count", count}});
+            written.push_back(paths[std::size_t(
+                i)]);  // before the write: a variant that fails after its PNG is down is taken back too
             write_sprite(projectDir, paths[std::size_t(i)], d.png, provenance);
-            written.push_back(paths[std::size_t(i)]);
             std::string digest;
             if (auto now = sha256_file_hex(project_write_file(projectDir, paths[std::size_t(i)]))) digest = *now;
             meta["sha256"].push_back(digest);
@@ -439,6 +698,7 @@ Json generate_variants(const std::string& projectDir, const Request& r) {
 
 Json generate_command(const std::string& projectDir, const Json& a) {
     const Request r = read_request(a);
+    if (r.parts) return generate_parts(projectDir, r);
     return r.variants ? generate_variants(projectDir, r) : generate_one(projectDir, r);
 }
 
@@ -457,75 +717,46 @@ Json generators_command() {
 }
 
 Json restore_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(kRestore, a, "", {"path", "png", "provenance"});
+    check_arg_keys(kRestore, a, "", {"path", "png", "provenance", "files"});
+    if (a.contains("files")) {
+        if (a.contains("path") || a.contains("png") || a.contains("provenance"))
+            arg_error(kRestore, "/files", "`files` and `path`/`png`/`provenance` are both given.",
+                      "Give `files` (the undo of a set of pictures) or one `path` with its `png`.");
+        const Json& list = a["files"];
+        if (!list.is_array() || list.empty() || list.size() > 64)
+            arg_error(kRestore, "/files", "must be a list of 1 to 64 {path, png, provenance}.",
+                      "Pass the `files` the undo of sprite.generate returned.");
+        std::vector<RestoreItem> items;
+        std::vector<Prepared> prepared;
+        require_usable_manifest(projectDir);
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            items.push_back(read_restore_item(list[i], "/files/" + std::to_string(i)));
+            prepared.push_back(prepare_restore(projectDir, items.back()));
+        }
+        Json files = Json::array(), undo = Json::array();
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            bool deleted = false;
+            const Json previous = apply_restore(projectDir, items[i], prepared[i], deleted);
+            files.push_back(Json::object({{"path", items[i].rel}, {"restored", !deleted}, {"deleted", deleted}}));
+            undo.push_back(restore_args_of(items[i].rel, prepared[i].current, previous));
+        }
+        return Json::object(
+            {{"files", files},
+             {"undo", Json::object({{"command", kRestore}, {"args", Json::object({{"files", undo}})}})}});
+    }
     if (!a.contains("path") || !a["path"].is_string())
         arg_error(kRestore, "/path", "`path` is required: the picture to put back.",
                   "Use the `undo` sprite.generate returned.");
-    const std::string rel =
-        checked_assets_png(a["path"].get<std::string>(), kRestore, "picture", "assets/sprites/slime.png");
-    if (!a.contains("png"))
-        fail("invalid_argument", "sprite.restore: give `png`, the previous file as base64, or null to delete the file.",
-             "sprite.generate returns the call that undoes it as `undo`.");
-    const Json& png = a["png"];
-    if (!png.is_null() && !png.is_string())
-        arg_error(kRestore, "/png", "must be base64 text or null.", "Pass the `png` the undo returned.");
-    const Json pv = a.contains("provenance") ? a["provenance"] : Json(nullptr);
-    if (!pv.is_null() && !pv.is_object())
-        arg_error(kRestore, "/provenance", "must be an object or null.", "Pass the `provenance` the undo returned.");
-    std::vector<unsigned char> bytes;
-    if (png.is_string()) {
-        bytes = base64_decode(png.get<std::string>());
-        if (bytes.size() < 8 || bytes[1] != 'P' || bytes[2] != 'N' || bytes[3] != 'G')
-            arg_error(kRestore, "/png", "is not the base64 of a PNG file.", "Pass the `png` the undo returned.");
-    }
-    const stdfs::path abs = project_write_file(projectDir, rel);
+    const RestoreItem item = read_restore_item(a, "");
     require_usable_manifest(projectDir);
-    std::error_code ec;
-    Json current = nullptr;
-    if (stdfs::exists(abs, ec)) {
-        const std::uintmax_t size = stdfs::file_size(abs, ec);
-        if (ec || size > kMaxUndoBytes)
-            fail("invalid_argument",
-                 std::format("'{}' is larger than {} bytes, so sprite.restore could not give it back on undo.", rel,
-                             kMaxUndoBytes),
-                 "Move or delete the file first.");
-        const auto now = tooling_detail::read_file(abs);
-        if (!now) fail("failed", std::format("Cannot read '{}'.", rel), "Close it where it is open.");
-        current = base64_encode(now->data(), now->size());
-    }
+    const Prepared prep = prepare_restore(projectDir, item);
     bool deleted = false;
-    if (png.is_null()) {
-        stdfs::remove(abs, ec);
-        if (ec)
-            fail("failed", std::format("Cannot delete '{}': {}", rel, ec.message()),
-                 "Check that the file is not open elsewhere.");
-        deleted = true;
-    } else {
-        std::string err;
-        if (!write_png_with_recipe(abs, std::vector<std::uint8_t>(bytes.begin(), bytes.end()), Json(), &err))
-            fail("failed", std::format("Cannot write '{}': {}", rel, err), "Check that the folder is writable.");
-    }
-    Json previous = nullptr;
-    {
-        ProjectRootGuard root(projectDir);
-        auto r = assets::update_entry(rel, [&](Json& e) {
-            if (e.contains("provenance") && e["provenance"].is_object()) previous = e["provenance"];
-            if (pv.is_object())
-                e["provenance"] = pv;
-            else
-                e.erase("provenance");
-        });
-        if (!r.ok())
-            fail("failed", "The picture was restored, but assets.json was not updated: " + r.error().message,
-                 r.error().hint);
-    }
+    const Json previous = apply_restore(projectDir, item, prep, deleted);
     return Json::object(
-        {{"path", rel},
+        {{"path", item.rel},
          {"restored", !deleted},
          {"deleted", deleted},
-         {"undo",
-          Json::object({{"command", kRestore},
-                        {"args", Json::object({{"path", rel}, {"png", current}, {"provenance", previous}})}})}});
+         {"undo", Json::object({{"command", kRestore}, {"args", restore_args_of(item.rel, prep.current, previous)}})}});
 }
 
 }  // namespace
@@ -536,9 +767,9 @@ void register_sprite_commands(CommandRegistry& registry, const std::string& proj
         info.name = "sprite.generators";
         info.category = "assets";
         info.readOnly = true;
-        info.summary =
-            "List the procedural sprite generators (creature, fish, ship, plant, face) with the parameters of each: "
-            "type, range, default and what it does.";
+        info.summary = "List the procedural sprite generators (creature, fish, ship, plant, face, creature_parts) with "
+                       "the parameters of each: "
+                       "type, range, default and what it does.";
         info.description =
             "sprite.generate draws a small pixel-art picture from a seed with our own generators. This returns, for "
             "each kind, what "
@@ -555,38 +786,48 @@ void register_sprite_commands(CommandRegistry& registry, const std::string& proj
         info.name = kGenerate;
         info.category = "assets";
         info.readOnly = false;
-        info.summary = "Draw a procedural pixel-art sprite (creature, fish, ship, plant or face) from a seed, or 2..16 "
-                       "variants on a "
-                       "review sheet to choose from.";
-        info.description = "Draws a picture with one of our own generators (sprite.generators lists the kinds and "
-                           "their params) and writes it "
-                           "to `out` (a PNG under assets/) with its colours from generated ramps, shaded from one side "
-                           "and outlined. Everything "
-                           "is whole-number work seeded by `seed`, so the same kind, params and seed give the same PNG "
-                           "bytes on every platform "
-                           "(the colour ramps are the one float step, rounded to bytes). The call records a recipe "
-                           "with the seed in assets.json, "
-                           "so assets.regenerate draws it again; the provenance kind is \"sprite\" (original work, not "
-                           "AI). The answer lists the "
-                           "palette as hex colours and the `undo` (sprite.restore) that puts back the file it "
-                           "replaced. With `count` 2..16 (or a "
-                           "`seeds` list) it writes `<out>.candidate-<n>.png` next to the slot and a review sheet of "
-                           "them (candidate:true): "
-                           "show the sheet to the person, then assets.pick {slot, n} keeps one as `out` and "
-                           "assets.regenerate then makes the "
-                           "same picture; variants have no undo. Example: "
-                           "{\"kind\":\"creature\",\"seed\":7,\"out\":\"assets/sprites/slime.png\","
-                           "\"params\":{\"size\":16,\"colors\":2}}.";
+        info.summary =
+            "Draw a procedural pixel-art sprite (creature, fish, ship, plant or face) from a seed, or 2..16 "
+            "variants on a review sheet to choose from; kind creature_parts writes a folder with one picture "
+            "per bone of a 2D rig template.";
+        info.description =
+            "Draws a picture with one of our own generators (sprite.generators lists the kinds and "
+            "their params) and writes it "
+            "to `out` (a PNG under assets/) with its colours from generated ramps, shaded from one side "
+            "and outlined. Everything "
+            "is whole-number work seeded by `seed`, so the same kind, params and seed give the same PNG "
+            "bytes on every platform "
+            "(the colour ramps are the one float step, rounded to bytes). The call records a recipe "
+            "with the seed in assets.json, "
+            "so assets.regenerate draws it again; the provenance kind is \"sprite\" (original work, not "
+            "AI). The answer lists the "
+            "palette as hex colours and the `undo` (sprite.restore) that puts back the file it replaced. Kind "
+            "creature_parts "
+            "writes a folder of pictures, one per bone of a 2D rig template, for rig2d.create "
+            "(docs/assets/ASSETS_SPRITES.md, "
+            "\"A creature in parts\"). Example: "
+            "{\"kind\":\"creature\",\"seed\":7,\"out\":\"assets/sprites/slime.png\","
+            "\"params\":{\"size\":16,\"colors\":2}}." FA_COMMAND_DETAILS
+            "With `count` 2..16 (or a `seeds` list) it writes `<out>.candidate-<n>.png` next to the slot and a review "
+            "sheet of them (candidate:true): show the sheet to the person, then assets.pick {slot, n} keeps one as "
+            "`out` and assets.regenerate then makes the same picture; variants have no undo. Kind creature_parts "
+            "writes a SET: `out` is a folder that gets one PNG per bone (the names rig2d.create reads), `count` and "
+            "`seeds` are refused, the `undo` puts back every file and assets.regenerate of any of them draws the set "
+            "again; then rig2d.create {image: folder, template} and anim2d.generate.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"kind", "out"})},
              {"additionalProperties", false},
              {"properties",
               props_of(
-                  {{"kind", str("What to draw: creature, fish, ship, plant or face (sprite.generators lists them).")},
-                   {"out", str("Where to write the picture: a project path under assets/ ending in .png. With variants "
-                               "this is the "
-                               "slot: the variants go next to it as <name>.candidate-<n>.png.")},
+                  {{"kind",
+                    str("What to draw: creature, fish, ship, plant, face or creature_parts (sprite.generators lists "
+                        "them).")},
+                   {"out",
+                    str("Where to write the picture: a project path under assets/ ending in .png. With variants "
+                        "this is the "
+                        "slot: the variants go next to it as <name>.candidate-<n>.png. For kind creature_parts it is "
+                        "a FOLDER under assets/ (assets/creatures/beetle) that gets one <bone>.png per bone.")},
                    {"seed", no_default(integer(
                                 "Seeds the drawing (default 1): the same seed gives the same picture. With `count` "
                                 "the variants use seed, seed+1, seed+2...",
@@ -629,26 +870,38 @@ void register_sprite_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = false;
         info.summary = "Put a picture back as sprite.generate found it: the previous file, or no file. This is "
                        "sprite.generate's undo.";
-        info.description = "Writes `png` (the previous file as base64) to `path`, or deletes the file when `png` is "
-                           "null, and puts `provenance` "
-                           "back in assets.json (null removes it). Returns the call that undoes this one as `undo`. "
-                           "sprite.generate returns the "
-                           "arguments to pass; you rarely write them by hand. Example: "
-                           "{\"path\":\"assets/sprites/slime.png\",\"png\":null,"
-                           "\"provenance\":null}.";
+        info.description =
+            "Writes `png` (the previous file as base64) to `path`, or deletes the file when `png` is "
+            "null, and puts `provenance` "
+            "back in assets.json (null removes it); `files` does that for a list of pictures (the set of a "
+            "creature_parts call). Returns the call that undoes this one as `undo`. "
+            "sprite.generate returns the "
+            "arguments to pass; you rarely write them by hand. Example: "
+            "{\"path\":\"assets/sprites/slime.png\",\"png\":null,"
+            "\"provenance\":null}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
-             {"required", Json::array({"path", "png"})},
              {"additionalProperties", false},
              {"properties",
-              props_of({{"path", str("The picture, project-relative, under assets/ and ending in .png.")},
-                        {"png", Json::object({{"type", Json::array({"string", "null"})},
-                                              {"description",
-                                               "The whole previous file as base64, or null to delete the file."}})},
-                        {"provenance",
-                         Json::object({{"type", Json::array({"object", "null"})},
-                                       {"description",
-                                        "The previous assets.json provenance of the file, or null for none."}})}})}});
+              props_of(
+                  {{"files",
+                    Json::object(
+                        {{"type", "array"},
+                         {"minItems", 1},
+                         {"maxItems", 64},
+                         {"items", object_arg("{path, png, provenance} of one picture, as `path`, `png` and "
+                                              "`provenance` below.")},
+                         {"description", "Instead of `path`/`png`/`provenance`: a list of pictures to put back at once "
+                                         "(the undo of a creature_parts set)."}})},
+                   {"path", str("The picture, project-relative, under assets/ and ending in .png (give it with `png`, "
+                                "or give `files`).")},
+                   {"png",
+                    Json::object({{"type", Json::array({"string", "null"})},
+                                  {"description", "The whole previous file as base64, or null to delete the file."}})},
+                   {"provenance",
+                    Json::object(
+                        {{"type", Json::array({"object", "null"})},
+                         {"description", "The previous assets.json provenance of the file, or null for none."}})}})}});
         mark_paths(info.inputSchema, "write", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return restore_command(projectDir, args.is_null() ? Json::object() : args);
