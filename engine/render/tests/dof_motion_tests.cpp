@@ -628,6 +628,156 @@ TEST_CASE(
     CHECK_FALSE(has_pass(own.order(), "motion-blur"));
 }
 
+// ---- M109.10: the tilt-shift mode (PostProcess.depthOfFieldMode "tiltShift": the blur comes from the screen position, no depth) ----------
+
+namespace {
+
+// Horizontal white stripes 0.5 m high every metre on a black sky, 16 px per metre: a window of rows is sharp when it holds white and black.
+void add_stripes(World& w) {
+    for (int i = -6; i <= 6; ++i) {
+        Entity e = add_cube(w, {0, float(i), 0}, 1.0f);
+        w.get<Transform>(e)->scale = {60.0f, 0.5f, 0.5f};
+    }
+}
+// max - min of the red channel of column x over rows [y0, y1): 1 for sharp stripes, near 0 once they are blurred together.
+float contrast(const Image& img, int x, int y0, int y1) {
+    float lo = 1.0f, hi = 0.0f;
+    for (int y = y0; y < y1; ++y) {
+        lo = std::min(lo, img.pixel(x, y).r);
+        hi = std::max(hi, img.pixel(x, y).r);
+    }
+    return hi - lo;
+}
+void tilt(PostProcess& p, float center, float band, float angle, float falloff, float blur) {
+    p.depthOfFieldEnabled = true;
+    p.depthOfFieldMode = DepthOfFieldMode::TiltShift;
+    p.depthOfFieldTiltCenter = center;
+    p.depthOfFieldTiltBand = band;
+    p.depthOfFieldTiltAngle = angle;
+    p.depthOfFieldTiltFalloff = falloff;
+    p.depthOfFieldFarBlur = blur;
+    p.depthOfFieldNearBlur = 0.0f;
+}
+
+}  // namespace
+
+TEST_CASE("tilt-shift: the plan reads the band, clamps it, and the mode asks for no depth prepass") {
+    World w;
+    PostProcess fx;
+    tilt(fx, 0.4f, 0.1f, 90.0f, 0.3f, 6.0f);
+    fx.depthOfFieldNearBlur = 20.0f;  // not used in this mode
+    render::SceneFx fxState;
+    const CameraInfo cam = camera_info();
+    const Mat4 none;
+    render::SceneFxPlan p = fxState.plan(w, cam, stack_of(fx), 1, 1, 0.016f, 2.0f, none, false);
+    REQUIRE(p.dof);
+    CHECK(p.tilt);
+    CHECK(p.tiltCenter == doctest::Approx(0.4f));
+    CHECK(p.tiltBand == doctest::Approx(0.1f));
+    CHECK(p.tiltFalloff == doctest::Approx(0.3f));
+    CHECK(p.tiltCos == doctest::Approx(0.0f).epsilon(1e-6));
+    CHECK(p.tiltSin == doctest::Approx(1.0f));
+    CHECK(p.farPx == doctest::Approx(12.0f));  // design pixels times the render scale
+    CHECK(p.nearPx == 0.0f);
+    // Out of range and not finite values are cut to their range, never passed to the shader.
+    fx.depthOfFieldTiltCenter = 7.0f;
+    fx.depthOfFieldTiltBand = std::nanf("");
+    fx.depthOfFieldTiltFalloff = 0.0f;
+    p = fxState.plan(w, cam, stack_of(fx), 1, 2, 0.016f, 1.0f, none, false);
+    CHECK(p.tiltCenter == 1.0f);
+    CHECK(p.tiltBand == doctest::Approx(0.15f));
+    CHECK(p.tiltFalloff == doctest::Approx(0.01f));
+    // The depth mode is a plan without a tilt.
+    PostProcess depth;
+    depth.depthOfFieldEnabled = true;
+    CHECK_FALSE(fxState.plan(w, cam, stack_of(depth), 1, 3, 0.016f, 1.0f, none, false).tilt);
+
+    // The prepass: the depth mode asks for it, the tilt-shift mode does not (and still draws, below).
+    auto needs_depth = [&](const PostProcess& f) {
+        CameraInfo c = camera_info();
+        c.postStack = std::make_shared<const PostStack>(stack_of(f));
+        return render::make_post_plan(c, false).needsDepth;
+    };
+    CHECK(needs_depth(depth));
+    CHECK_FALSE(needs_depth(fx));
+    // A tilt-shift together with the motion blur: the depth is asked for by the motion blur only.
+    PostProcess both = fx;
+    both.motionBlurEnabled = true;
+    both.motionBlurIntensity = 0.5f;
+    CHECK(needs_depth(both));
+}
+
+TEST_CASE("tilt-shift: rows in the band stay sharp, rows far from it blur, with no prepass; depth mode is as before") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Scene plain;
+    plain.w.destroy_immediate(plain.nearCube);
+    plain.w.destroy_immediate(plain.farCube);
+    add_stripes(plain.w);
+    const Image reference = own.draw(plain.w);
+    CHECK(contrast(reference, 160, 80, 100) > 0.9f);
+    CHECK(contrast(reference, 160, 4, 24) > 0.9f);
+
+    auto drawn = [&](float center, float band, float angle) {
+        Scene s;
+        s.w.destroy_immediate(s.nearCube);
+        s.w.destroy_immediate(s.farCube);
+        add_stripes(s.w);
+        tilt(s.post(), center, band, angle, 0.2f, 16.0f);
+        return own.draw(s.w);
+    };
+    // A horizontal band across the middle: its rows are sharp, the top and the bottom rows blurred.
+    const Image img = drawn(0.5f, 0.15f, 0.0f);
+    const std::vector<std::string> order = own.order();
+    INFO(joined(order));
+    CHECK(has_pass(order, "dof-down"));
+    CHECK(has_pass(order, "dof-gather"));
+    CHECK(has_pass(order, "dof-composite"));
+    CHECK_FALSE(has_pass(order, "prepass"));  // the circle of confusion comes from the screen position
+    CHECK(contrast(img, 160, 76, 104) > 0.9f);
+    CHECK(contrast(img, 160, 2, 22) < 0.5f);
+    CHECK(contrast(img, 160, 158, 178) < 0.5f);
+    CHECK(max_diff(img, reference, 0, 76, 320, 104) <= 16);  // the band itself is the picture without the effect
+    // The band follows its centre: moved to the top, the top is sharp and the bottom blurred.
+    const Image top = drawn(0.12f, 0.1f, 0.0f);
+    CHECK(contrast(top, 160, 2, 22) > 0.9f);
+    CHECK(contrast(top, 160, 158, 178) < 0.5f);
+    // Turned by 90 degrees it is a vertical band through the middle of the width: the columns at the sides blur.
+    const Image vertical = drawn(0.5f, 0.15f, 90.0f);
+    CHECK(contrast(vertical, 160, 76, 104) > 0.9f);
+    CHECK(contrast(vertical, 12, 76, 104) < 0.5f);
+    CHECK(contrast(vertical, 308, 76, 104) < 0.5f);
+    // The same frame twice is the same picture.
+    CHECK(max_diff(drawn(0.5f, 0.15f, 0.0f), img) == 0);
+
+    // Depth mode (the default) still asks for the prepass and blurs by depth: the stripes all lie in one plane at the focus, so they stay
+    // sharp everywhere, tilt fields or not.
+    Scene d;
+    d.w.destroy_immediate(d.nearCube);
+    d.w.destroy_immediate(d.farCube);
+    add_stripes(d.w);
+    d.dof(10.0f, 4.0f, 16.0f, 16.0f);
+    d.post().depthOfFieldTiltBand = 0.0f;  // a tilt field means nothing in the depth mode
+    const Image depth = own.draw(d.w);
+    CHECK(has_pass(own.order(), "prepass"));
+    // The stripes are at the focus (they stay sharp), the sky between them is at infinity: it takes the far blur, so it picks up the light
+    // of the stripes, which the tilt-shift picture does not do inside its band.
+    CHECK(depth.pixel(160, 90).r > 0.9f);
+    CHECK(depth.pixel(160, 98).r > reference.pixel(160, 98).r + 0.03f);
+    CHECK(img.pixel(160, 98).r < reference.pixel(160, 98).r + 0.05f);
+    // The effect off again: the picture without a stack.
+    Scene off;
+    off.w.destroy_immediate(off.nearCube);
+    off.w.destroy_immediate(off.farCube);
+    add_stripes(off.w);
+    tilt(off.post(), 0.5f, 0.15f, 0.0f, 0.2f, 16.0f);
+    off.post().depthOfFieldEnabled = false;
+    CHECK(max_diff(own.draw(off.w), reference) == 0);
+    CHECK_FALSE(has_pass(own.order(), "dof-"));
+}
+
 // ---- M76-P1e: the per-object motion blur (shaders/motion_object.glsl) ----------------------------------------------------------------
 
 namespace {

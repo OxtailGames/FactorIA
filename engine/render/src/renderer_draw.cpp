@@ -1461,6 +1461,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 ((c->postPlan.ssr.any() || c->postPlan.fogFx.shafts || c->postPlan.sceneFx.any() ||
                   c->postPlan.vol.on || c->postPlan.sss.on) &&
                  c->doPrepass) ||
+                (c->postPlan.sceneFx.dof && c->postPlan.sceneFx.tilt) ||  // the tiltShift blur needs no prepass
                 c->postPlan.taa
                     .on ||  // the antialiasing works on the scene colour: the HUD goes over it, never through it
                 c->postPlan.custom.any_hdr();
@@ -7570,14 +7571,17 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     custom_slot(PostSlot::AfterShafts);
     // Depth of field and motion blur of every camera (renderer_dof.h), over its rectangle of the scene colour and before the bloom.
     for (DrawContext* c : postCams) {
-        if (!postfx3d_on() || !c->postPlan.sceneFx.any() || !c->postPlan.prepass.valid()) continue;
+        // The tiltShift depth of field reads no prepass: a camera without one still draws it.
+        if (!postfx3d_on() || !c->postPlan.sceneFx.any() ||
+            !(c->postPlan.prepass.valid() || (c->postPlan.sceneFx.dof && c->postPlan.sceneFx.tilt)))
+            continue;
         const BloomTarget fxDst =
             ctx.hudAfterBloom && ctx.msaa
                 ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         sceneFx.add_passes(graph, transient_targets(), gpu, c->postPlan.sceneFx, c->postPlan.rect, physW, physH, game,
-                           gameTarget.texView, fxDst, c->postPlan.prepass, c->postPlan.velocity, &stats.drawCalls,
-                           c->plan.name);
+                           gameTarget.texView, fxDst, c->postPlan.prepass, c->postPlan.velocity, assets->white()->view,
+                           &stats.drawCalls, c->plan.name);
     }
     custom_slot(PostSlot::AfterDof);
     if (pp.bloom.enabled) {

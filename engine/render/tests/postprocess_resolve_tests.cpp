@@ -232,6 +232,47 @@ TEST_CASE("resolve_post_stack: weight scales the volume, modes switch at one hal
     CHECK_FALSE(s.resolve().any());
 }
 
+TEST_CASE("resolve_post_stack: the tilt-shift mode switches at one half and its band blends, and needs no depth") {
+    Scene s;
+    Entity v = s.volume("diorama");
+    PostProcess& p = s.pp(v);
+    p.depthOfFieldEnabled = true;
+    p.depthOfFieldMode = DepthOfFieldMode::TiltShift;
+    p.depthOfFieldTiltCenter = 0.8f;
+    p.depthOfFieldTiltBand = 0.3f;
+    p.depthOfFieldTiltAngle = 40.0f;
+    p.depthOfFieldTiltFalloff = 0.5f;
+    p.depthOfFieldFarBlur = 10.0f;
+    const PostProcess neutral = postprocess_neutral();
+    CHECK(neutral.depthOfFieldMode == DepthOfFieldMode::Depth);
+    CHECK(neutral.depthOfFieldTiltCenter == 0.5f);
+    p.weight = 0.25f;
+    PostStack st = s.resolve();
+    CHECK(st.has(PostEffect::DepthOfField));
+    CHECK(st.fx.depthOfFieldMode == DepthOfFieldMode::Depth);  // below one half the neutral mode stays
+    CHECK_FALSE(post_dof_tilt(st));
+    CHECK(post_mask_needs_depth(st.mask));
+    CHECK(st.fx.depthOfFieldTiltCenter == doctest::Approx(0.5f * 0.75f + 0.8f * 0.25f));
+    CHECK(st.fx.depthOfFieldTiltBand == doctest::Approx(neutral.depthOfFieldTiltBand * 0.75f + 0.3f * 0.25f));
+    CHECK(st.fx.depthOfFieldTiltAngle == doctest::Approx(10.0f));
+    CHECK(st.fx.depthOfFieldTiltFalloff == doctest::Approx(neutral.depthOfFieldTiltFalloff * 0.75f + 0.5f * 0.25f));
+    p.weight = 1.0f;
+    st = s.resolve();
+    CHECK(st.fx.depthOfFieldMode == DepthOfFieldMode::TiltShift);
+    CHECK(post_dof_tilt(st));
+    CHECK(st.fx.depthOfFieldTiltCenter == 0.8f);
+    CHECK(st.fx.depthOfFieldTiltBand == 0.3f);
+    CHECK(st.fx.depthOfFieldTiltAngle == 40.0f);
+    CHECK(st.fx.depthOfFieldTiltFalloff == 0.5f);
+    // Needs-depth of the plan: the table says the depth of field needs it, the tilt-shift mode is the exception (make_post_plan).
+    CHECK(post_effect_needs_depth(PostEffect::DepthOfField));
+    // A volume that leaves the effect off changes nothing: the mode stays the default.
+    p.depthOfFieldEnabled = false;
+    st = s.resolve();
+    CHECK(st.fx.depthOfFieldMode == DepthOfFieldMode::Depth);
+    CHECK_FALSE(post_dof_tilt(st));
+}
+
 TEST_CASE("resolve_post_stack: the palette name switches at one half, the dither strength and cell fade in") {
     Scene s;
     Entity v = s.volume("look");
