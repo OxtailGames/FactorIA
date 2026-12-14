@@ -244,8 +244,16 @@ TEST_CASE(
     CHECK(contains(axis, "not an axis"));
     // A malformed range of a bone the clip has no rotation track for is still an error, not a silent skip.
     CHECK(contains(error(Json::object({{"root", Json::object({{"x", Json::array({1})}})}})), "[min, max]"));
-    // A bone with no rotation track: a note.
+    // A bone with no rotation track: a note. (The generated walk sways its root, so a copy drops that track.)
+    Json still = p.clip("anim/hero_walk.anim.json");
+    Json kept = Json::array();
+    for (const Json& tr : still["tracks"])
+        if (!(tr["bone"] == "root" && tr["channel"] == "rotation")) kept.push_back(tr);
+    REQUIRE(kept.size() < still["tracks"].size());
+    still["tracks"] = kept;
+    write_all(p.file("anim/still_root.anim.json"), still.dump(1));
     Json noTrack = base;
+    noTrack["clip"] = "anim/still_root.anim.json";
     noTrack["limits"] = Json::object({{"root", Json::object({{"x", Json::array({0, 1})}})}});
     r = p.run(noTrack);
     REQUIRE_MESSAGE(r.ok, r.error.dump());

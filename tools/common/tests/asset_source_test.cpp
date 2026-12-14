@@ -402,11 +402,14 @@ TEST_CASE("embedded source in a PNG: invalid UTF-8 in a caption never reaches th
     std::vector<std::uint8_t> png = small_png();
     Json prov = parse(R"({"origin":"original"})");
     prov["caption"] = std::string("bad \xC3\x28 caption");  // not UTF-8 (a lone lead byte)
+    const std::vector<std::uint8_t> before = png;
     auto r = write_png_source(png, embedded_source_of(prov));
-    REQUIRE_MESSAGE(r.ok(), r.error().message);
-    // Replaced by U+FFFD: what is written parses and carries the replacement.
+    // Refused with an error that names the field and says to write UTF-8; the file is left as it was.
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/provenance/caption") != std::string::npos);
+    CHECK(r.error().message.find("not valid UTF-8") != std::string::npos);
+    CHECK(png == before);
     auto got = read_png_source(png);
-    REQUIRE_MESSAGE(got.ok(), got.error().message);
-    REQUIRE(got->has_value());
-    CHECK((**got)["provenance"]["caption"].get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
+    REQUIRE(got.ok());
+    CHECK_FALSE(got->has_value());
 }
