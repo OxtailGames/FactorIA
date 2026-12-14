@@ -277,6 +277,12 @@ Three optional fields describe an asset for search and credits (an old record wi
   share-alike or forbids derivatives (`fa/tooling/licenses.h`); a `LicenseRef-*` has no known terms.
 - `attribution`: the credit line the licence asks for, as it should read in the credits.
 
+`assets.check_licenses` lists what is wrong with the licence of each asset (no licence, free text instead of an id, a
+non-commercial licence in a game that is sold, a credit the licence asks for with nobody to credit, share-alike and
+no-derivatives notes), each with the `assets.set_provenance` call that fixes it, and `project.credits` turns the records
+into the credit lines (`data/credits.json`, which the menu kit's credits screen shows). `factoria export` runs the check
+(`export.licenseCheck`); see [Exporting](EXPORTING.md#asset-source-and-licence-check).
+
 **Embedded source.** A file can also carry its provenance inside itself, as `{"factoria": "assetSource/1",
 "provenance": {...}, "recipe": {...}}` (`recipe` optional; `fa/tooling/asset_source.h`). A PNG keeps it in a text chunk
 named `factoria.source`, next to the `factoria.recipe` chunk of a baked picture, which is not touched. When both

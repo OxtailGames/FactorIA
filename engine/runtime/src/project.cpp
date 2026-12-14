@@ -2632,7 +2632,7 @@ constexpr const char* kSchemaText =
           "type": "string",
           "enum": ["error", "warn", "off"],
           "default": "error",
-          "description": "What an export does when an asset has no licence recorded (provenance.license or provenance.licenseId in assets.json) or its licence does not allow the export (for example a non-commercial licence, CC-BY-NC-4.0, in a game that is sold). \"error\" (the default) stops the export and lists the assets; \"warn\" lists them in the export's warnings and goes on; \"off\" does not check. See docs/EXPORTING.md, \"Asset source and licence check\"."
+          "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
         },
         "scriptDebugInfo": {
           "type": "boolean",

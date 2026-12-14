@@ -11,6 +11,7 @@
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
+#include "fa/tooling/credits.h"
 #include "fa/tooling/perf.h"
 #include "fa/tooling/project_graph.h"
 #include "fa/tooling/project_keys.h"
@@ -68,6 +69,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_script_trace_commands(registry, projectDir);
     register_script_map_commands(registry, projectDir);
     register_checkpoint_commands(registry, projectDir);
+    register_credits_commands(registry, projectDir);
     register_examples_commands(registry);
     register_platform_setup_commands(registry, projectDir);
     register_setup_commands(registry);
