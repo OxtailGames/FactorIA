@@ -276,8 +276,11 @@ Json anim2d_generate_command(const std::string& projectDir, const Json& a) {
     std::string out;  // judged before the rig is read: a path outside the project is refused whatever the rig is
     if (a.contains("out") && !a["out"].is_null())
         out = clip_path_arg("anim2d.generate", a, "out");
-    else
-        out = "anim/" + stem_of(a["rig"].get<std::string>()) + "_" + kind + kClipSuffix;
+    else {
+        std::string stem = stem_of(a["rig"].get<std::string>());
+        if (ends_with(to_lower(stem), ".prefab")) stem.resize(stem.size() - 7);  // stem_of leaves "hero.prefab"
+        out = "anim/" + stem + "_" + kind + kClipSuffix;
+    }
     check_can_write("anim2d.generate", projectDir, out, tooling_detail::arg_bool(a, "overwrite", false));
     auto rig = read_rig2d(projectDir, a["rig"].get<std::string>(), templateId);
     if (!rig.ok()) fail("invalid_argument", "anim2d.generate: " + rig.error().message, rig.error().hint);
@@ -310,7 +313,7 @@ Json anim2d_generate_command(const std::string& projectDir, const Json& a) {
                                           {"notes", "Generated from " + rigPath + ": " + kind + "."},
                                           {"date", assets::today()},
                                           {"recipe", std::move(recipe)}});
-    write_clip_json(projectDir, out, clip, provenance);
+    const Json previousProvenance = write_clip_json(projectDir, out, clip, provenance);
     clear_anim_clip_cache();
 
     Json r = Json::object();
@@ -326,7 +329,9 @@ Json anim2d_generate_command(const std::string& projectDir, const Json& a) {
     r["params"] = clip["generated"]["params"];
     r["template"] = tmpl->id;
     r["generated"] = clip["generated"];
-    r["undo"] = Json::object({{"command", "anim.restore"}, {"args", Json::object({{"path", out}, {"clip", before}})}});
+    r["undo"] =
+        Json::object({{"command", "anim.restore"},
+                      {"args", Json::object({{"path", out}, {"clip", before}, {"provenance", previousProvenance}})}});
     Json steps = Json::array();
     steps.push_back("On the entity of " + rigPath + ": Animator {\"clips\":{\"" + kind + "\":\"" + out +
                     "\"},\"clip\":\"" + kind + "\"}.");

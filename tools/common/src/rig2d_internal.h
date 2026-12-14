@@ -147,7 +147,8 @@ struct Rig2DBuildOptions {
     double pixelsPerUnit = 100;  // world units = pixels / pixelsPerUnit
     bool ik = true;              // add the template's IK2D chains and target entities
     bool springs = true;         // add SpringBones2D on the template's spring chains
-    bool skin = true;            // SpriteSkin (outline mesh, automatic weights) on the parts that bend
+    bool puppet = true;  // a Puppet2D on the root with the template's default deformations (headTurn, breath...)
+    bool skin = true;    // SpriteSkin (outline mesh, automatic weights) on the parts that bend
     bool pixelArt = false;
     bool overwrite = false;
 };

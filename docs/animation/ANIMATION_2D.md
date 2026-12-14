@@ -512,6 +512,15 @@ template's place. A part that matches no bone is listed in
 `unmatched`; a required bone with no part is an error that names the part to add. Hand IK is not added. `overwrite`
 replaces the whole prefab, and the `undo` it returns is a `rig2d.restore` call.
 
+The prefab root also gets a `Puppet2D` (`puppet: false` leaves it out; `rig2d.split` takes the same option) whose
+`deformations` come from the template, only for the bones the built rig has. Every template with a head gets `headTurn` and
+`headTilt` (the head rotates; in the front view the head also slides sideways), `breath` (the chest grows 3%) and `lean`
+(the spine rotates); a face bone the rig has (`eye_l`, `eyelid_l`, `brow_l`, `jaw`, `mouth`) would also get `eyeOpen`,
+`browRaise`, `mouthOpen`, `mouthSmile`, but no template has one yet, so these parameters stay empty. A bone that the
+prefab's `IK2D` or `SpringBones2D` moves is never deformed (the engine would skip it). Slide amounts scale with the
+head's length. The answer's `puppet` lists the `params` used and the number of `deformations`. They are ordinary
+`Puppet2D` fields: edit them with the component commands, there are no puppet-specific commands.
+
 ### Scripts, debugging and cost
 
 ```js

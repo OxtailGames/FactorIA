@@ -27,9 +27,9 @@ bool ends_with(const std::string& s, const std::string& suffix) {
 }  // namespace
 
 Json rig2d_split(const std::string& projectDir, const Json& a) {
-    check_arg_keys(
-        kCommand, a, "",
-        {"image", "joints", "template", "out", "name", "extend", "ik", "springs", "skin", "pixelArt", "overwrite"});
+    check_arg_keys(kCommand, a, "",
+                   {"image", "joints", "template", "out", "name", "extend", "ik", "springs", "puppet", "skin",
+                    "pixelArt", "overwrite"});
     for (const char* key : {"image", "joints", "out"})
         if (!a.contains(key))
             arg_error(kCommand, std::string("/") + key, "is required",
@@ -51,7 +51,7 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     if (a.contains("name") && !a["name"].is_string())
         arg_error(kCommand, "/name", "must be a string, got " + describe_json_value(a["name"]),
                   "Write the root's name.");
-    for (const char* key : {"ik", "springs", "skin", "pixelArt", "overwrite"})
+    for (const char* key : {"ik", "springs", "puppet", "skin", "pixelArt", "overwrite"})
         if (a.contains(key) && !a[key].is_boolean())
             arg_error(kCommand, std::string("/") + key, "must be true or false, got " + describe_json_value(a[key]),
                       "Write true or false.");
@@ -251,6 +251,7 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     options.figureHeight = img.height;
     options.ik = tooling_detail::arg_bool(a, "ik", true);
     options.springs = tooling_detail::arg_bool(a, "springs", true);
+    options.puppet = tooling_detail::arg_bool(a, "puppet", true);
     options.skin = tooling_detail::arg_bool(a, "skin", true);
     options.pixelArt = tooling_detail::arg_bool(a, "pixelArt", false);
     options.overwrite = overwrite;
