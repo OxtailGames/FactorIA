@@ -669,6 +669,52 @@ TEST_CASE("embed_source_for: the format comes from the extension, an unsupported
     CHECK_FALSE(*mp3);
 }
 
+TEST_CASE("file_may_carry_source: false only for a file whose structure shows no source, true for a damaged one") {
+    TempDir dir;
+    const auto put = [&](const std::string& name, const Bytes& bytes) {
+        write_all(dir.path / name, std::string(bytes.begin(), bytes.end()));
+        auto r = file_may_carry_source(dir.path / name);
+        REQUIRE_MESSAGE(r.ok(), name);
+        return *r;
+    };
+    const Bytes png = to_bytes(png_string(make_image(4, 4, {1, 2, 3, 255})));
+    {
+        Bytes with = png;
+        REQUIRE(write_source_for("a.png", with, source_of("p")).ok());
+        CHECK_FALSE(put("plain.png", png));
+        CHECK(put("with.png", with));
+        CHECK(put("cut.png", Bytes(with.begin(), with.begin() + static_cast<std::ptrdiff_t>(with.size() - 20))));
+        CHECK(put("junk.png", to_bytes("not a png at all")));
+    }
+    {
+        Bytes with = small_wav();
+        REQUIRE(write_source_for("a.wav", with, source_of("w")).ok());
+        CHECK_FALSE(put("plain.wav", small_wav()));
+        CHECK_FALSE(put("foreign.wav", with_foreign_info(small_wav())));  // another tool's INFO chunks are no source
+        CHECK(put("with.wav", with));
+        CHECK(put("junk.wav", to_bytes("RIFF not a wave")));
+    }
+    {
+        Bytes with = small_ogg();
+        REQUIRE(write_source_for("a.ogg", with, source_of("o")).ok());
+        CHECK_FALSE(put("plain.ogg", small_ogg()));
+        CHECK(put("with.ogg", with));
+        CHECK(put("junk.ogg", to_bytes("OggS but then nothing useful")));
+    }
+    {
+        Bytes with = make_glb(kGltf);
+        REQUIRE(write_source_for("a.glb", with, source_of("g")).ok());
+        CHECK_FALSE(put("plain.glb", make_glb(kGltf)));
+        CHECK(put("with.glb", with));
+        Bytes text = to_bytes(kGltf);
+        REQUIRE(write_source_for("a.gltf", text, source_of("t")).ok());
+        CHECK_FALSE(put("plain.gltf", to_bytes(kGltf)));
+        CHECK(put("with.gltf", text));
+    }
+    CHECK_FALSE(put("a.mp3", to_bytes("assetSource")));  // a format that cannot carry one
+    CHECK_FALSE(file_may_carry_source(dir.path / "missing.png").ok());
+}
+
 // ---- generators -----------------------------------------------------------------------------------------------------
 
 namespace {

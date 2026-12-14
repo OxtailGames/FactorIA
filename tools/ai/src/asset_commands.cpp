@@ -1695,9 +1695,19 @@ Json set_provenance(const Ctx&, const Json& args) {
     Json fromFile = Json::array();
     Json embedWarnings = Json::array();
     bool recipeLeftOut = false;
-    if (const std::int64_t size = fs::file_size(path);
-        size >= 0 && source_format_for(path) != SourceFormat::None && std::uint64_t(size) <= (std::uint64_t(1) << 30)) {
-        if (auto bytes = fs::read_bytes(path)) {
+    Json claimed;
+    // Most files carry no source: look at the structure of the file first and read it whole only when it may have one.
+    bool mayCarry = false;
+    if (source_format_for(path) != SourceFormat::None) {
+        if (auto may = file_may_carry_source(fs::resolve(path)); may.ok()) mayCarry = *may;
+    }
+    if (mayCarry) {
+        if (const std::int64_t size = fs::file_size(path); size > (std::int64_t(1) << 30)) {
+            embedWarnings.push_back(
+                std::format("{}: the file may carry an embedded source but is over 1 GiB, which is too "
+                            "large to read, so nothing was taken from it.",
+                            path));
+        } else if (auto bytes = fs::read_bytes(path)) {
             Json explicitFields = p;
             if (!args.contains("ai")) explicitFields.erase("ai");
             if (!args.contains("date")) explicitFields.erase("date");
@@ -1709,6 +1719,7 @@ Json set_provenance(const Ctx&, const Json& args) {
                 if (origin == "generated" && !args.contains("ai")) p["ai"] = true;
                 if (!p.contains("date")) p["date"] = assets::today();
                 for (const std::string& key : sf.fromFile) fromFile.push_back(key);
+                claimed = sf.claimed;
                 recipeLeftOut = sf.recipeLeftOut;
                 if (auto v = validate_provenance_extras(p, "argument"); !v)
                     throw CommandError("invalid_argument", v.error().message, v.error().hint);
@@ -1735,8 +1746,9 @@ Json set_provenance(const Ctx&, const Json& args) {
     if (!r) fail("manifest_failed", r.error());
     Json out = Json::object({{"path", path}, {"provenance", p}});
     if (roleRemoved) out["roleRemoved"] = true;
-    if (!fromFile.empty()) {
+    if (!fromFile.empty() || claimed.is_object()) {
         Json info = Json::object({{"fields", fromFile}});
+        if (claimed.is_object()) info["claimed"] = claimed;
         if (recipeLeftOut)
             info["recipe"] =
                 "carried by the file and not recorded: its paths and inputs belong to the project that made it";
@@ -2425,10 +2437,13 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
                 "{\"path\":\"assets/music/theme.ogg\",\"origin\":\"imported\","
                 "\"ai\":false,\"license\":\"CC0\",\"source\":\"https://example.com/theme\",\"author\":\"A. "
                 "Composer\"} " FA_COMMAND_DETAILS "A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source "
-                                                  "(docs/ASSETS.md, \"Embedded source\") gives the fields "
+                "(docs/ASSETS.md, \"Embedded source\") gives the fields "
                 "you leave out (prompt, model, licence, author...); what you pass wins, and the result's "
                 "`embeddedSource.fields` names "
-                "the ones the file gave. A source that cannot be read is a warning.",
+                "the ones the file gave. The file's licence is what its maker claims, not checked: your `license` or "
+                "`licenseId` replaces it as a whole, and generation fields (prompt, model...) are taken from the file "
+                "only for origin generated (`embeddedSource.claimed.notCopied` lists what was left out). A source "
+                "that cannot be read is a warning.",
                 Json::parse(R"({"type":"object","properties":{
             "path":{"type":"string","description":"Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project)."},
             "origin":{"type":"string","enum":["generated","imported","original"],"description":"generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game."},

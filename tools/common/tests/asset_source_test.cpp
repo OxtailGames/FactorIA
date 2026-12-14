@@ -234,9 +234,19 @@ TEST_CASE("asset source: the embedded copy has no date, so two bakes on differen
     CHECK(monday == friday);
 }
 
+namespace {
+bool has_item(const Json& list, const std::string& what) {
+    if (!list.is_array()) return false;
+    for (const Json& v : list)
+        if (v == what) return true;
+    return false;
+}
+}  // namespace
+
 TEST_CASE("asset source: provenance_from_file says which fields the file gave, and the explicit ones win") {
     std::vector<std::uint8_t> png = small_png();
     const Json made = parse(R"({"origin":"generated","author":"File Author","licenseId":"CC-BY-4.0","caption":"a tree",
+                                "prompt":"a tree","model":"m1","date":"2020-01-01",
                                 "recipe":{"command":"assets.rasterize_svg","args":{"path":"a.svg"}}})");
     REQUIRE(write_png_source(png, embedded_source_of(made)).ok());
 
@@ -246,15 +256,39 @@ TEST_CASE("asset source: provenance_from_file says which fields the file gave, a
     CHECK(sf.warning.empty());
     CHECK(sf.provenance["author"] == "Explicit");  // the explicit field wins
     CHECK(sf.provenance["source"] == "https://example.com/tree.png");
-    CHECK(sf.provenance["licenseId"] == "CC-BY-4.0");
+    CHECK(sf.provenance["licenseId"] == "CC-BY-4.0");  // no licence from the caller: the file's claim is kept
     CHECK(sf.provenance["caption"] == "a tree");
-    CHECK(sf.provenance["origin"] == "generated");
-    const std::vector<std::string> expected = {"caption", "licenseId", "origin"};
+    CHECK(sf.provenance["origin"] == "imported");  // the file's claim of "generated" does not make the import generated
+    CHECK(sf.claimed["origin"] == "generated");
+    CHECK_FALSE(sf.provenance.contains("prompt"));  // generation fields are for origin "generated" only
+    CHECK_FALSE(sf.provenance.contains("model"));
+    CHECK_FALSE(sf.provenance.contains("date"));
+    CHECK(has_item(sf.claimed["notCopied"], "prompt"));
+    CHECK(has_item(sf.claimed["notCopied"], "model"));
+    const std::vector<std::string> expected = {"caption", "licenseId"};
     std::vector<std::string> got = sf.fromFile;
     std::sort(got.begin(), got.end());
     CHECK(got == expected);
     CHECK(sf.recipeLeftOut);  // its paths and inputs belong to the project that made it
     CHECK_FALSE(sf.provenance.contains("recipe"));
+
+    // The caller's licence replaces the file's licence information as a whole, whichever spelling each uses.
+    SourceFromFile lic = provenance_from_file("assets/tree.png", png, parse(R"({"license":"CC-BY-NC 4.0"})"));
+    CHECK(lic.provenance["license"] == "CC-BY-NC 4.0");
+    CHECK_FALSE(lic.provenance.contains("licenseId"));
+    CHECK(has_item(lic.claimed["notCopied"], "licenseId"));
+    // The caller's author replaces the file's attribution.
+    std::vector<std::uint8_t> credited = small_png();
+    REQUIRE(
+        write_png_source(credited, embedded_source_of(parse(R"({"origin":"imported","attribution":"by Them"})"))).ok());
+    CHECK(provenance_from_file("a.png", credited, parse(R"({"author":"Me"})")).provenance.contains("attribution") ==
+          false);
+    CHECK(provenance_from_file("a.png", credited, parse(R"({})")).provenance["attribution"] == "by Them");
+    // A caller that says the origin is generated gets the generation fields.
+    SourceFromFile gen = provenance_from_file("assets/tree.png", png, parse(R"({"origin":"generated","ai":true})"));
+    CHECK(gen.provenance["origin"] == "generated");
+    CHECK(gen.provenance["prompt"] == "a tree");
+    CHECK_FALSE(gen.claimed.is_object());
 
     const std::vector<std::uint8_t> plain = small_png();  // no source: the explicit fields as they are
     SourceFromFile none = provenance_from_file("assets/plain.png", plain, explicitFields);

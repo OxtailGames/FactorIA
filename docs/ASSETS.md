@@ -324,13 +324,20 @@ is the same). When both exist, a field written in `assets.json` wins over the em
 
 **Import reads it back.** `assets.import` of a PNG, WAV, Ogg Vorbis, glTF or GLB that carries a source (a file another
 FactorIA project made, or one you copied out of a game) merges it into the record in `assets.json`: what you pass
-(`license`, `author`, `ai`, `sourceUrl`) wins, the file fills in the rest (prompt, model, `licenseId`, caption...), and the
-import's own defaults (origin `imported`, today's date, where it came from) cover what is still missing. The result's
-`embeddedSource` lists, per file, the fields that came from the file. The file's recipe is not recorded: its paths and
+(`license`, `author`, `ai`, `sourceUrl`) wins, the file fills in the rest (caption, tags, kind...), and the import's own
+defaults (today's date, where it came from) cover what is still missing. The result's `embeddedSource` lists, per file,
+the fields that came from the file. What the file says about itself is the claim of whoever made it, **not verified**, so
+three things never override you: the licence (a `license` you pass replaces the file's `license`, `licenseId` and
+`attribution` as a whole; an `author` you pass replaces its `attribution`), the origin (it stays `imported`; a file that
+claims `original` or `generated` is shown in `embeddedSource.claimed.origin`, and an import never skips the missing-licence
+warning because of it) and the generation fields (prompt, model, provider, seed, references are copied only when the origin
+is `generated`, which `assets.set_provenance` takes from you). `embeddedSource.claimed.notCopied` lists what was left out. The file's recipe is not recorded: its paths and
 inputs belong to the project that made it, and `assets.regenerate` would run it here. A source that cannot be read (it is
 not JSON, it says another format version) gives a warning that says what is wrong, and the file is imported without it.
-`assets.set_provenance` does the same for a file that was copied in by hand: what its arguments say wins, the source the
-file carries fills in the rest, and `embeddedSource` names those fields.
+`assets.set_provenance` does the same for a file that was copied in by hand: what its arguments say wins (the same rules), the
+source the file carries fills in the rest, and `embeddedSource` names those fields. A file that cannot carry a source, or
+carries none, is not read in full: its structure is looked at first, and one over 1 GiB that may carry a source gives a
+warning.
 
 **Export strips it.** A shipped game does not carry its prompts, authors or licence notes inside its files: `factoria
 export` removes the embedded source from every PNG, WAV, Ogg Vorbis, glTF and GLB it ships (converted, re-encoded or copied

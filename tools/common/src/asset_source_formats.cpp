@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <string>
 #include <utility>
 
@@ -862,6 +863,172 @@ Result<bool> embed_source_for(const std::filesystem::path& file, const Json& pro
                                     &err))
         return Error{name + ": cannot write the file with its source: " + err, "Check that the folder is writable."};
     return true;
+}
+
+// ---- Finding a source without reading the file ------------------------------------------------------------------------
+
+namespace {
+
+// Ranges of a file, read with a seek each: the probe never holds more than a block of it.
+class RangeReader {
+public:
+    explicit RangeReader(const std::filesystem::path& file) : in_(file, std::ios::binary) {
+        std::error_code ec;
+        size_ = std::filesystem::file_size(file, ec);
+        ok_ = in_.is_open() && !ec;
+    }
+    bool ok() const { return ok_; }
+    std::uint64_t size() const { return size_; }
+    bool read(std::uint64_t at, void* dst, std::size_t n) {
+        if (at > size_ || n > size_ - at) return false;
+        in_.clear();
+        in_.seekg(static_cast<std::streamoff>(at));
+        in_.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
+        return static_cast<std::size_t>(in_.gcount()) == n;
+    }
+    // Whether [at, at + n) holds `marker`; blocks of 1 MiB that overlap by the marker's length. Unreadable counts as "maybe".
+    bool contains(std::uint64_t at, std::uint64_t n, std::string_view marker) {
+        if (at > size_ || n > size_ - at) return true;
+        constexpr std::size_t kBlock = std::size_t(1) << 20;
+        std::string buf;
+        std::uint64_t pos = at;
+        const std::uint64_t end = at + n;
+        while (pos < end) {
+            const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(kBlock, end - pos));
+            buf.resize(take);
+            if (!read(pos, buf.data(), take)) return true;
+            if (buf.find(marker) != std::string::npos) return true;
+            if (pos + take >= end) break;
+            pos += take - (marker.size() - 1);  // a marker cut by the block edge is whole in the next block
+        }
+        return false;
+    }
+
+private:
+    std::ifstream in_;
+    std::uint64_t size_ = 0;
+    bool ok_ = false;
+};
+
+std::uint32_t be32_of(const std::uint8_t* p) {
+    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
+}
+std::uint32_t le32_of(const std::uint8_t* p) {
+    return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[3]) << 24);
+}
+
+// The word every embedded source has in its JSON ("factoria":"assetSource/1"), written without the slash so an escaped one matches too.
+constexpr std::string_view kSourceMarker = "assetSource";
+constexpr int kMaxProbeChunks = 200000;  // a safety net far above any real file; past it the full read decides
+
+bool png_may_carry_source(RangeReader& f) {
+    static const std::uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    std::uint8_t head[8];
+    if (!f.read(0, head, 8) || std::memcmp(head, sig, 8) != 0) return true;
+    std::uint64_t pos = 8;
+    for (int i = 0; i < kMaxProbeChunks; ++i) {
+        if (!f.read(pos, head, 8)) return true;
+        const std::uint64_t len = be32_of(head);
+        const std::string_view type(reinterpret_cast<const char*>(head + 4), 4);
+        if (len + 4 > f.size() - pos - 8) return true;  // not whole: the full read says so
+        if (type == "tEXt" || type == "iTXt" || type == "zTXt") {
+            char key[16];
+            const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(len, sizeof key));
+            if (!f.read(pos + 8, key, n)) return true;
+            const std::string_view want(kPngSourceKey);
+            if (n > want.size() && std::string_view(key, want.size()) == want && key[want.size()] == '\0') return true;
+        }
+        if (type == "IEND") return false;
+        pos += 12 + len;
+        if (pos >= f.size()) return true;  // no IEND
+    }
+    return true;
+}
+
+bool wav_may_carry_source(RangeReader& f) {
+    std::uint8_t head[12];
+    if (!f.read(0, head, 12) || std::memcmp(head, "RIFF", 4) != 0 || std::memcmp(head + 8, "WAVE", 4) != 0) return true;
+    std::uint64_t pos = 12;
+    for (int i = 0; i < kMaxProbeChunks && pos + 8 <= f.size(); ++i) {
+        std::uint8_t ch[8];
+        if (!f.read(pos, ch, 8)) return true;
+        const std::uint64_t size = le32_of(ch + 4);
+        if (size > f.size() - pos - 8) return true;
+        if (std::memcmp(ch, "LIST", 4) == 0) {
+            std::uint8_t form[4];
+            if (size >= 4 && f.read(pos + 8, form, 4) && std::memcmp(form, "INFO", 4) == 0) {
+                std::uint64_t sub = pos + 12;
+                const std::uint64_t listEnd = pos + 8 + size;
+                for (int j = 0; j < kMaxProbeChunks && sub + 8 <= listEnd; ++j) {
+                    std::uint8_t sh[8];
+                    if (!f.read(sub, sh, 8)) return true;
+                    if (std::memcmp(sh, "FSRC", 4) == 0) return true;
+                    sub += 8 + std::uint64_t(le32_of(sh + 4)) + (le32_of(sh + 4) & 1);
+                }
+            }
+        }
+        pos += 8 + size + (size & 1);
+    }
+    return pos < f.size();  // bytes left that are no chunk: the file is damaged, and the full read says so
+}
+
+bool ogg_may_carry_source(RangeReader& f) {
+    // The comment header is the second packet: it ends in the first pages. 8 MiB hold any real header; a file whose second packet
+    // is longer is read in full.
+    const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(f.size(), std::uint64_t(8) << 20));
+    Bytes prefix(take);
+    if (!f.read(0, prefix.data(), take)) return true;
+    std::size_t pos = 0;
+    int packet = 0;
+    Bytes comment;
+    while (pos < prefix.size()) {
+        auto page = ogg_page_at(prefix, pos);
+        if (!page.ok()) return true;
+        std::size_t at = page->bodyAt;
+        for (std::size_t i = 0; i < page->segs; ++i) {
+            const std::uint8_t lace = prefix[page->segsAt + i];
+            if (packet == 1)
+                comment.insert(comment.end(), prefix.begin() + static_cast<std::ptrdiff_t>(at),
+                               prefix.begin() + static_cast<std::ptrdiff_t>(at + lace));
+            at += lace;
+            if (lace < 255) {
+                if (packet == 1) {
+                    const std::string_view text(reinterpret_cast<const char*>(comment.data()), comment.size());
+                    return text.find(kSourceMarker) != std::string_view::npos;
+                }
+                ++packet;
+            }
+        }
+        pos = page->end;
+    }
+    return true;  // the second packet did not end inside what was read
+}
+
+bool glb_may_carry_source(RangeReader& f) {
+    std::uint8_t head[20];
+    if (!f.read(0, head, 20) || std::memcmp(head, "glTF", 4) != 0 || std::memcmp(head + 16, "JSON", 4) != 0)
+        return true;
+    return f.contains(20, le32_of(head + 12), kSourceMarker);
+}
+
+}  // namespace
+
+Result<bool> file_may_carry_source(const std::filesystem::path& file) {
+    const SourceFormat format = source_format_for(fs::path_to_utf8(file));
+    if (format == SourceFormat::None) return false;
+    RangeReader f(file);
+    if (!f.ok())
+        return Error{fs::path_to_utf8(file) + ": cannot open the file to look for an embedded source",
+                     "Check that the file exists and is not open in another program."};
+    switch (format) {
+        case SourceFormat::Png: return png_may_carry_source(f);
+        case SourceFormat::Wav: return wav_may_carry_source(f);
+        case SourceFormat::Ogg: return ogg_may_carry_source(f);
+        case SourceFormat::Glb: return glb_may_carry_source(f);
+        case SourceFormat::Gltf: return f.contains(0, f.size(), kSourceMarker);
+        case SourceFormat::None: break;
+    }
+    return false;
 }
 
 }  // namespace fa

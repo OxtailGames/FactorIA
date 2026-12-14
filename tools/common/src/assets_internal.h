@@ -408,6 +408,19 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
 // ("<path> does not carry its source: <why> assets.json has the record.") once wrap_embed_warnings wrapped the command. Returns the
 // size of the file afterwards (0 when it cannot be read), which a maker reports as `bytes`.
 std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel);
+// Collects, while it lives, what embed_recorded_source could not do on this thread (scopes nest: the innermost collects; with none the
+// failure goes to the log). The wrapper of wrap_embed_warnings holds one per call; an export holds one around its bakes.
+class EmbedWarningScope {
+public:
+    EmbedWarningScope();
+    ~EmbedWarningScope();
+    EmbedWarningScope(const EmbedWarningScope&) = delete;
+    EmbedWarningScope& operator=(const EmbedWarningScope&) = delete;
+    std::vector<std::string> warnings;
+
+private:
+    EmbedWarningScope* outer_ = nullptr;
+};
 // Wraps every command of `registry` that is not read-only and is not in `already` (the names before the asset commands were
 // registered) so that what embed_recorded_source could not do during the call is added to its object result as `warnings`.
 void wrap_embed_warnings(CommandRegistry& registry, const std::set<std::string>& already);

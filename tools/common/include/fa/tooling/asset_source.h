@@ -60,10 +60,18 @@ struct SourceFromFile {
     std::vector<std::string> fromFile;  // the keys of `provenance` that came from the file, in the file's order
     bool carried = false;               // the file has an embedded source
     bool recipeLeftOut = false;  // it has a recipe, which is not recorded (its paths and inputs are another project's)
+    // What the file claims and was not taken (null when there is nothing): `origin` (the file's, when it is not "imported"; the
+    // record says "imported" unless the caller passed an origin) and `notCopied`, the keys left out so that the caller's licence
+    // and origin decide (licence fields when the caller passed a licence, attribution when it passed an author, generation
+    // fields when the origin is not "generated").
+    Json claimed;
     std::string warning;  // not empty: the file has a source that could not be read; `provenance` is `explicitFields`
 };
 // Reads the embedded source of `bytes` (the whole file at `path`: the extension picks the format) and merges it under
-// `explicitFields`: what the caller passed explicitly wins, the file fills in the rest. A file without a source, or of a format
+// `explicitFields`: what the caller passed explicitly wins, the file fills in the rest, except what would change how the asset is
+// treated: a caller's licence (license or licenseId) replaces the file's licence, id and attribution together, a caller's author its
+// attribution, the origin is "imported" unless the caller passed one (the file's claim is in `claimed`), and the generation
+// fields (prompt, model, provider...) are taken only for the origin "generated". The file's date and recipe are never taken. A file without a source, or of a format
 // that cannot carry one, gives `explicitFields` back. A malformed source is no error: `warning` says why it was left out.
 SourceFromFile provenance_from_file(std::string_view path, std::span<const std::uint8_t> bytes,
                                     const Json& explicitFields);
@@ -115,6 +123,12 @@ SourceFormat source_format_for(std::string_view pathOrExtension);
 Result<bool> write_source_for(std::string_view path, std::vector<std::uint8_t>& bytes, const Json& source);
 Result<std::optional<Json>> read_source_for(std::string_view path, std::span<const std::uint8_t> bytes);
 Result<bool> strip_source_for(std::string_view path, std::vector<std::uint8_t>& bytes);
+
+// Whether the file at `file` (a PNG, WAV, Ogg, glTF or GLB; any other format answers false) may carry an embedded source, found
+// from its structure without reading the whole file: the PNG chunk list, the RIFF chunks, the pages of the Ogg headers, the JSON
+// of a glTF/GLB. False is certain; true means "read it and ask read_source_for", and is also the answer for a file whose structure
+// is damaged (the full read then says what is wrong). An error only when the file cannot be opened.
+Result<bool> file_may_carry_source(const std::filesystem::path& file);
 
 // What a maker of an asset file calls right after writing it: puts the source of `provenance` (the assets.json record; its
 // `recipe` goes along unless `recipe` is given) into the file at `file`, replacing an earlier one. Does nothing, and is no error,

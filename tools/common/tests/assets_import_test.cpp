@@ -973,31 +973,56 @@ TEST_CASE("assets.import: a PNG that carries its source fills the provenance, th
     REQUIRE(write_png_source(png, embedded_source_of(made)).ok());
     const std::string source = art(p, "tile.png", std::string(png.begin(), png.end()));
 
+    // The caller says who and under which licence: the file's licence id and attribution do not mix with it.
     const Json r = p.ok("assets.import", {{"source", source}, {"author", "Ana"}, {"license", "CC0-1.0"}});
     const Json prov = p.manifest()["assets"]["assets/tile.png"]["provenance"];
     CHECK(prov["author"] == "Ana");  // the argument wins over the file's
     CHECK(prov["license"] == "CC0-1.0");
-    CHECK(prov["licenseId"] == "CC-BY-4.0");  // only the file has these
-    CHECK(prov["prompt"] == "a green tile");
+    CHECK_FALSE(prov.contains("licenseId"));  // the caller's licence replaces the file's as a whole
+    CHECK_FALSE(prov.contains("attribution"));
+    CHECK_FALSE(prov.contains("prompt"));  // not generated here: the file's generation fields are not copied
     CHECK(prov["caption"] == "a tile");
-    CHECK(prov["origin"] == "generated");
-    CHECK(prov["ai"] == true);
+    CHECK(prov["origin"] == "imported");  // the file's claim of "generated" is shown, not believed
+    CHECK(prov["ai"] == true);            // the content is AI made, which the file says
     CHECK(prov["date"] == assets::today());
     CHECK_FALSE(prov.contains("recipe"));  // assets.regenerate would run a recipe that is not this project's
     CHECK(r["provenance"] == prov);
     REQUIRE(r.contains("embeddedSource"));
     REQUIRE(r["embeddedSource"].size() == 1);
     CHECK(r["embeddedSource"][0]["path"] == "assets/tile.png");
-    CHECK(has_text(r["embeddedSource"][0]["fields"], "prompt"));
+    CHECK(has_text(r["embeddedSource"][0]["fields"], "caption"));
     CHECK_FALSE(has_text(r["embeddedSource"][0]["fields"], "author"));
+    CHECK(r["embeddedSource"][0]["claimed"]["origin"] == "generated");
+    CHECK(has_text(r["embeddedSource"][0]["claimed"]["notCopied"], "licenseId"));
+    CHECK(has_text(r["embeddedSource"][0]["claimed"]["notCopied"], "prompt"));
     CHECK(r["embeddedSource"][0]["recipe"].get<std::string>().find("not recorded") != std::string::npos);
     CHECK(read_all(p.file("assets/tile.png")) == std::string(png.begin(), png.end()));  // the file keeps its source
+
+    // No licence argument: the file's own claim is what is recorded (and is not verified)
+    const Json r3 = p.ok("assets.import", {{"source", source}, {"path", "assets/tile2.png"}});
+    const Json prov3 = p.manifest()["assets"]["assets/tile2.png"]["provenance"];
+    CHECK(prov3["licenseId"] == "CC-BY-4.0");
+    CHECK_FALSE(prov3.contains("attribution"));
+    CHECK(prov3["origin"] == "imported");
+    CHECK(has_text(r3["embeddedSource"][0]["fields"], "licenseId"));
 
     // a file with no source: the old defaults, and no `embeddedSource`
     const std::string plain = art(p, "plain.png", png_string(make_image(4, 4, {1, 2, 3, 255})));
     const Json r2 = p.ok("assets.import", {{"source", plain}, {"license", "CC0"}});
     CHECK_FALSE(r2.contains("embeddedSource"));
     CHECK(r2["provenance"]["origin"] == "imported");
+}
+
+TEST_CASE("assets.import: a file that claims to be original does not skip the missing-licence check") {
+    AssetsProject p;
+    std::vector<std::uint8_t> png = encode_png(make_image(4, 4, {10, 200, 30, 255}));
+    REQUIRE(write_png_source(png, embedded_source_of(*parse_json(R"({"origin":"original","ai":false})", "test"))).ok());
+    const std::string source = art(p, "mine.png", std::string(png.begin(), png.end()));
+    const Json r = p.ok("assets.import", {{"source", source}});
+    const Json prov = p.manifest()["assets"]["assets/mine.png"]["provenance"];
+    CHECK(prov["origin"] == "imported");  // so credits.cpp still asks for a licence
+    CHECK_FALSE(prov.contains("license"));
+    CHECK(r["embeddedSource"][0]["claimed"]["origin"] == "original");
 }
 
 TEST_CASE("assets.import: a source that cannot be read gives a warning and the file still imports") {

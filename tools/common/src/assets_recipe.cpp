@@ -11,6 +11,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
@@ -178,13 +179,15 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
 }
 
 namespace {
-// What embed_recorded_source could not do during the command that is running on this thread (taken by the wrapper of
-// wrap_embed_warnings, which puts it in the command's result as `warnings`).
-std::vector<std::string>& pending_embed_warnings() {
-    thread_local std::vector<std::string> warnings;
-    return warnings;
+// The innermost EmbedWarningScope of this thread (null: nobody collects).
+EmbedWarningScope*& current_embed_scope() {
+    thread_local EmbedWarningScope* scope = nullptr;
+    return scope;
 }
 }  // namespace
+
+EmbedWarningScope::EmbedWarningScope() : outer_(current_embed_scope()) { current_embed_scope() = this; }
+EmbedWarningScope::~EmbedWarningScope() { current_embed_scope() = outer_; }
 
 void wrap_embed_warnings(CommandRegistry& registry, const std::set<std::string>& already) {
     std::vector<std::string> names;
@@ -197,15 +200,11 @@ void wrap_embed_warnings(CommandRegistry& registry, const std::set<std::string>&
         CommandInfo copy = *info;
         registry.add(std::move(copy), [inner = std::move(inner)](const Json& args) {
             // A command that runs another (assets.regenerate) keeps its own list apart from the inner one's.
-            struct Scope {
-                std::vector<std::string> saved = std::exchange(pending_embed_warnings(), {});
-                ~Scope() { pending_embed_warnings() = std::move(saved); }
-            } scope;
+            EmbedWarningScope scope;
             Json result = inner(args);
-            std::vector<std::string>& mine = pending_embed_warnings();
-            if (!mine.empty() && result.is_object()) {
+            if (!scope.warnings.empty() && result.is_object()) {
                 if (!result.contains("warnings") || !result["warnings"].is_array()) result["warnings"] = Json::array();
-                for (std::string& w : mine) result["warnings"].push_back(std::move(w));
+                for (std::string& w : scope.warnings) result["warnings"].push_back(std::move(w));
             }
             return result;
         });
@@ -226,9 +225,13 @@ std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::s
             std::string why = done.error().message;
             if (const std::string name = fs::path_to_utf8(*file) + ": "; why.rfind(name, 0) == 0)
                 why.erase(0, name.size());
-            pending_embed_warnings().push_back(rel + " does not carry its source: " + why +
-                                               (done.error().hint.empty() ? "" : " " + done.error().hint) +
-                                               " assets.json has the record.");
+            std::string note = rel + " does not carry its source: " + why +
+                               (done.error().hint.empty() ? "" : " " + done.error().hint) +
+                               " assets.json has the record.";
+            if (EmbedWarningScope* scope = current_embed_scope())
+                scope->warnings.push_back(std::move(note));
+            else
+                FA_WARN("assets", "{}", note);  // nobody collects (a bake the editor runs): the log has it
         }
     }
     std::error_code ec;

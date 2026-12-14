@@ -1631,6 +1631,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         for (std::string& w : secret_scan_warnings(found)) report.warnings.push_back(std::move(w));
     }
 
+    // A bake writes the source its file carries; one that cannot is a warning of this export, not a list that grows.
+    assets_detail::EmbedWarningScope embedScope;
     // Image documents are the source of their PNGs: bake the ones not baked (or stale) so that the game ships the picture.
     // Before anything is written to the output, so that a document that does not load leaves the previous export in place.
     if (auto baked = bake_image_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
@@ -1640,6 +1642,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (auto baked = bake_model_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
     // And rig documents: the shipped skinned model is the model fitted with its skeleton.
     if (auto baked = bake_rig_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
+    for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));
+    embedScope.warnings.clear();
 
     std::error_code ec;
     stdfs::create_directories(os_path(plan.outParent), ec);

@@ -132,7 +132,8 @@ Json merge_embedded_into_provenance(const Json& existing, const Json& embedded) 
 SourceFromFile provenance_from_file(std::string_view path, std::span<const std::uint8_t> bytes,
                                     const Json& explicitFields) {
     SourceFromFile out;
-    out.provenance = explicitFields.is_object() ? explicitFields : Json::object();
+    const Json ex = explicitFields.is_object() ? explicitFields : Json::object();
+    out.provenance = ex;
     auto read = read_source_for(path, bytes);
     if (!read) {
         out.warning = "The file carries an embedded source that cannot be read, so it was imported without it: " +
@@ -143,15 +144,52 @@ SourceFromFile provenance_from_file(std::string_view path, std::span<const std::
     if (!read->has_value()) return out;
     const Json& embedded = **read;
     out.carried = true;
-    Json merged = merge_embedded_into_provenance(out.provenance, embedded);
-    // The recipe of a file made in another project names that project's paths and inputs: assets.regenerate would run it here.
-    if (!out.provenance.contains("recipe") && merged.contains("recipe")) {
-        merged.erase("recipe");
-        out.recipeLeftOut = true;
+    out.claimed = Json::object();
+    // What the file says about itself. It is the claim of whoever made the file, not a fact: the caller's arguments win, and the
+    // claims that would change how the asset is treated (its licence, its origin) never override them.
+    Json file = provenance_part(embedded);
+    file.erase("factoria");
+    file.erase("date");  // the day the file was made is not the day it came into this project
+    file.erase(
+        "role");  // what the file was for in the project that made it is not what it is for here (the style role is this project's)
+    const bool fileHadRecipe = (embedded.is_object() && embedded.contains("recipe")) || file.contains("recipe");
+    file.erase("recipe");
+    out.recipeLeftOut = fileHadRecipe && !ex.contains("recipe");
+    // Licence information goes as a unit: a caller's licence, in either spelling, replaces the file's licence, its SPDX id and its
+    // attribution (credits prefer licenseId, so a left-over id would decide the licence check instead of the caller's text).
+    if (ex.contains("license") || ex.contains("licenseId")) {
+        for (const char* key : {"license", "licenseId", "attribution"})
+            if (file.contains(key)) {
+                out.claimed["notCopied"].push_back(key);
+                file.erase(key);
+            }
+    } else if (ex.contains("author") && file.contains("attribution")) {
+        out.claimed["notCopied"].push_back("attribution");
+        file.erase("attribution");
     }
-    for (const auto& [k, v] : merged.items())
-        if (!out.provenance.contains(k)) out.fromFile.push_back(k);
-    out.provenance = std::move(merged);
+    // The origin is the caller's. A file that says it is original or generated does not make the import so: it stays "imported"
+    // (what credits.cpp checks for a licence) and the claim is shown.
+    if (file.contains("origin")) {
+        if (!ex.contains("origin") && file["origin"].is_string() && file["origin"] != "imported")
+            out.claimed["origin"] = file["origin"];
+        file.erase("origin");
+    }
+    if (!ex.contains("origin")) out.provenance["origin"] = "imported";
+    // Generation details only describe an asset an AI made, which the caller has to say it is.
+    const bool generated = ex.contains("origin") && ex["origin"] == "generated";
+    if (!generated) {
+        for (const char* key : {"prompt", "negativePrompt", "model", "provider", "references", "seed", "cost"})
+            if (file.contains(key)) {
+                out.claimed["notCopied"].push_back(key);
+                file.erase(key);
+            }
+    }
+    for (const auto& [k, v] : file.items())
+        if (!ex.contains(k)) {
+            out.provenance[k] = v;
+            out.fromFile.push_back(k);
+        }
+    if (out.claimed.empty()) out.claimed = Json();
     return out;
 }
 

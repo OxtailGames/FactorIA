@@ -923,6 +923,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         if (!p.contains("date")) p["date"] = assets::today();
         if (!p.contains("source")) p["source"] = localSource;
         Json info = Json::object({{"path", f.path}, {"fields", sf.fromFile}});
+        if (sf.claimed.is_object()) info["claimed"] = sf.claimed;
         if (sf.recipeLeftOut)
             info["recipe"] =
                 "carried by the file and not recorded: its paths and inputs belong to the project that made it";
@@ -1089,6 +1090,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source (who made it, its licence, its prompt: "
         "docs/ASSETS.md, \"Embedded source\") is recorded with it: what you pass (`license`, `author`, `ai`, "
         "`sourceUrl`) wins, the file fills in the rest, and the result's `embeddedSource` names the fields it gave; "
+        "the "
+        "file's licence is what its maker claims, not checked: your `license` replaces it as a whole, and the origin "
+        "stays "
+        "\"imported\" (the file's claim is shown in `embeddedSource.claimed`); "
         "a source that cannot be read is a warning and the file still imports.\n"
         "Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts in assets/fonts/, "
         "videos in assets/video/ by default) or at `path`, which must be under assets/. An existing file is "

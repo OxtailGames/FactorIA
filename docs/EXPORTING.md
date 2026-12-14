@@ -115,7 +115,10 @@ Two settings of the `export` key of `factoria.json`:
   re-encoded by a converter (`convert`, `atlas`, mesh steps) or rewritten by the export. The stripped copy is written to the
   export cache (`no-source/<sha256>.<ext>`) and shipped from there: the project's own files are not touched. The report
   (`assetSourceStripped` in the JSON, a line in the size summary) says how many files lost their source; `0` when
-  `keepAssetSource` is `true` or no file carried one. A file whose source cannot be removed ships as it is, with a warning.
+  `keepAssetSource` is `true` or no file carried one. A file whose source cannot be removed ships as it is, with a warning, and so does one over 1 GiB that may carry a
+  source. A file is only read in full when its structure (the PNG chunk list, the RIFF chunks, the Ogg headers, the glTF JSON)
+  shows a source; the folder `no-source/` keeps the copies of the last export only. A warning of a bake the export ran
+  (a source that could not be written into a baked file) is in the report's `warnings`.
 - `export.licenseCheck` (`"error"` by default): what an export does with the licences recorded in `assets.json`. A wrong
   value is an error naming `factoria.json#/export/licenseCheck` with a "did you mean".
 
