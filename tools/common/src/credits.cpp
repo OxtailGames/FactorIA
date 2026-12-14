@@ -63,40 +63,52 @@ struct AssetLicense {
 
 // The words of `text` that name a restriction. "NC", "NonCommercial" and "non-commercial" forbid a sold game in any text;
 // "ND"/"NoDerivs"/"NoDerivatives" and "SA"/"ShareAlike" are the other Creative Commons conditions, and the short forms
-// "ND" and "SA" count only in a text that says "by" or "cc" ("CC BY-SA 2.0"; a "Foo SA" is a company). Only words count, so
+// "NC", "ND" and "SA" count only in a text that says "cc" or "Creative Commons", or inside a hyphenated licence token
+// ("by-sa", "BY-NC-ND"); a "Foo SA" or "Painted by Acme SA" is a company. Only words count, so
 // "Financial" or "Sand" mean nothing. A '.' stays in a word only between digits ("3.0"), so "non-commercial." is a word.
 void read_license_words(AssetLicense& a, const std::string& text) {
     std::vector<std::string> words;
+    std::vector<bool> dashBefore;  // the word follows a '-' with no space
     std::string cur;
+    bool dash = false, curDash = false;
     for (std::size_t k = 0; k < text.size(); ++k) {
         const unsigned char c = static_cast<unsigned char>(text[k]);
         const bool digitDot = c == '.' && !cur.empty() && std::isdigit(static_cast<unsigned char>(cur.back())) &&
                               k + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[k + 1]));
-        if (std::isalnum(c) || digitDot)
+        if (std::isalnum(c) || digitDot) {
+            if (cur.empty()) curDash = dash;
             cur += static_cast<char>(std::tolower(c));
-        else if (!cur.empty())
-            words.push_back(std::move(cur)), cur.clear();
+            dash = false;
+        } else {
+            if (!cur.empty()) words.push_back(std::move(cur)), dashBefore.push_back(curDash), cur.clear();
+            dash = c == '-' && !words.empty();
+        }
     }
-    if (!cur.empty()) words.push_back(std::move(cur));
-    bool cc = false, by = false;
+    if (!cur.empty()) words.push_back(std::move(cur)), dashBefore.push_back(curDash);
+    bool cc = false;
     std::string version;
     for (std::size_t i = 0; i < words.size(); ++i) {
         const std::string& w = words[i];
         const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
         if (w == "cc" || (w == "creative" && next == "commons")) cc = true;
-        if (w == "by" || w == "cc") by = true;
     }
+    // "by-sa", "by-nc-nd": a short code joined by a hyphen to "by" or to another code.
+    auto is_code = [](const std::string& w) { return w == "by" || w == "nc" || w == "nd" || w == "sa"; };
+    auto short_form = [&](std::size_t i) { return cc || (dashBefore[i] && i > 0 && is_code(words[i - 1])); };
     for (std::size_t i = 0; i < words.size(); ++i) {
         const std::string& w = words[i];
         const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
-        if (w == "nc" || w == "noncommercial" || (w == "non" && next == "commercial"))
+        if ((w == "nc" && short_form(i)) || w == "noncommercial" || (w == "non" && next == "commercial"))
             a.nc = true;
         else if (w == "noderivs" || w == "noderivatives" ||
-                 (w == "no" && (next == "derivs" || next == "derivatives")) || (w == "nd" && by))
+                 (w == "no" && (next == "derivs" || next == "derivatives")) || (w == "nd" && short_form(i)))
             a.nd = true;
-        else if (w == "sharealike" || (w == "share" && next == "alike") || (w == "sa" && by))
+        else if (w == "sharealike" || (w == "share" && next == "alike") || (w == "sa" && short_form(i)))
             a.sa = true;
-        else if (!w.empty() && std::isdigit(static_cast<unsigned char>(w[0])) && version.empty())
+        else if (version.empty() && w.size() >= 3 && std::isdigit(static_cast<unsigned char>(w[0])) &&
+                 w.find('.') != std::string::npos && w.find('.') + 1 < w.size() &&
+                 std::all_of(w.begin(), w.end(),
+                             [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) || ch == '.'; }))
             version = w;
     }
     if ((!a.nc && !a.nd && !a.sa) || !cc) return;  // no Creative Commons wording: no id to guess
@@ -401,7 +413,11 @@ Json build_credits(const Json& manifest, const std::vector<std::string>& files) 
 std::vector<std::string> credit_files_of(const std::string& projectDir) {
     // The export's own walk: export.exclude, dev-only folders, hidden names and the folders of earlier exports are left
     // out, so these commands speak of the files the game ships.
-    return export_detail::list_game_files(fs::path_from_utf8(projectDir), std::string());
+    // The walk lists names with generic_string() (the ANSI code page on Windows); assets.json keys are UTF-8, so each
+    // name goes back through a path (the same code page) and out as UTF-8.
+    std::vector<std::string> files = export_detail::list_game_files(fs::path_from_utf8(projectDir), std::string());
+    for (std::string& f : files) f = fs::path_to_utf8(std::filesystem::path(f));
+    return files;
 }
 
 namespace {

@@ -416,6 +416,21 @@ TEST_CASE(
         CHECK(f->message.find(id) != std::string::npos);
     }
     // "SA" and "ND" alone are words of other languages and names.
+    for (const char* text : {"Painted by Acme SA", "Foo ND by Bar", "Made by Acme NC Studio"}) {
+        CAPTURE(text);
+        const auto named = check(text);
+        CHECK(find(named, "assets/a.png", "shareAlike") == nullptr);
+        CHECK(find(named, "assets/a.png", "noDerivatives") == nullptr);
+        CHECK(find(named, "assets/a.png", "forbidsUse") == nullptr);
+    }
+    // A year is not a version; a hyphenated token needs no "cc".
+    const auto year = check("CC BY-NC 2020 Foo");
+    const LicenseFinding* y = find(year, "assets/a.png", "forbidsUse");
+    REQUIRE(y != nullptr);
+    CHECK(y->message.find("CC-BY-NC") != std::string::npos);
+    CHECK(y->message.find("CC-BY-NC-2020") == std::string::npos);
+    const auto hyphen = check("licensed by-sa 4.0");
+    CHECK(find(hyphen, "assets/a.png", "shareAlike") != nullptr);
     const auto plain = check("Foo SA, Bar ND");
     CHECK(find(plain, "assets/a.png", "shareAlike") == nullptr);
     CHECK(find(plain, "assets/a.png", "noDerivatives") == nullptr);

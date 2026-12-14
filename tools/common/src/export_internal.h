@@ -51,8 +51,7 @@ using tooling_detail::write_file;
 
 inline Error err(std::string message, std::string hint = {}) { return Error{std::move(message), std::move(hint)}; }
 
-// UTF-8 with forward slashes (generic_string() is the ANSI code page on Windows and mangles accents: assets.json keys are UTF-8).
-inline std::string generic(const stdfs::path& p) { return fs::path_to_utf8(p); }
+inline std::string generic(const stdfs::path& p) { return p.generic_string(); }
 
 // ---- project -----------------------------------------------------------------------------------------
 
@@ -571,6 +570,12 @@ Result<void> convert_textures(ExportAssets& ea);
 Result<void> convert_meshes(ExportAssets& ea);
 // Audio conversion and loudness by the import settings (export_audio.cpp).
 Result<void> convert_audio(ExportAssets& ea);
+// export.keepAssetSource false (the default): every shipped PNG, WAV, Ogg, glTF and GLB loses the embedded source (fa/tooling/asset_source.h)
+// it carries. The stripped copy is kept in <cacheDir>/no-source/ under the hash of its bytes and staged in place of the project's file
+// (which is never changed); a file without a source ships as it is. Counts the files in ExportReport::assetSourceStripped. Runs after the
+// other steps, so it also covers a file they only copy; the files they re-encode (KTX2, QOA, atlas pages) never carried it.
+// (export_source.cpp)
+Result<void> strip_asset_sources(ExportAssets& ea);
 // The built-in fonts the project names ("builtin:serif", ...): their files ship as builtin-fonts/<file> (export_fonts.cpp).
 Result<void> stage_builtin_fonts(ExportAssets& ea);
 // The names of those fonts, sorted: found in the project's scenes, prefabs, scripts, data files and factoria.json.
