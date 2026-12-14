@@ -1791,6 +1791,9 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
                      : std::string()));
         }
     }
+    // Warnings the embedded-source readers collected after the first copy (the copy of the files, the packing).
+    for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));
+    embedScope.warnings.clear();
     report.outputDir = generic(outRoot);
     report.files = list_files(outRoot, platform == "android");
     if (plan.playable)

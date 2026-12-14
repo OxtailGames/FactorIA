@@ -79,7 +79,7 @@ bool read_chunks(std::span<const std::uint8_t> png, std::vector<Chunk>& out) {
         pos = c.end;
         if (out.back().type == "IEND") break;
     }
-    return !out.empty() && out.back().type == "IEND" && out.front().type == "IHDR" && pos == png.size();
+    return !out.empty() && out.back().type == "IEND" && out.front().type == "IHDR";  // bytes after IEND are not chunks
 }
 
 bool is_text_chunk(const std::string& t) { return t == "tEXt" || t == "zTXt" || t == "iTXt"; }
@@ -200,7 +200,9 @@ Result<void> write_png_source(std::vector<std::uint8_t>& png, const Json& source
 }
 
 Result<std::optional<Json>> read_png_source(std::span<const std::uint8_t> png) {
-    const std::optional<std::string> text = png_text_get(png, kPngSourceKey);
+    auto found = png_text_find(png, kPngSourceKey);
+    if (!found) return Error{found.error().message, found.error().hint};
+    const std::optional<std::string>& text = *found;
     if (!text) return std::optional<Json>{};
     auto j = parse_embedded_source(*text);
     if (!j) return Error{"PNG chunk " + std::string(kPngSourceKey) + ": " + j.error().message, j.error().hint};
@@ -222,6 +224,8 @@ Result<bool> strip_png_source(std::vector<std::uint8_t>& png) {
         out.insert(out.end(), png.begin() + static_cast<std::ptrdiff_t>(c.begin),
                    png.begin() + static_cast<std::ptrdiff_t>(c.end));
     }
+    // Bytes after IEND are not a chunk and not a source: they stay as they are (png_text_set keeps them too).
+    out.insert(out.end(), png.begin() + static_cast<std::ptrdiff_t>(chunks.back().end), png.end());
     if (removed) png = std::move(out);
     return removed;
 }

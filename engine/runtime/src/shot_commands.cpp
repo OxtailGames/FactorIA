@@ -324,13 +324,12 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                              : given;
                 auto saved = save_png(img, path);
                 if (!saved.ok())
-                    throw CommandError(
-                        "unavailable", saved.error().message,
-                        !saved.error().hint.empty() ? saved.error().hint
-                        : !keep.empty()
-                            ? "Close the program that has '" + path + "' open (a picture viewer holds it on Windows), or "
-                              "keep the picture under another `keep` name."
-                            : "Check the path is inside a writable folder.");
+                    throw CommandError("unavailable", saved.error().message,
+                                       !saved.error().hint.empty() ? saved.error().hint
+                                       : !keep.empty() ? "Close the program that has '" + path +
+                                                             "' open (a picture viewer holds it on Windows), or "
+                                                             "keep the picture under another `keep` name."
+                                                       : "Check the path is inside a writable folder.");
                 const std::string abs = abs_path(path);
                 if (!keep.empty()) prune_kept_screenshots(fs::project_root(), "keep_" + keep + ".png");
                 Json j = Json::object();

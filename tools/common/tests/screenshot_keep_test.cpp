@@ -15,11 +15,14 @@ using namespace fa;
 using fa::testing::TempDir;
 namespace stdfs = std::filesystem;
 
-TEST_CASE("game.screenshot {keep}: the name is checked, the file stays, the cap prunes the oldest, and the diff reads it") {
+TEST_CASE(
+    "game.screenshot {keep}: the name is checked, the file stays, the cap prunes the oldest, and the diff reads it") {
     TempDir dir;
-    REQUIRE(fs::write_text((dir.path / "factoria.json").generic_string(),
-                           R"({"format":"factoria.project/1","name":"K","id":"com.example.k","mainScene":"scenes/main.scene.json"})")
-                .ok());
+    REQUIRE(
+        fs::write_text(
+            (dir.path / "factoria.json").generic_string(),
+            R"({"format":"factoria.project/1","name":"K","id":"com.example.k","mainScene":"scenes/main.scene.json"})")
+            .ok());
     REQUIRE(fs::write_text((dir.path / "scenes/main.scene.json").generic_string(),
                            R"({"format":"factoria.scene/1","entities":[]})")
                 .ok());

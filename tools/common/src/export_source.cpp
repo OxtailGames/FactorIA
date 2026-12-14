@@ -1,5 +1,6 @@
 // The embedded asset source of the files an export ships (docs/EXPORTING.md, "Asset source and licence check").
 #include <algorithm>
+#include <chrono>
 #include <set>
 #include <string_view>
 
@@ -14,16 +15,26 @@ namespace {
 // when it may carry one.
 constexpr std::uintmax_t kMaxStripBytes = std::uintmax_t(1) << 30;
 
-// Removes what an earlier export left in the folder of stripped copies and this one did not use, so the folder holds the files of
-// the last export only. Best effort: a file that cannot be removed (open elsewhere on Windows) is left for the next export.
+// Removes what an earlier export left in the folder of stripped copies and this one did not use. Only a copy untouched for an
+// hour goes: another export of the same project (the editor and the CLI at once) may have staged one that it has not copied
+// yet, and the rest stay for the next export. Best effort: a file that cannot be removed (open elsewhere on Windows) is left too.
 void drop_unused_copies(const stdfs::path& folder, const std::set<stdfs::path>& used) {
     std::error_code ec;
     if (!stdfs::is_directory(os_path(folder), ec)) return;
+    const auto oldest = stdfs::file_time_type::clock::now() - std::chrono::hours(1);
     std::vector<stdfs::path> stale;
-    for (stdfs::directory_iterator it(os_path(folder), ec), end; !ec && it != end; it.increment(ec))
-        if (!used.contains(it->path().filename())) stale.push_back(it->path());
+    bool keptAny = false;
+    for (stdfs::directory_iterator it(os_path(folder), ec), end; !ec && it != end; it.increment(ec)) {
+        if (used.contains(it->path().filename())) continue;
+        std::error_code tec;
+        const auto when = stdfs::last_write_time(it->path(), tec);
+        if (!tec && when < oldest)
+            stale.push_back(it->path());
+        else
+            keptAny = true;
+    }
     for (const stdfs::path& p : stale) stdfs::remove(p, ec);
-    if (used.empty()) stdfs::remove(os_path(folder), ec);
+    if (used.empty() && !keptAny) stdfs::remove(os_path(folder), ec);
 }
 }  // namespace
 

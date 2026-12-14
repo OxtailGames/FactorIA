@@ -2,6 +2,7 @@
 // export.keepAssetSource is true, and the report counts the files it stripped (tools/common/src/export_source.cpp).
 #include <doctest.h>
 
+#include <chrono>
 #include <filesystem>
 
 #include "asset_test_helpers.h"
@@ -108,7 +109,8 @@ TEST_CASE("export: a file with no source, or a source that cannot be read, ships
     CHECK(r->assetSourceStripped == 4);  // the four generated files only
 }
 
-TEST_CASE("export: the folder of stripped copies holds what the last export used, and nothing else") {
+TEST_CASE("export: the folder of stripped copies drops what is unused and old, and keeps a recent copy another export "
+          "may need") {
     SourceFixture f;
     const stdfs::path folder = stdfs::path(f.made.dir) / ".factoria/export-cache/linux/no-source";
     REQUIRE(f.export_linux().ok());
@@ -117,14 +119,14 @@ TEST_CASE("export: the folder of stripped copies holds what the last export used
     for ([[maybe_unused]] const auto& e : stdfs::directory_iterator(folder)) ++first;
     CHECK(first == 4);
     write_all((folder / "stale.png").string(), "left by an earlier export");
-    // the PNG changes, so its stripped copy is another file; the old copies are no use any more
-    f.made.ok("assets.generate_texture",
-              {{"path", "assets/art/tile.png"}, {"preset", "paper"}, {"width", 8}, {"height", 8}, {"overwrite", true}});
+    stdfs::last_write_time(folder / "stale.png", stdfs::file_time_type::clock::now() - std::chrono::hours(3));
+    write_all((folder / "staged.png").string(), "staged by an export running now");
     REQUIRE(f.export_linux().ok());
     CHECK_FALSE(stdfs::exists(folder / "stale.png"));
+    CHECK(stdfs::exists(folder / "staged.png"));  // under an hour old: the next export decides
     std::size_t second = 0;
     for ([[maybe_unused]] const auto& e : stdfs::directory_iterator(folder)) ++second;
-    CHECK(second == 4);
+    CHECK(second == 5);
 }
 
 TEST_CASE("export: a file that carries no source is not read to look for one") {
