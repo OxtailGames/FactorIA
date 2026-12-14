@@ -375,5 +375,7 @@ TEST_CASE("validate: a clip with a `generated` record passes, a `generated` that
     testing::write_all(dir / "anim/walk.anim.json", good.dump());
     const ValidationReport bad = validate_project(dir.string());
     CHECK_FALSE(bad.ok);
-    CHECK(find_in(bad.errors, "anim/walk.anim.json", "/generated") != nullptr);
+    const ValidationIssue* gi = find_in(bad.errors, "anim/walk.anim.json", "must be an object");
+    REQUIRE(gi);
+    CHECK(gi->pointer == "/generated");
 }
