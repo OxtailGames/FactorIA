@@ -437,6 +437,7 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     const Json one = game.ok("assets.provenance", {{"path", "assets/gem.png"}});
     CHECK(one["exists"] == true);
     CHECK(one["provenance"]["provider"] == "fake");
+    CHECK(one["provenance"]["caption"] == "a gem");  // the prompt, as the caption assets.search reads
     const Json none = game.ok("assets.provenance", {{"path", "assets/hero.png"}});
     CHECK(none["exists"] == true);
     CHECK(none["provenance"].is_null());
@@ -476,6 +477,18 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK(spdx["provenance"]["licenseId"] == "CC-BY-4.0");
     CHECK(game.provenance("assets/hero.png")["attribution"] == "Hero by Ana (CC-BY-4.0)");
     CHECK(game.provenance("assets/hero.png")["caption"] == "a knight");
+    game.ok("assets.set_provenance", {{"path", "assets/hero.png"},
+                                      {"origin", "imported"},
+                                      {"licenseId", "CC-BY-4.0"},
+                                      {"tags", Json::array({"knight", "low-poly"})}});
+    CHECK(game.provenance("assets/hero.png")["tags"] == Json::array({"knight", "low-poly"}));
+    auto badTags = game.call("assets.set_provenance",
+                             {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", Json::array({"ok", ""})}});
+    REQUIRE_FALSE(badTags.ok);
+    CHECK(badTags.error.dump().find("tags") != std::string::npos);
+    CHECK_FALSE(
+        game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", "knight"}})
+            .ok);
     auto nearMiss = game.call("assets.set_provenance",
                               {{"path", "assets/hero.png"}, {"origin", "imported"}, {"licenseId", "CC-BY-4"}});
     REQUIRE_FALSE(nearMiss.ok);

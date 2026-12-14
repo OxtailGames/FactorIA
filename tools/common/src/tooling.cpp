@@ -18,6 +18,7 @@
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/play_tune.h"
 #include "fa/tooling/play_best_window.h"
+#include "fa/tooling/assets_search.h"
 #include "fa/tooling/design_review.h"
 #include "fa/tooling/play_to_test.h"
 #include "fa/tooling/agent_cost.h"
@@ -64,6 +65,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_play_to_test_commands(registry, projectDir);
     register_play_best_window_commands(registry, projectDir);
     register_design_review_commands(registry, projectDir);
+    register_assets_search_commands(registry, projectDir);
     register_video_check_commands(registry, projectDir);
     register_script_trace_commands(registry, projectDir);
     register_script_map_commands(registry, projectDir);

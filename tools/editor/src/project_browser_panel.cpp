@@ -11,6 +11,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 #include "editor_internal.h"
 #include "imgui_internal.h"
@@ -116,11 +117,19 @@ void Editor::draw_project_panel() {
     ImGui::SetItemTooltip(
         "Show only files of this type (all, texture, audio, font, mesh, script, scene, prefab, material)");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(120.0f, std::min(260.0f, ImGui::GetContentRegionAvail().x - 190.0f)));
-    ImGui::InputTextWithHint("##projsearch", "Search...", &q.search);
+    ImGui::SetNextItemWidth(std::max(120.0f, std::min(260.0f, ImGui::GetContentRegionAvail().x - 290.0f)));
+    ImGui::InputTextWithHint("##projsearch", pb.byMeaning ? "Describe it: a red potion..." : "Search...", &q.search);
     at_track("proj:search");
     ImGui::SetItemTooltip(
-        "Case-insensitive part of a path; a search looks through the whole project, not only the chosen folder");
+        "Case-insensitive part of a path; a search looks through the whole project, not only the chosen folder.\n"
+        "With Meaning on, describe what the asset shows or sounds like (assets.search).");
+    ImGui::SameLine();
+    ImGui::Checkbox("Meaning", &pb.byMeaning);
+    at_track("proj:meaning");
+    ImGui::SetItemTooltip(
+        "Search by what a file shows or sounds like instead of by its path: \"a red potion\", \"footstep on "
+        "gravel\", \"short loud sound\". It reads the names, tags and captions of assets.json and what "
+        "the pictures, sounds and models are made of, and lists the best matches first with the reason.");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(84);
     static const char* sortNames[] = {"Name", "Type", "Size"};
@@ -134,10 +143,48 @@ void Editor::draw_project_panel() {
     ImGui::Checkbox("Desc", &q.descending);
     ImGui::SetItemTooltip("Reverse the order");
 
-    const std::vector<std::size_t> shown = query_files(pb.listing, q);
+    // By meaning: one search at a time on its own thread, started a moment after the last key and again when the query, the type
+    // or the listing changes; the answer shows when it is for what is typed now.
+    const std::string meaningQuery(trim(q.search));
+    const bool meaningOn = pb.byMeaning && !meaningQuery.empty();
+    if (!meaningOn) {
+        if (pb.meaningJob.valid()) pb.meaningJob.cancel();
+        pb.meaningKey.clear();
+        pb.meaningReady = false;
+    } else {
+        const std::string key = meaningQuery + '\x1f' + q.type + '\x1f' + std::to_string(pb.scans);
+        if (key != pb.meaningKey) {
+            pb.meaningKey = key;
+            pb.meaningReady = false;
+            pb.meaningStarted = false;
+            pb.meaningJob.cancel();
+            pb.meaningStart = ImGui::GetTime() + 0.2;
+        }
+        if (!pb.meaningStarted && ImGui::GetTime() >= pb.meaningStart) {
+            pb.meaningStarted = true;
+            pb.meaningJob.start(projectDir_, meaningQuery, q.type);
+        }
+        if (pb.meaningJob.ready()) {
+            MeaningResult got = pb.meaningJob.take();
+            if (got.query == meaningQuery && got.type == q.type) {
+                pb.meaning = std::move(got);
+                pb.meaningReady = true;
+            }
+        }
+    }
+    const std::vector<std::size_t> shown = meaningOn ? std::vector<std::size_t>{} : query_files(pb.listing, q);
     ImGui::SameLine();
-    ImGui::TextDisabled("%zu file%s%s", shown.size(), shown.size() == 1 ? "" : "s",
-                        pb.listing.truncated ? " (list cut)" : "");
+    if (!meaningOn) {
+        ImGui::TextDisabled("%zu file%s%s", shown.size(), shown.size() == 1 ? "" : "s",
+                            pb.listing.truncated ? " (list cut)" : "");
+    } else if (!pb.meaningReady) {
+        ImGui::TextDisabled("Searching...");
+    } else if (!pb.meaning.error.empty()) {
+        ImGui::TextDisabled("Cannot search: %s", pb.meaning.error.c_str());
+    } else {
+        ImGui::TextDisabled("%zu match%s%s", pb.meaning.matches, pb.meaning.matches == 1 ? "" : "es",
+                            pb.meaning.pending > 0 ? " (some files not measured yet: search again)" : "");
+    }
 
     // ---- folder tree | files
     const float treeW = std::clamp(ImGui::GetContentRegionAvail().x * 0.22f, 130.0f, 240.0f);
@@ -170,7 +217,26 @@ void Editor::draw_project_panel() {
 
     ImGui::BeginGroup();  // the files and the preview strip are the right-hand column, under the toolbar like the tree
     ImGui::BeginChild("##projfiles", ImVec2(0, -previewH), ImGuiChildFlags_Borders);
-    if (shown.empty()) {
+    if (meaningOn) {
+        if (!pb.meaningReady) {
+            ImGui::TextDisabled("Searching the project for \"%s\"...", meaningQuery.c_str());
+        } else if (!pb.meaning.error.empty()) {
+            ImGui::TextWrapped("%s", pb.meaning.error.c_str());
+        } else if (pb.meaning.hits.empty()) {
+            ImGui::TextDisabled(
+                "Nothing matches \"%s\". Try other words: a colour, a thing, a mood, or how a sound is.",
+                meaningQuery.c_str());
+        } else {
+            // Ranked rows: the picture, the path, the score with the reasons and the caption.
+            const float rowH = kThumb + 8.0f;
+            ImGuiListClipper clip;
+            clip.Begin(int(pb.meaning.hits.size()), rowH + ImGui::GetStyle().ItemSpacing.y);
+            while (clip.Step())
+                for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i)
+                    draw_project_tile(pb.meaning.hits[std::size_t(i)].file, ImVec2(0, rowH),
+                                      &pb.meaning.hits[std::size_t(i)]);
+        }
+    } else if (shown.empty()) {
         ImGui::TextDisabled(pb.listing.files.empty() ? "The project has no files yet." : "No file matches the filter.");
     } else {
         const float availW = ImGui::GetContentRegionAvail().x;
@@ -336,10 +402,11 @@ void Editor::draw_sheet_preview(const std::string& path, const assets::Sheet& sh
     ImGui::EndChild();
 }
 
-void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
+void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit) {
     ProjectBrowser& pb = projBrowser_;
     ImGui::PushID(f.path.c_str());
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    if (hit) size.x = ImGui::GetContentRegionAvail().x;  // a result row spans the list
     const bool isSel = pb.selected == f.path;
     ImGui::Selectable("##tile", isSel, ImGuiSelectableFlags_AllowDoubleClick, size);
     at_track("proj:file:" + f.path);
@@ -408,7 +475,7 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
 
     // The thumbnail (pictures), or a badge with the extension.
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 box0(p0.x + (size.x - kThumb) * 0.5f, p0.y + 3.0f);
+    const ImVec2 box0(hit ? p0.x + 3.0f : p0.x + (size.x - kThumb) * 0.5f, p0.y + 3.0f);
     const ImVec2 box1(box0.x + kThumb, box0.y + kThumb);
     const TextureEntry* tex = f.type == "texture" && f.size < 16u * 1024u * 1024u ? texture_for(f.path) : nullptr;
     if (tex && tex->w > 0 && tex->h > 0) {
@@ -434,14 +501,28 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
         dl->AddRectFilled(b0, b1, stale ? IM_COL32(220, 130, 20, 255) : IM_COL32(190, 50, 50, 255), 3.0f);
         dl->AddText(ImVec2(b0.x + 2.0f, b0.y + 1.0f), IM_COL32(255, 255, 255, 255), txt);
     }
-    // The name under it, cut to the tile (the tooltip has the whole path).
-    const std::string name = file_name_of(f.path);
-    const ImVec2 lp(p0.x + 2.0f, box1.y + 3.0f);
-    dl->PushClipRect(ImVec2(p0.x, lp.y), ImVec2(p0.x + size.x, p0.y + size.y), true);
-    const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
-    dl->AddText(ImVec2(ts.x < size.x - 4.0f ? p0.x + (size.x - ts.x) * 0.5f : lp.x, lp.y),
-                ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
-    dl->PopClipRect();
+    if (hit) {  // a search result: the path, the score with what matched, the caption
+        const float x = box1.x + 8.0f, lh = ImGui::GetTextLineHeight() + 2.0f;
+        dl->PushClipRect(ImVec2(x, p0.y), ImVec2(p0.x + size.x, p0.y + size.y), true);
+        dl->AddText(ImVec2(x, p0.y + 3.0f), ImGui::GetColorU32(ImGuiCol_Text), f.path.c_str());
+        char score[32];
+        std::snprintf(score, sizeof score, "%.1f  ", hit->score);
+        const std::string line = score + hit->why;
+        dl->AddText(ImVec2(x, p0.y + 3.0f + lh), ImGui::GetColorU32(ImGuiCol_TextDisabled), line.c_str());
+        if (!hit->caption.empty())
+            dl->AddText(ImVec2(x, p0.y + 3.0f + 2.0f * lh), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                        hit->caption.c_str());
+        dl->PopClipRect();
+    } else {
+        // The name under it, cut to the tile (the tooltip has the whole path).
+        const std::string name = file_name_of(f.path);
+        const ImVec2 lp(p0.x + 2.0f, box1.y + 3.0f);
+        dl->PushClipRect(ImVec2(p0.x, lp.y), ImVec2(p0.x + size.x, p0.y + size.y), true);
+        const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
+        dl->AddText(ImVec2(ts.x < size.x - 4.0f ? p0.x + (size.x - ts.x) * 0.5f : lp.x, lp.y),
+                    ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+        dl->PopClipRect();
+    }
 
     if (ImGui::BeginPopupContextItem("##ctx")) {
         pb.selected = f.path;

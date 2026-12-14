@@ -109,6 +109,27 @@ Result<void> validate_provenance_extras(const Json& provenance, const std::strin
             return too_long(where, key);
         }
     }
+    // `tags`: short words assets.search matches (at most 32, each 1 to 40 characters of valid UTF-8).
+    if (auto it = provenance.find("tags"); it != provenance.end() && !it->is_null()) {
+        const std::string where = pointer + "/tags";
+        if (!it->is_array())
+            return Error{where + ": expected a list of strings, got " + describe_json_value(*it),
+                         "Write tags as [\"forest\", \"night\"], or remove the key."};
+        if (it->size() > 32)
+            return Error{where + ": has " + std::to_string(it->size()) + " tags; the most is 32",
+                         "Keep the few words someone would search for."};
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            const Json& t = (*it)[i];
+            const std::string at = where + "/" + std::to_string(i);
+            if (!t.is_string())
+                return Error{at + ": expected a string, got " + describe_json_value(t), "Write each tag as text."};
+            const std::string& v = t.get<std::string>();
+            if (v.empty() || v.size() > 40)
+                return Error{at + ": a tag has 1 to 40 characters, this one has " + std::to_string(v.size()),
+                             "Use a short word or two: \"forest\", \"low-poly\"."};
+            if (!is_valid_utf8(v)) return Error{at + ": is not valid UTF-8", "Write the tag as UTF-8."};
+        }
+    }
     return {};
 }
 

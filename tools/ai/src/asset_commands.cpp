@@ -269,6 +269,32 @@ std::vector<ReferenceImage> load_references(const std::vector<std::string>& path
 
 // ---- Provenance -------------------------------------------------------------------------------------------------------
 
+// The caption recorded with a generated asset: the first paragraph of the prompt (the style tail, "Style: ...", and the
+// layout lines come after a blank line), spaces collapsed, at most 160 bytes, cut at a word and never inside a UTF-8 character.
+std::string short_caption(const std::string& prompt) {
+    std::string out;
+    bool space = false;
+    const std::size_t end = std::min(prompt.find("\n\n"), prompt.size());
+    for (std::size_t i = 0; i < end; ++i) {
+        const char c = prompt[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            space = !out.empty();
+        } else {
+            if (space) out += ' ';
+            space = false;
+            out += c;
+        }
+    }
+    if (out.size() > 160) {
+        std::size_t cut = 160;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
+        const std::size_t word = out.rfind(' ', cut);
+        if (word != std::string::npos && word > 80) cut = word;
+        out.resize(cut);
+    }
+    return out;
+}
+
 Json generated_provenance(const Json& args, const ProviderConfig& provider, const AssetResult& made, MediaKind kind,
                           const std::string& prompt, const std::vector<std::string>& references,
                           const std::string& notes) {
@@ -276,6 +302,7 @@ Json generated_provenance(const Json& args, const ProviderConfig& provider, cons
         {{"origin", "generated"}, {"ai", true}, {"kind", media_kind_name(kind)}, {"provider", provider.name}});
     if (!made.model.empty()) p["model"] = made.model;
     p["prompt"] = prompt;
+    if (const std::string caption = short_caption(prompt); !caption.empty()) p["caption"] = caption;
     if (!references.empty()) p["references"] = references;
     if (made.seed) p["seed"] = *made.seed;
     if (const std::string license = asset_license(provider); !license.empty()) p["license"] = license;
@@ -1594,6 +1621,14 @@ Json set_provenance(const Ctx&, const Json& args) {
                 std::format("argument '{}' must be a non-empty string, got {}", key, describe_json_value(*it)),
                 std::format("Write {} as text, or leave the argument out.", key));
     }
+    if (args.contains("tags") && !args["tags"].is_null()) {
+        if (!args["tags"].is_array())
+            throw CommandError(
+                "invalid_argument",
+                std::format("argument 'tags' must be a list of strings, got {}", describe_json_value(args["tags"])),
+                "Write tags as [\"forest\", \"night\"], or leave the argument out.");
+        p["tags"] = args["tags"];
+    }
     if (auto v = validate_provenance_extras(p, "argument"); !v)
         throw CommandError("invalid_argument", v.error().message, v.error().hint);
     if (const std::optional<i64> seed = seed_arg(args)) p["seed"] = *seed;
@@ -2323,6 +2358,7 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
             "licenseId":{"type":"string","description":"The licence as an SPDX id: CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0, MIT, OFL-1.1... or LicenseRef-<name> (LicenseRef-Proprietary for a purchased asset). A near miss is refused with the id it probably means."},
             "attribution":{"type":"string","description":"The credit line the licence asks for, as it should read in the credits."},
             "caption":{"type":"string","description":"Short plain-text description of the asset, for search."},
+            "tags":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":40},"description":"Words someone would search the asset by (\"forest\", \"low-poly\"): assets.search matches them."},
             "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"YYYY-MM-DD. Default: today."},
             "notes":{"type":"string","description":"Anything else, such as edits made by hand."},
             "role":{"type":["string","null"],"enum":["ui","icon","effect","",null],"description":"What the picture is for: the style checks leave out the rules that do not apply to it (ui and icon: texelsPerUnit, lightDirection; effect: also outline, value, saturation). Left out: the role the asset already has stays. \"\" or null takes the role back. docs.read ASSETS, \"Scoping the style rules\"."}},

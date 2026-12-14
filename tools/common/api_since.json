@@ -1556,6 +1556,7 @@
     "assets.rasterize_svg": "0.4.0",
     "assets.regenerate": "0.6.0",
     "assets.review": "0.16.0",
+    "assets.search": "unreleased",
     "assets.set_provenance": "0.1.6",
     "assets.slice_sheet": "0.1.6",
     "assets.spectrogram": "0.16.0",
