@@ -773,6 +773,13 @@ static void register_terrain_components(TypeRegistry& r) {
         .range(0, 10)
         .field("windFrequency", &Foliage::windFrequency, "Swings per second of the wind sway, 0..20. Default 0.5.")
         .range(0, 20)
+        .field("sceneWind", &Foliage::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, with its gusts) bends the instances, 0..4. 1 (default) "
+               "= the top of an instance leans 0.04 m for every m/s of wind at its place (at most 3 m), along the "
+               "wind's horizontal direction, and flutters by a third of that at windFrequency swings per second; it "
+               "adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. "
+               "docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 4)
         .field("lodDistance", &Foliage::lodDistance,
                "Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "
                "\"assets/models/grass.glb\" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake "

@@ -34,8 +34,8 @@ const FieldInfo* field_of(const TypeInfo& t, const std::string& name) {
 TEST_CASE("spring bones: both components are registered, every field has a doc string") {
     ensure_builtin_components();
     const std::vector<std::pair<const char*, std::vector<std::string>>> expected = {
-        {"SpringBones", {"enabled", "stiffness", "damping", "gravity", "chains", "colliders", "status"}},
-        {"SpringBones2D", {"enabled", "root", "stiffness", "damping", "gravity", "colliders", "status"}},
+        {"SpringBones", {"enabled", "stiffness", "damping", "gravity", "sceneWind", "chains", "colliders", "status"}},
+        {"SpringBones2D", {"enabled", "root", "stiffness", "damping", "gravity", "sceneWind", "colliders", "status"}},
     };
     for (const auto& [type, fields] : expected) {
         const TypeInfo* t = TypeRegistry::global().find(type);
@@ -235,6 +235,48 @@ TEST_CASE("spring bones: a chain with no stiffness sags to hang under gravity an
     s.run(30);
     CHECK(s.a->rt.poseSerial == serial);
     CHECK(same_bits(before, s.a->palette));
+}
+
+TEST_CASE("spring bones: the scene wind bends the chain downwind, a calm scene or sceneWind 0 leaves it as it was") {
+    SpringScene calm;
+    calm.sb->stiffness = 0.1f;
+    calm.run(300);
+    SpringScene off;
+    off.world.settings().wind = {10.0f, 0.0f, 0.0f};
+    off.sb->stiffness = 0.1f;
+    off.sb->sceneWind = 0.0f;
+    off.run(300);
+    CHECK(same_bits(calm.a->palette, off.a->palette));  // the wind is not read: the same bits
+
+    SpringScene windy;
+    windy.sb->stiffness = 0.1f;
+    windy.world.settings().wind = {10.0f, 0.0f, 0.0f};
+    windy.run(300);
+    CHECK(windy.head(3).x > calm.head(3).x + 0.02f);  // pushed along +X
+    CHECK_FALSE(windy.sb->rt.asleep);                 // a chain in wind never goes to sleep
+
+    // sceneWind scales the push
+    SpringScene half;
+    half.sb->stiffness = 0.1f;
+    half.world.settings().wind = {10.0f, 0.0f, 0.0f};
+    half.sb->sceneWind = 0.5f;
+    half.run(300);
+    const float full = windy.head(3).x - calm.head(3).x;
+    const float part = half.head(3).x - calm.head(3).x;
+    CHECK(part > 0.0f);
+    CHECK(part < full);
+
+    // the same wind twice gives the same chain, gusts included (they come from the engine clock)
+    SpringScene g1, g2;
+    for (SpringScene* sc : {&g1, &g2}) {
+        sc->world.settings().wind = {6.0f, 0.0f, 2.0f};
+        sc->world.settings().windGust = 0.6f;
+        for (int i = 0; i < 120; ++i) {
+            sc->step();
+            sc->world.advance_clock(1.0 / 60.0);
+        }
+    }
+    CHECK(same_bits(g1.a->palette, g2.a->palette));
 }
 
 TEST_CASE("spring bones: an Animator copies its solved pose only for an entity with SpringBones") {

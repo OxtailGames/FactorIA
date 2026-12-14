@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.62](chang
 
 ## Unreleased
 
+One wind for the scene (M109.4): `SceneSettings.wind` (a direction times metres per second), `windGust` and `windGustFrequency` (gusts from a deterministic noise of the game clock and the place) move `Foliage`, `SpriteFx` sprites and tilemaps, `ParticleEmitter` (through drag), `SpringBones` and `SpringBones2D`, and add to the physical sky's `cloudWind`; each has a `sceneWind` multiplier (1 = as the scene blows, 0 = ignores it). With no wind (the default) nothing changes. See docs/OUTDOORS.md, "Wind".
+
 ## 0.63.0
 
 Character kits (M106.4-M106.5): a `CharacterAppearance` dresses a sprite-sheet character (`frames` kits) or a 2D rig (`rig` kits) from a kit of slots and items, with palette ramps, items that hide others, `kit.random`, `kit.check` and `kit.compose` (a sheet, or a prefab with the art baked in); the editor's Dress-up window dresses the selected entity, and `sprite.generate` draws small pixel-art pictures and rig parts from a seed.

@@ -13,6 +13,8 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
+#include "fa/scene/wind.h"
+#include "fa/scene/world.h"
 
 namespace fa {
 
@@ -76,7 +78,7 @@ void step_spring_chain(SpringChainState& state, const SpringChainInput& in, floa
     const float spring = std::min(kSpring * s2 * steps * steps, 1.0f);
     const float follow = stiffness >= 1.0f ? 1.0f : 1.0f - power_per_step(1.0f - s2 * s2, steps);
     const float stepSeconds = std::min(dt, 6.0f / 60.0f);  // the same cap as `steps`
-    const Vec3 fall = in.gravity * (stepSeconds * stepSeconds);
+    const Vec3 fall = (in.gravity + in.wind) * (stepSeconds * stepSeconds);
 
     auto rest_length = [&](std::size_t i) {
         if (i < in.length.size() && in.length[i] > 0.0f) return in.length[i];
@@ -537,7 +539,8 @@ bool simulate_strands(SpringBonesRuntime& rt, const SkeletonAsset& sk, const Pos
                         3.0f;
     if (!(scale > 1e-6f) || !std::isfinite(scale)) return false;
 
-    moved = !rt.started || !same_matrix(rt.world, toWorld);
+    moved =
+        !rt.started || !same_matrix(rt.world, toWorld) || length_sq(rt.windAccel) > 0.0f;  // a wind keeps them swinging
     const Vec3 origin = toWorld.translation();
     const Vec3 motion = rt.started ? origin - rt.lastOrigin : Vec3{0, 0, 0};
 
@@ -577,6 +580,7 @@ bool simulate_strands(SpringBonesRuntime& rt, const SkeletonAsset& sk, const Pos
         in.stiffness = s.stiffness;
         in.damping = s.damping;
         in.gravity = s.gravity;
+        in.wind = rt.windAccel;
         in.radius = s.radius * scale;
         in.colliders = rt.worldColliders;
         if (state.started && length(motion) > std::max(kTeleportChains * total, kTeleportMin)) state.started = false;
@@ -628,7 +632,15 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
     }
     const Mat4 toWorld = world.world_matrix(e);
     // Nothing changed since the chains settled and nobody rewrote the palettes: the last write is still right.
-    if (rt.asleep && rt.started && rt.serial == an.rt.poseSerial && same_matrix(rt.world, toWorld)) return;
+    // The scene's wind pulls the chains, gusts included: read at the entity, so a chain in a gust is not asleep.
+    rt.windAccel = {};
+    if (sb.sceneWind > 0.0f && std::isfinite(sb.sceneWind)) {
+        const Vec3 w = scene_wind_at(world.settings(), toWorld.translation(), world.time());
+        rt.windAccel = w * (kWindSpringAcceleration * std::min(sb.sceneWind, 10.0f));
+    }
+    if (rt.asleep && rt.started && rt.serial == an.rt.poseSerial && same_matrix(rt.world, toWorld) &&
+        length_sq(rt.windAccel) == 0.0f)
+        return;
 
     bool moved = false, settled = true;
     if (!simulate_strands(rt, sk, solved, toWorld, dt, moved, settled)) return;

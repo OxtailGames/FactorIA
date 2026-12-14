@@ -10,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/components_world.h"
+#include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 #include "occlusion.h"
 #include "render_scene.h"
@@ -201,6 +202,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         std::vector<Group> grp;
         std::vector<Cand> cands;
         float wind = 0, freq = 0, fadeStart = 0, fadeEnd = 0, lodDistance = 0;
+        float sceneWind = 0;   // Foliage.sceneWind while the scene's wind blows, else 0
+        float sceneReach = 0;  // the farthest the scene's wind moves the top of an instance, metres
+        WindField windField;
         std::uint32_t below = 0;
         bool castShadows = false;
     };
@@ -309,6 +313,14 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         job.castShadows = f.castShadows;
         job.wind = std::isfinite(f.windStrength) ? std::max(f.windStrength, 0.0f) : 0.0f;
         job.freq = std::isfinite(f.windFrequency) ? f.windFrequency : 0.0f;
+        if (std::isfinite(f.sceneWind) && f.sceneWind > 0.0f && view.world) {
+            const WindField field = scene_wind_field(view.world->settings(), double(view.time));
+            if (!field.calm()) {
+                job.sceneWind = std::min(f.sceneWind, 4.0f);
+                job.windField = field;
+                job.sceneReach = foliage_wind_reach(length(field.wind) * (1.0f + field.gust) * job.sceneWind);
+            }
+        }
         const float distScale = std::isfinite(view.distance) ? std::clamp(view.distance, 0.05f, 1.0f) : 1.0f;
         job.fadeStart = f.fadeStart * distScale;
         job.fadeEnd = f.fadeEnd * distScale;
@@ -323,7 +335,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         const Mat4 inverse = model.inverse();
         const Vec3 camLocal = inverse.transform_point(view.camera);
         const Mat4 viewModel = view.viewProj * model;
-        const float windLocal = job.wind / sc;
+        const float windLocal = (job.wind + job.sceneReach) / sc;
 
         // The chunks that can show something.
         for (std::size_t ci = 0; ci < data.chunks.size(); ++ci) {
@@ -413,6 +425,13 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             it.sortKey = kFoliageSortKey;
             return gr;
         };
+        // The scene's wind is read once per chunk (a gust is far wider than a chunk), at its middle.
+        float chunkWindX = 0.0f, chunkWindZ = 0.0f;
+        if (job.sceneWind > 0.0f) {
+            const Vec3 w = job.windField.at(job.model.transform_point((ch.lo + ch.hi) * 0.5f)) * job.sceneWind;
+            chunkWindX = w.x;
+            chunkWindZ = w.z;
+        }
         for (std::uint32_t k = 0; k < ch.count; ++k) {
             const FoliagePacked& p = data.items[ch.first + k];
             if (p.rank >= job.below) continue;
@@ -429,9 +448,15 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             Group& gr = prepare(g);
             if (!gr.blended && gr.item.mesh) gr.blended = mesh_is_blended(en.mrs[g], *gr.item.mesh, nullptr) ? 1 : 2;
             Mat4 m = job.model * foliage_local_matrix(p);
-            if (job.wind > 0.0f) {
+            if (job.wind > 0.0f || job.sceneWind > 0.0f) {
                 float dx = 0.0f, dz = 0.0f;
-                foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
+                if (job.wind > 0.0f) foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
+                if (job.sceneWind > 0.0f) {
+                    float wx = 0.0f, wz = 0.0f;
+                    foliage_wind_sway(chunkWindX, chunkWindZ, job.freq, view.time, p.position.x, p.position.z, wx, wz);
+                    dx += wx;
+                    dz += wz;
+                }
                 const float h = std::max(gr.item.bmax.y, 0.05f) * length(Vec3{m.at(1, 0), m.at(1, 1), m.at(1, 2)});
                 if (h > 1e-6f) {  // the top moves by (dx, dz): a shear that grows with the height above the origin
                     const float kx = dx / h, kz = dz / h;

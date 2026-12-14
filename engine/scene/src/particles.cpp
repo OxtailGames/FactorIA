@@ -1073,7 +1073,16 @@ void ParticleSim::move(Particle& p, const ParticleEmitter& c, const ParticleStyl
         if (!c.is3D) n.z = 0.0f;
         p.vel += n * (c.noiseStrength * dt);
     }
-    if (c.drag > 0.0f) p.vel = p.vel * (1.0f / (1.0f + c.drag * dt));
+    if (c.drag > 0.0f) {
+        const float keep = 1.0f / (1.0f + c.drag * dt);
+        p.vel = p.vel * keep;
+        // The scene's wind acts through the drag: the share of the velocity the drag takes goes towards the wind's.
+        if (c.sceneWind > 0.0f && std::isfinite(c.sceneWind) && env_ && !env_->screen && root_->worldSpace &&
+            !env_->wind.calm()) {
+            const Vec3 w = c.is3D ? env_->wind.at(p.pos) : env_->wind.at_2d(p.pos);
+            p.vel += w * (std::min(c.sceneWind, 10.0f) * (1.0f - keep));
+        }
+    }
     p.rotation += p.spin * dt;
     const float mult = style.speed.eval_or(t, 1.0f);
     // A sub-emitter's particles live in the space of the emitter that owns them (they are born where the parent is and drawn the way

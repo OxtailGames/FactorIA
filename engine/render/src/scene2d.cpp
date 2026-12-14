@@ -11,6 +11,7 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/wind.h"
 #include "color_space.h"
 #include "fa/render/text_reveal.h"
 #include "frame.h"
@@ -533,7 +534,10 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     // SpriteFx (M105): the row of the active effects, over the frame of the picture the sprite shows. A plain rectangle grows by the
     // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
     float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
-    if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+    if (const SpriteFx* own = world.get<SpriteFx>(e)) {
+        SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
+        const SpriteFx* sfx =
+            sprite_fx_in_wind(*own, scene_wind_field(world.settings(), f.clock), notes.pos, f.reduceMotion, windyFx);
         if (sprite_fx_mask(*sfx, f.reduceMotion) != 0) {
             SpriteFxFrame frame;
             const bool textured = !s.texture.empty();
@@ -907,7 +911,10 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
         list.set_material(assets.sprite_material(tm.material, tm.materialParams));
         list.set_motion_source(e.bits(), m);  // M76-P1d: a map moved by its Transform has its own velocity
         float texW = float(std::max(1, tex->width)), texH = float(std::max(1, tex->height));
-        if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+        if (const SpriteFx* own = world.get<SpriteFx>(e)) {
+            SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
+            const SpriteFx* sfx = sprite_fx_in_wind(*own, scene_wind_field(world.settings(), f.clock), m.translation(),
+                                                    f.reduceMotion, windyFx);
             // SpriteFx on a map: the effects work on each tile (its cell of the tileset), never past the tile's edge.
             SpriteFxFrame frame;
             frame.grid = true;

@@ -94,6 +94,24 @@ int sprite_fx_mask(const SpriteFx& fx, bool reduceMotion) {
     return mask;
 }
 
+const SpriteFx* sprite_fx_in_wind(const SpriteFx& fx, const WindField& wind, Vec3 position, bool reduceMotion,
+                                  SpriteFx& storage) {
+    if (!(fx.sceneWind > 0.0f) || !std::isfinite(fx.sceneWind) || wind.calm()) return &fx;
+    WindField field = wind;
+    if (reduceMotion) field.gust = 0.0f;
+    const Vec3 w2d = field.at_2d(position);                                   // world units a second
+    const float scale = std::min(fx.sceneWind, 4.0f) / kWind2DUnitsPerMetre;  // back to m/s, times the multiplier
+    const float wx = w2d.x * scale, wy = w2d.y * scale;
+    const float speed = std::sqrt(wx * wx + wy * wy);
+    if (!(speed > 0.0f)) return &fx;
+    storage = fx;
+    storage.windLean = std::clamp(finite_or(fx.windLean, 0.0f) + wx * kSpriteFxWindLeanPerMetre, -kSpriteFxMaxPixels,
+                                  kSpriteFxMaxPixels);
+    storage.windStrength = std::clamp(finite_or(fx.windStrength, 0.0f) + speed * kSpriteFxWindSwayPerMetre,
+                                      -kSpriteFxMaxPixels, kSpriteFxMaxPixels);
+    return &storage;
+}
+
 float sprite_fx_margin_px(const SpriteFx& fx, float frameW, float frameH, bool reduceMotion) {
     const int mask = sprite_fx_mask(fx, reduceMotion);
     float reach = 0.0f;

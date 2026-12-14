@@ -504,6 +504,8 @@ ancestor.
   (`stiffness`, 0 hangs loose, 1 is rigid), loses speed (`damping`), falls (`gravity`, world units per second squared: pixels,
   default (0, -980)), keeps the bone's length and stays out of the circles of `colliders` (an entity, an `offset` in its frame
   and a `radius`). The result is written to each bone's `Transform.rotation.z`, kept inside the bone's `minAngle` and `maxAngle`.
+- `sceneWind` (0..10, default 1) adds the scene's wind (`SceneSettings.wind`, x and y, docs/OUTDOORS.md "Wind"; 1 m/s is 100 units a
+  second) to the fall: an acceleration of 0.6 per m/s of the wind, gusts included, at the root of the chain. 0 ignores it.
 - The chain lags and swings when the character moves because it is simulated in world space; a root that jumps further than ten
   chain lengths in one step puts the chain back on the animated pose instead of whipping it.
 - What a clip or `IK2D` gives a bone is the pose the spring returns to: a bone whose angle was not changed since the spring wrote it

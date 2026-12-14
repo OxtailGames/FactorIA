@@ -31,6 +31,7 @@
 #include "fa/scene/curve.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/tilemap.h"
+#include "fa/scene/wind.h"
 
 namespace fa {
 
@@ -126,6 +127,9 @@ struct ParticleEnv {
     // matrix; null when there is none. Sub-emitters ask this too, so they bounce off the map like their parent.
     std::function<const Tilemap*(const ParticleEmitter& emitter, Mat4& world)> findTilemap;
     const MeshSurface* mesh = nullptr;  // shape = mesh
+    // The scene's wind at this step (scene_wind_field of the world's settings and clock; calm = none): worldSpace particles with drag are
+    // pushed by it, scaled by ParticleEmitter.sceneWind.
+    WindField wind;
     // The ParticleEmitter of the entity with this id (a sub-emitter given as {"entity": id}); null when there is none.
     std::function<const ParticleEmitter*(std::string_view id)> findEmitter;
 };

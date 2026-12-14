@@ -335,6 +335,8 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi, kUser, kEngineDev})},
         {"navigation", "Paths over 3D ground and tile maps: navmeshes and agents.", aud({kGameAi})},
         {"networking", "http.fetch: requests from scripts, limits and permissions.", aud({kGameAi})},
+        {"outdoors", "Outdoor scenes: the scene wind that moves foliage, sprites, particles, hair and clouds.",
+         aud({kGameAi})},
         {"particles", "Particle emitters: fields, presets and performance.", aud({kGameAi})},
         {"performance", "Performance budgets, profiling and the perf commands.", aud({kGameAi, kEngineDev})},
         {"performance-areas",

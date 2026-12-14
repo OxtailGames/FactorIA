@@ -10,6 +10,7 @@
 #include "fa/scene/bones2d.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/components.h"
+#include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -176,6 +177,12 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
     in.stiffness = sb.stiffness;
     in.damping = sb.damping;
     in.gravity = {finite2(sb.gravity) ? sb.gravity.x : 0.0f, finite2(sb.gravity) ? sb.gravity.y : 0.0f, 0.0f};
+    in.wind = {};
+    if (sb.sceneWind > 0.0f && std::isfinite(sb.sceneWind)) {
+        // The pull of the scene's wind at the first bone, in world units per second squared (a metre is 100 units in 2D).
+        const Vec3 w = scene_wind_field(world.settings(), world.time()).at_2d({in.root.x, in.root.y, 0.0f});
+        in.wind = w * (kWindSpringAcceleration * std::min(sb.sceneWind, 10.0f));
+    }
     in.radius = 0.0f;
     in.colliders.clear();
     // Looking a missing collider up by name walks the scene: do it when the scene gained or lost an entity, or once a second.
@@ -291,6 +298,13 @@ static void register_spring_bones3d(TypeRegistry& r) {
                "World acceleration of the chains, units per second squared. The default is the pull of the earth "
                "(0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not "
                "sag. A chain of `chains` can set its own.")
+        .field("sceneWind", &SpringBones::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, with its gusts) pulls the chains: 1 (default) = the "
+               "wind pulls a chain with 0.6 m/s^2 for every m/s of wind (10 m/s = 6 m/s^2, a little over half the "
+               "weight of the chain's gravity), read at the entity's position and the game clock. 0 = the chains "
+               "ignore the wind, 2 = twice as hard (at most 10). A chain in the wind never goes to sleep. With no wind "
+               "in the scene nothing changes. docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
         .field(
             "chains", &SpringBones::chains,
             "Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` "
@@ -335,6 +349,13 @@ static void register_spring_bones2d(TypeRegistry& r) {
         .field("gravity", &SpringBones2D::gravity,
                "World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is "
                "the scene's own gravity2D). (0, 0) = a chain that does not sag.")
+        .field("sceneWind", &SpringBones2D::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, x and y, with its gusts) pulls the chain: 1 (default) "
+               "= 0.6 per second of the wind in world units (the scene counts 1 m/s of wind as 100 units a second, "
+               "so a wind of 10 pulls the chain with 600 units/s^2, against the 980 of gravity), read at the first "
+               "bone and the game clock. 0 = the chain ignores the wind, 2 = twice as hard (at most 10). With no "
+               "wind in the scene nothing changes. docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
         .field("colliders", &SpringBones2D::colliders,
                "Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, "
                "offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the "

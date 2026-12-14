@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "fa/scene/wind.h"
+
 namespace fa::render {
 
 namespace {
@@ -49,8 +51,13 @@ PhysicalSkySettings physical_sky_settings(const SceneSettings& ss) {
     s.coverage = finite_clamp(ss.cloudCoverage, 0.0f, 1.0f, 0.0f);
     s.density = finite_clamp(ss.cloudDensity, 0.0f, 1.0f, 0.0f);
     s.altitudeM = finite_clamp(ss.cloudAltitude, 300.0f, 12000.0f, 2500.0f);
-    s.windX = finite_clamp(ss.cloudWind.x, -1000.0f, 1000.0f, 0.0f);
-    s.windZ = finite_clamp(ss.cloudWind.y, -1000.0f, 1000.0f, 0.0f);
+    // The clouds drift by cloudWind plus the horizontal scene wind (its steady part: a gust would make the clouds jump, the offset is the
+    // wind times the time).
+    const Vec3 sceneWind = scene_wind_field(ss, 0.0).steady();
+    s.windX =
+        finite_clamp(finite_clamp(ss.cloudWind.x, -1000.0f, 1000.0f, 0.0f) + sceneWind.x, -1000.0f, 1000.0f, 0.0f);
+    s.windZ =
+        finite_clamp(finite_clamp(ss.cloudWind.y, -1000.0f, 1000.0f, 0.0f) + sceneWind.z, -1000.0f, 1000.0f, 0.0f);
     return s;
 }
 
