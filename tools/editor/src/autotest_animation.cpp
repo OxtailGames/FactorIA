@@ -46,9 +46,9 @@ bool write_rig_parts(CommandRegistry& commands, const std::function<std::string(
     for (const Json& bone : r.result["template"]["bones"]) {
         if (bone.value("optional", false)) continue;
         Image img;
-        img.width = 16;
-        img.height = 16;
-        img.rgba.assign(size_t(16) * 16 * 4, 255);
+        img.width = 64;  // big enough that the rig is not a speck: the bones sit at the proportions of the template
+        img.height = 64;
+        img.rgba.assign(size_t(64) * 64 * 4, 255);
         for (size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i + 1] = std::uint8_t(60 + (n * 20) % 180);
         const auto saved = save_png(img, project_file(folder + "/" + bone.value("name", std::string()) + ".png"));
         if (!saved) {
@@ -743,6 +743,8 @@ void Editor::at_section_B2(AtScript& at) {
             anim_.genOutEdited = false;
             showAnimation_ = false;
             select_id("");
+            dirty_ = false;  // the sections after this one count on a scene with no unsaved changes and no panel error
+            anim_.error.clear();
         });
     }
 }
@@ -1017,10 +1019,15 @@ void Editor::at_section_C2(AtScript& at) {
         // a folder that is not there is reported in the section and writes nothing
         step(2, [this, project_file] {
             bone_.rigSource = "assets/nothing_here";
-            bone_.rigOutEdited = false;
+            bone_.rigOut =
+                "prefabs/autotest_nothing.prefab.json";  // typed by hand: the call really has a file to write
+            bone_.rigOutEdited = true;
             std::string err;
             at_check(!bone_autorig(&err) && !bone_.rigError.empty(), "a folder that does not exist is refused: " + err);
-            at_check(!stdfs::exists(project_file("prefabs/nothing_here.prefab.json")), "...and nothing is written");
+            at_check(!stdfs::exists(project_file("prefabs/autotest_nothing.prefab.json")) &&
+                         !stdfs::exists(project_file("prefabs/autotest_chain.prefab.json")),
+                     "...and nothing is written (neither the typed prefab nor the one of the step before)");
+            bone_.rigOutEdited = false;
             std::error_code ec;
             stdfs::remove_all(project_file("assets/autotest_chain"), ec);
             bone_.rigSource = "assets/";

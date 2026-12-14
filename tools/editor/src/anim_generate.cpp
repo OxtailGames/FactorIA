@@ -48,7 +48,10 @@ bool Editor::anim_generate_clip(std::string* error) {
     };
     if (!engine_) return fail("No project is open.");
     const Entity owner = anim_owner();
-    if (owner.is_null()) return fail("Select an entity with an Animator first.");
+    if (owner.is_null())
+        return fail(
+            "Select an entity with an Animator first. rig2d.create adds none: instantiate the rig prefab in the scene "
+            "and add an Animator component to its root.");
     if (u.genRig.empty())
         return fail("Name the rig prefab: the one Bone tools > Auto-rig wrote (prefabs/<name>.prefab.json).");
     if (u.genOut.empty()) return fail("Name the clip file: anim/<name>.anim.json.");
@@ -65,8 +68,7 @@ bool Editor::anim_generate_clip(std::string* error) {
     // The Animator lists the clip so the panel can open it: under the kind's name, or the file's when that is taken by another file.
     const Animator* a = world().get<Animator>(owner);
     std::string key = u.genKind;
-    if (a && a->clips.is_object() && a->clips.contains(key) && a->clips[key] != u.genOut)
-        key = stem_of(u.genOut);
+    if (a && a->clips.is_object() && a->clips.contains(key) && a->clips[key] != u.genOut) key = stem_of(u.genOut);
     for (int n = 2; a && a->clips.is_object() && a->clips.contains(key) && a->clips[key] != u.genOut; ++n)
         key = stem_of(u.genOut) + std::to_string(n);
     if (!a || !a->clips.is_object() || !a->clips.contains(key) || a->clips[key] != u.genOut) {
@@ -98,7 +100,8 @@ void Editor::draw_anim_generate() {
     }
     ImGui::TextWrapped(
         "anim2d.generate: a clip made from the proportions of a rig prefab (Bone tools > Auto-rig makes one), the feet "
-        "planted by IK2D. Undo removes the clip from the Animator, then deletes the file.");
+        "planted by IK2D. Undo removes the clip from the Animator (when Generate listed it there), then deletes the "
+        "file.");
     // The rig: the prefab the selected entity was made from, until the field is typed over.
     if (!u.genRigEdited)
         if (const std::string p = prefab_of(world(), anim_owner()); !p.empty()) u.genRig = p;
@@ -175,7 +178,8 @@ void Editor::draw_anim_generate() {
     at_track("anim:gen:generate", ready);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("anim2d.generate: writes the clip, lists it in this Animator's clips and opens it. Undo takes the clip out of the "
+        ImGui::SetTooltip("anim2d.generate: writes the clip, lists it in this Animator's clips and opens it. Undo "
+                          "takes the clip out of the "
                           "Animator, and a second Undo deletes the file.");
     if (!u.genError.empty()) {
         ImGui::PushTextWrapPos(0.0f);

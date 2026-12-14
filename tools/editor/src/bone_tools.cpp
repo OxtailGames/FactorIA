@@ -7,7 +7,6 @@
 #include <format>
 
 #include "editor_internal.h"
-#include "fa/scene/puppet2d.h"
 #include "gizmo_model.h"
 #include "imgui_internal.h"
 
@@ -342,9 +341,9 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
                     if (!res.ok)
                         bone_.error = "Could not move the target: " + err;
                     else {
-                        // the editor does not tick the engine: run the steps after the clips now, in the engine's order
-                        // (puppets, then IK), so the bones follow
-                        update_puppets2d(w, 1.0f / 60.0f);
+                        // the editor does not tick the engine: solve the IK now so the bones follow. The puppets are not
+                        // run: this drag edits the rig's own pose, which the scene saves, and a puppet's offset is not
+                        // part of it (it would be written into the bones' Transform and kept by a save).
                         update_ik2d(w);
                     }
                 }
@@ -463,6 +462,8 @@ void Editor::draw_bone_tools_panel() {
     }
     if (!primary_is_ortho()) {
         ImGui::TextWrapped("The bone tools draw in the 2D view. This scene's main camera is not orthographic.");
+        draw_bone_autorig();  // rig2d.create writes a prefab and needs no camera
+        if (!bone_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", bone_.error.c_str());
         ImGui::End();
         return;
     }

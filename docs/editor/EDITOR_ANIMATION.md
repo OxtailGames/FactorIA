@@ -178,7 +178,9 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   kind's name (the file's name when that is taken by another clip) and opens it. A clip that already exists is replaced only with
   **replace the file if it exists**. The command's refusal (a rig that lacks a bone the kind needs, a rig that is not there) is
   shown in red in the section and nothing is written. Undo takes two steps, like **New clip**: the first removes the entry from
-  `Animator.clips`, the second deletes the file (or puts back the one it replaced).
+  `Animator.clips`, the second deletes the file (or puts back the one it replaced). When the Animator already listed that clip
+  under the same name and file, Generate adds no entry and Undo is the second step only. It needs an entity with an Animator:
+  `rig2d.create` adds none, so instantiate the rig prefab and add an Animator component to its root first.
 - **Undo.** Every edit is a command (`anim.*`), so it is on the Console and visible to an AI, and it is in the same Undo /
   Redo list as scene edits (Ctrl+Z). A clip file is not part of the scene: editing it does not mark the scene as changed, and
   the file on disk is already written. Save is for the scene.

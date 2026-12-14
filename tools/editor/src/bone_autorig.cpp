@@ -69,7 +69,10 @@ bool Editor::bone_autorig(std::string* error) {
         for (const Json& w : r.result["warnings"])
             if (w.is_string()) note += "\n" + w.get<std::string>();
     b.rigNote = note;
-    notify("Made the rig " + b.rigOut + ". Undo deletes the file again.", 0);
+    notify("Made the rig " + b.rigOut + ". " +
+               (b.rigOverwrite ? "Undo puts the previous prefab back (or deletes the file when it was new)."
+                               : "Undo deletes the file again."),
+           0);
     return true;
 }
 
@@ -95,14 +98,16 @@ void Editor::draw_bone_autorig() {
         if (r.ok && r.result.is_object() && r.result.contains("templates")) b.rigTemplates = r.result["templates"];
     }
     ImGui::TextWrapped(
-        "rig2d.create: a Bone2D prefab from a folder of part pictures named after the bones (head.png, upper arm L.png...) "
+        "rig2d.create: a Bone2D prefab from a folder of part pictures named after the bones (head.png, upper arm "
+        "L.png...) "
         "or from a layered image document, with skinned parts, IK2D feet and spring chains. For one flat picture, "
         "rig2d.split cuts it at the joints you give.");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputTextWithHint("##bone_rigsource", "folder of part PNGs or a .image.json", &b.rigSource))
         b.rigOutEdited = false;
     at_track("bone:rig:source");
-    ImGui::SetItemTooltip("Project-relative: a folder of PNGs (each named after its bone) or an imported PSD's .image.json");
+    ImGui::SetItemTooltip(
+        "Project-relative: a folder of PNGs (each named after its bone) or an imported PSD's .image.json");
     if (!b.rigOutEdited) {
         const std::string stem = stem_of_source(b.rigSource);
         b.rigOut = stem.empty() ? std::string() : "prefabs/" + stem + ".prefab.json";

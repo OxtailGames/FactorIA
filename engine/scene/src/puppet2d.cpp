@@ -68,7 +68,7 @@ std::string conflict_of(const World& w, Entity owner, Entity bone) {
     for (Entity e : w.entities_with(&World::type_of<Puppet2D>())) {
         if (e == owner || !w.alive(e)) continue;
         const Puppet2D* other = w.get<Puppet2D>(e);
-        if (!other || !other->rt) continue;
+        if (!other || !other->rt || !other->rt->built) continue;  // a puppet that is off holds nothing
         for (const Puppet2DRuntime::Slot& s : other->rt->slots)
             if (s.bone == bone)
                 return name + " is already deformed by the Puppet2D on '" + w.id_of(e) +
@@ -173,7 +173,8 @@ std::vector<std::string> build(const World& w, Entity owner, Puppet2D& pd) {
                     continue;
                 }
                 if (j.contains("position") && !vec2_of(j["position"], key.position)) {
-                    problems.push_back(kat + "/position must be [x, y] (numbers, pixels).");
+                    problems.push_back(
+                        kat + "/position must be [x, y] (numbers, in world units: the unit of Transform.position).");
                     ok = false;
                 }
                 if (j.contains("rotation") && !number_of(j["rotation"], key.rotation)) {
@@ -245,9 +246,19 @@ void sample(const std::vector<Puppet2DKey>& keys, float v, Puppet2DKey& out) {
     out.scale = {a.scale.x + (b.scale.x - a.scale.x) * t, a.scale.y + (b.scale.y - a.scale.y) * t};
 }
 
-void step_entity(World& w, Entity e, Puppet2D& pd) {
+// How many of each system that writes bones after the puppets the world has: a change decides again which bones are free.
+std::array<std::size_t, 3> system_counts(const World& w) {
+    return {w.count(World::type_of_or_null<IK2D>()), w.count(World::type_of_or_null<SpringBones2D>()),
+            w.count(World::type_of_or_null<Puppet2D>())};
+}
+
+void step_entity(World& w, Entity e, Puppet2D& pd, const Puppet2DStore& store,
+                 const std::array<std::size_t, 3>& counts) {
     Puppet2DRuntime& rt = *pd.rt;
-    bool rebuild = !rt.built || !(rt.key == pd.deformations);
+    // The conflicts are part of what the lists are built from: look at them again when an IK2D, a SpringBones2D or a
+    // Puppet2D came or went, and (for a puppet that had to leave an entry out) when another puppet let go of its bones.
+    bool rebuild = !rt.built || !(rt.key == pd.deformations) || rt.systemCounts != counts ||
+                   (rt.hasProblems && rt.releases != store.releases);
     if (!rebuild)
         for (const Puppet2DRuntime::Slot& s : rt.slots)
             if (!w.alive(s.bone)) rebuild = true;
@@ -260,6 +271,8 @@ void step_entity(World& w, Entity e, Puppet2D& pd) {
         rt.built = true;
         rt.sinceBuild = 0;
         rt.sceneEntities = w.entity_count();
+        rt.systemCounts = counts;
+        rt.releases = store.releases;
         const std::vector<std::string> problems = build(w, e, pd);
         rt.hasProblems = !problems.empty();
         if (rt.hasProblems && !rt.warned) {
@@ -332,44 +345,83 @@ std::vector<std::string> puppet2d_problems(const World& world, Entity e) {
     return build(world, e, scratch);
 }
 
-namespace {
-struct PuppetTable {
-    std::vector<std::shared_ptr<Puppet2DRuntime>> all;
-};
-}  // namespace
+Puppet2DStore& puppet2d_store(World& world) { return *world.puppets2d_; }
+const Puppet2DStore& puppet2d_store(const World& world) { return *world.puppets2d_; }
 
-void update_puppets2d(World& world, float dt) {
-    if (!world.puppet2dStates) world.puppet2dStates = std::make_shared<PuppetTable>();
-    PuppetTable& table = *static_cast<PuppetTable*>(world.puppet2dStates.get());
-    // A state only the table holds belongs to a component that was removed (or whose entity went): give its bones their pose back.
-    for (std::size_t i = 0; i < table.all.size();) {
-        if (table.all[i].use_count() > 1) {
-            ++i;
-            continue;
+std::size_t puppet2d_state_count(const World& world) { return puppet2d_store(world).all.size(); }
+
+namespace {
+
+bool in_subtree(const World& w, Entity e, Entity root) {
+    for (Entity a = e; !a.is_null(); a = w.parent(a))
+        if (a == root) return true;
+    return false;
+}
+
+// `root` null = every puppet of the world (and the states of removed components are cleaned up).
+void run_puppets(World& world, float dt, Entity root) {
+    Puppet2DStore& store = puppet2d_store(world);
+    if (root.is_null()) {
+        // A state only the store holds belongs to a component that was removed (or whose entity went): give its bones their
+        // pose back.
+        for (std::size_t i = 0; i < store.all.size();) {
+            if (store.all[i].use_count() > 1) {
+                ++i;
+                continue;
+            }
+            release(world, *store.all[i]);
+            store.all.erase(store.all.begin() + std::ptrdiff_t(i));
+            ++store.releases;
         }
-        release(world, *table.all[i]);
-        table.all.erase(table.all.begin() + std::ptrdiff_t(i));
     }
     if (!(dt > 0.0f)) return;
+    const std::array<std::size_t, 3> counts = system_counts(world);
     for (Entity e : world.entities_with(&World::type_of<Puppet2D>())) {
         if (!world.alive(e)) continue;
+        if (!root.is_null() && !in_subtree(world, e, root)) continue;
         Puppet2D* pd = world.get<Puppet2D>(e);
         if (!pd) continue;
         if (!pd->rt) pd->rt = std::make_shared<Puppet2DRuntime>();
         if (!pd->rt->registered) {
             pd->rt->registered = true;
-            table.all.push_back(pd->rt);
+            store.all.push_back(pd->rt);
         }
         if (!world.active_in_hierarchy(e)) {
             // a deactivated puppet gives its bones the animated pose back, and builds its lists again when it wakes
             if (pd->rt->built) {
                 release(world, *pd->rt);
                 pd->rt->built = false;
+                ++store.releases;
             }
             continue;
         }
-        step_entity(world, e, *pd);
+        step_entity(world, e, *pd, store, counts);
     }
+}
+
+}  // namespace
+
+void update_puppets2d(World& world, float dt) { run_puppets(world, dt, kNullEntity); }
+
+void update_puppets2d(World& world, float dt, Entity root) {
+    if (root.is_null() || !world.alive(root)) return;
+    run_puppets(world, dt, root);
+}
+
+std::vector<Entity> puppet2d_bones(const World& world, Entity root) {
+    std::vector<Entity> out;
+    if (root.is_null() || !world.alive(root)) return out;
+    for (Entity e : world.entities_with(&World::type_of<Puppet2D>())) {
+        if (!world.alive(e) || !in_subtree(world, e, root)) continue;
+        const Puppet2D* pd = world.get<Puppet2D>(e);
+        if (!pd) continue;
+        Puppet2D scratch;  // the runtime of the real component is left alone
+        scratch.deformations = pd->deformations;
+        (void)build(world, e, scratch);
+        for (const Puppet2DRuntime::Slot& s : scratch.rt->slots)
+            if (std::find(out.begin(), out.end(), s.bone) == out.end()) out.push_back(s.bone);
+    }
+    return out;
 }
 
 void register_puppet2d_components(TypeRegistry& r) {

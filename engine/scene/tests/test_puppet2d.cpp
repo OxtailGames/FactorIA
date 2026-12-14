@@ -287,3 +287,88 @@ TEST_CASE("puppet2d: a bone destroyed while deformed, and a bone created after t
     p.run(100);
     CHECK(p.t(again).position.x == doctest::Approx(4.0f));
 }
+
+TEST_CASE("puppet2d: World::clear() empties the state the world keeps for the puppets") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.run(3);
+    CHECK(puppet2d_state_count(p.w) == 1);
+    p.w.clear();
+    CHECK(puppet2d_state_count(p.w) == 0);
+    // a new scene in the same world starts clean
+    Entity root = p.w.create("root", "root");
+    p.w.add<Puppet2D>(root);
+    update_puppets2d(p.w, 1.0f / 60.0f);
+    CHECK(puppet2d_state_count(p.w) == 1);
+}
+
+TEST_CASE("puppet2d: a puppet that is off does not keep another one from deforming the bone") {
+    Puppet p;
+    p.w.remove<Puppet2D>(p.root);
+    const Entity a = p.w.create("a", "a");  // processed first: it holds the head while it is on
+    p.w.set_parent(a, p.root);
+    p.w.add<Puppet2D>(a).deformations = turn_table();
+    p.w.get<Puppet2D>(a)->headTurn = 1.0f;
+    p.w.add<Puppet2D>(p.root).deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.run(3);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));  // one application, from `a`
+    CHECK(puppet2d_problems(p.w, p.root).size() == 1);
+    p.w.set_active(a, false);
+    p.run(3);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));  // now from the root's puppet, once
+    CHECK(puppet2d_problems(p.w, p.root).empty());
+    p.w.set_active(a, true);
+    p.run(5);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));  // never twice
+}
+
+TEST_CASE(
+    "puppet2d: an IK2D added after the puppet took its bone leaves that entry out, and removing it brings it back") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    p.run(3);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));
+    p.w.add<IK2D>(p.head).chainLength = 1;
+    p.run();
+    CHECK(p.t(p.head).position.x == doctest::Approx(0.0f));
+    CHECK(p.t(p.head).rotation.z == doctest::Approx(0.0f));
+    p.w.remove<IK2D>(p.head);
+    p.run();
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));
+    // a SpringBones2D on the body takes the head too
+    p.w.add<SpringBones2D>(p.body);
+    p.run();
+    CHECK(p.t(p.head).position.x == doctest::Approx(0.0f));
+}
+
+TEST_CASE("puppet2d: a position of a key that is not a pair says it is in world units") {
+    Puppet p;
+    p.pd().deformations = Json::parse(R"([{"param":"headTurn","bone":"head","at":[{"value":0,"position":"left"}]}])");
+    const std::vector<std::string> problems = puppet2d_problems(p.w, p.root);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].find("world units") != std::string::npos);
+    CHECK(problems[0].find("pixels") == std::string::npos);
+}
+
+TEST_CASE("puppet2d: the rooted update leaves the other puppets alone") {
+    Puppet p;
+    p.pd().deformations = turn_table();
+    p.pd().headTurn = 1.0f;
+    const Entity other = p.w.create("other", "other");
+    const Entity ohead = p.w.create("ohead", "ohead");
+    p.w.add<Bone2D>(ohead).length = 10;
+    p.w.set_parent(ohead, other);
+    p.w.add<Puppet2D>(other).deformations =
+        Json::parse(R"([{"param":"headTurn","bone":"ohead","at":[{"value":0},{"value":1,"position":[7,0]}]}])");
+    p.w.get<Puppet2D>(other)->headTurn = 1.0f;
+    for (int i = 0; i < 3; ++i) update_puppets2d(p.w, 1.0f / 60.0f, p.root);
+    CHECK(p.t(p.head).position.x == doctest::Approx(4.0f));
+    CHECK(p.t(ohead).position.x == doctest::Approx(0.0f));
+    const std::vector<Entity> bones = puppet2d_bones(p.w, p.root);
+    REQUIRE(bones.size() == 1);
+    CHECK(bones[0] == p.head);
+    CHECK(puppet2d_bones(p.w, kNullEntity).empty());
+}
