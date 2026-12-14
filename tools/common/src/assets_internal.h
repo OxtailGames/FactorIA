@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -29,6 +30,7 @@
 #include "fa/runtime/project.h"
 #include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/character_kit.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
 
@@ -470,6 +472,19 @@ void check_model_documents(const std::string& projectDir, std::vector<Validation
 // project.validate: every *.rig.json that does not load or fit is an error (file, JSON pointer, fix); one never baked, or whose .glb assets.json does not
 // record as its bake, is a warning with the rig.bake command.
 void check_rig_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                         std::vector<ValidationIssue>& warnings);
+// kit.check and project.validate: the problems of one *.kit.json (pointer, message, fix) and its warnings. `doc` is null when the file
+// does not read or parse (the parser's issues are then the problems).
+struct KitReport {
+    std::shared_ptr<const KitDoc> doc;
+    std::vector<KitIssue> problems;
+    std::vector<KitIssue> warnings;
+};
+KitReport check_kit(const std::string& projectDir, const std::string& rel);
+Json kit_issues_json(const std::vector<KitIssue>& v);
+// project.validate: every *.kit.json of the project (not in hidden folders, node_modules or build/): the problems of check_kit are
+// errors, its warnings (art that a ramp recolours badly) are warnings.
+void check_kit_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                          std::vector<ValidationIssue>& warnings);
 // project.validate: every *.vfx.json anywhere in the project (not in hidden folders, node_modules or build/) that does not load is an error (file,
 // JSON pointer, fix), so is a sound clip it names that is not in the project; the parser's warnings (a rate that never emits, too many live

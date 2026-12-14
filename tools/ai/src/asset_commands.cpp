@@ -2448,7 +2448,7 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
             "path":{"type":"string","description":"Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project)."},
             "origin":{"type":"string","enum":["generated","imported","original"],"description":"generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game."},
             "ai":{"type":"boolean","description":"Whether AI made the content. Default: true for origin generated, false otherwise."},
-            "kind":{"type":"string","enum":["image","sound","music","voice","model3d","anim3d","anim2d"],"description":"What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself."},
+            "kind":{"type":"string","enum":["image","sound","music","voice","model3d","anim3d","anim2d","kit"],"description":"What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself. kit: a sprite sheet baked by kit.compose, which records itself."},
             "provider":{"type":"string","description":"Tool or provider that made it (\"openai\", \"suno\", \"Aseprite\"...)."},
             "model":{"type":"string","description":"Model that made it, for AI-made assets."},
             "prompt":{"type":"string","description":"The prompt it was made from, for AI-made assets."},

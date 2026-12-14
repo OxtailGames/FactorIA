@@ -1766,6 +1766,7 @@
     "kit.check": "unreleased",
     "kit.compose": "unreleased",
     "kit.random": "unreleased",
+    "kit.restore": "unreleased",
     "lightmap.bake": "0.33.0",
     "lightmap.bake_cancel": "0.33.0",
     "lightmap.bake_plan_start": "0.39.0",
