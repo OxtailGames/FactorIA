@@ -157,8 +157,9 @@ Json undo_of(const std::string& path, const Json& before, const Json* provenance
     return Json::object({{"command", "anim.restore"}, {"args", args}});
 }
 
-// Sets (an object) or removes (null) the assets.json `provenance` of `path`; returns what it was (null = none).
-Json swap_provenance(const std::string& path, const Json& next) {
+// Sets (an object) or removes (null) the assets.json `provenance` of `path`; returns what it was (null = none). `done` says what
+// already happened to the clip file ("written", "deleted") when the manifest cannot be updated, so the error does not hide it.
+Json swap_provenance(const std::string& path, const Json& next, const char* done = nullptr) {
     Json previous = nullptr;
     if (!next.is_object() && !fs::exists("assets.json")) return previous;  // no manifest, no record to remove
     auto r = assets::update_entry(path, [&](Json& e) {
@@ -169,7 +170,10 @@ Json swap_provenance(const std::string& path, const Json& next) {
             e.erase("provenance");
     });
     if (!r.ok())
-        throw CommandError("failed", "assets.json was not updated for '" + path + "': " + r.error().message,
+        throw CommandError("failed",
+                           done ? "'" + path + "' was " + done +
+                                      ", but assets.json was not updated: " + r.error().message
+                                : "assets.json was not updated for '" + path + "': " + r.error().message,
                            r.error().hint);
     return previous;
 }
@@ -178,12 +182,21 @@ Json swap_provenance(const std::string& path, const Json& next) {
 // the edit. Returns the provenance the clip had (for the undo), or null when nothing changed.
 Json drop_recipe_of_generated(const std::string& path, const Json& before) {
     if (!before.is_object() || !before.contains("generated")) return nullptr;
+    // no manifest, or no recipe in the record: nothing to remove, and the file is not touched (update_entry always writes it)
+    if (!fs::exists("assets.json")) return nullptr;
+    const Json now = assets::entry(path);
+    if (!now.contains("provenance") || !now["provenance"].is_object() || !now["provenance"].contains("recipe"))
+        return nullptr;
     Json previous = nullptr;
     auto r = assets::update_entry(path, [&](Json& e) {
         if (!e.contains("provenance") || !e["provenance"].is_object() || !e["provenance"].contains("recipe")) return;
         previous = e["provenance"];
-        e["provenance"].erase("recipe");
-        e["provenance"]["notes"] = "Edited by hand after anim2d.generate; assets.regenerate no longer remakes it.";
+        Json& pv = e["provenance"];
+        pv.erase("recipe");
+        const std::string note = "Edited by hand after anim2d.generate; assets.regenerate no longer remakes it.";
+        pv["notes"] = pv.contains("notes") && pv["notes"].is_string() && !pv["notes"].get<std::string>().empty()
+                          ? pv["notes"].get<std::string>() + " " + note
+                          : note;
     });
     if (!r.ok())
         throw CommandError("failed",
@@ -1133,12 +1146,12 @@ void register_anim_commands(Engine& engine, Engine::Impl& I) {
                                        "Check that the file is not open elsewhere.");
                 clear_anim_clip_cache();
                 // the record goes with the file (a record of a missing clip would keep a recipe assets.regenerate runs)
-                const Json previous = swap_provenance(path, nullptr);
+                const Json previous = swap_provenance(path, nullptr, "deleted");
                 return Json::object({{"path", path}, {"deleted", true}, {"undo", undo_of(path, before, &previous)}});
             }
             Json out = commit(path, a["clip"], before, Json::object(), !hasProv);
             if (hasProv) {
-                const Json previous = swap_provenance(path, a["provenance"]);
+                const Json previous = swap_provenance(path, a["provenance"], "written");
                 out["undo"]["args"]["provenance"] = previous;
             }
             return out;

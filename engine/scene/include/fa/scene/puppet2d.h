@@ -48,9 +48,29 @@ struct Puppet2DRuntime {
         false;           // some entry could not be resolved: looked up again when the scene gained or lost an entity
     int sinceBuild = 0;  // steps since the lists were built (a problem is looked up again after 30 at the earliest)
     bool warned = false;
-    bool registered = false;  // listed in the table of the World (update_puppets2d)
+    bool registered = false;  // listed in the store of the World (update_puppets2d)
     std::size_t sceneEntities = 0;
+    // What the conflict check of the last build saw: how many IK2D, SpringBones2D and Puppet2D the world had (any change
+    // builds the lists again, since a bone may have become, or stopped being, one that another system writes) and the
+    // store's `releases` count when a puppet that has problems last looked (a puppet that went away may free a bone).
+    std::array<std::size_t, 3> systemCounts{};
+    std::size_t releases = 0;
 };
+
+// The runtime state of every Puppet2D of one World (World::clear() empties it), so a puppet whose component was removed is
+// noticed and its bones get their pose back. Owned by the World; only update_puppets2d uses it.
+class Puppet2DStore {
+public:
+    std::vector<std::shared_ptr<Puppet2DRuntime>> all;
+    std::size_t releases = 0;  // times a puppet stopped holding its bones (deactivated, or its component removed)
+    void clear() {
+        all.clear();
+        releases = 0;
+    }
+};
+// The store of `world`. Internal to update_puppets2d (and its tests); nothing else needs it.
+Puppet2DStore& puppet2d_store(World& world);
+const Puppet2DStore& puppet2d_store(const World& world);
 
 // A 2D puppet. Put it on the root entity of the Bone2D tree (the bones named by `deformations` are looked up below it, as
 // SpriteSkin.bones is). Reflected as "Puppet2D".
@@ -105,6 +125,14 @@ std::vector<std::string> puppet2d_problems(const World& world, Entity e);
 // SpringBones2D chain or deformed by another Puppet2D is a problem (puppet2d_problems) and is left out; deform the parent of
 // the chain, or move the IK target.
 void update_puppets2d(World& world, float dt);
+// The same for the Puppet2D components on `root` and its descendants only (a pose of one character that must not change the
+// others: anim.pose, anim.filmstrip, the editor's ghosts). Puppets that were removed are not looked for.
+void update_puppets2d(World& world, float dt, Entity root);
+// The bones the Puppet2D components on `root` and its descendants deform (a bone outside the subtree is possible: a bone is
+// looked up under the puppet and its parents). A caller that poses and puts the pose back saves their Transform first.
+std::vector<Entity> puppet2d_bones(const World& world, Entity root);
+// How many Puppet2D states `world` keeps (0 after World::clear()).
+std::size_t puppet2d_state_count(const World& world);
 
 // Registers Puppet2D (components.cpp, next to the other component groups).
 void register_puppet2d_components(TypeRegistry& registry);
