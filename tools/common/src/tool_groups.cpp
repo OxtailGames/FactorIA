@@ -29,6 +29,7 @@ const std::vector<std::string> kCore = {
     "scene.remove_component",
     "scene.get_entity",
     "scene.list_entities",
+    "scene.diff",
     "scene.destroy",
     "scene.set_parent",
     "scene.save",

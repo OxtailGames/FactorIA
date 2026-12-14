@@ -865,6 +865,7 @@ void register_level_commands(Engine& engine, Engine::Impl& I) {
                                    "col is 0.." + std::to_string(std::max(size.width - 1, 0)) + ", row is 0.." +
                                        std::to_string(std::max(size.height - 1, 0)) +
                                        " (row 0 = top); tile is -1 or a tileset index.");
+            I.world.bump_revision(e);  // written in place: that is an edit (scene.diff since, expectedRevision)
             return Json::object(
                 {{"id", I.world.id_of(e)}, {"col", col}, {"row", row}, {"tile", tile}, {"previous", previous}});
         });
