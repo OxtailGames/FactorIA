@@ -430,6 +430,39 @@ TEST_CASE("asset-command: a failing program and a program that writes nothing ar
 #endif
 }
 
+TEST_CASE(
+    "asset-command: a file whose format cannot carry the source stays as the program made it, and the result says so") {
+    TempDir scratch;
+    // A WAV whose "fmt " chunk claims more bytes than the file has: the format code refuses it (so it would an Ogg Opus file, which
+    // a provider cannot hand over here: the extension of what comes back must be the one the provider promised).
+    std::string damaged = "RIFF";
+    damaged.append({'\x40', '\0', '\0', '\0'});
+    damaged += "WAVEfmt ";
+    damaged.append({'\xFF', '\xFF', '\0', '\0'});
+    damaged += "xx";
+    const std::string source = (scratch.path / "source.wav").string();
+    std::ofstream(source, std::ios::binary) << damaged;
+    const std::string argvFile = (scratch.path / "argv.txt").string();
+    Game game(config_from(Json::object(
+        {{"providers",
+          Json::object({{"sketcher", Json::object({{"type", "asset-command"},
+                                                   {"command", fake_asset_program()},
+                                                   {"argv", Json::array({"{output}"})},
+                                                   {"env", Json::object({{"FAKE_ASSET_SOURCE", source},
+                                                                         {"FAKE_ARGV_FILE", argvFile}})}})}})},
+         {"assets", Json::object({{"sound", Json::object({{"provider", "sketcher"}})}})}})));
+
+    const Json r = game.ok("assets.generate_sound", {{"prompt", "a coin"}, {"path", "assets/coin.wav"}});
+    CHECK(game.file("assets/coin.wav") == damaged);  // not touched
+    REQUIRE(r.contains("warnings"));
+    bool said = false;
+    for (const Json& w : r["warnings"])
+        said = said || (w.get<std::string>().find("assets/coin.wav: the file does not carry its source") == 0 &&
+                        w.get<std::string>().find("assets.json has the record") != std::string::npos);
+    CHECK_MESSAGE(said, r["warnings"].dump());
+    CHECK(game.provenance("assets/coin.wav")["prompt"] == "a coin");  // assets.json has the record
+}
+
 // ---- configuration --------------------------------------------------------------------------------------------------
 
 TEST_CASE("ai.json: the assets section is validated, saved and shown") {

@@ -5,12 +5,15 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <source_location>
 
 #include "asset_test_helpers.h"
+#include "assets_internal.h"
 #include "audio_test_wav.h"
 #include "fa/audio/analysis.h"
 #include "fa/audio/convert.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/image.h"
 #include "fa/tooling/asset_source.h"
 #include "test_helpers.h"
@@ -684,7 +687,8 @@ void check_matches_manifest(const AssetsProject& p, const std::string& rel) {
     const Json prov = p.manifest()["assets"][rel]["provenance"];
     CHECK(embedded["factoria"] == kAssetSourceFormat);
     CHECK(embedded["provenance"]["provider"] == prov["provider"]);
-    CHECK(embedded["provenance"]["date"] == prov["date"]);
+    CHECK_FALSE(
+        embedded["provenance"].contains("date"));  // the date stays in assets.json: it would make every bake differ
     CHECK(embedded["provenance"]["origin"] == prov["origin"]);
     CHECK(embedded["recipe"] == prov["recipe"]);
 }
@@ -758,4 +762,62 @@ TEST_CASE("generators: a texture PNG carries both its recipe and its source") {
     CHECK(contains(png, "factoria.recipe"));
     CHECK(contains(png, "factoria.source"));
     CHECK(decode_image(png.data(), png.size()).ok());
+}
+
+TEST_CASE("generators: two bakes on different days are the same bytes, the date stays in assets.json only") {
+    // The recorded date is today's: the same record with another date gives the same file, in every format.
+    const Json monday = Json{{"origin", "generated"}, {"kind", "sound"}, {"provider", "fake"}, {"date", "2026-12-14"}};
+    Json friday = monday;
+    friday["date"] = "2026-12-18";
+    TempDir dir;
+    const std::string wav = sine_wav(0.05, -10.0);
+    const std::string png = png_string(make_image(2, 2, {9, 9, 9, 255}));
+    for (const auto& [name, base] : {std::pair<std::string, std::string>{"a.wav", wav}, {"a.png", png}}) {
+        write_all(dir.path / ("m_" + name), base);
+        write_all(dir.path / ("f_" + name), base);
+        REQUIRE(*embed_source_for(dir.path / ("m_" + name), monday));
+        REQUIRE(*embed_source_for(dir.path / ("f_" + name), friday));
+        CHECK(read_all(dir.path / ("m_" + name)) == read_all(dir.path / ("f_" + name)));
+    }
+    AssetsProject p;
+    p.ok("assets.synth_sound", {{"path", "assets/audio/hit.wav"}, {"preset", "hit"}, {"seed", 5}});
+    const std::string first = read_all(p.file("assets/audio/hit.wav"));
+    // the maker records today's date in assets.json; make that record say another day and write the source again
+    {
+        assets_detail::ProjectRootGuard root(p.dir);
+        REQUIRE(
+            assets::update_entry("assets/audio/hit.wav", [](Json& e) { e["provenance"]["date"] = "2020-01-02"; }).ok());
+    }
+    assets_detail::embed_recorded_source(p.dir, "assets/audio/hit.wav");
+    CHECK(read_all(p.file("assets/audio/hit.wav")) == first);
+}
+
+TEST_CASE("generators: a source that cannot be written is a warning in the command's result, the file stays") {
+    AssetsProject p;
+    std::set<std::string> already;
+    for (const CommandInfo* c : p.registry.list()) already.insert(c->name);
+    CommandInfo info;
+    info.name = "test.make_broken_wav";
+    info.summary = "Write a damaged WAV and record it.";
+    info.description = "Test command.";
+    info.readOnly = false;
+    info.category = "assets";
+    p.registry.add(info, [&](const Json&) {
+        write_all(p.file("assets/bad.wav"), "RIFF not a wave");
+        {
+            assets_detail::ProjectRootGuard root(p.dir);
+            (void)assets::update_entry("assets/bad.wav",
+                                       [](Json& e) { e["provenance"] = Json{{"origin", "generated"}}; });
+        }
+        assets_detail::embed_recorded_source(p.dir, "assets/bad.wav");
+        return Json::object({{"path", "assets/bad.wav"}});
+    });
+    assets_detail::wrap_embed_warnings(p.registry, already);
+    const Json r = p.ok("test.make_broken_wav", Json::object());
+    CHECK(has_warning(r, "assets/bad.wav does not carry its source"));
+    CHECK(has_warning(r, "assets.json has the record"));
+    CHECK(read_all(p.file("assets/bad.wav")) == "RIFF not a wave");
+    // a healthy file adds no warning
+    const Json fine = p.ok("assets.synth_sound", {{"path", "assets/audio/hit.wav"}, {"preset", "hit"}, {"seed", 5}});
+    CHECK_FALSE(fine.contains("warnings"));
 }

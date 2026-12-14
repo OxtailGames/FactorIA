@@ -100,6 +100,9 @@ Json embedded_source_of(const Json& provenance, const Json* recipe) {
         p.erase("recipe");
     }
     p.erase("extras");
+    // No `date`: the embedded copy is a function of the record's other fields, so making the same asset again on another day gives
+    // the same bytes (assets.regenerate says "unchanged", a recipe's input hashes stay right, git sees no churn). assets.json has the date.
+    p.erase("date");
     if (recipe && recipe->is_object()) r = *recipe;
     Json out = Json::object({{"factoria", kAssetSourceFormat}, {"provenance", p}});
     if (r.is_object()) out["recipe"] = r;
@@ -123,6 +126,32 @@ Json merge_embedded_into_provenance(const Json& existing, const Json& embedded) 
     if (!out.contains("recipe") && embedded.is_object()) {
         if (auto rc = embedded.find("recipe"); rc != embedded.end() && rc->is_object()) out["recipe"] = *rc;
     }
+    return out;
+}
+
+SourceFromFile provenance_from_file(std::string_view path, std::span<const std::uint8_t> bytes,
+                                    const Json& explicitFields) {
+    SourceFromFile out;
+    out.provenance = explicitFields.is_object() ? explicitFields : Json::object();
+    auto read = read_source_for(path, bytes);
+    if (!read) {
+        out.warning = "The file carries an embedded source that cannot be read, so it was imported without it: " +
+                      read.error().message + (read.error().hint.empty() ? "" : " " + read.error().hint) +
+                      " Record its source with assets.set_provenance.";
+        return out;
+    }
+    if (!read->has_value()) return out;
+    const Json& embedded = **read;
+    out.carried = true;
+    Json merged = merge_embedded_into_provenance(out.provenance, embedded);
+    // The recipe of a file made in another project names that project's paths and inputs: assets.regenerate would run it here.
+    if (!out.provenance.contains("recipe") && merged.contains("recipe")) {
+        merged.erase("recipe");
+        out.recipeLeftOut = true;
+    }
+    for (const auto& [k, v] : merged.items())
+        if (!out.provenance.contains(k)) out.fromFile.push_back(k);
+    out.provenance = std::move(merged);
     return out;
 }
 

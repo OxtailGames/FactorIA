@@ -296,7 +296,7 @@ licence, AI model and recipe when it is copied out of the project. Where it live
 | GLB (`.glb`) | `asset.extras.factoria` in the JSON chunk, padded with spaces to a multiple of 4 bytes, its length and the file length updated | the BIN chunk and any other chunk are copied as they are |
 
 Ogg Opus, MP3, FLAC and every other format cannot carry it yet: a file of those formats keeps its record in `assets.json`
-only, and nothing reports an error. Each format has write, read and strip. Strip gives back the file as it was without the
+only (an Ogg Opus file made by a maker or a provider reports it as a warning, see below). Each format has write, read and strip. Strip gives back the file as it was without the
 source, byte for byte, for a PNG, a WAV, a glTF/GLB that was written by the engine (or any compact or indented JSON) and
 an Ogg Vorbis made by the engine's encoder. An Ogg Vorbis from another encoder (libvorbis, ffmpeg) is rewritten with the
 engine's header layout, since the comment packet changes size and the header pages are cut again: its pages after the
@@ -312,11 +312,28 @@ and the direction sheets), the sound makers (`assets.synth_sound`, `assets.gener
 layers a bake also writes are not marked) and the picture makers (`assets.generate_texture`, `assets.rasterize_svg`,
 `assets.draw_icon`, `assets.draw_capsules`, `assets.pack_atlas`, `assets.bake_sheet`, `assets.bake_directions`,
 `assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `vector.to_rig`). Writing the source is
-best effort: a file the format code cannot take stays as the maker wrote it and `assets.json` has the record. The source holds
-the date and the recipe (with the path it was made at), so the same recipe written to another path, or on another day, gives
-a different file; the sound, mesh or picture inside is the same. When both exist, a field written in `assets.json` wins over
-the embedded one. An export strips the embedded source from the files it ships unless `export.keepAssetSource` is true
-([Exporting](EXPORTING.md#asset-source-and-licence-check)).
+best effort, and it says when it fails: a file the format code cannot take (an Ogg Opus file, a damaged one) stays as the
+maker wrote it, `assets.json` has the record, and the command's result has a `warnings` entry, `"<path> does not carry its
+source: <why>; assets.json has the record."`. The embedded `provenance` has no `date`, `recipe` or `extras` (the date stays in
+`assets.json`; the recipe is a separate member of the source), so baking the same thing again on another day gives the same bytes; the
+recipe holds the path, so the same recipe written to another path gives a different file (the sound, mesh or picture inside
+is the same). When both exist, a field written in `assets.json` wins over the embedded one.
+
+**Import reads it back.** `assets.import` of a PNG, WAV, Ogg Vorbis, glTF or GLB that carries a source (a file another
+FactorIA project made, or one you copied out of a game) merges it into the record in `assets.json`: what you pass
+(`license`, `author`, `ai`, `sourceUrl`) wins, the file fills in the rest (prompt, model, `licenseId`, caption...), and the
+import's own defaults (origin `imported`, today's date, where it came from) cover what is still missing. The result's
+`embeddedSource` lists, per file, the fields that came from the file. The file's recipe is not recorded: its paths and
+inputs belong to the project that made it, and `assets.regenerate` would run it here. A source that cannot be read (it is
+not JSON, it says another format version) gives a warning that says what is wrong, and the file is imported without it.
+`assets.set_provenance` does the same for a file that was copied in by hand: what its arguments say wins, the source the
+file carries fills in the rest, and `embeddedSource` names those fields.
+
+**Export strips it.** A shipped game does not carry its prompts, authors or licence notes inside its files: `factoria
+export` removes the embedded source from every PNG, WAV, Ogg Vorbis, glTF and GLB it ships (converted, re-encoded or copied
+as they are) unless `export.keepAssetSource` is true. The export report says how many files were stripped
+(`assetSourceStripped`); the project's own files are not touched. See
+[Exporting](EXPORTING.md#asset-source-and-licence-check).
 
 - `assets.provenance {"path": "assets/hero.png"}` shows one record; without `path` it lists all of them, how many are AI-made
   and the art, sound and model files under `assets/` that have no record yet.

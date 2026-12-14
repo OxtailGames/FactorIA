@@ -289,21 +289,31 @@ Json generated_provenance(const Json& args, const ProviderConfig& provider, cons
 // Puts the provenance a file was just recorded with into the file itself (a PNG, WAV, Ogg Vorbis, glTF or GLB: the formats that
 // can carry it), so a copy taken out of the project keeps its prompt, model and licence. Best effort: a file the format code
 // does not take (another codec, a damaged file) stays as the provider made it, and assets.json has the record either way.
-// Returns the size of the file as it is now, 0 when it was left as it was.
-std::size_t embed_provenance(const std::string& path, const Json& provenance) {
+// Returns the size of the file as it is now, 0 when it was left as it was; a failure (not a format error: a format that cannot carry
+// a source is no failure) goes to `warnings` as "the file does not carry its source: <why>; assets.json has the record".
+std::size_t embed_provenance(const std::string& path, const Json& provenance, std::vector<std::string>* warnings) {
     if (source_format_for(path) == SourceFormat::None) return 0;
+    auto fail_note = [&](const std::string& why, const std::string& hint) {
+        if (warnings)
+            warnings->push_back(std::format("{}: the file does not carry its source: {}{}; assets.json has the record.",
+                                            path, why, hint.empty() ? std::string() : " (" + hint + ")"));
+        return std::size_t(0);
+    };
     auto bytes = fs::read_bytes(path);
-    if (!bytes) return 0;
+    if (!bytes) return fail_note("it cannot be read again: " + bytes.error().message, bytes.error().hint);
     auto done = embed_source_in_bytes(path, *bytes, provenance);
-    if (!done || !*done) return 0;
-    if (!fs::write_bytes(path, bytes->data(), bytes->size())) return 0;
+    if (!done) return fail_note(done.error().message, done.error().hint);
+    if (!*done) return 0;
+    if (auto written = fs::write_bytes(path, bytes->data(), bytes->size()); !written)
+        return fail_note("it cannot be written again: " + written.error().message, written.error().hint);
     return bytes->size();
 }
 
 // Stores the provenance (and the sheet layout) of a file that was just written. A new file replaces what the tools measured
 // or sliced from the old one. `embed`: the file carries the source too (what a generator wants; not a record of a file that
 // was already there).
-std::size_t record(const std::string& path, const Json& provenance, const Json& sheet = nullptr, bool embed = true) {
+std::size_t record(const std::string& path, const Json& provenance, const Json& sheet = nullptr, bool embed = true,
+                   std::vector<std::string>* warnings = nullptr) {
     auto r = assets::update_entry(path, [&](Json& entry) {
         entry.erase("analysis");
         entry.erase("sheet");
@@ -322,7 +332,7 @@ std::size_t record(const std::string& path, const Json& provenance, const Json& 
             std::format("'{}' was written, but its provenance could not be recorded: {}", path, r.error().message),
             (r.error().hint.empty() ? "" : r.error().hint + " ") + "Then run assets.set_provenance for the file.");
     }
-    return embed ? embed_provenance(path, provenance) : 0;
+    return embed ? embed_provenance(path, provenance, warnings) : 0;
 }
 
 AiConfig load_ai_config(const Ctx& ctx) {
@@ -497,7 +507,8 @@ Json generate_image_file(const Ctx& ctx, const Json& args, const ImageJob& job) 
     const Json provenance =
         generated_provenance(args, *target.provider, *made, MediaKind::Image, request.prompt,
                              made->usedReferences ? plan.referencePaths : std::vector<std::string>(), written.notes);
-    const std::size_t fileBytes = record(job.path, provenance, job.sheet);  // 0: the file has no source in it
+    const std::size_t fileBytes =
+        record(job.path, provenance, job.sheet, true, &warnings);  // 0: the file has no source in it
 
     Json out = Json::object({{"path", job.path},
                              {"width", written.image.width},
@@ -687,7 +698,7 @@ Json generate_image_candidates(const Ctx& ctx, const Json& args, const ImageJob&
                                               result->usedReferences ? plan.referencePaths : std::vector<std::string>(),
                                               picture.notes);
             provenance["candidate"] = Json::object({{"slot", job.path}, {"n", i + 1}, {"count", count}});
-            if (record(paths[std::size_t(i)], provenance)) {
+            if (record(paths[std::size_t(i)], provenance, nullptr, true, &warnings)) {
                 // the file carries its source now: assets.pick compares the sheet's hash with the file's
                 if (auto now = sha256_file_hex(fs::os_path(fs::resolve(paths[std::size_t(i)])))) picture.sha256 = *now;
                 if (const std::int64_t size = fs::file_size(paths[std::size_t(i)]); size >= 0)
@@ -1159,7 +1170,8 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                                                                {"lastFrame", static_cast<int>(frameImages.size()) - 1},
                                                                {"fps", fps},
                                                                {"loop", true}})})}});
-        if (const std::size_t n = record(r.path, provenance, sheet)) r.bytes = n;  // the file with its source in it
+        if (const std::size_t n = record(r.path, provenance, sheet, true, &warnings))
+            r.bytes = n;  // the file with its source in it
         r.written = true;
     };
     CleanDirectionOptions cleanOptions;
@@ -1335,7 +1347,7 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                     first.made->usedReferences ? plan.referencePaths : std::vector<std::string>(),
                     "The directions " + join(directions, ", ") + " of " + imagePath + " in one sheet, one row each.");
                 provenance["source"] = imagePath;
-                record(combinedPath, provenance, sheet);
+                record(combinedPath, provenance, sheet, true, &warnings);
                 combinedOut = Json::object({{"path", combinedPath},
                                             {"width", big.width},
                                             {"height", big.height},
@@ -1472,15 +1484,19 @@ Json generate_silent_voice(const Json& args, const std::string& path, const std:
                                                         " s standing in for the spoken line; replace it with a real "
                                                         "recording or assets.generate_voice before shipping."},
                                           {"date", assets::today()}});
-    const std::size_t fileBytes = record(path, provenance);
-    return Json::object({{"path", path},
-                         {"bytes", fileBytes ? fileBytes : bytes.size()},
-                         {"kind", "voice"},
-                         {"seconds", seconds},
-                         {"silent", true},
-                         {"provenance", provenance},
-                         {"next", "Play it like any clip; run assets.generate_voice again without `silent` (and with "
-                                  "overwrite:true) once a voice provider is configured."}});
+    std::vector<std::string> warnings;
+    const std::size_t fileBytes = record(path, provenance, nullptr, true, &warnings);
+    Json out =
+        Json::object({{"path", path},
+                      {"bytes", fileBytes ? fileBytes : bytes.size()},
+                      {"kind", "voice"},
+                      {"seconds", seconds},
+                      {"silent", true},
+                      {"provenance", provenance},
+                      {"next", "Play it like any clip; run assets.generate_voice again without `silent` (and with "
+                               "overwrite:true) once a voice provider is configured."}});
+    if (!warnings.empty()) out["warnings"] = warnings;
+    return out;
 }
 
 Json generate_file(const Ctx& ctx, const Json& args, MediaKind kind) {
@@ -1534,7 +1550,7 @@ Json generate_file(const Ctx& ctx, const Json& args, MediaKind kind) {
     const Json provenance =
         generated_provenance(args, *target.provider, *made, kind, prompt, {},
                              voice && !made->voice.empty() ? "Voice: " + made->voice + "." : std::string());
-    const std::size_t fileBytes = record(path, provenance);
+    const std::size_t fileBytes = record(path, provenance, nullptr, true, &warnings);
 
     Json out = Json::object({{"path", path},
                              {"bytes", fileBytes ? fileBytes : made->bytes.size()},
@@ -1630,6 +1646,31 @@ Json set_provenance(const Ctx&, const Json& args) {
                                "A role is ui, icon or effect.");
         p["role"] = role;
     }
+    // A file that carries its own source (a copy of a file another FactorIA project made) fills in what the call leaves out: the
+    // arguments win, the file gives the rest (its prompt, model, licence...). Its recipe is not taken: its paths are another project's.
+    Json fromFile = Json::array();
+    Json embedWarnings = Json::array();
+    bool recipeLeftOut = false;
+    if (const std::int64_t size = fs::file_size(path);
+        size >= 0 && source_format_for(path) != SourceFormat::None && std::uint64_t(size) <= (std::uint64_t(1) << 30)) {
+        if (auto bytes = fs::read_bytes(path)) {
+            Json explicitFields = p;
+            if (!args.contains("ai")) explicitFields.erase("ai");
+            if (!args.contains("date")) explicitFields.erase("date");
+            SourceFromFile sf = provenance_from_file(path, *bytes, explicitFields);
+            if (!sf.warning.empty()) embedWarnings.push_back(std::format("{}: {}", path, sf.warning));
+            if (sf.carried) {
+                p = std::move(sf.provenance);
+                if (!p.contains("ai")) p["ai"] = ai;
+                if (origin == "generated" && !args.contains("ai")) p["ai"] = true;
+                if (!p.contains("date")) p["date"] = assets::today();
+                for (const std::string& key : sf.fromFile) fromFile.push_back(key);
+                recipeLeftOut = sf.recipeLeftOut;
+                if (auto v = validate_provenance_extras(p, "argument"); !v)
+                    throw CommandError("invalid_argument", v.error().message, v.error().hint);
+            }
+        }
+    }
     // `role` null or "" takes the role back; no `role` keeps the one the entry has.
     const bool dropRole =
         args.contains("role") &&
@@ -1650,6 +1691,14 @@ Json set_provenance(const Ctx&, const Json& args) {
     if (!r) fail("manifest_failed", r.error());
     Json out = Json::object({{"path", path}, {"provenance", p}});
     if (roleRemoved) out["roleRemoved"] = true;
+    if (!fromFile.empty()) {
+        Json info = Json::object({{"fields", fromFile}});
+        if (recipeLeftOut)
+            info["recipe"] =
+                "carried by the file and not recorded: its paths and inputs belong to the project that made it";
+        out["embeddedSource"] = std::move(info);
+    }
+    if (!embedWarnings.empty()) out["warnings"] = embedWarnings;
     return out;
 }
 
@@ -2330,7 +2379,12 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
                 "(it defaults to "
                 "true for origin generated, false otherwise). Example: "
                 "{\"path\":\"assets/music/theme.ogg\",\"origin\":\"imported\","
-                "\"ai\":false,\"license\":\"CC0\",\"source\":\"https://example.com/theme\",\"author\":\"A. Composer\"}",
+                "\"ai\":false,\"license\":\"CC0\",\"source\":\"https://example.com/theme\",\"author\":\"A. "
+                "Composer\"} " FA_COMMAND_DETAILS "A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source "
+                                                  "(docs/ASSETS.md, \"Embedded source\") gives the fields "
+                "you leave out (prompt, model, licence, author...); what you pass wins, and the result's "
+                "`embeddedSource.fields` names "
+                "the ones the file gave. A source that cannot be read is a warning.",
                 Json::parse(R"({"type":"object","properties":{
             "path":{"type":"string","description":"Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project)."},
             "origin":{"type":"string","enum":["generated","imported","original"],"description":"generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game."},

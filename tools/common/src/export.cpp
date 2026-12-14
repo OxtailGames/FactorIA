@@ -1315,6 +1315,9 @@ std::string normalize_export_platform(const std::string& name) {
 
 std::vector<std::string> ExportReport::size_lines() const {
     std::vector<std::string> out;
+    if (assetSourceStripped > 0)
+        out.push_back("Embedded asset source (author, licence, prompt) removed from " +
+                      std::to_string(assetSourceStripped) + " shipped file(s); export.keepAssetSource true keeps it.");
     if (!largestFolders.empty()) {
         std::string line = "Largest folders in the game:";
         for (const ExportSize& f : largestFolders)
@@ -1462,6 +1465,7 @@ Json ExportReport::to_json() const {
     if (!materials.empty()) j["materials"] = materials;
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
+    j["assetSourceStripped"] = assetSourceStripped;
     j["files"] = files;
     auto size_rows = [](const std::vector<ExportSize>& rows) {
         Json a = Json::array();

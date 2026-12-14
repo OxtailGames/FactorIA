@@ -962,3 +962,56 @@ TEST_CASE(
     set_limits(p, R"({"maxVertices": 9})");
     CHECK(p.ok("assets.import", {{"source", repeated}, {"license", "CC0"}})["importer"] == "obj");
 }
+
+TEST_CASE("assets.import: a PNG that carries its source fills the provenance, the explicit arguments win") {
+    AssetsProject p;
+    std::vector<std::uint8_t> png = encode_png(make_image(4, 4, {10, 200, 30, 255}));
+    const Json made = *parse_json(R"({"origin":"generated","ai":true,"author":"File Author","licenseId":"CC-BY-4.0",
+                                       "prompt":"a green tile","caption":"a tile",
+                                       "recipe":{"command":"assets.generate_texture","args":{"path":"assets/t.png"}}})",
+                                  "test");
+    REQUIRE(write_png_source(png, embedded_source_of(made)).ok());
+    const std::string source = art(p, "tile.png", std::string(png.begin(), png.end()));
+
+    const Json r = p.ok("assets.import", {{"source", source}, {"author", "Ana"}, {"license", "CC0-1.0"}});
+    const Json prov = p.manifest()["assets"]["assets/tile.png"]["provenance"];
+    CHECK(prov["author"] == "Ana");  // the argument wins over the file's
+    CHECK(prov["license"] == "CC0-1.0");
+    CHECK(prov["licenseId"] == "CC-BY-4.0");  // only the file has these
+    CHECK(prov["prompt"] == "a green tile");
+    CHECK(prov["caption"] == "a tile");
+    CHECK(prov["origin"] == "generated");
+    CHECK(prov["ai"] == true);
+    CHECK(prov["date"] == assets::today());
+    CHECK_FALSE(prov.contains("recipe"));  // assets.regenerate would run a recipe that is not this project's
+    CHECK(r["provenance"] == prov);
+    REQUIRE(r.contains("embeddedSource"));
+    REQUIRE(r["embeddedSource"].size() == 1);
+    CHECK(r["embeddedSource"][0]["path"] == "assets/tile.png");
+    CHECK(has_text(r["embeddedSource"][0]["fields"], "prompt"));
+    CHECK_FALSE(has_text(r["embeddedSource"][0]["fields"], "author"));
+    CHECK(r["embeddedSource"][0]["recipe"].get<std::string>().find("not recorded") != std::string::npos);
+    CHECK(read_all(p.file("assets/tile.png")) == std::string(png.begin(), png.end()));  // the file keeps its source
+
+    // a file with no source: the old defaults, and no `embeddedSource`
+    const std::string plain = art(p, "plain.png", png_string(make_image(4, 4, {1, 2, 3, 255})));
+    const Json r2 = p.ok("assets.import", {{"source", plain}, {"license", "CC0"}});
+    CHECK_FALSE(r2.contains("embeddedSource"));
+    CHECK(r2["provenance"]["origin"] == "imported");
+}
+
+TEST_CASE("assets.import: a source that cannot be read gives a warning and the file still imports") {
+    AssetsProject p;
+    std::vector<std::uint8_t> png = encode_png(make_image(4, 4, {10, 200, 30, 255}));
+    REQUIRE(png_text_set(png, kPngSourceKey, "{nope").ok());
+    const std::string source = art(p, "broken.png", std::string(png.begin(), png.end()));
+
+    const Json r = p.ok("assets.import", {{"source", source}, {"license", "CC0"}});
+    CHECK(p.exists("assets/broken.png"));
+    CHECK(has_warning(r, "embedded source that cannot be read"));
+    CHECK(has_warning(r, "assets.set_provenance"));
+    CHECK_FALSE(r.contains("embeddedSource"));
+    const Json prov = p.manifest()["assets"]["assets/broken.png"]["provenance"];
+    CHECK(prov["origin"] == "imported");
+    CHECK(prov["license"] == "CC0");
+}

@@ -35,7 +35,9 @@ Checked against the code of this repository:
   to you.
 - **The editor's AI features are the developer's tool, not the shipped game.** When you use the built-in AI with an API,
   your prompts and project context go to the AI provider you chose, under that provider's terms
-  ([AI_PROVIDERS.md](AI_PROVIDERS.md)). Nothing of this is in the exported game.
+  ([AI_PROVIDERS.md](AI_PROVIDERS.md)). Nothing of this is in the exported game: an export also removes the prompt, author
+  and licence a generated or imported file carries inside itself, unless `export.keepAssetSource` is true
+  ([EXPORTING.md](EXPORTING.md#asset-source-and-licence-check)).
 - **Store plugins bring the store's data collection.** Steam, Apple (StoreKit, Game Center, iCloud) and Google Play
   (Billing, Play Games Services) process purchases, achievements, leaderboards and cloud saves in the store's own
   services under the store's privacy policy ([PLATFORM.md](PLATFORM.md); what to answer in the store forms:

@@ -3,7 +3,7 @@
 //
 //   {"factoria": "assetSource/1",
 //    "provenance": {"origin": "generated", "ai": true, "licenseId": "CC0-1.0", ...},   // assets.json `provenance`, without
-//                                                                                      // `recipe` and `extras`
+//                                                                                      // `recipe`, `extras` and `date`
 //    "recipe": {"command": "assets.rasterize_svg", "args": {...}, "inputs": [...]}}    // optional; same as provenance.recipe
 //
 // Where each format keeps it:
@@ -26,13 +26,14 @@
 // or 4 spaces) with the keys in file order, which holds for every file the engine writes; another layout comes back as the same
 // JSON in the nearest of those layouts; a `"extras": {}` the file had before is gone after a write and strip.
 // An export strips the embedded source from the files it ships unless `export.keepAssetSource` is true
-// (fa/tooling/export_settings.h). docs/ASSETS.md ("Provenance and store disclosure") describes the fields.
+// (fa/tooling/export_settings.h); assets.import and assets.set_provenance read it back (provenance_from_file). docs/ASSETS.md ("Provenance and store disclosure") describes the fields.
 #pragma once
 
 #include <cstdint>
 #include <optional>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -44,14 +45,28 @@ namespace fa {
 inline constexpr const char* kAssetSourceFormat = "assetSource/1";
 inline constexpr const char* kPngSourceKey = "factoria.source";  // iTXt keyword of the embedded source in a PNG
 
-// The embedded source of an asset: `provenance` (a copy of the assets.json record without `recipe`, `extras`: the
-// project's own bookkeeping) and `recipe` (null, or the recipe to store; when null a `recipe` inside `provenance` is used).
+// The embedded source of an asset: `provenance` (a copy of the assets.json record without `recipe`, `extras` and `date`: the
+// project's own bookkeeping, and a day that would make the same asset made again on another day a different file) and `recipe` (null, or the recipe to store; when null a `recipe` inside `provenance` is used).
 Json embedded_source_of(const Json& provenance, const Json* recipe = nullptr);
 
 // Reads and checks the text of an embedded source: an object with "factoria": "assetSource/1", a "provenance" object whose
 // licenseId, caption and attribution are valid (fa/tooling/licenses.h), an optional "recipe" object, and no other key.
 // The error names the JSON pointer and how to fix it (unknown keys with a "did you mean").
 Result<Json> parse_embedded_source(std::string_view text);
+
+// What a file's embedded source adds to the record an importer builds from its arguments.
+struct SourceFromFile {
+    Json provenance;                    // the record to keep: the explicit fields, then the ones only the file has
+    std::vector<std::string> fromFile;  // the keys of `provenance` that came from the file, in the file's order
+    bool carried = false;               // the file has an embedded source
+    bool recipeLeftOut = false;  // it has a recipe, which is not recorded (its paths and inputs are another project's)
+    std::string warning;  // not empty: the file has a source that could not be read; `provenance` is `explicitFields`
+};
+// Reads the embedded source of `bytes` (the whole file at `path`: the extension picks the format) and merges it under
+// `explicitFields`: what the caller passed explicitly wins, the file fills in the rest. A file without a source, or of a format
+// that cannot carry one, gives `explicitFields` back. A malformed source is no error: `warning` says why it was left out.
+SourceFromFile provenance_from_file(std::string_view path, std::span<const std::uint8_t> bytes,
+                                    const Json& explicitFields);
 
 // The provenance record to keep in assets.json for a file that carries `embedded` (the whole embedded source, or just its
 // provenance object): every field of `existing` stays (an explicit field in assets.json wins over the embedded one), the

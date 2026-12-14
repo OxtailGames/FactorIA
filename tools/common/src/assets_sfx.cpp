@@ -486,7 +486,7 @@ Json sfx_render_command(const std::string& projectDir, const Json& a) {
         steps.push_back("It peaks at " + std::format("{:.1f}", baked.audio.peakDb) +
                         " dBFS: lower a layer `gain` or the master `normalize` target.");
     steps.push_back("Play it: audio.play(\"" + baked.out +
-                    "\") in a script, or an AudioSource \"clip\". Same patch, same seed, same bytes.");
+                    "\") in a script, or an AudioSource \"clip\". Same patch, seed and path, same bytes.");
     if (loaded.patch.variations.count > 0 && args.variant == 0)
         steps.push_back(rel + " declares " + std::to_string(loaded.patch.variations.count) +
                         " variations: {\"variants\": true} renders them all and shows one row per variant; sfx.bake "
@@ -1296,8 +1296,9 @@ void register_sfx_commands(CommandRegistry& registry, const std::string& project
             "oscillators with envelopes, pitch sweeps and arpeggios, filters, FM and ring modulation, "
             "distortion, bitcrush, delay and reverb; docs/SOUND.md and schemas/sfx.schema.json) and renders "
             "it to mono 16-bit WAV at `out` (default: the patch's path with .wav; a path ending in .ogg "
-            "encodes Ogg Vorbis). No provider, no key, no other program: the same patch, `seed` and options "
-            "give the same bytes on every platform. The sound is levelled to the patch's normalization "
+            "encodes Ogg Vorbis). No provider, no key, no other program: the same patch, `seed`, options and "
+            "path give the same bytes on every platform (the date is not in the file). The sound is levelled to the "
+            "patch's normalization "
             "(default -18 LUFS, peak under -1 dBFS). The file gets provenance and a recipe in assets.json "
             "whose input is the patch, so project.validate warns when the patch changed after the sound was "
             "made and assets.regenerate renders it again. A patch with mistakes fails with `invalid_patch` "
@@ -1328,7 +1329,7 @@ void register_sfx_commands(CommandRegistry& registry, const std::string& project
                                           {"minimum", 0},
                                           {"default", 0},
                                           {"description", "Added to the patch's seed: another take of every noise. The "
-                                                          "same seed always gives the same file."}})},
+                                                          "same seed always gives the same file at the same path."}})},
                    {"freq", number("Transpose the patch so its base pitch (the first pitched layer's pitch.freq) "
                                    "becomes this frequency in Hz. Fixed-frequency oscillators stay.",
                                    20, 20000)},

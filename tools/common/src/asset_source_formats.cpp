@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/asset_source.h"
 #include "util.h"
@@ -95,14 +96,14 @@ Result<std::vector<RiffChunk>> riff_chunks(std::span<const std::uint8_t> b) {
         c.size = le32(b, pos + 4);
         c.dataBegin = pos + 8;
         if (c.size > b.size() - c.dataBegin)
-            return Error{std::format("WAV: chunk '{}' at offset {} claims {} bytes but only {} follow", c.id, pos,
-                                     c.size, b.size() - c.dataBegin),
+            return Error{std::format("WAV: chunk '{}' at offset {} claims {} bytes but only {} follow",
+                                     std::string_view(c.id, 4), pos, c.size, b.size() - c.dataBegin),
                          "The file is cut short or damaged; re-export it."};
         const std::size_t padded = c.size + (c.size & 1);
         if (padded > b.size() - c.dataBegin)
-            return Error{
-                std::format("WAV: chunk '{}' at offset {} has an odd size ({}) and no pad byte", c.id, pos, c.size),
-                "RIFF pads every odd chunk to an even length; re-export the file."};
+            return Error{std::format("WAV: chunk '{}' at offset {} has an odd size ({}) and no pad byte",
+                                     std::string_view(c.id, 4), pos, c.size),
+                         "RIFF pads every odd chunk to an even length; re-export the file."};
         c.end = c.dataBegin + padded;
         out.push_back(c);
         pos = c.end;
@@ -849,10 +850,13 @@ Result<bool> embed_source_for(const std::filesystem::path& file, const Json& pro
                      "Check that the file exists and is not open in another program."};
     Bytes bytes(text->begin(), text->end());
     text.reset();
-    const Bytes before = bytes;
+    // Two copies of the file in memory at most: the size and the hash say whether the bytes changed, no third copy.
+    const std::size_t sizeBefore = bytes.size();
+    const std::string hashBefore = sha256_hex(bytes.data(), bytes.size());
     auto done = embed_source_in_bytes(name, bytes, provenance, recipe);
     if (!done) return done.error();
-    if (bytes == before) return true;  // the file carries this very source already
+    if (bytes.size() == sizeBefore && sha256_hex(bytes.data(), bytes.size()) == hashBefore)
+        return true;  // the file carries this very source already
     std::string err;
     if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
                                     &err))

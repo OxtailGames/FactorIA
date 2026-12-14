@@ -111,6 +111,11 @@ Two settings of the `export` key of `factoria.json`:
 
 - `export.keepAssetSource` (`false` by default): an export strips the embedded source (who made a file, its licence, the
   recipe that made it; [ASSETS.md](ASSETS.md#provenance-and-store-disclosure)) from the asset files it ships. `true` keeps it.
+  What is stripped: the source of every PNG, WAV, Ogg Vorbis, glTF and GLB of the game, whether the file is copied as it is,
+  re-encoded by a converter (`convert`, `atlas`, mesh steps) or rewritten by the export. The stripped copy is written to the
+  export cache (`no-source/<sha256>.<ext>`) and shipped from there: the project's own files are not touched. The report
+  (`assetSourceStripped` in the JSON, a line in the size summary) says how many files lost their source; `0` when
+  `keepAssetSource` is `true` or no file carried one. A file whose source cannot be removed ships as it is, with a warning.
 - `export.licenseCheck` (`"error"` by default): what an export does with the licences recorded in `assets.json`. A wrong
   value is an error naming `factoria.json#/export/licenseCheck` with a "did you mean".
 
