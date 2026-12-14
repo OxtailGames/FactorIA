@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/tooling/assets_search.h"
 #include "fa/tooling/project_graph.h"
 #include "inspector_model.h"
 
@@ -58,7 +59,84 @@ DeleteScanHandle::~DeleteScanHandle() {
     state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
 }
 
+std::string meaning_kind_of_type(std::string_view type) {
+    if (type == "texture" || type == "audio" || type == "font") return std::string(type);
+    if (type == "mesh") return "model";
+    return "";
+}
+
 namespace stdfs = std::filesystem;
+
+MeaningResult run_meaning_search(const std::string& projectDir, const std::string& query, const std::string& type,
+                                 const std::atomic<bool>* cancel) {
+    MeaningResult out;
+    out.query = query;
+    out.type = type;
+    assets_search::Options o;
+    o.query = query;
+    o.kind = meaning_kind_of_type(type);
+    o.limit = assets_search::kMaxLimit;
+    o.cancel = cancel;
+    auto r = assets_search::search(fs::path_from_utf8(projectDir), o);
+    if (!r.ok()) {
+        out.error = r.error().message;
+        return out;
+    }
+    out.cancelled = r->stats.cancelled;
+    out.pending = r->stats.pending;
+    out.matches = r->matches;
+    for (const assets_search::Hit& h : r->hits) {
+        MeaningHit m;
+        m.file.path = h.path;
+        m.file.type = asset_type_of(h.path);
+        if (type != "all" && m.file.type != type) continue;
+        std::error_code ec;
+        const auto sz = stdfs::file_size(fs::path_from_utf8(projectDir) / fs::path_from_utf8(h.path), ec);
+        m.file.size = ec ? 0 : std::uint64_t(sz);
+        m.score = h.score;
+        m.caption = h.caption;
+        // "colour blue (red), name potion": the field and the word of the asset, with the query word when it differs.
+        for (const assets_search::Why& w : h.why) {
+            if (m.why.size() > 160) break;  // the line is one row of the list: the first reasons are the strongest
+            if (!m.why.empty()) m.why += ", ";
+            m.why += w.field + " " + w.word;
+            if (!w.query.empty() && w.query != w.word) m.why += " (" + w.query + ")";
+        }
+        out.hits.push_back(std::move(m));
+    }
+    return out;
+}
+
+void MeaningSearchHandle::start(const std::string& projectDir, const std::string& query, const std::string& type) {
+    cancel();
+    state_ = std::make_shared<MeaningSearch>();
+    std::thread([state = state_, dir = projectDir, query, type] {
+        MeaningResult out = run_meaning_search(dir, query, type, &state->cancel);
+        state->result = std::move(out);
+        state->done.store(true);
+    }).detach();
+}
+
+MeaningResult MeaningSearchHandle::take() {
+    if (!state_) return {};
+    MeaningResult out = std::move(state_->result);
+    state_.reset();
+    return out;
+}
+
+void MeaningSearchHandle::cancel() {
+    if (state_) state_->cancel.store(true);
+    state_.reset();
+}
+
+MeaningSearchHandle::~MeaningSearchHandle() {
+    if (!state_) return;
+    state_->cancel.store(true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
+    while (!state_->done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    state_.reset();  // a search that outlasted the wait ends by itself: the thread holds its own share of the state
+}
 
 ProjectListing scan_project(const std::string& projectDir, std::size_t limit) {
     ProjectListing out;

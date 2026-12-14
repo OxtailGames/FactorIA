@@ -3,6 +3,7 @@
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1817,6 +1818,55 @@ void Editor::at_section_N(AtScript& at) {
             // the document made for the Delete check must not stay in the project the later sections use
             std::error_code ec;
             stdfs::remove(projectDir_ + "/autotest_refs.json", ec);
+        });
+
+        // Search by meaning: the same assets.search the AI calls, on its own thread. A blue and a red picture are written, "blue" finds
+        // the blue one first with the reason, and the sound, the orange picture and the red one are not listed.
+        step(2, [this, project_file] {
+            struct Swatch {
+                const char* name;
+                std::array<unsigned char, 3> rgb;
+            };
+            for (const Swatch& sw : {Swatch{"at_search_blue", {20, 60, 230}}, Swatch{"at_search_red", {220, 20, 20}}}) {
+                Image img;
+                img.width = img.height = 16;
+                img.rgba.assign(16 * 16 * 4, 255);
+                for (size_t i = 0; i < img.rgba.size(); i += 4) {
+                    img.rgba[i] = sw.rgb[0];
+                    img.rgba[i + 1] = sw.rgb[1];
+                    img.rgba[i + 2] = sw.rgb[2];
+                }
+                at_check(save_png(img, project_file(std::string("assets/") + sw.name + ".png")).ok(),
+                         "a picture was written for the search by meaning");
+            }
+            projBrowser_.stale = true;
+        });
+        click_widget("proj:meaning");
+        step(3, [this] { at_check(projBrowser_.byMeaning, "the Meaning checkbox turns the search by meaning on"); });
+        search_for("blue");
+        wait_until([this] { return projBrowser_.meaningReady && at_visible("proj:file:assets/at_search_blue.png"); });
+        step(3, [this] {
+            const MeaningResult& m = projBrowser_.meaning;
+            at_check(m.error.empty() && !m.hits.empty() && m.hits[0].file.path == "assets/at_search_blue.png",
+                     "a search for blue lists the blue picture first");
+            at_check(!m.hits.empty() && m.hits[0].why.find("blue") != std::string::npos,
+                     "...with the reason it matched (its colour)");
+            at_check(!at_visible("proj:file:assets/at_search_red.png") && !at_visible("proj:file:assets/blip.wav") &&
+                         !at_visible("proj:file:assets/autotest_drop.png"),
+                     "...and the red picture, the sound and the orange picture are not listed");
+            at_check(projBrowser_.scans > 0 && stdfs::exists(projectDir_ + "/.factoria/assets-search.json"),
+                     "the features were cached in .factoria/assets-search.json");
+        });
+        snap("editor_project_meaning.png");
+        click_widget("proj:meaning");  // back to the path search: the section's files are listed again
+        step(3, [this] { at_check(!projBrowser_.byMeaning, "the Meaning checkbox turns it off"); });
+        step(2, [this] {
+            projBrowser_.query.search.clear();
+            projBrowser_.meaningJob.cancel();
+            std::error_code ec;
+            stdfs::remove(projectDir_ + "/assets/at_search_blue.png", ec);
+            stdfs::remove(projectDir_ + "/assets/at_search_red.png", ec);
+            projBrowser_.stale = true;
         });
     }
 }

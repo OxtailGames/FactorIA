@@ -585,6 +585,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "assets.list",
                                                    "assets.provenance",
                                                    "assets.review",
+                                                   "assets.search",
                                                    "audio.info",
                                                    "checkpoint.diff",
                                                    "checkpoint.list",

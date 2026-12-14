@@ -53,6 +53,7 @@ const std::vector<std::string> kCore = {
     "script.reload",
     "feedback.report",
     "assets.list",
+    "assets.search",
     "assets.import",
     // topic guides read on demand (skills.list and skills.new stay in the catalog)
     "skills.read",
