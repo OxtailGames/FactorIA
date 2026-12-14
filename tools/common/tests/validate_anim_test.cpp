@@ -455,3 +455,20 @@ TEST_CASE(
     REQUIRE(w);
     CHECK(w->pointer == "/entity/components/Puppet2D/deformations/0/bone");
 }
+
+TEST_CASE("validate: a Puppet2D entry on a bone IK2D turns points at that entry's bone") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(
+        R"({"id":"doll","name":"doll","components":{"Puppet2D":{"deformations":[
+          {"param":"lean","bone":"shin","at":[{"value":1,"rotation":3}]}]}},
+          "children":[{"id":"shin","name":"shin","components":{"Bone2D":{},"IK2D":{}}}]})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    const ValidationIssue* w = find_in(r.warnings, "scenes/main.scene.json", "IK2D on 'shin'");
+    REQUIRE(w);
+    // the message reads ".../deformations/0/bone: bone 'shin' is rotated by IK2D ...": the pointer stops before the colon
+    CHECK(w->pointer == "/entities/2/components/Puppet2D/deformations/0/bone");
+}

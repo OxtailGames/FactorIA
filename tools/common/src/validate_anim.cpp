@@ -436,7 +436,8 @@ void check_puppet2d(const std::string& file, const World& world, const Json& sou
                 // the message holds the entry's pointer ("...: /deformations/1/bone 'x' ..."): the issue points at it
                 std::string tail;
                 const std::size_t at = problem.find(": /deformations");
-                if (at != std::string::npos) tail = problem.substr(at + 2, problem.find(' ', at + 2) - (at + 2));
+                // the pointer ends at a space ("/bone 'x' ...") or a colon ("/bone: IK2D turns it")
+                if (at != std::string::npos) tail = problem.substr(at + 2, problem.find_first_of(" :", at + 2) - (at + 2));
                 if (tail.empty()) tail = "/deformations";
                 report.warnings.push_back({file, own->pointer + kind + tail, problem,
                                            "The engine leaves that entry out and applies the rest. Fix the table with "
