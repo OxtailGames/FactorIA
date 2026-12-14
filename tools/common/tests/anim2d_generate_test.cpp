@@ -907,8 +907,8 @@ TEST_CASE("anim2d.generate attack and hit without IK: the folded legs keep every
                 for (int k = 0; k <= 20; ++k) {
                     CAPTURE(std::string(name));
                     CAPTURE(k);
-                    CHECK(fk.joint(r.bones[std::size_t(bi)], k)[1] ==
-                          doctest::Approx(restY).epsilon(0.0).scale(1.0).epsilon(0.06));
+                    // the keys are rounded to 1e-4: anything past that is a foot that sinks or lifts
+                    CHECK(std::abs(fk.joint(r.bones[std::size_t(bi)], k)[1] - restY) < 0.002);
                 }
                 ++checked;
             }
