@@ -5,6 +5,7 @@
 #include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/text_fit.h"
@@ -26,6 +27,12 @@ namespace fa::render {
 bool entity_active(const World& w, Entity e) { return w.active_in_hierarchy(e) && !w.pending_destroy(e); }
 
 bool entity_active(const World& w, const Frame& f, Entity e) { return entity_active_in_scope(w, f.scopeRoot, e); }
+
+// The Sprite of a CharacterAppearance that is dressed only drives its SpriteAnimator: its layers (children) are what shows.
+static bool is_dressed_driver(const World& world, Entity e) {
+    const CharacterAppearance* c = world.get<CharacterAppearance>(e);
+    return c && c->rt->dressed;
+}
 
 Color inherited_tint(const World& world, const Frame& f, Entity e) {
     if (!f.anyTint) return Color{1, 1, 1, 1};
@@ -1192,7 +1199,8 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
     world.each<Sprite>([&](Entity e, Sprite& s) {
         Slot& sl = slot_of(sprites_, world, e);
         if (sl.state == State::Skip) return;
-        if (sl.state == State::Todo && (!entity_active(world, f, e) || s.color.a <= 0.0f)) {
+        if (sl.state == State::Todo &&
+            (!entity_active(world, f, e) || s.color.a <= 0.0f || is_dressed_driver(world, e))) {
             sl.state = State::Skip;
             return;
         }

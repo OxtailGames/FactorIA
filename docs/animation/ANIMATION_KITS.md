@@ -8,8 +8,9 @@ animation of the kit, so a hat, a shirt and a sword all follow the walk clip of 
 **ramps** and can **hide** other slots (a helmet hides the hair). The same file is read by the game, by the `kit.*` commands
 and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h`.
 
-Status: the file format, its checks and the two rules below (`kit_resolve`, `kit_random`) exist. The runtime
-component that dresses an entity from a kit, the commands and the editor's dress-up panel are in development: see "Commands" at the end.
+Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`) and the `CharacterAppearance` component
+that dresses an entity from a `frames` kit at runtime exist (see "At runtime"). The commands and the editor's dress-up panel
+are in development: see "Commands" at the end. A `rig` kit is read, but `CharacterAppearance` does not dress it yet.
 
 ## The file
 
@@ -107,6 +108,43 @@ Every problem is reported with the file, the JSON pointer and the fix: a duplica
 does not exist (`/items/2/slot`, with a "did you mean"), a `hides` toward an unknown or its own slot, an unknown `mode`, a
 required slot with no item, a bad colour. `parse_kit` lists them all.
 
+## At runtime
+
+The component `CharacterAppearance` dresses an entity from a kit of mode `frames`. Put on ONE entity: a `Sprite` with the kit's
+base sheet (the picture the kit's grid and clips are made for), a `SpriteAnimator` that plays the clips, and a
+`CharacterAppearance {kit, items, ramps, seed, enabled}`. From then on the entity wears one child entity per visible slot, named
+after the slot id (`body`, `hair`), each with a `Sprite` of the item's sheet, drawn from the slot with the lowest `order` to the
+highest. The entity's own `Sprite` is only the driver of the animator: while it is dressed it is not drawn (the layers are).
+
+- **Which items.** `items` is an object slot to item id, `ramps` an object slot to ramp name, as in `kit_resolve`: a required
+  slot left out takes its default, an item that hides a slot hides its layer. When `items` is empty and `seed` is not 0 the
+  appearance is `kit_random(kit, seed)` (the entries of `ramps` are put on top of it): the same seed gives the same character on
+  every machine. `enabled: false` takes the layers away and the entity draws its own `Sprite` again.
+- **Changing equipment from a script.** Assign the whole object: `entity.get("CharacterAppearance").items = {hair: "hair_long", hat: ""};`
+  (an empty id or a missing slot leaves it empty; a helmet that hides the hair makes the hair layer go away, and taking the
+  helmet off brings it back). Only the layers that change are rebuilt, in the next fixed step. `items` and `ramps` are
+  reflected as objects: write a new object, do not edit a key in place.
+- **Sync.** Every layer takes the clip, the time and the frame of the entity's `SpriteAnimator`, also a layer that appears in
+  the middle of a clip (an item put on while walking shows the frame the others show). The system runs right after
+  `update_sprite_animators`, so the layers never lag a step behind. The items' sheets must have the grid of the base sheet (`kit.check`, when it
+  lands, verifies it).
+- **Recolour.** A layer with a ramp is recoloured on the CPU, pixel by pixel, with the same `kit_ramp_color` that `kit.compose`
+  uses. The result is a texture made once per (picture, ramp, file time) and shared by every entity that wears that item with
+  that ramp; textures nobody uses any more are freed (the engine keeps at most 64 unused ones). A picture wider or taller than 4096 pixels is
+  not recoloured (it is drawn as it is, with a message). With no renderer (headless runs, tests) the layers and their order
+  exist, only the recoloured texture is missing: the layer shows the picture as drawn.
+- **The layers are the engine's, not the project's.** They are children of the entity that scripts can see and move, but they are
+  never saved, never in a scene diff or a prefab, and the editor does not show them in the hierarchy or let you pick them. Do not
+  add components to them: they are rebuilt. A layer is a little lower in y than the one behind it (`0.01` per slot) so that
+  the renderer's y sorting keeps the order of the slots. A `Tint` or `Flash` on the entity or an ancestor reaches every layer;
+  `SpriteFx` on the entity's own `Sprite` does not (it is not drawn): put the effect on the layers or use `Tint`/`Flash`.
+- **Problems are said once.** A kit that does not load, an item or ramp the kit does not have and a rig kit are logged once per
+  entity, with the file, what is wrong and a "did you mean". A kit that does not load leaves the entity drawing its own
+  `Sprite`; a wrong entry of `items` is ignored and the rest of the character is dressed. A kit of mode `rig` logs that dressing
+  rigs comes in a later step and does nothing.
+- **Reload.** The kit file and the recoloured pictures are checked for changes once per frame (hot reload): edit the file and the
+  character is rebuilt.
+
 ## Commands (in development)
 
 These three are registered and documented, and answer "not implemented yet" until their bodies land:
@@ -116,4 +154,4 @@ These three are registered and documented, and answer "not implemented yet" unti
 - `kit.compose {kit, out, as?, items?, ramps?, random?, seed?, overwrite?}`: bake the chosen items into one sheet
   (`as: "sheet"`) or build a prefab that wears them (`as: "prefab"`).
 
-The component that dresses an entity from a kit at runtime (kit, items, ramps, seed) and the editor's dress-up panel come after them.
+The rig mode of the component and the editor's dress-up panel come after them.
