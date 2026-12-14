@@ -251,7 +251,10 @@ plays with the same `SpriteAnimator` clips. The entry has a provenance (`kind: "
 any picture it was made of is AI-made) and a recipe (the kit, the resolved appearance with every slot and ramp, the seed, and the
 pictures it read), so `assets.regenerate` remakes the sheet after the kit or its pictures change. The answer has `layers`
 (what was drawn), `hidden`, `appearance`, `sheet` and `undo`: a `kit.restore` call that puts back the old picture and entry, or
-deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it). An existing `out` needs `overwrite: true`.
+deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it, and the files one call replaces may hold 32 MiB
+together: more is "too big to keep for an undo"). An existing `out` needs `overwrite: true`. A sheet under `assets/` also carries its
+recipe inside the PNG, so `assets.regenerate` can remake it from the file alone when its `assets.json` entry is lost (a prefab and
+its pictures only through the recipe in `assets.json`).
 
 #### `as: "prefab"`: bake a prefab
 
@@ -270,8 +273,16 @@ pictures go next to it, named after it (`<out without .prefab.json>`).
   `kit.check` reports it first. A rig kit has no sheet: `as: "sheet"` is an error (`use as: "prefab"`).
 - Every file written (the prefab, the sheet or the pictures) has an `assets.json` entry with the SAME recipe, so
   `assets.regenerate` of any of them remakes all of them with the same bytes. The answer lists them in `written`, and `undo` is
-  one `kit.restore` with `files` that puts every file and entry back (or deletes the new ones). `out` must not be one of the
-  kit's own pictures or its rig prefab, however the path is written (`./assets/x.png`, `assets//x.png`, `assets\x.png`).
+  one `kit.restore` with `files` that puts every file and entry back (or deletes the new ones). `out` (and every file the call
+  writes) must not be ANY picture of the kit, even one this dressing does not read, or its rig prefab, however the path is
+  written (`./assets/x.png`, `assets//x.png`, `assets\x.png`). If the baked sheet next to the prefab (frames) or a picture of
+  `<out>_parts/` already exists, the call needs `overwrite: true` (the error names it) or another `out`.
+- Rig bones become file names: two bones that differ only in upper and lower case (`Arm`, `arm`) are refused (the same file on
+  Windows and macOS), as are the names Windows reserves (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`, with or
+  without an extension) and a name that ends in a dot; rename the bone in the rig prefab and in the kit.
+- Baking again over the same `out` with a dressing that leaves a bone out does not delete that bone's old picture in
+  `<out>_parts/`: the answer has a `warnings` entry naming such pictures (up to 8). They keep the recipe of the earlier call, so
+  `assets.regenerate` on one of them would dress the old appearance again: delete them, or bake to another `out`.
 
 ### `kit.restore {path, png, entry}`
 

@@ -160,6 +160,11 @@ const std::vector<Writer>& project_writers() {
         // a set of pictures: `out` is a folder (judged as a folder, then each file of it)
         {"sprite.generate", "out",
          [](const std::string& p) { return Json{{"kind", "creature_parts"}, {"seed", 1}, {"out", p}}; }},
+        // the undo of a set of files: every path is judged before the first file is changed
+        {"kit.restore", "files",
+         [](const std::string& p) {
+             return Json{{"files", Json::array({Json{{"path", p + ".png"}, {"data", nullptr}, {"entry", nullptr}}})}};
+         }},
     };
     return list;
 }
@@ -427,6 +432,9 @@ TEST_CASE("every path argument the asset commands mark is read or write") {
         const CommandInfo* info = p.registry.info(w.command);
         REQUIRE(info != nullptr);
         REQUIRE(info->inputSchema["properties"].contains(w.argument));
-        CHECK(info->inputSchema["properties"][w.argument].value("x-fa-path", std::string()) == "write");
+        const Json& arg = info->inputSchema["properties"][w.argument];
+        // a list of files marks the `path` of its items
+        const Json& marked = std::string(w.argument) == "files" ? arg["items"]["properties"]["path"] : arg;
+        CHECK(marked.value("x-fa-path", std::string()) == "write");
     }
 }

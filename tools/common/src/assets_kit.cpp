@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 
@@ -36,7 +37,8 @@ Json map_of_strings(const char* what) {
         {{"type", "object"}, {"additionalProperties", Json::object({{"type", "string"}})}, {"description", what}});
 }
 
-constexpr std::uintmax_t kMaxUndoBytes = 8u << 20;  // the picture an undo carries (base64 in the result)
+constexpr std::uintmax_t kMaxUndoBytes = 8u << 20;        // the picture an undo carries (base64 in the result)
+constexpr std::uintmax_t kMaxUndoTotalBytes = 32u << 20;  // all the pictures one undo carries together
 
 std::string kit_path_arg(const char* command, const Json& a, const char* key) {
     if (!a.contains(key) || !a[key].is_string() || a[key].get<std::string>().empty())
@@ -256,16 +258,25 @@ struct FileState {
 
 constexpr std::size_t kMaxUndoFiles = 256;
 
+// `total` adds up the bytes of the files kept so far: all of them together must stay under kMaxUndoTotalBytes.
 // Needs a ProjectRootGuard.
-FileState capture_state(const char* command, const std::string& projectDir, const std::string& rel) {
+FileState capture_state(const char* command, const std::string& projectDir, const std::string& rel,
+                        std::uintmax_t& total) {
     FileState s{rel, nullptr, nullptr};
     const stdfs::path file = project_write_file(projectDir, rel);
     std::error_code ec;
     if (stdfs::is_regular_file(file, ec)) {
-        if (stdfs::file_size(file, ec) > kMaxUndoBytes)
+        const std::uintmax_t size = stdfs::file_size(file, ec);
+        if (size > kMaxUndoBytes)
             fail("invalid_argument",
                  std::string(command) + ": '" + rel + "' exists and is too big to keep for an undo (over 8 MiB).",
                  "Move or delete the file first, or write to another path.");
+        total += size;
+        if (total > kMaxUndoTotalBytes)
+            fail("invalid_argument",
+                 std::string(command) + ": the files it replaces ('" + rel +
+                     "' and those before it) are too big to keep for an undo (over 32 MiB together).",
+                 "Move or delete some of the files first, or write to another path.");
         auto bytes = tooling_detail::read_file(file);
         if (!bytes)
             fail("failed", std::string(command) + ": cannot read the existing '" + rel + "'.",
@@ -308,11 +319,19 @@ Json* find_entity(Json& node, const std::string& name) {
     return nullptr;
 }
 
+// A device name Windows cannot use as a file name, with or without an extension (con, con.png).
+bool windows_reserved_name(const std::string& name) {
+    const std::string stem = to_lower(name.substr(0, name.find('.')));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") return true;
+    return stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '1' &&
+           stem[3] <= '9';
+}
+
 bool plain_file_name(const std::string& name) {
     if (name.empty() || name.size() > 100) return false;
     for (char c : name)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) return false;
-    return name != "." && name != "..";
+    return name != "." && name != ".." && name.back() != '.' && !windows_reserved_name(name);
 }
 
 Json kit_compose_command(const std::string& projectDir, const Json& a) {
@@ -368,6 +387,7 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
     // picture per dressed bone (rig).
     const std::string stem = out.substr(0, out.size() - std::string(".prefab.json").size());
     std::vector<Planned> plan;
+    std::map<std::string, std::string> byLower;  // lower case name -> the bone, to find names that differ only in case
     if (!prefab || !rig) {
         Planned p;
         p.rel = prefab ? stem + ".png" : out;
@@ -376,14 +396,36 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         for (const auto& [bone, layers] : resolved.bones) {
             if (!plain_file_name(bone))
                 fail("invalid_argument", "kit.compose: the bone '" + bone + "' has no name that can be a file name.",
-                     "Use letters, digits, _, - and . in the names of bones that a kit dresses.");
+                     "Use letters, digits, _, - and . in the names of bones that a kit dresses, not a name Windows "
+                     "reserves (con, prn, aux, nul, com1-9, lpt1-9) and not one that ends in a dot.");
+            // two names that differ only in case would be the same file on Windows and macOS
+            const std::string lower = to_lower(bone);
+            if (auto hit = byLower.find(lower); hit != byLower.end())
+                fail("invalid_argument",
+                     "kit.compose: the bones '" + hit->second + "' and '" + bone +
+                         "' differ only in upper and lower case, so both would be written to the picture '" + stem +
+                         "_parts/" + lower + ".png' on Windows and macOS.",
+                     "Rename one of the two bones in the rig prefab (and in the `parts` of the kit) so that the names "
+                     "differ by more than case.");
+            byLower.emplace(lower, bone);
             Planned p;
             p.rel = stem + "_parts/" + bone + ".png";
             plan.push_back(std::move(p));
         }
     }
     for (const Planned& p : plan)
-        if (p.rel != out) check_can_write("kit.compose", projectDir, p.rel, overwrite);
+        if (p.rel != out) {
+            try {
+                check_can_write("kit.compose", projectDir, p.rel, overwrite);
+            } catch (const CommandError& e) {
+                if (e.code != "exists") throw;
+                fail("exists",
+                     "kit.compose: '" + p.rel + "' already exists, and it is " +
+                         (rig ? "one of the pictures" : "the baked sheet") + " next to the prefab '" + out + "' (" +
+                         (rig ? "the pictures of the dressed bones go in <out>_parts/" : "named after it") + ").",
+                     "Pass overwrite: true to replace it, or choose another `out` so the pictures get other names.");
+            }
+        }
 
     auto norm_in = [](const std::string& p) {
         auto n = fs::normalize_checked(p);
@@ -465,8 +507,17 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> written;
     for (const Planned& p : plan) written.push_back(p.rel);
     written.push_back(out);
+    // every picture of the kit counts, not only the ones this appearance reads
+    std::set<std::string> kitFiles = inputs;
+    kitFiles.insert(norm_in(kit->sheet));
+    kitFiles.insert(norm_in(kit->rig));
+    for (const KitItem& item : kit->items) {
+        kitFiles.insert(norm_in(item.sheet));
+        for (const auto& [bone, image] : item.parts) kitFiles.insert(norm_in(image));
+    }
+    kitFiles.erase("");
     for (const std::string& w : written)
-        for (const std::string& in : inputs)
+        for (const std::string& in : kitFiles)
             if (compare_key(in) == compare_key(w))
                 fail("invalid_argument", "kit.compose: `out` '" + w + "' is one of the pictures the kit is made of.",
                      "Write to another path, e.g. assets/hero_red.png: this call would overwrite the art of the kit.");
@@ -506,12 +557,34 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         plan.push_back(std::move(p));
     }
 
+    // pictures of the folder that an earlier call made for bones this appearance no longer dresses
+    std::vector<std::string> stale;
+    bool staleMore = false;
+    if (prefab && rig) {
+        std::set<std::string> mine;
+        for (const Planned& p : plan) mine.insert(to_lower(p.rel));
+        std::error_code ec;
+        std::vector<std::string> names;
+        for (stdfs::directory_iterator it(project_file(projectDir, stem + "_parts"), ec), end; !ec && it != end;
+             it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const std::u8string u8 = it->path().filename().u8string();
+            const std::string name(reinterpret_cast<const char*>(u8.data()), u8.size());
+            if (ends_with(to_lower(name), ".png") && !mine.count(to_lower(stem + "_parts/" + name)))
+                names.push_back(stem + "_parts/" + name);
+        }
+        std::sort(names.begin(), names.end());
+        staleMore = names.size() > 8;
+        stale.assign(names.begin(), names.begin() + std::min<std::size_t>(names.size(), 8));
+    }
+
     // what the undo puts back
     if (plan.size() > kMaxUndoFiles)
         fail("invalid_argument", "kit.compose: the appearance dresses " + std::to_string(plan.size()) + " files.",
              "A kit can dress up to 255 bones at once.");
     std::vector<FileState> before;
-    for (const Planned& p : plan) before.push_back(capture_state("kit.compose", projectDir, p.rel));
+    std::uintmax_t undoBytes = 0;
+    for (const Planned& p : plan) before.push_back(capture_state("kit.compose", projectDir, p.rel, undoBytes));
 
     Json args = recipe_args(a, {{"kit", kitRel}, {"out", out}, {"as", as}, {"random", nullptr}});
     args["items"] = appearance_json(app)["items"];
@@ -577,6 +650,12 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         r["sheet"] = sheet;
     }
     if (prefab) r["written"] = string_list(written);
+    if (!stale.empty())
+        r["warnings"] = Json::array(
+            {"The folder '" + stem + "_parts' also holds " + join(stale, ", ") + (staleMore ? ", ..." : "") +
+             ", which this dressing does not make (a bone it no longer dresses). They keep the recipe of an earlier "
+             "call, so assets.regenerate on one of them dresses the old appearance again: delete them, or bake to "
+             "another `out`."});
     if (!prefab) {
         r["undo"] = Json::object(
             {{"command", "kit.restore"},
@@ -647,7 +726,8 @@ Json kit_restore_files(const std::string& projectDir, const Json& list) {
     require_usable_manifest(projectDir);
     ProjectRootGuard root(projectDir);
     std::vector<FileState> current;
-    for (const FileState& s : wanted) current.push_back(capture_state("kit.restore", projectDir, s.rel));
+    std::uintmax_t redoBytes = 0;
+    for (const FileState& s : wanted) current.push_back(capture_state("kit.restore", projectDir, s.rel, redoBytes));
     Json written = Json::array();
     int deleted = 0;
     for (const FileState& s : wanted) {
@@ -759,7 +839,8 @@ void register_kit_commands(CommandRegistry& registry, const std::string& project
             "the same grid and the same clips (names and frame counts) as the kit's base `sheet`; the answer names the "
             "items "
             "and the clips that differ. Mode \"rig\": every key of an item's `parts` must be a bone of the kit's `rig` "
-            "prefab, and its picture must exist. A WARNING (not a problem) says an item with colour ramps has art that "
+            "prefab, and its picture must exist; the pictures of one bone from items of different slots must have one "
+            "size (kit.compose stacks them). A WARNING (not a problem) says an item with colour ramps has art that "
             "is neither "
             "grey nor in the colours of one ramp: the recolour by lightness would give odd colours. "
             "project.validate lists the same problems of every *.kit.json. Result: {path, mode, ok, problems: "

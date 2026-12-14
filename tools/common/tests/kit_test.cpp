@@ -709,3 +709,188 @@ TEST_CASE(
     CHECK_FALSE(p.exists("prefabs/z.prefab.json"));
     CHECK_FALSE(p.exists("prefabs/z_parts/head.png"));
 }
+
+namespace {
+
+// A rig kit over a prefab with the bones `bones` (each with its `_art` sprite); item "a" dresses every one of them with the
+// picture of a 4x4 square.
+struct BonesKitProject : KitProject {
+    explicit BonesKitProject(const std::vector<std::string>& bones) {
+        Json children = Json::array();
+        Json parts = Json::object();
+        for (const std::string& b : bones) {
+            children.push_back(Json{
+                {"name", b},
+                {"components", {{"Bone2D", {{"length", 1}}}}},
+                {"children",
+                 Json::array({Json{{"name", b + "_art"}, {"components", {{"Sprite", {{"texture", "x.png"}}}}}}})}});
+            parts[b] = "assets/torso4.png";
+        }
+        write_png(file("assets/torso4.png"), make_image(4, 4, {10, 20, 30, 255}));
+        write_all(file("prefabs/many.prefab.json"),
+                  Json{{"format", "factoria.prefab/1"}, {"entity", {{"name", "many"}, {"children", children}}}}.dump());
+        write_all(file("assets/kits/many.kit.json"),
+                  Json{{"format", "factoria.kit/1"},
+                       {"mode", "rig"},
+                       {"rig", "prefabs/many.prefab.json"},
+                       {"slots", Json::array({Json{{"id", "body"}, {"order", 0}, {"required", true}}})},
+                       {"items", Json::array({Json{{"id", "a"}, {"slot", "body"}, {"parts", parts}}})}}
+                      .dump());
+    }
+};
+
+CommandResult compose_many(const AssetsProject& p, const std::string& out) {
+    return p.call("kit.compose",
+                  {{"kit", "assets/kits/many.kit.json"}, {"as", "prefab"}, {"out", out}, {"overwrite", true}});
+}
+
+}  // namespace
+
+TEST_CASE("kit.compose rig: two bones that differ only in case, and bones named like a Windows device, are refused "
+          "before anything is written") {
+    {
+        BonesKitProject p({"Arm", "arm"});
+        const CommandResult r = compose_many(p, "prefabs/baked.prefab.json");
+        REQUIRE_FALSE(r.ok);
+        const std::string msg = r.error["message"].get<std::string>();
+        CHECK(msg.find("'Arm'") != std::string::npos);
+        CHECK(msg.find("'arm'") != std::string::npos);
+        CHECK(msg.find("upper and lower case") != std::string::npos);
+        CHECK(r.error["hint"].get<std::string>().find("Rename") != std::string::npos);
+        CHECK_FALSE(p.exists("prefabs/baked.prefab.json"));
+        CHECK_FALSE(p.exists("prefabs/baked_parts/Arm.png"));
+    }
+    for (const char* bone : {"con", "CON.x", "aux", "nul", "prn", "com1", "LPT9", "head."}) {
+        CAPTURE(bone);
+        BonesKitProject p({bone});
+        const CommandResult r = compose_many(p, "prefabs/baked.prefab.json");
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["message"].get<std::string>().find("no name that can be a file name") != std::string::npos);
+        CHECK(r.error["hint"].get<std::string>().find("Windows") != std::string::npos);
+        CHECK_FALSE(p.exists("prefabs/baked.prefab.json"));
+    }
+    BonesKitProject ok({"com10", "conx", "arm"});  // names that merely look like them are fine
+    CHECK(compose_many(ok, "prefabs/baked.prefab.json").ok);
+}
+
+TEST_CASE("kit.compose rig: pictures of a bone the new dressing leaves out are named in a warning") {
+    RigKitProject p;
+    write_all(p.file("assets/kits/doll5.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+  "slots":[{"id":"body","order":0,"required":true},{"id":"hair","order":3}],
+  "items":[{"id":"b","slot":"body","parts":{"torso":"assets/torso.png"}},
+           {"id":"h","slot":"hair","parts":{"head":"assets/hair4.png"}}]})");
+    const Json first = p.ok("kit.compose", {{"kit", "assets/kits/doll5.kit.json"},
+                                            {"items", {{"hair", "h"}}},
+                                            {"as", "prefab"},
+                                            {"out", "prefabs/d5.prefab.json"}});
+    CHECK_FALSE(first.contains("warnings"));
+    const Json second = p.ok("kit.compose", {{"kit", "assets/kits/doll5.kit.json"},
+                                             {"as", "prefab"},
+                                             {"out", "prefabs/d5.prefab.json"},
+                                             {"overwrite", true}});
+    REQUIRE(second.contains("warnings"));
+    const std::string w = second["warnings"][0].get<std::string>();
+    CHECK(w.find("prefabs/d5_parts/head.png") != std::string::npos);
+    CHECK(w.find("prefabs/d5_parts/torso.png") == std::string::npos);
+    CHECK(w.find("assets.regenerate") != std::string::npos);
+}
+
+TEST_CASE("kit.compose: `out` is refused when it is ANY picture of the kit, not only the ones this dressing reads") {
+    KitProject p;
+    // the default dressing reads body.png only; helmet.png is an item the call does not use
+    const CommandResult r = p.call(
+        "kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"out", "assets/helmet.png"}, {"overwrite", true}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("pictures the kit is made of") != std::string::npos);
+    CHECK(read_png(p.file("assets/helmet.png")).width == 16);
+}
+
+TEST_CASE("kit.compose as prefab: an existing baked sheet next to the prefab says so and how to go on") {
+    KitProject p;
+    write_png(p.file("prefabs/hero.png"), make_image(4, 4));
+    const CommandResult r = p.call(
+        "kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"as", "prefab"}, {"out", "prefabs/hero.prefab.json"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("the baked sheet next to the prefab") != std::string::npos);
+    CHECK(r.error["hint"].get<std::string>().find("overwrite: true") != std::string::npos);
+    CHECK(r.error["hint"].get<std::string>().find("another `out`") != std::string::npos);
+    CHECK_FALSE(p.exists("prefabs/hero.prefab.json"));
+}
+
+TEST_CASE("kit.compose: the undo of one call stays under 32 MiB in all") {
+    BonesKitProject p({"a", "b", "c", "d"});
+    REQUIRE(compose_many(p, "prefabs/baked.prefab.json").ok);
+    // five files of 7 MiB (the limit of one is 8 MiB) are 35 MiB
+    const std::string big(7u << 20, 'x');
+    for (const char* f : {"prefabs/baked.prefab.json", "prefabs/baked_parts/a.png", "prefabs/baked_parts/b.png",
+                          "prefabs/baked_parts/c.png", "prefabs/baked_parts/d.png"})
+        write_all(p.file(f), big);
+    const CommandResult r = compose_many(p, "prefabs/baked.prefab.json");
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("too big to keep for an undo") != std::string::npos);
+    CHECK(read_all(p.file("prefabs/baked_parts/a.png")).size() == big.size());  // nothing was written
+    // one file fewer: 28 MiB, accepted
+    write_png(p.file("prefabs/baked_parts/d.png"), make_image(4, 4));
+    CHECK(compose_many(p, "prefabs/baked.prefab.json").ok);
+}
+
+TEST_CASE("kit.restore files: every kind of wrong list is refused with its pointer and changes nothing") {
+    KitProject p;
+    write_all(p.file("assets/keep.png"), "keep");
+    const std::string pngB64 = "iVBORw0KGgo=";  // the PNG signature
+    auto refused = [&](const Json& files, const std::string& pointerPart, const std::string& text) {
+        CAPTURE(files.dump().substr(0, 200));
+        const CommandResult r = p.call("kit.restore", {{"files", files}});
+        REQUIRE_FALSE(r.ok);
+        const std::string msg = r.error["message"].get<std::string>();
+        CHECK(msg.find(pointerPart) != std::string::npos);
+        CHECK(msg.find(text) != std::string::npos);
+        CHECK(read_all(p.file("assets/keep.png")) == "keep");
+        CHECK_FALSE(p.exists("assets/new.png"));
+    };
+    auto item = [](const char* path, Json data, Json entry = nullptr) {
+        return Json{{"path", path}, {"data", data}, {"entry", entry}};
+    };
+    // listed twice, also with another spelling or case
+    refused(Json::array({item("assets/new.png", pngB64), item("assets/NEW.png", nullptr)}), "/files/1/path",
+            "listed twice");
+    // more than 256
+    Json many = Json::array();
+    for (int i = 0; i < 257; ++i) many.push_back(item(("assets/m" + std::to_string(i) + ".png").c_str(), nullptr));
+    refused(many, "/files", "1 to 256");
+    // data that is not base64 text, and not a PNG
+    refused(Json::array({item("assets/new.png", 5)}), "/files/0/data", "");
+    refused(Json::array({item("assets/new.png", "aGVsbG8gd29ybGQ=")}), "/files/0/data", "PNG");
+    // a path outside the project
+    CommandResult r = p.call("kit.restore", {{"files", Json::array({item("../outside.png", nullptr)})}});
+    CHECK_FALSE(r.ok);
+    r = p.call("kit.restore",
+               {{"files", Json::array({item("assets/new.png", pngB64), item("../outside.png", nullptr)})}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(p.exists("assets/new.png"));
+    CHECK_FALSE(stdfs::exists(stdfs::path(p.dir).parent_path() / "outside.png"));
+}
+
+TEST_CASE("kit.compose: the picture carries its recipe, so assets.regenerate remakes it without an assets.json entry") {
+    KitProject p;
+    p.ok("kit.compose",
+         {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/hero.png"}});
+    const std::string bytes = read_all(p.file("assets/hero.png"));
+    Json m = p.manifest();
+    m["assets"].erase("assets/hero.png");
+    write_all(p.file("assets.json"), m.dump(2));
+    write_all(p.file("assets/hero.png"), bytes + "");  // untouched copy
+    const Json r = p.ok("assets.regenerate", {{"path", "assets/hero.png"}});
+    CHECK(r["count"] == 1);
+    CHECK(r.dump().find("text chunk") != std::string::npos);
+    CHECK(read_all(p.file("assets/hero.png")) == bytes);
+    // a prefab's pictures are not run from a picture: the recipe in assets.json does it
+    p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"as", "prefab"}, {"out", "assets/p.prefab.json"}});
+    m = p.manifest();
+    m["assets"].erase("assets/p.png");
+    write_all(p.file("assets.json"), m.dump(2));
+    const CommandResult refused = p.call("assets.regenerate", {{"path", "assets/p.png"}});
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.dump().find("assets.regenerate on the prefab") != std::string::npos);
+}

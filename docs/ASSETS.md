@@ -27,7 +27,7 @@ and `factoria export` treat it (import settings).
 - [Assets: animations written as code](assets/ASSETS_ANIMATE_SVG.md): assets.animate_svg: SVG animations baked into sprite sheets.
 - [Assets: a 3D model as a sprite sheet](assets/ASSETS_BAKE_DIRECTIONS.md): assets.bake_directions: a model drawn from 1 to 16 directions into sprite sheets.
 - [Assets: checking, choosing and store art](assets/ASSETS_REVIEW.md): Sheets, contact sheets, candidates, art checks, reviews, the icon and store capsules.
-- [Assets: procedural sprites](assets/ASSETS_SPRITES.md): sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, variants on a review sheet.
+- [Assets: procedural sprites](assets/ASSETS_SPRITES.md): sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, variants on a review sheet, and `creature_parts` (a folder of pictures, one per bone of a 2D rig).
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.
 - [Assets: importing Tiled and LDtk maps](assets/ASSETS_IMPORT_MAPS.md): scene.import_map: maps into scene files, objects to prefabs, LDtk rules, importing again without losing engine edits.
 - [Assets: import limits](assets/ASSETS_IMPORT_LIMITS.md): The size limits every importer checks before it allocates (`importLimits`).
@@ -190,8 +190,9 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
   trusted far less than a recipe in assets.json, and `assets.regenerate` refuses it with `unsafe_recipe` (the error names the
   JSON pointer into the recipe) unless all of this holds:
   - its command is one of `assets.bake_sheet`, `assets.slice_sheet`, `assets.rasterize_svg`, `assets.generate_texture`,
-    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon`, `assets.bake_directions`, `image.bake` or
-    `image.tileset.extract`. `assets.draw_capsules` and `vector.to_rig`
+    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon`, `assets.bake_directions`, `image.bake`,
+    `image.tileset.extract`, `sprite.generate` or `kit.compose` (`as: "sheet"`; with `as: "prefab"` it writes a prefab and
+    pictures that one picture does not name, so use the recipe in assets.json). `assets.draw_capsules` and `vector.to_rig`
     write the chunk too and `assets.inspect` shows it, but their output names are not settled by the arguments of one
     picture (every `store/capsules/**` name, a rig's prefab and parts), so regenerate says to run them yourself with the
     arguments it prints;

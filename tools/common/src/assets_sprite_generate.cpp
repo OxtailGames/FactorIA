@@ -1,5 +1,5 @@
 // sprite.generators, sprite.generate and sprite.restore (docs/assets/ASSETS_SPRITES.md): small pixel-art pictures drawn by our own
-// generators (creature, fish, ship, plant, face) from a seed. The families are in sprite_gen_*.cpp behind the table of
+// generators (creature, fish, ship, plant, face, creature_parts) from a seed. The families are in sprite_gen_*.cpp behind the table of
 // sprite_gen_internal.h; this file is the commands: the arguments, the files, the recipe, the variants and the undo.
 #include <algorithm>
 #include <array>
@@ -430,8 +430,23 @@ struct PartsState {
     Json previous = nullptr;  // its previous provenance
 };
 
+// Removes the folder of the file `rel` when it is empty (a set that did not exist before, taken back); never `assets/` itself.
+void remove_folder_if_empty(const std::string& projectDir, const std::string& rel) {
+    const std::string folder = fs::parent(rel);
+    if (folder.empty() || folder == "assets") return;
+    try {
+        std::error_code ec;
+        const stdfs::path dir = project_write_file(projectDir, folder);
+        if (stdfs::is_directory(dir, ec) && stdfs::is_empty(dir, ec)) stdfs::remove(dir, ec);
+    } catch (const CommandError&) {
+    } catch (const stdfs::filesystem_error&) {
+    }
+}
+
 // Puts back the files of `states` that were already written (a failure part way through a set), for the error message.
-void roll_back(const std::string& projectDir, const std::vector<PartsState>& states, std::size_t written) {
+// Returns the files it could not put back (empty: all are back).
+std::string roll_back(const std::string& projectDir, const std::vector<PartsState>& states, std::size_t written) {
+    std::string left;
     for (std::size_t i = 0; i < written; ++i) {
         try {
             RestoreItem item;
@@ -442,9 +457,14 @@ void roll_back(const std::string& projectDir, const std::vector<PartsState>& sta
             const Prepared prep{project_write_file(projectDir, item.rel), nullptr};
             bool deleted = false;
             (void)apply_restore(projectDir, item, prep, deleted);
+            if (deleted) remove_folder_if_empty(projectDir, item.rel);
         } catch (const CommandError&) {
+            left += (left.empty() ? "" : ", ") + states[i].rel;
+        } catch (const stdfs::filesystem_error&) {
+            left += (left.empty() ? "" : ", ") + states[i].rel;
         }
     }
+    return left;
 }
 
 std::string last_component(const std::string& rel) {
@@ -523,12 +543,13 @@ Json generate_parts(const std::string& projectDir, const Request& r) {
         try {
             write_sprite(projectDir, paths[i], pngs[i], provenance);
         } catch (const CommandError& e) {
-            roll_back(projectDir, states, i + 1);
+            const std::string left = roll_back(projectDir, states, i + 1);
             throw CommandError(
                 e.code,
-                std::format("sprite.generate: the file {} of {} ('{}') failed: {} The files already written "
-                            "were put back as they were.",
-                            i + 1, parts.size(), paths[i], e.what()),
+                std::format("sprite.generate: the file {} of {} ('{}') failed: {} {}", i + 1, parts.size(), paths[i],
+                            e.what(),
+                            left.empty() ? "The files already written were put back as they were."
+                                         : "These files could not be put back and are left as written: " + left + "."),
                 e.hint);
         }
     }
@@ -736,7 +757,20 @@ Json restore_command(const std::string& projectDir, const Json& a) {
         Json files = Json::array(), undo = Json::array();
         for (std::size_t i = 0; i < items.size(); ++i) {
             bool deleted = false;
-            const Json previous = apply_restore(projectDir, items[i], prepared[i], deleted);
+            Json previous;
+            try {
+                previous = apply_restore(projectDir, items[i], prepared[i], deleted);
+            } catch (const CommandError& e) {
+                std::string done;
+                for (std::size_t k = 0; k < i; ++k) done += (done.empty() ? "" : ", ") + items[k].rel;
+                throw CommandError(
+                    e.code,
+                    std::format("sprite.restore: the file {} of {} ('{}') failed: {} {}", i + 1, items.size(),
+                                items[i].rel, e.what(),
+                                done.empty() ? "No file was changed before it." : "Already put back: " + done + "."),
+                    e.hint);
+            }
+            if (deleted) remove_folder_if_empty(projectDir, items[i].rel);
             files.push_back(Json::object({{"path", items[i].rel}, {"restored", !deleted}, {"deleted", deleted}}));
             undo.push_back(restore_args_of(items[i].rel, prepared[i].current, previous));
         }
@@ -787,8 +821,8 @@ void register_sprite_commands(CommandRegistry& registry, const std::string& proj
         info.category = "assets";
         info.readOnly = false;
         info.summary =
-            "Draw a procedural pixel-art sprite (creature, fish, ship, plant or face) from a seed, or 2..16 "
-            "variants on a review sheet to choose from; kind creature_parts writes a folder with one picture "
+            "Draw a procedural pixel-art sprite (creature, fish, ship, plant, face or creature_parts) from a seed, or "
+            "2..16 variants on a review sheet to choose from; creature_parts writes a folder with one picture "
             "per bone of a 2D rig template.";
         info.description =
             "Draws a picture with one of our own generators (sprite.generators lists the kinds and "

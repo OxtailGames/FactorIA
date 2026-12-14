@@ -199,8 +199,8 @@ TEST_CASE("creature_parts: count and seeds are refused, and out must be a folder
 }
 
 TEST_CASE("creature_parts sweep: smallest and largest size, every template, several seeds") {
-    AssetsProject p;
-    for (const std::string& id : rig2d_template_ids())
+    for (const std::string& id : rig2d_template_ids()) {
+        AssetsProject p;  // one project per template: assets.json is read and written on every file
         for (int size : {32, 33, 128})
             for (int seed : {1, 2}) {
                 CAPTURE(id);
@@ -218,4 +218,67 @@ TEST_CASE("creature_parts sweep: smallest and largest size, every template, seve
                     CHECK(img.height <= 512);
                 }
             }
+    }
+}
+
+TEST_CASE("creature_parts: assets.regenerate from a file with no assets.json entry takes its siblings and refuses a "
+          "foreign file of the folder") {
+    AssetsProject p;
+    const Json r = p.ok("sprite.generate", parts_args("bird", 4, "assets/c/bird"));
+    const std::string before = bytes_hash(p, r);
+    Json m = p.manifest();
+    m["assets"] = Json::object();  // every entry lost: only the recipes inside the pictures are left
+    write_all(p.file("assets.json"), m.dump(2));
+    const Json again = p.ok("assets.regenerate", Json::object({{"path", "assets/c/bird/wing_l.png"}}));
+    CHECK(again["count"] == 1);
+    CHECK(p.manifest()["assets"].contains("assets/c/bird/head.png"));
+    CHECK(bytes_hash(p, r) == before);
+
+    // a picture of the folder that is not part of this set (another recipe): the run would replace it, so it is refused
+    Json other = parts_args("bird", 5, "assets/c/elsewhere");
+    other["kind"] = "creature";
+    other["out"] = "assets/c/elsewhere.png";
+    other.erase("params");
+    p.ok("sprite.generate", other);
+    const std::string victim = files_of(r).front();
+    REQUIRE(victim != "assets/c/bird/wing_l.png");
+    write_all(p.file(victim), read_all(p.file("assets/c/elsewhere.png")));
+    m = p.manifest();
+    m["assets"] = Json::object();
+    write_all(p.file("assets.json"), m.dump(2));
+    const std::string foreign = read_all(p.file(victim));
+    const CommandResult refused = p.call("assets.regenerate", Json::object({{"path", "assets/c/bird/wing_l.png"}}));
+    REQUIRE_FALSE(refused.ok);
+    CHECK(refused.error["code"] == "unsafe_recipe");
+    CHECK(read_all(p.file(victim)) == foreign);
+}
+
+TEST_CASE("sprite.restore files: an invalid item changes no file, and a failure part way names the files put back") {
+    AssetsProject p;
+    const Json made = p.ok("sprite.generate", parts_args("chain", 1, "assets/c/chain"));
+    const std::string was = bytes_hash(p, made);
+    Json files = made["undo"]["args"]["files"];
+    REQUIRE(files.size() >= 2);
+    files.push_back(Json{{"path", "assets/c/chain/zzz.png"}, {"png", "not a png"}, {"provenance", nullptr}});
+    const CommandResult bad = p.call("sprite.restore", Json::object({{"files", files}}));
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error["message"].get<std::string>().find("/files/") != std::string::npos);
+    CHECK(bytes_hash(p, made) == was);  // nothing was deleted
+    // a path outside assets/ is refused the same way
+    files.erase(files.size() - 1);
+    files.push_back(Json{{"path", "other/x.png"}, {"png", nullptr}, {"provenance", nullptr}});
+    CHECK_FALSE(p.call("sprite.restore", Json::object({{"files", files}})).ok);
+    CHECK(bytes_hash(p, made) == was);
+}
+
+TEST_CASE(
+    "creature_parts: undoing a new set removes its folder when it is empty, and not when it holds something else") {
+    AssetsProject p;
+    const Json a = p.ok("sprite.generate", parts_args("chain", 1, "assets/c/gone"));
+    p.ok("sprite.restore", a["undo"]["args"]);
+    CHECK_FALSE(p.exists("assets/c/gone"));
+    const Json b = p.ok("sprite.generate", parts_args("chain", 1, "assets/c/kept"));
+    write_all(p.file("assets/c/kept/notes.txt"), "mine");
+    p.ok("sprite.restore", b["undo"]["args"]);
+    CHECK(p.exists("assets/c/kept/notes.txt"));
 }
