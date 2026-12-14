@@ -947,6 +947,8 @@ struct WebServer::Impl {
         eo.outDir = (projectPath / "build" / "serve-web" / (target == 0 ? "a" : "b")).generic_string();
         eo.playerBinary = opts.playerBinary;
         eo.allowPlayerMismatch = opts.allowPlayerMismatch;
+        eo.checkLicenses =
+            false;  // Play on phone is a test build: assets.check_licenses and a real export check licences
         eo.buildSourceRoot = opts.buildSourceRoot;
         auto r = export_project(eo);
         std::unique_lock<std::mutex> lock(m);

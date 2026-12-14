@@ -161,7 +161,17 @@ void Editor::draw_phone_window() {
         ImGui::TextColored(color, "%s", phone_state_line(st).c_str());
         at_track("phone:state");
         if (st.state == "failed" && !st.hint.empty()) ImGui::TextUnformatted(st.hint.c_str());
-        for (const std::string& w : st.warnings) ImGui::TextColored(kStatusWarn, "%s", w.c_str());
+        // A long list of warnings must not push the address and the buttons off the window: three lines, the rest folded.
+        constexpr size_t kShownWarnings = 3;
+        for (size_t i = 0; i < st.warnings.size() && i < kShownWarnings; ++i)
+            ImGui::TextColored(kStatusWarn, "%s", st.warnings[i].c_str());
+        if (st.warnings.size() > kShownWarnings) {
+            ImGui::TextColored(kStatusWarn, "... and %zu more warnings", st.warnings.size() - kShownWarnings);
+            std::string all;
+            for (size_t i = kShownWarnings; i < st.warnings.size(); ++i)
+                all += (all.empty() ? "" : "\n") + st.warnings[i];
+            ImGui::SetItemTooltip("%s", all.c_str());
+        }
         ImGui::Spacing();
 
         if (st.lanUrls.size() > 1) {

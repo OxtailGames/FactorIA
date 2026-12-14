@@ -43,15 +43,16 @@ std::optional<std::string> guess_license_id(const std::string& text);
 std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std::vector<std::string>& files,
                                                  bool commercial);
 
-// "path: message" lines of the findings, for errors and warnings; `fixHint` ends the text with how to fix them.
+// "path (assets.json#pointer): message" lines of the findings, for errors and warnings; at most `maxLines` of them, then
+// a line that says how many more there are.
 std::string format_license_findings(const std::vector<LicenseFinding>& findings, std::size_t maxLines = 12);
 
 // The credits object (docs/EXPORTING.md "Credits file"): {format, groups[{title, kind "author"|"ai", lines[], assets[]}],
 // software[{name, license, url, usedFor}], noticesFile, uncredited}. `files` as for check_asset_licenses.
 Json build_credits(const Json& manifest, const std::vector<std::string>& files);
 
-// The project's files for these two (project-relative, forward slashes, sorted): everything under the project folder
-// except folders starting with '.', node_modules and build/.
+// The project's files for these two (project-relative, forward slashes, sorted): the files an export ships (export.exclude,
+// dev-only folders, hidden names and the folders of earlier exports are left out).
 std::vector<std::string> credit_files_of(const std::string& projectDir);
 
 void register_credits_commands(CommandRegistry& registry, const std::string& projectDir);

@@ -13,6 +13,7 @@
 #include "fa/tooling/licenses.h"
 #include "fa/tooling/notices.h"
 #include "fa/tooling/project_fs.h"
+#include "export_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -55,7 +56,40 @@ struct AssetLicense {
     std::optional<LicenseInfo> info;   // from licenseId, else guessed from the text
     std::string guessed;               // the id guessed from the text when licenseId is empty
     bool idInvalid = false;
+    // Words of the licence text or id the table does not know ("CC BY-NC 3.0", "CC-BY-NC-ND-4.0"): what the terms say.
+    bool nc = false, nd = false, sa = false;
+    std::string ncGuess;  // "CC-BY-NC-ND-3.0": the id the words describe
 };
+
+// The words of `text` that name a restriction. "NC", "NonCommercial" and "non-commercial" forbid a sold game; "ND" and
+// "NoDerivs"/"NoDerivatives" and "SA"/"ShareAlike" are the other Creative Commons conditions. Only words count, so
+// "Financial" or "Sand" mean nothing.
+void read_license_words(AssetLicense& a, const std::string& text) {
+    std::vector<std::string> words;
+    std::string cur;
+    for (char c : text) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.')
+            cur += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (!cur.empty())
+            words.push_back(std::move(cur)), cur.clear();
+    }
+    if (!cur.empty()) words.push_back(std::move(cur));
+    std::string version;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        if (w == "nc" || w == "noncommercial" || (w == "non" && i + 1 < words.size() && words[i + 1] == "commercial"))
+            a.nc = true;
+        else if (w == "nd" || w == "noderivs" || w == "noderivatives")
+            a.nd = true;
+        else if (w == "sa" || w == "sharealike")
+            a.sa = true;
+        else if (!w.empty() && std::isdigit(static_cast<unsigned char>(w[0])) && version.empty())
+            version = w;
+    }
+    if (!a.nc) return;
+    a.ncGuess = std::string("CC-BY-NC") + (a.nd ? "-ND" : "") + (a.sa ? "-SA" : "") +
+                (version.empty() ? std::string() : "-" + version);
+}
 
 std::vector<AssetLicense> assets_of(const Json& manifest, const std::vector<std::string>& files) {
     std::vector<AssetLicense> out;
@@ -79,9 +113,12 @@ std::vector<AssetLicense> assets_of(const Json& manifest, const std::vector<std:
             if (!a.licenseId.empty()) {
                 a.info = license_info(a.licenseId);
                 a.idInvalid = !a.info.has_value();
+                if (a.idInvalid) read_license_words(a, a.licenseId);
             } else if (auto g = guess_license_id(a.licenseText)) {
                 a.guessed = *g;
                 a.info = license_info(*g);
+            } else {
+                read_license_words(a, a.licenseText);
             }
         }
         out.push_back(std::move(a));
@@ -174,7 +211,25 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
                 fix_of(a, "<SPDX id, e.g. CC0-1.0>"));
             continue;
         }
+        // A licence the table does not know whose words forbid a sold game (or limit it): said as the known ones are.
+        auto by_words = [&](const std::string& shown) {
+            if (!a.nc && !a.nd && !a.sa) return;
+            const std::string what = "'" + shown + "' reads as " + a.ncGuess + " (guessed from its words)";
+            if (a.nc && commercial)
+                add("error", "forbidsUse", base + (a.licenseId.empty() ? "/license" : "/licenseId"),
+                    what + ", which does not allow a game that is sold: replace the asset, get a commercial licence "
+                           "and record it (LicenseRef-Proprietary), or call the game non-commercial",
+                    fix_of(a, "LicenseRef-Proprietary"));
+            if (a.sa)
+                add("warning", "shareAlike", base + "/license",
+                    what + " is share-alike: ask a lawyer before you sell the game, or pick another asset",
+                    fix_of(a, a.ncGuess));
+            if (a.nd)
+                add("warning", "noDerivatives", base + "/license",
+                    what + " allows the asset only as it is: check what the game does with it", fix_of(a, a.ncGuess));
+        };
         if (a.idInvalid) {
+            by_words(a.licenseId);
             auto r = validate_license_id(a.licenseId);
             add("warning", "unknownLicense", base + "/licenseId",
                 r.ok() ? "unknown licence id '" + a.licenseId + "'" : r.error().message + " " + r.error().hint,
@@ -183,6 +238,7 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
         }
         if (a.licenseId.empty() && a.guessed.empty()) {
             // Terms of an asset a provider made or one made by hand ("OpenAI terms: ...") are the game's own business.
+            by_words(a.licenseText);
             const std::string origin = text_of(*a.provenance, "origin");
             if (origin != "generated" && origin != "original")
                 add("warning", "unknownLicense", base + "/license",
@@ -319,32 +375,25 @@ Json build_credits(const Json& manifest, const std::vector<std::string>& files) 
 }
 
 std::vector<std::string> credit_files_of(const std::string& projectDir) {
-    std::vector<std::string> out;
-    std::error_code ec;
-    const stdfs::path root = fs::path_from_utf8(projectDir);
-    for (stdfs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        const stdfs::path rel = stdfs::relative(it->path(), root, ec);
-        if (ec) break;
-        const std::string name = fs::path_to_utf8(rel.filename());
-        const bool top = rel.parent_path().empty();
-        if (it->is_directory(ec)) {
-            if ((!name.empty() && name[0] == '.') || name == "node_modules" || (top && name == "build"))
-                it.disable_recursion_pending();
-            continue;
-        }
-        if (it->is_regular_file(ec)) out.push_back(fs::path_to_utf8(rel));
-    }
-    std::sort(out.begin(), out.end());
-    return out;
+    // The export's own walk: export.exclude, dev-only folders, hidden names and the folders of earlier exports are left
+    // out, so these commands speak of the files the game ships.
+    return export_detail::list_game_files(fs::path_from_utf8(projectDir), std::string());
 }
 
 namespace {
 
+// assets.json as the commands read it. A file that exists and does not parse is an error that teaches: reading it as
+// empty would report "no provenance record" for every asset and check no licence.
 Json read_manifest(const std::string& projectDir) {
     auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / assets::kManifestFile);
     if (!text) return Json::object();
     auto parsed = parse_json(*text, assets::kManifestFile);
-    return parsed.ok() ? *parsed : Json::object();
+    if (!parsed.ok())
+        throw CommandError("failed", std::string(assets::kManifestFile) + " cannot be read: " + parsed.error().message,
+                           "Fix the JSON of " + std::string(assets::kManifestFile) +
+                               " (the message names the line), or restore it from version control. " +
+                               parsed.error().hint);
+    return *parsed;
 }
 
 std::string credits_text(const Json& credits) {

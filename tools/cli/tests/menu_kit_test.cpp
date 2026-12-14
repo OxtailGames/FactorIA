@@ -496,6 +496,17 @@ test("Options.actions picks and orders the rows", () => {
     validate_and_test(dir2, 2);
 }
 
+TEST_CASE("project.add_menu_kit: the credits panel loads and its test passes with and without data/credits.json") {
+    const std::string dir = new_game("creditsdata");
+    const fa::Json r = add(dir, {"credits"});
+    CHECK(has(r["added"], "tests/credits.test.js"));
+    validate_and_test(dir, 2);  // no data/credits.json: the game's lines and the engine's software only
+    write_text(
+        stdfs::path(dir) / "data" / "credits.json",
+        R"({"format":"factoria.credits/1","groups":[{"title":"A. Artist","kind":"author","lines":["Forest by A. Artist"],"assets":["assets/forest.png"]},{"title":"Made with AI","kind":"ai","lines":["openai: 1 asset"],"assets":["assets/coin.png"]}],"software":[],"noticesFile":"FACTORIA_NOTICES.txt","uncredited":0})");
+    validate_and_test(dir, 2);  // the file adds the heading and the groups
+}
+
 TEST_CASE("project.add_menu_kit: a file the game edited stays unless overwrite is true; keys the game has are never "
           "replaced") {
     const std::string dir = new_game("edit");

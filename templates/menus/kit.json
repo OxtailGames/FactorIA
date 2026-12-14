@@ -27,7 +27,7 @@
       "name": "credits",
       "description": "The credits panel that lists the software inside the runtime (scripts/ui/credits.js).",
       "requires": ["core"],
-      "files": ["scripts/ui/credits.js"],
+      "files": ["scripts/ui/credits.js", "tests/credits.test.js"],
       "localeKeys": ["credits"]
     },
     {
