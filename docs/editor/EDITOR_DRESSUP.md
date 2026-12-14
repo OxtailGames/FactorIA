@@ -40,4 +40,5 @@ left alone and the window says so. Bake is refused while the game plays. It is o
 `kit.compose` refuses a bake (a sheet from a rig kit, parts of different sizes on one bone) its own message and hint are shown.
 
 Ctrl+Z on the other edits works as everywhere; the autotest section `D4` ([EDITOR_TESTING.md](EDITOR_TESTING.md)) clicks through an item
-change, a helmet, Random, Bake and its undo with a small kit.
+change, a helmet, Random, Dress this entity and its undo, Bake (a sheet and a prefab) and their undo with a small kit, and
+puts the project back as it found it.

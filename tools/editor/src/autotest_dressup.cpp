@@ -6,6 +6,7 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/core/image.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -37,13 +38,20 @@ void Editor::at_section_D4(AtScript& at) {
     // ------------------------------------------------------------------------------------------ D4. The Dress-up window
     // A project with a small kit and a dressed entity: the window lists the kit's slots, choosing an item is one undo step on the
     // component (undone), a covered slot says "hidden by", Random writes a seed and a character (undone), Bake writes a sprite sheet and
-    // is one `$kit` undo step (undo deletes the file, redo writes it again), a kit that does not load shows its error, and the window closes.
+    // is one `$kit` undo step (undo deletes the file, redo writes it again), an entity without a CharacterAppearance gets one from
+    // "Dress this entity" (undone), a prefab is baked and undone (both of its files go), a kit that does not load shows its error,
+    // and the window closes. The closing step puts the project back as it was (assets.json, assets/dress, the scene).
     struct Ds {
         std::size_t undo = 0;
         Json items;
+        bool hadManifest = false;
+        std::string manifest;  // assets.json before the section wrote its own
     };
     auto d = std::make_shared<Ds>();
     const std::string baked = "assets/autotest_dressed.png";
+    const std::string bakedPrefab =
+        "assets/autotest_dressed_pf.prefab.json";  // writes assets/autotest_dressed_pf.png next to it
+    const std::string bakedPrefabSheet = "assets/autotest_dressed_pf.png";
     auto click_widget = [this, &step](const std::string& name, int button = 0) {
         step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
         step(2, [this, name, button] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), button); });
@@ -54,6 +62,13 @@ void Editor::at_section_D4(AtScript& at) {
             atWaitCount_ = 0;
             atWaitUntil_ = cond;
         });
+    };
+    // No asset load is going on: the editor's engine has no background load of a file left (a file a load still reads cannot be
+    // deleted on Windows, which the undo of a Bake does a few frames after the file was written).
+    auto loads_idle = [this]() {
+        if (!engine_) return true;
+        const auto& loader = engine_->runtime_impl().loader;
+        return !loader || !loader->active();
     };
     // The component of the entity, copied (null kit = none).
     auto component = [this]() -> CharacterAppearance {
@@ -67,6 +82,8 @@ void Editor::at_section_D4(AtScript& at) {
     step(2, [this, d, project_file] {
         stop();
         select_id("");
+        d->hadManifest = stdfs::exists(project_file("assets.json"));
+        d->manifest = d->hadManifest ? read_file(project_file("assets.json")) : std::string();
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         Json assets = Json::object();
@@ -109,6 +126,17 @@ void Editor::at_section_D4(AtScript& at) {
                                                                       {"ramps", Json::object({{"top", "red"}})}})}})}}),
             &err);
         at_check(r.ok, "a dressed entity was spawned: " + err);
+        // and one that wears nothing yet: "Dress this entity" gives it a CharacterAppearance
+        const CommandResult bare = edit_command(
+            "at:dressnaked", "scene.spawn",
+            Json::object(
+                {{"id", "dressnaked"},
+                 {"name", "Dress Naked"},
+                 {"components", Json::object({{"Transform", Json::object({{"position", Json::array({400, 250, 0})}})},
+                                              {"Sprite", Json::object({{"texture", "assets/dress/body.png"}})},
+                                              {"SpriteAnimator", Json::object()}})}}),
+            &err);
+        at_check(bare.ok, "an entity with no CharacterAppearance was spawned: " + err);
         project_files_changed();
         dressup_ = DressupUi{};
         select_id("dresshero");
@@ -193,6 +221,39 @@ void Editor::at_section_D4(AtScript& at) {
                  "Undo puts the character back");
     });
 
+    // ---- an entity with no CharacterAppearance: "Dress this entity" adds one (one undo step, undone); the message is the entity's
+    step(2, [this] {
+        dressup_.message = "left over from the entity before";
+        select_id("dressnaked");
+    });
+    wait_until([this] { return at_visible("dressup:add") && at_visible("dressup:newkit"); });
+    step(3, [this] {
+        at_check(dressup_.message.empty(), "selecting another entity drops the message of the one before");
+        at_check(!at_enabled("dressup:add"), "Dress this entity waits for a kit file");
+        dressup_.newKit = "assets/dress/hero.kit.json";
+    });
+    wait_until([this] { return at_enabled("dressup:add"); });
+    click_widget("dressup:add");
+    step(4, [this, d] {
+        const Entity e = world().find_by_id("dressnaked");
+        const CharacterAppearance* c =
+            e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
+        at_check(c && c->kit == "assets/dress/hero.kit.json",
+                 "Dress this entity adds the CharacterAppearance with the kit");
+        at_check(undo_depth() == d->undo + 1, "...as one undo step");
+        at_check(dressup_.message.find("dressnaked") != std::string::npos && !dressup_.messageBad,
+                 "...and says so: " + dressup_.message);
+        undo();
+    });
+    step(3, [this, d] {
+        const Entity e = world().find_by_id("dressnaked");
+        at_check(!e.is_null() && !static_cast<const World&>(world()).get<CharacterAppearance>(e) &&
+                     undo_depth() == d->undo,
+                 "Undo takes the CharacterAppearance off again");
+        select_id("dresshero");
+    });
+    wait_until([this] { return at_visible("dressup:bake") && dressup_.viewValid && dressup_.view.ok; });
+
     // ---- Bake a sheet: the file appears, one `$kit` undo step; undo deletes it, redo writes it again
     step(2, [this, baked] {
         dressup_.bakeAs = 0;
@@ -205,19 +266,43 @@ void Editor::at_section_D4(AtScript& at) {
         at_check(dressup_.bakes == 1, "Bake ran: " + dressup_.message);
         at_check(stdfs::exists(project_file(baked)), "...the sheet was written");
         at_check(undo_depth() == d->undo + 1 && undo_.back().is_special("$kit"), "...as one $kit undo step");
-        undo();
     });
+    wait_until(loads_idle);  // the new picture is not being read any more: Windows would refuse to delete it
+    step(2, [this] { undo(); });
     step(4, [this, d, baked, project_file] {
         at_check(!stdfs::exists(project_file(baked)), "Undo deletes the baked sheet");
         at_check(undo_depth() == d->undo, "...and the step is gone from the undo stack");
         redo();
     });
-    step(4, [this, d, baked, project_file] {
+    wait_until(loads_idle);
+    step(2, [this, baked, project_file] {
         at_check(stdfs::exists(project_file(baked)), "Redo writes the sheet again");
         undo();
     });
     step(3, [this, baked, project_file] {
         at_check(!stdfs::exists(project_file(baked)), "the last Undo leaves the project as it was");
+    });
+
+    // ---- Bake a prefab: the prefab and the sheet next to it appear, one `$kit` undo step; undo deletes both
+    step(2, [this, bakedPrefab] {
+        dressup_.bakeAs = 1;
+        dressup_.bakeOut = bakedPrefab;
+        dressup_.bakeOutEdited = true;
+        dressup_.bakeOverwrite = false;
+    });
+    click_widget("dressup:bake");
+    step(6, [this, d, bakedPrefab, bakedPrefabSheet, project_file] {
+        at_check(dressup_.bakes == 2, "Bake as a prefab ran: " + dressup_.message);
+        at_check(stdfs::exists(project_file(bakedPrefab)) && stdfs::exists(project_file(bakedPrefabSheet)),
+                 "...the prefab and the sheet next to it were written");
+        at_check(undo_depth() == d->undo + 1 && undo_.back().is_special("$kit"), "...as one $kit undo step");
+    });
+    wait_until(loads_idle);
+    step(2, [this] { undo(); });
+    step(4, [this, d, bakedPrefab, bakedPrefabSheet, project_file] {
+        at_check(!stdfs::exists(project_file(bakedPrefab)) && !stdfs::exists(project_file(bakedPrefabSheet)),
+                 "Undo deletes the prefab and its sheet");
+        at_check(undo_depth() == d->undo, "...and the step is gone from the undo stack");
     });
 
     // ---- a kit that does not load: the window says why
@@ -242,6 +327,25 @@ void Editor::at_section_D4(AtScript& at) {
         select_id("");
     });
     step(3, [this] { at_check(!at_visible("dressup:random"), "closing the window removes its widgets"); });
+    // ---- clean up: the pictures, the kit and the manifest of the section are gone, and so are its entities
+    step(2, [this, d, project_file, baked, bakedPrefab, bakedPrefabSheet] {
+        std::error_code ec;
+        for (const std::string& rel : {baked, bakedPrefab, bakedPrefabSheet})
+            stdfs::remove(stdfs::path(project_file(rel)), ec);
+        stdfs::remove_all(stdfs::path(project_file("assets/dress")), ec);
+        if (d->hadManifest)
+            write_file(project_file("assets.json"), d->manifest);
+        else
+            stdfs::remove(stdfs::path(project_file("assets.json")), ec);
+        reload_scene_from_disk();  // the fixture scene again: no dresshero, no dressnaked, an empty undo stack
+        project_files_changed();
+        dirty_ = false;
+    });
+    step(3, [this, project_file] {
+        at_check(world().find_by_id("dresshero").is_null() && world().find_by_id("dressnaked").is_null() && !dirty_,
+                 "the section's entities are gone and the scene is clean");
+        at_check(!stdfs::exists(stdfs::path(project_file("assets/dress"))), "the section's folder is gone");
+    });
 }
 
 }  // namespace fa::editor

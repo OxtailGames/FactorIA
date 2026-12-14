@@ -17,6 +17,7 @@
 #include "editor_internal.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "ui_backend.h"
 
@@ -412,7 +413,10 @@ void Editor::anim_update_onion(Renderer& r) {
     }
     std::vector<Entity> sprites;
     std::function<void(Entity)> collect = [&](Entity e) {
-        if (w.has<Sprite>(e) && w.active_in_hierarchy(e)) sprites.push_back(e);
+        // The transient layers of a CharacterAppearance (streamedProxy) and the art a rig kit's layer covers are not part of the
+        // clip's pose: no ghost of them.
+        if (w.info(e).streamedProxy) return;
+        if (w.has<Sprite>(e) && w.active_in_hierarchy(e) && !character_rig_hidden(w, e)) sprites.push_back(e);
         for (Entity c : w.children(e)) collect(c);
     };
     collect(owner);
