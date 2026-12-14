@@ -23,6 +23,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/licenses.h"
 #include "fa/tooling/palette.h"
 #include "fa/tooling/review.h"
 #include "fa/tooling/style_guide.h"
@@ -1580,9 +1581,12 @@ Json set_provenance(const Ctx&, const Json& args) {
                            "AI did not make.");
     }
     Json p = Json::object({{"origin", origin}, {"ai", ai}, {"date", str(args, "date", assets::today())}});
-    for (const char* key : {"kind", "provider", "model", "prompt", "license", "author", "source", "notes"}) {
+    for (const char* key : {"kind", "provider", "model", "prompt", "license", "licenseId", "attribution", "caption",
+                            "author", "source", "notes"}) {
         if (const std::string v = str(args, key); !v.empty()) p[key] = v;
     }
+    if (auto v = validate_provenance_extras(p, "provenance"); !v)
+        throw CommandError("invalid_argument", v.error().message, v.error().hint);
     if (const std::optional<i64> seed = seed_arg(args)) p["seed"] = *seed;
     if (std::vector<std::string> refs = string_list(args, "references"); !refs.empty()) p["references"] = refs;
     if (const std::string role = str(args, "role"); !role.empty()) {
@@ -2307,6 +2311,9 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
             "license":{"type":"string","description":"License or terms (\"CC0\", \"Purchased, standard license\"...)."},
             "author":{"type":"string","description":"Person, studio or agent that made or chose the asset."},
             "source":{"type":"string","description":"Where an imported asset came from: a URL or the original file."},
+            "licenseId":{"type":"string","description":"The licence as an SPDX id: CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0, MIT, OFL-1.1... or LicenseRef-<name> (LicenseRef-Proprietary for a purchased asset). A near miss is refused with the id it probably means."},
+            "attribution":{"type":"string","description":"The credit line the licence asks for, as it should read in the credits."},
+            "caption":{"type":"string","description":"Short plain-text description of the asset, for search."},
             "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"YYYY-MM-DD. Default: today."},
             "notes":{"type":"string","description":"Anything else, such as edits made by hand."},
             "role":{"type":["string","null"],"enum":["ui","icon","effect","",null],"description":"What the picture is for: the style checks leave out the rules that do not apply to it (ui and icon: texelsPerUnit, lightDirection; effect: also outline, value, saturation). Left out: the role the asset already has stays. \"\" or null takes the role back. docs.read ASSETS, \"Scoping the style rules\"."}},

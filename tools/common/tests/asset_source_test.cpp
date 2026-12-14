@@ -1,0 +1,216 @@
+// Licence ids (fa/tooling/licenses.h), the embedded source of an asset file (fa/tooling/asset_source.h) and the provenance
+// fields of schemas/assets.schema.json that M117 adds: caption, licenseId, attribution.
+#include <doctest.h>
+
+#include "fa/core/image.h"
+#include "fa/tooling/asset_source.h"
+#include "fa/tooling/licenses.h"
+#include "fa_test_paths.h"
+#include "test_helpers.h"
+
+using namespace fa;
+
+namespace {
+
+Json parse(const char* text) {
+    auto j = parse_json(text, "test");
+    REQUIRE(j.ok());
+    return *j;
+}
+
+std::vector<std::uint8_t> small_png() {
+    Image img;
+    img.width = 2;
+    img.height = 2;
+    img.rgba.assign(16, 200);
+    return encode_png(img);
+}
+
+}  // namespace
+
+TEST_CASE("schema: provenance has caption, licenseId and attribution, each with a doc string, all optional") {
+    const std::string text = testing::read_all(std::string(FA_REPO_ROOT) + "/schemas/assets.schema.json");
+    const Json schema = parse(text.c_str());
+    const Json* prov = json_at(schema, "/properties/assets/additionalProperties/properties/provenance");
+    if (!prov) prov = json_at(schema, "/$defs/provenance");
+    REQUIRE(prov != nullptr);
+    for (const char* key : {"caption", "licenseId", "attribution"}) {
+        INFO(key);
+        const Json* f = json_at(*prov, std::string("/properties/") + key);
+        REQUIRE(f != nullptr);
+        CHECK((*f)["type"] == "string");
+        CHECK((*f)["description"].get<std::string>().size() > 40);
+    }
+    CHECK((*prov)["required"] == Json::parse(R"(["origin","date"])"));  // old files stay valid
+}
+
+TEST_CASE("licenses: the table has the common ids with their flags") {
+    CHECK(license_info("CC0-1.0")->needsAttribution == false);
+    CHECK(license_info("CC-BY-4.0")->needsAttribution);
+    CHECK(license_info("CC-BY-4.0")->allowsCommercial);
+    CHECK(license_info("CC-BY-SA-4.0")->shareAlike);
+    CHECK_FALSE(license_info("CC-BY-NC-4.0")->allowsCommercial);
+    CHECK_FALSE(license_info("CC-BY-NC-SA-4.0")->allowsCommercial);
+    CHECK(license_info("CC-BY-NC-SA-4.0")->shareAlike);
+    CHECK(license_info("CC-BY-ND-4.0")->noDerivatives);
+    CHECK(license_info("MIT")->needsAttribution);
+    CHECK_FALSE(license_info("Zlib")->needsAttribution);
+    CHECK(license_info("GPL-3.0-only")->shareAlike);
+    CHECK(known_licenses().size() == 17);
+    for (const LicenseInfo& l : known_licenses()) {
+        CHECK(l.known);
+        CHECK_FALSE(l.name.empty());
+        CHECK(license_info(l.id).has_value());
+    }
+    auto ref = license_info("LicenseRef-Proprietary");
+    REQUIRE(ref.has_value());
+    CHECK_FALSE(ref->known);
+    CHECK_FALSE(license_info("nonsense").has_value());
+}
+
+TEST_CASE("licenses: validation names the id and suggests the near miss") {
+    CHECK(validate_license_id("CC-BY-4.0").ok());
+    CHECK(validate_license_id("LicenseRef-My-Studio.Pack1").ok());
+    auto near = validate_license_id("CC-BY-4", "/provenance/licenseId");
+    REQUIRE_FALSE(near.ok());
+    CHECK(near.error().message.find("/provenance/licenseId") != std::string::npos);
+    CHECK(near.error().message.find("'CC-BY-4'") != std::string::npos);
+    CHECK(near.error().hint.find("CC-BY-4.0") != std::string::npos);
+    CHECK(near.error().hint.find("LicenseRef-") != std::string::npos);
+    auto badRef = validate_license_id("LicenseRef-");
+    REQUIRE_FALSE(badRef.ok());
+    CHECK(badRef.error().hint.find("LicenseRef-Proprietary") != std::string::npos);
+    CHECK_FALSE(validate_license_id("LicenseRef-a b").ok());
+}
+
+TEST_CASE("licenses: provenance extras are checked field by field") {
+    CHECK(validate_provenance_extras(parse(R"({"origin":"imported","date":"2026-12-01"})")).ok());
+    CHECK(validate_provenance_extras(
+              parse(R"j({"licenseId":"CC-BY-4.0","caption":"a knight","attribution":"By A (CC-BY-4.0)"})j"), "p")
+              .ok());
+    auto bad = validate_provenance_extras(parse(R"({"licenseId":"CC-BY-4"})"), "assets/a.png/provenance");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("assets/a.png/provenance/licenseId") != std::string::npos);
+    auto notString = validate_provenance_extras(parse(R"({"caption":3})"));
+    REQUIRE_FALSE(notString.ok());
+    CHECK(notString.error().message.find("provenance/caption") != std::string::npos);
+    CHECK_FALSE(validate_provenance_extras(parse(R"({"attribution":""})")).ok());
+    Json huge = Json::object({{"caption", std::string(1001, 'x')}});
+    CHECK_FALSE(validate_provenance_extras(huge).ok());
+}
+
+TEST_CASE("asset source: embedded_source_of moves the recipe out and drops the project's bookkeeping") {
+    const Json prov = parse(R"({"origin":"generated","ai":true,"licenseId":"CC0-1.0","extras":["a.glb"],
+                                "recipe":{"command":"assets.rasterize_svg","args":{"path":"a.svg"}}})");
+    const Json src = embedded_source_of(prov);
+    CHECK(src["factoria"] == "assetSource/1");
+    CHECK_FALSE(src["provenance"].contains("recipe"));
+    CHECK_FALSE(src["provenance"].contains("extras"));
+    CHECK(src["provenance"]["licenseId"] == "CC0-1.0");
+    CHECK(src["recipe"]["command"] == "assets.rasterize_svg");
+
+    const Json own = parse(R"({"command":"x","args":{}})");
+    CHECK(embedded_source_of(parse(R"({"origin":"original"})"), &own)["recipe"]["command"] == "x");
+    CHECK_FALSE(embedded_source_of(parse(R"({"origin":"original"})")).contains("recipe"));
+}
+
+TEST_CASE("asset source: parse_embedded_source round-trips and teaches") {
+    const Json src = embedded_source_of(parse(R"({"origin":"imported","date":"2026-12-01","caption":"a tree"})"));
+    auto back = parse_embedded_source(src.dump());
+    REQUIRE(back.ok());
+    CHECK(*back == src);
+
+    auto notJson = parse_embedded_source("{nope");
+    REQUIRE_FALSE(notJson.ok());
+    CHECK_FALSE(notJson.error().hint.empty());
+    auto noFormat = parse_embedded_source(R"({"provenance":{}})");
+    REQUIRE_FALSE(noFormat.ok());
+    CHECK(noFormat.error().message.find("#/factoria") != std::string::npos);
+    auto wrongVersion = parse_embedded_source(R"({"factoria":"assetSource/9","provenance":{}})");
+    REQUIRE_FALSE(wrongVersion.ok());
+    CHECK(wrongVersion.error().message.find("assetSource/1") != std::string::npos);
+    auto typo = parse_embedded_source(R"({"factoria":"assetSource/1","provenence":{}})");
+    REQUIRE_FALSE(typo.ok());
+    CHECK(typo.error().hint.find("provenance") != std::string::npos);
+    auto badLicence = parse_embedded_source(R"({"factoria":"assetSource/1","provenance":{"licenseId":"MIT License"}})");
+    REQUIRE_FALSE(badLicence.ok());
+    CHECK(badLicence.error().message.find("#/provenance/licenseId") != std::string::npos);
+    CHECK_FALSE(parse_embedded_source(R"({"factoria":"assetSource/1","provenance":{},"recipe":[]})").ok());
+}
+
+TEST_CASE("asset source: merge keeps what assets.json says and adds what only the file has") {
+    const Json embedded = embedded_source_of(
+        parse(R"({"origin":"imported","author":"File Author","licenseId":"CC-BY-4.0","caption":"from the file"})"),
+        nullptr);
+    const Json existing = parse(R"({"origin":"original","author":"Explicit","date":"2026-12-02"})");
+    const Json merged = merge_embedded_into_provenance(existing, embedded);
+    CHECK(merged["origin"] == "original");
+    CHECK(merged["author"] == "Explicit");
+    CHECK(merged["date"] == "2026-12-02");
+    CHECK(merged["licenseId"] == "CC-BY-4.0");
+    CHECK(merged["caption"] == "from the file");
+    CHECK_FALSE(merged.contains("factoria"));
+
+    const Json withRecipe = parse(R"({"factoria":"assetSource/1","provenance":{"origin":"original"},"recipe":{"command":"c","args":{}}})");
+    CHECK(merge_embedded_into_provenance(Json(), withRecipe)["recipe"]["command"] == "c");
+    CHECK(merge_embedded_into_provenance(parse(R"({"recipe":{"command":"mine","args":{}}})"), withRecipe)["recipe"]
+              ["command"] == "mine");
+    CHECK(merge_embedded_into_provenance(existing, parse(R"({"licenseId":"MIT"})"))["licenseId"] == "MIT");  // bare provenance
+}
+
+TEST_CASE("asset source: a PNG carries the source, keeps its recipe chunk, and strips back to the original bytes") {
+    std::vector<std::uint8_t> png = small_png();
+    const std::string recipe = R"({"command":"assets.bake_sheet","args":{"path":"a.png"}})";
+    REQUIRE(png_text_set(png, "factoria.recipe", recipe).ok());
+    const std::vector<std::uint8_t> before = png;
+
+    auto none = read_png_source(png);
+    REQUIRE(none.ok());
+    CHECK_FALSE(none->has_value());
+
+    const Json src = embedded_source_of(parse(R"({"origin":"generated","ai":true,"date":"2026-12-01","licenseId":"CC0-1.0",
+                                                  "caption":"Ünïcode caption"})"));
+    REQUIRE(write_png_source(png, src).ok());
+    CHECK(png != before);
+    auto got = read_png_source(png);
+    REQUIRE(got.ok());
+    REQUIRE(got->has_value());
+    CHECK(**got == src);
+    CHECK(png_text_get(png, "factoria.recipe") == recipe);
+    CHECK(decode_image(png.data(), png.size()).ok());
+
+    // Writing again replaces: one chunk only.
+    Json second = src;
+    second["provenance"]["caption"] = "changed";
+    REQUIRE(write_png_source(png, second).ok());
+    CHECK((**read_png_source(png))["provenance"]["caption"] == "changed");
+
+    auto stripped = strip_png_source(png);
+    REQUIRE(stripped.ok());
+    CHECK(*stripped);
+    CHECK_FALSE(png_text_get(png, kPngSourceKey).has_value());
+    CHECK(png_text_get(png, "factoria.recipe") == recipe);
+    CHECK(png == before);  // the rest of the file, byte for byte
+    auto again = strip_png_source(png);
+    REQUIRE(again.ok());
+    CHECK_FALSE(*again);
+}
+
+TEST_CASE("asset source: PNG functions refuse what is not a PNG or not a source and leave the bytes alone") {
+    std::vector<std::uint8_t> junk = {1, 2, 3, 4};
+    CHECK_FALSE(write_png_source(junk, embedded_source_of(parse(R"({"origin":"original"})"))).ok());
+    CHECK_FALSE(strip_png_source(junk).ok());
+    CHECK(junk.size() == 4);
+
+    std::vector<std::uint8_t> png = small_png();
+    const auto before = png;
+    CHECK_FALSE(write_png_source(png, parse(R"({"provenance":{}})")).ok());
+    CHECK(png == before);
+
+    REQUIRE(png_text_set(png, kPngSourceKey, "not json").ok());
+    auto bad = read_png_source(png);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("factoria.source") != std::string::npos);
+    CHECK(strip_png_source(png).ok());  // a broken source can still be removed
+    CHECK(png == before);
+}
