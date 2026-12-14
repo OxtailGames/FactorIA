@@ -200,6 +200,9 @@ const std::vector<DocManifestEntry>& manifest() {
          "Animation pages: *.timeline.json documents (the Timeline component): tracks, items, the format and its "
          "errors.",
          aud({kGameAi})},
+        {"animation-kits",
+         "Animation pages: character kits (*.kit.json), a character of layers with colour ramps and hides rules.",
+         aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
          aud({kGameAi, kUser})},

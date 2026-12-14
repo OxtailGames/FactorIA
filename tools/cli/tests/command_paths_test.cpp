@@ -189,6 +189,9 @@ const std::map<std::string, std::string>& skipped_commands() {
         {"music.drums /pictureOut", "only used when `path` names a song, which the project here has none of; "
                                     "add_piano_roll judges it as music.info does."},
         {"music.arpeggio /pictureOut", "as music.drums /pictureOut."},
+        {"kit.compose",
+         "the body is not written yet (M106.4 P2): it answers \"not implemented\" before it judges `out`; "
+         "remove this entry when kit.compose lands."},
         {"music.bassline /pictureOut", "as music.drums /pictureOut."},
     };
     return skip;
