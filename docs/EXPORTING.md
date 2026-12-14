@@ -107,14 +107,53 @@ The export packages the files on disk: when the scene has unsaved changes the wi
 
 ## Asset source and licence check
 
-Two settings of the `export` key of `factoria.json` (they are read and validated now; the export acts on them in this same
-version, 0.61):
+Two settings of the `export` key of `factoria.json`:
 
 - `export.keepAssetSource` (`false` by default): an export strips the embedded source (who made a file, its licence, the
   recipe that made it; [ASSETS.md](ASSETS.md#provenance-and-store-disclosure)) from the asset files it ships. `true` keeps it.
-- `export.licenseCheck` (`"error"` by default): what an export does when an asset has no licence recorded or its licence
-  forbids the export. `"error"` stops it, `"warn"` reports it and goes on, `"off"` does not check. A wrong value is an
-  error naming `factoria.json#/export/licenseCheck` with a "did you mean".
+- `export.licenseCheck` (`"error"` by default): what an export does with the licences recorded in `assets.json`. A wrong
+  value is an error naming `factoria.json#/export/licenseCheck` with a "did you mean".
+
+The check is the one of `assets.check_licenses`, run on the assets that ship, with the game counted as **sold** (a project
+has no setting that says otherwise; `assets.check_licenses {"for":"noncommercial"}` checks a free game by hand). It reports,
+per asset, with its path, the JSON pointer into `assets.json` and the `assets.set_provenance` call that fixes it:
+
+| Finding | Severity |
+| --- | --- |
+| `forbidsUse`: the licence does not allow a game that is sold (`CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`) | error |
+| `noLicense`: no provenance record, or a record with neither `license` nor `licenseId` | warning |
+| `unknownLicense`: a `licenseId` the table does not know, or a `license` text that is not an SPDX id (the finding says the id it probably is) | warning |
+| `attributionMissing`: the licence asks for a credit and the record has no `attribution` and no `author` | warning |
+| `shareAlike`, `noDerivatives`: what the licence asks of the game, to read before you sell it | warning |
+
+`"error"` stops the export before anything is written when there is an error finding, with the list, the fix and how to
+switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. Warnings are never
+errors, in any mode, with one line per kind in the export report. A project whose `assets.json` holds no provenance record
+at all (a game made before licences were recorded) is not checked by the export, so upgrading never stops or fills the
+report of an old game; once one asset has a record, every asset of the game without one is reported. Only an asset whose
+record names a licence that forbids the sale stops an export. Run `assets.check_licenses` before release, record each licence with `assets.set_provenance` (`licenseId`,
+`attribution`), then `project.credits {"write":true}` writes `data/credits.json` for the credits screen
+([Credits file](#credits-file)). The check runs on `factoria export` and on a dry run of `project.export`, not on the
+editor's repeated plans.
+
+### Credits file
+
+`project.credits {"write":true}` writes `data/credits.json` (the menu kit's credits screen shows it,
+[MENUS.md](MENUS.md)); run it again when the assets change, and before an export. `{"format":"text"}` returns the same
+lines as plain text. The file:
+
+```json
+{"format": "factoria.credits/1",
+ "groups": [{"title": "A. Artist", "kind": "author", "lines": ["Forest tileset by A. Artist (CC-BY-4.0)"], "assets": ["assets/forest.png"]},
+            {"title": "Made with AI", "kind": "ai", "lines": ["openai (gpt-image-1): 12 assets"], "assets": ["..."]}],
+ "software": [{"name": "sokol", "license": "zlib", "url": "https://...", "usedFor": "..."}],
+ "noticesFile": "FACTORIA_NOTICES.txt", "uncredited": 40}
+```
+
+A group per author (an asset with only `attribution` or a CC-BY style licence and no author goes to "Other sources"), the
+AI-made assets as their own group, and the software inside the engine runtime (the same list as `game.notices()`).
+`uncredited` counts assets with nothing to credit (no author or an author of `factoria`, no attribution, a licence that
+asks for none).
 
 ## CI for your game
 
