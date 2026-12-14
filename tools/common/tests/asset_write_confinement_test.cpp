@@ -124,6 +124,10 @@ const std::vector<Writer>& project_writers() {
         // `out` must end in .anim.json to get as far as the confinement check
         {"anim3d.clean", "out",
          [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p + ".anim.json"}}; }},
+        {"anim2d.generate", "out",
+         [](const std::string& p) {
+             return Json{{"rig", "prefabs/hero.prefab.json"}, {"kind", "walk"}, {"out", p + ".anim.json"}};
+         }},
     };
     return list;
 }
@@ -327,7 +331,6 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "skin3d.auto",
                              "anim3d.set_keys",
                              "anim3d.generate",
-                             "anim2d.generate",
                              "rig2d.create",
                              "rig2d.split",
                              "anim3d.clean",

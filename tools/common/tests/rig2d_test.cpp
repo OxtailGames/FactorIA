@@ -240,7 +240,7 @@ TEST_CASE("anim2d scaffold: params are checked against the kind's docs and make_
     Rig2D rig;
     const auto made = generate_anim2d("walk", rig, tmpl, Json::object());
     REQUIRE_FALSE(made.ok());
-    CHECK(made.error().message.find("not generated yet") != std::string::npos);
+    CHECK(made.error().message.find("needs a hips bone") != std::string::npos);  // an empty rig has none
     const auto missing = generate_anim2d("wak", rig, tmpl, Json::object());
     REQUIRE_FALSE(missing.ok());
     CHECK(missing.error().hint.find("walk") != std::string::npos);

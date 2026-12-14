@@ -10,6 +10,7 @@
 #include <set>
 
 #include "asset_test_helpers.h"
+#include "rig2d_internal.h"
 #include "audio_test_wav.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
@@ -207,6 +208,18 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "anim3d.clean", {{"path", "anim/hero_walk.anim.json"}, {"out", "anim/hero_walk_clean.anim.json"}});
     run(p, "anim3d.create",
         {{"path", "anim/wave.anim.json"}, {"duration", 1.0}, {"rig", "assets/models/hero.rig.glb"}});
+    {  // a flat rig of the side humanoid's bones
+        Json kids = Json::array();
+        for (const assets_detail::Rig2DBoneDef& bone : assets_detail::find_rig2d_template("humanoid_side")->bones)
+            kids.push_back(Json::object(
+                {{"name", bone.name}, {"components", Json::object({{"Bone2D", Json::object({{"length", 1.0}})}})}}));
+        write_all(p.file("prefabs/doll.prefab.json"),
+                  Json::object({{"format", "factoria.prefab/1"},
+                                {"entity", Json::object({{"name", "doll"}, {"children", kids}})}})
+                      .dump());
+    }
+    run(p, "anim2d.generate",
+        {{"rig", "prefabs/doll.prefab.json"}, {"kind", "idle"}, {"out", "anim/doll_idle.anim.json"}});
 
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;
