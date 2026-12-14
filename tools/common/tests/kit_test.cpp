@@ -892,4 +892,5 @@ TEST_CASE("kit.compose: the picture carries its recipe, so assets.regenerate rem
     write_all(p.file("assets.json"), m.dump(2));
     const CommandResult refused = p.call("assets.regenerate", {{"path", "assets/p.png"}});
     CHECK_FALSE(refused.ok);
+    CHECK(refused.error.dump().find("assets.regenerate on the prefab") != std::string::npos);
 }
