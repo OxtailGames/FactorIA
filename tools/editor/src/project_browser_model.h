@@ -207,6 +207,66 @@ private:
     std::shared_ptr<DeleteScan> state_;
 };
 
+// ------------------------------------------------------------------------------------------------ search by meaning
+// The panel's "By meaning" mode asks assets.search (assets_search.h: what a picture shows, what a sound sounds like, the
+// captions and tags of assets.json) instead of matching the path. The search runs on its own thread: the first one measures
+// the files that have no features yet, which can take a while on a big project.
+struct MeaningHit {
+    BrowserFile file;
+    double score = 0;
+    std::string why;  // the reasons, "colour blue (red), name potion": what matched and which query word it answered
+    std::string caption;  // the caption of assets.json ("" when there is none)
+};
+struct MeaningResult {
+    std::string query;             // the text it was run for (as typed, trimmed)
+    std::string type;              // the type filter it was run for
+    std::string error;             // what assets.search said when it refused ("" when it ran)
+    std::vector<MeaningHit> hits;  // ranked, best first; only the files of `type` when that is not "all"
+    std::size_t matches = 0;       // files with a score above 0 (hits may hold fewer)
+    std::size_t pending = 0;       // files whose features were not measured yet (a search again measures them)
+    bool cancelled = false;
+};
+// The type filter's choice as the kind assets.search takes ("" for "all" and for the types it has no kind for).
+std::string meaning_kind_of_type(std::string_view type);
+// The same search the command runs, for the project at `projectDir`, with `cancel` checked between files.
+MeaningResult run_meaning_search(const std::string& projectDir, const std::string& query, const std::string& type,
+                                 const std::atomic<bool>* cancel = nullptr);
+
+struct MeaningSearch {
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> done{false};  // `result` is complete (it is written before this is set)
+    MeaningResult result;
+};
+// One search on its own thread, with the lifetime rules of DeleteScanHandle (the thread owns a share of the state; cancel() and
+// the move-assignment never wait; only the destructor waits, up to kCloseWaitMs).
+class MeaningSearchHandle {
+public:
+    MeaningSearchHandle() = default;
+    MeaningSearchHandle(const MeaningSearchHandle&) = delete;
+    MeaningSearchHandle& operator=(const MeaningSearchHandle&) = delete;
+    MeaningSearchHandle(MeaningSearchHandle&& o) noexcept : state_(std::move(o.state_)) {}
+    MeaningSearchHandle& operator=(MeaningSearchHandle&& o) noexcept {
+        if (this != &o) {
+            cancel();
+            state_ = std::move(o.state_);
+        }
+        return *this;
+    }
+    ~MeaningSearchHandle();
+    static constexpr int kCloseWaitMs = 300;
+    // Starts a search (any search in flight is cancelled).
+    void start(const std::string& projectDir, const std::string& query, const std::string& type);
+    bool running() const { return state_ && !state_->done.load(); }
+    bool ready() const { return state_ && state_->done.load(); }
+    bool valid() const { return state_ != nullptr; }
+    // The finished result (ready() is true); the handle is empty afterwards.
+    MeaningResult take();
+    void cancel();
+
+private:
+    std::shared_ptr<MeaningSearch> state_;
+};
+
 // The panel's state (kept by the editor for the whole run).
 struct ProjectBrowser {
     ProjectListing listing;
@@ -231,6 +291,16 @@ struct ProjectBrowser {
     double inputsPolled = -100;   // editor time of the last stamp check
     std::string offeredStale;     // the stale list (joined) the banner was dismissed for: quiet until the list changes
     std::string regenerateError;  // what the last Regenerate said when it failed
+    // "By meaning" (the toggle next to the search box). `meaningKey` names what `meaning` and `meaningJob` are for (query, type and
+    // the scan count, so a changed file searches again); when it differs from the current one the panel starts a new search.
+    bool byMeaning = false;
+    std::string meaningKey;
+    MeaningResult meaning;
+    bool meaningReady = false;  // `meaning` holds the answer for meaningKey
+    MeaningSearchHandle meaningJob;
+    bool meaningStarted =
+        false;  // the job for meaningKey was started (it waits a moment after the last key, so typing starts one)
+    double meaningStart = 0;  // ImGui time at which the job for meaningKey may start
 };
 
 }  // namespace fa::editor

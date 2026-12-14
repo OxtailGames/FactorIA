@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.59](chang
 
 ## Unreleased
 
+- `assets.search`: find an asset by what it shows or sounds like ("a red potion", "footstep on gravel", "a tree with no leaves"). Ranked results with the reason for each; it matches names, tags, captions and prompts and what the files themselves are (the colours of a picture, the length, loudness and timbre of a sound, the parts of a model). Offline, no model; the features are cached in `.factoria/assets-search.json`. The Project panel has a Meaning checkbox that runs it, `assets.set_provenance` takes `tags`, and a generated asset records a `caption` from its prompt.
+
 ## 0.60.0
 
 Text and UI that move (M105): text appears by itself a character, word or line at a time, rich text animates its glyphs with effect tags, floating text rises over the world, UI elements declare their appear, leave, hover, press and focus motion, meters and counting numbers ease to their values, the menu kit moves between panels, the built-in 2D effects stack on sprites, Text and UI, and the editor previews all of it in the edit view; reduce motion turns the motion into short fades.

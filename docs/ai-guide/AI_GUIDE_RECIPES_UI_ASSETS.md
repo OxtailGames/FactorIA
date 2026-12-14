@@ -238,6 +238,13 @@ texture's import settings (`assets.json`) to have the export pack that group int
 particles and UI widgets only (not tilesets or mesh textures; validate warns). `factoria run` keeps using your PNGs. Details:
 `docs/ASSETS.md` > Textures.
 
+**Find before you make.** `assets.search {"query":"a red potion"}` finds what the project already has by what a file shows or
+sounds like (`"footstep on gravel"`, `"short loud sound"`, `"a tree with no leaves"`): the colours of a picture, the length,
+loudness and timbre of a sound, the parts of a model, and the file name, `tags`, `caption` and prompt in `assets.json`. It
+answers best first with `why` for each match. Run it before generating another one; write a `caption` and `tags` with
+`assets.set_provenance` for art you import (generated assets get a caption from their prompt), and read the picture
+yourself before using a match (`docs_read {"name":"assets"}`, "Finding an asset: assets.search").
+
 **Shipping audio.** Audio ships with three import settings (`assets.json`, `docs_read {"name":"assets"}` "Import
 settings > Audio"): `stream` (`auto` streams sounds over 10 seconds; `always`/`never` force it), `normalize` with
 `targetLufs` (play every sound at the same loudness, default -16 LUFS) and `convert: "qoa"` (the export ships WAV files
