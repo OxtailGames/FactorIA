@@ -43,7 +43,8 @@ names the 3D bone clips of that model ([3D bone clips](ANIMATION_3D.md#3d-bone-c
 ### The file
 
 - `duration` (required): seconds. No key or event is later than it. `loop` (default true) is the clip's own choice;
-  `doc` is free text.
+  `doc` is free text. `generated` (optional object) is how `anim2d.generate` made the clip (kind, parameters, rig); the
+  engine does not read it and the `anim.*` commands keep it as it is.
 - A **track** drives one field. `path` names the entity as the `name` of each entity from the Animator's entity down,
   joined with `/` (`"body/arm_l"`; `""`, the default, is the entity itself; the first child with each name is used).
   `component` (default `"Transform"`) and `field` say which reflected field. A field can be given one channel:
