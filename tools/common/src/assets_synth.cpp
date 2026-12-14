@@ -120,15 +120,16 @@ Json synth_sound(const std::string& projectDir, const Json& a) {
             fail("failed", "The sound was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
     }
+    const std::uintmax_t written = embed_recorded_source(projectDir, *norm);  // the WAV carries its provenance too
     return Json::object(
         {{"path", *norm},
          {"preset", presetName},
          {"seed", seed},
          {"seconds", seconds},
-         {"bytes", bytes.size()},
+         {"bytes", written ? written : bytes.size()},
          {"provenance", provenance},
          {"nextSteps", Json::array({"Play it: audio.play(\"" + *norm + "\") in a script, or an AudioSource \"clip\".",
-                                    "Another take of the same sound: change `seed`. Same seed, same bytes."})}});
+                                    "Another take of the same sound: change `seed`. Same seed, same samples."})}});
 }
 
 }  // namespace

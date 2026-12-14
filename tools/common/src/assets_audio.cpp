@@ -293,7 +293,8 @@ double number_arg(const char* command, const Json& a, const char* key, double de
     return a[key].get<double>();
 }
 
-void record_provenance(const std::string& projectDir, const std::string& path, const Json& provenance) {
+// Records the provenance and puts it into the sound file too; returns the file's size as it is now (0 when unknown).
+std::uintmax_t record_provenance(const std::string& projectDir, const std::string& path, const Json& provenance) {
     ProjectRootGuard root(projectDir);
     auto r = assets::update_entry(path, [&](Json& e) {
         e.erase("analysis");
@@ -301,6 +302,7 @@ void record_provenance(const std::string& projectDir, const std::string& path, c
     });
     if (!r.ok())
         fail("failed", "The sound was written, but assets.json was not updated: " + r.error().message, r.error().hint);
+    return embed_recorded_source(projectDir, path);
 }
 
 Json generate_loop(const std::string& projectDir, const Json& a) {
@@ -452,7 +454,7 @@ Json generate_loop(const std::string& projectDir, const Json& a) {
               recipe_args(a,
                           {{"path", path}, {"kind", kind}, {"seed", seed}, {"seconds", seconds}, {"sampleRate", rate}}),
               {})}});
-    record_provenance(projectDir, path, provenance);
+    const std::uintmax_t written = record_provenance(projectDir, path, provenance);
     Json next = Json::array({"Loop it: an AudioSource with \"loop\": true, or audio.music(\"" + path + "\").",
                              "Another take: change `seed`. Same arguments, same bytes."});
     if (ogg)
@@ -463,7 +465,7 @@ Json generate_loop(const std::string& projectDir, const Json& a) {
                          {"seconds", seconds},
                          {"sampleRate", rate},
                          {"seed", seed},
-                         {"bytes", bytes.size()},
+                         {"bytes", written ? std::size_t(written) : bytes.size()},
                          {"provenance", provenance},
                          {"nextSteps", next}});
 }
@@ -518,12 +520,12 @@ Json convert_audio(const std::string& projectDir, const Json& a) {
                                   " (which had no provenance record) to Ogg Vorbis by assets.convert_audio. Describe "
                                   "where the WAV came from with assets.set_provenance.";
     }
-    record_provenance(projectDir, to, provenance);
+    const std::uintmax_t written = record_provenance(projectDir, to, provenance);
     Json out = Json::object({{"path", to},
                              {"source", path},
                              {"quality", quality},
                              {"sourceBytes", wav->size()},
-                             {"bytes", encoded->size()},
+                             {"bytes", written ? std::size_t(written) : encoded->size()},
                              {"provenance", provenance},
                              {"nextSteps", Json::array({"Point scenes and scripts at '" + to + "' and delete '" + path +
                                                             "' when nothing else uses it (the WAV is kept).",

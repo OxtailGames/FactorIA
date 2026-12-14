@@ -654,11 +654,11 @@ TEST_CASE("assets.synth_sound: the same seed gives the same bytes, another seed 
     AssetsProject p;
     const Json a = p.ok("assets.synth_sound", {{"path", "assets/audio/bark.wav"}, {"preset", "bark"}, {"seed", 3}});
     CHECK(a["path"] == "assets/audio/bark.wav");
-    const std::string first = read_all(p.file("assets/audio/bark.wav"));
+    const std::string first = without_source(read_all(p.file("assets/audio/bark.wav")), ".wav");
     REQUIRE(first.size() > 44);
     CHECK(first.substr(0, 4) == "RIFF");
     p.ok("assets.synth_sound", {{"path", "assets/audio/bark2.wav"}, {"preset", "bark"}, {"seed", 3}});
-    CHECK(read_all(p.file("assets/audio/bark2.wav")) == first);
+    CHECK(without_source(read_all(p.file("assets/audio/bark2.wav")), ".wav") == first);
     p.ok("assets.synth_sound", {{"path", "assets/audio/bark3.wav"}, {"preset", "bark"}, {"seed", 4}});
     CHECK(read_all(p.file("assets/audio/bark3.wav")) != first);
     const Json prov = p.manifest()["assets"]["assets/audio/bark.wav"]["provenance"];

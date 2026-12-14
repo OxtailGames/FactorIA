@@ -245,6 +245,8 @@ Json music_render_command(const std::string& projectDir, const Json& a) {
         if (!r.ok())
             fail("failed", "'" + path + "' was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
+        embed_recorded_source(projectDir,
+                              path);  // the file carries its provenance too (a copy out of the project keeps it)
         return provenance;
     };
 
@@ -265,6 +267,8 @@ Json music_render_command(const std::string& projectDir, const Json& a) {
                                                                      render->loop->startBar + render->loop->bars - 1)
                                                        : std::string(", no loop")),
                                   mixMusic, mix.clip);
+    std::error_code mixEc;  // the file now carries its provenance: report its real size
+    const std::uintmax_t mixBytes = stdfs::file_size(project_write_file(projectDir, *norm), mixEc);
     for (std::size_t i = 0; i < render->stems.size(); ++i) {
         const SongStem& s = render->stems[i];
         Json music = Json::object({{"role", "stem"},
@@ -292,7 +296,7 @@ Json music_render_command(const std::string& projectDir, const Json& a) {
     Json result = Json::object({{"song", rel},
                                 {"path", *norm},
                                 {"format", ext.substr(1)},
-                                {"bytes", blobs[0].size()},
+                                {"bytes", mixEc ? blobs[0].size() : std::size_t(mixBytes)},
                                 {"seconds", num(mix.seconds, 3)},
                                 {"frames", mix.clip.frames()},
                                 {"sampleRate", rate},

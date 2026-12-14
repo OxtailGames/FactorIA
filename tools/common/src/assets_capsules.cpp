@@ -419,6 +419,7 @@ Json draw_capsules(const std::string& projectDir, const Json& a) {
                     fail("failed", "'" + rel + "' was written, but assets.json was not updated: " + r.error().message,
                          r.error().hint);
             }
+            embed_recorded_source(projectDir, rel);  // the picture carries its provenance too
             entries.push_back({rel, Json::object({{"store", storeId},
                                                   {"assets", Json::array({as.asset})},
                                                   {"path", rel},

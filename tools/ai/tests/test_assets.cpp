@@ -4,10 +4,21 @@
 
 #include "asset_test.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/tooling/asset_source.h"
 
 using namespace fa;
 using namespace fa::ai;
 using namespace fa::ai::test;
+
+namespace {
+// A generated WAV without the source it carries (its samples run to the end of the file).
+std::string without_source(const std::string& wav) {
+    std::vector<std::uint8_t> bytes(wav.begin(), wav.end());
+    auto r = strip_wav_source(bytes);
+    REQUIRE(r.ok());
+    return std::string(bytes.begin(), bytes.end());
+}
+}  // namespace
 
 TEST_CASE("assets.generate_image with the fake provider writes the PNG and its provenance") {
     Game game(fake_config());
@@ -350,7 +361,10 @@ TEST_CASE(
     "assets.generate_sound, music and voice with the fake provider: WAV files with their kind in the provenance") {
     Game game(fake_config());
     auto wav_samples = [&](const std::string& rel) {
-        const std::string wav = game.file(rel);
+        const std::string file = game.file(rel);
+        std::vector<std::uint8_t> bytes(file.begin(), file.end());
+        CHECK(*strip_wav_source(bytes));  // the file carries its source after the audio
+        const std::string wav(bytes.begin(), bytes.end());
         REQUIRE(wav.size() > 44);
         CHECK(wav.substr(0, 4) == "RIFF");
         CHECK(wav.substr(8, 4) == "WAVE");
@@ -618,7 +632,7 @@ TEST_CASE("assets.generate_voice without a provider: the error names the keys, s
     Json made =
         game.ok("assets.generate_voice", {{"text", text}, {"path", "assets/voice/welcome.wav"}, {"silent", true}});
     CHECK(made["silent"] == true);
-    const std::string wav = game.file("assets/voice/welcome.wav");
+    const std::string wav = without_source(game.file("assets/voice/welcome.wav"));
     REQUIRE(wav.size() > 44);
     CHECK(wav.substr(0, 4) == "RIFF");
     for (std::size_t i = 44; i < wav.size(); ++i) REQUIRE(wav[i] == 0);
@@ -633,9 +647,56 @@ TEST_CASE("assets.generate_voice without a provider: the error names the keys, s
     // `seconds` sets the length; a silent clip is a WAV; an existing file is kept
     game.ok("assets.generate_voice",
             {{"text", "Hi"}, {"path", "assets/voice/hi.wav"}, {"silent", true}, {"seconds", 2.5}});
-    CHECK(game.file("assets/voice/hi.wav").size() == 44 + 2 * 55125);
+    CHECK(without_source(game.file("assets/voice/hi.wav")).size() == 44 + 2 * 55125);
     CHECK_FALSE(
         game.call("assets.generate_voice", {{"text", "Hi"}, {"path", "assets/voice/hi.mp3"}, {"silent", true}}).ok);
     CHECK(game.call("assets.generate_voice", {{"text", "Hi"}, {"path", "assets/voice/hi.wav"}, {"silent", true}})
               .error["code"] == "exists");
+}
+
+TEST_CASE("generated files carry their source: the PNG, the WAV and the glTF of the fake provider say what assets.json "
+          "says") {
+    Game game(fake_config());
+    const auto source_in = [&](const std::string& rel) {
+        const std::string text = game.file(rel);
+        const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+        auto read = read_source_for(rel, bytes);
+        REQUIRE_MESSAGE(read.ok(), rel);
+        REQUIRE_MESSAGE(read->has_value(), rel);
+        return **read;
+    };
+    const auto check = [&](const std::string& rel, const char* prompt) {
+        const Json embedded = source_in(rel);
+        const Json prov = game.provenance(rel);
+        CHECK(embedded["factoria"] == "assetSource/1");
+        CHECK(embedded["provenance"]["prompt"] == prompt);
+        CHECK(embedded["provenance"]["provider"] == "fake");
+        CHECK(embedded["provenance"]["date"] == prov["date"]);
+        CHECK(embedded["provenance"]["origin"] == "generated");
+        CHECK(embedded["provenance"]["ai"] == true);
+    };
+    const Json image =
+        game.ok("assets.generate_image",
+                {{"prompt", "a red potion"}, {"path", "assets/potion.png"}, {"width", 16}, {"height", 16}});
+    check("assets/potion.png", "a red potion");
+    CHECK(image["bytes"] == game.file("assets/potion.png").size());  // the size reported is the file's, source included
+    CHECK(decode_png(game.file("assets/potion.png")).width == 16);
+
+    game.ok("assets.generate_sound", {{"prompt", "coin pickup"}, {"path", "assets/coin.wav"}, {"seconds", 1}});
+    check("assets/coin.wav", "coin pickup");
+    game.ok("assets.generate_model", {{"prompt", "a crate"}, {"path", "assets/crate.gltf"}});
+    check("assets/crate.gltf", "a crate");
+    // still a glTF the importer reads
+    const std::string gltf = game.file("assets/crate.gltf");
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    REQUIRE(cgltf_parse(&options, gltf.data(), gltf.size(), &data) == cgltf_result_success);
+    CHECK(cgltf_validate(data) == cgltf_result_success);
+    cgltf_free(data);
+
+    // a file recorded afterwards by a person (assets.set_provenance) keeps its bytes: only a maker writes the source
+    const std::string before = game.file("assets/coin.wav");
+    game.ok("assets.set_provenance",
+            {{"path", "assets/coin.wav"}, {"origin", "generated"}, {"ai", true}, {"license", "CC0-1.0"}});
+    CHECK(game.file("assets/coin.wav") == before);
 }

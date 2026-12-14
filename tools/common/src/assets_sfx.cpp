@@ -323,7 +323,8 @@ Baked bake_patch(const std::string& projectDir, const LoadedPatch& loaded, const
             fail("failed", "The sound was written, but assets.json was not updated: " + r.error().message,
                  r.error().hint);
     }
-    return {*norm, bytes.size(), std::move(*audio), std::move(provenance)};
+    const std::uintmax_t written = embed_recorded_source(projectDir, *norm);  // the file carries its provenance too
+    return {*norm, written ? std::size_t(written) : bytes.size(), std::move(*audio), std::move(provenance)};
 }
 
 Json measurements_json(const SfxAudio& audio) {

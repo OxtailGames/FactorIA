@@ -1214,6 +1214,7 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
         if (!updated.ok())
             fail("failed", "The tileset was written, but assets.json was not updated: " + updated.error().message,
                  updated.error().hint);
+        assets_detail::embed_recorded_source(projectDir, outRel);  // the tileset carries its provenance too
     }
 
     Json rowsJson = Json::array();
