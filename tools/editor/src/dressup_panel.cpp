@@ -26,7 +26,8 @@ bool ends_with_kit(const std::string& path) {
 // A tooltip for the widget just drawn that also shows while it is disabled (SetItemTooltip does not): a disabled button is where the
 // reason it is disabled belongs.
 void tooltip_even_when_disabled(const char* text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("%s", text);
 }
 
 }  // namespace
@@ -41,7 +42,8 @@ DressupCaller Editor::dressup_caller() {
 // kit file edited on disk shows its new slots.
 void Editor::dressup_refresh(const std::string& id, const CharacterAppearance& c) {
     DressupUi& d = dressup_;
-    const std::string key = id + "\n" + c.kit + "\n" + c.items.dump() + "\n" + c.ramps.dump() + "\n" + std::to_string(c.seed);
+    const std::string key =
+        id + "\n" + c.kit + "\n" + c.items.dump() + "\n" + c.ramps.dump() + "\n" + std::to_string(c.seed);
     if (d.viewValid && key == d.viewKey && uiFrame_ - d.viewFrame < kViewRefreshFrames) return;
     Result<std::shared_ptr<const KitDoc>> kit = Error{"", ""};
     if (!c.kit.empty()) kit = load_kit(c.kit);
@@ -83,7 +85,8 @@ bool Editor::dressup_bake_now(std::string* error) {
     if (!engine_) return fail("No project is open.");
     if (play_ != PlayState::Edit) return fail("Stop the game first: Bake writes a project file.");
     const Entity e = selected();
-    const CharacterAppearance* c = e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
+    const CharacterAppearance* c =
+        e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
     if (!c) return fail("Select an entity with a CharacterAppearance.");
     const CharacterAppearance cur = *c;
     dressup_refresh(selected_id(), cur);
@@ -147,7 +150,8 @@ void Editor::draw_dressup_panel() {
     }
     if (!editing) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(kStatusWarn, "The game is running: stop it to dress the character (changes made now are lost on Stop).");
+        ImGui::TextColored(kStatusWarn,
+                           "The game is running: stop it to dress the character (changes made now are lost on Stop).");
         ImGui::PopTextWrapPos();
     }
 
@@ -155,8 +159,9 @@ void Editor::draw_dressup_panel() {
     if (!found) {
         ImGui::Text("'%s' wears nothing yet.", id.c_str());
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("Give it a CharacterAppearance with a kit (*.kit.json). It also needs a Sprite with the kit's base sheet "
-                            "and a SpriteAnimator that plays its clips.");
+        ImGui::TextDisabled(
+            "Give it a CharacterAppearance with a kit (*.kit.json). It also needs a Sprite with the kit's base sheet "
+            "and a SpriteAnimator that plays its clips.");
         ImGui::PopTextWrapPos();
         if (ImGui::BeginCombo("##dressup_kitpick", d.newKit.empty() ? "pick a kit file" : d.newKit.c_str())) {
             bool any = false;
@@ -182,8 +187,9 @@ void Editor::draw_dressup_panel() {
         }
         at_track("dressup:add", editing && !d.newKit.empty());
         ImGui::EndDisabled();
-        tooltip_even_when_disabled("scene.set_component: adds CharacterAppearance {kit} to the selected entity (one undo step). "
-                                   "A required slot wears its default item; Random makes a character.");
+        tooltip_even_when_disabled(
+            "scene.set_component: adds CharacterAppearance {kit} to the selected entity (one undo step). "
+            "A required slot wears its default item; Random makes a character.");
         if (!d.message.empty()) {
             ImGui::PushTextWrapPos(0.0f);
             if (d.messageBad)
@@ -197,23 +203,27 @@ void Editor::draw_dressup_panel() {
     }
 
     // --- the character
-    const CharacterAppearance cur = *found;  // edit_command below may move the component: this copy is what the frame uses
+    const CharacterAppearance cur =
+        *found;  // edit_command below may move the component: this copy is what the frame uses
     dressup_refresh(id, cur);
     ImGui::Text("%s", id.c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("wears %s", cur.kit.c_str());
     bool enabled = cur.enabled;
     ImGui::BeginDisabled(!editing);
-    if (ImGui::Checkbox("Dressed##dressup_enabled", &enabled)) (void)dressup_set_fields("enabled", Json::object({{"enabled", enabled}}));
+    if (ImGui::Checkbox("Dressed##dressup_enabled", &enabled))
+        (void)dressup_set_fields("enabled", Json::object({{"enabled", enabled}}));
     at_track("dressup:enabled", editing);
     ImGui::EndDisabled();
-    tooltip_even_when_disabled("CharacterAppearance.enabled. Off: the layers go away and the entity's own Sprite draws again.");
+    tooltip_even_when_disabled(
+        "CharacterAppearance.enabled. Off: the layers go away and the entity's own Sprite draws again.");
 
     if (!d.view.ok) {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(kBad, "The kit does not load: %s", d.view.error.c_str());
         if (!d.view.hint.empty()) ImGui::TextColored(kBad, "%s", d.view.hint.c_str());
-        ImGui::TextDisabled("Fix the file (kit.check lists every problem) or change CharacterAppearance.kit in the Inspector.");
+        ImGui::TextDisabled(
+            "Fix the file (kit.check lists every problem) or change CharacterAppearance.kit in the Inspector.");
         ImGui::PopTextWrapPos();
         ImGui::End();
         return;
@@ -235,8 +245,9 @@ void Editor::draw_dressup_panel() {
     }
     at_track("dressup:random", editing && d.kit);
     ImGui::EndDisabled();
-    tooltip_even_when_disabled("kit_random: a new character from the next seed (the seed is stored in CharacterAppearance.seed). "
-                               "The same seed makes the same character on every machine. One undo step.");
+    tooltip_even_when_disabled(
+        "kit_random: a new character from the next seed (the seed is stored in CharacterAppearance.seed). "
+        "The same seed makes the same character on every machine. One undo step.");
     ImGui::SameLine();
     ImGui::TextDisabled("seed %d", int(cur.seed));
 
@@ -262,7 +273,8 @@ void Editor::draw_dressup_panel() {
             ImGui::BeginDisabled(!editing);
             ImGui::SetNextItemWidth(-1);
             if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, grey);
-            const bool open = ImGui::BeginCombo(("##dressup_item_" + row.id).c_str(), row.item.empty() ? "none" : row.item.c_str());
+            const bool open =
+                ImGui::BeginCombo(("##dressup_item_" + row.id).c_str(), row.item.empty() ? "none" : row.item.c_str());
             if (row.hidden) ImGui::PopStyleColor();
             if (open) {
                 if (row.canBeNone) {
@@ -305,8 +317,8 @@ void Editor::draw_dressup_panel() {
                 ImGui::BeginDisabled(!editing);
                 ImGui::SetNextItemWidth(-1);
                 if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, grey);
-                const bool rampOpen =
-                    ImGui::BeginCombo(("##dressup_ramp_" + row.id).c_str(), row.ramp.empty() ? "as drawn" : row.ramp.c_str());
+                const bool rampOpen = ImGui::BeginCombo(("##dressup_ramp_" + row.id).c_str(),
+                                                        row.ramp.empty() ? "as drawn" : row.ramp.c_str());
                 if (row.hidden) ImGui::PopStyleColor();
                 if (rampOpen) {
                     if (ImGui::Selectable("as drawn", row.ramp.empty())) {
@@ -333,8 +345,9 @@ void Editor::draw_dressup_panel() {
             if (row.hidden) {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextDisabled("%s", row.hiddenNote.c_str());
-                ImGui::SetItemTooltip("This slot has an item, but another item covers it (its `hides` list), so the slot is not drawn. "
-                                      "Take the covering item off to see it.");
+                ImGui::SetItemTooltip(
+                    "This slot has an item, but another item covers it (its `hides` list), so the slot is not drawn. "
+                    "Take the covering item off to see it.");
             }
         }
         ImGui::EndTable();
@@ -364,13 +377,15 @@ void Editor::draw_dressup_panel() {
     ImGui::SetItemTooltip("Where to write (project-relative): a .png for a sheet, a .prefab.json for a prefab");
     ImGui::Checkbox("replace the file if it exists##dressup_overwrite", &d.bakeOverwrite);
     at_track("dressup:overwrite");
-    ImGui::SetItemTooltip("Without it an existing file is left alone and the bake says so. With it Undo puts the old file back "
-                          "(a picture over 8 MiB is not kept: the command says so first).");
+    ImGui::SetItemTooltip(
+        "Without it an existing file is left alone and the bake says so. With it Undo puts the old file back "
+        "(a picture over 8 MiB is not kept: the command says so first).");
     ImGui::BeginDisabled(!editing || !d.kit);
     if (ImGui::Button("Bake...")) (void)dressup_bake_now();
     at_track("dressup:bake", editing && d.kit);
     ImGui::EndDisabled();
-    tooltip_even_when_disabled("kit.compose: writes the character as it is now. Undo deletes the file (or puts back the one it replaced).");
+    tooltip_even_when_disabled(
+        "kit.compose: writes the character as it is now. Undo deletes the file (or puts back the one it replaced).");
     if (!d.message.empty()) {
         ImGui::PushTextWrapPos(0.0f);
         if (d.messageBad)

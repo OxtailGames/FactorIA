@@ -17,18 +17,18 @@ struct DressupUi {
     DressupView view;
     std::shared_ptr<const KitDoc> kit;  // the kit `view` was made from (null when it did not load)
     bool viewValid = false;
-    std::string viewKey;                // the entity and the component values `view` is for
-    std::uint64_t viewFrame = 0;        // the editor frame it was made on (the kit file is looked at again every few frames)
-    std::string entity;                 // the entity `view` is of
-    std::string newKit;                 // Dress this entity: the kit file typed or picked
-    int bakeAs = 0;                     // 0 = sheet, 1 = prefab
+    std::string viewKey;          // the entity and the component values `view` is for
+    std::uint64_t viewFrame = 0;  // the editor frame it was made on (the kit file is looked at again every few frames)
+    std::string entity;           // the entity `view` is of
+    std::string newKit;           // Dress this entity: the kit file typed or picked
+    int bakeAs = 0;               // 0 = sheet, 1 = prefab
     std::string bakeOut;
-    bool bakeOutEdited = false;         // the user typed `bakeOut`: it is not made from the entity and the kit any more
+    bool bakeOutEdited = false;  // the user typed `bakeOut`: it is not made from the entity and the kit any more
     bool bakeOverwrite = false;
-    std::string message;                // the last thing a button did, or why it could not
+    std::string message;  // the last thing a button did, or why it could not
     bool messageBad = false;
-    int bakes = 0;                      // how many Bake clicks succeeded (the autotest)
-    int randoms = 0;                    // how many Random clicks changed the character (the autotest)
+    int bakes = 0;    // how many Bake clicks succeeded (the autotest)
+    int randoms = 0;  // how many Random clicks changed the character (the autotest)
 };
 
 }  // namespace fa::editor

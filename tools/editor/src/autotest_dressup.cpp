@@ -58,7 +58,8 @@ void Editor::at_section_D4(AtScript& at) {
     // The component of the entity, copied (null kit = none).
     auto component = [this]() -> CharacterAppearance {
         const Entity e = world().find_by_id("dresshero");
-        const CharacterAppearance* c = e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
+        const CharacterAppearance* c =
+            e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
         return c ? *c : CharacterAppearance{};
     };
 
@@ -83,12 +84,14 @@ void Editor::at_section_D4(AtScript& at) {
             }
             const std::string rel = std::string("assets/dress/") + name + ".png";
             at_check(save_png(img, project_file(rel)).ok(), "the picture " + rel + " was written");
-            assets[rel] = Json::object({{"sheet", Json::parse(R"({"columns":4,"rows":1,"frameWidth":4,"frameHeight":4,"frames":4,
+            assets[rel] =
+                Json::object({{"sheet", Json::parse(R"({"columns":4,"rows":1,"frameWidth":4,"frameHeight":4,"frames":4,
                 "clips":[{"name":"idle","firstFrame":0,"lastFrame":1,"fps":6,"loop":true},
                          {"name":"walk","firstFrame":2,"lastFrame":3,"fps":10,"loop":true}]})")}});
         }
         write_file(project_file("assets/dress/hero.kit.json"), kDressKit);
-        write_file(project_file("assets.json"), Json::object({{"format", "factoria.assets/1"}, {"assets", assets}}).dump(2));
+        write_file(project_file("assets.json"),
+                   Json::object({{"format", "factoria.assets/1"}, {"assets", assets}}).dump(2));
         std::string err;
         const CommandResult r = edit_command(
             "at:dresshero", "scene.spawn",
@@ -96,14 +99,14 @@ void Editor::at_section_D4(AtScript& at) {
                 {{"id", "dresshero"},
                  {"name", "Dress Hero"},
                  {"components",
-                  Json::object(
-                      {{"Transform", Json::object({{"position", Json::array({300, 250, 0})}})},
-                       {"Sprite", Json::object({{"texture", "assets/dress/body.png"}})},
-                       {"SpriteAnimator", Json::object()},
-                       {"CharacterAppearance",
-                        Json::object({{"kit", "assets/dress/hero.kit.json"},
-                                      {"items", Json::object({{"body", "body_a"}, {"top", "shirt"}, {"hair", "hair_short"}})},
-                                      {"ramps", Json::object({{"top", "red"}})}})}})}}),
+                  Json::object({{"Transform", Json::object({{"position", Json::array({300, 250, 0})}})},
+                                {"Sprite", Json::object({{"texture", "assets/dress/body.png"}})},
+                                {"SpriteAnimator", Json::object()},
+                                {"CharacterAppearance", Json::object({{"kit", "assets/dress/hero.kit.json"},
+                                                                      {"items", Json::object({{"body", "body_a"},
+                                                                                              {"top", "shirt"},
+                                                                                              {"hair", "hair_short"}})},
+                                                                      {"ramps", Json::object({{"top", "red"}})}})}})}}),
             &err);
         at_check(r.ok, "a dressed entity was spawned: " + err);
         project_files_changed();
@@ -128,7 +131,8 @@ void Editor::at_section_D4(AtScript& at) {
         at_check(v.slots.size() == 4 && v.slots[0].id == "body" && v.slots[3].id == "hat",
                  "the window lists the kit's four slots in order (" + std::to_string(v.slots.size()) + ")");
         at_check(v.slots[0].required && !v.slots[0].canBeNone, "the required body slot has no \"none\"");
-        at_check(v.slots[1].item == "shirt" && v.slots[1].ramp == "red", "the top row shows the shirt and its red ramp");
+        at_check(v.slots[1].item == "shirt" && v.slots[1].ramp == "red",
+                 "the top row shows the shirt and its red ramp");
         at_check(v.problems.empty(), "the character has no problem");
         at_check(at_visible("dressup:item:hair") && at_visible("dressup:ramp:top") && at_visible("dressup:random"),
                  "the item combos, the ramp combo and Random are drawn");
@@ -141,7 +145,8 @@ void Editor::at_section_D4(AtScript& at) {
     click_widget("dressup:item:top:vest");
     step(4, [this, d, component] {
         const CharacterAppearance c = component();
-        at_check(c.items.value("top", std::string()) == "vest", "choosing the vest writes it to the component: " + c.items.dump());
+        at_check(c.items.value("top", std::string()) == "vest",
+                 "choosing the vest writes it to the component: " + c.items.dump());
         at_check(!c.ramps.contains("top"), "...the shirt's ramp goes with the shirt: " + c.ramps.dump());
         at_check(c.items.value("hair", std::string()) == "hair_short", "...the other slots keep their item");
         at_check(undo_depth() == d->undo + 1, "...as one undo step");
@@ -158,7 +163,8 @@ void Editor::at_section_D4(AtScript& at) {
     click_widget("dressup:item:hat");
     wait_until([this] { return at_visible("dressup:item:hat:helmet"); });
     click_widget("dressup:item:hat:helmet");
-    wait_until([this] { return dressup_.viewValid && dressup_.view.slots.size() == 4 && dressup_.view.slots[2].hidden; });
+    wait_until(
+        [this] { return dressup_.viewValid && dressup_.view.slots.size() == 4 && dressup_.view.slots[2].hidden; });
     step(3, [this, d, component] {
         const DressupSlot& hair = dressup_.view.slots[2];
         at_check(hair.hiddenBy == "hat" && hair.hiddenNote == "hidden by hat",
@@ -223,7 +229,8 @@ void Editor::at_section_D4(AtScript& at) {
     step(3, [this, project_file] {
         at_check(!dressup_.view.error.empty() && !dressup_.view.hint.empty(),
                  "a kit that does not parse shows its error and a hint: " + dressup_.view.error);
-        at_check(!at_visible("dressup:random") && !at_visible("dressup:bake"), "...and no slot list or Bake button is drawn");
+        at_check(!at_visible("dressup:random") && !at_visible("dressup:bake"),
+                 "...and no slot list or Bake button is drawn");
         write_file(project_file("assets/dress/hero.kit.json"), kDressKit);
         dressup_.viewValid = false;
     });

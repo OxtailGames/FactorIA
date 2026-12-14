@@ -17,8 +17,9 @@ namespace {
 // What the character wears after the kit's defaults, before its hides rules: one entry per slot of the kit.
 struct Effective {
     std::map<std::string, std::string> items;  // slot -> item ("" = nothing)
-    std::map<std::string, std::string> ramps;  // slot -> ramp ("" = the art as drawn), only a ramp the slot's item offers
-    std::vector<std::string> problems;         // from the component (an entry that is not a string)
+    std::map<std::string, std::string>
+        ramps;                          // slot -> ramp ("" = the art as drawn), only a ramp the slot's item offers
+    std::vector<std::string> problems;  // from the component (an entry that is not a string)
     KitResolved resolved;
 };
 
@@ -157,8 +158,7 @@ Json dressup_choices(const KitDoc& kit, const CharacterAppearance& c) {
 Result<Json> dressup_item_fields(const KitDoc& kit, const CharacterAppearance& c, const std::string& slotId,
                                  const std::string& item) {
     const KitSlot* slot = kit.find_slot(slotId);
-    if (!slot)
-        return Error{"The kit has no slot '" + slotId + "'.", did_you_mean(slotId, ids_of_slots(kit))};
+    if (!slot) return Error{"The kit has no slot '" + slotId + "'.", did_you_mean(slotId, ids_of_slots(kit))};
     std::vector<std::string> ids;
     for (const KitItem* i : kit.items_of(slotId)) ids.push_back(i->id);
     if (!item.empty()) {
@@ -174,7 +174,8 @@ Result<Json> dressup_item_fields(const KitDoc& kit, const CharacterAppearance& c
     if (e.items[slotId] != item) {
         const KitItem* now = item.empty() ? nullptr : kit.find_item(item);
         const std::string ramp = e.ramps[slotId];
-        if (!now || ramp.empty() || !find_ramp(*now, ramp)) e.ramps[slotId].clear();  // the ramp belonged to the item it replaces
+        if (!now || ramp.empty() || !find_ramp(*now, ramp))
+            e.ramps[slotId].clear();  // the ramp belonged to the item it replaces
         e.items[slotId] = item;
     }
     return fields_of(e.items, e.ramps, 0);
@@ -196,8 +197,9 @@ Result<Json> dressup_ramp_fields(const KitDoc& kit, const CharacterAppearance& c
             if (item)
                 for (const KitRamp& r : item->ramps) names.push_back(r.name);
             return Error{"The item '" + itemId + "' has no ramp '" + ramp + "'.",
-                         names.empty() ? "The item offers no ramps: its art is drawn as it is."
-                                       : did_you_mean(ramp, names) + " Ramps of '" + itemId + "': " + join(names) + "."};
+                         names.empty()
+                             ? "The item offers no ramps: its art is drawn as it is."
+                             : did_you_mean(ramp, names) + " Ramps of '" + itemId + "': " + join(names) + "."};
         }
     }
     e.ramps[slotId] = ramp;
@@ -267,9 +269,8 @@ DressupBake dressup_bake(const DressupCaller& call, const Json& args) {
     if (r.result.is_object() && r.result.contains("out") && r.result["out"].is_string())
         b.out = r.result["out"].get<std::string>();
     if (r.result.is_object() && r.result.contains("undo") && r.result["undo"].is_object()) b.undo = r.result["undo"];
-    const std::string as = args.is_object() && args.contains("as") && args["as"].is_string()
-                               ? args["as"].get<std::string>()
-                               : "sheet";
+    const std::string as =
+        args.is_object() && args.contains("as") && args["as"].is_string() ? args["as"].get<std::string>() : "sheet";
     b.note = "Wrote " + b.out + (as == "prefab" ? " (a prefab with a CharacterAppearance)." : " (one sprite sheet).");
     return b;
 }

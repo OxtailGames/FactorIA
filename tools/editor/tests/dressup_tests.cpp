@@ -64,9 +64,8 @@ const DressupSlot* slot_of(const DressupView& v, const std::string& id) {
 }  // namespace
 
 TEST_CASE("dressup: the view lists every slot with its item, its choices and its ramp") {
-    const DressupView v = dressup_view(dressed(Json::parse(R"({"top":"shirt","hair":"hair_short"})"),
-                                               Json::parse(R"({"top":"blue"})")),
-                                       loaded());
+    const DressupView v = dressup_view(
+        dressed(Json::parse(R"({"top":"shirt","hair":"hair_short"})"), Json::parse(R"({"top":"blue"})")), loaded());
     REQUIRE(v.ok);
     CHECK(v.mode == KitMode::Frames);
     REQUIRE(v.slots.size() == 4);
@@ -107,15 +106,15 @@ TEST_CASE("dressup: a required slot takes the kit's default and has no \"none\""
 }
 
 TEST_CASE("dressup: changing an item writes the whole list and keeps the other slots") {
-    const CharacterAppearance before =
-        dressed(Json::parse(R"({"body":"body_a","top":"shirt","hair":"hair_short"})"), Json::parse(R"({"top":"red","hair":"black"})"));
+    const CharacterAppearance before = dressed(Json::parse(R"({"body":"body_a","top":"shirt","hair":"hair_short"})"),
+                                               Json::parse(R"({"top":"red","hair":"black"})"));
     const Result<Json> f = dressup_item_fields(*kit(), before, "top", "coat");
     REQUIRE(f.ok());
     const CharacterAppearance after = applied(before, f.value());
     CHECK(after.items["top"] == "coat");
     CHECK(after.items["body"] == "body_a");
     CHECK(after.items["hair"] == "hair_short");
-    CHECK(after.ramps["top"] == "red");   // the coat offers a ramp of that name: kept
+    CHECK(after.ramps["top"] == "red");  // the coat offers a ramp of that name: kept
     CHECK(after.ramps["hair"] == "black");
     CHECK(f.value()["seed"] == 0);
 
@@ -172,13 +171,14 @@ TEST_CASE("dressup: an item covered by another is greyed out with \"hidden by\""
     CHECK_FALSE(slot_of(v, "top")->hidden);
 
     // a ramp on the covered slot is a problem of kit_resolve and is shown
-    const DressupView ramped =
-        dressup_view(dressed(Json::parse(R"({"hair":"hair_short","hat":"helmet"})"), Json::parse(R"({"hair":"black"})")), loaded());
+    const DressupView ramped = dressup_view(
+        dressed(Json::parse(R"({"hair":"hair_short","hat":"helmet"})"), Json::parse(R"({"hair":"black"})")), loaded());
     REQUIRE_FALSE(ramped.problems.empty());
     CHECK(ramped.problems[0].find("hair") != std::string::npos);
 
     // ... and the Bake arguments leave it out, because kit.compose refuses a problem
-    const Json choices = dressup_choices(*kit(), dressed(Json::parse(R"({"hair":"hair_short","hat":"helmet"})"), Json::parse(R"({"hair":"black"})")));
+    const Json choices = dressup_choices(
+        *kit(), dressed(Json::parse(R"({"hair":"hair_short","hat":"helmet"})"), Json::parse(R"({"hair":"black"})")));
     CHECK(choices["items"]["hair"] == "hair_short");
     CHECK_FALSE(choices["ramps"].contains("hair"));
 }
@@ -230,12 +230,12 @@ TEST_CASE("dressup: a component with only a seed shows the character that seed m
     CHECK(f.value()["seed"] == 0);
     CHECK(f.value()["items"]["hat"] == "helmet");
     for (const auto& [slot, item] : expected.items)
-        if (slot != "hat" && !item.empty())
-            CHECK(f.value()["items"][slot] == item);
+        if (slot != "hat" && !item.empty()) CHECK(f.value()["items"][slot] == item);
 }
 
 TEST_CASE("dressup: a kit that does not load is an error with a hint, not a list") {
-    const auto broken = parse_kit(Json::parse(R"({"format":"factoria.kit/1","mode":"frames","slots":[],"items":[]})"), "bad.kit.json");
+    const auto broken =
+        parse_kit(Json::parse(R"({"format":"factoria.kit/1","mode":"frames","slots":[],"items":[]})"), "bad.kit.json");
     REQUIRE_FALSE(broken.ok());
     const DressupView v = dressup_view(dressed(Json::object()), broken);
     CHECK_FALSE(v.ok);
@@ -244,7 +244,8 @@ TEST_CASE("dressup: a kit that does not load is an error with a hint, not a list
     CHECK_FALSE(v.hint.empty());
     CHECK(v.kitPath == "assets/kits/hero.kit.json");
 
-    const DressupView missing = dressup_view(dressed(Json::object()), Result<std::shared_ptr<const KitDoc>>(Error{"no such file", ""}));
+    const DressupView missing =
+        dressup_view(dressed(Json::object()), Result<std::shared_ptr<const KitDoc>>(Error{"no such file", ""}));
     CHECK_FALSE(missing.ok);
     CHECK(missing.error == "no such file");
     CHECK(missing.hint.find("kit.check") != std::string::npos);
@@ -256,8 +257,10 @@ TEST_CASE("dressup: a kit that does not load is an error with a hint, not a list
 }
 
 TEST_CASE("dressup: Bake's arguments carry the character as it is and refuse a wrong file name") {
-    const CharacterAppearance c = dressed(Json::parse(R"({"top":"shirt","hat":"helmet"})"), Json::parse(R"({"top":"red"})"));
-    const Result<Json> args = dressup_bake_args(*kit(), c, c.kit, DressupBakeAs::Sheet, "assets/hero_dressed.png", false);
+    const CharacterAppearance c =
+        dressed(Json::parse(R"({"top":"shirt","hat":"helmet"})"), Json::parse(R"({"top":"red"})"));
+    const Result<Json> args =
+        dressup_bake_args(*kit(), c, c.kit, DressupBakeAs::Sheet, "assets/hero_dressed.png", false);
     REQUIRE(args.ok());
     CHECK(args.value()["kit"] == "assets/kits/hero.kit.json");
     CHECK(args.value()["as"] == "sheet");
@@ -276,7 +279,8 @@ TEST_CASE("dressup: Bake's arguments carry the character as it is and refuse a w
     CHECK(dressup_bake_args(*kit(), c, c.kit, DressupBakeAs::Prefab, "prefabs/Hero.PREFAB.JSON", true).ok());
 
     CHECK(dressup_default_out("assets/kits/hero.kit.json", "", DressupBakeAs::Sheet) == "assets/hero_dressed.png");
-    CHECK(dressup_default_out("assets/kits/hero.kit.json", "npc 1", DressupBakeAs::Prefab) == "prefabs/npc_1.prefab.json");
+    CHECK(dressup_default_out("assets/kits/hero.kit.json", "npc 1", DressupBakeAs::Prefab) ==
+          "prefabs/npc_1.prefab.json");
 }
 
 TEST_CASE("dressup: Bake calls kit.compose and keeps the undo it answers with, or shows its error") {
@@ -287,10 +291,11 @@ TEST_CASE("dressup: Bake calls kit.compose and keeps the undo it answers with, o
         seenArgs = args;
         CommandResult r;
         r.ok = true;
-        r.result = Json::object(
-            {{"out", "assets/hero_dressed.png"},
-             {"undo", Json::object({{"command", "kit.restore"},
-                                    {"args", Json::object({{"path", "assets/hero_dressed.png"}, {"png", nullptr}, {"entry", nullptr}})}})}});
+        r.result = Json::object({{"out", "assets/hero_dressed.png"},
+                                 {"undo", Json::object({{"command", "kit.restore"},
+                                                        {"args", Json::object({{"path", "assets/hero_dressed.png"},
+                                                                               {"png", nullptr},
+                                                                               {"entry", nullptr}})}})}});
         return r;
     };
     const Json args = Json::object({{"kit", "k.kit.json"}, {"out", "assets/hero_dressed.png"}, {"as", "sheet"}});
