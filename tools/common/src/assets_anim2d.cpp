@@ -111,22 +111,26 @@ Result<Json> resolve_anim2d_params(const Anim2DKind& kind, const Json& in) {
             resolved[d.name] = d.def;
         } else if (d.type == "number") {
             if (!given->is_number() || !std::isfinite(given->get<double>()))
-                return make_error(std::format("{}{}: must be a number, got {}", pointer, d.name, describe_json_value(*given)),
-                                  std::format("Write a number from {} to {}.", d.min, d.max));
+                return make_error(
+                    std::format("{}{}: must be a number, got {}", pointer, d.name, describe_json_value(*given)),
+                    std::format("Write a number from {} to {}.", d.min, d.max));
             const double v = given->get<double>();
             if (v < d.min || v > d.max)
-                return make_error(std::format("{}{}: is {} but must be from {} to {}", pointer, d.name, v, d.min, d.max),
-                                  "Use a value inside that range.");
+                return make_error(
+                    std::format("{}{}: is {} but must be from {} to {}", pointer, d.name, v, d.min, d.max),
+                    "Use a value inside that range.");
             resolved[d.name] = round7(v);
         } else if (d.type == "boolean") {
             if (!given->is_boolean())
-                return make_error(std::format("{}{}: must be true or false, got {}", pointer, d.name, describe_json_value(*given)),
-                                  "Write true or false.");
+                return make_error(
+                    std::format("{}{}: must be true or false, got {}", pointer, d.name, describe_json_value(*given)),
+                    "Write true or false.");
             resolved[d.name] = given->get<bool>();
         } else {
             if (!given->is_string())
-                return make_error(std::format("{}{}: must be a string, got {}", pointer, d.name, describe_json_value(*given)),
-                                  "Write a string.");
+                return make_error(
+                    std::format("{}{}: must be a string, got {}", pointer, d.name, describe_json_value(*given)),
+                    "Write a string.");
             const std::string v = given->get<std::string>();
             if (!d.values.empty() && std::find(d.values.begin(), d.values.end(), v) == d.values.end())
                 return make_error(std::format("{}{}: \"{}\" is not one of its values", pointer, d.name, v),
@@ -142,7 +146,8 @@ Result<Json> resolve_anim2d_params(const Anim2DKind& kind, const Json& in) {
     return resolved;
 }
 
-Result<Json> generate_anim2d(const std::string& kindId, const Rig2D& rig, const Rig2DTemplate& tmpl, const Json& params) {
+Result<Json> generate_anim2d(const std::string& kindId, const Rig2D& rig, const Rig2DTemplate& tmpl,
+                             const Json& params) {
     const Anim2DKind* kind = find_anim2d_kind(kindId);
     if (!kind)
         return make_error(std::format("anim2d.generate /kind: there is no kind '{}'", kindId),
@@ -154,10 +159,8 @@ Result<Json> generate_anim2d(const std::string& kindId, const Rig2D& rig, const 
     auto clip = kind->make(req);
     if (!clip.ok()) return clip;
     if (!clip->contains("generated"))
-        (*clip)["generated"] = Json::object({{"kind", kind->id},
-                                             {"params", *resolved},
-                                             {"rig", rig.prefab},
-                                             {"template", tmpl.id}});
+        (*clip)["generated"] =
+            Json::object({{"kind", kind->id}, {"params", *resolved}, {"rig", rig.prefab}, {"template", tmpl.id}});
     return clip;
 }
 
@@ -194,7 +197,8 @@ Json make_clip2d(double duration, bool loop, const std::vector<Anim2DTrack>& tra
     for (const Anim2DTrack& t : tracks) {
         Json keys = Json::array();
         for (const Anim2DKey& k : t.keys) {
-            Json key = Json::object({{"t", round4(k.t)}, {"value", k.value.is_number() ? Json(round4(k.value.get<double>())) : k.value}});
+            Json key = Json::object(
+                {{"t", round4(k.t)}, {"value", k.value.is_number() ? Json(round4(k.value.get<double>())) : k.value}});
             if (!k.interp.empty() && k.interp != "linear") key["interp"] = k.interp;
             keys.push_back(std::move(key));
         }
@@ -215,10 +219,12 @@ Json generators_command(const Json& a) {
     check_arg_keys("anim2d.generators", a, "", {});
     Json r = Json::object();
     r["generators"] = anim2d_catalog();
-    r["nextSteps"] = Json::array(
-        {"anim2d.generate {\"rig\":\"prefabs/hero.prefab.json\",\"kind\":\"walk\",\"out\":\"anim/hero_walk.anim.json\"} "
-         "writes one for a rig made by rig2d.create; `params` changes the stride, bounce... (the same call with the same "
-         "params writes the same clip)."});
+    r["nextSteps"] =
+        Json::array({"anim2d.generate "
+                     "{\"rig\":\"prefabs/hero.prefab.json\",\"kind\":\"walk\",\"out\":\"anim/hero_walk.anim.json\"} "
+                     "writes one for a rig made by rig2d.create; `params` changes the stride, bounce... (the same call "
+                     "with the same "
+                     "params writes the same clip)."});
     return r;
 }
 
@@ -231,15 +237,20 @@ void register_anim2d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim2d.generators";
         info.category = "anim";
         info.readOnly = true;
-        info.summary = "List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the "
-                       "parameters of each: type, range, default and what it does.";
-        info.description =
-            "anim2d.generate makes a 2D clip (`*.anim.json`) for a rig built by rig2d.create from the rig's own proportions: "
-            "a walk strides as far as the legs are long, the feet planted by IK2D. This returns, for each kind, what it is, "
-            "whether it loops, its default length and its `params` (name, type, min and max or the allowed values, default, "
-            "what it does). Pass any of them in anim2d.generate's `params`; the ones you leave out take the default, and the "
-            "clip records the resolved set in `generated`. Takes no arguments. Example: {}";
-        info.inputSchema = Json::object({{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}});
+        info.summary =
+            "List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the "
+            "parameters of each: type, range, default and what it does.";
+        info.description = "anim2d.generate makes a 2D clip (`*.anim.json`) for a rig built by rig2d.create from the "
+                           "rig's own proportions: "
+                           "a walk strides as far as the legs are long, the feet planted by IK2D. This returns, for "
+                           "each kind, what it is, "
+                           "whether it loops, its default length and its `params` (name, type, min and max or the "
+                           "allowed values, default, "
+                           "what it does). Pass any of them in anim2d.generate's `params`; the ones you leave out take "
+                           "the default, and the "
+                           "clip records the resolved set in `generated`. Takes no arguments. Example: {}";
+        info.inputSchema =
+            Json::object({{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}});
         registry.add(info, [](const Json& args) { return generators_command(args.is_null() ? Json::object() : args); });
     }
     {
@@ -250,25 +261,35 @@ void register_anim2d_commands(CommandRegistry& registry, const std::string& proj
         info.summary = "Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the "
                        "proportions of a rig2d.create rig, the feet planted by IK2D.";
         info.description =
-            "Reads the rig prefab (`rig`), finds its template from the bone names (or takes `template`), and writes `out` "
-            "(*.anim.json) with tracks on the bones' Transform and on the IK2D target entities, so a walk's stride, a jump's "
-            "height and an attack's reach follow the figure's size. `kind` is one of anim2d.generators; `params` changes its "
-            "parameters (the same call with the same params writes the same bytes). The clip carries `generated` {kind, "
+            "Reads the rig prefab (`rig`), finds its template from the bone names (or takes `template`), and writes "
+            "`out` "
+            "(*.anim.json) with tracks on the bones' Transform and on the IK2D target entities, so a walk's stride, a "
+            "jump's "
+            "height and an attack's reach follow the figure's size. `kind` is one of anim2d.generators; `params` "
+            "changes its "
+            "parameters (the same call with the same params writes the same bytes). The clip carries `generated` "
+            "{kind, "
             "params (resolved with the defaults), rig, template}, and the call records a recipe in assets.json, so "
-            "assets.regenerate remakes it after the rig changes. A rig that lacks a bone the kind needs fails and writes "
-            "nothing; the error names the bone. The answer lists the tracks, the Animator snippet that plays the clip, and the "
+            "assets.regenerate remakes it after the rig changes. A rig that lacks a bone the kind needs fails and "
+            "writes "
+            "nothing; the error names the bone. The answer lists the tracks, the Animator snippet that plays the clip, "
+            "and the "
             "undo (anim.restore). Example: {\"rig\":\"prefabs/hero.prefab.json\",\"kind\":\"walk\",\"out\":\"anim/"
-            "hero_walk.anim.json\",\"params\":{\"duration\":0.7}}. NOT IMPLEMENTED YET: it fails until the generators land.";
+            "hero_walk.anim.json\",\"params\":{\"duration\":0.7}}. NOT IMPLEMENTED YET: it fails until the generators "
+            "land.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"rig", "kind", "out"})},
              {"additionalProperties", false},
              {"properties",
-              obj({{"rig", str("The rig prefab, project-relative, written by rig2d.create (bones named as its template does).")},
+              obj({{"rig", str("The rig prefab, project-relative, written by rig2d.create (bones named as its template "
+                               "does).")},
                    {"kind", str("What to make: idle, breath, blink, walk, run, jump, attack, hit or death.")},
                    {"out", str("Where to write the clip, project-relative, ending in .anim.json.")},
-                   {"params", object_arg("The kind's parameters (anim2d.generators lists them); the others take their default.")},
-                   {"template", str("The rig template, when the bone names do not tell: humanoid_side, humanoid_front, quadruped, bird or chain (rig2d.templates).")},
+                   {"params",
+                    object_arg("The kind's parameters (anim2d.generators lists them); the others take their default.")},
+                   {"template", str("The rig template, when the bone names do not tell: humanoid_side, humanoid_front, "
+                                    "quadruped, bird or chain (rig2d.templates).")},
                    {"overwrite", boolean("Replace a clip that is already there.", false)}})}});
         mark_paths(info.inputSchema, "read", {"rig"});
         mark_paths(info.inputSchema, "write", {"out"});

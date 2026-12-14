@@ -82,8 +82,9 @@ Json templates_command(const Json& a) {
                                          {"ik", std::move(ik)}}));
         }
         r["templates"] = std::move(list);
-        r["nextSteps"] = Json::array({"rig2d.templates {\"template\":\"humanoid_side\"} lists the bones of one with the words in a "
-                                      "part or layer name that mean each bone, the angle limits and the IK chains."});
+        r["nextSteps"] =
+            Json::array({"rig2d.templates {\"template\":\"humanoid_side\"} lists the bones of one with the words in a "
+                         "part or layer name that mean each bone, the angle limits and the IK chains."});
         return r;
     }
     if (!a["template"].is_string())
@@ -101,8 +102,10 @@ Json templates_command(const Json& a) {
                                   {"aspect", t->aspect},
                                   {"bones", std::move(bones)},
                                   {"ik", std::move(ik)}});
-    r["nextSteps"] = Json::array({"Name the parts of the picture (or the layers of the PSD) with these words, then rig2d.create "
-                                  "{\"template\":\"" + t->id + "\",...} builds the rig."});
+    r["nextSteps"] =
+        Json::array({"Name the parts of the picture (or the layers of the PSD) with these words, then rig2d.create "
+                     "{\"template\":\"" +
+                     t->id + "\",...} builds the rig."});
     return r;
 }
 
@@ -117,11 +120,19 @@ Json part_schema() {
          {"required", Json::array({"name", "image"})},
          {"additionalProperties", false},
          {"properties",
-          obj({{"name", str("The part's name; its words pick the bone (\"upper arm L\", \"leg_lower_r\", \"hair back\").")},
+          obj({{"name",
+                str("The part's name; its words pick the bone (\"upper arm L\", \"leg_lower_r\", \"hair back\").")},
                {"image", str("The part's PNG, project-relative.")},
-               {"x", Json::object({{"type", "integer"}, {"description", "Where its top-left corner sits in the figure, in pixels (default: from the layer, or packed)."}})},
+               {"x", Json::object({{"type", "integer"},
+                                   {"description", "Where its top-left corner sits in the figure, in pixels (default: "
+                                                   "from the layer, or packed)."}})},
                {"y", Json::object({{"type", "integer"}, {"description", "The same, downwards."}})},
-               {"pivot", Json::object({{"type", "array"}, {"items", Json::object({{"type", "number"}})}, {"description", "[x, y] of the joint in figure pixels, when the overlap with its parent does not say."}})},
+               {"pivot",
+                Json::object(
+                    {{"type", "array"},
+                     {"items", Json::object({{"type", "number"}})},
+                     {"description",
+                      "[x, y] of the joint in figure pixels, when the overlap with its parent does not say."}})},
                {"layer", Json::object({{"type", "integer"}, {"description", "Draw order, higher in front."}})}})}});
 }
 
@@ -134,24 +145,34 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         info.name = "rig2d.templates";
         info.category = "assets";
         info.readOnly = true;
-        info.summary = "List the 2D rig templates (humanoid_side, humanoid_front, quadruped, bird, chain); with `template`, "
-                       "the bones, the words in a part name that mean each one, the angle limits and the IK chains.";
+        info.summary =
+            "List the 2D rig templates (humanoid_side, humanoid_front, quadruped, bird, chain); with `template`, "
+            "the bones, the words in a part name that mean each one, the angle limits and the IK chains.";
         info.description =
-            "rig2d.create builds a Bone2D tree from named parts by fitting one of these templates, and anim2d.generate reads "
+            "rig2d.create builds a Bone2D tree from named parts by fitting one of these templates, and anim2d.generate "
+            "reads "
             "the template back from the bone names. Every bone is named by its role (`hips`, `spine`, `chest`, `neck`, "
-            "`head`, `arm_upper_l`, `arm_lower_l`, `hand_l`, `leg_upper_r`, `leg_lower_r`, `foot_r`, `tail_1`, `wing_l`...; "
-            "`_l` is the character's left): the name IS the role. With no argument this returns the catalog: id, what it is "
-            "for, which way it faces, its bones and its IK targets. With `template` it returns each bone with its parent, "
-            "side, rest joint (x from the left and y from the top as fractions of the figure box), length (fraction of the "
-            "height), rest angle (degrees, y up), minAngle and maxAngle, the `partWords` (compact lowercase words that mean "
-            "the bone when they are in a part or layer name: \"upperarm\", \"bicep\", \"forearm\"), whether it is `spring` "
-            "(hair, cape, tail, ears: SpringBones2D) or `optional` (a figure may lack it), and the IK2D chains with their "
+            "`head`, `arm_upper_l`, `arm_lower_l`, `hand_l`, `leg_upper_r`, `leg_lower_r`, `foot_r`, `tail_1`, "
+            "`wing_l`...; "
+            "`_l` is the character's left): the name IS the role. With no argument this returns the catalog: id, what "
+            "it is "
+            "for, which way it faces, its bones and its IK targets. With `template` it returns each bone with its "
+            "parent, "
+            "side, rest joint (x from the left and y from the top as fractions of the figure box), length (fraction of "
+            "the "
+            "height), rest angle (degrees, y up), minAngle and maxAngle, the `partWords` (compact lowercase words that "
+            "mean "
+            "the bone when they are in a part or layer name: \"upperarm\", \"bicep\", \"forearm\"), whether it is "
+            "`spring` "
+            "(hair, cape, tail, ears: SpringBones2D) or `optional` (a figure may lack it), and the IK2D chains with "
+            "their "
             "target entity, bend and kind (foot or hand). Example: {\"template\":\"humanoid_side\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
              {"properties",
-              obj({{"template", str("humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog.")}})}});
+              obj({{"template",
+                    str("humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog.")}})}});
         registry.add(info, [](const Json& args) { return templates_command(args.is_null() ? Json::object() : args); });
     }
     {
@@ -159,18 +180,27 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         info.name = "rig2d.create";
         info.category = "assets";
         info.readOnly = false;
-        info.summary = "Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a "
-                       "Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains.";
+        info.summary =
+            "Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a "
+            "Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains.";
         info.description =
-            "Takes the parts of a character, from `parts` ([{name, image, x, y, pivot}]) or from `image` (a layered image "
-            "document, e.g. an imported PSD, whose layers are the parts), matches each part to a bone of the `template` by "
+            "Takes the parts of a character, from `parts` ([{name, image, x, y, pivot}]) or from `image` (a layered "
+            "image "
+            "document, e.g. an imported PSD, whose layers are the parts), matches each part to a bone of the "
+            "`template` by "
             "the words in its name (rig2d.templates lists them; the error names the parts that matched nothing, with a "
-            "\"did you mean\"), puts each joint where the part overlaps its parent (or at the `pivot` you give), and writes "
-            "`out`, a prefab: one entity per bone named as the template names it (so anim2d.generate finds the roles again), "
-            "a Sprite on each part with its pivot at the joint, a SpriteSkin with an outline mesh and automatic weights on "
-            "the parts that bend, IK2D on the legs with foot target entities (`ik`), and SpringBones2D on hair, cape and tail "
-            "chains (`springs`). The rest pose is the picture as drawn; the answer lists the bones, the parts, the parts that "
-            "found no bone, the warnings and what to do next. A recipe is recorded in assets.json (assets.regenerate remakes "
+            "\"did you mean\"), puts each joint where the part overlaps its parent (or at the `pivot` you give), and "
+            "writes "
+            "`out`, a prefab: one entity per bone named as the template names it (so anim2d.generate finds the roles "
+            "again), "
+            "a Sprite on each part with its pivot at the joint, a SpriteSkin with an outline mesh and automatic "
+            "weights on "
+            "the parts that bend, IK2D on the legs with foot target entities (`ik`), and SpringBones2D on hair, cape "
+            "and tail "
+            "chains (`springs`). The rest pose is the picture as drawn; the answer lists the bones, the parts, the "
+            "parts that "
+            "found no bone, the warnings and what to do next. A recipe is recorded in assets.json (assets.regenerate "
+            "remakes "
             "it). Example: {\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\",\"out\":\"prefabs/hero."
             "prefab.json\"}. NOT IMPLEMENTED YET: it fails until the part builder lands.";
         info.inputSchema = Json::object(
@@ -179,15 +209,22 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
              {"additionalProperties", false},
              {"properties",
               obj({{"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json.")},
-                   {"template", str("humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the part names fit best.")},
-                   {"image", path_property("read", "A layered image document (*.image.json, e.g. from assets.import of a PSD): each layer is a part. Give this or `parts`.")},
-                   {"parts", Json::object({{"type", "array"}, {"items", part_schema()}, {"description", "The parts, when there is no layered document. Give this or `image`."}})},
+                   {"template", str("humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the "
+                                    "one the part names fit best.")},
+                   {"image", path_property("read", "A layered image document (*.image.json, e.g. from assets.import of "
+                                                   "a PSD): each layer is a part. Give this or `parts`.")},
+                   {"parts", Json::object({{"type", "array"},
+                                           {"items", part_schema()},
+                                           {"description",
+                                            "The parts, when there is no layered document. Give this or `image`."}})},
                    {"name", str("The prefab root's name (default: the file's name).")},
                    {"pixelsPerUnit", number("World units are pixels divided by this.", 1, 10000)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
-                   {"skin", boolean("Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend.", true)},
-                   {"overwrite", boolean("Replace a prefab that is already there (its extra entities are kept).", false)}})}});
+                   {"skin",
+                    boolean("Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend.", true)},
+                   {"overwrite",
+                    boolean("Replace a prefab that is already there (its extra entities are kept).", false)}})}});
         registry.add(info, [](const Json&) -> Json { return not_implemented("rig2d.create"); });
     }
     {
@@ -195,16 +232,23 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         info.name = "rig2d.split";
         info.category = "assets";
         info.readOnly = false;
-        info.summary = "Cut one flat picture of a character into parts at the joints you mark, extend each part under its "
-                       "parent so a bent joint shows no hole, and build the rig from them.";
+        info.summary =
+            "Cut one flat picture of a character into parts at the joints you mark, extend each part under its "
+            "parent so a bent joint shows no hole, and build the rig from them.";
         info.description =
-            "For a character drawn as one picture (a generated image, a sketch): `joints` is [{name, x, y}] in pixels, the "
-            "bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided between "
-            "the bones along the joints; each part is cut to its own PNG, and each child part is extended `extend` pixels "
+            "For a character drawn as one picture (a generated image, a sketch): `joints` is [{name, x, y}] in pixels, "
+            "the "
+            "bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided "
+            "between "
+            "the bones along the joints; each part is cut to its own PNG, and each child part is extended `extend` "
+            "pixels "
             "under its parent (the colours at the cut are carried inward) so rotating the joint shows no gap. Then it "
-            "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`). The answer lists the parts, how many pixels "
-            "each extension filled, the joints that fall outside the figure and the warnings. Example: {\"image\":\"assets/"
-            "hero.png\",\"template\":\"humanoid_front\",\"joints\":[{\"name\":\"arm_upper_l\",\"x\":210,\"y\":96}],\"out\":"
+            "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`). The answer lists the parts, how many "
+            "pixels "
+            "each extension filled, the joints that fall outside the figure and the warnings. Example: "
+            "{\"image\":\"assets/"
+            "hero.png\",\"template\":\"humanoid_front\",\"joints\":[{\"name\":\"arm_upper_l\",\"x\":210,\"y\":96}],"
+            "\"out\":"
             "\"prefabs/hero.prefab.json\"}. NOT IMPLEMENTED YET: it fails until the splitter lands.";
         info.inputSchema = Json::object(
             {{"type", "object"},
@@ -212,13 +256,19 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
              {"additionalProperties", false},
              {"properties",
               obj({{"image", path_property("read", "The flat picture (PNG), project-relative.")},
-                   {"template", str("humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the joint names fit best.")},
-                   {"joints", Json::object({{"type", "array"},
-                                            {"items", Json::object({{"type", "object"},
-                                                                    {"required", Json::array({"name", "x", "y"})},
-                                                                    {"description", "{name, x, y}: a bone of the template and its joint in pixels (y down)."}})},
-                                            {"description", "Where the joints are."}})},
-                   {"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json; the part PNGs go next to it in a folder named like it.")},
+                   {"template", str("humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the "
+                                    "one the joint names fit best.")},
+                   {"joints",
+                    Json::object(
+                        {{"type", "array"},
+                         {"items",
+                          Json::object({{"type", "object"},
+                                        {"required", Json::array({"name", "x", "y"})},
+                                        {"description",
+                                         "{name, x, y}: a bone of the template and its joint in pixels (y down)."}})},
+                         {"description", "Where the joints are."}})},
+                   {"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json; the "
+                                                  "part PNGs go next to it in a folder named like it.")},
                    {"extend", integer("How many pixels each part is carried under its parent.", 0, 64)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
@@ -227,9 +277,9 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         registry.add(info, [](const Json&) -> Json { return not_implemented("rig2d.split"); });
     }
     using namespace capability_sets;
-    declare_command_capabilities(registry, {{"rig2d.templates", reads()},
-                                            {"rig2d.create", writes_project()},
-                                            {"rig2d.split", writes_project()}});
+    declare_command_capabilities(
+        registry,
+        {{"rig2d.templates", reads()}, {"rig2d.create", writes_project()}, {"rig2d.split", writes_project()}});
 }
 
 }  // namespace fa::assets_detail

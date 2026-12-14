@@ -66,14 +66,16 @@ struct Walker {
         e.name = node.value("name", std::string());
         e.node = &node;
         e.path = depth == 0 ? "" : (parentPath.empty() ? e.name : parentPath + "/" + e.name);
-        const Json* comps = node.contains("components") && node["components"].is_object() ? &node["components"] : nullptr;
+        const Json* comps =
+            node.contains("components") && node["components"].is_object() ? &node["components"] : nullptr;
         if (comps && comps->contains("Transform") && (*comps)["Transform"].is_object()) {
             const Json& t = (*comps)["Transform"];
             if (t.contains("position")) {
                 e.x = number_at(t["position"], 0, 0);
                 e.y = number_at(t["position"], 1, 0);
             }
-            if (t.contains("rotation")) e.rot = t["rotation"].is_number() ? t["rotation"].get<double>() : number_at(t["rotation"], 2, 0);
+            if (t.contains("rotation"))
+                e.rot = t["rotation"].is_number() ? t["rotation"].get<double>() : number_at(t["rotation"], 2, 0);
         }
         double px = 0, py = 0, pa = 0;
         if (parentEnt >= 0) {
@@ -117,7 +119,8 @@ struct Walker {
         ents.push_back(e);
         const std::string myPath = ents[std::size_t(me)].path;  // a copy: `ents` grows below
         if (node.contains("children") && node["children"].is_array())
-            for (const Json& kid : node["children"]) walk(kid, myPath, me, boneHere >= 0 ? boneHere : parentBone, depth + 1);
+            for (const Json& kid : node["children"])
+                walk(kid, myPath, me, boneHere >= 0 ? boneHere : parentBone, depth + 1);
     }
 };
 
@@ -244,10 +247,9 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
         if (!t) {
             std::vector<std::string> all;
             for (const Ent& o : w.ents) all.push_back(o.name);
-            return make_error(
-                std::format("{} {}: IK2D on '{}' targets '{}', which is not an entity of the prefab", *norm, e.path, e.name,
-                            c.target),
-                did_you_mean(c.target, all));
+            return make_error(std::format("{} {}: IK2D on '{}' targets '{}', which is not an entity of the prefab",
+                                          *norm, e.path, e.name, c.target),
+                              did_you_mean(c.target, all));
         }
         c.targetPath = t->path;
         c.targetX = t->x;

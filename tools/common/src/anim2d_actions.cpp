@@ -14,7 +14,8 @@ Anim2DKind stub(std::string id, std::string summary, double duration) {
     k.defaultDuration = duration;
     k.params = {anim2d_duration(duration)};
     k.make = [id](const Anim2DRequest&) -> Result<Json> {
-        return make_error("anim2d kind '" + id + "' is not generated yet", "It lands with the action generators of M106.");
+        return make_error("anim2d kind '" + id + "' is not generated yet",
+                          "It lands with the action generators of M106.");
     };
     return k;
 }
@@ -22,7 +23,8 @@ Anim2DKind stub(std::string id, std::string summary, double duration) {
 
 void add_anim2d_action_kinds(std::vector<Anim2DKind>& kinds) {
     kinds.push_back(stub("jump", "Crouch, take off, hang in the air and land, once.", 0.8));
-    kinds.push_back(stub("attack", "Wind up, strike and recover with the arm (or the head of a quadruped), once.", 0.5));
+    kinds.push_back(
+        stub("attack", "Wind up, strike and recover with the arm (or the head of a quadruped), once.", 0.5));
     kinds.push_back(stub("hit", "A short recoil from a blow and back to the pose, once.", 0.35));
     kinds.push_back(stub("death", "Fall and lie still, once.", 1.2));
 }

@@ -28,10 +28,10 @@ struct Rig2DBoneDef {
     std::string role;    // the name without its side: "arm_upper"
     std::string parent;  // "" for the root
     Rig2DSide side = Rig2DSide::None;
-    double x = 0, y = 0;         // the joint (the bone's start) in the figure box, see the file comment
-    double length = 0;           // fraction of the figure height
-    double angle = 0;            // the bone's direction at rest, degrees in the world (y up)
-    double minAngle = -180;      // limits of the local rotation.z (Bone2D.minAngle / maxAngle)
+    double x = 0, y = 0;     // the joint (the bone's start) in the figure box, see the file comment
+    double length = 0;       // fraction of the figure height
+    double angle = 0;        // the bone's direction at rest, degrees in the world (y up)
+    double minAngle = -180;  // limits of the local rotation.z (Bone2D.minAngle / maxAngle)
     double maxAngle = 180;
     std::vector<std::string> words;  // compact lowercase words in a part or layer name that mean this bone ("upperarm")
     bool spring = false;             // hair, cape, tail, ear: a chain that swings (SpringBones2D)
@@ -39,19 +39,19 @@ struct Rig2DBoneDef {
 };
 
 struct Rig2DIkDef {
-    std::string target;        // the name of the target entity: "ik_foot_l"
-    std::string bone;          // the bone that carries the IK2D (the last of the chain): "leg_lower_l"
-    int chainLength = 2;       // bones of the chain, counting `bone`
-    bool bendNegative = false; // IK2D.bend: negative = the joint folds clockwise (a knee)
-    std::string kind;          // "foot" (planted on the ground by walk and run) or "hand"
-    bool byDefault = true;     // rig2d.create adds it when `ik` is not asked for explicitly
+    std::string target;         // the name of the target entity: "ik_foot_l"
+    std::string bone;           // the bone that carries the IK2D (the last of the chain): "leg_lower_l"
+    int chainLength = 2;        // bones of the chain, counting `bone`
+    bool bendNegative = false;  // IK2D.bend: negative = the joint folds clockwise (a knee)
+    std::string kind;           // "foot" (planted on the ground by walk and run) or "hand"
+    bool byDefault = true;      // rig2d.create adds it when `ik` is not asked for explicitly
 };
 
 struct Rig2DTemplate {
-    std::string id;       // humanoid_side, humanoid_front, quadruped, bird, chain
+    std::string id;  // humanoid_side, humanoid_front, quadruped, bird, chain
     std::string summary;
-    std::string facing;   // "side" (looking towards +x), "front" or "chain"
-    double aspect = 0.5;  // figure width / height, to turn a length into a width fraction
+    std::string facing;               // "side" (looking towards +x), "front" or "chain"
+    double aspect = 0.5;              // figure width / height, to turn a length into a width fraction
     std::vector<Rig2DBoneDef> bones;  // parents before children
     std::vector<Rig2DIkDef> ik;
     const Rig2DBoneDef* find(std::string_view name) const;
@@ -79,33 +79,33 @@ struct Rig2DBoneInfo {
     std::string parent;    // the parent BONE ("" for a root)
     int parentIndex = -1;  // index in Rig2D::bones
     Rig2DSide side = Rig2DSide::None;
-    std::string path;      // the entity's path under the prefab root, what a clip track's `path` names: "hips/spine/chest"
-    double x = 0, y = 0;   // rest Transform.position in the parent's space
-    double rotation = 0;   // rest Transform.rotation.z, degrees
-    double length = 0;     // Bone2D.length
+    std::string path;  // the entity's path under the prefab root, what a clip track's `path` names: "hips/spine/chest"
+    double x = 0, y = 0;  // rest Transform.position in the parent's space
+    double rotation = 0;  // rest Transform.rotation.z, degrees
+    double length = 0;    // Bone2D.length
     bool hasLimits = false;
-    double minAngle = 0, maxAngle = 0;  // Bone2D limits (valid when hasLimits)
+    double minAngle = 0, maxAngle = 0;              // Bone2D limits (valid when hasLimits)
     double worldX = 0, worldY = 0, worldAngle = 0;  // the joint and the direction at rest, relative to the prefab root
-    bool spring = false;   // the template says it is a spring chain bone
+    bool spring = false;                            // the template says it is a spring chain bone
 };
 
 struct Rig2DIkChain {
-    std::string bone;        // the bone that carries IK2D
+    std::string bone;  // the bone that carries IK2D
     int boneIndex = -1;
-    std::string target;      // the target entity's name
-    std::string targetPath;  // its path under the prefab root
-    double targetX = 0, targetY = 0;           // Transform.position of the target in its parent's space
-    double targetWorldX = 0, targetWorldY = 0; // at rest, relative to the prefab root
+    std::string target;                         // the target entity's name
+    std::string targetPath;                     // its path under the prefab root
+    double targetX = 0, targetY = 0;            // Transform.position of the target in its parent's space
+    double targetWorldX = 0, targetWorldY = 0;  // at rest, relative to the prefab root
     int chainLength = 2;
     bool bendNegative = false;
-    std::string kind;        // the template's kind for the chain ("foot", "hand"), "" if the template does not list it
+    std::string kind;  // the template's kind for the chain ("foot", "hand"), "" if the template does not list it
 };
 
 struct Rig2D {
-    std::string prefab;         // project-relative path as given
-    std::string rootName;       // the prefab root entity's name
-    std::string templateId;     // the template used
-    bool templateDetected = false;  // true when it was found from the bone names
+    std::string prefab;                // project-relative path as given
+    std::string rootName;              // the prefab root entity's name
+    std::string templateId;            // the template used
+    bool templateDetected = false;     // true when it was found from the bone names
     std::vector<Rig2DBoneInfo> bones;  // parents first
     std::vector<Rig2DIkChain> ik;
     double minX = 0, maxX = 0, minY = 0, maxY = 0;  // the bones' joints and tips at rest (world units, y up)
@@ -126,24 +126,25 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
 // One part of the figure: its picture and where it sits. rig2d.create makes them from layers, a folder or an explicit list,
 // rig2d.split from the pieces it cut; both give them to build_rig2d.
 struct Rig2DPart {
-    std::string name;       // the name the user gave (a layer name): matched to a bone with match_part_to_bone
-    std::string bone;       // the canonical bone it is, when the caller knows (else matched from `name`)
-    std::string image;      // project-relative PNG of the part, trimmed to its pixels
-    int x = 0, y = 0;       // where the PNG's top-left corner sits in the figure, in figure pixels (y down)
+    std::string name;           // the name the user gave (a layer name): matched to a bone with match_part_to_bone
+    std::string bone;           // the canonical bone it is, when the caller knows (else matched from `name`)
+    std::string image;          // project-relative PNG of the part, trimmed to its pixels
+    int x = 0, y = 0;           // where the PNG's top-left corner sits in the figure, in figure pixels (y down)
     int width = 0, height = 0;  // the PNG's size in pixels
-    std::optional<std::pair<double, double>> pivot;  // the joint in figure pixels, when known (else found from the overlap with the parent)
-    int layer = 0;          // draw order: higher is in front
+    std::optional<std::pair<double, double>>
+        pivot;      // the joint in figure pixels, when known (else found from the overlap with the parent)
+    int layer = 0;  // draw order: higher is in front
 };
 
 struct Rig2DBuildOptions {
-    std::string out;           // project-relative path of the prefab to write
-    std::string name;          // the prefab root's name (default: the file's stem)
-    int figureWidth = 0;       // the whole figure's size in pixels (0 = the bounds of the parts)
+    std::string out;      // project-relative path of the prefab to write
+    std::string name;     // the prefab root's name (default: the file's stem)
+    int figureWidth = 0;  // the whole figure's size in pixels (0 = the bounds of the parts)
     int figureHeight = 0;
     double pixelsPerUnit = 100;  // world units = pixels / pixelsPerUnit
-    bool ik = true;            // add the template's IK2D chains and target entities
-    bool springs = true;       // add SpringBones2D on the template's spring chains
-    bool skin = true;          // SpriteSkin (outline mesh, automatic weights) on the parts that bend
+    bool ik = true;              // add the template's IK2D chains and target entities
+    bool springs = true;         // add SpringBones2D on the template's spring chains
+    bool skin = true;            // SpriteSkin (outline mesh, automatic weights) on the parts that bend
     bool pixelArt = false;
     bool overwrite = false;
 };

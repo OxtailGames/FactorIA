@@ -34,15 +34,15 @@ Json prefab_of(const Rig2DTemplate& t, bool withIk = true) {
         const double rad = pa * 3.14159265358979 / 180.0;
         const double dx = wx(b) - px, dy = wy(b) - py;
         const double lx = std::cos(rad) * dx + std::sin(rad) * dy, ly = -std::sin(rad) * dx + std::cos(rad) * dy;
-        Json comps = Json::object({{"Transform", Json::object({{"position", Json::array({lx, ly, 0})},
-                                                               {"rotation", Json::array({0, 0, b.angle - pa})}})},
-                                   {"Bone2D", Json::object({{"length", b.length * H},
-                                                            {"minAngle", b.minAngle},
-                                                            {"maxAngle", b.maxAngle}})}});
+        Json comps = Json::object(
+            {{"Transform",
+              Json::object({{"position", Json::array({lx, ly, 0})}, {"rotation", Json::array({0, 0, b.angle - pa})}})},
+             {"Bone2D", Json::object({{"length", b.length * H}, {"minAngle", b.minAngle}, {"maxAngle", b.maxAngle}})}});
         if (withIk)
             for (const Rig2DIkDef& d : t.ik)
                 if (d.bone == b.name && d.byDefault)
-                    comps["IK2D"] = Json::object({{"target", d.target}, {"bend", d.bendNegative ? "negative" : "positive"}});
+                    comps["IK2D"] =
+                        Json::object({{"target", d.target}, {"bend", d.bendNegative ? "negative" : "positive"}});
         nodes[b.name] = Json::object({{"name", b.name}, {"components", comps}});
     }
     Json kids = Json::array();
@@ -54,15 +54,19 @@ Json prefab_of(const Rig2DTemplate& t, bool withIk = true) {
         if (!c.empty()) n["children"] = c;
         return n;
     };
-    Json root = Json::object({{"name", "hero"}, {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})}})}});
+    Json root = Json::object(
+        {{"name", "hero"},
+         {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})}})}});
     for (const Rig2DBoneDef& b : t.bones)
         if (b.parent.empty()) kids.push_back(build(b.name));
     if (withIk)
         for (const Rig2DIkDef& d : t.ik)
             if (d.byDefault) {
                 const Rig2DBoneDef& tip = *t.find(d.bone);
-                kids.push_back(Json::object({{"name", d.target},
-                                             {"components", Json::object({{"Transform", Json::object({{"position", Json::array({wx(tip), 0, 0})}})}})}}));
+                kids.push_back(Json::object(
+                    {{"name", d.target},
+                     {"components",
+                      Json::object({{"Transform", Json::object({{"position", Json::array({wx(tip), 0, 0})}})}})}}));
             }
     root["children"] = kids;
     return Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
@@ -72,7 +76,8 @@ Json prefab_of(const Rig2DTemplate& t, bool withIk = true) {
 
 TEST_CASE("rig2d templates: each is one tree with unique names, real parents and words that do not collide") {
     const auto& all = rig2d_templates();
-    CHECK(rig2d_template_ids() == std::vector<std::string>{"humanoid_side", "humanoid_front", "quadruped", "bird", "chain"});
+    CHECK(rig2d_template_ids() ==
+          std::vector<std::string>{"humanoid_side", "humanoid_front", "quadruped", "bird", "chain"});
     for (const Rig2DTemplate& t : all) {
         CAPTURE(t.id);
         CHECK(find_rig2d_template(t.id) == &t);
@@ -92,7 +97,8 @@ TEST_CASE("rig2d templates: each is one tree with unique names, real parents and
             CHECK(b.length > 0);
             for (const std::string& w : b.words) {
                 auto [it, fresh] = wordOwner.emplace(w, b.role);
-                CHECK_MESSAGE((fresh || it->second == b.role), "word '" << w << "' means " << it->second << " and " << b.role);
+                CHECK_MESSAGE((fresh || it->second == b.role),
+                              "word '" << w << "' means " << it->second << " and " << b.role);
             }
         }
         CHECK(roots == 1);
@@ -283,7 +289,8 @@ TEST_CASE("read_rig2d reads bones, IK chains and the template from a prefab, and
     Json broken = prefab_of(*find_rig2d_template("humanoid_side"), false);
     std::function<void(Json&)> rename = [&](Json& n) {
         if (n.value("name", "") == "head") n["name"] = "heed";
-        if (n.contains("children")) for (Json& c : n["children"]) rename(c);
+        if (n.contains("children"))
+            for (Json& c : n["children"]) rename(c);
     };
     rename(broken["entity"]);
     write_all(p.file("prefabs/broken.prefab.json"), broken.dump(2));
@@ -299,12 +306,21 @@ TEST_CASE("read_rig2d reads bones, IK chains and the template from a prefab, and
     auto wrong = read_rig2d(p.dir, "prefabs/bird.prefab.json", std::string("birb"));
     REQUIRE_FALSE(wrong.ok());
     CHECK(wrong.error().hint.find("bird") != std::string::npos);
-    write_all(p.file("prefabs/odd.prefab.json"),
-              Json::object({{"format", "factoria.prefab/1"},
-                            {"entity", Json::object({{"name", "x"},
-                                                     {"children", Json::array({Json::object({{"name", "banana"}, {"components", Json::object({{"Bone2D", Json::object({{"length", 1}})}})}}),
-                                                                               Json::object({{"name", "apple"}, {"components", Json::object({{"Bone2D", Json::object({{"length", 1}})}})}})})}})}})
-                  .dump());
+    write_all(
+        p.file("prefabs/odd.prefab.json"),
+        Json::object(
+            {{"format", "factoria.prefab/1"},
+             {"entity",
+              Json::object(
+                  {{"name", "x"},
+                   {"children",
+                    Json::array(
+                        {Json::object({{"name", "banana"},
+                                       {"components", Json::object({{"Bone2D", Json::object({{"length", 1}})}})}}),
+                         Json::object(
+                             {{"name", "apple"},
+                              {"components", Json::object({{"Bone2D", Json::object({{"length", 1}})}})}})})}})}})
+            .dump());
     auto odd = read_rig2d(p.dir, "prefabs/odd.prefab.json", std::nullopt);
     REQUIRE_FALSE(odd.ok());
     CHECK(odd.error().message.find("match no 2D rig template") != std::string::npos);

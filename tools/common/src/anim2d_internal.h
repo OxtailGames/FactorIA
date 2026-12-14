@@ -17,10 +17,10 @@ namespace fa::assets_detail {
 // so the documentation and the reader cannot disagree.
 struct Anim2DParamDoc {
     std::string name;
-    std::string type;  // "number", "boolean" or "string"
-    Json def;          // the default
-    double min = 0, max = 0;           // numbers
-    std::vector<std::string> values;   // strings: the allowed values (empty = any)
+    std::string type;                 // "number", "boolean" or "string"
+    Json def;                         // the default
+    double min = 0, max = 0;          // numbers
+    std::vector<std::string> values;  // strings: the allowed values (empty = any)
     std::string doc;
 };
 Anim2DParamDoc anim2d_number(std::string name, double def, double lo, double hi, std::string doc);
@@ -60,20 +60,21 @@ std::vector<std::string> anim2d_kind_ids();
 // are errors that name the JSON pointer (/params/<name>); the result has every parameter, numbers rounded to 7 digits.
 Result<Json> resolve_anim2d_params(const Anim2DKind& kind, const Json& in);
 // Resolves `params`, makes the clip and adds `generated` ({kind, params, rig, template}) when the clip has none.
-Result<Json> generate_anim2d(const std::string& kindId, const Rig2D& rig, const Rig2DTemplate& tmpl, const Json& params);
+Result<Json> generate_anim2d(const std::string& kindId, const Rig2D& rig, const Rig2DTemplate& tmpl,
+                             const Json& params);
 // The anim2d.generators result: {generators: [{kind, doc, loop, defaultDuration, params: [...]}]}.
 Json anim2d_catalog();
 
 // ---- the clip builder ----
 struct Anim2DKey {
     double t = 0;
-    Json value;               // a number (rounded to 4 decimals), a bool...
-    std::string interp;       // "" = linear; step, quadIn, quadOut, ease... (docs/animation/ANIMATION_2D.md)
+    Json value;          // a number (rounded to 4 decimals), a bool...
+    std::string interp;  // "" = linear; step, quadIn, quadOut, ease... (docs/animation/ANIMATION_2D.md)
 };
 struct Anim2DTrack {
-    std::string path;         // the entity under the Animator's, by names: "hips/spine/chest" ("" = the Animator's entity)
-    std::string component;    // "Transform"
-    std::string field;        // "rotation.z", "position.x"
+    std::string path;  // the entity under the Animator's, by names: "hips/spine/chest" ("" = the Animator's entity)
+    std::string component;  // "Transform"
+    std::string field;      // "rotation.z", "position.x"
     std::vector<Anim2DKey> keys;
 };
 // The 2D clip file (`factoria.anim/1`, tracks keyed by entity path, component and field): duration, times and numeric values rounded

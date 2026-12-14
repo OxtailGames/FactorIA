@@ -111,7 +111,8 @@ struct Builder {
         }
         t.bones.push_back(std::move(d));
     }
-    void ik(const std::string& target, const std::string& bone, bool negative, const char* kind, bool byDefault = true) {
+    void ik(const std::string& target, const std::string& bone, bool negative, const char* kind,
+            bool byDefault = true) {
         Rig2DIkDef d;
         d.target = target;
         d.bone = bone;
@@ -134,14 +135,15 @@ struct Builder {
 };
 
 Rig2DTemplate humanoid(bool front) {
-    Builder b(front ? "humanoid_front" : "humanoid_side",
-              front ? "A person seen from the front (arms and legs apart, left on the right of the picture): hips, spine, "
-                      "chest, neck, head, two arms (upper, lower, hand), two legs (upper, lower, foot), optional hair "
-                      "and cape chains."
-                    : "A person seen from the side, looking towards +x: hips, spine, chest, neck, head, two arms (upper, "
-                      "lower, hand), two legs (upper, lower, foot), optional hair and cape chains. `_l` is the near "
-                      "limb, `_r` the far one.",
-              front ? "front" : "side", front ? 0.5 : 0.4, front);
+    Builder b(
+        front ? "humanoid_front" : "humanoid_side",
+        front ? "A person seen from the front (arms and legs apart, left on the right of the picture): hips, spine, "
+                "chest, neck, head, two arms (upper, lower, hand), two legs (upper, lower, foot), optional hair "
+                "and cape chains."
+              : "A person seen from the side, looking towards +x: hips, spine, chest, neck, head, two arms (upper, "
+                "lower, hand), two legs (upper, lower, foot), optional hair and cape chains. `_l` is the near "
+                "limb, `_r` the far one.",
+        front ? "front" : "side", front ? 0.5 : 0.4, front);
     b.at("hips", "", 0.5, 0.52, 0.09, 90, -45, 45, {"hips", "hip", "pelvis", "waist"});
     b.tip("spine", "hips", 0.12, 90, -45, 45, {"spine", "abdomen", "belly", "stomach", "midriff"});
     b.tip("chest", "spine", 0.11, 90, -45, 45, {"chest", "torso", "body", "upperbody", "ribcage", "trunk"});
@@ -183,11 +185,12 @@ Rig2DTemplate humanoid(bool front) {
 }
 
 Rig2DTemplate quadruped() {
-    Builder b("quadruped",
-              "A four-legged animal seen from the side, looking towards +x: hips, spine, chest, neck, head, two front legs "
-              "(arm_upper, arm_lower, hand), two hind legs (leg_upper, leg_lower, foot), optional ears and a tail chain. "
-              "`_l` is the near leg, `_r` the far one.",
-              "side", 1.6, false);
+    Builder b(
+        "quadruped",
+        "A four-legged animal seen from the side, looking towards +x: hips, spine, chest, neck, head, two front legs "
+        "(arm_upper, arm_lower, hand), two hind legs (leg_upper, leg_lower, foot), optional ears and a tail chain. "
+        "`_l` is the near leg, `_r` the far one.",
+        "side", 1.6, false);
     b.at("hips", "", 0.22, 0.45, 0.16, 0, -30, 30, {"hips", "hip", "pelvis", "rump", "haunch"});
     b.tip("spine", "hips", 0.16, 0, -30, 30, {"spine", "back", "belly", "abdomen", "torso", "body"});
     b.tip("chest", "spine", 0.14, 0, -30, 30, {"chest", "ribcage", "forebody", "withers"});
@@ -203,9 +206,9 @@ Rig2DTemplate quadruped() {
                {"foreleg", "frontleg", "forelegupper", "frontlegupper", "upperforeleg", "upperfrontleg", "armupper",
                 "upperarm", "shoulder", "humerus", "arm"});
     b.sym("arm_upper_l");
-    b.tip("arm_lower_l", "arm_upper_l", 0.2, -90, -150, 0,
-          {"foreleglower", "frontleglower", "lowerforeleg", "lowerfrontleg", "armlower", "lowerarm", "forearm",
-           "elbow"});
+    b.tip(
+        "arm_lower_l", "arm_upper_l", 0.2, -90, -150, 0,
+        {"foreleglower", "frontleglower", "lowerforeleg", "lowerfrontleg", "armlower", "lowerarm", "forearm", "elbow"});
     b.sym("arm_lower_l");
     b.tip("hand_l", "arm_lower_l", 0.08, 0, -45, 45,
           {"forepaw", "frontpaw", "forefoot", "frontfoot", "fronthoof", "forehoof", "hand"});
@@ -219,8 +222,8 @@ Rig2DTemplate quadruped() {
            "calf", "shin", "hock"});
     b.sym("leg_lower_l");
     b.tip("foot_l", "leg_lower_l", 0.08, 0, -45, 45,
-          {"hindpaw", "backpaw", "rearpaw", "hindfoot", "backfoot", "rearfoot", "hindhoof", "backhoof", "foot",
-           "feet", "hoof", "paw"});
+          {"hindpaw", "backpaw", "rearpaw", "hindfoot", "backfoot", "rearfoot", "hindhoof", "backhoof", "foot", "feet",
+           "hoof", "paw"});
     b.sym("foot_l");
     b.at_joint("tail_1", "hips", 0, 0, 0.12, 170, -60, 60, {"tail", "tail1"});
     b.tip("tail_2", "tail_1", 0.12, 190, -60, 60, {"tail2"});
@@ -234,10 +237,11 @@ Rig2DTemplate quadruped() {
 }
 
 Rig2DTemplate bird() {
-    Builder b("bird",
-              "A bird seen from the side, looking towards +x: hips, spine, chest, neck, head, two wings (wing, wing_tip), "
-              "two legs (upper, lower, foot) and an optional tail chain. `_l` is the near side, `_r` the far one.",
-              "side", 1.2, false);
+    Builder b(
+        "bird",
+        "A bird seen from the side, looking towards +x: hips, spine, chest, neck, head, two wings (wing, wing_tip), "
+        "two legs (upper, lower, foot) and an optional tail chain. `_l` is the near side, `_r` the far one.",
+        "side", 1.2, false);
     b.at("hips", "", 0.32, 0.55, 0.14, 0, -30, 30, {"hips", "hip", "pelvis", "rump"});
     b.tip("spine", "hips", 0.12, 0, -30, 30, {"spine", "belly", "abdomen", "body", "back"});
     b.tip("chest", "spine", 0.10, 0, -30, 30, {"chest", "breast", "torso"});
@@ -261,10 +265,11 @@ Rig2DTemplate bird() {
 }
 
 Rig2DTemplate chain() {
-    Builder b("chain",
-              "A hanging or trailing chain of segments (rope, tentacle, vine, tail on its own): chain_1 at the top, up to "
-              "eight links, each one a spring bone.",
-              "chain", 0.25, false);
+    Builder b(
+        "chain",
+        "A hanging or trailing chain of segments (rope, tentacle, vine, tail on its own): chain_1 at the top, up to "
+        "eight links, each one a spring bone.",
+        "chain", 0.25, false);
     b.at("chain_1", "", 0.5, 0.0, 0.12, -90, -90, 90,
          {"chain1", "link1", "segment1", "seg1", "rope1", "vine1", "tentacle1", "chain"});
     for (int i = 2; i <= 8; ++i) {
