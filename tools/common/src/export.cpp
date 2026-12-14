@@ -1315,6 +1315,9 @@ std::string normalize_export_platform(const std::string& name) {
 
 std::vector<std::string> ExportReport::size_lines() const {
     std::vector<std::string> out;
+    if (assetSourceStripped > 0)
+        out.push_back("Embedded asset source (author, licence, prompt) removed from " +
+                      std::to_string(assetSourceStripped) + " shipped file(s); export.keepAssetSource true keeps it.");
     if (!largestFolders.empty()) {
         std::string line = "Largest folders in the game:";
         for (const ExportSize& f : largestFolders)
@@ -1462,6 +1465,7 @@ Json ExportReport::to_json() const {
     if (!materials.empty()) j["materials"] = materials;
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
+    j["assetSourceStripped"] = assetSourceStripped;
     j["files"] = files;
     auto size_rows = [](const std::vector<ExportSize>& rows) {
         Json a = Json::array();
@@ -1627,6 +1631,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         for (std::string& w : secret_scan_warnings(found)) report.warnings.push_back(std::move(w));
     }
 
+    // A bake writes the source its file carries; one that cannot is a warning of this export, not a list that grows.
+    assets_detail::EmbedWarningScope embedScope;
     // Image documents are the source of their PNGs: bake the ones not baked (or stale) so that the game ships the picture.
     // Before anything is written to the output, so that a document that does not load leaves the previous export in place.
     if (auto baked = bake_image_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
@@ -1636,6 +1642,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (auto baked = bake_model_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
     // And rig documents: the shipped skinned model is the model fitted with its skeleton.
     if (auto baked = bake_rig_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
+    for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));
+    embedScope.warnings.clear();
 
     std::error_code ec;
     stdfs::create_directories(os_path(plan.outParent), ec);

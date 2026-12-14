@@ -714,7 +714,8 @@ TEST_CASE("generated files carry their source: the PNG, the WAV and the glTF of 
         CHECK(embedded["factoria"] == "assetSource/1");
         CHECK(embedded["provenance"]["prompt"] == prompt);
         CHECK(embedded["provenance"]["provider"] == "fake");
-        CHECK(embedded["provenance"]["date"] == prov["date"]);
+        CHECK_FALSE(embedded["provenance"].contains("date"));  // only assets.json keeps the date
+        CHECK(prov.contains("date"));
         CHECK(embedded["provenance"]["origin"] == "generated");
         CHECK(embedded["provenance"]["ai"] == true);
     };
@@ -742,4 +743,50 @@ TEST_CASE("generated files carry their source: the PNG, the WAV and the glTF of 
     game.ok("assets.set_provenance",
             {{"path", "assets/coin.wav"}, {"origin", "generated"}, {"ai", true}, {"license", "CC0-1.0"}});
     CHECK(game.file("assets/coin.wav") == before);
+}
+
+TEST_CASE("assets.set_provenance reads the source a file carries: the file fills in what the call leaves out") {
+    Game game(fake_config());
+    // a sound another project made: the fake provider's WAV, moved here by hand
+    game.ok("assets.generate_sound", {{"prompt", "coin pickup"}, {"path", "assets/made.wav"}, {"seconds", 1}});
+    game.put("assets/coin.wav", game.file("assets/made.wav"));
+    const Json set =
+        game.ok("assets.set_provenance", {{"path", "assets/coin.wav"}, {"origin", "imported"}, {"author", "Ana"}});
+    const Json prov = set["provenance"];
+    CHECK(prov["author"] == "Ana");        // what the call says wins over the file's "factoria"
+    CHECK_FALSE(prov.contains("prompt"));  // the call says imported: the file's generation fields are not copied
+    CHECK_FALSE(prov.contains("provider"));
+    CHECK(prov["origin"] == "imported");  // the call's origin wins too
+    CHECK(prov["ai"] == true);            // the file says an AI made it, the call did not say otherwise
+    CHECK(prov["date"] == assets::today());
+    CHECK_FALSE(prov.contains("recipe"));
+    REQUIRE(set.contains("embeddedSource"));
+    bool hasAuthor = false, notCopiedPrompt = false;
+    for (const Json& f : set["embeddedSource"]["fields"]) hasAuthor = hasAuthor || f == "author";
+    for (const Json& f : set["embeddedSource"]["claimed"]["notCopied"])
+        notCopiedPrompt = notCopiedPrompt || f == "prompt";
+    CHECK_FALSE(hasAuthor);
+    CHECK(notCopiedPrompt);
+    CHECK_FALSE(game.provenance("assets/coin.wav").contains("prompt"));
+
+    // the call says generated: the file's prompt and provider are what made it
+    game.put("assets/coin2.wav", game.file("assets/made.wav"));
+    const Json gen = game.ok("assets.set_provenance", {{"path", "assets/coin2.wav"}, {"origin", "generated"}});
+    CHECK(gen["provenance"]["prompt"] == "coin pickup");
+    CHECK(gen["provenance"]["provider"] == "fake");
+
+    // the call's licence replaces the one the file claims, as a whole
+    game.put("assets/coin3.wav", game.file("assets/made.wav"));
+    const Json lic = game.ok("assets.set_provenance",
+                             {{"path", "assets/coin3.wav"}, {"origin", "imported"}, {"license", "CC-BY-NC 4.0"}});
+    CHECK(lic["provenance"]["license"] == "CC-BY-NC 4.0");
+    CHECK_FALSE(lic["provenance"].contains("licenseId"));
+
+    // a source that cannot be read: the call still records what it was given, and warns
+    game.put("assets/broken.wav", "RIFF----WAVEfmt ");
+    const Json broken = game.ok("assets.set_provenance", {{"path", "assets/broken.wav"}, {"origin", "original"}});
+    CHECK(broken["provenance"]["origin"] == "original");
+    REQUIRE(broken.contains("warnings"));
+    CHECK(broken["warnings"][0].get<std::string>().find("assets/broken.wav") == 0);
+    CHECK_FALSE(broken.contains("embeddedSource"));
 }

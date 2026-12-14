@@ -16,7 +16,8 @@
 //     a half-transparent layer never darkens or tints its edge). Gradients, masks and blurs interpolate premultiplied values.
 //   - The result is quantized to 8 bits once, at the end. A fully transparent pixel is written as (0, 0, 0, 0).
 //   - An animated document (`frames`, `tags`, `cels`) bakes a SPRITE SHEET; a document without them bakes the same PNG as ever.
-//   - The same document and the same files give the same bytes (no clock, no random numbers, no threads) with the same build.
+//   - The same document and the same files give the same bytes at the same path (no clock, no random numbers, no threads) with the
+//     same build: the PNG carries its recipe and source, which name the path, but not the date.
 #pragma once
 
 #include <map>

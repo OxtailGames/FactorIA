@@ -44,6 +44,7 @@ Result<void> prepare_game_assets(Project& p, const std::string& platform, std::v
     if (auto r = convert_meshes(ea); !r.ok()) return r;
     if (auto r = convert_audio(ea); !r.ok()) return r;
     if (auto r = stage_builtin_fonts(ea); !r.ok()) return r;
+    if (auto r = strip_asset_sources(ea); !r.ok()) return r;
 
     if (hasManifest || ea.manifest.size() > 1) {
         const stdfs::path shipped = ea.cacheDir / assets::kManifestFile;

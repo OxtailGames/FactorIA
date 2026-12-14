@@ -20,6 +20,7 @@
 #include "fa/render/ies.h"
 #include "fa/render/hdri.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
@@ -888,11 +889,48 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         fail("exists", "'" + out.documentPath + "' already exists.",
              "Pass overwrite: true to replace it, or choose another `path`.");
 
-    Json provenance = Json::object({{"origin", "imported"}, {"date", assets::today()}});
-    provenance["source"] = arg_string(a, "sourceUrl", false, replace_all(sourceArg, "\\", "/"));
+    // What the caller passed wins; a file that carries its own source (assets.import of a file another FactorIA project made) fills in
+    // the rest, then the import's own defaults (origin imported, today, where it came from) fill in what is still missing.
+    const std::string sourceUrl = arg_string(a, "sourceUrl", false);
+    const std::string localSource = replace_all(sourceArg, "\\", "/");
+    Json explicitFields = Json::object();
+    if (!sourceUrl.empty()) explicitFields["source"] = sourceUrl;
     for (const char* key : {"license", "author"})
-        if (const std::string v = arg_string(a, key, false); !v.empty()) provenance[key] = v;
-    if (a.contains("ai") && a["ai"].is_boolean()) provenance["ai"] = a["ai"].get<bool>();
+        if (const std::string v = arg_string(a, key, false); !v.empty()) explicitFields[key] = v;
+    if (a.contains("ai") && a["ai"].is_boolean()) explicitFields["ai"] = a["ai"].get<bool>();
+    auto plain_provenance = [&] {
+        Json p = Json::object({{"origin", "imported"}, {"date", assets::today()}});
+        p["source"] = sourceUrl.empty() ? localSource : sourceUrl;
+        for (const char* key : {"license", "author", "ai"})
+            if (explicitFields.contains(key)) p[key] = explicitFields[key];
+        return p;
+    };
+    std::vector<Json> provenances;  // one per file of out.files: each file may carry a source of its own
+    Json embeddedSources = Json::array();
+    for (const OutFile& f : out.files) {
+        if (source_format_for(f.path) == SourceFormat::None) {
+            provenances.push_back(plain_provenance());
+            continue;
+        }
+        SourceFromFile sf = provenance_from_file(f.path, f.bytes, explicitFields);
+        if (!sf.warning.empty()) out.warnings.push_back("'" + f.path + "': " + sf.warning);
+        if (!sf.carried) {
+            provenances.push_back(plain_provenance());
+            continue;
+        }
+        Json p = std::move(sf.provenance);
+        if (!p.contains("origin")) p["origin"] = "imported";
+        if (!p.contains("date")) p["date"] = assets::today();
+        if (!p.contains("source")) p["source"] = localSource;
+        Json info = Json::object({{"path", f.path}, {"fields", sf.fromFile}});
+        if (sf.claimed.is_object()) info["claimed"] = sf.claimed;
+        if (sf.recipeLeftOut)
+            info["recipe"] =
+                "carried by the file and not recorded: its paths and inputs belong to the project that made it";
+        embeddedSources.push_back(std::move(info));
+        provenances.push_back(std::move(p));
+    }
+    const Json provenance = provenances.empty() ? plain_provenance() : provenances.front();
 
     Json written = Json::array();
     for (const OutFile& f : out.files) {
@@ -912,7 +950,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
                 Json role;
                 if (e.contains("provenance") && e["provenance"].is_object() && e["provenance"].contains("role"))
                     role = e["provenance"]["role"];
-                e["provenance"] = provenance;
+                e["provenance"] = provenances[i];
                 if (!role.is_null()) e["provenance"]["role"] = role;
                 if (i == 0 && !out.sheet.is_null()) e["sheet"] = out.sheet;
             });
@@ -942,14 +980,16 @@ Json import_asset(const std::string& projectDir, const Json& a) {
                                 {"path", request.dest},
                                 {"written", written},
                                 {"provenance", provenance}});
+    if (!embeddedSources.empty()) result["embeddedSource"] = embeddedSources;
     if (!out.sheet.is_null()) result["sheet"] = out.sheet;
     if (out.details.is_object() && !out.details.empty()) result["details"] = out.details;
     if (!out.warnings.empty()) result["warnings"] = out.warnings;
     std::vector<std::string> steps = out.nextSteps.empty() ? default_next_steps(request.dest) : out.nextSteps;
-    steps.push_back(a.contains("license") ? "Credits: the license and author are in assets.json (provenance)."
-                                          : "Record the license: pass `license` (and `author`) when you import a file "
-                                            "you did not make, e.g. \"CC0\" or \"CC-BY 4.0\"; "
-                                            "the credits and store disclosures read assets.json.");
+    steps.push_back(a.contains("license") || provenance.contains("license") || provenance.contains("licenseId")
+                        ? "Credits: the license and author are in assets.json (provenance)."
+                        : "Record the license: pass `license` (and `author`) when you import a file "
+                          "you did not make, e.g. \"CC0\" or \"CC-BY 4.0\"; "
+                          "the credits and store disclosures read assets.json.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -974,6 +1014,8 @@ std::vector<AssetImporterInfo> asset_importers() {
 }
 
 void register_asset_commands(CommandRegistry& registry, const std::string& projectDir) {
+    std::set<std::string> already;
+    for (const CommandInfo* c : registry.list()) already.insert(c->name);
     CommandInfo info;
     info.name = "assets.import";
     info.category = "assets";
@@ -1045,6 +1087,14 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "no audio track gives a silent video (the result warns). The result has width, height, fps and "
         "duration and the Video component that plays it. An .mpg or .mpeg is checked to be MPEG-1 and "
         "copied.\n"
+        "A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source (who made it, its licence, its prompt: "
+        "docs/ASSETS.md, \"Embedded source\") is recorded with it: what you pass (`license`, `author`, `ai`, "
+        "`sourceUrl`) wins, the file fills in the rest, and the result's `embeddedSource` names the fields it gave; "
+        "the "
+        "file's licence is what its maker claims, not checked: your `license` replaces it as a whole, and the origin "
+        "stays "
+        "\"imported\" (the file's claim is shown in `embeddedSource.claimed`); "
+        "a source that cannot be read is a warning and the file still imports.\n"
         "Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts in assets/fonts/, "
         "videos in assets/video/ by default) or at `path`, which must be under assets/. An existing file is "
         "an error unless overwrite is true.";
@@ -1106,6 +1156,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_vector_commands(registry, projectDir);
     register_regenerate_command(registry, projectDir);
     register_inspect_command(registry, projectDir);
+    assets_detail::wrap_embed_warnings(registry, already);  // after every capability declaration above
 }
 
 }  // namespace fa
