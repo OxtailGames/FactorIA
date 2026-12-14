@@ -10,8 +10,9 @@ and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h
 
 Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`), the `CharacterAppearance` component
 that dresses an entity from a `frames` kit at runtime (see "At runtime") and the commands `kit.random`, `kit.check` and
-`kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The prefab output, the rig mode (of the
-component and of `kit.compose`) and the editor's dress-up panel are in development.
+`kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The editor's dress-up window
+(View > Dress-up, [EDITOR_DRESSUP.md](../editor/EDITOR_DRESSUP.md)) exists; the prefab output and the rig mode (of the component
+and of `kit.compose`) are in development.
 
 ## The file
 
@@ -235,4 +236,4 @@ deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it)
 The undo of `kit.compose`; use the `undo` it returned as it is. `png` is the base64 of the old picture (null deletes the file)
 and `entry` the old `assets.json` entry (null removes it). It returns its own `undo`, which redoes the change.
 
-The rig mode (of `CharacterAppearance` and of `kit.compose`), `as: "prefab"` and the editor's dress-up panel come after them.
+The rig mode (of `CharacterAppearance` and of `kit.compose`), and `as: "prefab"` come after them. The editor's Dress-up window calls `kit.compose` and keeps its `undo` as one undo step.
