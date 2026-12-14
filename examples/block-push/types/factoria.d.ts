@@ -457,6 +457,11 @@ declare module "factoria" {
      */
     readonly spriteAnimator: SpriteAnimatorAPI;
     /**
+     * Control and follow the timed reveal of this entity's Text (Text.revealSpeed): skip(), restart(), isRevealing, onEnded, onChar. Throws if the entity has no Text; entity.get("Text") answers null instead.
+     * @since 0.60.0
+     */
+    readonly textReveal: TextRevealAPI;
+    /**
      * Single-tile access to this entity's Tilemap component (getTile, setTile, width, height) and the cell <-> world conversion for both projections (cellAt, cellToWorld). Throws if the entity has no Tilemap; entity.get("Tilemap") answers null instead.
      * @since 0.3.0
      */
@@ -2150,6 +2155,58 @@ declare module "factoria" {
   }
 
   /**
+   * Options of feel.floatingText(text, at, opts) and of the "floatingText" feel action (docs/GAME_FEEL.md, "Floating text"). Labels come from a pool of Text entities (capacity 32 by default): none is made after the pool is full, the oldest one is recycled. They follow the game clock (a pause or hit-stop holds them) and are left out of saved scenes. The defaults are for a 2D world (1 unit = 1 pixel); a 3D game gives size and distance in metres.
+   * @since 0.60.0
+   */
+  export interface FloatingTextOptions {
+    /**
+     * "rise" (default): up by `distance`, fading out over the second half. "arc": thrown sideways (the side comes from world.rng()), falling under gravity, fading at the end. "critical": 1.5 times bigger, pops (0.6 to 1.5 to 1 times) then rises. With feel.reduceMotion on, arc and critical become a short rise of half the distance with no pop.
+     * @since 0.60.0
+     */
+    preset?: "rise" | "arc" | "critical";
+    /**
+     * "world" (default): `at` is a world position and the label is drawn in the scene. "screen": `at` is [x, y] in design pixels from `anchor` (+y down), drawn over the world like UI text.
+     * @since 0.60.0
+     */
+    space?: "world" | "screen";
+    /**
+     * Screen space only: the screen point `at` is relative to, as Text.anchor (default [0, 0] = top-left, [0.5, 0.5] = centre).
+     * @since 0.60.0
+     */
+    anchor?: Vec2Like;
+    /**
+     * Text colour (default white); its alpha is the highest opacity.
+     * @since 0.60.0
+     */
+    color?: ColorLike;
+    /**
+     * Text.fontSize. Default 24 (0.24 * physics.pixelsPerMeter).
+     * @since 0.60.0
+     */
+    size?: number;
+    /**
+     * Seconds of game time. Default 1 (critical 1.2).
+     * @since 0.60.0
+     */
+    duration?: number;
+    /**
+     * How far it travels in world units or pixels (the height of the throw for arc). Default 60 (0.6 * physics.pixelsPerMeter).
+     * @since 0.60.0
+     */
+    distance?: number;
+    /**
+     * Font asset path or built-in font name; default the built-in font. Labels of the same font and layer are drawn in one batch.
+     * @since 0.60.0
+     */
+    font?: string;
+    /**
+     * How many labels the world's pool holds, 1 to 256 (default 32). The pool grows up to it as needed; when all are showing, the oldest is taken for the new one.
+     * @since 0.60.0
+     */
+    capacity?: number;
+  }
+
+  /**
    * Options of the "sound" feel action: plays a clip once through the audio system (the play log and audio.log show it).
    * @since 0.17.0
    */
@@ -2197,7 +2254,7 @@ declare module "factoria" {
    * A game feel effect as data: what the `feel` of Animator, SpriteAnimator and clip-file events, the feel.* commands and feel.do run. Same names as the options of the matching function; "push" is "knockback", "spawn" and "sound" have no function of their own, and the five screen effects ("shockwave", "heatHaze", "radialBlur", "screenFlash", "fade") are camera.shockwave ... camera.fadeIn (docs/GAME_FEEL.md, "Effects as data").
    * @since 0.17.0
    */
-  export type FeelAction = { action: "shake"; amount?: number } & ShakeOptions | { action: "hitStop"; duration?: number } & HitStopOptions | { action: "flash" } & FlashOptions | { action: "knockback" | "push"; direction?: Vec3Like } & KnockbackOptions | { action: "squash" } & SquashOptions | { action: "spawn" } & FeelSpawnOptions | { action: "sound" } & FeelSoundOptions | { action: "shockwave" } & ShockwaveOptions | { action: "heatHaze" } & HeatHazeOptions | { action: "radialBlur" } & RadialBlurOptions | { action: "screenFlash" } & ScreenFlashOptions | { action: "fade"; direction?: "out" | "in" } & ScreenFadeOptions;
+  export type FeelAction = { action: "shake"; amount?: number } & ShakeOptions | { action: "hitStop"; duration?: number } & HitStopOptions | { action: "flash" } & FlashOptions | { action: "knockback" | "push"; direction?: Vec3Like } & KnockbackOptions | { action: "squash" } & SquashOptions | { action: "spawn" } & FeelSpawnOptions | { action: "sound" } & FeelSoundOptions | { action: "floatingText"; text: string; at?: Vec3Like } & FloatingTextOptions | { action: "shockwave" } & ShockwaveOptions | { action: "heatHaze" } & HeatHazeOptions | { action: "radialBlur" } & RadialBlurOptions | { action: "screenFlash" } & ScreenFlashOptions | { action: "fade"; direction?: "out" | "in" } & ScreenFadeOptions;
 
   /**
    * Game feel settings and the data form of the effects (docs/GAME_FEEL.md). The effects themselves are camera.shake, time.hitStop, entity.flash, entity.knockback and entity.squash.
@@ -2219,6 +2276,11 @@ declare module "factoria" {
      * @since 0.17.0
      */
     do(action: FeelAction, target?: Entity | string): void;
+    /**
+     * Shows a label that moves for a moment from `at` (damage numbers, pickups, "+50 gold"): presets rise, arc and critical, in world or screen space. A pool of reused Text entities draws it (nothing is made after warm-up, the oldest is recycled when full), it follows the game clock and is not saved. Example: feel.floatingText("-12", enemy.position, { preset: "arc", color: "#ff4040" });
+     * @since 0.60.0
+     */
+    floatingText(text: string | number, at: Vec3Like, opts?: FloatingTextOptions): void;
     /**
      * Ends the flash, squash, shake and knockback of `target` at once (and, for a camera, the screen effects drawn on it, a held fade included); without an argument every effect of the scene, hit-stops and screen effects included.
      * @since 0.17.0
@@ -6124,6 +6186,63 @@ declare module "factoria" {
   }
 
   /**
+   * The timed reveal of a Text (entity.textReveal): characters, words or lines appear at Text.revealSpeed per second on the engine clock, in a look chosen by Text.revealStyle, with a pause after sentences. Skip it, restart it, ask if it still runs and hear its end or each step (a blip). Character effects without markup are not exposed: write the tags ([wave], [shake] ...) in `text` and set `markup: true` (docs/text/TEXT_EFFECTS.md). Example: `const box = world.find("dlg_text"); box.get("Text").text = "Wait. [shake]Who goes there?[/shake]"; box.textReveal.onEnded(() => showChoices());`. Assigning `text` restarts the reveal; a Continue button calls `if (box.textReveal.isRevealing) box.textReveal.skip(); else next();`.
+   * @since 0.60.0
+   */
+  export class TextRevealAPI {
+    /**
+     * Shows the whole text now and sends "textRevealed" (and the last "textRevealChar" with the characters that had not appeared). Returns false when the Text has no reveal (revealSpeed 0).
+     * @since 0.60.0
+     */
+    skip(): boolean;
+    /**
+     * Starts the reveal again from the first character (the same as assigning the text again). Returns false when the Text has no reveal.
+     * @since 0.60.0
+     */
+    restart(): boolean;
+    /**
+     * True from the start of a reveal until its last character is at rest (right after `text` changed it is true: the restart is settled by this call). False when revealSpeed is 0.
+     * @since 0.60.0
+     */
+    readonly isRevealing: boolean;
+    /**
+     * 0..1: the characters that have started over the characters of the text (1 without a reveal).
+     * @since 0.60.0
+     */
+    readonly progress: number;
+    /**
+     * How many characters (grapheme clusters; tags of `markup` do not count) have started to appear.
+     * @since 0.60.0
+     */
+    readonly revealed: number;
+    /**
+     * How many characters the text has, counted like `revealed`.
+     * @since 0.60.0
+     */
+    readonly total: number;
+    /**
+     * Seconds into the reveal (Text.revealElapsed, settled).
+     * @since 0.60.0
+     */
+    readonly elapsed: number;
+    /**
+     * Seconds the whole reveal takes at the current settings, pauses and the last character's own animation included.
+     * @since 0.60.0
+     */
+    readonly duration: number;
+    /**
+     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text.
+     * @since 0.60.0
+     */
+    onEnded(fn: (data: { id: string }, source: Entity | null) => void): () => void;
+    /**
+     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function.
+     * @since 0.60.0
+     */
+    onChar(fn: (data: { id: string; index: number; count: number; char: string }, source: Entity | null) => void): () => void;
+  }
+
+  /**
    * Reads and writes single tiles of a Tilemap (entity.tilemap) and converts between cells and world points (cellAt, cellToWorld) for square and isometric maps. A write changes one element of `tiles` in place: the array is not copied to the script and back, the renderer reads the tiles directly and 2D physics rebuilds only the colliders of the cells you changed, so digging or opening a door every frame is cheap. Example: `map.tilemap.setTile(12, 7, -1)` empties a cell; `if (map.tilemap.getTile(x, y) === 3) ...`.
    * @since 0.3.0
    */
@@ -7224,6 +7343,336 @@ declare module "factoria" {
     reactive: number;
   }
   /**
+   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
+   * 
+   * Category: 2D
+   * @since 0.60.0
+   */
+  export interface SpriteFxComponent {
+    /**
+     * Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its alpha is above 0), outside it. 0 = no outline. At most 64. Needs the margin around the quad (see the component's doc).
+     * @since 0.60.0
+     */
+    outlineWidth: number;
+    /**
+     * Colour of the outer outline; its alpha is the outline's opacity. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since 0.60.0
+     */
+    get outlineColor(): Color;
+    set outlineColor(value: ColorLike);
+    /**
+     * Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the edge of the sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64.
+     * @since 0.60.0
+     */
+    innerOutlineWidth: number;
+    /**
+     * Colour of the inner outline; its alpha is the line's opacity.
+     * @since 0.60.0
+     */
+    get innerOutlineColor(): Color;
+    set innerOutlineColor(value: ColorLike);
+    /**
+     * Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat flashColor); the alpha of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack.
+     * @since 0.60.0
+     */
+    flashAmount: number;
+    /**
+     * Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).
+     * @since 0.60.0
+     */
+    get flashColor(): Color;
+    set flashColor(value: ColorLike);
+    /**
+     * Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 (just past the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 for one sweep and the value 0 (default) draws nothing.
+     * @since 0.60.0
+     */
+    shineProgress: number;
+    /**
+     * Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine.
+     * @since 0.60.0
+     */
+    shineWidth: number;
+    /**
+     * Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = upwards); the band is perpendicular to it.
+     * @since 0.60.0
+     */
+    shineAngle: number;
+    /**
+     * Shine: colour of the band; its alpha is the strength at the middle of the band (the colour moves towards it by that much).
+     * @since 0.60.0
+     */
+    get shineColor(): Color;
+    set shineColor(value: ColorLike);
+    /**
+     * Glow: brightness of a soft halo around the silhouette, 0 (none) to 1 (full colour at the edge). Needs the margin around the quad (see the component's doc).
+     * @since 0.60.0
+     */
+    glowAmount: number;
+    /**
+     * Glow colour; its alpha multiplies the amount.
+     * @since 0.60.0
+     */
+    get glowColor(): Color;
+    set glowColor(value: ColorLike);
+    /**
+     * Glow: how far the halo reaches from the silhouette, in texture pixels. At most 64.
+     * @since 0.60.0
+     */
+    glowRadius: number;
+    /**
+     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (the same every frame, practically the same on every machine). The outline, glow and shadow fade out with it.
+     * @since 0.60.0
+     */
+    dissolveAmount: number;
+    /**
+     * Dissolve: width of the coloured edge that burns along the pixels about to vanish, as a share of the noise range (0 = no edge, 0.1 default, up to 1).
+     * @since 0.60.0
+     */
+    dissolveEdgeWidth: number;
+    /**
+     * Dissolve: colour of that edge; its alpha is the edge's opacity.
+     * @since 0.60.0
+     */
+    get dissolveEdgeColor(): Color;
+    set dissolveEdgeColor(value: ColorLike);
+    /**
+     * Burn: how far the burning front has travelled across the picture along burnAngle, 0 (not started) to 1 (all burnt away). The front is ragged by a fixed noise pattern; behind it nothing is left, at it a glowing edge shows and ahead of it the picture chars. The outline, glow and shadow fade out with it.
+     * @since 0.60.0
+     */
+    burnAmount: number;
+    /**
+     * Burn: width of the glowing edge as a fraction of the picture along the front (0 = no edge). The charred zone ahead of it is twice as wide.
+     * @since 0.60.0
+     */
+    burnEdgeWidth: number;
+    /**
+     * Burn: direction the front travels, in degrees in the sprite's own axes (90 = upwards, 0 = to the right).
+     * @since 0.60.0
+     */
+    burnAngle: number;
+    /**
+     * Burn: colour of the glowing edge; its alpha is the edge's opacity.
+     * @since 0.60.0
+     */
+    get burnEdgeColor(): Color;
+    set burnEdgeColor(value: ColorLike);
+    /**
+     * Burn: colour the picture turns to ahead of the front (charred); its alpha is how strongly.
+     * @since 0.60.0
+     */
+    get burnCharColor(): Color;
+    set burnCharColor(value: ColorLike);
+    /**
+     * Size of one cell of the noise pattern of dissolve and burn, in texture pixels (1 = grainy, 8 = blotchy). At least 0.5.
+     * @since 0.60.0
+     */
+    noiseScale: number;
+    /**
+     * Drop shadow: colour of the silhouette copy drawn under the picture; its alpha is the shadow's opacity and 0 (default) = no shadow. Needs the margin around the quad (see the component's doc).
+     * @since 0.60.0
+     */
+    get shadowColor(): Color;
+    set shadowColor(value: ColorLike);
+    /**
+     * Drop shadow: [x, y] distance of the shadow from the picture in texture pixels, in the sprite's own axes (+x right, +y up), so the default [2, -2] drops it down and to the right. At most 64 on each axis.
+     * @since 0.60.0
+     */
+    get shadowOffset(): Vec2;
+    set shadowOffset(value: Vec2Like);
+    /**
+     * Drop shadow: how far its edge is blurred, in texture pixels (0 = sharp). At most 16.
+     * @since 0.60.0
+     */
+    shadowSoftness: number;
+    /**
+     * Glitch: the share of the horizontal bands of the picture that jump sideways at any moment, 0 (off) to 1 (all of them). Which bands tear and how far is a hash of the band and of the step of the clock, so it is the same on every machine and changes glitchSpeed times a second. Off while the game feel's reduceMotion is on. Needs the margin around the quad.
+     * @since 0.60.0
+     */
+    glitchAmount: number;
+    /**
+     * Glitch: the farthest a band jumps, in texture pixels (to the left or to the right). At most 64.
+     * @since 0.60.0
+     */
+    glitchShift: number;
+    /**
+     * Glitch: height of one band in texture pixels (1 = every row on its own, 16 = coarse blocks). At least 1.
+     * @since 0.60.0
+     */
+    glitchBandHeight: number;
+    /**
+     * Glitch: how many times a second the pattern of torn bands changes (a step, not a slide). 0 holds the first pattern.
+     * @since 0.60.0
+     */
+    glitchSpeed: number;
+    /**
+     * Colour split (chromatic aberration): the red channel of the picture is shifted this many texture pixels towards colorSplitAngle and the blue channel the same distance the other way, so edges show a red and a blue fringe. 0 = off. At most 16. Needs the margin around the quad.
+     * @since 0.60.0
+     */
+    colorSplitAmount: number;
+    /**
+     * Colour split: direction of the red fringe in degrees in the sprite's own axes (0 = to the right, 90 = up).
+     * @since 0.60.0
+     */
+    colorSplitAngle: number;
+    /**
+     * Wave: [x, y] in texture pixels. x moves each row of the picture sideways by a sine of its height (a heat haze, water ripples), y moves each column up and down by a sine of its position along the picture. [0, 0] = off. At most 64 on each axis. Needs the margin around the quad.
+     * @since 0.60.0
+     */
+    get waveAmplitude(): Vec2;
+    set waveAmplitude(value: Vec2Like);
+    /**
+     * Wave: the distance of one full ripple, in texture pixels. At least 2.
+     * @since 0.60.0
+     */
+    waveLength: number;
+    /**
+     * Wave: how many ripples pass a point of the picture per second (negative runs the other way). Stands still while reduceMotion is on.
+     * @since 0.60.0
+     */
+    waveSpeed: number;
+    /**
+     * Wobble: how much the picture squashes and stretches like jelly, as a fraction of its size (0.2 = it gets 20 % wider while 20 % lower, then the other way). 0 = off. At most 0.5. Stands still (undeformed) while reduceMotion is on. Needs the margin around the quad.
+     * @since 0.60.0
+     */
+    wobbleAmount: number;
+    /**
+     * Wobble: full squash-and-stretch cycles per second.
+     * @since 0.60.0
+     */
+    wobbleSpeed: number;
+    /**
+     * Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its min-uv corner of the region: the top-left of an unflipped sprite). Active above 1; 0 or 1 = off. At most 64. The fringes of colour split are read from the pixelated picture too, but they are not pixelated again: they keep their own offset.
+     * @since 0.60.0
+     */
+    pixelateSize: number;
+    /**
+     * Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = opposite hue, grey stays grey, the average of r, g and b is kept; a channel that would turn negative is set to 0, so a saturated colour at 45 or 60 degrees loses a little). 0 = off. Applied to the texture before the lights and the sprite material.
+     * @since 0.60.0
+     */
+    hueShift: number;
+    /**
+     * Palette swap: how far the colours named in the pairs below are replaced, 0 (off) to 1 (fully). The texture's colours are compared in sRGB with the From colours of up to four pairs (paletteFrom0 -> paletteTo0 ... paletteFrom3 -> paletteTo3); every pair whose From has alpha above 0 is used. Applied to the texture before the lights and the sprite material.
+     * @since 0.60.0
+     */
+    paletteAmount: number;
+    /**
+     * Palette swap: how far a colour may be from a From colour and still be swapped, as the distance of the two in sRGB (0 to 1; the swap is complete up to half of it and fades out at it). At least 0.01, so an exact colour of 8-bit art always matches.
+     * @since 0.60.0
+     */
+    paletteTolerance: number;
+    /**
+     * Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is unused. A pair whose To colour has alpha 0 is ignored too (it would replace nothing).
+     * @since 0.60.0
+     */
+    get paletteFrom0(): Color;
+    set paletteFrom0(value: ColorLike);
+    /**
+     * Palette swap, pair 0: the colour that replaces it; its alpha is how strongly (1 = fully).
+     * @since 0.60.0
+     */
+    get paletteTo0(): Color;
+    set paletteTo0(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour to find. Alpha 0 = unused.
+     * @since 0.60.0
+     */
+    get paletteFrom1(): Color;
+    set paletteFrom1(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour that replaces it.
+     * @since 0.60.0
+     */
+    get paletteTo1(): Color;
+    set paletteTo1(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour to find. Alpha 0 = unused.
+     * @since 0.60.0
+     */
+    get paletteFrom2(): Color;
+    set paletteFrom2(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour that replaces it.
+     * @since 0.60.0
+     */
+    get paletteTo2(): Color;
+    set paletteTo2(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour to find. Alpha 0 = unused.
+     * @since 0.60.0
+     */
+    get paletteFrom3(): Color;
+    set paletteFrom3(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour that replaces it.
+     * @since 0.60.0
+     */
+    get paletteTo3(): Color;
+    set paletteTo3(value: ColorLike);
+    /**
+     * Hologram: how far the picture turns into a projection, 0 (off) to 1 (fully): its colours become hologramColor shaded by the brightness of the picture, dark scanlines run across it, and it flickers.
+     * @since 0.60.0
+     */
+    hologramAmount: number;
+    /**
+     * Hologram: tint of the projection (alpha is ignored).
+     * @since 0.60.0
+     */
+    get hologramColor(): Color;
+    set hologramColor(value: ColorLike);
+    /**
+     * Hologram: distance between two scanlines in texture pixels (half of it is dark). At least 1.
+     * @since 0.60.0
+     */
+    hologramLineSize: number;
+    /**
+     * Hologram: how much the brightness jumps from step to step (about 24 times a second), 0 (steady) to 1. Off while reduceMotion is on.
+     * @since 0.60.0
+     */
+    hologramFlicker: number;
+    /**
+     * Hologram: how many scanline distances the lines crawl per second (negative: the other way). Stops while reduceMotion is on.
+     * @since 0.60.0
+     */
+    hologramScroll: number;
+    /**
+     * Gradient fill: how far the colour of the picture moves towards the gradient, 0 (off) to 1 (the picture is the gradient; its alpha is kept).
+     * @since 0.60.0
+     */
+    gradientAmount: number;
+    /**
+     * Gradient fill: the colour at the start of the gradient (alpha is ignored).
+     * @since 0.60.0
+     */
+    get gradientColorA(): Color;
+    set gradientColorA(value: ColorLike);
+    /**
+     * Gradient fill: the colour at the end of the gradient (alpha is ignored).
+     * @since 0.60.0
+     */
+    get gradientColorB(): Color;
+    set gradientColorB(value: ColorLike);
+    /**
+     * Gradient fill: direction from colour A to colour B across the picture, in degrees in the sprite's own axes (90 = A at the bottom, B at the top; 0 = A on the left).
+     * @since 0.60.0
+     */
+    gradientAngle: number;
+    /**
+     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a row of plants sways as a wave. The x is the entity's origin in world units for a sprite or tilemap, the widget's rectangle in UI units for a UI widget (its label included), and the matrix of a Text component (pixel-snapped, except under a perspective camera). Whatever moves in x at v of those units a second adds 0.02 * v sways a second to windSpeed. 0 and windLean 0 = off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all (only windLean stays).
+     * @since 0.60.0
+     */
+    windStrength: number;
+    /**
+     * Wind sway: sways per second. Stands still while reduceMotion is on (the sway is off, only windLean stays).
+     * @since 0.60.0
+     */
+    windSpeed: number;
+    /**
+     * Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the sway; it stays while reduceMotion is on.
+     * @since 0.60.0
+     */
+    windLean: number;
+  }
+  /**
    * Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. Put it on the root of a group to fade it out (color [1, 1, 1, 0.5]), turn it red (a damage flash), or darken a whole room, without touching each visual. The tints of an entity and all its ancestors multiply together, so nested groups compose; alpha is multiplied too (a 0.5 inside a 0.5 shows at 0.25), and a visual whose resulting opacity is 0 is not drawn. It multiplies the colours the visual already has (Sprite.color, Shape2D.color and color2 and every gradient stop, Text.color, Tilemap.color, a particle's own colour over its life, Panel.color) and does not affect 3D MeshRenderer, lights, the debug draw or the camera. Entities without a Tint ancestor cost nothing extra: the renderer only walks the parents when at least one Tint exists in the scene.
    * 
    * Category: 2D
@@ -7940,6 +8389,46 @@ declare module "factoria" {
      * @since 0.3.0
      */
     visibleCharacters: number;
+    /**
+     * Timed reveal: how many units (`revealBy`: characters, words or lines) appear per second, on the engine clock. 0 (default) = no reveal, the whole text shows. The text is laid out whole and only its drawing is held back, so the box, wrapping and alignment never change while it appears. Changing `text` (a script, a language change) restarts the reveal from the first character; `revealElapsed` is the clock. A screen-space Text runs on the UI's frame time (it keeps going at time.scale 0, like a dialogue box), a world-space Text on the game clock. Also applies while `visibleCharacters` caps the text (the lower of the two shows). entity.textReveal.skip() / restart() and the events "textRevealed" and (revealCharEvents) "textRevealChar" control and follow it. docs/text/TEXT_EFFECTS.md, "Revealing text".
+     * @since 0.60.0
+     */
+    revealSpeed: number;
+    /**
+     * What one step of the reveal is. character (default): a grapheme cluster, what a reader calls a character (spaces count, tags of `markup` do not, an [icon] is one). word: a run of characters between spaces, with its trailing space; every ideograph and kana is a word of its own. line: a line of the text as written (up to a \n); a line wrapped by maxWidth is still one line. `revealSpeed` counts these units per second.
+     * @since 0.60.0
+     */
+    revealBy: "character" | "word" | "line";
+    /**
+     * How a character looks while it appears (`revealGlyphDuration` seconds). none (default): it is there from its moment on, an instant typewriter. fade: its alpha rises. pop: it grows from nothing and overshoots its size a little. slideUp: it rises into place from below while it fades in; slideDown: it drops into place from above. With reduce motion on (game.accessibility.reduceMotion) pop and the slides are a plain fade. Drawn after the [wave] / [shake] ... effects, by grapheme cluster, pictures included. Needs revealSpeed > 0.
+     * @since 0.60.0
+     */
+    revealStyle: "none" | "fade" | "pop" | "slideUp" | "slideDown";
+    /**
+     * Seconds a character takes to go from hidden to at rest with a `revealStyle` other than none (the last character's end is the end of the reveal). Characters of different steps overlap when this is longer than a step.
+     * @since 0.60.0
+     */
+    revealGlyphDuration: number;
+    /**
+     * Extra seconds the reveal waits after a word that ends in one of `revealPauseChars` (optionally followed by closing quotes or brackets), so a sentence breathes: "Wait." then the pause then the next word. Decimal numbers and abbreviations inside a word ("3.5") do not pause. 0 = never.
+     * @since 0.60.0
+     */
+    revealPause: number;
+    /**
+     * The characters after which `revealPause` applies (UTF-8). Default: . , ! ? ; : the ellipsis and the ideographic and full-width stops, commas, marks and colons. An ASCII mark pauses only when it ends a word (a space, the end of a line or of the text follows); the others pause wherever they are.
+     * @since 0.60.0
+     */
+    revealPauseChars: string;
+    /**
+     * true: the game event "textRevealChar" {id, index, count, char} is sent in each simulation step that reveals characters (`index` = the last character's number, `count` = how many appeared in the step, `char` = the last one; a screen-space Text runs on frames, so at most one per frame), so a script can play a blip. false (default): only the end ("textRevealed") is sent.
+     * @since 0.60.0
+     */
+    revealCharEvents: boolean;
+    /**
+     * Seconds into the reveal, on the engine clock; saved with the scene, so a game saved in the middle of a line shows the same characters when loaded. The system adds the frame's time to it until the text is fully shown. Set it to jump (0 = restart, a large number = show everything; it is clamped to the length of the reveal). Assigning `text` already sets it to 0.
+     * @since 0.60.0
+     */
+    revealElapsed: number;
     /**
      * Draw order. Higher layers draw on top. Text defaults above sprites.
      */
@@ -11080,6 +11569,389 @@ declare module "factoria" {
     set disabled(value: ColorLike);
   }
   /**
+   * Declared transitions of a UI element: the engine plays them, a game needs no tweens. Seven transitions: appear (plays when the element becomes active: the scene loads or it is set active), leave (plays when `leaving` is set to true, then `onLeave` hides or destroys it), hover, press, focus and disabled (follow the state of the Button, Toggle, Slider, TextField or Interactable on the same entity; priority disabled, pressed, hover, focused like Interactable.state) and valueChanged (a toggle or slider value changed). Each has a preset (fade, scale, pop, slideUp / slideDown / slideLeft / slideRight, bounce, shake, pulse), a duration and delay in seconds, an easing (a tween easing name such as "quadOut" or "backOut"; "" = the preset's own; ignored by bounce, shake and pulse, which play once and return to rest) and an amount (0 = the preset's default). The effect is a movement, a scale and an alpha on top of the element's Transform and Tint: the authored values never change and a scene saved mid-transition holds them. A Button, Toggle, Slider or TextField with a hover, press or disabled transition does not get the old instant brighten, darken or half alpha for that state. `stagger` delays the appear of the children one after another. With the player's reduce-motion setting on (docs/GAME_FEEL.md) slide, scale, pop, bounce, shake and pulse appear and leave as a short fade and do nothing for the other states. Details and an example: docs/UI.md, "Motion".
+   * 
+   * Category: UI
+   * @since 0.60.0
+   */
+  export interface UiMotionComponent {
+    /**
+     * Transition when the element becomes active (the scene loads, or it is set active again). none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    appear: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the appear transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    appearDuration: number;
+    /**
+     * Seconds to wait before the appear transition starts, on top of the parent's `stagger`.
+     * @since 0.60.0
+     */
+    appearDelay: number;
+    /**
+     * Easing of the appear transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    appearEasing: string;
+    /**
+     * How far the appear preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    appearAmount: number;
+    /**
+     * Transition when `leaving` is set to true. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    leave: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the leave transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    leaveDuration: number;
+    /**
+     * Seconds to wait before the leave transition starts.
+     * @since 0.60.0
+     */
+    leaveDelay: number;
+    /**
+     * Easing of the leave transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    leaveEasing: string;
+    /**
+     * How far the leave preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    leaveAmount: number;
+    /**
+     * Transition while the pointer is over it. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    hover: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the hover transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    hoverDuration: number;
+    /**
+     * Seconds to wait before the hover transition starts.
+     * @since 0.60.0
+     */
+    hoverDelay: number;
+    /**
+     * Easing of the hover transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    hoverEasing: string;
+    /**
+     * How far the hover preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    hoverAmount: number;
+    /**
+     * Transition while it is pressed. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    press: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the press transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    pressDuration: number;
+    /**
+     * Seconds to wait before the press transition starts.
+     * @since 0.60.0
+     */
+    pressDelay: number;
+    /**
+     * Easing of the press transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    pressEasing: string;
+    /**
+     * How far the press preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    pressAmount: number;
+    /**
+     * Transition while it has keyboard / gamepad focus. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    focus: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the focus transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    focusDuration: number;
+    /**
+     * Seconds to wait before the focus transition starts.
+     * @since 0.60.0
+     */
+    focusDelay: number;
+    /**
+     * Easing of the focus transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    focusEasing: string;
+    /**
+     * How far the focus preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    focusAmount: number;
+    /**
+     * Transition while it is disabled. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    disabled: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the disabled transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    disabledDuration: number;
+    /**
+     * Seconds to wait before the disabled transition starts.
+     * @since 0.60.0
+     */
+    disabledDelay: number;
+    /**
+     * Easing of the disabled transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    disabledEasing: string;
+    /**
+     * How far the disabled preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    disabledAmount: number;
+    /**
+     * Transition when the value of the toggle / slider / Interactable changes. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since 0.60.0
+     */
+    valueChanged: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the valueChanged transition takes (after its delay). 0 = it jumps to the end.
+     * @since 0.60.0
+     */
+    valueChangedDuration: number;
+    /**
+     * Seconds to wait before the valueChanged transition starts.
+     * @since 0.60.0
+     */
+    valueChangedDelay: number;
+    /**
+     * Easing of the valueChanged transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since 0.60.0
+     */
+    valueChangedEasing: string;
+    /**
+     * How far the valueChanged preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since 0.60.0
+     */
+    valueChangedAmount: number;
+    /**
+     * Seconds between the appear of this element's children that have a UiMotion, in sibling order: the first child waits 0, the second `stagger`, the third twice that, added to the child's own appearDelay. 0 = all at once. Only direct children count.
+     * @since 0.60.0
+     */
+    stagger: number;
+    /**
+     * What happens when the leave transition ends. hide: the entity is set inactive (set it active again to play its appear again). destroy: the entity and its children are destroyed. none: it stays where the leave ended until `leaving` is set back to false, which plays its appear again.
+     * @since 0.60.0
+     */
+    onLeave: "hide" | "destroy" | "none";
+    /**
+     * Runtime: set it to true (from a script, `entity.set("UiMotion.leaving", true)`, or ui.set_field) to play the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved.
+     * @since 0.60.0
+     */
+    leaving: boolean;
+  }
+  /**
+   * A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). Set `value` between `min` and `max` (a script writes `meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` (fraction of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once (it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same picture). A non-finite `value` draws an empty bar. Default size 240 x 24.
+   * 
+   * Category: UI
+   * @since 0.60.0
+   */
+  export interface UiMeterComponent {
+    /**
+     * Size [w, h] in UI units: design pixels, drawn `ui.scale` times as big (the interface scale; 1 by default). The default depends on the kind (Button 240 x 56, Toggle 240 x 40, Slider 320 x 40, TextField 320 x 48, Panel and ScrollList 320 x 240, TouchStick 200 x 200, TouchButton 96 x 96, Captions 960 x 180, Video 640 x 360, Chart 480 x 200, CameraView 320 x 240). A Panel with fit = true recomputes it every frame (within its minSize and maxSize).
+     * @since 0.60.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Which point of the widget sits on the position: [0.5, 0.5] = its centre (default), [0, 1] = top-left corner, [1, 0] = bottom-right. Same meaning as Shape2D.pivot in screen space: +Y is down on screen but pivot [0, 1] is still the visual top-left. So the pivot counts Y UP while `anchor` counts Y DOWN: anchor [0.5, 1] with pivot [0.5, 0] puts the widget's bottom edge on the bottom of the screen, and with pivot [0.5, 1] it hangs below the screen (docs/MENUS.md, "Anchors and pivots"). Layout does not care about the pivot of its children. It is also the point the Transform's rotation.z (degrees, clockwise on screen) and scale.x / .y turn and scale the widget around: drawing, hovering, clicking, dragging, the TextField caret and navigation follow the turned rectangle, and a scale also changes the room a parent's layout gives it (since 0.30.0).
+     * @since 0.60.0
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Screen point the position is relative to, as a fraction of the screen: [0, 0] top-left (default), [1, 0] top-right, [0.5, 0.5] centre. Anchor [0.5, 0.5] with position [0, 0] centres the widget on any aspect ratio. The interface scale (`ui.scale`) never moves the anchor point: a widget anchored to a corner stays in it. The anchor of the widget itself is used, not its parent's: children of a Panel normally keep anchor [0, 0] and are placed by the Panel's layout.
+     * @since 0.60.0
+     */
+    get anchor(): Vec2;
+    set anchor(value: Vec2Like);
+    /**
+     * Screen space only. true: the anchor names a point of the SAFE area, the screen minus the notch, rounded corners and system bars of a phone (screen.safeArea in scripts), instead of the whole screen: anchor [0, 0] is the top-left corner of the safe area, [1, 1] its bottom-right. Keeps HUD and buttons out of the notch. On a screen without cutouts (desktop, most tablets) it changes nothing. Default false (true on TouchStick and TouchButton).
+     * @since 0.60.0
+     */
+    safeArea: boolean;
+    /**
+     * Draw order of the background; higher is on top. Defaults to 200, above HUD Text (layer 100). The label draws at layer + 1 and the focus ring at layer + 2. Pointer hit-testing follows the same order: the highest layer, then the latest entity, under the pointer is the hovered widget.
+     * @since 0.60.0
+     */
+    layer: number;
+    /**
+     * Background colour, multiplied with `texture` when there is one. Hovered widgets are brightened, pressed ones darkened, non-interactable ones drawn at half alpha. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since 0.60.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Optional background image (project path), drawn as a 9-slice (see `slice`) with nearest-neighbour sampling, so pixel art stays crisp. Empty draws a solid rectangle of `color`. A picture made at run time (`render.captureTexture`, `render.textureFromPNG`) works here too: use its `id` ("runtime:3"; docs/SCRIPTING.md, "Render"). So does the live picture of a camera: "target:<name>" for the Camera whose `renderTarget` is that name (docs/RENDERING.md, "Render targets"). (asset path: texture)
+     * @since 0.60.0
+     */
+    texture: string;
+    /**
+     * 9-slice borders in TEXTURE pixels [left, top, right, bottom]. The four corners are drawn unscaled (1 texture pixel = 1 design pixel), the edges stretch along one axis and the centre along both, so one small image gives panels of any size. [0, 0, 0, 0] (default) stretches the whole image. When the widget is smaller than left + right (or top + bottom) the borders shrink proportionally.
+     * @since 0.60.0
+     */
+    get slice(): Vec3 & { w: number };
+    set slice(value: readonly number[] | { x: number; y: number; z: number; w: number });
+    /**
+     * Project-relative path of a custom material, a *.material.json file of kind "sprite" (e.g. "materials/wave.material.json"), or "" (default) for the built-in look. The material's fragment() snippet replaces the fragment colour of the widget's background quads and nothing else: its `texture` drawn as a 9-slice, or the solid `color` rectangle. The label of a Button, Toggle or TextField, the Button icon, the Slider knob and fill, the Toggle mark, the TextField caret, the focus ring, the bars and lines of a Chart, the picture of a Video or CameraView, the Captions text, and the disc or knob of a TouchStick or TouchButton (its background only when it has a `texture`) stay on the built-in shader, and so does a tooltip (it receives the colour the widget would have drawn, texture times `color`, so it can tint, dissolve, outline or distort it) and its optional vertex() snippet moves the vertices. The material declares its params, textures and blend. `material.info` lists them and `shader.compile` compiles the snippets and reports errors with file:line; a material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). (asset path: material)
+     * @since 0.60.0
+     */
+    material: string;
+    /**
+     * Per-entity overrides of the material's params and textures, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. Same meaning as MeshRenderer.materialParams. Entities that share the same material and the same params are still drawn in one batch. A param the material declares with "instanced": true is sent with each quad, so entities that differ only in it stay in one batch; any other param that differs draws in a separate batch. They apply to the widget's background only (its 9-slice texture or solid color rectangle, the same quads as `material`), not to its text, icons or the picture of a Chart, Video or CameraView. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.60.0
+     */
+    materialParams: any;
+    /**
+     * The hint that shows next to the pointer after it rests on the widget for `ui.tooltipDelay` seconds (0.5 by default) and goes away when the pointer moves, a button is pressed or another widget is reached. null (default) = none. A string is one line of text, or a localization key (docs/LOCALIZATION.md: a string that is a key of the current language is replaced by its translation, anything else is shown as written). An object {"title": text, "lines": [text or {"text", "color"}], "args": {...}} has a title and body lines; every text may be a key, `args` fills the {placeholders} of the keys, and the tooltip follows a language change while it shows. A widget without a tooltip of its own uses its parent Panel's, so one on a Panel covers its children. It is styled by the `ui.tooltip` section of factoria.json, placed beside the pointer and kept on the screen, and off while the last input was a touch (unless `ui.tooltipOnTouch` is true). A script that returns the text when it shows registers it with ui.setTooltip(entity, () => content) instead. docs/MENUS.md, "Tooltips". Returns a plain-object COPY; assign a new value to write.
+     * @since 0.60.0
+     */
+    tooltip: any;
+    /**
+     * Lets the player drag the widget with the mouse, a finger or a gamepad cursor (ui.setPointer). null or false (default) = not draggable; true = draggable with the default slop; an object {"payload": any JSON, "slop": pixels} sets what the drag carries (default null) and how far the pointer must move after the press before the drag starts (default 6, 0 to 100). A press that is released before the slop is a normal click. When the drag starts the widget is no longer pressed, the click the release would make is swallowed, a tooltip hides, and ui.on("dragStart" | "dragOver" | "drop" | "dragCancel") report it with the widget as source; a press on a child that is not draggable itself drags the nearest draggable ancestor. Slider and TextField keep their own pointer handling and ignore it. docs/MENUS.md, "Drag and drop". Returns a plain-object COPY; assign a new value to write.
+     * @since 0.60.0
+     */
+    draggable: any;
+    /**
+     * true (default): in a right-to-left language the widget is mirrored when `ui.mirrorRtl` is on (it is, by default, when i18n.direction is rtl): its anchor.x, pivot.x and position.x flip, so it sits where its mirror image about the middle of the screen would, with the same size; a Toggle's box is at the right of its label, a Slider fills from its right end, a Button's icon changes side, and a Panel with direction auto runs its rows right to left. Text, Sprite and Shape2D below the widget are mirrored with it. false: the widget (and everything below it) stays where it is written, for what is not text-like: a map, a joystick, a clock face. A CameraView changes side with the layout but its picture is never mirrored. Does nothing in a left-to-right language or with ui.mirrorRtl off (docs/LOCALIZATION.md, "Right-to-left text").
+     * @since 0.60.0
+     */
+    mirror: boolean;
+    /**
+     * The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`.
+     * @since 0.60.0
+     */
+    value: number;
+    /**
+     * The value of an empty bar.
+     * @since 0.60.0
+     */
+    min: number;
+    /**
+     * The value of a full bar. A `max` that is not above `min` draws an empty bar.
+     * @since 0.60.0
+     */
+    max: number;
+    /**
+     * Colour of the solid fill.
+     * @since 0.60.0
+     */
+    get fillColor(): Color;
+    set fillColor(value: ColorLike);
+    /**
+     * Colour of the trail segment: the part of the bar that was just lost.
+     * @since 0.60.0
+     */
+    get trailColor(): Color;
+    set trailColor(value: ColorLike);
+    /**
+     * Colour of the gain segment: the part that was just gained and that the fill has not reached yet.
+     * @since 0.60.0
+     */
+    get gainColor(): Color;
+    set gainColor(value: ColorLike);
+    /**
+     * Seconds the trail or gain segment waits after a change before it starts to move. With reduce motion on it is how long the segment shows before it ends at once.
+     * @since 0.60.0
+     */
+    trailDelay: number;
+    /**
+     * How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a full bar in 2 s). 0 = it ends at once after the delay.
+     * @since 0.60.0
+     */
+    trailSpeed: number;
+    /**
+     * Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors leftToRight and rightToLeft like every widget (UiBox.mirror).
+     * @since 0.60.0
+     */
+    direction: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom";
+    /**
+     * More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart bar uses 10). 0 or 1 = none.
+     * @since 0.60.0
+     */
+    segments: number;
+    /**
+     * Colour of the tick marks of `segments`.
+     * @since 0.60.0
+     */
+    get segmentColor(): Color;
+    set segmentColor(value: ColorLike);
+    /**
+     * UI units between the edge of the box and the bar.
+     * @since 0.60.0
+     */
+    padding: number;
+  }
+  /**
+   * Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real time, also at time.scale 0), from the number it showed to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the middle of a count restarts from the number shown. It works on a screen-space Text and on a world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to `value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, "Counting numbers").
+   * 
+   * Category: UI
+   * @since 0.60.0
+   */
+  export interface NumberCounterComponent {
+    /**
+     * The target number the Text counts to (a float: whole numbers are exact up to 16,777,216).
+     * @since 0.60.0
+     */
+    value: number;
+    /**
+     * Seconds a count takes. 0 = the number jumps to `value`.
+     * @since 0.60.0
+     */
+    duration: number;
+    /**
+     * A tween easing name ("linear", "quadOut", "cubicInOut"...; docs/ANIMATION.md). An unknown name logs one warning and counts linearly.
+     * @since 0.60.0
+     */
+    easing: string;
+    /**
+     * Digits after the decimal point, 0..9.
+     * @since 0.60.0
+     */
+    decimals: number;
+    /**
+     * Text written before the number, e.g. "$".
+     * @since 0.60.0
+     */
+    prefix: string;
+    /**
+     * Text written after the number, e.g. " pts".
+     * @since 0.60.0
+     */
+    suffix: string;
+    /**
+     * true: the number is written in the current language's format (grouped digits and that language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). false: plain digits with a "." decimal point (12345.5). Neither depends on the machine's locale.
+     * @since 0.60.0
+     */
+    thousandsSeparator: boolean;
+  }
+  /**
    * Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it takes the typed characters at the caret (replacing the selection); Left / Right move the caret (with Ctrl, or Alt on macOS, a word at a time; with Shift they extend the selection), Home / End go to the ends, Backspace and Delete remove the selection or the character (they repeat while held), Ctrl+A (Cmd+A on macOS) selects all, Ctrl+C / X / V (Cmd on macOS) copy, cut and paste, and Enter submits. A click places the caret, a drag selects, a double click selects a word, a triple click all of it. Focusing a field puts the caret at the end of its text. The caret never stops inside a base character plus its combining marks or an emoji sequence. Text composed with an input method shows at the caret, underlined, and is typed when the player commits it (a click in the field, or the focus moving to another field, commits it too). Caret and selection assume left-to-right text for now. A field that loses the focus keeps its last scroll. Events: ui.change {id, value} on every edit (one per frame), ui.submit {id, value} on Enter. Space types a space (ui_submit is ignored); Up / Down move the focus.
    * 
    * Category: UI
@@ -13725,6 +14597,7 @@ declare module "factoria" {
     Transform: TransformComponent;
     Camera: CameraComponent;
     Sprite: SpriteComponent;
+    SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
     Interpolation: InterpolationComponent;
@@ -13769,6 +14642,9 @@ declare module "factoria" {
     Slider: SliderComponent;
     Interactable: InteractableComponent;
     InteractableVisual: InteractableVisualComponent;
+    UiMotion: UiMotionComponent;
+    UiMeter: UiMeterComponent;
+    NumberCounter: NumberCounterComponent;
     TextField: TextFieldComponent;
     ScrollList: ScrollListComponent;
     TouchStick: TouchStickComponent;
@@ -13801,6 +14677,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
+    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
     Interpolation: { mode?: "inherit" | "on" | "off" };
@@ -13814,7 +14691,7 @@ declare module "factoria" {
     SpriteSkin: { bones?: any; weights?: any; bindPose?: Float32Array; outline?: boolean; outlineDetail?: number };
     IK2D: { target?: EntityLike; chainLength?: number; bend?: "positive" | "negative"; weight?: number; solver?: "twoBone" | "ccd"; groundMask?: number; groundReach?: number; groundOffset?: number; groundRest?: number };
     Shape2D: { shape?: "rectangle" | "circle" | "line" | "triangle" | "diamond" | "polygon" | "star"; size?: Vec2Like; color?: ColorLike; filled?: boolean; thickness?: number; layer?: number; space?: "world" | "screen"; pivot?: Vec2Like; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; sides?: number; points?: number; innerRadius?: number; lit?: boolean; lightLayers?: number; cornerRadius?: number; softness?: number; gradient?: "none" | "linear" | "radial"; color2?: ColorLike; gradientAngle?: number; gradientStops?: any; gradientEase?: "linear" | "smoothstep" | "quadIn" | "quadOut" | "quadInOut" | "cubicIn" | "cubicOut" | "cubicInOut" | "quartIn" | "quartOut" | "quartInOut" | "quintIn" | "quintOut" | "quintInOut" | "sineIn" | "sineOut" | "sineInOut" | "expoIn" | "expoOut" | "expoInOut" | "circIn" | "circOut" | "circInOut"; material?: string; materialParams?: any };
-    Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
+    Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; revealSpeed?: number; revealBy?: "character" | "word" | "line"; revealStyle?: "none" | "fade" | "pop" | "slideUp" | "slideDown"; revealGlyphDuration?: number; revealPause?: number; revealPauseChars?: string; revealCharEvents?: boolean; revealElapsed?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
@@ -13845,6 +14722,9 @@ declare module "factoria" {
     Slider: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; label?: string; maxWidth?: number; labelAbove?: boolean; autoSize?: boolean; autoShrink?: boolean; minFontSize?: number; markup?: boolean; bold?: boolean; value?: number; min?: number; max?: number; step?: number; showValue?: boolean; format?: string; formatKey?: string };
     Interactable: { kind?: "button" | "toggle" | "slider"; enabled?: boolean; autoFocus?: boolean; focusOnHover?: boolean; size?: Vec2Like; offset?: Vec2Like; space?: "auto" | "world" | "screen"; on?: boolean; value?: number; min?: number; max?: number; step?: number; axis?: "x" | "y"; knob?: EntityLike; fill?: EntityLike; label?: string; key?: string; keyArgs?: any };
     InteractableVisual: { target?: EntityLike; mode?: "show" | "tint"; when?: "always" | "normal" | "hover" | "pressed" | "focused" | "highlighted" | "disabled" | "on" | "off"; normal?: ColorLike; hover?: ColorLike; pressed?: ColorLike; focused?: ColorLike; disabled?: ColorLike };
+    UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
+    UiMeter: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; value?: number; min?: number; max?: number; fillColor?: ColorLike; trailColor?: ColorLike; gainColor?: ColorLike; trailDelay?: number; trailSpeed?: number; direction?: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom"; segments?: number; segmentColor?: ColorLike; padding?: number };
+    NumberCounter: { value?: number; duration?: number; easing?: string; decimals?: number; prefix?: string; suffix?: string; thousandsSeparator?: boolean };
     TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };

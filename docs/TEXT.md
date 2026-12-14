@@ -213,6 +213,8 @@ label.visibleCharacters = 0;
 - Above the length of the text it draws everything; the glyph count of `RenderStats.textGlyphs` is that of the glyphs
   drawn.
 - It applies to `Text` only. Widget labels (Button, Toggle, Slider) are not revealed.
+- For a typewriter that runs by itself (speed, words or lines, pauses after sentences, a fade or pop for each glyph, events, skip),
+  set `revealSpeed` instead: [TEXT_EFFECTS.md](text/TEXT_EFFECTS.md#revealing-text). It composes with `visibleCharacters`, the lower of the two shows.
 - A script that wants the total can count `[...text].length` (code points; grapheme clusters are never more, so
   reaching it means everything shows).
 
@@ -229,6 +231,7 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
 | `[i]...[/i]` | italic (the font's italic face; see below) |
 | `[c:name]...[/c]` | a colour: a name of the project's `text.colors`, a built-in colour name (`red`) or `#rgb` / `#rrggbb` / `#rrggbbaa`. Tags nest: `[/c]` goes back to the outer colour. |
 | `[icon:name]` | a picture of the project's `text.icons`, as tall as the line (its width follows the proportions of its region) |
+| `[wave]...[/wave]` | character effects, see [Character effects](#character-effects) |
 | `[[` | a literal `[` |
 
 ```json
@@ -243,6 +246,8 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
 { "Text": { "text": "Sold [b]3[/b] [icon:fish] for [c:good]120[/c]", "markup": true, "fontSize": 20, "maxWidth": 260 } }
 ```
 
+- **Character effects.** `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` animate the glyphs they wrap; see
+  [Character effects](#character-effects) below.
 - **Colours.** A run colour replaces the red, green and blue of the Text's `color`; the Text's alpha still applies, so
   fading a Text fades its runs. An icon is drawn untinted (only the Text's alpha applies). `region` is `[x, y, w, h]` in
   pixels of the texture, from its top-left corner.
@@ -275,6 +280,14 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
   allows (square when the project has no such icon), in every run.
 - **Localized text.** The tags travel in the string table: translators keep them and move them around the words. Put
   `markup: true` on the Text that shows the key.
+
+### Character effects
+
+`[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` animate the glyphs they wrap. Each is closed by `[/name]`, nests with
+the others, takes optional comma-separated numbers (`[wave:0.2,0.1,1.5]`) and takes no room in the text; the animation follows
+the engine clock, so a paused game freezes it, and with the player's "reduce motion" on `[wave]`, `[shake]` and `[pulse]` stand
+still. The tags, their parameters and ranges, how each effect is drawn and how a mistake is reported are in
+[text/TEXT_EFFECTS.md](text/TEXT_EFFECTS.md).
 
 ## Text in a 3D scene (meters, perspective, `lit`)
 

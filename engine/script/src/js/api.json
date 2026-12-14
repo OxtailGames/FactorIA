@@ -659,6 +659,10 @@
        "doc": "Named clips of this entity's SpriteAnimator (play, clips, on(\"clipEnded\")). Throws if the entity has no SpriteAnimator; entity.get(\"SpriteAnimator\") answers null instead."
       },
       {
+       "sig": "readonly textReveal: TextRevealAPI",
+       "doc": "Control and follow the timed reveal of this entity's Text (Text.revealSpeed): skip(), restart(), isRevealing, onEnded, onChar. Throws if the entity has no Text; entity.get(\"Text\") answers null instead."
+      },
+      {
        "sig": "readonly tilemap: TilemapAPI",
        "doc": "Single-tile access to this entity's Tilemap component (getTile, setTile, width, height) and the cell <-> world conversion for both projections (cellAt, cellToWorld). Throws if the entity has no Tilemap; entity.get(\"Tilemap\") answers null instead."
       },
@@ -2223,6 +2227,49 @@
     },
     {
      "kind": "interface",
+     "name": "FloatingTextOptions",
+     "doc": "Options of feel.floatingText(text, at, opts) and of the \"floatingText\" feel action (docs/GAME_FEEL.md, \"Floating text\"). Labels come from a pool of Text entities (capacity 32 by default): none is made after the pool is full, the oldest one is recycled. They follow the game clock (a pause or hit-stop holds them) and are left out of saved scenes. The defaults are for a 2D world (1 unit = 1 pixel); a 3D game gives size and distance in metres.",
+     "members": [
+      {
+       "sig": "preset?: \"rise\" | \"arc\" | \"critical\"",
+       "doc": "\"rise\" (default): up by `distance`, fading out over the second half. \"arc\": thrown sideways (the side comes from world.rng()), falling under gravity, fading at the end. \"critical\": 1.5 times bigger, pops (0.6 to 1.5 to 1 times) then rises. With feel.reduceMotion on, arc and critical become a short rise of half the distance with no pop."
+      },
+      {
+       "sig": "space?: \"world\" | \"screen\"",
+       "doc": "\"world\" (default): `at` is a world position and the label is drawn in the scene. \"screen\": `at` is [x, y] in design pixels from `anchor` (+y down), drawn over the world like UI text."
+      },
+      {
+       "sig": "anchor?: Vec2Like",
+       "doc": "Screen space only: the screen point `at` is relative to, as Text.anchor (default [0, 0] = top-left, [0.5, 0.5] = centre)."
+      },
+      {
+       "sig": "color?: ColorLike",
+       "doc": "Text colour (default white); its alpha is the highest opacity."
+      },
+      {
+       "sig": "size?: number",
+       "doc": "Text.fontSize. Default 24 (0.24 * physics.pixelsPerMeter)."
+      },
+      {
+       "sig": "duration?: number",
+       "doc": "Seconds of game time. Default 1 (critical 1.2)."
+      },
+      {
+       "sig": "distance?: number",
+       "doc": "How far it travels in world units or pixels (the height of the throw for arc). Default 60 (0.6 * physics.pixelsPerMeter)."
+      },
+      {
+       "sig": "font?: string",
+       "doc": "Font asset path or built-in font name; default the built-in font. Labels of the same font and layer are drawn in one batch."
+      },
+      {
+       "sig": "capacity?: number",
+       "doc": "How many labels the world's pool holds, 1 to 256 (default 32). The pool grows up to it as needed; when all are showing, the oldest is taken for the new one."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "FeelSoundOptions",
      "doc": "Options of the \"sound\" feel action: plays a clip once through the audio system (the play log and audio.log show it).",
      "members": [
@@ -2262,7 +2309,7 @@
     {
      "kind": "alias",
      "name": "FeelAction",
-     "type": "{ action: \"shake\"; amount?: number } & ShakeOptions | { action: \"hitStop\"; duration?: number } & HitStopOptions | { action: \"flash\" } & FlashOptions | { action: \"knockback\" | \"push\"; direction?: Vec3Like } & KnockbackOptions | { action: \"squash\" } & SquashOptions | { action: \"spawn\" } & FeelSpawnOptions | { action: \"sound\" } & FeelSoundOptions | { action: \"shockwave\" } & ShockwaveOptions | { action: \"heatHaze\" } & HeatHazeOptions | { action: \"radialBlur\" } & RadialBlurOptions | { action: \"screenFlash\" } & ScreenFlashOptions | { action: \"fade\"; direction?: \"out\" | \"in\" } & ScreenFadeOptions",
+     "type": "{ action: \"shake\"; amount?: number } & ShakeOptions | { action: \"hitStop\"; duration?: number } & HitStopOptions | { action: \"flash\" } & FlashOptions | { action: \"knockback\" | \"push\"; direction?: Vec3Like } & KnockbackOptions | { action: \"squash\" } & SquashOptions | { action: \"spawn\" } & FeelSpawnOptions | { action: \"sound\" } & FeelSoundOptions | { action: \"floatingText\"; text: string; at?: Vec3Like } & FloatingTextOptions | { action: \"shockwave\" } & ShockwaveOptions | { action: \"heatHaze\" } & HeatHazeOptions | { action: \"radialBlur\" } & RadialBlurOptions | { action: \"screenFlash\" } & ScreenFlashOptions | { action: \"fade\"; direction?: \"out\" | \"in\" } & ScreenFadeOptions",
      "doc": "A game feel effect as data: what the `feel` of Animator, SpriteAnimator and clip-file events, the feel.* commands and feel.do run. Same names as the options of the matching function; \"push\" is \"knockback\", \"spawn\" and \"sound\" have no function of their own, and the five screen effects (\"shockwave\", \"heatHaze\", \"radialBlur\", \"screenFlash\", \"fade\") are camera.shockwave ... camera.fadeIn (docs/GAME_FEEL.md, \"Effects as data\")."
     },
     {
@@ -2281,6 +2328,10 @@
       {
        "sig": "do(action: FeelAction, target?: Entity | string): void",
        "doc": "Runs one effect given as data on `target` (the entity of flash, knockback, squash, spawn and sound; the camera of shake, default camera.main, and of the screen effects, default every camera; spawn without a target puts the effect at `offset`). Unknown keys and wrong types throw with a \"did you mean\"."
+      },
+      {
+       "sig": "floatingText(text: string | number, at: Vec3Like, opts?: FloatingTextOptions): void",
+       "doc": "Shows a label that moves for a moment from `at` (damage numbers, pickups, \"+50 gold\"): presets rise, arc and critical, in world or screen space. A pool of reused Text entities draws it (nothing is made after warm-up, the oldest is recycled when full), it follows the game clock and is not saved. Example: feel.floatingText(\"-12\", enemy.position, { preset: \"arc\", color: \"#ff4040\" });"
       },
       {
        "sig": "cancel(target?: Entity | string): void",
@@ -5758,6 +5809,53 @@
       {
        "sig": "readonly component: Components[\"SpriteAnimator\"]",
        "doc": "The SpriteAnimator component view (columns, rows, firstFrame, lastFrame, fps, loop, clip, mode, sheetPivot...)."
+      }
+     ]
+    },
+    {
+     "kind": "class",
+     "name": "TextRevealAPI",
+     "doc": "The timed reveal of a Text (entity.textReveal): characters, words or lines appear at Text.revealSpeed per second on the engine clock, in a look chosen by Text.revealStyle, with a pause after sentences. Skip it, restart it, ask if it still runs and hear its end or each step (a blip). Character effects without markup are not exposed: write the tags ([wave], [shake] ...) in `text` and set `markup: true` (docs/text/TEXT_EFFECTS.md). Example: `const box = world.find(\"dlg_text\"); box.get(\"Text\").text = \"Wait. [shake]Who goes there?[/shake]\"; box.textReveal.onEnded(() => showChoices());`. Assigning `text` restarts the reveal; a Continue button calls `if (box.textReveal.isRevealing) box.textReveal.skip(); else next();`.",
+     "members": [
+      {
+       "sig": "skip(): boolean",
+       "doc": "Shows the whole text now and sends \"textRevealed\" (and the last \"textRevealChar\" with the characters that had not appeared). Returns false when the Text has no reveal (revealSpeed 0)."
+      },
+      {
+       "sig": "restart(): boolean",
+       "doc": "Starts the reveal again from the first character (the same as assigning the text again). Returns false when the Text has no reveal."
+      },
+      {
+       "sig": "readonly isRevealing: boolean",
+       "doc": "True from the start of a reveal until its last character is at rest (right after `text` changed it is true: the restart is settled by this call). False when revealSpeed is 0."
+      },
+      {
+       "sig": "readonly progress: number",
+       "doc": "0..1: the characters that have started over the characters of the text (1 without a reveal)."
+      },
+      {
+       "sig": "readonly revealed: number",
+       "doc": "How many characters (grapheme clusters; tags of `markup` do not count) have started to appear."
+      },
+      {
+       "sig": "readonly total: number",
+       "doc": "How many characters the text has, counted like `revealed`."
+      },
+      {
+       "sig": "readonly elapsed: number",
+       "doc": "Seconds into the reveal (Text.revealElapsed, settled)."
+      },
+      {
+       "sig": "readonly duration: number",
+       "doc": "Seconds the whole reveal takes at the current settings, pauses and the last character's own animation included."
+      },
+      {
+       "sig": "onEnded(fn: (data: { id: string }, source: Entity | null) => void): () => void",
+       "doc": "Listens to \"textRevealed\" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on(\"textRevealed\", fn) hears every Text."
+      },
+      {
+       "sig": "onChar(fn: (data: { id: string; index: number; count: number; char: string }, source: Entity | null) => void): () => void",
+       "doc": "Listens to \"textRevealChar\" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function."
       }
      ]
     },

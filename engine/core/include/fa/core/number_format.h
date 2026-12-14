@@ -23,6 +23,11 @@ std::string format_number(double value, int decimals, std::string_view language)
 // first, so 59.96 s is "1:00.0", never "0:60.0".
 std::string format_duration(double seconds, int decimals, std::string_view language);
 
+// Reads `t` as one decimal number: sign, digits, a point, an exponent ("-1.5e3"), nothing else around it (no spaces, no
+// NaN or inf, no thousands separators). Locale-free (strtod reads a comma-decimal C locale wrongly, and std::from_chars of a
+// float is missing from iOS 16 and older libc++). False when `t` is not such a number or overflows a double.
+bool parse_decimal(std::string_view t, double& out);
+
 // The languages the number table knows, as base language tags ("ar", "bg", ..., "zh"), for documentation and tests.
 const char* const* number_format_languages(std::size_t* count);
 

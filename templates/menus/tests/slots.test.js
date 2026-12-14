@@ -7,6 +7,7 @@ import { MenuStack } from "../scripts/ui/menu_stack.js";
 import { Slots, formatTime, hashText } from "../scripts/slots.js";
 import { SlotScreen } from "../scripts/ui/slot_screen.js";
 import { keysFor, hangulIme, IME, imeFor } from "../scripts/ui/keyboard.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // A 1x1 PNG: a picture that is certainly valid, whatever a headless renderer captures.
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";

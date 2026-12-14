@@ -186,6 +186,9 @@ TextPrep FontSet::prepare(const Text& t, float fontSize, float pixelsPerUnit) {
         if (!mk.problems.empty() || !mk.colors.empty() || !mk.icons.empty()) warn_markup(t.text);
     }
     out.attrs = std::move(mk.attrs);
+    out.effects =
+        std::move(mk.effects);  // measurement ignores them: the tags are gone from `out.text`, they only travel
+    out.spans = std::move(mk.spans);
     if (t.bold) {
         out.attrs.resize(out.text.size());
         for (MarkupAttr& a : out.attrs) a.bold = true;

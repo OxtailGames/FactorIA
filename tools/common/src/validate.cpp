@@ -1148,8 +1148,9 @@ void check_rich_text_use(Ctx& c, const std::string& file, const std::string& poi
         if (const auto t = fields.find(field->second); t != fields.end() && t->is_string())
             for (const std::string& problem : markup_problems(t->get<std::string>(), &c.richStyle))
                 c.warn(file, pointer + "/" + field->second, "markup: " + problem,
-                       "Write [[ for a literal '['. Tags: [b]..[/b], [i]..[/i], [c:name]..[/c], [icon:name]; colours "
-                       "and icons are declared in factoria.json \"text\".");
+                       "Write [[ for a literal '['. Tags: [b]..[/b], [i]..[/i], [c:name]..[/c], [icon:name] and the "
+                       "character effects [wave], [shake], [pulse], [rainbow], [fade] (docs/TEXT.md, \"Character "
+                       "effects\"); colours and icons are declared in factoria.json \"text\".");
     std::string font =
         fields.contains("font") && fields["font"].is_string() ? fields["font"].get<std::string>() : std::string();
     if (font == "builtin") font.clear();

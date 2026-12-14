@@ -149,7 +149,7 @@ What the command does, file by file; do it by hand when you want to see each fil
 1. **factoria.json.** Start on the menu, and add a `pause` action:
    `"mainScene": "scenes/menu.scene.json"` and, in `input.actions`, `"pause": ["Escape", "P", "GamepadStart"]`.
 2. **Shared scripts.** `scripts/settings.js` keeps the player's settings in `storage` and applies them once per run;
-   `scripts/ui/menu_stack.js` opens panels over each other and goes back.
+   `scripts/ui/menu_stack.js` opens panels over each other and goes back. It also moves them: presets and screen transitions (docs/menus/MENUS_HOW.md, "Motion and screen transitions"); `tests/menu_stack.test.js` checks that.
 3. **Main menu and credits.** `scenes/menu.scene.json`, `scripts/main_menu.js` and `scripts/ui/credits.js`. Put the
    game's name in the `title` Text and its first level in `MainMenu.firstScene`.
 4. **Options.** `prefabs/ui/options.prefab.json` and `scripts/ui/options.js`. The Controls tab lists every action the game has in

@@ -45,7 +45,8 @@ Part of [MENUS.md](../MENUS.md): What each part of the kit does and what to chan
   nothing.
 - **Panels over panels.** `MenuStack.show(id)` hides the panel on top and shows panel `id`; its `autoFocus` widget takes
   the focus (a focused widget that becomes inactive loses it). `back()` closes the top panel and gives the focus back to
-  the widget that had it. Pad B, Escape (`ui_cancel`) and any button tagged `back` call it.
+  the widget that had it. Pad B, Escape (`ui_cancel`) and any button tagged `back` call it. `replace(id)` swaps the top
+  panel for `id`. Each call plays a transition (see "Motion and screen transitions" below).
 - **A panel that refreshes itself each time it is shown.** Write the refresh in `onEnable()`: it runs every time the
   panel becomes active (the first time right after `onStart`) and before that frame is drawn, so the panel never shows
   the texts of its prefab for a frame. `onDisable()` runs every time it is hidden. A panel spawned inactive already has
@@ -291,3 +292,47 @@ Part of [MENUS.md](../MENUS.md): What each part of the kit does and what to chan
 - **Phones: playing without a pad.** The menus already work by touch. For the game itself, add a `TouchStick` and a few
   `TouchButton`s to the game scene: they press the same gamepad bindings a real pad does, show only while the player
   uses touch and sit in the safe area (docs/MOBILE.md, "On-screen gamepad").
+
+## Motion and screen transitions
+
+`MenuStack` (`scripts/ui/menu_stack.js`) gives the panels it shows a `UiMotion` ([UI.md](../UI.md), "Motion"), so the kit's
+menus move without a line of tween code.
+
+**Preset families.** Every button, toggle, slider and text field of a shown panel gets hover, press and focus feedback, and
+the direct children of the panel appear one after the other (`stagger`):
+
+| Family | Feedback | Rows appear | Default transition |
+|---|---|---|---|
+| `"subtle"` (default) | a small `scale` on hover, press and focus | `fade`, 0.03 s apart | `"fade"`, 0.18 s |
+| `"bouncy"` | `pop` on hover, `scale` on press, `pulse` on focus | `slideUp` with `backOut`, 0.05 s apart | `"scale"`, 0.28 s |
+| `"none"` | nothing: no UiMotion at all, panels switch at once, as the kit did before | | `"none"` |
+
+A game chooses once for every stack (`MenuStack.motion = "bouncy"` before the scene builds one) or per stack
+(`new MenuStack("main_menu", { motion: "none" })`). The feedback presets never replace a UiMotion a game already put on an element. A
+transition does set two groups of fields of the two panels it plays between, `appear*` of the one that comes in and
+`leave*` and `onLeave` of the one that goes out (they are the transition), and leaves every other field as it is.
+
+**Transitions.** `show(id)`, `back()` and `replace(id)` play one between the two panels: the panel that goes out leaves,
+the one that comes in appears, both at once. The names: `"fade"`, `"slideLeft"`, `"slideRight"`, `"slideUp"`, `"scale"` and
+`"none"`. A slide names the way the new panel travels on a push (`slideLeft`: it arrives moving left, from the right) and a
+pop plays it backwards. `MenuStack.transition` (or `{ transition }` in the constructor) sets the default of every call;
+the family's own applies when it is `null`. One call overrides it, and may set the seconds:
+
+```js
+MenuStack.motion = "bouncy";                       // every stack built from now on
+this.menus = new MenuStack("main_menu");
+this.menus.show("options", { transition: "slideLeft", duration: 0.25 });
+this.menus.back();                                  // the options panel slides out to the right
+```
+
+While a transition plays, `menus.transitioning` is `true` and the pointer, the focus and the navigation do nothing (an
+empty modal panel, `menu_transition_<n>`, sits above the UI; every stack ends its own transition, so two stacks do not
+interfere). `back()`, `show()` and `replace()` during one finish it at
+once and then do their work, so a fast double press never waits. The focus a pop gives back is restored when the
+transition ends. With the player's reduce motion on, every transition other than `"none"` is a fade of at most 0.12 s.
+`closeAll()` closes with no transition (resume from the pause menu). `show(id)` and `replace(id)` throw when no entity has that id, and `back()` throws on an unknown transition name before
+it changes the stack. `closeAll()` and `back()` do nothing while `MenuStack.busy` is true (a panel is waiting for a key press).
+The blocker runs `MenuStack.scriptPath` (`scripts/ui/menu_stack.js`): a game that moves the file sets that path; if the script
+does not run, the engine removes the blocker 0.25 s after the transition would have ended, so the input is never blocked
+longer than that. A game that wants no motion at all sets
+`MenuStack.motion = "none"`.

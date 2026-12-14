@@ -172,6 +172,11 @@ Two settings, both read from the player's choice when the game set one and from 
 | `reducedEffects` | `feel.reducedEffects = true` | flash strength at most 0.35 and always fading: never a full-bright pulse or a square wave (also `camera.flash`) |
 
 `reduceMotion` also makes a shockwave, a heat haze and a radial blur a quarter of their strength; a fade is never changed.
+The rich-text effect tags (`[wave]`, `[shake]`, `[pulse]`) stand still with it and `[rainbow]` and `[fade]` run at a quarter
+of their speed (docs/TEXT.md, "Character effects"); unlike the actions above, this follows the setting on every frame.
+
+It also changes the declared UI motion (`UiMotion`, [UI.md](UI.md), "Motion"): a slide, scale, pop, bounce, shake or pulse on `appear` or
+`leave` plays as a fade of at most 0.15 s, and on a state (hover, press, focus, disabled, valueChanged) it does nothing.
 
 `feel.reduceMotion = null` (and `reducedEffects`) goes back to following the system. A choice belongs to one run of the game: a new
 engine starts following the system, and so does the editor when a Play session stops (a test of the game started its own
@@ -193,7 +198,7 @@ The settings outlive scene loads and reset before every test (`feel.settings {"r
 ## Effects as data
 
 Everything above is also a JSON action `{ "action": "shake" | "hitStop" | "flash" | "knockback" | "push" | "squash" | "spawn" |
-"sound", ...options }` with the same option names (`push` is another name for `knockback`). This is the form scripts, tools
+"sound" | "floatingText", ...options }` with the same option names (`push` is another name for `knockback`). This is the form scripts, tools
 and animation clip events run:
 
 ```js
@@ -264,6 +269,39 @@ A `shake` in a clip event shakes the entity that plays the clip when it is a cam
 factoria call --project . feel.shake '{"amount":0.5}'
 factoria call --project . feel.state '{}'      # hit-stop, and per entity its shake, flash, squash, knockback and pose
 ```
+
+## Floating text
+
+`feel.floatingText(text, at, opts)` shows a label that moves for a moment: a damage number, a pickup, "+50 gold". The same
+action exists as `{ "action": "floatingText", "text": ..., "at": ... }` and as the command `feel.floatingText`.
+
+```js
+import { feel } from "factoria";
+
+feel.floatingText("-12", enemy.position, { preset: "arc", color: "#ff4040" });
+feel.floatingText("CRIT 40", enemy.position, { preset: "critical", color: "#ffd24a", size: 28 });
+feel.floatingText("+50 gold", [640, 80], { space: "screen", anchor: [0, 0], preset: "rise" });
+```
+
+- **Presets.** `rise` (default): up by `distance` with an ease-out, opaque for the first half of the duration, then fading out.
+  `arc`: thrown sideways and falling under gravity; the side and the horizontal reach (half to all of 0.8 times `distance`) are two draws of `world.rng()` when you call it, so
+  the same seed throws the same way and a replay matches. `critical`: 1.5 times `size`, pops (0.6, then 1.5, then 1 times
+  over the first third of the duration) and rises like `rise`.
+- **Options.** `space` (`"world"` default, drawn in the scene at a world position; `"screen"`, design pixels from `anchor`,
+  +y down, drawn over the world like UI text), `color` (its alpha is the highest opacity), `size`, `duration`, `distance`,
+  `font`, `capacity`. The defaults are for a 2D world, where a unit is a pixel: size 24, distance 60 (0.6 times
+  `physics.pixelsPerMeter`), duration 1 second (1.2 for `critical`). A 3D game gives `size` and `distance` in metres.
+- **Pool.** Labels are `Text` entities taken from a pool that belongs to the world: the pool grows up to `capacity` (32 by
+  default, at most 256), then the oldest label showing is reused for the new one. A pool already bigger than a later call's `capacity` is not shrunk: the number only stops it growing. An expired label is hidden and reused
+  by the next call, so after warm-up nothing is created. A call asks for the label; the frame's feel pass shows it (at
+  most 256 calls per frame, the extra ones throw). The labels are not saved: `scene.save` leaves them out and a scene load
+  drops the pool.
+- **Drawing.** They are ordinary `Text` entities (layer 1000), so the labels of one font and layer are drawn in the same
+  batch; use one `font` for the numbers of a game.
+- **Clock.** The game clock, with the hit-stop: `time.scale = 0` (a pause) and a hit-stop hold the labels where they are.
+- **Reduce motion.** With `feel.reduceMotion` on, `arc` and `critical` become a `rise` of half the distance lasting at most
+  0.6 seconds, with no pop; a critical keeps its bigger size.
+- **Preview.** `factoria call --project . feel.floatingText '{"text":"-12","at":[0,0],"preset":"arc"}'` against a running game; `feel.state` lists the pool (`floatingTexts`).
 
 ## Worked example: a sword hit
 

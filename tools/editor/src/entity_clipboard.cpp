@@ -38,6 +38,7 @@ bool Editor::entity_copy() {
     if (!engine_) return false;
     const std::vector<std::string> ids = selection_roots();
     if (ids.empty()) return false;
+    fx_preview_stop();  // the copy must hold the Text's own revealElapsed, not a preview's
     Json args = Json::object({{"ids", Json::array()}});
     for (const std::string& id : ids) args["ids"].push_back(id);
     if (!selection_.primary().empty()) args["primary"] = selection_.primary();
@@ -104,6 +105,7 @@ void Editor::entity_paste() {
 void Editor::hierarchy_duplicate_selection() {
     const std::vector<std::string> ids = selection_roots();
     if (ids.empty() || !engine_) return;
+    fx_preview_stop();  // the copy must hold the Text's own revealElapsed, not a preview's
     Json copyArgs = Json::object({{"ids", Json::array()}});
     for (const std::string& id : ids) copyArgs["ids"].push_back(id);
     if (!selection_.primary().empty()) copyArgs["primary"] = selection_.primary();

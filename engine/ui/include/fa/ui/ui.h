@@ -16,6 +16,7 @@
 #include <optional>
 #include <vector>
 #include <functional>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -366,7 +367,36 @@ public:
     // Scene load: no focus, no hover, no press, no tooltip, no drag.
     void reset();
 
+    // UiMotion (motion.cpp, docs/UI.md "Motion"): update() advances every transition with its dt. This one finishes them all
+    // now (every appear, leave, hover... reaches its end state, a leave does its onLeave) and clears the poses: what ui.check_layout
+    // measures.
+    void settle_motion(World& world);
+
 private:
+    // The playing state of one UiMotion (motion.cpp). Runtime only: nothing of it is saved.
+    struct MotionRec {
+        bool started = false;      // appear began
+        float appearT = 0.0f;      // seconds since the element became active
+        float appearExtra = 0.0f;  // delay added by the parent's stagger
+        bool leaveStarted = false;
+        float leaveT = 0.0f;
+        std::array<float, 4> weight{};     // hover, press, focus, disabled: 0..1 towards the state
+        std::array<float, 4> entryT{};     // seconds since the state began (the one-shot presets)
+        std::array<float, 4> holdDelay{};  // delay still to wait before the state moves
+        std::array<bool, 4> was{};         // the state held last frame
+        float valueT = -1.0f;              // seconds since the value changed (< 0 = none running)
+        double lastValue = 0.0;
+        bool haveValue = false;
+        bool warnedEasing = false;
+    };
+    void update_motion(World& world, float dt);
+    std::map<std::uint64_t, MotionRec> motion_;
+    // UiMeter and NumberCounter (meter.cpp, docs/UI.md "Meters", "Counting numbers"): their animation state lives in the
+    // components' runtime fields (never saved); update() advances them with its dt, next to update_motion.
+    void update_meters(World& world, float dt);
+    void update_counters(World& world, float dt);
+    std::unordered_set<u64> warnedCounterEasing_;  // counters whose unknown easing name was reported
+
     // Auto-repeat of a held direction / key: fires on the press, then after 0.4 s and every 0.1 s (real time).
     struct Repeat {
         bool held = false;
@@ -507,5 +537,17 @@ private:
     Json tooltipManualContent_;
     std::string tooltipWarned_;  // the last bad-tooltip warning, so one that stays on screen is logged once
 };
+
+// UiMotion preview (motion.cpp): what the editor's "Preview" buttons play. These read the component and the hierarchy and write
+// nothing: no record of the UiSystem is touched, so a preview never changes what a running game plays. The reduce motion setting
+// is not applied (a preview shows the motion as designed).
+// `transition` is 0..6: appear, leave, hover, press, focus, disabled, valueChanged (the order of the UiMotion fields).
+inline constexpr int kUiMotionTransitions = 7;
+// How long the preview of one transition lasts, in seconds: the delay and the duration (for appear, the stagger delay of this
+// element too); for hover, press, focus and disabled the state comes on, is held for a moment and goes off again (a bounce, shake or
+// pulse plays once). 0 when the transition has no preset or the entity has no UiMotion.
+float ui_motion_preview_length(const World& world, Entity e, int transition);
+// The pose `t` seconds into that preview (identity before it starts and after it ends, except that a leave ends at its away pose).
+World::UiMotionPose ui_motion_preview_pose(const World& world, Entity e, int transition, float t);
 
 }  // namespace fa

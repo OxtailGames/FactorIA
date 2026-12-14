@@ -80,3 +80,35 @@ TEST_CASE("number format: {v:number:1} and {t:duration} placeholders") {
     REQUIRE(problems.size() == 1);
     CHECK(problems[0].find("a string") != std::string::npos);
 }
+
+TEST_CASE("number format: parse_decimal reads a plain decimal number and nothing else") {
+    double v = 0;
+    CHECK((parse_decimal("0.25", v) && v == 0.25));
+    CHECK((parse_decimal("-1.5e3", v) && v == -1500.0));
+    CHECK((parse_decimal("+7", v) && v == 7.0));
+    CHECK((parse_decimal(".5", v) && v == 0.5));
+    CHECK((parse_decimal("2.", v) && v == 2.0));
+    CHECK((parse_decimal("1E-2", v) && v == doctest::Approx(0.01)));
+    // Exponents near the limits of a double: no inf or 0 from the power of ten alone.
+    CHECK((parse_decimal("1e308", v) && v == doctest::Approx(1e308)));
+    CHECK_FALSE(parse_decimal("1e309", v));
+    CHECK_FALSE(parse_decimal("1e400", v));
+    CHECK_FALSE(parse_decimal("0.0000001e320", v));  // 1e313 is out of range
+    CHECK((parse_decimal("0.00000001e310", v) && v == doctest::Approx(1e302).epsilon(1e-9)));
+    CHECK((parse_decimal("1000000000e-320", v) && v > 0.0 && v < 1e-300));  // 1e-311: a denormal, not 0
+    CHECK((parse_decimal("1e-320", v) && v > 0.0 && v < 1e-310));           // denormal
+    CHECK((parse_decimal("1e-400", v) && v == 0.0));                        // underflow saturates to 0
+    CHECK((parse_decimal("0e999", v) && v == 0.0));
+    // Leading zeros are not significant digits, however many there are.
+    CHECK((parse_decimal("0.0000000000000000001", v) && v == doctest::Approx(1e-19).scale(0).epsilon(1e-12)));
+    CHECK((parse_decimal("000000000000000000001", v) && v == 1.0));
+    CHECK((parse_decimal("0000000000000000000012.5", v) && v == 12.5));
+    CHECK((parse_decimal("0.000000000000000000000123456", v) &&
+           v == doctest::Approx(1.23456e-22).scale(0).epsilon(1e-12)));
+    CHECK((parse_decimal("1.7976931348623157e308", v) && v > 1.79e308 && std::isfinite(v)));
+    CHECK_FALSE(parse_decimal("1.8e308", v));
+    CHECK_FALSE(parse_decimal("1.7976931348623159e308", v));  // 1.1e-16 over DBL_MAX: past the window
+    for (const char* bad :
+         {"", " ", "-", ".", "e3", "1e", "1,5", "1 2", " 1", "1 ", "0x10", "nan", "inf", "1.2.3", "1e999"})
+        CHECK_FALSE(parse_decimal(bad, v));
+}

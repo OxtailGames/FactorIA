@@ -326,3 +326,46 @@ with one Undo step.
 - **IK targets.** A diamond marks the target of every `IK2D` that has one; drag it to move the target entity (`Transform.position`,
   one undo step) and the chain solves at once. The solved bone rotations stay in the scene: they are the bones' own
   `Transform.rotation`, so Undo takes them back and a clip that drives those bones overrides them again when it plays.
+
+## Previews in the Inspector (UiMotion, Text reveal, SpriteFx)
+
+The edit view does not run the game: the engine clock stands still and the UI system does not step, so a `UiMotion` transition or
+a `Text` reveal would show nothing until you press Play. The Inspector therefore has preview buttons that play them in the edit
+view, with no Play, no change to the saved scene, no undo step and no changed mark.
+
+- **UiMotion, Preview.** Every transition row (appear, leave, hover, press, focus, disabled, valueChanged) with a preset has a
+  **Preview** button next to its fields. It plays that transition on the selected element once, with the row's delay, duration,
+  easing and amount. A state that lasts (hover, press, focus, disabled) goes in, holds for 0.4 s and goes out again. The button
+  is greyed out with the reason in its tooltip when the row has no preset or the game is playing. While a preview plays the
+  button reads **Stop preview**: a second click, a new selection, Play, a save, an undo or a redo puts the element back at rest.
+- **UiMotion, Preview all appear / leave.** On a panel, the two buttons under the component play the appear or the leave of the
+  panel and of every descendant with a preset together, with the panel's `stagger` between its children, so a menu appears row by
+  row. It stops the same ways.
+- **Text, Preview reveal.** A `Text` with `revealSpeed` above 0 has **Preview reveal**: the text is typed out with its reveal
+  settings (`revealBy`, `revealStyle`, pauses), held whole for 0.4 s, and the edit view shows the whole text again. It writes
+  `revealElapsed` and the renderer's reveal state for the time it plays and restores them when it ends, is stopped, or a command
+  is about to read the Text (a save, a snapshot, a copy, an edit, a command of the console or of the AI / MCP tools that is not read-only or reads entities, Play, an undo, closing the project): the saved scene never holds a preview's
+  `revealElapsed`.
+- **Reduce motion** is not applied to the previews: they show the authored transition. Play shows what a player with reduce motion
+  on sees.
+- **SpriteFx** needs no button. The effects drawn from their own numbers (outline, flash, shine, glow, dissolve, burn, shadow:
+  `flashAmount`, `outlineWidth`, `shineProgress`, `dissolveAmount`, ...) show in the edit view as you drag the field. The ones that
+  move on their own (wave, wobble, glitch, hologram, wind) read a clock, and the world's clock stands still in the edit view, so
+  the editor gives the renderer a clock of its own for them (`Renderer::set_fx_clock`): they move while you tune them. **View >
+  Animate effects in edit view** (on by default) switches it off, and then they stand at time 0 until Play. It changes only what is
+  drawn: the world clock, the scene, the undo history and Play are untouched, and with the system's reduce motion on the moving
+  effects stay still as in the game (the editor clock is not used). A screenshot of the edit view therefore shows the effects at the
+  editor clock's time, which differs from one capture to the next; with the toggle off they are drawn at time 0 (deterministic;
+  the editor autotest runs with it off).
+- **When a preview stops.** A running motion or reveal preview stops before any command that is not read-only or whose name
+  starts with `scene.`, `entity.` or `prefab.`, so a connected agent's commands and an Inspector edit end it (the element goes back
+  to its authored values).
+- **Tracks.** The `UiMotion` and `SpriteFx` numbers, colours and preset enums are animatable like every other serialized field:
+  record mode (REC) turns an Inspector change of one of them into a key, and a clip with a `SpriteFx.flashAmount` or
+  `SpriteFx.outlineWidth` track plays it on the Animator. There is no motion-preset shortcut in the panel; tracks are made by
+  recording. The `Text` Inspector has no markup toolbar, so there are no effect-tag insertion buttons.
+
+**Autotest.** Section U3 of `fa_editor_autotest` selects a button with a `UiMotion`, clicks Preview and checks that the element is
+posed, the scene is not marked changed, no undo step was added and its Transform is the authored one; a second click and a new
+selection put it back. It does the same with Preview all appear on a panel with two rows, and with Preview reveal on a Text
+(mid-preview `Text.revealElapsed` is above 0, a second click, a Copy, a command that writes files and a save each stop it before they read the Text, the pasted copy and the saved file hold the scene's own value, and a short reveal ends by itself), and checks that View > Animate effects in edit view sets the renderer's fx clock.

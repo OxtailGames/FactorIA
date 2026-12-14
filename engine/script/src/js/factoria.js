@@ -561,6 +561,8 @@
       if (v === undefined) continue;
       if (k === "color") a[k] = typeof v === "string" ? v : Array.isArray(v) ? v : [v.r, v.g, v.b, v.a ?? 1];
       else if (k === "direction" && name !== "fade") a[k] = vecArr(v, 3, `${what} \`direction\``);
+      else if (k === "at") a[k] = vecArr(v, 3, `${what} \`at\``);
+      else if (k === "anchor") a[k] = vecArr(v, 2, `${what} \`anchor\``).slice(0, 2);
       else if (k === "screen") a[k] = vecArr(v, 2, `${what} \`screen\``);
       else if (k === "world") a[k] = vecArr(v, 3, `${what} \`world\``);
       else if (k === "region") a[k] = rectArr(v, `${what} \`region\``).slice(0, 4);
@@ -657,6 +659,11 @@
       if (!N.hasComp(this.$h, "SpriteAnimator"))
         throw new Error(`entity '${this.id}' has no SpriteAnimator component; add one next to a Sprite whose texture has a sheet: entity.add("SpriteAnimator", {clip: "idle"})`);
       return new SpriteAnimatorApi(this.$h);
+    }
+    get textReveal() {
+      if (!N.hasComp(this.$h, "Text"))
+        throw new Error(`entity '${this.id}' has no Text component; add one: entity.add("Text", {text: "Hello", revealSpeed: 30})`);
+      return new TextRevealApi(this.$h);
     }
     get tilemap() {
       if (!N.hasComp(this.$h, "Tilemap"))
@@ -757,6 +764,30 @@
     get playing() { return this.component.playing; }
     set playing(v) { this.component.playing = v; }
     get ended() { return this.component.ended; }
+  }
+
+  // ======================================================================================================== text reveal
+  // entity.textReveal: control and follow the timed reveal of a Text (Text.revealSpeed). The Text component holds the state
+  // (revealElapsed); the simulation step (world space) or the UI frame (screen space) advances it.
+  class TextRevealApi {
+    constructor(h) { this.$h = h; }
+    get component() { return viewOf(this.$h, typeOf("Text")); }
+    skip() { return N.textRevealCall(this.$h, "skip"); }
+    restart() { return N.textRevealCall(this.$h, "restart"); }
+    get isRevealing() { return N.textRevealCall(this.$h, "info").revealing; }
+    get progress() { const i = N.textRevealCall(this.$h, "info"); return i.total > 0 ? i.revealed / i.total : 1; }
+    get revealed() { return N.textRevealCall(this.$h, "info").revealed; }
+    get total() { return N.textRevealCall(this.$h, "info").total; }
+    get elapsed() { return N.textRevealCall(this.$h, "info").elapsed; }
+    get duration() { return N.textRevealCall(this.$h, "info").duration; }
+    onEnded(fn) {
+      const id = N.idOf(this.$h);
+      return addListener("textRevealed", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+    }
+    onChar(fn) {
+      const id = N.idOf(this.$h);
+      return addListener("textRevealChar", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+    }
   }
 
   // ======================================================================================================== tilemap
@@ -3185,8 +3216,8 @@
       if (what !== null && typeof what !== "string" && (typeof what !== "object" || Array.isArray(what)))
         throw new Error(`ui.setTooltip(entity, tooltip): tooltip is a string, { title, lines }, a function that returns one, or null, but got ${inspect(what)}`);
       const e = entityOf(h);
-      const kind = ["Button", "Toggle", "Slider", "TextField", "Panel", "ScrollList", "TouchStick", "TouchButton", "Captions", "Video", "Chart", "CameraView"].find((k) => e.has(k));
-      if (!kind) throw new Error(`ui.setTooltip(entity, tooltip): '${e.id}' is not a widget (it has no Panel, Button, Toggle, Slider, TextField or ScrollList component), so it has no tooltip. For something else use ui.setWorldTooltip or ui.showTooltip.`);
+      const kind = ["Button", "Toggle", "Slider", "TextField", "Panel", "ScrollList", "TouchStick", "TouchButton", "Captions", "Video", "Chart", "CameraView", "UiMeter"].find((k) => e.has(k));
+      if (!kind) throw new Error(`ui.setTooltip(entity, tooltip): '${e.id}' is not a widget (it has no Panel, Button, Toggle, Slider, TextField, ScrollList, Chart or UiMeter component), so it has no tooltip. For something else use ui.setWorldTooltip or ui.showTooltip.`);
       e.set(kind, { tooltip: what });
     },
     // A function (x, y) => content | null asked while the pointer rests on no widget, for what the player points at in the world (a building).
@@ -5083,6 +5114,14 @@
       if (!isObj(action) || Array.isArray(action)) throw new Error(`feel.do(action): expected an object like { action: "flash", color: "#fff" } but got ${inspect(action)}`);
       const { action: name, ...opts } = action;
       N.feelDo(target === undefined || target === null ? null : entityHandle(target, "feel.do(action, target)"), feelAction(name, opts, "feel.do(action)"));
+    },
+    // A pooled label that moves for a moment (damage numbers, "+50 gold"): feel.floatingText("-12", [x, y], { preset: "arc" }).
+    floatingText(text, at, opts) {
+      if (typeof text !== "string" && typeof text !== "number") throw new Error(`feel.floatingText(text, at, opts): text must be a string or a number but got ${inspect(text)}`);
+      if (at === undefined || at === null) throw new Error("feel.floatingText(text, at, opts): `at` is required: a position such as [x, y] (world) or { x, y } with opts.space \"screen\"");
+      const o = opts ?? {};
+      if (!isObj(o) || Array.isArray(o)) throw new Error(`feel.floatingText(text, at, opts): opts must be an object such as { preset: "rise" } but got ${inspect(o)}`);
+      N.feelDo(null, feelAction("floatingText", { ...o, text: String(text), at }, "feel.floatingText(text, at, opts)"));
     },
     // Ends the effects of `target` (flash, shake, squash, knockback) at once; no argument = every effect, hit-stops included.
     cancel(target) { N.feelCancel(target === undefined || target === null ? null : entityHandle(target, "feel.cancel(target)")); },

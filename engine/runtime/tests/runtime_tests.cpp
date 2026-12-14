@@ -1612,6 +1612,117 @@ TEST_CASE(
     }
 }
 
+TEST_CASE(
+    "engine: a revealing Text advances on the engine clock, entity.textReveal skips it and a script hears its end") {
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "sign", "components": { "Text": { "text": "Hello there", "space": "world", "revealSpeed": 10,
+                                              "revealStyle": "fade", "revealCharEvents": true } } },
+    { "id": "box", "components": { "Text": { "text": "Hello", "revealSpeed": 10 } } }
+  ]
+})";
+    TempProject p("text_reveal_engine", kProject, scene);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(headless_cfg(p), nullptr, &err), err);
+    auto num = [&](const char* code) { return e.scripts().eval(code).value().get<double>(); };
+    REQUIRE(e.scripts()
+                .eval("globalThis.ended = 0; globalThis.chars = 0; const t = world.find('sign').textReveal;"
+                      "t.onEnded(() => { globalThis.ended++; }); t.onChar((c) => { globalThis.chars += c.count; }); 0")
+                .ok());
+    CHECK(num("world.find('sign').textReveal.progress") < 1.0);
+    CHECK(num("world.find('sign').textReveal.isRevealing ? 1 : 0") == 1.0);
+    e.step(30);  // half a second of game time: five characters of eleven
+    const double mid = num("world.find('sign').textReveal.revealed");
+    CHECK(mid >= 5.0);
+    CHECK(mid <= 7.0);
+    CHECK(num("globalThis.ended") == 0.0);
+    CHECK(num("globalThis.chars") >= mid - 1.0);
+    // the game's clock: a frozen game freezes the reveal
+    REQUIRE(e.scripts().eval("time.scale = 0; 0").ok());
+    const double before = num("world.find('sign').get('Text').revealElapsed");
+    e.step(30);
+    CHECK(num("world.find('sign').get('Text').revealElapsed") == doctest::Approx(before));
+    REQUIRE(e.scripts().eval("time.scale = 1; 0").ok());
+    // skip: everything now, the end is heard once
+    CHECK(num("world.find('sign').textReveal.skip() ? 1 : 0") == 1.0);
+    e.step(2);
+    CHECK(num("globalThis.ended") == 1.0);
+    CHECK(num("world.find('sign').textReveal.isRevealing ? 1 : 0") == 0.0);
+    CHECK(num("world.find('sign').textReveal.progress") == 1.0);
+    CHECK(num("globalThis.chars") == 11.0);  // every character was counted once
+    // the UI text runs on frames
+    for (int i = 0; i < 90; ++i) e.frame(1.0 / 60.0);
+    CHECK(num("world.find('box').textReveal.isRevealing ? 1 : 0") == 0.0);
+    // an entity without Text says what to do
+    REQUIRE(e.scripts()
+                .eval("globalThis.msg = ''; try { world.find('cam').textReveal; } catch (x) { globalThis.msg = "
+                      "String(x); } 0")
+                .ok());
+    CHECK(e.scripts().eval("globalThis.msg.indexOf('Text') >= 0 ? 1 : 0").value().get<double>() == 1.0);
+    e.shutdown();
+}
+
+TEST_CASE("engine: the editor's paused edit view shows a revealing Text whole, a stepped frame settles it first") {
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "sign", "components": { "Text": { "text": "Hello there", "space": "world", "revealSpeed": 10 } } }
+  ]
+})";
+    TempProject p("text_reveal_editor", kProject, scene);
+    Engine e;
+    EngineConfig cfg = headless_cfg(p);
+    cfg.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+    e.set_paused(true);
+    const auto seen = [&]() {
+        std::uint64_t v = 0;
+        e.world().each<Text>([&](Entity, Text& t) { v = t.revealSeen; });
+        return v;
+    };
+    for (int i = 0; i < 5; ++i) e.frame(1.0 / 60.0);
+    CHECK(seen() == 0);  // never stepped: drawn whole
+    e.step(1);
+    CHECK(seen() != 0);  // the step settled and advanced it
+    e.shutdown();
+}
+
+TEST_CASE("engine: a stepped frame of the editor's paused edit view settles a revealing Text without moving it when "
+          "the game clock is frozen") {
+    // time.scale 0: the step does not advance a world-space Text, only settles it (the fixed step updates it with dt 0, and
+    // Engine::step settles first as well: removing either one still leaves the other, so this guards the pair, not one call).
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "sign", "components": { "Text": { "text": "Hello there", "space": "world", "revealSpeed": 10 } } }
+  ]
+})";
+    TempProject p("text_reveal_editor_frozen", kProject, scene);
+    Engine e;
+    EngineConfig cfg = headless_cfg(p);
+    cfg.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+    e.set_paused(true);
+    REQUIRE(e.scripts().eval("time.scale = 0; 0").ok());
+    const auto seen = [&]() {
+        std::uint64_t v = 0;
+        e.world().each<Text>([&](Entity, Text& t) { v = t.revealSeen; });
+        return v;
+    };
+    for (int i = 0; i < 5; ++i) e.frame(1.0 / 60.0);
+    CHECK(seen() == 0);  // never stepped: drawn whole
+    e.step(1);
+    CHECK(seen() != 0);  // settled by the step although the game clock did not move
+    e.shutdown();
+}
+
 TEST_CASE("engine: game.paused freezes physics, animators and onUpdate; runWhilePaused behaviours keep the real dt") {
     const char* scene = R"({
   "format": "factoria.scene/1",

@@ -16,6 +16,7 @@
 #include "fa/scene/ui_rect.h"
 #include "frame.h"
 #include "nine_slice.h"
+#include "sprite_fx.h"
 
 namespace fa::render {
 
@@ -52,6 +53,9 @@ struct Ctx {
     float k = 1.0f;          // the interface scale: UI units -> screen pixels
     TextDirection dir =
         TextDirection::Auto;  // base direction of the labels: the language's for a widget with a localization key
+    // The widget's SpriteFx (null = none; M105): the built-in 2D effects on its UiBox background and on its texts. Children do not inherit.
+    const SpriteFx* fx = nullptr;
+    float fxX = 0.0f;  // x of the widget's rectangle in UI units: the wind's phase offset
     QuadList& list() const { return f.screen; }
     // The widget's Transform and its parents' (ui_transform, UI units), when it turns or scales; else nothing and every quad
     // is just scaled by k, as before.
@@ -147,11 +151,50 @@ void background(const Ctx& c, const UiBox& b, const Rect& r, Color tint) {
     // UiBox.material: only these quads (the image or solid rectangle, 9-sliced); labels, icons, knobs and the picture
     // of a Chart, Video or CameraView are other items and keep the built-in programs.
     c.list().set_material(c.f.assets->sprite_material(b.material, b.materialParams));
+    // SpriteFx (M105): the effects work on the whole picture (the texture, or the rectangle when untextured: 1 UI unit is a pixel). A box
+    // that is one plain rectangle (no 9-slice border) grows by the reach of the outer effects; a 9-slice has no room for them.
+    float padX = 0.0f, padY = 0.0f;
+    if (c.fx && sprite_fx_mask(*c.fx, c.f.reduceMotion) != 0) {
+        const float pxW = textured ? float(std::max(1, tex->width)) : std::max(r.w, 1e-3f);
+        const float pxH = textured ? float(std::max(1, tex->height)) : std::max(r.h, 1e-3f);
+        const Vec2 flo = textured ? tex->uv(0.0f, 0.0f) : Vec2{0.0f, 0.0f};
+        const Vec2 fhi = textured ? tex->uv(pxW, pxH) : Vec2{1.0f, 1.0f};
+        SpriteFxFrame frame;
+        frame.lo[0] = flo.x;
+        frame.lo[1] = flo.y;
+        frame.hi[0] = fhi.x;
+        frame.hi[1] = fhi.y;
+        frame.uvPerPx[0] = std::abs(fhi.x - flo.x) / pxW;
+        frame.uvPerPx[1] = std::abs(fhi.y - flo.y) / pxH;
+        frame.time = c.f.clock;
+        frame.worldX = r.x;
+        frame.reduceMotion = c.f.reduceMotion;
+        std::vector<float> row;
+        if (const int n = pack_sprite_fx(*c.fx, frame, row)) {
+            c.list().set_sprite_fx(row.data(), n);
+            const bool sliced = border[0] > 0 || border[1] > 0 || border[2] > 0 || border[3] > 0;
+            if (!sliced) {
+                const float margin = sprite_fx_margin_px(*c.fx, pxW, pxH, c.f.reduceMotion);
+                padX = margin * r.w / pxW;
+                padY = margin * r.h / pxH;
+            }
+        }
+    }
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i) {
             // Inside the atlas when the texture is packed (an export's `atlas` import setting).
             const Vec2 lo = tex->uv(us[i] * float(tex->width), vs[j] * float(tex->height));
             const Vec2 hi = tex->uv(us[i + 1] * float(tex->width), vs[j + 1] * float(tex->height));
+            if ((padX > 0.0f || padY > 0.0f) && i == 1 &&
+                j == 1) {  // the one rectangle, grown (the uv continues linearly)
+                const float w = xs[2] - xs[1], h = ys[2] - ys[1];
+                if (w > 0.0f && h > 0.0f) {
+                    const float du = (hi.x - lo.x) / w, dv = (hi.y - lo.y) / h;
+                    quad(c, xs[1] - padX, ys[1] - padY, xs[2] + padX, ys[2] + padY, lo.x - padX * du, lo.y - padY * dv,
+                         hi.x + padX * du, hi.y + padY * dv, pack(tint, c));
+                    continue;
+                }
+            }
             quad(c, xs[i], ys[j], xs[i + 1], ys[j + 1], lo.x, lo.y, hi.x, hi.y, pack(tint, c));
         }
     c.list().end_item();
@@ -187,7 +230,12 @@ void text(const Ctx& c, const TextLayout& lay, float x, float y, Color col, int 
     if (lay.quads.empty() && lay.icons.empty()) return;
     col = col * c.tint;
     col.a *= c.fade;
-    emit_text(c.list(), c.text_matrix(x, y), true, lay, col, *c.f.fonts, *c.f.assets, layer, 0, clip, -1, c.tint);
+    TextMotion motion{c.f.time, c.f.reduceMotion};
+    motion.fx = c.fx;
+    motion.fxClock = c.f.clock;
+    motion.fxWorldX = c.fxX;
+    emit_text(c.list(), c.text_matrix(x, y), true, lay, col, *c.f.fonts, *c.f.assets, layer, 0, clip, -1, c.tint, {},
+              motion);
     c.f.stats->textGlyphs += int(lay.quads.size());
 }
 
@@ -445,14 +493,83 @@ void draw_chart(const Ctx& c, const World& world, const Chart& ch, const UiBox& 
     }
 }
 
+// A UiMeter: its back, then the fill, the trail or gain segment and the tick marks in ONE item of the white texture. The
+// fractions come from fa_ui (UiSystem::update_meters, engine/ui/src/meter.cpp); a meter nobody updated yet shows `value` as is.
+void draw_meter(const Ctx& c, const UiMeter& m, const UiBox& b, const Rect& r, bool mirrored) {
+    background(c, b, r, b.color);
+    const float pad = std::clamp(std::isfinite(m.padding) ? m.padding : 0.0f, 0.0f, std::min(r.w, r.h) * 0.5f);
+    const Rect in{r.x + pad, r.y + pad, std::max(0.0f, r.w - 2 * pad), std::max(0.0f, r.h - 2 * pad)};
+    if (in.w <= 0 || in.h <= 0) return;
+    const float lo = std::isfinite(m.min) ? m.min : 0.0f, hi = std::isfinite(m.max) ? m.max : 1.0f;
+    const float direct =
+        (hi > lo && std::isfinite(m.value)) ? std::clamp((m.value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    const float fillT = m.shownStarted ? m.shownFill : direct, otherT = m.shownStarted ? m.shownOther : direct;
+    UiMeterDirection d = m.direction;
+    if (mirrored && d == UiMeterDirection::LeftToRight)
+        d = UiMeterDirection::RightToLeft;
+    else if (mirrored && d == UiMeterDirection::RightToLeft)
+        d = UiMeterDirection::LeftToRight;
+    const bool horizontal = d == UiMeterDirection::LeftToRight || d == UiMeterDirection::RightToLeft;
+    const bool fromStart = d == UiMeterDirection::LeftToRight || d == UiMeterDirection::TopToBottom;
+    const float len = horizontal ? in.w : in.h;
+    // The part [a, b] (fractions of the bar from its start edge) as a rectangle.
+    const auto part = [&](float a0, float a1) {
+        a0 = std::clamp(a0, 0.0f, 1.0f);
+        a1 = std::clamp(a1, 0.0f, 1.0f);
+        const float p0 = fromStart ? a0 * len : (1.0f - a1) * len, p1 = fromStart ? a1 * len : (1.0f - a0) * len;
+        return horizontal ? Rect{in.x + p0, in.y, p1 - p0, in.h} : Rect{in.x, in.y + p0, in.w, p1 - p0};
+    };
+    c.list().begin_item(b.layer + 1, 0, c.f.assets->white(), SamplerKind::Nearest, BlendMode::Alpha, c.clip);
+    // SpriteFx (M105): the frame of the effects is the whole bar area `in`, and each part (fill, trail, tick) takes its own piece of it, so a
+    // gradient or a shine runs along the whole bar and the fill shows the part that is over it. The bar has no margin: no outer effect.
+    bool fxBar = false;
+    if (c.fx && sprite_fx_mask(*c.fx, c.f.reduceMotion) != 0) {
+        SpriteFxFrame frame;
+        frame.uvPerPx[0] = 1.0f / std::max(in.w, 1e-3f);
+        frame.uvPerPx[1] = 1.0f / std::max(in.h, 1e-3f);
+        frame.time = c.f.clock;
+        frame.worldX = in.x;
+        frame.reduceMotion = c.f.reduceMotion;
+        std::vector<float> row;
+        if (const int n = pack_sprite_fx(*c.fx, frame, row)) {
+            c.list().set_sprite_fx(row.data(), n);
+            fxBar = true;
+        }
+    }
+    const auto emit = [&](const Rect& q, Color col) {
+        if (q.w <= 0 || q.h <= 0 || col.a <= 0) return;
+        const float x0 = snap(c, q.x), y0 = snap(c, q.y), x1 = snap(c, q.x + q.w), y1 = snap(c, q.y + q.h);
+        if (fxBar)
+            quad(c, x0, y0, x1, y1, (x0 - in.x) / in.w, (y0 - in.y) / in.h, (x1 - in.x) / in.w, (y1 - in.y) / in.h,
+                 pack(col, c));
+        else
+            quad(c, x0, y0, x1, y1, 0, 0, 1, 1, pack(col, c));
+    };
+    emit(part(0.0f, fillT), m.fillColor);
+    if (otherT > fillT) emit(part(fillT, otherT), m.shownGaining ? m.gainColor : m.trailColor);
+    if (m.segments > 1) {
+        const float tick = std::max(1.0f / c.k, 1.0f);
+        for (int i = 1; i < m.segments; ++i) {
+            const float f = float(i) / float(m.segments);
+            const float at = fromStart ? f * len : (1.0f - f) * len;
+            emit(horizontal ? Rect{in.x + at - tick * 0.5f, in.y, tick, in.h}
+                            : Rect{in.x, in.y + at - tick * 0.5f, in.w, tick},
+                 m.segmentColor);
+        }
+    }
+    c.list().end_item();
+}
+
 void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBox& b) {
     Ctx c{f, Rect{}};
     if (!screen_clip(world, e, f, c.clip)) return;
     c.k = ui_scale_clamped(world.ui_scale());
     c.set_transform(ui_transform(world, e, Vec2{float(f.targetW), float(f.targetH)}));
     c.tint = inherited_tint(world, f, e);
+    c.fx = world.get<SpriteFx>(e);
     const Rect r =
         *ui_layout_rect(world, e, Vec2{float(f.targetW), float(f.targetH)});  // UI units, the widget's own frame
+    c.fxX = r.x;
     const bool mirrored = ui_mirrored(world, e);
     if (kind == UiKind::TouchButton) c.capScale = world.get<TouchButton>(e)->maxTextScale;
     if (kind == UiKind::TouchStick || kind == UiKind::TouchButton) return draw_touch_control(c, world, e, b, r);
@@ -460,6 +577,7 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     if (feature_on(player_features(), Feature::Video) && kind == UiKind::Video)
         return draw_video(c, *world.get<Video>(e), b, r);
     if (kind == UiKind::Chart) return draw_chart(c, world, *world.get<Chart>(e), b, r);
+    if (kind == UiKind::Meter) return draw_meter(c, *world.get<UiMeter>(e), b, r, mirrored);
     if (kind == UiKind::CameraView) return draw_camera_view(c, world, e, *world.get<CameraView>(e), b, r);
     const UiControl* ctl = ui_control(world, e);
     if (ctl) {
@@ -469,12 +587,24 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     }
     Color tint = b.color;
     if (ctl) {
-        if (!ctl->interactable)
-            c.fade = 0.5f;
-        else if (ctl->pressed)
-            tint = scaled(tint, 0.8f, 0.0f);
-        else if (ctl->hovered)
-            tint = scaled(tint, 1.15f, 0.04f);
+        // A UiMotion with a transition for the state replaces the instant look of that state (docs/UI.md, "Motion").
+        const UiMotion* motion = world.get<UiMotion>(e);
+        // Reduce motion turns every hold transition but `fade` into nothing (reduce() in engine/ui/src/motion.cpp): the
+        // instant look stays then.
+        const bool reduced = world.feel().reduce_motion();
+        const auto plays = [&](UiMotionPreset p) {
+            return motion && p != UiMotionPreset::None && (!reduced || p == UiMotionPreset::Fade);
+        };
+        const bool ownDisabled = plays(motion ? motion->disabled : UiMotionPreset::None),
+                   ownPress = plays(motion ? motion->press : UiMotionPreset::None),
+                   ownHover = plays(motion ? motion->hover : UiMotionPreset::None);
+        if (!ctl->interactable) {
+            if (!ownDisabled) c.fade = 0.5f;
+        } else if (ctl->pressed) {
+            if (!ownPress) tint = scaled(tint, 0.8f, 0.0f);
+        } else if (ctl->hovered) {
+            if (!ownHover) tint = scaled(tint, 1.15f, 0.04f);
+        }
     }
     background(c, b, r, tint);
     const int layer = b.layer + 1;  // labels and marks; the focus ring is one more
@@ -599,11 +729,13 @@ void draw_tooltip(Frame& f, const World& world) {
 }  // namespace
 
 void gather_ui(World& world, Frame& f) {
+    f.reduceMotion = world.feel().reduce_motion();  // the text effects of a label read it
     bool any = false;
-    for (const TypeInfo* t : {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(),
-                              &World::type_of<Slider>(), &World::type_of<TextField>(), &World::type_of<ScrollList>(),
-                              &World::type_of<TouchStick>(), &World::type_of<TouchButton>(),
-                              &World::type_of<Captions>(), &World::type_of<Chart>(), &World::type_of<CameraView>()})
+    for (const TypeInfo* t :
+         {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(), &World::type_of<Slider>(),
+          &World::type_of<TextField>(), &World::type_of<ScrollList>(), &World::type_of<TouchStick>(),
+          &World::type_of<TouchButton>(), &World::type_of<Captions>(), &World::type_of<Chart>(),
+          &World::type_of<CameraView>(), &World::type_of<UiMeter>()})
         any = any || world.any(t);
     // Video is a feature of the player (M89): a profile without it never registered the type, which type_of would assert on.
     if (feature_on(player_features(), Feature::Video)) any = any || world.any<Video>();

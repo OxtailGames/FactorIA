@@ -10,6 +10,7 @@
 #include "fa/scene/retro3d.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
+#include "sprite_fx.h"
 #include "water2d.h"
 
 #include <algorithm>
@@ -210,6 +211,8 @@ struct Renderer::Impl::DrawContext {
     // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
     // skins of an animator are one after the other (skin s is `s * kPrevPaletteTexels` after skin 0), or none of them is there.
     gpu::View skinPalView{};
+    // build_quad_stream: the SpriteFx rows of the job's quads in one RGBA32F image (sprite_fx.h; empty = none, the white texture is bound).
+    gpu::View fxView{};
     std::unordered_map<std::uint64_t, int> skinPalBase;
     // The first texel of the palette of skin `skin` of `a` in the image, -1 when it has none (the draw is in bind pose).
     int skin_base(const Animator& a, int skin) const;
@@ -2896,6 +2899,12 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
     auto& vbuf = ctx.vbuf;
     stream.clear();
     instStream.clear();
+    ctx.fxView = {};
+    // The SpriteFx rows of every list, one table for the job (the flatten of each list writes the index of its items' rows into their vertices).
+    SpriteFxStream fxStream;
+    fxStream.capTexels = std::min(kSpriteFxMaxTexelCount,
+                                  std::size_t(palette_row_cap(paletteRowCap, gpu.device().limits().maxImageSize2d)) *
+                                      std::size_t(kSpriteFxWidth));
     // The per-vertex motion of the quad stream (M76-P1d): every flatten() of the stream appends to it, so it stays vertex for vertex with it.
     std::vector<float>* motion = ctx.doQuadVel || ctx.doQuadReact ? &quadMotionStream : nullptr;
     if (motion) {
@@ -2911,12 +2920,30 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
         QuadEmitter em{clearList, Mat4::identity(), false, pack_color(fr.cam.clearColor), kModeTextured, 0};
         em.rect(0, 0, 1, 1, 0, 0, 1, 1);
         clearList.end_item();
-        clearList.flatten(stream, gClear.batches, &instStream, motion);
+        clearList.flatten(stream, gClear.batches, &instStream, motion, &fxStream);
     }
-    fr.world.flatten(stream, gWorld.batches, &instStream, motion);
-    fr.debugWorld.flatten(stream, gDebugWorld.batches, &instStream, motion);
-    fr.screen.flatten(stream, gScreen.batches, &instStream, motion);
-    fr.debugScreen.flatten(stream, gDebugScreen.batches, &instStream, motion);
+    fr.world.flatten(stream, gWorld.batches, &instStream, motion, &fxStream);
+    fr.debugWorld.flatten(stream, gDebugWorld.batches, &instStream, motion, &fxStream);
+    fr.screen.flatten(stream, gScreen.batches, &instStream, motion, &fxStream);
+    fr.debugScreen.flatten(stream, gDebugScreen.batches, &instStream, motion, &fxStream);
+    if (fxStream.clipped && !warnedSpriteFx) {
+        warnedSpriteFx = true;
+        FA_WARN(
+            "render",
+            "Too many things with SpriteFx effects in one camera's frame (sprites, Texts and UI widgets: more than {} "
+            "texels "
+            "of effect data). A Text takes 2 texels per glyph (twice that with an outline, glow or shadow, which draw "
+            "each glyph in two passes), so long texts fill it fast. An item past that count is drawn with no effects "
+            "at all. Hint: give fewer entities an active SpriteFx at once (an effect with amount 0 costs nothing), use "
+            "fewer effects per entity, or put the effects on short Texts only.",
+            fxStream.capTexels);
+    }
+    if (fxStream.texels.size() > 4) {
+        const int rows =
+            palette_rows(fxStream.texels.size() / 4, int(fxStream.capTexels / std::size_t(kSpriteFxWidth)));
+        fxStream.texels.resize(std::size_t(rows) * std::size_t(kSpriteFxWidth) * 4, 0.0f);
+        ctx.fxView = gpu.write_palette_image(rows, fxStream.texels.data()).view;
+    }
     lineFirst = stream.size();
     stream.insert(stream.end(), fr.debugLines.begin(), fr.debugLines.end());
 
@@ -5655,6 +5682,8 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
             b.views[VIEW_quad_fx_emissive_tex] = (qb.fx.emissiveMap ? qb.fx.emissiveMap : assets->white())->gpu_view();
             b.views[VIEW_quad_fx_cookie_tex] = cookieTexBound;
             b.views[VIEW_quad_fx_gi_tex] = giTexBound;
+            b.views[VIEW_quad_fa_fx_tex] = ctx.fxView.id ? ctx.fxView : assets->white()->view;
+            b.samplers[SMP_quad_fa_fx_smp] = gpu.sampler(SamplerKind::Nearest);
             b.samplers[SMP_quad_smp] = gpu.sampler(qb.smp);
             b.samplers[SMP_quad_light_smp] = gpu.sampler(SamplerKind::LinearClamp);
             b.samplers[SMP_quad_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
@@ -6100,6 +6129,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 white;  // the quad program declares them all: every view needs a handle
             b.views[VIEW_quad_fx_cookie_tex] = white;
             b.views[VIEW_quad_fx_gi_tex] = white;
+            b.views[VIEW_quad_fa_fx_tex] = white;
+            b.samplers[SMP_quad_fa_fx_smp] = gpu.sampler(SamplerKind::Nearest);
             b.samplers[SMP_quad_smp] = gpu.sampler(SamplerKind::Nearest);
             b.samplers[SMP_quad_light_smp] = gpu.sampler(SamplerKind::LinearClamp);
             b.samplers[SMP_quad_shadow_smp] = gpu.sampler(SamplerKind::Nearest);

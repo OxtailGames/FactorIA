@@ -113,7 +113,49 @@ struct SoundOptions {
     std::string bus = "sfx";  // "sfx", "music", "ui" or a bus of the project
 };
 
+// Floating text (M105): a pooled label that moves for a moment (damage numbers, "+50 gold"). `preset` picks the motion:
+//   "rise"     up by `distance` (ease-out) and fades out over the second half of the duration;
+//   "arc"      thrown sideways (the side and the horizontal reach, 0.5..1 of 0.8 * `distance`, come from two draws of world.rng() when the call is made) and falling under gravity, fades
+//              out over the last 40%;
+//   "critical" a pop (0.6 -> 1.5 -> 1 times the size over the first third), 1.5 times `size`, then rises like "rise".
+// With reduce_motion() on, "arc" and "critical" become a "rise" of half the distance and at most kReduceMotionFloatingSeconds,
+// with no pop (a critical keeps its bigger size). Unset (0) size, duration and distance take the preset's own default; the
+// defaults are for a 2D world (1 unit = 1 pixel: size 24, distance 0.6 * pixelsPerMeter), a 3D game gives its own.
+struct FloatingTextOptions {
+    std::string text;             // what to write (required, at most kMaxFloatingTextBytes bytes)
+    std::string preset = "rise";  // "rise", "arc" or "critical"
+    std::string space =
+        "world";  // "world": `at` is a world position; "screen": `at` is x, y in design pixels from `anchor`, +y down
+    Vec3 at{0, 0, 0};         // the start; the label moves from here
+    Vec2 anchor{0, 0};        // screen space only: Text.anchor (fractions of the screen)
+    Color color{1, 1, 1, 1};  // the colour (its alpha is the largest opacity)
+    float size = 0.0f;        // Text.fontSize; 0 = the default of the preset
+    float duration = 0.0f;    // seconds of game time; 0 = the default of the preset (rise 1, arc 1, critical 1.2)
+    float distance = 0.0f;    // how far it travels (units; for "arc" the height of the throw); 0 = 0.6 * pixelsPerMeter
+    std::string font;         // asset path of a .ttf or a built-in font name; "" = the built-in font
+    std::int32_t capacity =
+        32;  // labels the pool of this world holds, 1..kMaxFloatingTextCapacity; a pool that is already bigger is not shrunk, `capacity` only stops it growing
+};
+inline constexpr std::int32_t kMaxFloatingTextCapacity = 256;
+inline constexpr std::size_t kMaxFloatingTextBytes = 256;
+inline constexpr std::size_t kMaxQueuedFloatingTexts = 256;  // per frame; the extra ones are refused with an error
+inline constexpr float kReduceMotionFloatingSeconds = 0.6f;  // longest "arc"/"critical" with reduce motion on
+
 // ------------------------------------------------------------------------------------------------------------- state
+// A floating text asked for and waiting for feel_update (an entity is never made inside an iteration).
+struct FloatingTextRequest {
+    FloatingTextOptions options;  // already resolved: preset after reduce motion, defaults filled in
+    float side = 1.0f;            // "arc": -1..1 horizontal throw, drawn from world.rng() when the call was made
+};
+// A live label of the pool.
+struct FloatingTextLabel {
+    std::uint64_t entity = 0;  // Entity::bits() of the pooled Text entity
+    bool live = false;
+    std::uint64_t serial = 0;  // order of the spawns: the smallest live one is the oldest
+    float age = 0.0f;
+    FloatingTextRequest req;
+};
+
 // What World::drawn_matrix adds to an entity's local transform: position and euler degrees are added, scale is multiplied.
 struct FeelPose {
     Vec3 position{0, 0, 0};
@@ -199,7 +241,14 @@ public:
     std::vector<FeelSound> sounds;  // `sound` actions since the audio system last drained them (feel_take_sounds)
     std::vector<FeelSpawn>
         spawns;  // `spawn` actions waiting for feel_update (a spawn never happens inside an iteration)
-    std::vector<FeelLifetime> lifetimes;      // spawned effects with a `lifetime`
+    std::vector<FeelLifetime> lifetimes;  // spawned effects with a `lifetime`
+    // Floating text (feel_floating_text): the pool of Text entities (created on demand up to the capacity of the last call, then
+    // reused: the oldest live one is recycled when all are busy; a free one is hidden with EntityInfo.active = false), the
+    // requests waiting for feel_update and the counter of spawns. Runtime only: the entities are scriptSpawned, so saved scenes
+    // leave them out, and World::clear() drops the pool.
+    std::vector<FloatingTextLabel> floatingTexts;
+    std::vector<FloatingTextRequest> floatingQueue;
+    std::uint64_t floatingSerial = 0;
     std::set<std::string> warnedClipActions;  // clip-event actions that failed and said so (once each per scene)
     ScreenFxState screenFx;  // the live transient screen effects (screen_fx.h); the renderer reads them
     std::set<std::string>
@@ -241,6 +290,11 @@ Result<void> feel_squash(World& w, Entity e, const SquashOptions& o);
 // Queues the spawn of `o.prefab` at `e`'s position (+ offset), or at `o.offset` when `e` is null; feel_update instantiates it. The prefab path is checked when it
 // is instantiated (a missing file is logged once), not here. At most kMaxQueuedSpawns per frame: past that the call returns an error that says so (a clip event logs it once per scene; the effect is not queued).
 Result<void> feel_spawn(World& w, Entity e, const SpawnOptions& o);
+// Queues a floating text (see FloatingTextOptions); feel_update shows it in a pooled Text entity at `o.at` and moves it on the
+// game clock (a pause or hit-stop holds it). Errors say what to fix; at most kMaxQueuedFloatingTexts per frame.
+Result<void> feel_floating_text(World& w, const FloatingTextOptions& o);
+// What feel_floating_text checks (also what the parser of the "floatingText" action runs): the names, ranges and the size of the text.
+Result<void> floating_text_check(const FloatingTextOptions& o);
 // Queues a sound for Audio::update. `source` is the entity the action belongs to (null = none).
 Result<void> feel_sound(World& w, Entity source, const SoundOptions& o);
 // The sounds queued since the last call, oldest first; the audio system plays them. At most kMaxQueuedSounds wait (a world
@@ -253,7 +307,7 @@ inline constexpr std::size_t kMaxQueuedSpawns = 64;
 void feel_cancel(World& w, Entity e);
 
 // The action as JSON, what clip events and the `feel.*` commands pass: {"action": "shake" | "hitStop" | "flash" | "knockback" |
-// "push" | "squash" | "spawn" | "sound" | "shockwave" | "heatHaze" | "radialBlur" | "screenFlash" | "fade", ...the options of that action by their field names}. "push" is "knockback". `target`
+// "push" | "squash" | "spawn" | "sound" | "floatingText" | "shockwave" | "heatHaze" | "radialBlur" | "screenFlash" | "fade", ...the options of that action by their field names}. "push" is "knockback". `target`
 // is the entity of flash, knockback, squash, spawn and sound (and the camera of shake, null = main; of the five screen
 // effects, null = every camera). Unknown keys and wrong
 // types are errors with a "did you mean".
@@ -283,6 +337,8 @@ void feel_begin_frame(World& w, double realDt, bool systemReduceMotion);
 // `gameDt` = real seconds times the effective game scale (`time.scale` AND the hit-stop): the clock the lifetimes of spawned
 // effects run on, so a hit-stop or a pause holds them.
 void feel_update(World& w, double clockDt, double gameDt);
+// Part of feel_update: shows the queued floating texts and moves the live ones by `gameDt` seconds (the game clock).
+void floating_text_update(World& w, float gameDt);
 // Once per FIXED step that advances the game (not while hit-stop freezes it); `dt` = fixed step times the effective scale.
 void feel_fixed_update(World& w, double dt);
 

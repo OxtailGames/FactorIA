@@ -194,6 +194,7 @@ struct Renderer::Impl {
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
     FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
     GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
+    double fxClock = -1.0;       // Renderer::set_fx_clock
     float textScale = 1.0f;      // Renderer::set_text_scale
     float uiScale = 1.0f;        // Renderer::set_ui_scale
 
@@ -574,7 +575,8 @@ struct Renderer::Impl {
     std::uint64_t clockFrame = ~std::uint64_t(0);
     bool warnedNoVelocity = false;  // one warning for a GPU with no RG16F render target
     bool warnedPrevPalette =
-        false;  // one warning for skinned draws that got no previous palette (upload_prev_palettes)
+        false;                    // one warning for skinned draws that got no previous palette (upload_prev_palettes)
+    bool warnedSpriteFx = false;  // one warning for SpriteFx rows past the cap of the frame (build_quad_stream)
     bool warnedSkinPalette = false;  // one warning for skinned draws that got no palette (upload_skin_palettes)
     // Morph targets (M108.1, upload_skin_palettes): how each entity's MorphWeights.names maps to the targets of a part (by entity bits and
     // the part's MorphData; kept while morph_names_key says both lists are the same; past kMorphNameCacheMax entries the ones not used in the

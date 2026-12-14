@@ -2,6 +2,7 @@
 // "text" section.
 #include <doctest.h>
 
+#include <clocale>
 #include <string>
 
 #include "fa/core/utf8.h"
@@ -91,6 +92,102 @@ TEST_CASE("markup: markup_plain_text is what a log or a test compares") {
     CHECK(markup_plain_text("plain") == "plain");
 }
 
+TEST_CASE("markup effects: every tag with and without parameters, closed, and stripped from the text") {
+    const MarkupText m = parse("a[wave]b[/wave][wave:0.5,0.25,3]c[/wave][shake:0.1,5]d[/shake][pulse]e[/pulse]"
+                               "[rainbow:2,0.5]f[/rainbow][fade:0.5]g[/fade]h");
+    CHECK(m.problems.empty());
+    CHECK(visible(m) == "abcdefgh");
+    CHECK(m.attrs[0].effects == 0);
+    CHECK(m.attrs[7].effects == 0);
+    const auto fx = [&](std::size_t i, TextEffectKind k) {
+        return m.effects[std::size_t(m.attrs[i].effects - 1)].effect[int(k)];
+    };
+    CHECK(fx(1, TextEffectKind::Wave).enabled);
+    CHECK_FALSE(fx(1, TextEffectKind::Shake).enabled);
+    CHECK(fx(1, TextEffectKind::Wave).params[0] == doctest::Approx(0.15f));  // defaults
+    CHECK(fx(2, TextEffectKind::Wave).params[0] == doctest::Approx(0.5f));
+    CHECK(fx(2, TextEffectKind::Wave).params[1] == doctest::Approx(0.25f));
+    CHECK(fx(2, TextEffectKind::Wave).params[2] == doctest::Approx(3.0f));
+    CHECK(fx(3, TextEffectKind::Shake).params[1] == doctest::Approx(5.0f));
+    CHECK(fx(4, TextEffectKind::Pulse).params[0] == doctest::Approx(1.25f));
+    CHECK(fx(5, TextEffectKind::Rainbow).params[1] == doctest::Approx(0.5f));
+    CHECK(fx(6, TextEffectKind::Fade).params[0] == doctest::Approx(0.5f));
+    CHECK(fx(6, TextEffectKind::Fade).params[1] == doctest::Approx(1.0f));  // not given: default
+    CHECK(std::string(text_effect_name(TextEffectKind::Rainbow)) == "rainbow");
+    CHECK(m.effect_index(0, TextEffectKind::Wave) == -1);
+    CHECK(markup_plain_text("[wave]a[/wave] [shake:1,2]b[/shake] [[wave]") == "a b [wave]");
+    CHECK(visible(parse("[[wave]x")) == "[wave]x");
+    // the same set of effects is stored once
+    const MarkupText same = parse("[wave]a[/wave] [wave]b[/wave]");
+    CHECK(same.effects.size() == 2);  // two spans: two distinct sets
+    const MarkupText one = parse("[wave]abc[/wave]");
+    CHECK(one.effects.size() == 1);
+}
+
+TEST_CASE("markup effects: nesting combines different effects, the inner one wins for the same effect, spans index "
+          "characters") {
+    const MarkupText m = parse("[wave:0.3]ab[shake]cd[/shake]e[wave:0.9]fg[/wave]h[/wave]i");
+    CHECK(m.problems.empty());
+    REQUIRE(m.text.size() == 9);
+    CHECK(m.effect_index(0, TextEffectKind::Wave) == 0);
+    CHECK(m.effect_index(4, TextEffectKind::Wave) == 4);
+    CHECK(m.effect_index(2, TextEffectKind::Shake) == 0);
+    CHECK(m.effect_index(3, TextEffectKind::Shake) == 1);
+    CHECK(m.effect_index(4, TextEffectKind::Shake) == -1);
+    CHECK(m.effect_index(8, TextEffectKind::Wave) == -1);
+    const auto wave = [&](std::size_t i) { return m.effects[std::size_t(m.attrs[i].effects - 1)].effect[0]; };
+    CHECK(wave(2).params[0] == doctest::Approx(0.3f));  // combined with shake
+    CHECK(m.effects[std::size_t(m.attrs[2].effects - 1)].effect[int(TextEffectKind::Shake)].enabled);
+    CHECK(wave(5).params[0] == doctest::Approx(0.9f));  // inner wins
+    CHECK(m.effect_index(5, TextEffectKind::Wave) == 0);
+    CHECK(m.effect_index(6, TextEffectKind::Wave) == 1);
+    CHECK(wave(7).params[0] == doctest::Approx(0.3f));  // the outer one again
+    CHECK(m.effect_index(7, TextEffectKind::Wave) == 7);
+    CHECK(m.spans[std::size_t(wave(0).span)].length == 8);
+    CHECK(m.spans[std::size_t(wave(5).span)].length == 2);
+    // an unclosed tag runs to the end and is told
+    const MarkupText open = parse("a[pulse]bc");
+    CHECK(open.problems.size() == 1);
+    CHECK(open.spans[0].length == 2);
+}
+
+TEST_CASE("markup effects: mistakes are reported with their position, a suggestion and what the engine does") {
+    MarkupText m = parse("ab[/wave]c");
+    REQUIRE(m.problems.size() == 1);
+    CHECK(m.problems[0].position == 2);
+    CHECK_FALSE(m.problems[0].warning);
+    CHECK(visible(m) == "abc");
+    // a crossed closing is fine for different effects; a closing of an effect not open is a mistake
+    CHECK(parse("[wave][shake]a[/wave][/shake]").problems.empty());
+    CHECK(parse("[wave]a[/shake][/wave]").problems.size() == 1);
+    // a number that is not one, too many numbers: an error at the tag, the defaults apply, the tag still nests
+    m = parse("xx[wave:abc]y[/wave]");
+    REQUIRE(m.problems.size() == 1);
+    CHECK(m.problems[0].position == 2);
+    CHECK_FALSE(m.problems[0].warning);
+    CHECK(m.effect_index(2, TextEffectKind::Wave) == 0);
+    m = parse("[shake:1,2,3]y[/shake]");
+    REQUIRE(m.problems.size() == 1);
+    CHECK_FALSE(m.problems[0].warning);
+    CHECK_FALSE(parse("[wave:]y[/wave]").problems.empty());
+    CHECK_FALSE(parse("[wave:1,,2]y[/wave]").problems.empty());
+    CHECK_FALSE(parse("[wave:nan]y[/wave]").problems.empty());
+    // out of range: a warning, the value clamps
+    m = parse("[fade:5,100]y[/fade]");
+    REQUIRE(m.problems.size() == 2);
+    CHECK(m.problems[0].warning);
+    CHECK(m.effects[0].effect[int(TextEffectKind::Fade)].params[0] == doctest::Approx(1.0f));
+    CHECK(m.effects[0].effect[int(TextEffectKind::Fade)].params[1] == doctest::Approx(20.0f));
+    // an unknown tag keeps its error, now suggesting the effects
+    m = parse("a[wav]b");
+    REQUIRE(m.problems.size() == 1);
+    CHECK_FALSE(m.problems[0].warning);
+    CHECK(m.problems[0].message.find("unknown tag [wav]") != std::string::npos);
+    CHECK(m.problems[0].message.find("wave") != std::string::npos);
+    CHECK(visible(m) == "a[wav]b");
+    CHECK(markup_problems("[rainbo]x[/rainbo]").size() == 2);
+}
+
 TEST_CASE("text settings: colours, icons and bold fonts of the project, every mistake with its pointer") {
     const auto parse_section = [](const char* json) {
         auto j = parse_json(json, "text");
@@ -152,4 +249,27 @@ TEST_CASE("text settings: rich_color reads the project's names first, then built
     REQUIRE(rich_color(style, "#00ff00", c));
     CHECK(c.g == doctest::Approx(1.0f));
     CHECK_FALSE(rich_color(style, "no-such-colour", c));
+}
+
+TEST_CASE("markup effects: the parameters are read in the C locale's way whatever the process locale is") {
+    // A comma-decimal locale makes strtod stop at the point of "0.2"; the parser reads its own numbers.
+    const char* current = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string old = current ? current : "C";
+    bool switched = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "German_Germany.1252"})
+        if (std::setlocale(LC_NUMERIC, name)) {
+            switched = true;
+            break;
+        }
+    if (!switched) MESSAGE("locale not installed: the parameters are checked in the C locale only");
+    const MarkupText m = parse("[wave:0.2,0.1,1.5]a[/wave][fade:0.5]b[/fade]");
+    std::setlocale(LC_NUMERIC, old.c_str());
+    CHECK(m.problems.empty());
+    const TextEffectParams& w = m.effects[std::size_t(m.attrs[0].effects - 1)].effect[int(TextEffectKind::Wave)];
+    CHECK(w.params[0] == doctest::Approx(0.2f));
+    CHECK(w.params[1] == doctest::Approx(0.1f));
+    CHECK(w.params[2] == doctest::Approx(1.5f));
+    const TextEffectParams& f = m.effects[std::size_t(m.attrs[1].effects - 1)].effect[int(TextEffectKind::Fade)];
+    CHECK(f.params[0] == doctest::Approx(0.5f));
+    CHECK(parse("[wave:1,0.5]a[/wave]").problems.empty());  // a comma separates parameters, in any locale
 }

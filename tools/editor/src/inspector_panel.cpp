@@ -705,6 +705,10 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
                     }
                 }
                 if (auto it = inspErrors_.find(key); it != inspErrors_.end()) error_text(it->second);
+                if (type.name == "UiMotion") {
+                    if (const int transition = fx_motion_transition_of(f.name); transition >= 0)
+                        draw_motion_preview_button(e, id, transition);  // the preset's Preview (fx_preview.cpp)
+                }
                 if (type.name == "SpriteAnimator" && f.name == "clip") draw_animator_clips(e, id, value);
                 if (is_material_field(f.name) && value.is_string()) {
                     if (assetReportAt_ + 0.5 < time_ || assetReport_.is_null()) {
@@ -731,6 +735,12 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
             ImGui::EndTable();
         }
         if (type.name == "MeshRenderer") draw_render_cost(id);
+        if (type.name == "UiMotion") draw_motion_preview_all(e, id);
+        if (type.name == "Text") {
+            const bool revealing =
+                cur.contains("revealSpeed") && cur["revealSpeed"].is_number() && cur["revealSpeed"].get<double>() > 0.0;
+            draw_reveal_preview_button(e, id, revealing);
+        }
     }
     ImGui::PopID();
 }

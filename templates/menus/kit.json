@@ -56,7 +56,7 @@
       "description": "The title screen: scenes/menu.scene.json (Play, Options, Credits, Quit, with the options and credits panels in it), scripts/main_menu.js, and tests/recipe.test.js, the kit's test, which drives the menu with a gamepad only. Needs core, options and credits. The Shop button and panel, the line that opens the age gate and the line that opens the analytics question are written only when the shop, ageGate and analyticsConsent parts are added too (all parts by default).",
       "requires": ["core", "options", "credits"],
       "prunes": {"shop": ["shop_button", "shop"], "ageGate": ["age_gate"], "analyticsConsent": ["analytics_consent"]},
-      "files": ["scenes/menu.scene.json", "scripts/main_menu.js", "tests/recipe.test.js", "tests/graphics.test.js"],
+      "files": ["scenes/menu.scene.json", "scripts/main_menu.js", "tests/recipe.test.js", "tests/graphics.test.js", "tests/menu_stack.test.js"],
       "localeKeys": []
     },
     {

@@ -67,7 +67,8 @@ file(GLOB FA_EMBED_SHADER_TEMPLATES CONFIGURE_DEPENDS ${FA_ROOT}/engine/render/s
 list(APPEND FA_EMBED_SHADER_TEMPLATES ${FA_ROOT}/engine/render/shaders/color_space.glsl
     ${FA_ROOT}/engine/render/shaders/light_shadow.glsl ${FA_ROOT}/engine/render/shaders/light_cookie.glsl ${FA_ROOT}/engine/render/shaders/light_data.glsl
     ${FA_ROOT}/engine/render/shaders/light_loop.glsl ${FA_ROOT}/engine/render/shaders/ltc.glsl
-    ${FA_ROOT}/engine/render/shaders/brdf_layers.glsl ${FA_ROOT}/engine/render/shaders/mesh_morph.glsl)
+    ${FA_ROOT}/engine/render/shaders/brdf_layers.glsl ${FA_ROOT}/engine/render/shaders/mesh_morph.glsl
+    ${FA_ROOT}/engine/render/shaders/quad_fx.glsl)
 # The C API of native plugins: project.new_plugin copies it into every new plugin.
 # The VS Code extension of the script debugger (tools/vscode/): `factoria setup vscode` copies it into VS Code's extensions folder.
 file(GLOB FA_EMBED_VSCODE CONFIGURE_DEPENDS LIST_DIRECTORIES false ${FA_ROOT}/tools/vscode/*)

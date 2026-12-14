@@ -694,6 +694,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);
     im.textScale = textScale_;
+    im.fxClock = fxClock_;
     im.uiScale = uiScale_;
     im.create_targets(desc.designWidth, desc.designHeight);
     // The engine's own pacing is part of every player; only the vendor SDKs behind it need Upscalers.
@@ -1721,6 +1722,9 @@ void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;
 }
+void RendererTestAccess::reset_sprite_fx_warning(Renderer& r) {
+    if (r.impl_) r.impl_->warnedSpriteFx = false;
+}
 void RendererTestAccess::reset_morph_warnings(Renderer& r) {
     if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
 }
@@ -2038,6 +2042,11 @@ void Renderer::set_text_scale(float scale) {
     if (impl_) impl_->textScale = textScale_;
 }
 
+void Renderer::set_fx_clock(double seconds) {
+    fxClock_ = std::isfinite(seconds) && seconds >= 0.0 ? std::min(seconds, 1.0e9) : -1.0;
+    if (impl_) impl_->fxClock = fxClock_;
+}
+
 void Renderer::render_world(World& world, float dt) {
     if (!initialized()) return;
     impl_->watch_world(world);
@@ -2053,6 +2062,9 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
+    fr.clock = fxClock >= 0.0
+                   ? fxClock
+                   : world.time();  // Renderer::set_fx_clock: the editor's edit view moves SpriteFx on its own clock
     fr.stats = &stats;
     fr.assets = assets.get();
     fr.compute = compute;

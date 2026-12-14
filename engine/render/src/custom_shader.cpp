@@ -166,7 +166,8 @@ gpu::ShaderStage stage_of(const Json& j) {
 std::optional<Error> too_many_pairs(const std::string& where, const Json& pairList,
                                     const std::vector<std::string>* materialTextures) {
     static const char* const engineViews[] = {"tex",       "normal_tex",    "light_tex",       "shadow_tex",
-                                              "fx_gi_tex", "fx_cookie_tex", "fx_emissive_tex", "fa_scene_tex"};
+                                              "fx_gi_tex", "fx_cookie_tex", "fx_emissive_tex", "fa_scene_tex",
+                                              "fa_fx_tex"};
     constexpr int kUnitsPerStage = 16;
     struct Stage {
         int count = 0, nEngine = 0, nOwn = 0;

@@ -61,7 +61,13 @@ struct Frame {
     bool lodFollowMain = false;
     int targetW = 0, targetH = 0;
     float dt = 0;
-    float time = 0;  // World::time(): what a material's fa_time reads in its 2D draws
+    float time =
+        0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
+    double clock =
+        0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
+    // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and
+    // the colour ones ([rainbow], [fade]) run slower (docs/TEXT.md "Character effects").
+    bool reduceMotion = false;
     std::unordered_map<std::string, std::shared_ptr<const assets::Sheet>>
         sheets;  // this frame's lookups of the sheet entries (SpriteAnimator)
     QuadList world, screen, debugWorld, debugScreen;
@@ -141,12 +147,35 @@ struct QuadEmitter {
     bool flipY = false;
     std::uint32_t color = 0xFFFFFFFFu;
     float mode = 0, aux = 0;
+    float halfW = 0;  // Vertex2D::halfW of the quads (a glyph's grown quad: the share of margin along v, see emit_text)
+    float fxRow =
+        0;  // Vertex2D::halfH of the quads: the glyph's texel of a SpriteFx row (emit_text), relative to the item's row
 
     Vec3 xf(float x, float y, float z = 0) const { return m.transform_point({x, flipY ? -y : y, z}); }
     // Local rectangle [x0,x1] x [y0,y1] with uv rect (u0,v0 = top-left).
     void rect(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) const;
     // The same rectangle with a uv per corner, in the order top-left, bottom-left, bottom-right, top-right (a turned tile).
     void rect_uv(float x0, float y0, float x1, float y1, const Vec2 (&uv)[4]) const;
+};
+
+// The clock and the accessibility setting the character effects of a text ([wave], [shake], [pulse], [rainbow], [fade]) read.
+// The default (time 0, motion on) is the text at rest: effects start at their rest pose, so a text drawn with it looks the same
+// as the first frame of an animated one.
+struct TextMotion {
+    float time = 0;  // Frame::time
+    bool reduceMotion = false;
+    // SpriteFx of the Text's entity (null = none): the built-in 2D effects on every glyph (docs/shaders/SHADERS_SPRITES.md, "Text and UI").
+    // `fxClock` is Frame::clock, `fxWorldX` the x of the entity's origin (the wind's phase offset).
+    const SpriteFx* fx = nullptr;
+    double fxClock = 0;
+    float fxWorldX = 0;
+    // The timed reveal of the text (Text.revealSpeed, text_reveal.h): null = no reveal, every character is drawn as before.
+    // `revealStart[g]` is the elapsed time grapheme cluster g starts to appear at; a character is `revealDuration` seconds
+    // from hidden to at rest (0 = it is there from its start), looking as `revealStyle` says. The vector outlives the call.
+    const std::vector<float>* revealStart = nullptr;
+    float revealElapsed = 0;
+    float revealDuration = 0;
+    TextRevealStyle revealStyle = TextRevealStyle::None;
 };
 
 // Draws a text layout (text_draw.cpp): all its glyphs as one item of the glyph atlas whatever their colours and weights
@@ -157,9 +186,14 @@ struct QuadEmitter {
 // `tint` (Tint component): `color` already includes it; it is multiplied into the run colours and pictures of a rich text too.
 // `material` (Assets::sprite_material of Text.material; empty = the built-in look): only the glyph item gets it, the
 // glyph atlas stays the main texture; the pictures of a rich text keep the built-in programs.
+// `motion`: the character effects of the layout (TextLayout::effects) are evaluated at `motion.time` per glyph on the CPU, so a
+// text with effects is still ONE glyph item. A glyph moves with its tag's wave or shake, grows about its centre with a pulse,
+// and takes the hue of a rainbow and the alpha of a fade (multiplied into its own colour); the pictures of a rich text move,
+// pulse and fade too. The same layout, time and setting give the same vertices on the same platform; a text with no effect gives the
+// vertices it always did.
 int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay, Color color, Fonts& fonts,
               Assets& assets, int layer, float secondary, const Rect& clip, int visible = -1,
-              Color tint = Color{1, 1, 1, 1}, const MaterialRef& material = {});
+              Color tint = Color{1, 1, 1, 1}, const MaterialRef& material = {}, const TextMotion& motion = {});
 
 // Writes Sprite.region of every SpriteAnimator from the frame it is on (`frame`, chosen by the simulation:
 // fa::update_sprite_animators), with the size of the GPU texture. The simulation already wrote the same rectangle from the size of the

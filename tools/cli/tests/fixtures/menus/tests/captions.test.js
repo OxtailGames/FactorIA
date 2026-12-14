@@ -1,6 +1,8 @@
 import { test, expect, game } from "factoria:test";
 import { audio, i18n, storage, world } from "factoria";
 import { say } from "../scripts/dialogue.js";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // game.captions() lists what is on the caption list, oldest first; the "captions" entity draws the newest maxLines of them.
 const shown = () => game.captions().map((c) => [c.speaker, c.text]);

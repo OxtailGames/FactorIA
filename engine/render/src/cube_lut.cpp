@@ -5,53 +5,12 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/number_format.h"
 #include "fa/core/strings.h"
 
 namespace fa {
 
 namespace {
-
-// A decimal number: sign, digits, a point, an exponent. Not strtod (the C locale may use a comma) and not NaN / inf: a LUT
-// never holds them, and they must be an error with a line, not a silent hole in the picture.
-bool parse_number(std::string_view t, double& out) {
-    std::size_t i = 0;
-    bool neg = false;
-    if (i < t.size() && (t[i] == '+' || t[i] == '-')) neg = t[i++] == '-';
-    double mant = 0.0;
-    int digits = 0, scale = 0;
-    bool point = false;
-    for (; i < t.size(); ++i) {
-        const char c = t[i];
-        if (c >= '0' && c <= '9') {
-            ++digits;
-            if (digits <= 18) {
-                mant = mant * 10.0 + double(c - '0');
-                if (point) --scale;
-            } else if (!point) {
-                ++scale;  // more digits than a double keeps: only their place counts
-            }
-        } else if (c == '.' && !point) {
-            point = true;
-        } else {
-            break;
-        }
-    }
-    if (digits == 0) return false;
-    if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
-        ++i;
-        bool eneg = false;
-        if (i < t.size() && (t[i] == '+' || t[i] == '-')) eneg = t[i++] == '-';
-        int e = 0, edigits = 0;
-        for (; i < t.size() && t[i] >= '0' && t[i] <= '9'; ++i, ++edigits) e = std::min(e * 10 + (t[i] - '0'), 400);
-        if (edigits == 0) return false;
-        scale += eneg ? -e : e;
-    }
-    if (i != t.size()) return false;
-    const double v = mant * std::pow(10.0, double(scale));
-    if (!std::isfinite(v)) return false;
-    out = neg ? -v : v;
-    return true;
-}
 
 // Splits on spaces, tabs and the CR of a CRLF file.
 std::size_t tokens(std::string_view line, std::string_view* out, std::size_t max) {
@@ -103,7 +62,7 @@ Result<CubeLut> parse_cube_lut(std::string_view text, std::string_view name) {
                     name, line, "a colour row comes before LUT_3D_SIZE",
                     "Put `LUT_3D_SIZE <n>` (16, 32 or 64 for most files) before the first row of colours.");
             double v[3];
-            if (n != 3 || !parse_number(tok[0], v[0]) || !parse_number(tok[1], v[1]) || !parse_number(tok[2], v[2]))
+            if (n != 3 || !parse_decimal(tok[0], v[0]) || !parse_decimal(tok[1], v[1]) || !parse_decimal(tok[2], v[2]))
                 return line_error(name, line, std::format("'{}' is not a colour of three numbers", trim(raw)),
                                   "Each row holds the red, green and blue of one entry, like `0.25 0.5 0.75`.");
             if (lut.rgb.size() >= expected * 3)
@@ -126,7 +85,7 @@ Result<CubeLut> parse_cube_lut(std::string_view text, std::string_view name) {
             lut.title = std::string(rest);
         } else if (key == "LUT_3D_SIZE") {
             double v = 0;
-            if (n != 2 || !parse_number(tok[1], v) || v != std::floor(v))
+            if (n != 2 || !parse_decimal(tok[1], v) || v != std::floor(v))
                 return line_error(name, line, "LUT_3D_SIZE needs one whole number", "Write it like `LUT_3D_SIZE 32`.");
             if (lut.size != 0) return line_error(name, line, "LUT_3D_SIZE appears twice", "Keep one LUT_3D_SIZE line.");
             if (v < kCubeLutMinSize || v > kCubeLutMaxSize)
@@ -145,7 +104,7 @@ Result<CubeLut> parse_cube_lut(std::string_view text, std::string_view name) {
             const std::size_t want = range ? 2 : 3;
             double v[3] = {0, 0, 0};
             bool good = n == want + 1;
-            for (std::size_t i = 0; good && i < want; ++i) good = parse_number(tok[i + 1], v[i]);
+            for (std::size_t i = 0; good && i < want; ++i) good = parse_decimal(tok[i + 1], v[i]);
             if (!good)
                 return line_error(name, line, std::format("{} needs {} numbers", key, want),
                                   range ? "Write `LUT_3D_INPUT_RANGE 0.0 1.0`."

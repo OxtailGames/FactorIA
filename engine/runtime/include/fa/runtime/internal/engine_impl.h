@@ -378,8 +378,9 @@ struct Engine::Impl {
     void render(double dt);  // per-frame: draws in Always mode, only simulates visuals in OnDemand
     void draw(double dt,
               bool settled = false);  // draws the world now; settled = settle_visuals() already ran since the last step
-    void
-    settle_visuals();  // dt = 0 step of the sprite animators and particles: what scripts and loads changed since the last step (no renderer needed)
+    void settle_visuals(
+        bool stepped =
+            false);  // stepped: the editor's paused view is being stepped, its texts settle too. dt = 0 step of the sprite animators and particles: what scripts and loads changed since the last step (no renderer needed)
     void finish_scene_load(const LoadReport& report, const std::string& label, std::string* error);
     bool load_scene_json_impl(const Json& scene, std::string_view sourceName, std::string* error);
     void end_of_frame(double dt, bool simulated = true);  // simulated false: a paused redraw keeps the input edges

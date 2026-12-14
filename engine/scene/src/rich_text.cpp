@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 #include "fa/core/fs.h"
+#include "fa/core/number_format.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 
@@ -24,7 +28,46 @@ bool valid_name(std::string_view s) {
     return true;
 }
 
+struct EffectInfo {
+    const char* name;
+    int count;
+    // per parameter: default, min, max
+    float def[kTextEffectMaxParams], lo[kTextEffectMaxParams], hi[kTextEffectMaxParams];
+};
+constexpr EffectInfo kEffects[kTextEffectCount] = {
+    {"wave", 3, {0.15f, 0.12f, 1.0f, 0}, {0, 0, 0, 0}, {2.0f, 2.0f, 20.0f, 0}},
+    {"shake", 2, {0.05f, 20.0f, 0, 0}, {0, 0, 0, 0}, {1.0f, 120.0f, 0, 0}},
+    {"pulse", 2, {1.25f, 2.0f, 0, 0}, {0.1f, 0, 0, 0}, {4.0f, 20.0f, 0, 0}},
+    {"rainbow", 2, {0.5f, 0.08f, 0, 0}, {0, 0, 0, 0}, {20.0f, 1.0f, 0, 0}},
+    {"fade", 2, {0.2f, 1.0f, 0, 0}, {0, 0, 0, 0}, {1.0f, 20.0f, 0, 0}},
+};
+
+// "wave" / "/wave" / "wave:1,2" -> the effect kind, whether it closes, and the text after ':' (has_args says there was one).
+bool effect_tag(const std::string& tag, TextEffectKind& kind, bool& closing, std::string& args, bool& hasArgs) {
+    std::string name = tag.substr(0, tag.find(':'));
+    closing = !name.empty() && name[0] == '/';
+    if (closing) name.erase(0, 1);
+    for (int k = 0; k < kTextEffectCount; ++k)
+        if (name == kEffects[k].name) {
+            kind = TextEffectKind(k);
+            hasArgs = tag.find(':') != std::string::npos;
+            args = hasArgs ? tag.substr(tag.find(':') + 1) : std::string();
+            return true;
+        }
+    return false;
+}
+
 }  // namespace
+
+const char* text_effect_name(TextEffectKind kind) {
+    const int k = int(kind);
+    return k >= 0 && k < kTextEffectCount ? kEffects[k].name : "";
+}
+
+int text_effect_param_count(TextEffectKind kind) {
+    const int k = int(kind);
+    return k >= 0 && k < kTextEffectCount ? kEffects[k].count : 0;
+}
 
 bool rich_color(const RichTextStyle& style, std::string_view name, Color& out) {
     if (const auto it = style.colors.find(std::string(name)); it != style.colors.end()) {
@@ -46,8 +89,27 @@ MarkupText parse_markup(std::u32string_view src) {
         out.colors.push_back(name);
         return int(out.colors.size());
     };
+    struct Open {
+        TextEffectParams params;
+    };
+    std::vector<Open> effectStack[kTextEffectCount];
+    const auto effects_index = [&]() {
+        TextEffectSet set;
+        bool any = false;
+        for (int k = 0; k < kTextEffectCount; ++k)
+            if (!effectStack[k].empty()) {
+                set.effect[k] = effectStack[k].back().params;
+                any = true;
+            }
+        if (!any) return 0;
+        const auto it = std::find(out.effects.begin(), out.effects.end(), set);
+        if (it != out.effects.end()) return int(it - out.effects.begin()) + 1;
+        out.effects.push_back(set);
+        return int(out.effects.size());
+    };
     const auto put = [&](char32_t c, int icon = -1) {
         MarkupAttr a;
+        a.effects = effects_index();
         a.bold = bold > 0;
         a.italic = italic > 0;
         a.color = colorStack.empty() ? 0 : colorStack.back();
@@ -55,8 +117,23 @@ MarkupText parse_markup(std::u32string_view src) {
         out.text.push_back(c);
         out.attrs.push_back(a);
     };
-    const auto problem = [&](std::size_t at, std::string message) { out.problems.push_back({at, std::move(message)}); };
+    const auto problem = [&](std::size_t at, std::string message, bool warning = false) {
+        out.problems.push_back({at, std::move(message), warning});
+    };
+    const auto all_tags = [] {
+        std::vector<std::string> names = {"b", "i", "c", "icon"};
+        for (const EffectInfo& e : kEffects) names.push_back(e.name);
+        return names;
+    };
 
+    TextEffectKind kind = TextEffectKind::Wave;  // the effect tag being read
+    bool closing = false, hasArgs = false;
+    std::string args;
+    const auto number = [](float v) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%g", double(v));
+        return std::string(buf);
+    };
     for (std::size_t i = 0; i < src.size(); ++i) {
         const char32_t ch = src[i];
         if (ch ==
@@ -116,9 +193,76 @@ MarkupText parse_markup(std::u32string_view src) {
                 if (it == out.icons.end()) it = out.icons.insert(out.icons.end(), name);
                 put(kIconChar, int(it - out.icons.begin()));
             }
+        } else if (effect_tag(tag, kind, closing, args, hasArgs)) {
+            const EffectInfo& info = kEffects[int(kind)];
+            auto& stack = effectStack[int(kind)];
+            if (closing) {
+                if (hasArgs) problem(i, std::string("[/") + info.name + "] takes no parameters");
+                if (stack.empty()) {
+                    problem(i, std::string("[/") + info.name + "] without [" + info.name + "]");
+                } else {
+                    TextEffectSpan& span = out.spans[std::size_t(stack.back().params.span)];
+                    span.length = int(out.text.size()) - span.start;
+                    stack.pop_back();
+                }
+            } else {
+                Open open;
+                open.params.enabled = true;
+                open.params.span = int(out.spans.size());
+                for (int k = 0; k < kTextEffectMaxParams; ++k) open.params.params[k] = info.def[k];
+                if (hasArgs) {
+                    std::vector<std::string> parts = split(args, ',', false);
+                    const std::string usage = std::string("[") + info.name + ":" + [&] {
+                        std::string u;
+                        static const char* const names[kTextEffectCount][3] = {{"amplitude", "frequency", "speed"},
+                                                                               {"amplitude", "speed", ""},
+                                                                               {"scale", "speed", ""},
+                                                                               {"speed", "spread", ""},
+                                                                               {"min", "speed", ""}};
+                        for (int k = 0; k < info.count; ++k) u += (k ? "," : "") + std::string(names[int(kind)][k]);
+                        return u;
+                    }() + "]";
+                    if (int(parts.size()) > info.count) {
+                        problem(i, "[" + tag + "] has " + std::to_string(parts.size()) +
+                                       " parameters but takes at most " + std::to_string(info.count) + " (" + usage +
+                                       "); the defaults are used");
+                    } else {
+                        for (std::size_t k = 0; k < parts.size(); ++k) {
+                            const std::string p = std::string(trim(parts[k]));
+                            double v = 0.0;
+                            if (!parse_decimal(p, v)) {  // locale-free: a comma-decimal C locale reads "0.2" the same
+                                problem(i, "[" + tag + "]: parameter " + std::to_string(k + 1) + " ('" + p +
+                                               "') is not a number (" + usage + "); the default is used");
+                                continue;
+                            }
+                            const float lo = info.lo[k], hi = info.hi[k];
+                            float f = float(v);
+                            if (f < lo || f > hi) {
+                                f = std::clamp(f, lo, hi);
+                                problem(i,
+                                        "[" + tag + "]: parameter " + std::to_string(k + 1) + " is out of range " +
+                                            "(" + usage + " takes " + number(lo) + " to " + number(hi) +
+                                            "); it is clamped",
+                                        true);
+                            }
+                            open.params.params[k] = f;
+                        }
+                    }
+                }
+                TextEffectSpan span;
+                span.start = int(out.text.size());
+                out.spans.push_back(span);
+                stack.push_back(open);
+            }
         } else {
+            std::string base = tag.substr(0, tag.find(':'));
+            if (!base.empty() && base[0] == '/') base.erase(0, 1);
+            const std::vector<std::string> names = all_tags();
+            const std::string hint = did_you_mean(base, names);
             problem(i, "unknown tag [" + tag +
-                           "] (tags: [b] [/b], [i] [/i], [c:<colour>] [/c], [icon:<name>], [[ for a literal [)");
+                           "] (tags: [b] [/b], [i] [/i], [c:<colour>] [/c], [icon:<name>], [wave] [shake] [pulse] "
+                           "[rainbow] [fade] each closed by [/name], [[ for a literal [)" +
+                           (hint.empty() ? "" : ". " + hint));
             for (std::size_t k = i; k <= end; ++k) put(src[k]);  // shown as written
         }
         i = end;
@@ -126,6 +270,15 @@ MarkupText parse_markup(std::u32string_view src) {
     if (bold > 0) problem(src.size(), "[b] is never closed (add [/b])");
     if (italic > 0) problem(src.size(), "[i] is never closed (add [/i])");
     if (!colorStack.empty()) problem(src.size(), "[c:...] is never closed (add [/c])");
+    for (int k = 0; k < kTextEffectCount; ++k)
+        if (!effectStack[k].empty()) {
+            for (const Open& o : effectStack[k]) {
+                TextEffectSpan& span = out.spans[std::size_t(o.params.span)];
+                span.length = int(out.text.size()) - span.start;
+            }
+            problem(src.size(),
+                    std::string("[") + kEffects[k].name + "] is never closed (add [/" + kEffects[k].name + "])");
+        }
     return out;
 }
 

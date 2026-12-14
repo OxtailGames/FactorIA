@@ -62,6 +62,8 @@ Vec3 local_to_world(const World& w, Entity e, Vec3 v) {
 
 // ---------------------------------------------------------------------------------------------- the checks of the options
 // The one place that says what a value may be, for the calls (feel_shake...) and for feel_check_action (a clip file at load).
+Result<void> check_options(const FloatingTextOptions& o) { return floating_text_check(o); }
+
 Result<void> check_options(const ShakeOptions& o) {
     if (!is_finite(o.amount) || o.amount < 0.0f)
         return make_error(std::format("shake: amount must be a number from 0 to 1, got {}", o.amount),
@@ -224,6 +226,10 @@ float FeelState::knockback_remaining(Entity e) const {
 
 void FeelState::shift(Vec3 offset) {
     for (FeelSpawn& sp : spawns) sp.position -= offset;
+    for (FloatingTextRequest& q : floatingQueue)
+        if (q.options.space == "world") q.options.at -= offset;
+    for (FloatingTextLabel& l : floatingTexts)
+        if (l.live && l.req.options.space == "world") l.req.options.at -= offset;
     for (ScreenFx& fx : screenFx.live)
         if (fx.o.atWorld) fx.o.world -= offset;
 }
@@ -237,6 +243,9 @@ void FeelState::clear_scene() {
     sounds.clear();
     spawns.clear();
     lifetimes.clear();
+    floatingTexts.clear();
+    floatingQueue.clear();
+    floatingSerial = 0;
     warnedClipActions.clear();
     failedSounds.clear();
     screenFx.live.clear();
@@ -437,9 +446,9 @@ void feel_cancel(World& w, Entity e) {
 
 // ------------------------------------------------------------------------------------------------ JSON actions
 const std::vector<std::string>& feel_action_names() {
-    static const std::vector<std::string> names = {"shake",      "hitStop",     "flash", "knockback", "push",
-                                                   "squash",     "spawn",       "sound", "shockwave", "heatHaze",
-                                                   "radialBlur", "screenFlash", "fade"};
+    static const std::vector<std::string> names = {"shake",    "hitStop",    "flash",       "knockback",    "push",
+                                                   "squash",   "spawn",      "sound",       "floatingText", "shockwave",
+                                                   "heatHaze", "radialBlur", "screenFlash", "fade"};
     return names;
 }
 
@@ -562,7 +571,7 @@ struct Reader {
 struct ParsedAction {
     std::string name;
     std::variant<ShakeOptions, HitStopOptions, FlashOptions, KnockbackOptions, SquashOptions, SpawnOptions,
-                 SoundOptions, ScreenFxOptions>
+                 SoundOptions, FloatingTextOptions, ScreenFxOptions>
         options;
 };
 
@@ -637,6 +646,17 @@ Result<ParsedAction> parse_action(const Json& action) {
         if (!r.keys({"path", "volume", "pitch", "pan", "bus"}) || !r.string("path", o.path) ||
             !r.number("volume", o.volume) || !r.number("pitch", o.pitch) || !r.number("pan", o.pan) ||
             !r.string("bus", o.bus))
+            return fail();
+        return checked(o);
+    }
+    if (name == "floatingText") {
+        FloatingTextOptions o;
+        if (!r.keys({"text", "preset", "space", "at", "anchor", "color", "size", "duration", "distance", "font",
+                     "capacity"}) ||
+            !r.string("text", o.text) || !r.string("preset", o.preset) || !r.string("space", o.space) ||
+            !r.vec("at", o.at) || !r.vec2("anchor", o.anchor) || !r.color("color", o.color) ||
+            !r.number("size", o.size) || !r.number("duration", o.duration) || !r.number("distance", o.distance) ||
+            !r.string("font", o.font) || !r.integer("capacity", o.capacity))
             return fail();
         return checked(o);
     }
@@ -719,6 +739,7 @@ Result<void> feel_apply_action(World& w, Entity target, const Json& action) {
         Result<void> operator()(const SquashOptions& o) const { return feel_squash(w, target, o); }
         Result<void> operator()(const SpawnOptions& o) const { return feel_spawn(w, target, o); }
         Result<void> operator()(const SoundOptions& o) const { return feel_sound(w, target, o); }
+        Result<void> operator()(const FloatingTextOptions& o) const { return feel_floating_text(w, o); }
         Result<void> operator()(const ScreenFxOptions& o) const { return screen_fx_start(w, target, o); }
     };
     return std::visit(Run{w, target}, parsed->options);
@@ -830,6 +851,8 @@ void feel_update(World& w, double clockDtD, double gameDtD) {
     FeelState& fs = w.feel();
     const float dt = static_cast<float>(std::max(0.0, clockDtD));
     screen_fx_update(w, dt);
+    if (!fs.floatingTexts.empty() || !fs.floatingQueue.empty())
+        floating_text_update(w, static_cast<float>(std::max(0.0, gameDtD)));
     if (!fs.spawns.empty() || !fs.lifetimes.empty()) run_spawns(w, static_cast<float>(std::max(0.0, gameDtD)));
     if (fs.entities.empty()) {
         fs.poseCount = 0;
@@ -908,7 +931,15 @@ Json feel_state_json(const World& w) {
     j["reducedEffectsSetting"] = fs.reducedEffectsSetting ? Json(*fs.reducedEffectsSetting) : Json(nullptr);
     j["hitStop"] = {
         {"remaining", fs.hit_stop_remaining()}, {"scale", fs.hit_stop_factor()}, {"running", fs.hitStops.size()}};
-    j["queued"] = {{"sounds", fs.sounds.size()}, {"spawns", fs.spawns.size()}, {"spawnLifetimes", fs.lifetimes.size()}};
+    j["queued"] = {{"sounds", fs.sounds.size()},
+                   {"spawns", fs.spawns.size()},
+                   {"spawnLifetimes", fs.lifetimes.size()},
+                   {"floatingTexts", fs.floatingQueue.size()}};
+    {
+        std::size_t live = 0;
+        for (const FloatingTextLabel& l : fs.floatingTexts) live += l.live ? 1 : 0;
+        j["floatingTexts"] = {{"pool", fs.floatingTexts.size()}, {"live", live}};
+    }
     Json list = Json::array();
     for (const auto& [bits, rec] : fs.entities) {
         const Entity e = Entity::from_bits(bits);

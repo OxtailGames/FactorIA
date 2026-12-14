@@ -149,6 +149,13 @@ enum class Align : std::int32_t { Left, Center, Right, Start, End };
 // ideographs and kana at spaces only.
 enum class WordBreak : std::int32_t { Auto, Normal, KeepAll };
 
+// What one step of a Text reveal (Text.revealSpeed) is: a character (grapheme cluster), a word (a run between spaces; every
+// ideograph and kana is a word) or a line (a line of the text as written, split at \n; wrapping by maxWidth does not split it).
+enum class TextRevealUnit : std::int32_t { Character, Word, Line };
+// How a character looks while it appears. None: it is there from its moment on. Fade: its alpha rises. Pop: it grows from nothing
+// and overshoots its size a little. SlideUp / SlideDown: it rises from below / drops from above into its place while it fades in.
+enum class TextRevealStyle : std::int32_t { None, Fade, Pop, SlideUp, SlideDown };
+
 // The base direction of a Text paragraph. Auto: the first strong character decides (Unicode bidi), except that a Text with a
 // localization key takes the language's direction. Ltr / Rtl: the paragraph runs that way whatever its first letter is.
 enum class TextDirection : std::int32_t { Auto, Ltr, Rtl };
@@ -206,6 +213,96 @@ struct Sprite {
         0;  // 0 = the sprite's one quad; N > 0 = N quads in ONE draw, placed by the material's vertex() from its compute buffers
     float reactive =
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
+};
+
+// Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
+// entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
+// effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a
+// component at its defaults costs nothing. The renderer packs the active effects of an entity into a per-frame table (the
+// renderer's sprite_fx.h), so entities with different values still share their batches. Part 2 of the family (glitch, colour split,
+// wave, wobble, pixelate, hue and palette swap, hologram, gradient, wind) is the block of fields after the drop shadow.
+struct SpriteFx {
+    // Outer outline: a line around the picture's silhouette, `outlineWidth` texture pixels wide.
+    float outlineWidth = 0.0f;
+    Color outlineColor{0, 0, 0, 1};
+    // Inner outline: a line inside the silhouette, along its edge (and along the edge of the frame).
+    float innerOutlineWidth = 0.0f;
+    Color innerOutlineColor{1, 1, 1, 1};
+    // Hit flash: the picture's colour moves towards flashColor by flashAmount, its alpha is kept.
+    float flashAmount = 0.0f;
+    Color flashColor{1, 1, 1, 1};
+    // Shine: a bright band that sweeps across the picture as shineProgress goes from 0 to 1.
+    float shineProgress = 0.0f;
+    float shineWidth = 0.25f;
+    float shineAngle = 30.0f;
+    Color shineColor{1, 1, 1, 0.8f};
+    // Glow: a soft halo around the silhouette.
+    float glowAmount = 0.0f;
+    Color glowColor{1, 0.9f, 0.4f, 1};
+    float glowRadius = 4.0f;
+    // Dissolve: noise-driven disappearance, with a coloured edge.
+    float dissolveAmount = 0.0f;
+    float dissolveEdgeWidth = 0.1f;
+    Color dissolveEdgeColor{1, 0.5f, 0.1f, 1};
+    // Burn: a front that eats the picture along burnAngle, a glowing edge and a charred zone ahead of it.
+    float burnAmount = 0.0f;
+    float burnEdgeWidth = 0.08f;
+    float burnAngle = 90.0f;
+    Color burnEdgeColor{1, 0.45f, 0.05f, 1};
+    Color burnCharColor{0.05f, 0.03f, 0.02f, 1};
+    // Size of one cell of the noise of dissolve and burn, in texture pixels.
+    float noiseScale = 4.0f;
+    // Drop shadow: the silhouette, moved by shadowOffset texture pixels and tinted with shadowColor, under the picture.
+    Color shadowColor{0, 0, 0, 0};
+    Vec2 shadowOffset{2, -2};
+    float shadowSoftness = 1.0f;
+    // ---- Part 2. Effects that move where the picture is read (glitch, wave, wobble, wind, pixelate), that recolour the texture before
+    // the lights (colour split, hue shift, palette swap), and that colour the finished picture (hologram, gradient). All off at 0.
+    // Glitch: horizontal bands of the picture jump sideways, a new pattern `glitchSpeed` times a second (a hash of the band and the step).
+    float glitchAmount = 0.0f;
+    float glitchShift = 6.0f;
+    float glitchBandHeight = 4.0f;
+    float glitchSpeed = 12.0f;
+    // Colour split: the red channel is shifted `colorSplitAmount` pixels towards colorSplitAngle, the blue one the same distance the other way.
+    float colorSplitAmount = 0.0f;
+    float colorSplitAngle = 0.0f;
+    // Wave: a ripple that runs through the picture; waveAmplitude.x moves rows sideways, waveAmplitude.y moves columns up and down.
+    Vec2 waveAmplitude{0, 0};
+    float waveLength = 16.0f;
+    float waveSpeed = 1.0f;
+    // Wobble: the picture squashes and stretches like jelly (wide while short, narrow while tall) wobbleSpeed times a second.
+    float wobbleAmount = 0.0f;
+    float wobbleSpeed = 2.0f;
+    // Pixelate: the picture is read in blocks of this many texture pixels (active above 1).
+    float pixelateSize = 0.0f;
+    // Hue shift: the colours turn round the colour wheel by this many degrees.
+    float hueShift = 0.0f;
+    // Palette swap: up to four colours of the texture are replaced by others (a pair is used when its From has alpha above 0).
+    float paletteAmount = 0.0f;
+    float paletteTolerance = 0.1f;
+    Color paletteFrom0{0, 0, 0, 0};
+    Color paletteTo0{1, 1, 1, 1};
+    Color paletteFrom1{0, 0, 0, 0};
+    Color paletteTo1{1, 1, 1, 1};
+    Color paletteFrom2{0, 0, 0, 0};
+    Color paletteTo2{1, 1, 1, 1};
+    Color paletteFrom3{0, 0, 0, 0};
+    Color paletteTo3{1, 1, 1, 1};
+    // Hologram: the picture becomes a tinted, scanlined, flickering projection.
+    float hologramAmount = 0.0f;
+    Color hologramColor{0.35f, 0.9f, 1.0f, 1.0f};
+    float hologramLineSize = 3.0f;
+    float hologramFlicker = 0.25f;
+    float hologramScroll = 0.5f;
+    // Gradient fill: the colour of the picture moves towards a gradient from gradientColorA to gradientColorB along gradientAngle.
+    float gradientAmount = 0.0f;
+    Color gradientColorA{1.0f, 0.9f, 0.2f, 1.0f};
+    Color gradientColorB{1.0f, 0.2f, 0.5f, 1.0f};
+    float gradientAngle = 90.0f;
+    // Wind sway: the top of the picture leans sideways and sways, the base stays: a bend that grows with the height.
+    float windStrength = 0.0f;
+    float windSpeed = 0.7f;
+    float windLean = 0.0f;
 };
 
 // How a SpriteAnimator walks its frames: forward (first to last), reverse (last to first), pingpong (first to last and back).
@@ -385,6 +482,22 @@ struct Text {
         Auto;  // where a wrapped line may break without a space: Hangul at spaces only (auto), anywhere (normal), keepAll
     std::int32_t visibleCharacters =
         -1;  // >= 0: only the first n characters (grapheme clusters) are drawn; the box keeps the size of the whole text. -1 = all
+    // Timed reveal (fa/render/text_reveal.h, docs/text/TEXT_EFFECTS.md "Revealing text"). revealSpeed 0 (default) = no reveal.
+    float revealSpeed = 0.0f;  // units (revealBy) revealed per second; 0 = the whole text shows
+    TextRevealUnit revealBy = TextRevealUnit::Character;
+    TextRevealStyle revealStyle = TextRevealStyle::None;
+    float revealGlyphDuration = 0.15f;  // seconds a character takes to go from hidden to at rest (not with style none)
+    float revealPause = 0.2f;           // extra seconds after a word that ends in one of revealPauseChars
+    std::string revealPauseChars =
+        ".,!?;:\xE2\x80\xA6\xE3\x80\x81\xE3\x80\x82\xEF\xBC\x81\xEF\xBC\x9F\xEF\xBC\x8C\xEF\xBC\x9B\xEF\xBC\x9A";
+    bool revealCharEvents = false;  // true: the game event "textRevealChar" is sent as characters appear (for blips)
+    float revealElapsed =
+        0.0f;  // engine seconds into the reveal; a change of `text` sets it to 0 (saved with the scene)
+    // Runtime, not reflected: what the reveal system remembers between steps.
+    std::uint64_t revealSeen = 0;  // hash of the text `revealElapsed` belongs to (0 = not seen yet: adopt it as it is)
+    std::int32_t revealAnnounced = 0;  // characters already announced by "textRevealChar"
+    bool revealEnded = false;  // "textRevealed" was sent for this text (until revealElapsed goes back under revealEnd)
+    float revealEnd = 0.0f;    // the plan's end time when revealEnded was set (a draw of an ended text needs no plan)
     std::int32_t layer = 100;
     RenderSpace space = RenderSpace::World;
     Vec2 anchor{0, 0};      // screen space only: screen point the position is relative to
@@ -852,6 +965,123 @@ struct InteractableVisual {
     Color pressed{1, 1, 1, 1};               // Tint: colour in the Pressed state
     Color focused{1, 1, 1, 1};               // Tint: colour in the Focused state (not hovered or pressed)
     Color disabled{0.5f, 0.5f, 0.5f, 0.6f};  // Tint: colour in the Disabled state
+};
+
+// ---- UiMotion: declared transitions of a UI element (the UI module plays them, engine/ui/src/motion.cpp)
+// What a transition does to the element. The movement and scale are applied on top of the element's own Transform and the
+// alpha on top of its Tint, in World::ui_motion_pose: the authored values are never changed and never saved.
+enum class UiMotionPreset : std::int32_t {
+    None,
+    Fade,
+    Scale,
+    Pop,
+    SlideUp,
+    SlideDown,
+    SlideLeft,
+    SlideRight,
+    Bounce,
+    Shake,
+    Pulse
+};
+// What happens when a leave transition ends: the element is hidden (set inactive), destroyed, or stays where it ended.
+enum class UiMotionOnLeave : std::int32_t { Hide, Destroy, None };
+struct UiMotion {
+    // appear: plays when the element becomes active (the scene loads, or it is set active); leave: plays when `leaving`
+    // is set to true; hover, press, focus, disabled: follow the state of its Button / Toggle / Slider / TextField /
+    // Interactable; valueChanged: plays when the toggle / slider / Interactable value changes.
+    // Per transition: preset, duration (s), delay (s), easing (a tween easing name, "" = the preset's own), amount (0 = default).
+    UiMotionPreset appear = UiMotionPreset::None;
+    float appearDuration = 0.25f;
+    float appearDelay = 0.0f;
+    std::string appearEasing;
+    float appearAmount = 0.0f;
+    UiMotionPreset leave = UiMotionPreset::None;
+    float leaveDuration = 0.2f;
+    float leaveDelay = 0.0f;
+    std::string leaveEasing;
+    float leaveAmount = 0.0f;
+    UiMotionPreset hover = UiMotionPreset::None;
+    float hoverDuration = 0.12f;
+    float hoverDelay = 0.0f;
+    std::string hoverEasing;
+    float hoverAmount = 0.0f;
+    UiMotionPreset press = UiMotionPreset::None;
+    float pressDuration = 0.08f;
+    float pressDelay = 0.0f;
+    std::string pressEasing;
+    float pressAmount = 0.0f;
+    UiMotionPreset focus = UiMotionPreset::None;
+    float focusDuration = 0.12f;
+    float focusDelay = 0.0f;
+    std::string focusEasing;
+    float focusAmount = 0.0f;
+    UiMotionPreset disabled = UiMotionPreset::None;
+    float disabledDuration = 0.15f;
+    float disabledDelay = 0.0f;
+    std::string disabledEasing;
+    float disabledAmount = 0.0f;
+    UiMotionPreset valueChanged = UiMotionPreset::None;
+    float valueChangedDuration = 0.25f;
+    float valueChangedDelay = 0.0f;
+    std::string valueChangedEasing;
+    float valueChangedAmount = 0.0f;
+    float stagger =
+        0.0f;  // seconds between the `appear` of this element's children that have a UiMotion, in sibling order
+    UiMotionOnLeave onLeave = UiMotionOnLeave::Hide;
+    bool leaving = false;  // runtime: set it to true to play `leave`, then `onLeave` happens
+};
+
+// ---- UiMeter: a display-only bar with a trailing segment (the UI module animates it, engine/ui/src/meter.cpp)
+enum class UiMeterDirection : std::int32_t { LeftToRight, RightToLeft, BottomToTop, TopToBottom };
+// A health / energy / progress bar. UiBox.color and UiBox.texture draw its back. When `value` drops the fill snaps to the new
+// value and a trail segment (trailColor) shows the lost part, then shrinks; when it rises a gain segment (gainColor) shows the
+// new part at once and the fill catches up. The runtime fields hold the animation and are never saved.
+struct UiMeter : UiBox {
+    float value = 1.0f;  // the amount the bar shows, between min and max
+    float min = 0.0f;    // the value of an empty bar
+    float max = 1.0f;    // the value of a full bar
+    Color fillColor{0.3f, 0.8f, 0.35f, 1.0f};
+    Color trailColor{0.9f, 0.25f, 0.2f, 1.0f};  // the part just lost
+    Color gainColor{1.0f, 1.0f, 1.0f, 0.85f};   // the part just gained, before the fill reaches it
+    float trailDelay = 0.4f;                    // seconds the segment waits before the fill / trail moves
+    float trailSpeed = 0.5f;  // fraction of the whole bar per second the segment shrinks; 0 = it jumps
+    UiMeterDirection direction = UiMeterDirection::LeftToRight;
+    std::int32_t segments = 0;  // > 1: tick marks that divide the bar into this many equal parts; 0 = none
+    Color segmentColor{0, 0, 0, 0.6f};
+    float padding = 2.0f;  // UI units between the box edge and the bar
+    // The animation state (runtime only: not reflected, never saved):
+    float shownFill = 0.0f;     // fraction (0..1) the solid fill shows
+    float shownOther = 0.0f;    // the far end of the trail or gain segment (fraction 0..1)
+    float shownLast = 0.0f;     // the fraction `value` had last frame
+    float shownWait = 0.0f;     // delay still to wait (seconds)
+    bool shownGaining = false;  // the segment is a gain (else a loss)
+    bool shownStarted = false;  // the first update happened
+    UiMeter() {
+        size = {240, 24};
+        color = {0.05f, 0.05f, 0.07f, 0.85f};
+    }
+};
+
+// ---- NumberCounter: a Text whose number counts to its target (the UI module plays it, engine/ui/src/meter.cpp)
+// Writes Text.text on the same entity: prefix + the number + suffix. `value` is the target; the shown number goes from where it
+// was to the new `value` in `duration` seconds.
+struct NumberCounter {
+    float value = 0.0f;              // the target number
+    float duration = 0.6f;           // seconds a count takes (0 = it jumps)
+    std::string easing = "quadOut";  // a tween easing name
+    std::int32_t decimals = 0;       // digits after the decimal point (0..9)
+    std::string prefix;
+    std::string suffix;
+    bool thousandsSeparator =
+        false;  // true: written in the current language's number format (grouped); false: plain digits
+    // The count state (runtime only: not reflected, never saved):
+    double shown = 0.0;     // the number shown now
+    double from = 0.0;      // the number the count started from
+    double target = 0.0;    // the `value` seen last frame
+    float elapsed = 0.0f;   // seconds into the count
+    bool counting = false;  // a count is running
+    bool started = false;   // the first update happened (the first value is written at once)
+    std::string finalText;  // Text.text for `value` itself (a saved scene holds this, never a mid-count number)
 };
 
 struct TextField : UiControl {

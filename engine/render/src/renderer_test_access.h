@@ -185,6 +185,9 @@ struct RendererTestAccess {
     // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
+    // M105: the renderer says once that a camera's SpriteFx rows passed the table's cap (the cap is the palette image's, so
+    // set_palette_row_cap lowers it); a test that counts that warning on the shared renderer makes it say it again.
+    static void reset_sprite_fx_warning(Renderer& r);
     // M108.1: the renderer says each morph warning once (a flag per renderer, not per process); a test that counts one on the renderer
     // the whole suite shares makes it say it again.
     static void reset_morph_warnings(Renderer& r);
