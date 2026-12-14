@@ -776,7 +776,7 @@ TEST_CASE("schemas/anim.schema.json lists what the loader accepts") {
     CHECK(schema["properties"]["format"]["const"] == "factoria.anim/1");
     std::set<std::string> top;
     for (auto& [k, v] : schema["properties"].items()) top.insert(k);
-    CHECK(top == std::set<std::string>{"$schema", "format", "doc", "duration", "loop", "tracks", "events"});
+    CHECK(top == std::set<std::string>{"$schema", "format", "doc", "duration", "loop", "tracks", "events", "generated"});
     // the easing names of the schema are the ones tween() and the loader know
     std::set<std::string> eases;
     for (const Json& n : schema["$defs"]["key"]["properties"]["interp"]["anyOf"][1]["enum"])
@@ -1056,4 +1056,28 @@ TEST_CASE("spawn actions: at most kMaxQueuedSpawns wait for a frame, the rest ar
                             Json::parse(R"({"action":"spawn","prefab":"prefabs/spark.prefab.json"})"))
               .ok());
     CHECK(rig.world.feel().spawns.size() == 1);
+}
+
+TEST_CASE("anim clip: `generated` is kept verbatim, optional, and must be an object") {
+    const std::string tracks = R"("tracks":[])";
+    auto plain =
+        parse_anim_clip(Json::parse(R"({"format":"factoria.anim/1","duration":1,)" + tracks + "}"), "a.anim.json");
+    REQUIRE(plain.ok());
+    CHECK((*plain)->generated.is_null());
+
+    const Json gen = Json::parse(R"({"kind":"walk","params":{"speed":1.5},"rig":"prefabs/hero.prefab.json"})");
+    Json doc = Json::parse(R"({"format":"factoria.anim/1","duration":1,"tracks":[]})");
+    doc["generated"] = gen;
+    auto with = parse_anim_clip(doc, "a.anim.json");
+    REQUIRE_MESSAGE(with.ok(), with.error().message);
+    CHECK((*with)->generated == gen);
+    CHECK((*with)->generated.dump() == gen.dump());  // byte-stable
+
+    std::vector<ClipIssue> issues;
+    doc["generated"] = "walk";
+    CHECK_FALSE(parse_anim_clip(doc, "anim/x.anim.json", &issues).ok());
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/generated");
+    CHECK(issues[0].message.find("must be an object") != std::string::npos);
+    CHECK_FALSE(issues[0].hint.empty());
 }

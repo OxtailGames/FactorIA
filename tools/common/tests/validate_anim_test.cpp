@@ -359,3 +359,21 @@ TEST_CASE(
     REQUIRE(lonely);
     CHECK(lonely->message.find("lonely") != std::string::npos);
 }
+
+TEST_CASE("validate: a clip with a `generated` record passes, a `generated` that is not an object is named") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({"walk":"anim/walk.anim.json"})");
+    Json good = Json::parse(kGoodClip);
+    good["generated"] = Json::parse(R"({"kind":"walk","params":{"speed":1.5}})");
+    testing::write_all(dir / "anim/walk.anim.json", good.dump());
+    const ValidationReport r = validate_project(dir.string());
+    for (const auto& e : r.errors) MESSAGE(e.to_string());
+    CHECK(r.ok);
+    CHECK(r.warnings.empty());
+
+    good["generated"] = 5;
+    testing::write_all(dir / "anim/walk.anim.json", good.dump());
+    const ValidationReport bad = validate_project(dir.string());
+    CHECK_FALSE(bad.ok);
+    CHECK(find_in(bad.errors, "anim/walk.anim.json", "/generated") != nullptr);
+}

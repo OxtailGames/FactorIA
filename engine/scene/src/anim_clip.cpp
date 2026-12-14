@@ -741,7 +741,7 @@ Result<std::shared_ptr<const ClipAsset>> parse_anim_clip(const Json& json, std::
               "(schemas/anim.schema.json).");
         return fail();
     }
-    p.unknown_keys(json, "", {"$schema", "format", "doc", "duration", "loop", "tracks", "events"});
+    p.unknown_keys(json, "", {"$schema", "format", "doc", "duration", "loop", "tracks", "events", "generated"});
     if (auto it = json.find("format");
         it == json.end() || !it->is_string() || it->get<std::string>() != "factoria.anim/1")
         p.err("/format",
@@ -763,6 +763,15 @@ Result<std::shared_ptr<const ClipAsset>> parse_anim_clip(const Json& json, std::
         durationOk = false;
     }
     clip->duration = duration;
+    if (auto it = json.find("generated"); it != json.end()) {
+        if (!it->is_object())
+            p.err("/generated", "generated must be an object, got " + describe_json_value(*it),
+                  "Leave it out, or keep the object anim2d.generate wrote ({\"kind\": ..., \"params\": {...}}); the "
+                  "engine "
+                  "does not read it.");
+        else
+            clip->generated = *it;
+    }
     if (auto it = json.find("loop"); it != json.end()) {
         if (!it->is_boolean())
             p.err("/loop", "loop must be true or false, got " + describe_json_value(*it),

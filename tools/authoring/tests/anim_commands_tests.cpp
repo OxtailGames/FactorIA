@@ -688,3 +688,29 @@ TEST_CASE("anim.exposure reports a Bone2D driven past its angle limits") {
     CHECK(hit["t"].get<double>() == doctest::Approx(0.5));
     CHECK(hit["by"].get<double>() == doctest::Approx(30.0));
 }
+
+TEST_CASE("anim.* edits keep the `generated` record of a clip") {
+    TempProject p("generated");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    const Json gen = Json::parse(R"({"kind":"walk","params":{"speed":1.5},"rig":"prefabs/hero.prefab.json"})");
+    Json doc = read_file_json(p, kWalk);
+    doc["generated"] = gen;
+    {
+        std::ofstream out(p.dir / kWalk, std::ios::binary);
+        out << doc.dump(2);
+    }
+    auto at =
+        c.call("anim.add_track", Json{{"path", kWalk}, {"track", track("body", "rotation.z")}, {"entity", "hero"}});
+    REQUIRE_MESSAGE(at.ok, at.error.dump());
+    auto ev = c.call("anim.add_event", Json{{"path", kWalk}, {"t", 0.5}, {"name", "footstep"}});
+    REQUIRE_MESSAGE(ev.ok, ev.error.dump());
+    Json after = read_file_json(p, kWalk);
+    CHECK(after["tracks"].size() == 1);
+    CHECK(after["generated"] == gen);  // an edit does not mark or drop it (3D clips behave the same)
+    CHECK(c.call("anim.restore", at.result["undo"]["args"]).ok);
+    CHECK(read_file_json(p, kWalk)["generated"] == gen);
+}

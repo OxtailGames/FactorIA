@@ -33,6 +33,11 @@
       "default": true,
       "description": "true repeats the clip, false stops on its last pose and sends \"anim.finished\". An Animator state's own `loop` overrides it."
     },
+    "generated": {
+      "type": "object",
+      "description": "How a generator made this clip: written by anim2d.generate as {kind, params, rig, template, ...} so the clip can be regenerated. The engine ignores it at runtime; the anim.* commands keep it unchanged.",
+      "additionalProperties": true
+    },
     "tracks": {
       "type": "array",
       "description": "The animated fields. Two tracks may not drive the same field channel.",
