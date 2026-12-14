@@ -776,7 +776,8 @@ TEST_CASE("schemas/anim.schema.json lists what the loader accepts") {
     CHECK(schema["properties"]["format"]["const"] == "factoria.anim/1");
     std::set<std::string> top;
     for (auto& [k, v] : schema["properties"].items()) top.insert(k);
-    CHECK(top == std::set<std::string>{"$schema", "format", "doc", "duration", "loop", "tracks", "events", "generated"});
+    CHECK(top ==
+          std::set<std::string>{"$schema", "format", "doc", "duration", "loop", "tracks", "events", "generated"});
     // the easing names of the schema are the ones tween() and the loader know
     std::set<std::string> eases;
     for (const Json& n : schema["$defs"]["key"]["properties"]["interp"]["anyOf"][1]["enum"])
