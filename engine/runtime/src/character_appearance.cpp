@@ -454,7 +454,15 @@ struct CharacterAppearanceSystem {
         std::uint64_t sig = 0;
     };
 
-    static void mix(std::uint64_t& h, std::uint64_t v) { h = (h ^ v) * 0x100000001b3ULL; }
+    // Each word goes through the splitmix64 finalizer before FNV: a double such as 0.5 or 1.0 differs from another only in its top
+    // bits, which a plain FNV step never carries down, so two swapped weights could give the same signature.
+    static void mix(std::uint64_t& h, std::uint64_t v) {
+        v += 0x9e3779b97f4a7c15ULL;
+        v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
+        v ^= v >> 31;
+        h = (h ^ v) * 0x100000001b3ULL;
+    }
 
     // A hash of a Json value that allocates nothing (what SpriteSkin.bones and weights are made of); a value nested deeper than 16 levels
     // only counts its kind.
@@ -533,8 +541,11 @@ struct CharacterAppearanceSystem {
         }
         SpriteSkin* ls = world.get<SpriteSkin>(l.entity);
         if (!ls || !l.hasSkin || l.skinSig != art.sig) {
+            const bool artChanged =
+                ls && l.hasSkin;  // not a new layer: the art's skin changed, so a missing bone is said again
             if (!ls) ls = &world.add<SpriteSkin>(l.entity);
-            const SpriteSkin* as = world.get<SpriteSkin>(l.artEntity);  // after the add: it may move the table
+            SpriteSkin* as = world.get<SpriteSkin>(l.artEntity);  // after the add: it may move the table
+            if (artChanged) as->warned = ls->warned = false;
             set_if(ls->bones, as->bones);
             set_if(ls->weights, as->weights);
             set_if(ls->bindPose, as->bindPose);

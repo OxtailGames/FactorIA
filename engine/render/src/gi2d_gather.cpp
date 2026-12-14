@@ -356,8 +356,8 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
     world.each<Sprite>([&](Entity e, Sprite& s) {
         if (s.space == RenderSpace::Screen || !glows(s.emissive, s.emissiveIntensity)) return;
         if (!entity_active(world, fr, e) || !fr.mask.draws(world, e)) return;
-        if (character_rig_hidden(world, e))
-            return;  // a `<bone>_art` that a CharacterAppearance layer replaces is not drawn: it does not glow
+        if (character_sprite_hidden(world, e))
+            return;  // a dressed `frames` driver or a `<bone>_art` a layer replaces is not drawn: its layers glow instead
         const Color tinted = s.color * inherited_tint(world, fr, e);
         if (tinted.a <= 0.0f) return;
         const bool mapped = !s.emissiveMap.empty();

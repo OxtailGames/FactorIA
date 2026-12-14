@@ -1272,6 +1272,19 @@ TEST_CASE("character appearance rig: the layers of one art copy its skin when it
     step(w);
     CHECK(w.get<SpriteSkin>(r.headArt)->warned);
     CHECK(w.get<SpriteSkin>(cap)->warned);
+    // Two weights swapped (round numbers differ only in their top bits): the signature still changes, the layers follow, and the
+    // changed skin may warn again.
+    as = w.get<SpriteSkin>(r.headArt);
+    as->weights = Json::parse("[[0,0.5],[1,1.0],[0,1.0],[1,0.5]]");
+    step(w);
+    as = w.get<SpriteSkin>(r.headArt);
+    as->weights = Json::parse("[[0,1.0],[1,0.5],[0,0.5],[1,1.0]]");
+    step(w);
+    for (Entity l : {hair, cap}) {
+        CHECK(w.get<SpriteSkin>(l)->weights == w.get<SpriteSkin>(r.headArt)->weights);
+        CHECK_FALSE(w.get<SpriteSkin>(l)->warned);
+    }
+    CHECK_FALSE(w.get<SpriteSkin>(r.headArt)->warned);
     // A bind pose that is not finite is not bound: the layers lose the skin, as with skin_is_bound.
     w.get<SpriteSkin>(r.headArt)->bindPose[0] = std::numeric_limits<float>::quiet_NaN();
     REQUIRE_FALSE(skin_is_bound(w, r.headArt));

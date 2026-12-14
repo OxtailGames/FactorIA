@@ -167,7 +167,9 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   texture with no file: it stays flat; an un-recoloured layer shows the file and has them), plus the picture of the part (recoloured by the slot's ramp, with the same shared cache
   and limits as above). So **draw each part on the same canvas as the rig's own part**: the layer is drawn in that box, with that
   pivot. Because the layers are children of the bone, clips, `IK2D`, `SpringBones2D` and `Puppet2D` move them and a `Tint` or
-  `Flash` above reaches them; nothing is copied through the owner.
+  `Flash` above reaches them; nothing is copied through the owner. A `ShadowCaster2D` is not copied either: a `SpriteAlpha`
+  caster on a `<bone>_art` that layers replace casts no 2D GI shadow (its art is not drawn), so put the caster on the layers'
+  owner as a `Box` or `Polygon` shape if the dressed character must cast one.
   - **The prefab's art.** While at least one visible layer gives a picture to a bone, the prefab's `<bone>_art` of that bone is
     not drawn (a helmet that gives `head` a picture replaces the bare head; take the helmet off and the hair, or the bare art,
     is back). Its `Sprite` is not edited, so the saved scene and the prefab instance stay as they were, and the art is drawn

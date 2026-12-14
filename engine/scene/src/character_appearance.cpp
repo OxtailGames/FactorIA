@@ -33,6 +33,11 @@ bool character_rig_hidden(const World& world, Entity e) {
     return m && m->hidden;
 }
 
+bool character_sprite_hidden(const World& world, Entity e) {
+    const CharacterAppearance* c = world.get<CharacterAppearance>(e);
+    return (c && c->rt && c->rt->dressed) || character_rig_hidden(world, e);
+}
+
 namespace {
 // A {slot: name} object of the component into a map; a value that is not a string is a problem and is left out.
 void read_map(const Json& j, const char* field, std::map<std::string, std::string>& out,

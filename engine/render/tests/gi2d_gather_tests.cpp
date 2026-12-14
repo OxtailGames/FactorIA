@@ -1,5 +1,5 @@
 // What gi2d_gather takes from the sprites: a `<bone>_art` that a CharacterAppearance layer replaces (character_rig_hidden) is not drawn,
-// so it gives the 2D light neither emission nor a sprite-alpha shadow.
+// so it gives the 2D light neither emission nor a sprite-alpha shadow; nor does the Sprite of a dressed `frames` owner glow.
 #include "test_util.h"
 
 #include <string>
@@ -63,5 +63,12 @@ TEST_CASE("gi2d gather: an art that a rig layer hides gives no light and no shad
     CHECK(one.spriteCasters == 1);
     CHECK(one.emitVerts.size() * 2 == both.emitVerts.size());
     CHECK(one.occVerts.size() * 2 == both.occVerts.size());
-    (void)shown;
+    // The Sprite of a dressed `frames` CharacterAppearance only drives its animator (its layers glow): no light from it either. Its
+    // ShadowCaster2D stays (the base sheet's silhouette is the character's).
+    CharacterAppearance& ca = w.add<CharacterAppearance>(shown);
+    ca.rt->dressed = true;
+    Gi2dGather none;
+    gather(none);
+    CHECK(none.emissiveSprites == 0);
+    CHECK(none.spriteCasters == 1);
 }

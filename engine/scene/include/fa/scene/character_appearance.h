@@ -125,6 +125,9 @@ std::string character_texture_source(const World& world, const std::string& text
 std::uint64_t character_rig_block(const World& world, Entity e);
 // True when `e` is the prefab's own `<bone>_art` of a rig kit while a visible layer gives its bone a picture: the renderer skips it.
 bool character_rig_hidden(const World& world, Entity e);
+// True when the renderer does not draw `e`'s Sprite: the Sprite of a dressed CharacterAppearance in mode `frames` (it only drives its
+// SpriteAnimator; its layers show) or a hidden `<bone>_art` (character_rig_hidden). The 2D renderer and its GI ask the same question.
+bool character_sprite_hidden(const World& world, Entity e);
 
 // Dresses the entity from a character kit. Reflected as "CharacterAppearance".
 struct CharacterAppearance {
