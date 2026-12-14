@@ -5,6 +5,8 @@
 #include <set>
 
 #include "asset_test_helpers.h"
+#include "fa/core/fs.h"
+#include "fa/tooling/asset_source.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/validate.h"
 
@@ -164,6 +166,17 @@ TEST_CASE("recipes: slice_sheet records the source it was cut from; a sheet cut 
     CHECK(recipe_of_asset(p, "assets/raw.png")["command"] == "assets.rasterize_svg");
     regenerates_same_bytes(p, "assets/raw_grid.png");
     CHECK(p.manifest()["assets"]["assets/raw_grid.png"]["sheet"]["columns"] == 2);
+    {
+        // the new sheet carries its provenance inside the file too, so a copy in another project keeps it
+        auto bytes = fs::read_bytes(fs::path_to_utf8(p.file("assets/raw_grid.png")));
+        REQUIRE(bytes.ok());
+        auto embedded = read_png_source(*bytes);
+        REQUIRE_MESSAGE(embedded.ok(), embedded.error().message);
+        REQUIRE(embedded->has_value());
+        const Json& prov = (**embedded)["provenance"];
+        REQUIRE(prov.contains("notes"));
+        CHECK(prov["notes"].get<std::string>().find("Sliced from assets/raw.png") != std::string::npos);
+    }
 
     // grid mode with no new file: only the `sheet` is recorded, the image keeps the recipe it had
     p.ok("assets.slice_sheet", {{"path", "assets/raw.png"}, {"columns", 2}, {"rows", 1}});
