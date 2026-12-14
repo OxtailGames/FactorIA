@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.62](chang
 
 ## Unreleased
 
+- `TimeOfDay`: a component that keeps the hour of the game day (`time`, `dayLength`, `latitude`, `dayOfYear`, `north`) and every fixed step aims a `sun` and a `moon` directional Light (rotation, colour, intensity) from the real solar and lunar geometry, sets the ambient light, fog colour and the new `SceneSettings.skyStars`, `skyMoonDirection` and `skyMoonPhase`, and sends the game events `timeOfDay.hour`, `timeOfDay.sunrise` and `timeOfDay.sunset`. A `*.daycycle.json` (`cycle`) replaces the built-in day with curves over the hours 0..24 and named events. A value an author or a script edits while the system drives it is adopted as the new base. The sky does not draw the moon and stars yet. See docs/OUTDOORS.md.
+
 ## 0.63.0
 
 Character kits (M106.4-M106.5): a `CharacterAppearance` dresses a sprite-sheet character (`frames` kits) or a 2D rig (`rig` kits) from a kit of slots and items, with palette ramps, items that hide others, `kit.random`, `kit.check` and `kit.compose` (a sheet, or a prefab with the art baked in); the editor's Dress-up window dresses the selected entity, and `sprite.generate` draws small pixel-art pictures and rig parts from a seed.

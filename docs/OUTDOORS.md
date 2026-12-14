@@ -1,0 +1,102 @@
+# Outdoors: the time of day
+
+A game that happens outside has a sky that changes. This page covers the first part: a clock of the game day that moves the
+sun and the moon, brings out the stars, and changes the ambient light and the fog by the hour, with events scripts can
+listen to. Later parts (weather, wind) build on it and add their sections here.
+
+The code lives in `fa/scene/time_of_day.h` and `fa/scene/outdoor.h`. Everything below follows the game clock, never the wall
+clock: the same time at the same steps gives the same sky on every platform.
+
+## The `TimeOfDay` component
+
+Add one `TimeOfDay` to any entity (a world has ONE: the first active one drives, a second one is ignored with a warning).
+
+| Field | Meaning |
+|---|---|
+| `time` | The hour, 0..24 (6.5 = half past six in the morning). Saved with the scene. |
+| `dayLength` | Real seconds of game time per day. `0` = time stands still. Default 600. |
+| `latitude` | Degrees, -90..90. Sets how high the sun climbs and how long the days are. |
+| `dayOfYear` | 1..365. Sets the season and the moon's phase; it goes up by one each time the clock passes 24. |
+| `north` | World heading of north, degrees about +Y. 0 = north is -Z, east is +X. |
+| `sun`, `moon` | The entities whose directional `Light` are the sun and the moon. |
+| `cycle` | A `*.daycycle.json`. Empty = the built-in day. |
+
+Every fixed step the system (in the engine loop, next to the timeline) does this, in order:
+
+1. advances `time` by `dt / dayLength * 24` hours and sends the events of the hours it crossed;
+2. computes the direction of the sun and the moon (solar declination and hour angle from `latitude`, `dayOfYear` and `time`;
+   the moon from a 29.53-day phase counted from `dayOfYear`, day 1 being a new moon);
+3. aims `sun` and `moon` (their `Transform.rotation`; give them no rotated parent) and sets their `Light.color` and
+   `Light.intensity`;
+4. sets `SceneSettings.ambientLight`, `fogColor`, `skyStars`, `skyMoonDirection` and `skyMoonPhase`, and the settings a
+   cycle curve names (`fogDensity`, `skyExposure`, `cloudCoverage`).
+
+Setting `time` from a script or the editor moves the clock there; no event is sent for the hours it skips.
+
+`SceneSettings.skyStars` (0..1), `skyMoonDirection` and `skyMoonPhase` (0..1) can also be written by hand for a night that
+never changes. The physical sky does not draw the moon or the stars yet: today they are data for scripts and for the
+renderer of a later release.
+
+### The built-in day (no `cycle`)
+
+- The sun's intensity is the one you set on its `Light`, faded to 0 just below the horizon.
+- The sun's colour turns warm near the horizon, unless the renderer does it already (`SceneSettings.skyModel` physical with
+  `skyTintsSun` on, the default): then the colour stays as you set it.
+- The moon's intensity is the one you set on its `Light`, scaled by its phase, 0 by day and while it is below the horizon.
+- The ambient light and the fog colour you set are the colours of the day; at night they go dark and blue.
+- The stars come out as the sun sinks from 3 to 12 degrees below the horizon.
+
+### Your own edits are kept
+
+The system keeps the value the author chose for each thing it drives (the base) and the value it wrote last step. When what
+is in the world differs from what it wrote, a script or the editor changed it: that value becomes the new base. So you tune
+the sun's `Light.intensity` or the `ambientLight` as always, and the day scales from what you set. Weather will layer on the
+same base later (base, then time of day, then weather, then write; `fa/scene/outdoor.h`). A scene saved while the system is
+driving holds the values it wrote (the editor's time panel, a later package, will restore the authored ones before a save).
+
+## `*.daycycle.json`
+
+```json
+{
+  "version": 1,
+  "curves": {
+    "sunIntensity": [[0, 0], [5.5, 0], [7, 1], [17, 1], [19, 0], [24, 0]],
+    "sunColor": [[0, "#ffffff"], [6, "#ff9a5a"], [9, "#fff4e0"], [17, "#fff4e0"], [19, "#ff7a3a"], [24, "#ffffff"]],
+    "ambientLight": [[0, "#080c18"], [7, "#506080"], [12, "#8090b0"], [19, "#504860"], [24, "#080c18"]],
+    "fogDensity": [[0, 0.02], [8, 0.005], [24, 0.02]]
+  },
+  "events": [{ "hour": 6, "name": "dawn" }, { "hour": 21.5, "name": "closingTime" }]
+}
+```
+
+- The x axis of every curve is the hour, 0 to 24. Before the first key and after the last the value holds, so make the keys
+  at 0 and 24 equal for a day that joins up.
+- Scalar curves take every form of `Curve` (`[[hour, value], ...]`, `{"keys": ..., "interp": "smooth"}`, a number); colour
+  curves are gradients (`[[hour, "#rrggbb"], ...]`). At most 16 keys per curve, at most 256 events.
+- A curve gives the ABSOLUTE value of that hour and replaces the built-in curve of the same name. A name that is not in the
+  file keeps its built-in curve (or, for `fogDensity`, `skyExposure` and `cloudCoverage`, which have none, the authored
+  value).
+- Curve names: `sunIntensity`, `sunColor`, `moonIntensity`, `moonColor`, `ambientLight`, `fogColor`, `fogDensity`,
+  `skyExposure`, `cloudCoverage`, `skyStars`.
+- `events` send a game event with that name when the hour is crossed.
+
+A file with a problem is logged with its path and the JSON pointer of the first mistake (an unknown curve name gets a "did you
+mean"), and the built-in day is used. The file is read again when `cycle` changes and checked for changes every 60 steps (cached by path, modification time and size).
+
+## Events
+
+Game events (`world.on("timeOfDay.hour", e => ...)`), all with data `{hour}`:
+
+| Event | When |
+|---|---|
+| `timeOfDay.hour` | each whole hour crossed (hour 0..23) |
+| `timeOfDay.sunrise`, `timeOfDay.sunset` | the sun's elevation crosses 0 (none at a latitude and season where it never does) |
+| the cycle's names | the hour written in the cycle |
+
+A step that crosses several hours (a short `dayLength`, a long step) sends every one of them in time order, also past 24.
+At most 30 days of events are sent by one step.
+
+## Not here yet
+
+The editor's time panel, the JSON schema and project checks for `*.daycycle.json`, the moon and stars in the sky, weather
+and wind.

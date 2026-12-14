@@ -12,6 +12,7 @@
 #include "fa/scene/bones2d.h"
 #include "fa/scene/components.h"
 #include "fa/scene/postprocess.h"
+#include "fa/scene/time_of_day.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
@@ -45,8 +46,8 @@ TEST_CASE("components: under the full profile every built-in component type is r
         NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess, Puppet2D,
         RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList,
         ShadowCaster2D, Shape2D, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteFx, SpriteSkin,
-        StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, Timeline, Tint, Toggle, TouchButton,
-        TouchStick, Transform, Vfx, Video, Water2D>();
+        StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, TimeOfDay, Timeline, Tint, Toggle,
+        TouchButton, TouchStick, Transform, Vfx, Video, Water2D>();
     for (const std::string& n : missing) CHECK_MESSAGE(false, n, " is not registered under the full profile");
     CHECK(missing.empty());
 }
