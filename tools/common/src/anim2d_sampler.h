@@ -12,8 +12,8 @@
 namespace fa::assets_detail::a2d {
 
 inline constexpr double kPi = 3.14159265358979323846;
-inline double sn(double x) { return det::sin(x); }
-inline double cs(double x) { return det::cos(x); }
+inline double sn(double x) { return det::f64::sin(x); }
+inline double cs(double x) { return det::f64::cos(x); }
 inline double deg_of(double radians) { return radians * 180.0 / kPi; }
 inline double rad_of(double degrees) { return degrees * kPi / 180.0; }
 inline double round4(double v) {
