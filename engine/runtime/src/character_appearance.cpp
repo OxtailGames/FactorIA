@@ -8,6 +8,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
+#include "fa/scene/bones2d.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/character_kit.h"
 #include "fa/scene/sprite_animator.h"
@@ -56,6 +57,14 @@ struct CharacterAppearanceSystem {
                           const std::string& again = std::string()) {
         if (rt.warned.insert(again.empty() ? message : message + "\n" + again).second)
             FA_WARN("scene", "entity '{}': CharacterAppearance: {}", world.id_of(e), message);
+    }
+
+    // The same, but the text is made only when it is new (a message with a "did you mean" costs a format and a search: not in every frame).
+    template <class MakeMessage>
+    static void warn_once_lazy(World& world, CharacterAppearanceRuntime& rt, Entity e, const std::string& key,
+                               MakeMessage&& make_message) {
+        if (rt.warned.insert(key).second)
+            FA_WARN("scene", "entity '{}': CharacterAppearance: {}", world.id_of(e), make_message());
     }
 
     static bool layer_alive(const World& world, const CharacterLayerState& l) {
@@ -148,6 +157,8 @@ struct CharacterAppearanceSystem {
         it->second.lastUse = cache.pass_;
         out.texture = it->second.texture;
         out.recolorKey = key;
+        // The alpha of the recolour is the one of the file: a SpriteSkin outline on a layer traces the file (bones2d.cpp).
+        character_appearance_store(world).textureSources[out.texture] = sheet;
         out.texW = it->second.width;
         out.texH = it->second.height;
         out.sizeKnown = true;
@@ -277,14 +288,28 @@ struct CharacterAppearanceSystem {
 
     // ---- mode `rig`: one sprite `<bone>_art_<slot>` per picture of KitResolved::bones, under its bone ------------------------------
 
-    // The Bone2D entities under `e` by name (the first in hierarchy order wins), the engine's own layers left out.
-    static void collect_bones(const World& world, Entity e, std::unordered_map<std::string, Entity>& out) {
+    // The Bone2D entities under `e` by name (the first in hierarchy order wins), the engine's own layers left out. `order` lists the
+    // same bones in hierarchy order (parent before child, siblings in their order), which the layers are made in.
+    static void collect_bones(const World& world, Entity e, std::unordered_map<std::string, Entity>& out,
+                              std::vector<std::pair<std::string, Entity>>& order) {
         for (Entity c : world.children(e)) {
             if (world.info(c).streamedProxy) continue;
-            if (world.has<Bone2D>(c)) out.emplace(world.info(c).name, c);
-            collect_bones(world, c, out);
+            if (world.has<Bone2D>(c) && out.emplace(world.info(c).name, c).second)
+                order.emplace_back(world.info(c).name, c);
+            collect_bones(world, c, out, order);
         }
     }
+
+    // The entities under `e`, the engine's own layers included: the rig is looked at again when this changes.
+    static std::size_t count_entities(const World& world, Entity e) {
+        std::size_t n = 0;
+        for (Entity c : world.children(e)) n += 1 + count_entities(world, c);
+        return n;
+    }
+
+    // A rig that lacks a bone or a `<bone>_art` is looked at again every this many frames even when no entity came or went (a bone that was
+    // renamed), and at once when the number of entities under the owner changes.
+    static constexpr std::int32_t kRigRetryFrames = 60;
 
     // The prefab's own `<bone>_art` under `bone`: a child with a Sprite named `<name>_art`.
     static Entity find_art(const World& world, Entity bone, const std::string& name) {
@@ -310,48 +335,40 @@ struct CharacterAppearanceSystem {
         }
     }
 
-    // Brings the rig layers to rt.resolved.bones: keeps what is the same, rebuilds the picture that changed, destroys what went.
+    // Brings the rig layers to rt.resolved.bones: keeps what is the same, rebuilds the picture that changed, destroys what went. The
+    // layers are made in the order of the hierarchy (the prefab's order), so two parts of one `layer` keep it in the y sort's tie.
     static void reconcile_rig(World& world, CharacterAppearanceCache* cache, CharacterAppearanceRuntime& rt,
                               Entity owner) {
         std::unordered_map<std::string, Entity> bones;
-        collect_bones(world, owner, bones);
+        std::vector<std::pair<std::string, Entity>> order;
+        collect_bones(world, owner, bones, order);
         std::unordered_map<std::string, std::uint32_t> rankOf;  // slot -> 1 for the slot drawn first
         std::unordered_map<std::string, std::string> rampOf;
         for (std::size_t i = 0; i < rt.resolved.layers.size(); ++i) {
             rankOf[rt.resolved.layers[i].slot] = std::uint32_t(i + 1);
             rampOf[rt.resolved.layers[i].slot] = rt.resolved.layers[i].ramp;
         }
-        std::vector<std::string> boneNames;
-        for (const auto& [name, e] : bones) boneNames.push_back(name);
-        std::sort(boneNames.begin(), boneNames.end());
 
         const std::string rootId = world.id_of(owner);
         std::vector<CharacterLayerState> next;
         std::vector<Entity> hidden;
         rt.rigRetry = false;
-        for (const auto& [bone, parts] : rt.resolved.bones) {
-            const auto found = bones.find(bone);
-            if (found == bones.end()) {
-                warn_once(world, rt, owner,
-                          std::format("the kit \"{}\" dresses the bone '{}', which this entity does not have (a Bone2D "
-                                      "entity of that name under it): its pictures are not drawn. {}",
-                                      rt.kitPath, bone, did_you_mean(bone, boneNames)));
-                rt.rigRetry = true;
-                continue;
-            }
-            const Entity boneEntity = found->second;
+        for (const auto& [bone, boneEntity] : order) {
+            const auto wanted = rt.resolved.bones.find(bone);
+            if (wanted == rt.resolved.bones.end()) continue;
             const Entity art = find_art(world, boneEntity, bone);
             if (art.is_null()) {
-                warn_once(
-                    world, rt, owner,
-                    std::format("the bone '{}' has no child '{}_art' with a Sprite: the layers copy their place, size, "
-                                "pivot and draw order from it, so nothing is drawn for this bone.",
-                                bone, bone));
+                warn_once_lazy(world, rt, owner, "rig art\n" + bone, [&] {
+                    return std::format(
+                        "the bone '{}' has no child '{}_art' with a Sprite: the layers copy their place, size, pivot "
+                        "and draw order from it, so nothing is drawn for this bone.",
+                        bone, bone);
+                });
                 rt.rigRetry = true;
                 continue;
             }
-            hidden.push_back(art);
-            for (const KitBoneLayer& part : parts) {
+            bool artHidden = false;  // the art stays drawn unless this bone gets at least one layer
+            for (const KitBoneLayer& part : wanted->second) {
                 const KitItem* item = rt.kit->find_item(part.item);
                 if (!item) continue;
                 const std::string& ramp = rampOf[part.slot];
@@ -382,7 +399,24 @@ struct CharacterAppearanceSystem {
                     world.add<Sprite>(l.entity);
                 }
                 next.push_back(std::move(l));
+                if (!artHidden) {
+                    artHidden = true;
+                    hidden.push_back(art);
+                }
             }
+        }
+        // A bone the kit names that the owner does not have (the map is alphabetical: the messages come in a stable order).
+        for (const auto& [bone, parts] : rt.resolved.bones) {
+            if (bones.count(bone)) continue;
+            warn_once_lazy(world, rt, owner, "rig bone\n" + bone, [&] {
+                std::vector<std::string> boneNames;
+                for (const auto& [name, e] : order) boneNames.push_back(name);
+                std::sort(boneNames.begin(), boneNames.end());
+                return std::format("the kit \"{}\" dresses the bone '{}', which this entity does not have (a Bone2D "
+                                   "entity of that name under it): its pictures are not drawn. {}",
+                                   rt.kitPath, bone, did_you_mean(bone, boneNames));
+            });
+            rt.rigRetry = true;
         }
         for (const CharacterLayerState& gone : rt.rigLayers)
             if (!gone.entity.is_null() && world.alive(gone.entity) && !world.pending_destroy(gone.entity))
@@ -390,7 +424,34 @@ struct CharacterAppearanceSystem {
         rt.rigLayers = std::move(next);
         rt.hiddenArts = std::move(hidden);
         rt.kitReloaded = false;
+        rt.rigSeen = count_entities(world, owner);
+        rt.rigRetryFrames = 0;
         mark_rig(world, rt, owner);
+    }
+
+    // `dst = src` only when they differ: a string or a Json is not copied in every step for nothing.
+    template <class T>
+    static void set_if(T& dst, const T& src) {
+        if (!(dst == src)) dst = src;
+    }
+
+    // The SpriteSkin of the art on its layer: the same bones (by name: the layer hangs from the same bone as the art, so they resolve to
+    // the same entities), weights, outline and bind pose, so the layer deforms as the art does. Only while the art's skin is BOUND: a
+    // layer with bones and no bind pose would be bound by bind_pending_skins to the pose the bones have now (an animated one), not to the
+    // pose the art was authored in. An art that has no bound skin gives its layer none.
+    static void sync_skin(World& world, Entity layer, Entity art) {
+        const SpriteSkin* as = world.get<SpriteSkin>(art);
+        if (!as || !skin_is_bound(world, art)) {
+            if (world.has<SpriteSkin>(layer)) world.remove<SpriteSkin>(layer);
+            return;
+        }
+        SpriteSkin* ls = world.get<SpriteSkin>(layer);
+        if (!ls) ls = &world.add<SpriteSkin>(layer);
+        set_if(ls->bones, as->bones);
+        set_if(ls->weights, as->weights);
+        set_if(ls->bindPose, as->bindPose);
+        ls->outline = as->outline;
+        ls->outlineDetail = as->outlineDetail;
     }
 
     // The place and the look of the prefab's `<bone>_art` on every layer under it (the same fields as sync_layers copies from the
@@ -418,8 +479,8 @@ struct CharacterAppearanceSystem {
             s->skew = a->skew;
             s->lit = a->lit;
             s->lightLayers = a->lightLayers;
-            s->material = a->material;
-            s->materialParams = a->materialParams;
+            set_if(s->material, a->material);
+            set_if(s->materialParams, a->materialParams);
             s->emissive = a->emissive;
             s->emissiveIntensity = a->emissiveIntensity;
             s->rimColor = a->rimColor;
@@ -427,6 +488,12 @@ struct CharacterAppearanceSystem {
             s->rimWidth = a->rimWidth;
             s->normalFrom = a->normalFrom;
             s->normalStrength = a->normalStrength;
+            // The mesh of a deformable art (the grid the skin deforms, its offsets and colours).
+            s->meshColumns = a->meshColumns;
+            s->meshRows = a->meshRows;
+            set_if(s->vertexOffsets, a->vertexOffsets);
+            set_if(s->vertexColors, a->vertexColors);
+            sync_skin(world, l.entity, l.artEntity);
             // The layer sits where the art does (same parent, same local transform), so the renderer's y sort puts them at the same
             // place; the block of the store orders the layers of one character within it.
             Transform* t = world.get<Transform>(l.entity);
@@ -522,12 +589,15 @@ struct CharacterAppearanceSystem {
             changed = true;
         }
         // A layer entity that was destroyed by someone else (a script) is made again; so is a rig layer whose bone or `<bone>_art` went,
-        // and a rig that lacked a bone or an art is looked at again once per frame (its prefab may still be filling).
+        // and a rig that lacked a bone or an art is looked at again when the entities under the owner change, or every kRigRetryFrames
+        // frames (its prefab may still be filling).
         for (const CharacterLayerState& l : rt.layers)
             if (!layer_alive(world, l)) changed = true;
         for (const CharacterLayerState& l : rt.rigLayers)
             if (!layer_alive(world, l) || !world.alive(l.boneEntity) || !world.alive(l.artEntity)) changed = true;
-        if (rig && rt.rigRetry && checkFiles) changed = true;
+        if (rig && rt.rigRetry && checkFiles &&
+            (++rt.rigRetryFrames >= kRigRetryFrames || count_entities(world, e) != rt.rigSeen))
+            changed = true;
         // A picture that was recoloured, or that failed to be (recolorWanted), and has changed on disk is recoloured again.
         if (checkFiles && cache) {
             for (auto* layers : {&rt.layers, &rt.rigLayers})
@@ -603,6 +673,7 @@ struct CharacterAppearanceSystem {
                 if (cache->entries_.size() <= CharacterAppearanceCache::kMaxCached) break;
                 auto it = cache->entries_.find(key);
                 if (cache->host_) cache->host_->destroy_texture(it->second.texture);
+                character_appearance_store(world).textureSources.erase(it->second.texture);
                 cache->entries_.erase(it);
             }
         }

@@ -13,6 +13,7 @@
 #include "fa/core/image.h"
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/bones2d.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/character_kit.h"
 #include "fa/scene/serialize.h"
@@ -823,4 +824,294 @@ TEST_CASE("character appearance rig: a layer a script destroyed is made again, a
     step(w);
     CHECK(proxies(w, r.torso) == std::vector<std::string>{"torso_art_body"});
     CHECK(character_appearance_store(w).rigMarks.size() == 2);  // the torso layer and the torso art
+}
+
+// ---- mode `rig`: the art's SpriteSkin on the layers, and the life cycle of the rig (M106.4 P6c) ---------------------------------------------
+
+namespace {
+
+SkinBox box_of(const Sprite& s) {
+    return SkinBox{-s.pivot.x * s.size.x, -s.pivot.y * s.size.y, (1 - s.pivot.x) * s.size.x,
+                   (1 - s.pivot.y) * s.size.y};
+}
+
+// What rig2d.create writes on an art: a SpriteSkin on both bones and a grid (or an outline) to deform.
+void skin_art(World& w, Entity art, bool outline) {
+    Sprite* s = w.get<Sprite>(art);
+    s->meshColumns = 4;
+    s->meshRows = 4;
+    SpriteSkin& k = w.add<SpriteSkin>(art);
+    k.bones = Json::parse(R"(["torso","head"])");
+    k.outline = outline;
+    k.outlineDetail = 8;
+}
+
+// A picture of 8x2 pixels whose left half is transparent: an outline traced from it drops the cells there.
+void write_half_png(const char* name) {
+    Image img;
+    img.width = 8;
+    img.height = 2;
+    img.rgba.assign(8 * 2 * 4, 255);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 4; ++x) img.rgba[std::size_t(y * 8 + x) * 4 + 3] = 0;
+    const auto png = encode_png(img);
+    REQUIRE(fs::write_bytes(name, png.data(), png.size()).ok());
+}
+
+}  // namespace
+
+TEST_CASE("character appearance rig: a recoloured layer on a skinned art has the art's skin and traces the outline of "
+          "the picture file") {
+    RigProject p;
+    write_half_png("orig_head.png");
+    write_half_png("p_hair_a.png");
+    invalidate_sprite_outlines();
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    const RigEntities r =
+        make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"), Json::parse(R"({"hair":"brown"})"));
+    skin_art(w, r.headArt, true);
+    bind_pending_skins(w);
+    step(w, &cache);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE_FALSE(hair.is_null());
+    const Sprite* hs = w.get<Sprite>(hair);
+    REQUIRE(hs->texture.rfind("runtime:", 0) == 0);  // recoloured: not a file
+    const SpriteSkin* as = w.get<SpriteSkin>(r.headArt);
+    const SpriteSkin* ls = w.get<SpriteSkin>(hair);
+    REQUIRE(ls);
+    REQUIRE(skin_is_bound(w, hair));
+    CHECK(ls->bindPose == as->bindPose);
+    CHECK(ls->bones == as->bones);
+    CHECK(ls->outline);
+    CHECK(ls->outlineDetail == 8);
+    CHECK(hs->meshColumns == 4);
+    CHECK(character_texture_source(w, hs->texture) == "p_hair_a.png");
+    // The outline is the one of the file: no "could not be read", and the cells of the transparent half are left out.
+    SkinMesh layerMesh, artMesh;
+    std::string layerProblem = "x", artProblem = "x";
+    REQUIRE(build_skin_mesh(w, hair, *hs, box_of(*hs), layerMesh, &layerProblem));
+    REQUIRE(build_skin_mesh(w, r.headArt, *w.get<Sprite>(r.headArt), box_of(*w.get<Sprite>(r.headArt)), artMesh,
+                            &artProblem));
+    CHECK(layerProblem.empty());
+    CHECK(artProblem.empty());
+    CHECK(layerMesh.quads.size() == artMesh.quads.size());
+    CHECK(layerMesh.quads.size() > 0);
+    CHECK(layerMesh.quads.size() < std::size_t(layerMesh.columns * layerMesh.rows));
+    // A layer that is not recoloured shows the file itself.
+    w.get<CharacterAppearance>(r.root)->ramps = Json::object();
+    step(w, &cache);
+    CHECK(w.get<Sprite>(hair)->texture == "p_hair_a.png");
+    CHECK(character_texture_source(w, "p_hair_a.png") == "p_hair_a.png");
+    // The art loses its skin: the layer loses it too.
+    w.remove<SpriteSkin>(r.headArt);
+    step(w, &cache);
+    CHECK_FALSE(w.has<SpriteSkin>(hair));
+    invalidate_sprite_outlines();
+}
+
+TEST_CASE("character appearance rig: a skinned layer deforms like its art when a bone turns") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    skin_art(w, r.headArt, false);
+    bind_pending_skins(w);
+    step(w);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE(w.has<SpriteSkin>(hair));
+    const Sprite* as = w.get<Sprite>(r.headArt);
+    const Sprite* hs = w.get<Sprite>(hair);
+    SkinMesh restA, restL;
+    REQUIRE(build_skin_mesh(w, r.headArt, *as, box_of(*as), restA, nullptr));
+    REQUIRE(build_skin_mesh(w, hair, *hs, box_of(*hs), restL, nullptr));
+    w.get<Transform>(r.head)->rotation.z = 75.0f;
+    w.get<Transform>(r.torso)->rotation.z = 10.0f;
+    step(w);
+    SkinMesh a, l;
+    REQUIRE(build_skin_mesh(w, r.headArt, *as, box_of(*as), a, nullptr));
+    REQUIRE(build_skin_mesh(w, hair, *hs, box_of(*hs), l, nullptr));
+    REQUIRE(a.position.size() == l.position.size());
+    REQUIRE(a.position.size() == restA.position.size());
+    float moved = 0;
+    for (std::size_t i = 0; i < a.position.size(); ++i) {
+        CHECK(l.position[i].x == doctest::Approx(a.position[i].x));
+        CHECK(l.position[i].y == doctest::Approx(a.position[i].y));
+        moved = std::max(moved, std::abs(a.position[i].x - restA.position[i].x) +
+                                    std::abs(a.position[i].y - restA.position[i].y));
+    }
+    CHECK(moved > 0.05f);  // the mesh really did deform
+    for (std::size_t i = 0; i < restA.position.size(); ++i) {
+        CHECK(restL.position[i].x == doctest::Approx(restA.position[i].x));
+        CHECK(restL.position[i].y == doctest::Approx(restA.position[i].y));
+    }
+}
+
+TEST_CASE("character appearance rig: an art whose skin is not bound yet gives its layer no skin, so the layer is never "
+          "bound to an animated pose") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    skin_art(w, r.headArt, false);  // not bound: no bind pose yet
+    step(w);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE_FALSE(hair.is_null());
+    CHECK_FALSE(w.has<SpriteSkin>(hair));
+    // A clip has moved the bones before the skin is bound: the engine binds the ART (to the pose it has now), and the layer has no skin
+    // that bind_pending_skins could bind to it.
+    w.get<Transform>(r.head)->rotation.z = 80.0f;
+    bind_pending_skins(w);
+    REQUIRE(skin_is_bound(w, r.headArt));
+    CHECK_FALSE(w.has<SpriteSkin>(hair));
+    step(w);
+    REQUIRE(w.has<SpriteSkin>(hair));
+    CHECK(w.get<SpriteSkin>(hair)->bindPose == w.get<SpriteSkin>(r.headArt)->bindPose);
+    CHECK(w.get<SpriteSkin>(hair)->bindPose.size() == 12);
+}
+
+TEST_CASE("character appearance rig: the layers are made in the order of the hierarchy, and an art is hidden only "
+          "while its bone has a layer") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    // The torso comes before the head in the prefab (alphabetically the head would): its layer is the older entity.
+    CHECK(proxy(w, r.torso, "torso_art_body").index < proxy(w, r.head, "head_art_hair").index);
+    // A bone the kit has no picture for keeps its art drawn.
+    w.get<CharacterAppearance>(r.root)->items = Json::parse(R"({"hair":""})");
+    step(w);
+    CHECK_FALSE(character_rig_hidden(w, r.headArt));
+    CHECK(character_rig_hidden(w, r.torsoArt));
+}
+
+TEST_CASE("character appearance rig: a rig that lacks a bone is looked at again when its entities change or every 60 "
+          "frames, not in every frame") {
+    RigProject p;
+    World w;
+    const RigEntities r =
+        make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"), Json::object(), "rig.kit.json", false);
+    look(w);
+    const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(r.root)->rt;
+    REQUIRE(rt.rigRetry);
+    CHECK(rt.rigRetryFrames == 0);
+    for (int i = 1; i <= 5; ++i) {
+        look(w);
+        CHECK(rt.rigRetryFrames == i);  // nothing was rebuilt: the counter was not reset
+    }
+    CHECK(rt.warned.size() == 1);
+    for (int i = 0; i < 60; ++i) look(w);
+    CHECK(rt.rigRetryFrames < 60);  // looked at again after 60 frames
+    CHECK(rt.warned.size() == 1);   // and said once
+    const std::size_t seen = rt.rigSeen;
+    add_bone(w, r.torso, "hero_head", "head", {0, 2, 0}, 0, 2);
+    look(w);
+    CHECK(rt.rigSeen > seen);
+    CHECK_FALSE(rt.rigRetry);
+}
+
+TEST_CASE("character appearance rig: the mode changes with the kit file, in both directions") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    // The root also has the frames' driver (Sprite and animator) for the frames kit.
+    Sprite& s = w.add<Sprite>(r.root);
+    s.texture = "body.png";
+    w.add<SpriteAnimator>(r.root).clip = "walk";
+    CharacterAppearance& c = *w.get<CharacterAppearance>(r.root);
+    step(w);
+    REQUIRE(proxies(w, r.head) == std::vector<std::string>{"head_art_hair"});
+    REQUIRE(character_rig_hidden(w, r.headArt));
+    c.kit = "hero.kit.json";  // a frames kit
+    c.items = Json::parse(R"({"hair":"hair_long"})");
+    step(w);
+    CHECK(proxies(w, r.head).empty());
+    CHECK(proxies(w, r.torso).empty());
+    CHECK_FALSE(character_rig_hidden(w, r.headArt));
+    CHECK(character_appearance_store(w).rigMarks.empty());
+    CHECK(c.rt->rigLayers.empty());
+    CHECK(c.rt->dressed);
+    CHECK(layer(w, r.root, "hair") != kNullEntity);
+    c.kit = "rig.kit.json";
+    c.items = Json::parse(R"({"hair":"hair_a"})");
+    step(w);
+    CHECK(c.rt->layers.empty());
+    CHECK_FALSE(c.rt->dressed);
+    CHECK(layer(w, r.root, "hair").is_null());
+    CHECK(proxies(w, r.head) == std::vector<std::string>{"head_art_hair"});
+    CHECK(character_rig_hidden(w, r.headArt));
+}
+
+TEST_CASE("character appearance rig: a kit that changes on disk (another part picture, another ramp) is read again") {
+    RigProject p;
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    const RigEntities r =
+        make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"), Json::parse(R"({"hair":"brown"})"));
+    step(w, &cache);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE_FALSE(hair.is_null());
+    REQUIRE(host.made.size() == 1);
+    look(w, &cache);  // nothing changed: nothing is made again
+    CHECK(host.made.size() == 1);
+    CHECK(proxy(w, r.head, "head_art_hair") == hair);
+    // The same ramp name with other colours.
+    std::string kit = kRigKit;
+    kit.replace(kit.find("#102030"), 7, "#ff0000");
+    REQUIRE(fs::write_text("rig.kit.json", kit).ok());
+    bump(p, "rig.kit.json", 10);
+    look(w, &cache);
+    REQUIRE(host.made.size() == 2);
+    CHECK(host.made[1].rgba[1 * 4] == 0xff);
+    CHECK(proxy(w, r.head, "head_art_hair") == hair);
+    CHECK(character_texture_source(w, w.get<Sprite>(hair)->texture) == "p_hair_a.png");
+    // The part names another picture.
+    kit = kRigKit;
+    kit.replace(kit.find("p_hair_a.png"), 12, "p_hair_b.png");
+    REQUIRE(fs::write_text("rig.kit.json", kit).ok());
+    bump(p, "rig.kit.json", 20);
+    look(w, &cache);
+    CHECK(proxy(w, r.head, "head_art_hair") == hair);
+    CHECK(character_texture_source(w, w.get<Sprite>(hair)->texture) == "p_hair_b.png");
+    CHECK(w.get<CharacterAppearance>(r.root)->rt->rigLayers.size() == 2);
+    // Without a ramp the picture itself.
+    w.get<CharacterAppearance>(r.root)->ramps = Json::object();
+    step(w, &cache);
+    CHECK(w.get<Sprite>(hair)->texture == "p_hair_b.png");
+}
+
+TEST_CASE(
+    "character appearance rig: clearing the world with live layers, or destroying the owner, leaves nothing marked") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    REQUIRE(character_appearance_store(w).rigMarks.size() == 4);
+    w.clear();
+    CHECK(character_appearance_store(w).rigMarks.empty());
+    CHECK(character_appearance_store(w).all.empty());
+    // Entities that take the freed indices are neither layers nor hidden arts.
+    std::vector<Entity> fresh;
+    for (int i = 0; i < 12; ++i) {
+        const Entity e = w.create("e" + std::to_string(i), "e" + std::to_string(i));
+        w.add<Sprite>(e);
+        fresh.push_back(e);
+    }
+    for (Entity e : fresh) {
+        CHECK_FALSE(character_rig_hidden(w, e));
+        CHECK(character_rig_block(w, e) == 0);
+    }
+    step(w);
+    CHECK(character_appearance_store(w).rigMarks.empty());
+
+    // Destroying the owner takes its layers and its marks with it.
+    const RigEntities q = make_rig(w, "other", {}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    REQUIRE(character_appearance_store(w).rigMarks.size() == 4);
+    w.destroy(q.root);
+    w.flush();
+    step(w);
+    CHECK(character_appearance_store(w).rigMarks.empty());
+    CHECK(character_appearance_store(w).all.empty());
+    (void)r;
 }

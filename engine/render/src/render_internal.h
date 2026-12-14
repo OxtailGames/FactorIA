@@ -1091,8 +1091,9 @@ struct QuadItem {
     int layer = 0;
     float secondary = 0;  // larger = drawn earlier
     // Items of one layer and secondary key: the smaller `block` is drawn first, then the smaller seq. 0 for everything but the layers
-    // of a CharacterAppearance, whose block is (owner index + 1) << 32 | slot rank + 1: the layers of one character stay together
-    // and in the order of their slots, whatever the position, rotation or scale of the entity.
+    // of a CharacterAppearance, whose block is (owner index + 1) << 32 | slot rank (rank 1 = the slot drawn first): the layers of one
+    // character stay together and in the order of their slots, whatever the position, rotation or scale of the entity. Both modes: the
+    // `frames` layers (children of the owner) and the `rig` layers (children of their bones, the block read from the store's rigMarks).
     std::uint64_t block = 0;
     std::uint32_t seq = 0;
     std::uint32_t firstVert = 0;
