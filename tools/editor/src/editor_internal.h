@@ -42,6 +42,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
+#include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
@@ -1208,6 +1209,14 @@ public:
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
     LevelGenCaller level_gen_caller();
+    // Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): View > Dress-up dresses the selected entity's
+    // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` undo step.
+    DressupCaller dressup_caller();
+    void draw_dressup_panel();
+    void dressup_refresh(const std::string& id, const CharacterAppearance& c);
+    bool dressup_set_fields(const std::string& what, const Json& fields);
+    bool dressup_bake_now(std::string* error = nullptr);
+    void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();
     void level_gen_write(
@@ -1541,10 +1550,12 @@ public:
     bool resetLayout_ = false;
     bool layoutBuilt_ = false;
     // Which panels are open is saved with the layout (a [FactorIAEditor][Panels] section of the same ini file).
-    int panelMask_ =
-        -1;  // the mask last seen; -1 = not yet (the first frame after the ini is read does not count as a change)
-    int panels_mask() const;
-    void set_panels_mask(int mask);
+    // One bit per closable panel, in the order of panels_mask(): 64 bits, so a panel past the 32nd does not land on a sign bit.
+    std::uint64_t panelMask_ =
+        0;  // the mask last seen (valid when panelMaskKnown_: the first frame after the ini is read does not count as a change)
+    bool panelMaskKnown_ = false;
+    std::uint64_t panels_mask() const;
+    void set_panels_mask(std::uint64_t mask);
     void register_layout_settings();
     const char* pendingFocus_ = nullptr;
 
@@ -1650,6 +1661,8 @@ public:
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
          showTilemapTool_ = false;
     bool showLevelGen_ = false;
+    bool showDressup_ = false;
+    DressupUi dressup_;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
     std::string levelGenKeepName_ = "generated", levelGenSavePath_ = "levels/generated.json", levelGenMessage_;
@@ -2404,6 +2417,7 @@ public:
     void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
+    void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare

@@ -822,7 +822,7 @@ bool Editor::boot(const std::string& dirIn) {
         gfxUp_ = true;
     }
     ui::setup(iniPath_.empty() ? nullptr : iniPath_.c_str());
-    panelMask_ = -1;
+    panelMaskKnown_ = false;
     register_layout_settings();
     // sokol_app hands back the last pasted text when the clipboard holds no text (a picture): ImGui would paste that
     // again, and the AI panel's Ctrl+V would never see an empty clipboard and attach the picture.
@@ -1878,6 +1878,7 @@ void Editor::step_history(bool forward) {
         {"$clip", &Editor::anim_apply_clip_undo},     // anim_panel.cpp
         {"$clip3d", &Editor::anim3d_apply_undo},      // anim3d_panel.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},        // bone_autorig.cpp
+        {"$kit", &Editor::kit_apply_undo},            // dressup_panel.cpp
         {"$image", &Editor::image_apply_undo},        // image_panel.cpp
         {"$vector", &Editor::vector_apply_undo},      // vector_panel.cpp
         {"$sound", &Editor::sound_apply_undo},        // sound_panel.cpp
@@ -1966,29 +1967,29 @@ void Editor::open_screenshots_folder() {
 // ------------------------------------------------------------------------------------------
 // Layout and top-level UI
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
-int Editor::panels_mask() const {
+std::uint64_t Editor::panels_mask() const {
     const bool flags[] = {
         showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
         showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_};
-    int mask = 0;
+        showTable_,       showDressup_};
+    std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
-        if (flags[i]) mask |= 1 << i;
+        if (flags[i]) mask |= std::uint64_t(1) << i;
     return mask;
 }
 
-void Editor::set_panels_mask(int mask) {
+void Editor::set_panels_mask(std::uint64_t mask) {
     bool* flags[] = {
         &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
         &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_};
-    for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
+        &showTable_,       &showDressup_};
+    for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
 // The layout file also says which panels are open: a closed panel stays closed the next time the editor opens. The handler
@@ -2003,11 +2004,11 @@ void Editor::register_layout_settings() {
     };
     h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, void*, const char* line) {
         Editor* ed = static_cast<Editor*>(handler->UserData);
-        int mask = 0;
+        unsigned long long mask = 0;
         float h = 0;
         char view[32] = {0};
-        if (std::sscanf(line, "Open=%d", &mask) == 1)
-            ed->set_panels_mask(mask);
+        if (std::sscanf(line, "Open=%llu", &mask) == 1)
+            ed->set_panels_mask(std::uint64_t(mask));
         else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
             ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
         else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
@@ -2015,8 +2016,9 @@ void Editor::register_layout_settings() {
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
         const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%d\nAiInputHeight=%.0f\nViewportView=%s\n\n", handler->TypeName,
-                     ed->panels_mask(), ed->aiInputH_, debug_view_name(ed->viewportView_));
+        out->appendf("[%s][Panels]\nOpen=%llu\nAiInputHeight=%.0f\nViewportView=%s\n\n", handler->TypeName,
+                     static_cast<unsigned long long>(ed->panels_mask()), ed->aiInputH_,
+                     debug_view_name(ed->viewportView_));
     };
     ImGui::AddSettingsHandler(&h);
 }
@@ -2134,9 +2136,10 @@ void Editor::build_ui() {
         resetLayout_ = false;
     }
     {  // a panel opened or closed (its X, the Window menu): the ini file is written soon, with the layout
-        const int mask = panels_mask();
-        if (panelMask_ >= 0 && mask != panelMask_) ImGui::MarkIniSettingsDirty();
+        const std::uint64_t mask = panels_mask();
+        if (panelMaskKnown_ && mask != panelMask_) ImGui::MarkIniSettingsDirty();
         panelMask_ = mask;
+        panelMaskKnown_ = true;
     }
     ImGui::DockSpace(dockId, ImVec2(0, 0), ImGuiDockNodeFlags_None);
     ImGui::End();
@@ -2163,6 +2166,7 @@ void Editor::build_ui() {
             draw_postfx_panel();
         else if (postFx_.bypassSet)
             postfx_release();  // the panel was closed: the picture gets its stack back
+        if (showDressup_) draw_dressup_panel();
         if (showLevelGen_)
             draw_level_gen_panel();
         else if (levelGen_.running())
