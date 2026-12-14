@@ -143,6 +143,18 @@ SceneFxPlan SceneFx::plan(World& world, const CameraInfo& cam, const PostStack& 
     if (stack.has(PostEffect::DepthOfField)) {
         p.nearPx = std::clamp(finite_or(f.depthOfFieldNearBlur, 0.0f), 0.0f, kMaxBlurDesignPx) * scale;
         p.farPx = std::clamp(finite_or(f.depthOfFieldFarBlur, 0.0f), 0.0f, kMaxBlurDesignPx) * scale;
+        p.tilt = f.depthOfFieldMode == DepthOfFieldMode::TiltShift;
+        if (p.tilt) {
+            // The band is a share of the screen height; the one blur is depthOfFieldFarBlur, and it is always a "far" one (a blurred pixel
+            // never spreads over a sharper one), so the near blur is not used.
+            p.nearPx = 0.0f;
+            p.tiltCenter = std::clamp(finite_or(f.depthOfFieldTiltCenter, 0.5f), 0.0f, 1.0f);
+            p.tiltBand = std::clamp(finite_or(f.depthOfFieldTiltBand, 0.15f), 0.0f, 1.0f);
+            p.tiltFalloff = std::clamp(finite_or(f.depthOfFieldTiltFalloff, 0.35f), 0.01f, 2.0f);
+            const float rad = std::clamp(finite_or(f.depthOfFieldTiltAngle, 0.0f), -180.0f, 180.0f) * (kPi / 180.0f);
+            p.tiltCos = std::cos(rad);
+            p.tiltSin = std::sin(rad);
+        }
         const float base = std::clamp(finite_or(f.depthOfFieldFocusDistance, 10.0f), kMinFocus, kMaxFocus);
         // The autofocus: the view depth of the target, when it is in front of the camera.
         float wanted = base;
@@ -323,11 +335,19 @@ void SceneFx::release() {
 #pragma warning(push)
 #pragma warning(disable : 4324)
 #endif
-int SceneFx::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SceneFxPlan& plan,
+int SceneFx::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SceneFxPlan& planIn,
                         const PostRect& rectIn, int picW, int picH, ResourceId game, gpu::View srcTex,
-                        const BloomTarget& dst, const PrepassRef& prepass, const VelocityRef& velocity, int* drawCalls,
-                        const std::string& job) {
-    if (!plan.any() || !prepass.valid()) return 0;
+                        const BloomTarget& dst, const PrepassRef& prepass, const VelocityRef& velocity,
+                        gpu::View noDepth, int* drawCalls, const std::string& job) {
+    // Without a prepass the motion blur and the depth mode of the depth of field have nothing to read; the tiltShift mode reads none.
+    SceneFxPlan plan = planIn;
+    const bool hasDepth = prepass.valid();
+    if (!hasDepth) {
+        plan.motion = false;
+        if (!plan.tilt || !noDepth.id) plan.dof = false;
+    }
+    if (!plan.any()) return 0;
+    const bool tiltOnly = plan.dof && plan.tilt;  // the circle of confusion of the depth of field reads no prepass
     const Rect rect = rect_of(rectIn, picW, picH);
     if (rect.w < 1 || rect.h < 1) return 0;
     if (!ready(gpu)) return 0;
@@ -479,6 +499,13 @@ int SceneFx::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, 
         u.rc[1] = ruv.y;
         u.rc[2] = ruv.w;
         u.rc[3] = ruv.h;
+        u.tilt[0] = plan.tilt ? 1.0f : 0.0f;
+        u.tilt[1] = plan.tiltCenter;
+        u.tilt[2] = plan.tiltBand;
+        u.tilt[3] = plan.tiltFalloff;
+        u.tilt2[0] = plan.tiltCos;
+        u.tilt2[1] = plan.tiltSin;
+        u.tilt2[2] = float(rw) / float(rh);  // the band is measured in screen heights, so a turned band keeps its shape
         u.c[0] = plan.focus;
         u.c[1] = plan.halfRange;
         u.c[2] = plan.nearPx;
@@ -490,11 +517,23 @@ int SceneFx::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, 
         u.g[0] = std::max(radius, 0.5f);
         u.g[1] = float(hw);
         u.g[2] = float(hh);
-        add("dof-down", {game, pre}, {halfA}, [=](const PassContext& c) {
+        // The depth of the prepass, or (tiltShift) the view the shader declares and does not read.
+        const auto depthView = [prepassRef, tiltOnly, noDepth](const PassContext& c) {
+            if (tiltOnly) return noDepth;
             const Target* pt = prepassRef.target(c);
-            if (!pt || !srcTex.id) return;
-            if (draw_fullscreen(pass_list(c, *g), *self, *g, Prog::Down, into_scratch(c, halfA, "dof-down"), srcTex,
-                                pt->texView, gpu::View{}, &u, sizeof(u), nullptr))
+            return pt ? pt->texView : gpu::View{};
+        };
+        std::vector<ResourceId> downReads{game};
+        std::vector<ResourceId> compositeReads{game, halfB};
+        if (!tiltOnly) {
+            downReads.push_back(pre);
+            compositeReads.push_back(pre);
+        }
+        add("dof-down", downReads, {halfA}, [=](const PassContext& c) {
+            const gpu::View pv = depthView(c);
+            if (!pv.id || !srcTex.id) return;
+            if (draw_fullscreen(pass_list(c, *g), *self, *g, Prog::Down, into_scratch(c, halfA, "dof-down"), srcTex, pv,
+                                gpu::View{}, &u, sizeof(u), nullptr))
                 ++*drawCalls;
         });
         add("dof-gather", {halfA}, {halfB}, [=](const PassContext& c) {
@@ -502,12 +541,12 @@ int SceneFx::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, 
                                 gpu::View{}, gpu::View{}, tex(c, halfA), &u, sizeof(u), nullptr))
                 ++*drawCalls;
         });
-        add("dof-composite", {game, pre, halfB}, {scratch}, [=](const PassContext& c) {
-            const Target* pt = prepassRef.target(c);
-            if (!pt || !srcTex.id) return;
+        add("dof-composite", compositeReads, {scratch}, [=](const PassContext& c) {
+            const gpu::View pv = depthView(c);
+            if (!pv.id || !srcTex.id) return;
             if (!draw_fullscreen(pass_list(c, *g), *self, *g, Prog::Composite,
-                                 into_scratch(c, scratch, "dof-composite"), srcTex, pt->texView, tex(c, halfB), &u,
-                                 sizeof(u), nullptr))
+                                 into_scratch(c, scratch, "dof-composite"), srcTex, pv, tex(c, halfB), &u, sizeof(u),
+                                 nullptr))
                 return;
             *scratchReady = true;
             ++*drawCalls;

@@ -52,6 +52,9 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
     std::uint32_t read = forceEffects;
     if (cam.postStack) {
         std::uint32_t drawn = cam.postStack->mask & post_drawn_mask();  // an effect that is not drawn reads nothing
+        // The depth of field in tiltShift mode blurs by the screen position: it reads no depth (it also runs on a 2D scene and on a
+        // frame with no 3D mesh).
+        if (post_dof_tilt(*cam.postStack)) drawn &= ~(1u << int(PostEffect::DepthOfField));
         // The outline reads the prepass in depth mode only, and only when it has a width and an opacity (post_fx.h).
         const std::uint32_t outlineBit = 1u << int(PostEffect::Outline);
         if ((drawn & outlineBit) != 0 && !make_post_fx(*cam.postStack, frame, designScale).outline_depth())

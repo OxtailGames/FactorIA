@@ -72,6 +72,10 @@ constexpr bool post_effect_needs_depth(PostEffect e) {
            e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Outline ||
            e == PostEffect::TemporalAA;
 }
+// The depth of field reads the prepass only in its depth mode: in tiltShift mode the blur comes from the screen position (post_dof_tilt).
+inline bool post_dof_tilt(const PostStack& s) {
+    return s.has(PostEffect::DepthOfField) && s.fx.depthOfFieldMode == DepthOfFieldMode::TiltShift;
+}
 constexpr bool post_effect_needs_normals(PostEffect e) {
     return e == PostEffect::Ssao || e == PostEffect::Ssr || e == PostEffect::Outline;
 }

@@ -43,6 +43,11 @@ enum class SsaoQuality : std::int32_t { Low, Medium, High, Ultra };
 // own motion only, from the depth.
 enum class MotionBlurMode : std::int32_t { Object, Camera };
 
+// PostProcess.depthOfFieldMode: where the blur of the depth of field comes from. Depth: the distance of what is drawn from the focus
+// (needs the depth prepass, 3D meshes); TiltShift: the distance of the screen position from a band (the diorama look; no depth, so it
+// also blurs 2D scenes and a frame that has no prepass).
+enum class DepthOfFieldMode : std::int32_t { Depth, TiltShift };
+
 // PostProcess.paletteDither: the ordered dither that spreads the palette's colours over the picture (docs/rendering/
 // RENDERING_POSTPROCESS.md, "The palette"). The names are the ordered methods of fa/core/dither.h in the same order; the error-diffusion
 // ones (floydSteinberg, atkinson, ...) are sequential, so they are image tools only.
@@ -251,6 +256,15 @@ struct PostProcess {
     float depthOfFieldNearBlur = 6.0f;    // largest blur in design pixels in front of the focus
     float depthOfFieldFarBlur = 8.0f;     // largest blur in design pixels behind the focus
     bool depthOfFieldBokeh = true;        // true: a disc blur where bright points become discs; false: a smooth blur
+    DepthOfFieldMode depthOfFieldMode =
+        DepthOfFieldMode::Depth;  // depth: from the depth of the scene; tiltShift: from the screen position
+    float depthOfFieldTiltCenter =
+        0.5f;  // tiltShift: the height of the middle of the sharp band on the screen (0 top .. 1 bottom)
+    float depthOfFieldTiltBand =
+        0.15f;  // tiltShift: half the height of the band that stays fully sharp, as a share of the screen height
+    float depthOfFieldTiltAngle = 0.0f;  // tiltShift: the rotation of the band in degrees (clockwise on the screen)
+    float depthOfFieldTiltFalloff =
+        0.35f;  // tiltShift: the distance past the band, in screen heights, over which the blur grows to its largest
 
     // --- temporalAA: antialiasing from the frames before (M76) -------------------------------------------------------------------
     // Drawn by renderer_taa.h on every backend (render.supports temporalAA): the jittered picture blended with the camera's history.

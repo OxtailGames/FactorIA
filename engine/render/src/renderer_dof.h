@@ -44,6 +44,14 @@ struct VelocityRef;
 // neither effect is on.
 struct SceneFxPlan {
     bool dof = false;
+    // PostProcess.depthOfFieldMode tiltShift: the circle of confusion comes from the screen position (a band of the picture), so the passes
+    // read no prepass. The band: its middle, half height and falloff are shares of the screen height, `tiltCos`, `tiltSin` its direction.
+    bool tilt = false;
+    float tiltCenter = 0.5f;
+    float tiltBand = 0.15f;
+    float tiltFalloff = 0.35f;
+    float tiltCos = 1.0f;
+    float tiltSin = 0.0f;
     float focus = 10.0f;     // focus distance of this frame in world units (the autofocus already applied)
     float halfRange = 2.5f;  // half of the sharp band around `focus`
     float nearRamp = 10.0f;  // world units over which the blur in front of the band grows to its largest
@@ -90,13 +98,15 @@ public:
                      std::uint64_t serial, float dt, float designScale, const Mat4& prevViewProj, bool prevValid);
 
     // Declares the passes of one camera in `graph`: after the passes that draw `game` (the imported resource of the picture, texture view
-    // `srcTex`), before bloom. `rect`: the camera's rectangle of the picture (picW x picH); `prepass`: its prepass (invalid: nothing is drawn,
-    // the effects need the depth); `dst`: where the result goes, as the bloom's (BloomTarget). Each pass adds one to *drawCalls when it runs.
+    // `srcTex`), before bloom. `rect`: the camera's rectangle of the picture (picW x picH); `prepass`: its prepass (invalid: the motion blur and
+    // the depth mode of the depth of field are not drawn, they need the depth; the tiltShift mode does not); `dst`: where the result goes, as the bloom's (BloomTarget). Each pass adds one to *drawCalls when it runs.
     // `velocity`: the velocity image of the camera (PostPlan::velocity; invalid when none was drawn: the blur is the camera-only one).
     // Returns the number of passes declared (0: nothing is drawn: no effect, no prepass, shaders or targets the GPU cannot make; logged once).
+    // `noDepth`: any 2D texture view (the white texture), bound where the shader declares the prepass and the tiltShift mode does not read it.
     int add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SceneFxPlan& plan,
                    const PostRect& rect, int picW, int picH, ResourceId game, gpu::View srcTex, const BloomTarget& dst,
-                   const PrepassRef& prepass, const VelocityRef& velocity, int* drawCalls, const std::string& job);
+                   const PrepassRef& prepass, const VelocityRef& velocity, gpu::View noDepth, int* drawCalls,
+                   const std::string& job);
 
     // One full-screen copy of `src` (a texture view of the picture's format) into the pass `pd`; when `part` is not
     // null only into that rectangle (x, y, w, h in pixels of the destination: a camera's rectangle of the picture). The

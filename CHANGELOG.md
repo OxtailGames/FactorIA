@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.62](chang
 
 ## Unreleased
 
+- `PostProcess.depthOfFieldMode` `tiltShift` (the diorama look): the depth of field blurs by where a pixel is on the screen, the distance from a band (`depthOfFieldTiltCenter`, `depthOfFieldTiltBand`, `depthOfFieldTiltAngle`, `depthOfFieldTiltFalloff`; the largest blur is `depthOfFieldFarBlur`), not by depth. It asks for no depth prepass, so it also blurs 2D scenes and frames with no 3D mesh. `depth` stays the default and draws as before.
+
 ## 0.63.0
 
 Character kits (M106.4-M106.5): a `CharacterAppearance` dresses a sprite-sheet character (`frames` kits) or a 2D rig (`rig` kits) from a kit of slots and items, with palette ramps, items that hide others, `kit.random`, `kit.check` and `kit.compose` (a sheet, or a prefab with the art baked in); the editor's Dress-up window dresses the selected entity, and `sprite.generate` draws small pixel-art pictures and rig parts from a seed.
