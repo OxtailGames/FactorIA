@@ -8,6 +8,8 @@
 
 #include "anim2d_internal.h"
 #include "asset_test_helpers.h"
+#include "fa/authoring/authoring.h"
+#include "fa/runtime/engine.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/components.h"
 #include "rig2d_internal.h"
@@ -148,7 +150,8 @@ void check_limits(const Json& clip, const std::string& templateId) {
 
 }  // namespace
 
-TEST_CASE("anim2d.generate walk and run: a side humanoid strides on its IK2D foot targets, loops close, same call same bytes") {
+TEST_CASE("anim2d.generate walk and run: a side humanoid strides on its IK2D foot targets, loops close, same call same "
+          "bytes") {
     Gen p;
     p.rig("humanoid_side");
     const Json r = p.made("walk");
@@ -319,7 +322,8 @@ TEST_CASE("anim2d.generate: a front humanoid bobs and sways, a quadruped moves f
         const Json& keys = (*find_track(quad, target, "position.y"))["keys"];
         int swingStart = -1;
         for (int i = 0; i < int(keys.size()) - 1; ++i)
-            if (swingStart < 0 && keys[i]["value"].get<double>() > keys[0]["value"].get<double>() + 1e-3) swingStart = i;
+            if (swingStart < 0 && keys[i]["value"].get<double>() > keys[0]["value"].get<double>() + 1e-3)
+                swingStart = i;
         firstFront.insert(swingStart);
     }
     CHECK(firstFront.size() >= 2);
@@ -334,7 +338,8 @@ TEST_CASE("anim2d.generate: a front humanoid bobs and sways, a quadruped moves f
     for (const char* leg : {"leg_lower_l", "leg_lower_r", "arm_lower_l", "arm_lower_r"})
         for (const Json& t : noik["tracks"])
             if (t["field"] == "rotation.z" && t["path"].get<std::string>().find(leg) != std::string::npos &&
-                t["path"].get<std::string>().size() == t["path"].get<std::string>().rfind(leg) + std::string(leg).size())
+                t["path"].get<std::string>().size() ==
+                    t["path"].get<std::string>().rfind(leg) + std::string(leg).size())
                 ++legTracks;
     CHECK(legTracks == 4);
 
@@ -412,8 +417,8 @@ TEST_CASE("anim2d.generate idle, breath and blink") {
     // eye bones: an eyelid bone is flattened instead
     Json prefab = prefab_of(*find_rig2d_template("humanoid_side"), false);
     prefab["entity"]["children"][0]["children"][0]["children"][0]["children"][0]["children"][0]["children"].push_back(
-        Json::object({{"name", "eyelid_l"},
-                      {"components", Json::object({{"Bone2D", Json::object({{"length", 0.2}})}})}}));
+        Json::object(
+            {{"name", "eyelid_l"}, {"components", Json::object({{"Bone2D", Json::object({{"length", 0.2}})}})}}));
     write_all(e.file("prefabs/eyes.prefab.json"), prefab.dump(2));
     auto eyes = read_rig2d(e.dir, "prefabs/eyes.prefab.json", std::string("humanoid_side"));
     REQUIRE_MESSAGE(eyes.ok(), eyes.error().message);
@@ -425,7 +430,8 @@ TEST_CASE("anim2d.generate idle, breath and blink") {
     check_parses(*lids);
 }
 
-TEST_CASE("anim2d.generate records a recipe: assets.regenerate remakes the clip after the rig changes; undo puts it back") {
+TEST_CASE(
+    "anim2d.generate records a recipe: assets.regenerate remakes the clip after the rig changes; undo puts it back") {
     Gen p;
     p.rig("humanoid_side");
     const Json r = p.made("walk", {{"stride", 0.8}});
@@ -441,7 +447,8 @@ TEST_CASE("anim2d.generate records a recipe: assets.regenerate remakes the clip 
     const std::string before = read_all(p.file("anim/hero_walk.anim.json"));
     Json prefab = prefab_of(*find_rig2d_template("humanoid_side"), true);
     std::function<void(Json&)> stretch = [&](Json& n) {
-        if (n.contains("components") && n["components"].contains("Bone2D") && n["name"].get<std::string>().rfind("leg_", 0) == 0)
+        if (n.contains("components") && n["components"].contains("Bone2D") &&
+            n["name"].get<std::string>().rfind("leg_", 0) == 0)
             n["components"]["Bone2D"]["length"] = n["components"]["Bone2D"]["length"].get<double>() * 1.5;
         if (n.contains("children"))
             for (Json& c : n["children"]) stretch(c);
@@ -468,4 +475,101 @@ TEST_CASE("anim2d.generate records a recipe: assets.regenerate remakes the clip 
     Json missing = {{"rig", "prefabs/none.prefab.json"}, {"kind", "walk"}, {"out", "anim/none.anim.json"}};
     CHECK_FALSE(p.call("anim2d.generate", missing).ok);
     CHECK_FALSE(p.exists("anim/none.anim.json"));
+}
+
+TEST_CASE("anim2d.generate walk and run: the hips sink enough that every planted foot reaches the ground") {
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    const double H = 10.0, L = (t.find("leg_upper_l")->length + t.find("leg_lower_l")->length) * H;
+    const double restY = (1.0 - t.find("hips")->y) * H;
+    for (const char* kind : {"walk", "run"})
+        for (const double stride : {-1.0, 1.5}) {
+            Gen p;
+            p.rig("humanoid_side");
+            Json params = Json::object();
+            if (stride > 0) params["stride"] = stride;
+            p.made(kind, params);
+            const Json clip = p.clip(std::string("anim/hero_") + kind + ".anim.json");
+            const Json* hips = find_track(clip, "hips", "position.y");
+            REQUIRE(hips != nullptr);
+            int planted = 0;
+            for (const char* target : {"ik_foot_l", "ik_foot_r"}) {
+                const Json& xs = (*find_track(clip, target, "position.x"))["keys"];
+                const Json& ys = (*find_track(clip, target, "position.y"))["keys"];
+                double lo = 1e9, hi = -1e9;
+                for (const Json& k : xs) {
+                    lo = std::min(lo, k["value"].get<double>());
+                    hi = std::max(hi, k["value"].get<double>());
+                }
+                for (std::size_t i = 0; i < xs.size(); ++i) {
+                    if (ys[i]["value"].get<double>() > 1e-6) continue;  // swinging: in the air
+                    ++planted;
+                    const double x = xs[i]["value"].get<double>() - (lo + hi) * 0.5;
+                    const double drop = restY - (*hips)["keys"][i]["value"].get<double>();
+                    CAPTURE(kind);
+                    CAPTURE(stride);
+                    CAPTURE(i);
+                    CHECK(std::sqrt(x * x + (L - drop) * (L - drop)) <= L + 2e-3);
+                }
+            }
+            CHECK(planted > 10);
+        }
+}
+
+TEST_CASE("anim2d.generate: the undo restores the file and the assets.json record (a new clip, an overwrite)") {
+    Gen p;
+    p.rig("humanoid_side");
+    // anim.restore and anim.set_clip are authoring commands: an Engine on the same project folder runs them
+    authoring::install();
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"Undo","id":"com.example.undo","mainScene":"scenes/main.scene.json"})");
+    write_all(p.file("scenes/main.scene.json"), R"({"format":"factoria.scene/1","entities":[]})");
+    EngineConfig cfg;
+    cfg.projectDir = p.dir;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    Engine engine;
+    std::string initError;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &initError), initError);
+    auto call = [&](const char* name, const Json& args) { return engine.commands().call(name, args); };
+    const char* rel = "anim/hero_walk.anim.json";
+    // a new clip: undo deletes the file and its record, so assets.regenerate has no recipe to run
+    const Json first = p.made("walk");
+    REQUIRE(p.exists(rel));
+    CHECK(p.manifest()["assets"][rel]["provenance"]["recipe"]["command"] == "anim2d.generate");
+    const CommandResult undo1 = call("anim.restore", first["undo"]["args"]);
+    REQUIRE_MESSAGE(undo1.ok, undo1.error.dump());
+    CHECK_FALSE(p.exists(rel));
+    CHECK_FALSE(p.manifest()["assets"].contains(rel));
+    CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 0);
+    CHECK_FALSE(p.exists(rel));
+    // the redo brings the clip and its record back
+    const CommandResult redo = call("anim.restore", undo1.result["undo"]["args"]);
+    REQUIRE_MESSAGE(redo.ok, redo.error.dump());
+    CHECK(p.exists(rel));
+    CHECK(p.manifest()["assets"][rel]["provenance"]["recipe"]["command"] == "anim2d.generate");
+
+    // an overwrite: undo puts the previous file and the previous recipe back
+    const Json oldClip = p.clip(rel);
+    const Json oldProv = p.manifest()["assets"][rel]["provenance"];
+    const Json second = p.made("walk", {{"stride", 1.2}});
+    CHECK(p.clip(rel) != oldClip);
+    const CommandResult undo2 = call("anim.restore", second["undo"]["args"]);
+    REQUIRE_MESSAGE(undo2.ok, undo2.error.dump());
+    CHECK(p.clip(rel) == oldClip);
+    CHECK(p.manifest()["assets"][rel]["provenance"] == oldProv);
+    CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 0);
+    CHECK(p.clip(rel) == oldClip);
+
+    // a hand edit of the generated clip ends its recipe, and its undo brings it back
+    const CommandResult edit = call("anim.set_clip", {{"path", rel}, {"loop", false}});
+    REQUIRE_MESSAGE(edit.ok, edit.error.dump());
+    CHECK_FALSE(p.manifest()["assets"][rel]["provenance"].contains("recipe"));
+    const CommandResult undo3 = call("anim.restore", edit.result["undo"]["args"]);
+    REQUIRE_MESSAGE(undo3.ok, undo3.error.dump());
+    CHECK(p.manifest()["assets"][rel]["provenance"] == oldProv);
+
+    // a malformed provenance is refused before anything changes
+    CHECK_FALSE(call("anim.restore", {{"path", rel}, {"clip", oldClip}, {"provenance", "x"}}).ok);
+    CHECK(p.exists(rel));
 }

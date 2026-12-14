@@ -66,7 +66,8 @@ public:
     bool rot(const std::string& name, F f) {
         const Rig2DBoneInfo* b = bone(name);
         if (!b) return false;
-        const Range r = delta_range(*b);
+        Range r = delta_range(*b);
+        if (r.lo > r.hi) std::swap(r.lo, r.hi);  // a rig with minAngle above maxAngle: std::clamp needs lo <= hi
         Anim2DTrack t = track(b->path, "Transform", "rotation.z");
         for (int i = 0; i <= n_; ++i)
             t.keys.push_back({time(i), Json(b->rotation + std::clamp(f(i % n_), r.lo, r.hi)), ""});
@@ -332,7 +333,22 @@ Result<Json> make_gait(const Anim2DRequest& q, bool run) {
     const double drop = bounce * (front ? (run ? 0.08 : 0.03) * L : reachDrop + (run ? 0.08 : 0.02) * L);
     const double lowest =
         run ? 0.2 : 0.0;  // the cycle position of the lowest point: mid stance (run), both feet apart (walk)
-    s.pos(hips->name, 'y', [&](int i) { return -drop * (1.0 + cs(4.0 * kPi * (double(i) / n - lowest))) * 0.5; });
+    // never higher than a planted foot allows: at the ends of the stance the foot is S/2 from the hip and needs the leg's reach
+    auto planted_need = [&](int i) {
+        double need = 0;
+        if (front) return need;
+        for (const Limb& l : limbs) {
+            const int p = local(i, l);
+            if (p > duty) continue;
+            const double x = foot_x(p), len = l.length();
+            need = std::max(need, len - std::sqrt(std::max(len * len - x * x, 0.0)) + 0.002 * len);
+        }
+        return need;
+    };
+    s.pos(hips->name, 'y', [&](int i) {
+        const double bounced = drop * (1.0 + cs(4.0 * kPi * (double(i) / n - lowest))) * 0.5;
+        return -std::max(bounced, planted_need(i));
+    });
     const double mid = double(duty) / n * 0.5;
     if (front) {
         s.pos(hips->name, 'x', [&](int i) { return bounce * 0.05 * L * cs(2.0 * kPi * (double(i) / n - mid)); });
@@ -414,7 +430,8 @@ std::vector<Anim2DParamDoc> gait_params(double duration, bool run) {
                       "the speed a clip made is in the answer and in `generated.groundSpeed`."),
         anim2d_number("bounce", 1, 0, 2,
                       "How far the hips sink twice per cycle. 1 is the drop that keeps the legs' reach (plus a little "
-                      "for weight); 0 is a stiff body, 2 a bouncy one."),
+                      "for weight); 0 is a stiff body (it still sinks as far as a planted foot needs to reach the "
+                      "ground), 2 a bouncy one."),
         anim2d_number("lift", run ? 0.3 : 0.12, 0, 0.8, "How high a swinging foot rises, in leg lengths."),
         anim2d_number("lean", run ? 12 : 3, -30, 30,
                       "Degrees the torso leans forward (towards +x in a side view); the head stays level."),
