@@ -14374,6 +14374,39 @@ declare module "factoria" {
     deformations: any;
   }
   /**
+   * Dresses this entity from a character kit (a *.kit.json: slots such as body, hair, top and hat, and the items that fill them). Put it on the entity that has the Sprite and the SpriteAnimator of the kit's base sheet (Sprite.texture = the kit's `sheet`, SpriteAnimator.clip = a clip of that sheet): the game keeps controlling that animator, and every visible slot is drawn by a child Sprite that shows the item's sheet with the same clip, time and frame, so the layers never drift apart, also when an item changes in the middle of a clip. A kit of mode "rig" is put on the ROOT of an instance of its rig prefab instead (no Sprite is needed): each picture of an item goes to a child Sprite `<bone>_art_<slot>` under that bone, in the box, pivot and draw order of the prefab's own `<bone>_art`, which is not drawn while a layer replaces it (its fields are never edited), so clips, IK2D, SpringBones2D and Puppet2D move the layers with the bone. The children are made and removed by the engine (never saved, not shown in the Hierarchy); this entity's own Sprite is no longer drawn while there are layers. A slot with a `ramps` entry is recoloured pixel by pixel with that colour ramp of the item (docs/animation/ANIMATION_KITS.md). Change what the character wears by writing `items` and `ramps` (a script assigns a whole object: entity.get("CharacterAppearance").items = {hat: "helmet"}); an item that hides a slot (a helmet over the hair) hides it until it is taken off. Problems (an unknown slot or item, a kit that does not load) are logged once with a suggestion. Deterministic: the same kit and seed always give the same character.
+   * 
+   * Category: 2D
+   * @since 0.63.0
+   */
+  export interface CharacterAppearanceComponent {
+    /**
+     * Project-relative path of the character kit, e.g. "assets/hero/hero.kit.json": mode "frames" (this entity has the base sheet's Sprite and animator) or mode "rig" (this entity is the root of the kit's rig prefab). A kit that does not load is logged once and the entity keeps drawing its own Sprite.
+     * @since 0.63.0
+     */
+    kit: string;
+    /**
+     * What the character wears: an object {slot: item}, e.g. {"hair": "hair_short", "hat": "helmet"}. A slot that is missing or "" is empty, except a `required` slot of the kit, which takes its default item. An item that hides another slot (a helmet hides the hair) makes it disappear while it is worn. Writing a new value rebuilds only the layers that change. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.63.0
+     */
+    items: any;
+    /**
+     * The colour ramp of each slot's item: an object {slot: ramp name}, e.g. {"hair": "brown"}; the names are the `ramps` of the item in the kit. A slot without an entry is drawn as the art is. The picture is recoloured once per (picture, ramp) and shared by every entity that wears it. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.63.0
+     */
+    ramps: any;
+    /**
+     * When `items` is empty and `seed` is not 0, the character is the random one of this seed (the kit's kit_random: the same kit and seed always give the same character; `ramps` entries still win). 0 = no random character.
+     * @since 0.63.0
+     */
+    seed: number;
+    /**
+     * false = the layers are removed and the entity's own Sprite draws again; the component stays.
+     * @since 0.63.0
+     */
+    enabled: boolean;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -14723,6 +14756,7 @@ declare module "factoria" {
     SpringBones: SpringBonesComponent;
     SpringBones2D: SpringBones2DComponent;
     Puppet2D: Puppet2DComponent;
+    CharacterAppearance: CharacterAppearanceComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -14804,6 +14838,7 @@ declare module "factoria" {
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
     Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
+    CharacterAppearance: { kit?: string; items?: any; ramps?: any; seed?: number; enabled?: boolean };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

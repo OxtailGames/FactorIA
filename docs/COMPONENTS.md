@@ -2028,6 +2028,20 @@ A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed
 | `lean` | float | `0.0` | -1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right). |
 | `deformations` | json | `[]` | What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. |
 
+### CharacterAppearance
+
+Since 0.63.0.
+
+Dresses this entity from a character kit (a *.kit.json: slots such as body, hair, top and hat, and the items that fill them). Put it on the entity that has the Sprite and the SpriteAnimator of the kit's base sheet (Sprite.texture = the kit's `sheet`, SpriteAnimator.clip = a clip of that sheet): the game keeps controlling that animator, and every visible slot is drawn by a child Sprite that shows the item's sheet with the same clip, time and frame, so the layers never drift apart, also when an item changes in the middle of a clip. A kit of mode "rig" is put on the ROOT of an instance of its rig prefab instead (no Sprite is needed): each picture of an item goes to a child Sprite `<bone>_art_<slot>` under that bone, in the box, pivot and draw order of the prefab's own `<bone>_art`, which is not drawn while a layer replaces it (its fields are never edited), so clips, IK2D, SpringBones2D and Puppet2D move the layers with the bone. The children are made and removed by the engine (never saved, not shown in the Hierarchy); this entity's own Sprite is no longer drawn while there are layers. A slot with a `ramps` entry is recoloured pixel by pixel with that colour ramp of the item (docs/animation/ANIMATION_KITS.md). Change what the character wears by writing `items` and `ramps` (a script assigns a whole object: entity.get("CharacterAppearance").items = {hat: "helmet"}); an item that hides a slot (a helmet over the hair) hides it until it is taken off. Problems (an unknown slot or item, a kit that does not load) are logged once with a suggestion. Deterministic: the same kit and seed always give the same character.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kit` | string | `""` | Project-relative path of the character kit, e.g. "assets/hero/hero.kit.json": mode "frames" (this entity has the base sheet's Sprite and animator) or mode "rig" (this entity is the root of the kit's rig prefab). A kit that does not load is logged once and the entity keeps drawing its own Sprite. |
+| `items` | json | `{}` | What the character wears: an object {slot: item}, e.g. {"hair": "hair_short", "hat": "helmet"}. A slot that is missing or "" is empty, except a `required` slot of the kit, which takes its default item. An item that hides another slot (a helmet hides the hair) makes it disappear while it is worn. Writing a new value rebuilds only the layers that change. |
+| `ramps` | json | `{}` | The colour ramp of each slot's item: an object {slot: ramp name}, e.g. {"hair": "brown"}; the names are the `ramps` of the item in the kit. A slot without an entry is drawn as the art is. The picture is recoloured once per (picture, ramp) and shared by every entity that wears it. |
+| `seed` | int | `0` | When `items` is empty and `seed` is not 0, the character is the random one of this seed (the kit's kit_random: the same kit and seed always give the same character; `ramps` entries still win). 0 = no random character. |
+| `enabled` | bool | `true` | false = the layers are removed and the entity's own Sprite draws again; the component stays. |
+
 ## Scene
 
 ### SceneSettings
@@ -3943,7 +3957,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4137,7 +4151,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake or image.tileset.extract, it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4199,7 +4213,7 @@ A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source (docs/ASSETS.md,
 | `path` | string | yes | Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project). |
 | `origin` | string ["generated","imported","original"] | yes | generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game. |
 | `ai` | boolean | no | Whether AI made the content. Default: true for origin generated, false otherwise. |
-| `kind` | string ["image","sound","music","voice","model3d","anim3d","anim2d"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself. |
+| `kind` | string ["image","sound","music","voice","model3d","anim3d","anim2d","sprite","kit"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself. sprite: a procedural pixel-art picture, which sprite.generate records itself. kit: a sprite sheet baked by kit.compose, which records itself. |
 | `provider` | string | no | Tool or provider that made it ("openai", "suno", "Aseprite"...). |
 | `model` | string | no | Model that made it, for AI-made assets. |
 | `prompt` | string | no | The prompt it was made from, for AI-made assets. |
@@ -7815,6 +7829,74 @@ Capabilities: read
 mode is "threads" (a pool of workers; 0 workers means jobs run on the main thread when it waits for them or at the end of the frame), "inline" (debugging: every job runs on the main thread when it is submitted) or "stopped". setting is the value the pool was started with and source where this engine's setting came from ("EngineConfig", "FA_JOB_THREADS", "factoria.json" for runtime.jobThreads, or "default" = "auto"; a second engine in the same process shares the first one's pool); autoWorkers is what "auto" gives on this machine. lastFrame and lanes (one per thread: main, worker 1..) count the last finished frame; busyMs and busyPct are wall time, rounded, and differ from run to run; with several engines in the process the first one to end a frame closes these frames. waiting counts the threads in a wait now; enginePending this engine's jobs not finished yet (each engine owns the jobs it queues, and shutdown waits for them). Threads never change what the game computes (game.state_hash checks it). Example: jobs.info {}
 
 ## assets
+
+### `kit.check`
+
+Since 0.63.0.
+
+Check a character kit (*.kit.json): the file, the pictures of every item and that every item has the grid and the clips of the kit.
+
+Capabilities: read
+
+Reads `path` with the kit parser and lists every problem with its JSON pointer and the fix (a slot or item id that is not declared comes with a "did you mean"). Mode "frames": every item's `sheet` must exist and have the same grid and the same clips (names and frame counts) as the kit's base `sheet`; the answer names the items and the clips that differ. Mode "rig": every key of an item's `parts` must be a bone of the kit's `rig` prefab, and its picture must exist; the pictures of one bone from items of different slots must have one size (kit.compose stacks them). A WARNING (not a problem) says an item with colour ramps has art that is neither grey nor in the colours of one ramp: the recolour by lightness would give odd colours. project.validate lists the same problems of every *.kit.json. Result: {path, mode, ok, problems: [{pointer, message, hint}], warnings: [...], slots, items}. Writes nothing. Example: {"path":"assets/kits/hero.kit.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The kit file, project-relative, ending in .kit.json. Path the command reads. |
+
+### `kit.compose` (modifies state)
+
+Since 0.63.0.
+
+Dress a character kit: bake the chosen items into one sprite sheet, or into a prefab (with its pictures next to it).
+
+Capabilities: read, writeProject
+
+Takes one item per slot from `items` (required slots left out take their default, `hides` applies) or, with `random`, from kit.random's `seed`; `ramps` (slot -> ramp) recolours an item by lightness. `as` "sheet" (default, mode "frames"): stacks the items into the PNG `out` with the clips of the base sheet. `as` "prefab" BAKES the dressing into `out` (*.prefab.json; it does not need the kit at runtime: for a character that changes clothes while it plays use CharacterAppearance). Frames: a Sprite and a SpriteAnimator on the baked sheet <out>.png. Rig: a copy of the kit's rig where each dressed bone's `<bone>_art` is one stacked picture, <out>_parts/<bone>.png (same size per bone); other bones keep their art. A rig kit has no sheet. One recipe on every file: assets.regenerate of any remakes all. Needs `overwrite` to replace. Result: {out, as, kit, layers, appearance, hidden, imageSize, sheet, written, undo (kit.restore)}. See docs/animation/ANIMATION_KITS.md, "Commands". Example: {"kit":"assets/kits/hero.kit.json","items":{"hair":"hair_short"},"ramps":{"hair":"brown"},"out":"assets/hero_red.png"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kit` | string | yes | The kit file, project-relative, ending in .kit.json. Path the command reads. |
+| `out` | string | yes | Where to write: a .png for `as` "sheet", a .prefab.json for `as` "prefab". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `as` | any ["sheet","prefab"] | no | "sheet": bake one sprite sheet (mode frames). "prefab": bake a prefab with its pictures next to it (both modes). Default "sheet". |
+| `items` | object | no | Slot id -> item id. Slots left out are empty, or take their default when required. |
+| `ramps` | object | no | Slot id -> ramp name of that slot's item. |
+| `random` | boolean | no | Pick the character with kit.random from `seed`; `items` and `ramps` then override its choices. Default false. |
+| `seed` | integer | no | Seed for `random` (default 0); recorded in the recipe and the prefab. |
+| `overwrite` | boolean | no | Replace a file that is already there. Default false. |
+
+### `kit.random`
+
+Since 0.63.0.
+
+Make a random but valid appearance of a character kit from a seed: the same seed gives the same character.
+
+Capabilities: read
+
+Reads the kit and picks, with the engine's deterministic generator (no clock), an item for every required slot, an item for about half of the optional ones, empties the slots that a visible item hides (so even a required slot can stay empty) and a ramp of each chosen item that offers any. Result: {kit, seed, appearance: {items: {slot: item}, ramps: {slot: ramp}, seed}, layers: [{slot, item, ramp}] (back to front, what is drawn)}. Paste `appearance` into a CharacterAppearance or pass `items` and `ramps` to kit.compose. With `count` > 1 the answer is `appearances`, one per seed (seed, seed+1, ...). Writes nothing. Example: {"kit":"assets/kits/hero.kit.json","seed":7}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kit` | string | yes | The kit file, project-relative, ending in .kit.json. Path the command reads. |
+| `seed` | integer | no | The seed (default 0). The same kit and seed give the same appearance. |
+| `count` | integer | no | How many appearances, 1 to 64 (default 1), from seed, seed+1... |
+
+### `kit.restore` (modifies state)
+
+Since 0.63.0.
+
+Put back the pictures, the prefab and the assets.json entries that kit.compose replaced (its undo), or delete the new ones.
+
+Capabilities: read, writeProject
+
+The undo that kit.compose returns. One picture: writes `png` (base64 of the old file) to `path`, or deletes the file when `png` is null, and sets the assets.json entry of `path` to `entry` (null removes it); result {path, restored, deleted, undo}. Several files (a prefab and its pictures): `files`, each {path, data (base64 or null), entry}, all put back together; result {files, restored, deleted, undo}. `undo` is the call that redoes it. Use the `undo` of kit.compose as it is.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | The picture, project-relative, ending in .png (with `png` and `entry`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `files` | array | no | Several files to put back together: [{path, data, entry}]. |
+| `png` | any | no | Base64 of the picture to put back; null deletes the file. |
+| `entry` | any | no | The assets.json entry to put back; null removes it. |
 
 ### `lightmap.bake` (modifies state)
 
@@ -12049,6 +12131,58 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
+
+### `sprite.generate` (modifies state)
+
+Since 0.63.0.
+
+Draw a procedural pixel-art sprite (creature, fish, ship, plant, face or creature_parts) from a seed, or 2..16 variants on a review sheet to choose from; creature_parts writes a folder with one picture per bone of a 2D rig template.
+
+Capabilities: read, writeProject
+
+Draws a picture with one of our own generators (sprite.generators lists the kinds and their params) and writes it to `out` (a PNG under assets/) with its colours from generated ramps, shaded from one side and outlined. Everything is whole-number work seeded by `seed`, so the same kind, params and seed give the same PNG bytes on every platform (the colour ramps are the one float step, rounded to bytes). The call records a recipe with the seed in assets.json, so assets.regenerate draws it again; the provenance kind is "sprite" (original work, not AI). The answer lists the palette as hex colours and the `undo` (sprite.restore) that puts back the file it replaced. Kind creature_parts writes a folder of pictures, one per bone of a 2D rig template, for rig2d.create (docs/assets/ASSETS_SPRITES.md, "A creature in parts"). Example: {"kind":"creature","seed":7,"out":"assets/sprites/slime.png","params":{"size":16,"colors":2}}.
+
+With `count` 2..16 (or a `seeds` list) it writes `<out>.candidate-<n>.png` next to the slot and a review sheet of them (candidate:true): show the sheet to the person, then assets.pick {slot, n} keeps one as `out` and assets.regenerate then makes the same picture; variants have no undo. Kind creature_parts writes a SET: `out` is a folder that gets one PNG per bone (the names rig2d.create reads), `count` and `seeds` are refused, the `undo` puts back every file and assets.regenerate of any of them draws the set again; then rig2d.create {image: folder, template} and anim2d.generate.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | yes | What to draw: creature, fish, ship, plant, face or creature_parts (sprite.generators lists them). |
+| `out` | string | yes | Where to write the picture: a project path under assets/ ending in .png. With variants this is the slot: the variants go next to it as <name>.candidate-<n>.png. For kind creature_parts it is a FOLDER under assets/ (assets/creatures/beetle) that gets one <bone>.png per bone. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `seed` | integer | no | Seeds the drawing (default 1): the same seed gives the same picture. With `count` the variants use seed, seed+1, seed+2... |
+| `params` | object | no | The kind's parameters (sprite.generators lists them); the others take their default. |
+| `count` | integer | no | How many variants: 1 (the default) writes `out`; 2..16 writes that many candidates and a review sheet for assets.pick. |
+| `seeds` | array | no | The seed of each variant, 2..16 of them, instead of `seed` and `count`. |
+| `scale` | integer | no | Whole-number enlargement of the finished picture (nearest neighbour), so a 16 pixel sprite can be written at 64. The picture may not pass 1024 pixels a side. Default 1. |
+| `generatorVersion` | integer | no | The version of the kind's generator that drew the picture, which the recipe records: when it differs from this engine's, the result warns that the picture will not be the same. Leave it out when you call. |
+| `overwrite` | boolean | no | Replace a file that is already there. Default false. |
+| `author` | string | no | Who is credited in the provenance (default: empty). |
+
+### `sprite.generators`
+
+Since 0.63.0.
+
+List the procedural sprite generators (creature, fish, ship, plant, face, creature_parts) with the parameters of each: type, range, default and what it does.
+
+Capabilities: read
+
+sprite.generate draws a small pixel-art picture from a seed with our own generators. This returns, for each kind, what it draws and its `params` (name, type, min and max or the allowed values, default, what it does), and the limits of `count` (2..16 variants), `scale` (1..8) and the picture (1024 pixels a side). Pass any of the params in sprite.generate's `params`; the ones you leave out take the default. Takes no arguments. Example: {}
+
+### `sprite.restore` (modifies state)
+
+Since 0.63.0.
+
+Put a picture back as sprite.generate found it: the previous file, or no file. This is sprite.generate's undo.
+
+Capabilities: read, writeProject
+
+Writes `png` (the previous file as base64) to `path`, or deletes the file when `png` is null, and puts `provenance` back in assets.json (null removes it); `files` does that for a list of pictures (the set of a creature_parts call). Returns the call that undoes this one as `undo`. sprite.generate returns the arguments to pass; you rarely write them by hand. Example: {"path":"assets/sprites/slime.png","png":null,"provenance":null}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `files` | array | no | Instead of `path`/`png`/`provenance`: a list of pictures to put back at once (the undo of a creature_parts set). |
+| `path` | string | no | The picture, project-relative, under assets/ and ending in .png (give it with `png`, or give `files`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `png` | any | no | The whole previous file as base64, or null to delete the file. |
+| `provenance` | any | no | The previous assets.json provenance of the file, or null for none. |
 
 ## script
 
@@ -28778,6 +28912,39 @@ declare module "factoria" {
     deformations: any;
   }
   /**
+   * Dresses this entity from a character kit (a *.kit.json: slots such as body, hair, top and hat, and the items that fill them). Put it on the entity that has the Sprite and the SpriteAnimator of the kit's base sheet (Sprite.texture = the kit's `sheet`, SpriteAnimator.clip = a clip of that sheet): the game keeps controlling that animator, and every visible slot is drawn by a child Sprite that shows the item's sheet with the same clip, time and frame, so the layers never drift apart, also when an item changes in the middle of a clip. A kit of mode "rig" is put on the ROOT of an instance of its rig prefab instead (no Sprite is needed): each picture of an item goes to a child Sprite `<bone>_art_<slot>` under that bone, in the box, pivot and draw order of the prefab's own `<bone>_art`, which is not drawn while a layer replaces it (its fields are never edited), so clips, IK2D, SpringBones2D and Puppet2D move the layers with the bone. The children are made and removed by the engine (never saved, not shown in the Hierarchy); this entity's own Sprite is no longer drawn while there are layers. A slot with a `ramps` entry is recoloured pixel by pixel with that colour ramp of the item (docs/animation/ANIMATION_KITS.md). Change what the character wears by writing `items` and `ramps` (a script assigns a whole object: entity.get("CharacterAppearance").items = {hat: "helmet"}); an item that hides a slot (a helmet over the hair) hides it until it is taken off. Problems (an unknown slot or item, a kit that does not load) are logged once with a suggestion. Deterministic: the same kit and seed always give the same character.
+   * 
+   * Category: 2D
+   * @since 0.63.0
+   */
+  export interface CharacterAppearanceComponent {
+    /**
+     * Project-relative path of the character kit, e.g. "assets/hero/hero.kit.json": mode "frames" (this entity has the base sheet's Sprite and animator) or mode "rig" (this entity is the root of the kit's rig prefab). A kit that does not load is logged once and the entity keeps drawing its own Sprite.
+     * @since 0.63.0
+     */
+    kit: string;
+    /**
+     * What the character wears: an object {slot: item}, e.g. {"hair": "hair_short", "hat": "helmet"}. A slot that is missing or "" is empty, except a `required` slot of the kit, which takes its default item. An item that hides another slot (a helmet hides the hair) makes it disappear while it is worn. Writing a new value rebuilds only the layers that change. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.63.0
+     */
+    items: any;
+    /**
+     * The colour ramp of each slot's item: an object {slot: ramp name}, e.g. {"hair": "brown"}; the names are the `ramps` of the item in the kit. A slot without an entry is drawn as the art is. The picture is recoloured once per (picture, ramp) and shared by every entity that wears it. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.63.0
+     */
+    ramps: any;
+    /**
+     * When `items` is empty and `seed` is not 0, the character is the random one of this seed (the kit's kit_random: the same kit and seed always give the same character; `ramps` entries still win). 0 = no random character.
+     * @since 0.63.0
+     */
+    seed: number;
+    /**
+     * false = the layers are removed and the entity's own Sprite draws again; the component stays.
+     * @since 0.63.0
+     */
+    enabled: boolean;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -29127,6 +29294,7 @@ declare module "factoria" {
     SpringBones: SpringBonesComponent;
     SpringBones2D: SpringBones2DComponent;
     Puppet2D: Puppet2DComponent;
+    CharacterAppearance: CharacterAppearanceComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -29208,6 +29376,7 @@ declare module "factoria" {
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
     Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
+    CharacterAppearance: { kit?: string; items?: any; ramps?: any; seed?: number; enabled?: boolean };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**
