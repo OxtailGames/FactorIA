@@ -91,6 +91,119 @@ std::vector<std::string> nearest_names(const std::string& name, const std::vecto
 
 Json arr3(double x, double y, double z) { return Json::array({round4(x), round4(y), round4(z)}); }
 
+// ---- Puppet2D: the deformations every template gets, for the bones the built rig really has ----------------------------------
+// One deformation of the table: `param` moves `bone` by `at`'s keys (neutral key included). `bones` are tried in order: the
+// first one the rig has carries it (an eyelid, else the eye).
+struct PuppetKey {
+    double value = 0;
+    double dx = 0, dy = 0;  // in the WORLD at rest (y up), turned into the parent's frame below
+    double rotation = 0;
+    double scaleX = 1, scaleY = 1;
+};
+struct PuppetRule {
+    const char* param;
+    std::vector<const char*> bones;
+    std::vector<PuppetKey> keys;
+    bool both = false;  // also the `_r` bone when the first name ends in `_l`
+};
+
+// What a world offset (dx, dy) is in the frame of a parent whose x axis points at `parentAngle` degrees.
+Pt in_parent_frame(double parentAngle, double dx, double dy) {
+    const double rad = parentAngle * kPi / 180.0, c = std::cos(rad), s = std::sin(rad);
+    return {dx * c + dy * s, -dx * s + dy * c};
+}
+
+Json puppet_key_json(const PuppetKey& k, const Pt& offset, double rot) {
+    Json j = Json::object({{"value", round4(k.value)}});
+    if (offset.x != 0 || offset.y != 0) j["position"] = Json::array({round4(offset.x), round4(offset.y)});
+    if (rot != 0) j["rotation"] = round4(rot);
+    if (k.scaleX != 1 || k.scaleY != 1) j["scale"] = Json::array({round4(k.scaleX), round4(k.scaleY)});
+    return j;
+}
+
+// The deformations of the built rig: the rules below for every bone the rig has, never on a bone IK2D or SpringBones2D moves in
+// this prefab (the engine reports and skips it). Offsets scale with the head's length (or the figure's height when there is no
+// head), so a small and a big figure bend alike. `params` gets the distinct parameters used, in the engine's order.
+Json build_puppet_table(const Rig2DTemplate& tmpl, const std::vector<Node>& nodes, const Rig2DBuildOptions& options,
+                        double heightWorld, std::vector<std::string>& params) {
+    auto present = [&](const char* name) {
+        const int i = tmpl.index(name);
+        return i >= 0 && nodes[std::size_t(i)].part >= 0 ? i : -1;
+    };
+    // bones another system writes in this prefab
+    std::set<int> blocked;
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].part >= 0 && options.springs && nodes[i].def->spring) blocked.insert(int(i));
+    if (options.ik)
+        for (const Rig2DIkDef& d : tmpl.ik) {
+            if (!d.byDefault) continue;
+            int b = present(d.bone.c_str());
+            for (int n = 0; n < d.chainLength && b >= 0; ++n) {
+                blocked.insert(b);
+                b = nodes[std::size_t(b)].entParent;
+            }
+        }
+    const int head = present("head");
+    const double unit = head >= 0 ? nodes[std::size_t(head)].length : 0.15 * heightWorld;
+    const bool front = tmpl.facing == "front";
+
+    std::vector<PuppetRule> rules;
+    // the head turns: a small rotation, and in a front view the head and the face parts slide sideways (x is the world's)
+    rules.push_back({"headTurn",
+                     {"head"},
+                     {{-1, front ? 0.2 * unit : 0.0, 0, front ? 4.0 : 6.0},
+                      {0},
+                      {1, front ? -0.2 * unit : 0.0, 0, front ? -4.0 : -6.0}}});
+    for (const char* face : {"eye_l", "nose", "mouth"})
+        rules.push_back(
+            {"headTurn", {face}, {{-1, 0.35 * unit, 0}, {0}, {1, -0.35 * unit, 0}}, std::string(face) == "eye_l"});
+    rules.push_back({"headTilt", {"head"}, {{-1, 0, 0, 10}, {0}, {1, 0, 0, -10}}});
+    rules.push_back({"eyeOpen", {"eyelid_l", "eye_l"}, {{0, 0, 0, 0, 1, 0.05}, {1}}, true});
+    rules.push_back({"browRaise", {"brow_l"}, {{-1, 0, -0.25 * unit}, {0}, {1, 0, 0.25 * unit}}, true});
+    rules.push_back({"mouthOpen", {"jaw"}, {{0}, {1, 0, 0, -20}}});
+    rules.push_back({"mouthOpen", {"mouth"}, {{0}, {1, 0, 0, 0, 1, 1.8}}});
+    rules.push_back({"mouthSmile", {"mouth"}, {{-1, 0, 0, 0, 0.9}, {0}, {1, 0, 0, 0, 1.15}}});
+    rules.push_back({"mouthSmile", {"mouth_corner_l"}, {{-1, 0, -0.1 * unit}, {0}, {1, 0, 0.1 * unit}}, true});
+    rules.push_back({"breath", {"chest", "spine"}, {{0}, {1, 0, 0, 0, 1.03, 1.03}}});
+    rules.push_back({"lean", {"spine", "chest"}, {{-1, 0, 0, 8}, {0}, {1, 0, 0, -8}}});
+
+    Json table = Json::array();
+    std::set<std::string> used;
+    std::set<std::pair<std::string, int>> done;  // one rule per (param, bone): the first rule that names a bone wins
+    for (const PuppetRule& r : rules) {
+        if (std::string(r.param) == "mouthOpen" && std::string(r.bones[0]) == "mouth" && present("jaw") >= 0) continue;
+        int bone = -1;
+        for (const char* name : r.bones)
+            if ((bone = present(name)) >= 0) break;
+        std::vector<int> targets;
+        if (bone >= 0) targets.push_back(bone);
+        if (bone >= 0 && r.both) {
+            std::string other = tmpl.bones[std::size_t(bone)].name;
+            if (other.size() > 2 && other.compare(other.size() - 2, 2, "_l") == 0) {
+                other[other.size() - 1] = 'r';
+                if (const int o = present(other.c_str()); o >= 0) targets.push_back(o);
+            }
+        }
+        for (int b : targets) {
+            if (blocked.count(b) || !done.insert({r.param, b}).second) continue;
+            const Node& n = nodes[std::size_t(b)];
+            const double parentAngle = n.entParent >= 0 ? nodes[std::size_t(n.entParent)].angle : 0.0;
+            Json keys = Json::array();
+            for (const PuppetKey& k : r.keys) {
+                const Pt off = in_parent_frame(parentAngle, k.dx, k.dy);
+                Json key = puppet_key_json(k, off, k.rotation);
+                keys.push_back(std::move(key));
+            }
+            table.push_back(
+                Json::object({{"param", r.param}, {"bone", tmpl.bones[std::size_t(b)].name}, {"at", std::move(keys)}}));
+            used.insert(r.param);
+        }
+    }
+    for (const char* p : {"headTurn", "headTilt", "eyeOpen", "browRaise", "mouthOpen", "mouthSmile", "breath", "lean"})
+        if (used.count(p)) params.push_back(p);
+    return table;
+}
+
 Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& partsIn,
                 const Rig2DBuildOptions& options) {
     const char* cmd = "rig2d.create";
@@ -405,10 +518,12 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
                  {"components", Json::object({{"Transform", Json::object({{"position", arr3(tip.x, tip.y, 0)}})}})}}));
         }
     }
-    Json root =
-        Json::object({{"name", rootName},
-                      {"components", Json::object({{"Transform", Json::object({{"position", arr3(0, 0, 0)}})}})},
-                      {"children", rootKids}});
+    std::vector<std::string> puppetParams;
+    Json puppetTable =
+        options.puppet ? build_puppet_table(tmpl, nodes, options, heightWorld, puppetParams) : Json::array();
+    Json rootComps = Json::object({{"Transform", Json::object({{"position", arr3(0, 0, 0)}})}});
+    if (puppetTable.size() > 0) rootComps["Puppet2D"] = Json::object({{"deformations", puppetTable}});
+    Json root = Json::object({{"name", rootName}, {"components", rootComps}, {"children", rootKids}});
     Json prefab = Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
     std::string err;
     if (!tooling_detail::write_file(prefabAbs, dump_scene_json(prefab), &err))
@@ -440,6 +555,7 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
     result["skippedBones"] = std::move(skipped);
     result["ik"] = Json(ikTargets);
     result["springs"] = Json(springRoots);
+    result["puppet"] = Json::object({{"params", Json(puppetParams)}, {"deformations", int(puppetTable.size())}});
     result["figure"] = Json::object(
         {{"box", Json::array({round2(box.x0), round2(box.y0), round2(bw), round2(bh)})}, {"pixelsPerUnit", ppu}});
     Json warnings = Json::array();

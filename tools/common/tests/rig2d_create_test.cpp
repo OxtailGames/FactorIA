@@ -5,6 +5,11 @@
 #include <set>
 
 #include "asset_test_helpers.h"
+#include "fa/core/fs.h"
+#include "fa/scene/bones2d.h"
+#include "fa/scene/puppet2d.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 #include "rig2d_internal.h"
 
 using namespace fa;
@@ -465,4 +470,125 @@ TEST_CASE("rig2d.restore refuses paths outside the project, other files and docu
     write_all(p.file("prefabs/x.prefab.json"), "garbage");
     CHECK_FALSE(p.call("rig2d.restore", Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", nullptr}})).ok);
     CHECK(p.exists("prefabs/x.prefab.json"));
+}
+
+// ---- Puppet2D (M106 P7) ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+std::set<std::string> puppet_bones(const Json& prefab, const std::string& param) {
+    std::set<std::string> out;
+    const Json* root = &prefab["entity"];
+    if (!(*root)["components"].contains("Puppet2D")) return out;
+    for (const Json& d : (*root)["components"]["Puppet2D"]["deformations"])
+        if (d["param"] == param) out.insert(d["bone"].get<std::string>());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("rig2d.create gives the humanoid a Puppet2D that skips the bones IK2D and the springs move") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    Json r = p.ok("rig2d.create", args_for("humanoid_side", write_parts(p, t, true)));
+    CHECK(r["puppet"]["params"] == Json::array({"headTurn", "headTilt", "breath", "lean"}));
+    CHECK(r["puppet"]["deformations"].get<int>() > 0);
+    Json prefab = parse_json(read_all(p.file("prefabs/hero.prefab.json")), "prefab").value();
+    CHECK(puppet_bones(prefab, "headTurn") == std::set<std::string>{"head"});
+    CHECK(puppet_bones(prefab, "breath") == std::set<std::string>{"chest"});
+    CHECK(puppet_bones(prefab, "lean") == std::set<std::string>{"spine"});
+    // no face parts in the template: no face parameters; and nothing on a leg (IK2D) or a hair/cape bone (springs)
+    for (const char* face : {"eyeOpen", "browRaise", "mouthOpen", "mouthSmile"})
+        CHECK(puppet_bones(prefab, face).empty());
+    for (const Json& d : prefab["entity"]["components"]["Puppet2D"]["deformations"]) {
+        const std::string bone = d["bone"].get<std::string>();
+        CHECK(bone.find("leg_") == std::string::npos);
+        CHECK(bone.find("hair") == std::string::npos);
+        CHECK(bone.find("cape") == std::string::npos);
+    }
+
+    // the same rig with `puppet: false` and with a rerun
+    Json off = args_for("humanoid_side", write_parts(p, t, true), "prefabs/off.prefab.json");
+    off["puppet"] = false;
+    Json r2 = p.ok("rig2d.create", off);
+    CHECK(r2["puppet"]["deformations"].get<int>() == 0);
+    CHECK(read_all(p.file("prefabs/off.prefab.json")).find("Puppet2D") == std::string::npos);
+    const std::string first = read_all(p.file("prefabs/hero.prefab.json"));
+    Json again = args_for("humanoid_side", write_parts(p, t, true));
+    again["overwrite"] = true;
+    p.ok("rig2d.create", again);
+    CHECK(read_all(p.file("prefabs/hero.prefab.json")) == first);
+}
+
+TEST_CASE("rig2d.create: Puppet2D on the other templates, and none on a chain") {
+    AssetsProject p;
+    const Rig2DTemplate& front = *find_rig2d_template("humanoid_front");
+    p.ok("rig2d.create", args_for("humanoid_front", write_parts(p, front, false)));
+    Json fp = parse_json(read_all(p.file("prefabs/hero.prefab.json")), "prefab").value();
+    CHECK(puppet_bones(fp, "headTurn") == std::set<std::string>{"head"});
+
+    const Rig2DTemplate& quad = *find_rig2d_template("quadruped");
+    Json r = p.ok("rig2d.create",
+                  args_for("quadruped", write_parts(p, quad, true, true, "assets/dog"), "prefabs/dog.prefab.json"));
+    Json qp = parse_json(read_all(p.file("prefabs/dog.prefab.json")), "prefab").value();
+    CHECK(puppet_bones(qp, "breath") == std::set<std::string>{"chest"});
+    CHECK(puppet_bones(qp, "headTilt") == std::set<std::string>{"head"});
+    CHECK(puppet_bones(qp, "eyeOpen").empty());
+    for (const Json& d : qp["entity"]["components"]["Puppet2D"]["deformations"])
+        CHECK(d["bone"].get<std::string>().find("tail") == std::string::npos);
+
+    const Rig2DTemplate& chain = *find_rig2d_template("chain");
+    p.ok("rig2d.create",
+         args_for("chain", write_parts(p, chain, true, true, "assets/rope"), "prefabs/rope.prefab.json"));
+    CHECK(read_all(p.file("prefabs/rope.prefab.json")).find("Puppet2D") == std::string::npos);
+}
+
+TEST_CASE("rig2d.create: the Puppet2D of the prefab moves the bones in the engine") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_front");
+    Json args = args_for("humanoid_front", write_parts(p, t, true));
+    args["ik"] =
+        false;  // the IK2D targets of a prefab are not loadable by name yet (see the report), and not what this checks
+    p.ok("rig2d.create", args);
+
+    World world;
+    const std::filesystem::path saved = fs::project_root();
+    fs::set_project_root(std::filesystem::path(p.dir));
+    LoadReport report;
+    const Entity root = instantiate_prefab(world, "prefabs/hero.prefab.json", kNullEntity, report);
+    fs::set_project_root(saved);
+    REQUIRE_MESSAGE(report.ok(), report.summary());
+    REQUIRE(bool(root));
+    CHECK(puppet2d_problems(world, root).empty());
+
+    const Entity head = find_bone2d(world, root, "head"), chest = find_bone2d(world, root, "chest"),
+                 spine = find_bone2d(world, root, "spine");
+    REQUIRE(bool(head));
+    REQUIRE(bool(chest));
+    REQUIRE(bool(spine));
+    const Transform headRest = *world.get<Transform>(head), chestRest = *world.get<Transform>(chest),
+                    spineRest = *world.get<Transform>(spine);
+    auto step = [&] {
+        for (int i = 0; i < 3; ++i) update_puppets2d(world, 1.0f / 60.0f);
+    };
+    step();
+    CHECK(world.get<Transform>(head)->rotation.z == doctest::Approx(headRest.rotation.z));
+
+    Puppet2D* pup = world.get<Puppet2D>(root);
+    REQUIRE(pup != nullptr);
+    pup->headTurn = 1.0f;
+    pup->breath = 1.0f;
+    pup->lean = 1.0f;
+    pup->eyeOpen = 0.0f;  // no eyelid bone in the template: nothing to move, and no problem
+    step();
+    CHECK(world.get<Transform>(head)->rotation.z != doctest::Approx(headRest.rotation.z));
+    CHECK(world.get<Transform>(chest)->scale.x > chestRest.scale.x);
+    CHECK(world.get<Transform>(spine)->rotation.z != doctest::Approx(spineRest.rotation.z));
+    CHECK(puppet2d_problems(world, root).empty());
+    pup->headTurn = 0.0f;
+    pup->breath = 0.0f;
+    pup->lean = 0.0f;
+    step();
+    CHECK(world.get<Transform>(chest)->scale.x == doctest::Approx(chestRest.scale.x));
+    CHECK(world.get<Transform>(head)->position.y == doctest::Approx(headRest.position.y));
 }
