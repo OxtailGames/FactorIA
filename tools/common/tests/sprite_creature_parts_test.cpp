@@ -102,7 +102,11 @@ TEST_CASE("creature_parts golden: fixed seeds give these pixels on every toolcha
         const char* tmpl;
         const char* hash;
     };
-    const Golden golden[] = {{"humanoid_side", "7fc8d0e9bf27e224"}, {"humanoid_front", "0c8308d16d01d25b"}, {"quadruped", "c4a41e2463f5e5f6"}, {"bird", "ea7308cf01fdaa45"}, {"chain", "31c627af8bff66f7"}};
+    const Golden golden[] = {{"humanoid_side", "7fc8d0e9bf27e224"},
+                             {"humanoid_front", "0c8308d16d01d25b"},
+                             {"quadruped", "c4a41e2463f5e5f6"},
+                             {"bird", "ea7308cf01fdaa45"},
+                             {"chain", "31c627af8bff66f7"}};
     AssetsProject p;
     for (const Golden& g : golden) {
         CAPTURE(g.tmpl);
@@ -124,9 +128,10 @@ TEST_CASE("creature_parts: rig2d.create takes the folder with nothing unmatched,
             CHECK(rig["unmatched"].empty());
             if (rig.contains("problems")) CHECK(rig["problems"].empty());
             if (id == "chain") continue;  // no anim2d.generate kind poses a chain
-            const Json anim = p.ok("anim2d.generate", Json::object({{"rig", prefab},
-                                                                    {"kind", "walk"},
-                                                                    {"out", std::format("anim/{}_{}.anim.json", id, seed)}}));
+            const Json anim =
+                p.ok("anim2d.generate",
+                     Json::object(
+                         {{"rig", prefab}, {"kind", "walk"}, {"out", std::format("anim/{}_{}.anim.json", id, seed)}}));
             CHECK(anim["tracks"].size() > 0);
         }
     }
@@ -201,8 +206,9 @@ TEST_CASE("creature_parts sweep: smallest and largest size, every template, seve
                 CAPTURE(id);
                 CAPTURE(size);
                 CAPTURE(seed);
-                const Json r = p.ok("sprite.generate", parts_args(id, seed, std::format("assets/w/{}_{}_{}", id, size, seed),
-                                                                  Json::object({{"size", size}})));
+                const Json r =
+                    p.ok("sprite.generate", parts_args(id, seed, std::format("assets/w/{}_{}_{}", id, size, seed),
+                                                       Json::object({{"size", size}})));
                 for (const Json& f : r["files"]) {
                     const Image img = read_png(p.file(f["path"].get<std::string>()));
                     int opaque = 0;

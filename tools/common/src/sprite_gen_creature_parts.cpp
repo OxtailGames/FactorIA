@@ -19,9 +19,9 @@ namespace fa::assets_detail {
 
 namespace {
 
-constexpr std::int64_t kSub = 64;       // sub-pixels per pixel
-constexpr int kExtentPercent = 130;     // the picture's long side over the bone's length
-constexpr int kMargin = 1;              // transparent pixels around the shape, for the outline
+constexpr std::int64_t kSub = 64;    // sub-pixels per pixel
+constexpr int kExtentPercent = 130;  // the picture's long side over the bone's length
+constexpr int kMargin = 1;           // transparent pixels around the shape, for the outline
 constexpr double kPi = 3.14159265358979323846;
 
 const Rig2DTemplate& template_of(const SpriteInput& in) {
@@ -96,8 +96,8 @@ Dia dia_of(const Rig2DTemplate& t, const Rig2DBoneDef& d) {
 // Limbs, tail, wings and the like take the second colour; the body and head the first.
 bool is_extremity(const Rig2DBoneDef& d) {
     const std::string& r = d.role;
-    return starts(r, "arm") || starts(r, "leg") || r == "hand" || r == "foot" || starts(r, "wing") || starts(r, "tail") ||
-           starts(r, "hair") || starts(r, "cape") || r == "ear" || starts(r, "chain");
+    return starts(r, "arm") || starts(r, "leg") || r == "hand" || r == "foot" || starts(r, "wing") ||
+           starts(r, "tail") || starts(r, "hair") || starts(r, "cape") || r == "ear" || starts(r, "chain");
 }
 
 struct Look {
@@ -110,12 +110,13 @@ struct Pt {
 };
 
 // One part. `jitter0` and `jitter1` (percent) change its diameter at the joint and at the tip.
-SpriteMade draw_part(const Rig2DTemplate& t, const Rig2DBoneDef& d, const SpriteInput& in, const Look& look, int jitter0,
-                     int jitter1, bool far) {
+SpriteMade draw_part(const Rig2DTemplate& t, const Rig2DBoneDef& d, const SpriteInput& in, const Look& look,
+                     int jitter0, int jitter1, bool far) {
     const int size = in.i("size"), bulk = in.i("bulk");
     const int lengthPm = int(std::lround(d.length * 1000.0));
     const int extent = std::max(6, int((std::int64_t(lengthPm) * size * kExtentPercent + 50000) / 100000));
-    const std::int64_t reach = std::int64_t(extent - 2 * kMargin) * kSub;  // the shape's length along the bone, in sub-pixels
+    const std::int64_t reach =
+        std::int64_t(extent - 2 * kMargin) * kSub;  // the shape's length along the bone, in sub-pixels
     const Dia dia = dia_of(t, d);
     const auto radius = [&](int pm, int jitter) {
         const std::int64_t r = std::int64_t(pm) * size * bulk * jitter * kSub / (2LL * 1000 * 100 * 100);
@@ -233,23 +234,33 @@ std::vector<SpritePart> make_parts(const SpriteInput& in) {
 
 const SpriteFamily kCreaturePartsFamily = {
     "creature_parts",
-    "A creature drawn as a SET of pictures, one per bone of a 2D rig template, ready for rig2d.create and anim2d.generate. `out` is a "
-    "FOLDER under assets/ (for example assets/creatures/beetle): it gets `<bone>.png` for every bone of the template (`arm_upper_l.png`, "
-    "`head.png`, `tail_2.png`...), the names rig2d.create reads. Each part is a rounded cone laid along its bone's rest direction, "
-    "a quarter longer than the bone so neighbours overlap at the joints; the body and head take the first colour ramp, limbs, tail, wings "
-    "and ears the second, far-side limbs of a side view are a darker step, and the head has an eye. Seed and params change the colours "
-    "and the thickness of every part. One call makes one creature: `count` and `seeds` are refused, call once per seed with another "
+    "A creature drawn as a SET of pictures, one per bone of a 2D rig template, ready for rig2d.create and "
+    "anim2d.generate. `out` is a "
+    "FOLDER under assets/ (for example assets/creatures/beetle): it gets `<bone>.png` for every bone of the template "
+    "(`arm_upper_l.png`, "
+    "`head.png`, `tail_2.png`...), the names rig2d.create reads. Each part is a rounded cone laid along its bone's "
+    "rest direction, "
+    "a quarter longer than the bone so neighbours overlap at the joints; the body and head take the first colour ramp, "
+    "limbs, tail, wings "
+    "and ears the second, far-side limbs of a side view are a darker step, and the head has an eye. Seed and params "
+    "change the colours "
+    "and the thickness of every part. One call makes one creature: `count` and `seeds` are refused, call once per seed "
+    "with another "
     "`out`.",
-    {sprite_enum_param("template", rig2d_template_ids(), "quadruped",
-                       "The 2D rig template (rig2d.templates lists them): which bones, so which pictures, the folder gets."),
-     sprite_int_param("size", 32, 128, 64,
-                      "Height of the whole figure in pixels; every part is sized from it by its bone's length (a hand of the "
-                      "humanoid is a few pixels at 32). sprite.generators' default width and height are the figure's box."),
-     sprite_int_param("bulk", 60, 140, 100,
-                      "How thick the parts are, in percent of the usual: low gives wiry limbs, high gives a heavy animal."),
-     sprite_int_param("colors", 1, 2, 2,
-                      "1: one colour ramp (limbs, tail, wings and ears are a lighter step of it); 2: a second ramp, half way "
-                      "around the hue circle, for them."),
+    {sprite_enum_param(
+         "template", rig2d_template_ids(), "quadruped",
+         "The 2D rig template (rig2d.templates lists them): which bones, so which pictures, the folder gets."),
+     sprite_int_param(
+         "size", 32, 128, 64,
+         "Height of the whole figure in pixels; every part is sized from it by its bone's length (a hand of the "
+         "humanoid is a few pixels at 32). sprite.generators' default width and height are the figure's box."),
+     sprite_int_param(
+         "bulk", 60, 140, 100,
+         "How thick the parts are, in percent of the usual: low gives wiry limbs, high gives a heavy animal."),
+     sprite_int_param(
+         "colors", 1, 2, 2,
+         "1: one colour ramp (limbs, tail, wings and ears are a lighter step of it); 2: a second ramp, half way "
+         "around the hue circle, for them."),
      sprite_shades_param(), sprite_hue_param(),
      sprite_bool_param("eyes", true, "Draw an eye on the head (a pair on a head seen from the front)."),
      sprite_outline_param(), sprite_shade_param()},
