@@ -333,3 +333,149 @@ TEST_CASE("read_rig2d reads bones, IK chains and the template from a prefab, and
     REQUIRE_FALSE(nt.ok());
     CHECK(nt.error().message.find("ik_foot") != std::string::npos);
 }
+
+namespace {
+
+// Calls `fn` on every entity node of a prefab, children first.
+void each_node(Json& n, const std::function<void(Json&)>& fn) {
+    if (n.contains("children"))
+        for (Json& c : n["children"]) each_node(c, fn);
+    fn(n);
+}
+
+}  // namespace
+
+TEST_CASE("read_rig2d: the prefab root is the origin, wrong types are taught, a minimal quadruped and a narrow front "
+          "figure") {
+    AssetsProject p;
+    const Rig2DTemplate& side = *find_rig2d_template("humanoid_side");
+
+    // the root's own Transform (where the prefab is put) is not part of the pose
+    write_all(p.file("prefabs/a.prefab.json"), prefab_of(side).dump(2));
+    Json moved = prefab_of(side);
+    moved["entity"]["components"]["Transform"] =
+        Json::object({{"position", Json::array({5, 3, 0})}, {"rotation", Json::array({0, 0, 30})}});
+    write_all(p.file("prefabs/b.prefab.json"), moved.dump(2));
+    auto a = read_rig2d(p.dir, "prefabs/a.prefab.json", std::nullopt);
+    auto b = read_rig2d(p.dir, "prefabs/b.prefab.json", std::nullopt);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    REQUIRE(a->bones.size() == b->bones.size());
+    for (std::size_t i = 0; i < a->bones.size(); ++i) {
+        CAPTURE(a->bones[i].name);
+        CHECK(a->bones[i].worldX == doctest::Approx(b->bones[i].worldX));
+        CHECK(a->bones[i].worldY == doctest::Approx(b->bones[i].worldY));
+        CHECK(a->bones[i].worldAngle == doctest::Approx(b->bones[i].worldAngle));
+    }
+
+    // a wrong type is an error with a pointer, never an exception
+    for (const char* field : {"length", "minAngle", "maxAngle"}) {
+        CAPTURE(field);
+        Json bad = prefab_of(side);
+        bool done = false;
+        each_node(bad["entity"], [&](Json& n) {
+            if (!done && n.value("name", "") == "head") {
+                n["components"]["Bone2D"][field] = "x";
+                done = true;
+            }
+        });
+        write_all(p.file("prefabs/bad.prefab.json"), bad.dump(2));
+        auto r = read_rig2d(p.dir, "prefabs/bad.prefab.json", std::nullopt);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find(std::string("/Bone2D/") + field) != std::string::npos);
+        CHECK(r.error().message.find("number") != std::string::npos);
+    }
+    for (const char* what : {"chain", "bend", "name"}) {
+        CAPTURE(what);
+        Json bad = prefab_of(side);
+        bool done = false;
+        each_node(bad["entity"], [&](Json& n) {
+            if (done || !n.contains("components") || !n["components"].contains("IK2D")) return;
+            done = true;
+            if (std::string(what) == "chain") n["components"]["IK2D"]["chainLength"] = nullptr;
+            if (std::string(what) == "bend") n["components"]["IK2D"]["bend"] = 3;
+            if (std::string(what) == "name") n["name"] = 7;
+        });
+        write_all(p.file("prefabs/bad.prefab.json"), bad.dump(2));
+        auto r = read_rig2d(p.dir, "prefabs/bad.prefab.json", std::nullopt);
+        REQUIRE_FALSE(r.ok());
+        CHECK_FALSE(r.error().hint.empty());
+    }
+
+    // a quadruped without ears or a tail is not a side humanoid: its spine runs along x
+    Json quad = prefab_of(*find_rig2d_template("quadruped"), false);
+    each_node(quad["entity"], [](Json& n) {
+        if (!n.contains("children")) return;
+        Json keep = Json::array();
+        for (const Json& c : n["children"]) {
+            const std::string nm = c.value("name", "");
+            if (nm.rfind("ear", 0) != 0 && nm.rfind("tail", 0) != 0) keep.push_back(c);
+        }
+        n["children"] = keep;
+    });
+    write_all(p.file("prefabs/q.prefab.json"), quad.dump(2));
+    auto q = read_rig2d(p.dir, "prefabs/q.prefab.json", std::nullopt);
+    REQUIRE_MESSAGE(q.ok(), q.error().message);
+    CHECK(q->templateId == "quadruped");
+    CHECK(q->find_bone("ear_l") < 0);
+    CHECK(q->find_bone("tail1") < 0);
+
+    // a narrow front figure (shoulders 0.09 of the height apart) is still a front figure
+    Json narrow = prefab_of(*find_rig2d_template("humanoid_front"), false);
+    each_node(narrow["entity"], [](Json& n) {
+        const std::string nm = n.value("name", "");
+        if (nm == "arm_upper_l" || nm == "arm_upper_r") {
+            Json& pos = n["components"]["Transform"]["position"];
+            pos[0] = pos[0].get<double>() * 0.7;
+            pos[1] = pos[1].get<double>() * 0.7;
+        }
+    });
+    write_all(p.file("prefabs/n.prefab.json"), narrow.dump(2));
+    auto n = read_rig2d(p.dir, "prefabs/n.prefab.json", std::nullopt);
+    REQUIRE_MESSAGE(n.ok(), n.error().message);
+    CHECK(n->templateId == "humanoid_front");
+}
+
+TEST_CASE("match_part_to_bone: short words match whole tokens, sides may be glued or missing") {
+    const Rig2DTemplate& side = *find_rig2d_template("humanoid_side");
+    const Rig2DTemplate& quad = *find_rig2d_template("quadruped");
+    auto name_of = [](const Rig2DTemplate& t, const char* part) {
+        const Rig2DBoneDef* d = match_part_to_bone(t, part);
+        return d ? d->name : std::string("-");
+    };
+    // words that only contain a short bone word
+    CHECK(name_of(side, "Armor") == "-");
+    CHECK(name_of(quad, "Beard") == "-");
+    CHECK(name_of(quad, "Heart") == "-");
+    CHECK(name_of(side, "Ship") == "-");
+    CHECK(name_of(side, "Legend") == "-");
+    CHECK(name_of(side, "Bundle") == "-");
+    // a side on a part whose bone has none, and sides glued to the name
+    CHECK(name_of(side, "Hair_L") == "hair_1");
+    CHECK(name_of(side, "Head R") == "head");
+    CHECK(name_of(side, "leftarm") == "arm_upper_l");
+    CHECK(name_of(side, "ArmR") == "arm_upper_r");
+    CHECK(name_of(side, "armright") == "arm_upper_r");
+    // what worked before
+    CHECK(name_of(side, "Left Arm") == "arm_upper_l");
+    CHECK(name_of(side, "arm_L") == "arm_upper_l");
+    CHECK(name_of(side, "UpperArmR") == "arm_upper_r");
+    CHECK(name_of(side, "head") == "head");
+    CHECK(name_of(side, "torso") == "chest");
+    CHECK(name_of(side, "body") == "chest");
+    CHECK(name_of(side, "hair_back") == "hair_1");
+}
+
+TEST_CASE("make_clip2d: fixed output, no -0.0, independent of the locale") {
+    Anim2DTrack t;
+    t.path = "hips";
+    t.component = "Transform";
+    t.field = "rotation.z";
+    t.keys = {{0, -0.00001, ""}, {0.55555555, 2.5, "quadOut"}};
+    const Json clip = make_clip2d(1.00004, true, {t}, Json::object({{"kind", "walk"}}));
+    CHECK(clip.dump() ==
+          "{\"format\":\"factoria.anim/1\",\"duration\":1.0,\"loop\":true,\"tracks\":[{\"component\":\"Transform\","
+          "\"field\":\"rotation.z\",\"keys\":[{\"t\":0.0,\"value\":0.0},{\"t\":0.5556,\"value\":2.5,"
+          "\"interp\":\"quadOut\"}],\"path\":\"hips\"}],\"generated\":{\"kind\":\"walk\"}}");
+    ;
+}

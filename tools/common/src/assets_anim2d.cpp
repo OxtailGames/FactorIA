@@ -25,9 +25,20 @@ Json boolean(const char* what, bool def) {
 }
 Json object_arg(const char* what) { return Json::object({{"type", "object"}, {"description", what}}); }
 
-double round4(double v) { return std::round(v * 1e4) / 1e4; }
+double round4(double v) {
+    const double r = std::round(v * 1e4) / 1e4;
+    return r == 0.0 ? 0.0 : r;  // never -0.0
+}
 
-double round7(double v) { return std::stod(std::format("{:.7g}", v)); }
+// Seven significant digits, by scaling (no text round trip: the locale cannot change it); never -0.0.
+double round7(double v) {
+    if (v == 0.0 || !std::isfinite(v)) return 0.0;
+    int e = int(std::floor(std::log10(std::fabs(v))));
+    double scale = 1.0;
+    for (int i = 0; i < std::abs(6 - e); ++i) scale *= 10.0;
+    const double r = 6 - e >= 0 ? std::round(v * scale) / scale : std::round(v / scale) * scale;
+    return r == 0.0 ? 0.0 : r;
+}
 
 }  // namespace
 

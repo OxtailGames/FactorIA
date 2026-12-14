@@ -43,6 +43,26 @@ double number_at(const Json& v, std::size_t i, double def) {
     return def;
 }
 
+std::string describe_json_value(const Json& v) {
+    if (v.is_null()) return "null";
+    if (v.is_string()) return "the string \"" + v.get<std::string>() + "\"";
+    if (v.is_boolean()) return "a boolean";
+    if (v.is_array()) return "an array";
+    if (v.is_object()) return "an object";
+    return "a number";
+}
+
+// A number at `o[key]`: absent keeps `out`, a non-number is a teaching error (empty string = fine).
+std::string read_number(const Json& o, const char* key, double& out, const std::string& where) {
+    auto it = o.find(key);
+    if (it == o.end()) return {};
+    if (!it->is_number() || !std::isfinite(it->get<double>()))
+        return std::format("{}/{}: must be a number, got {}. Write a number, e.g. 10.", where, key,
+                           describe_json_value(*it));
+    out = it->get<double>();
+    return {};
+}
+
 struct Walker {
     std::string prefab;
     Rig2D& rig;
@@ -63,12 +83,18 @@ struct Walker {
             return;
         }
         Ent e;
-        e.name = node.value("name", std::string());
+        if (node.contains("name") && !node["name"].is_string()) {
+            error = std::format("{} {}/name: must be a string, got {}. Name every entity.", prefab, parentPath,
+                                describe_json_value(node["name"]));
+            return;
+        }
+        e.name = node.contains("name") ? node["name"].get<std::string>() : std::string();
         e.node = &node;
         e.path = depth == 0 ? "" : (parentPath.empty() ? e.name : parentPath + "/" + e.name);
         const Json* comps =
             node.contains("components") && node["components"].is_object() ? &node["components"] : nullptr;
-        if (comps && comps->contains("Transform") && (*comps)["Transform"].is_object()) {
+        // The prefab root is the origin of the rig: its own Transform is where the prefab is put, not part of the pose.
+        if (depth > 0 && comps && comps->contains("Transform") && (*comps)["Transform"].is_object()) {
             const Json& t = (*comps)["Transform"];
             if (t.contains("position")) {
                 e.x = number_at(t["position"], 0, 0);
@@ -100,10 +126,16 @@ struct Walker {
             info.x = e.x;
             info.y = e.y;
             info.rotation = e.rot;
-            info.length = b.value("length", 0.0);
+            const std::string where = std::format("{} entity '{}' /components/Bone2D", prefab, e.path);
+            info.minAngle = -180.0;
+            info.maxAngle = 180.0;
+            for (auto [key, out] : {std::pair<const char*, double*>{"length", &info.length},
+                                    {"minAngle", &info.minAngle},
+                                    {"maxAngle", &info.maxAngle}}) {
+                error = read_number(b, key, *out, where);
+                if (!error.empty()) return;
+            }
             info.hasLimits = b.contains("minAngle") || b.contains("maxAngle");
-            info.minAngle = b.value("minAngle", -180.0);
-            info.maxAngle = b.value("maxAngle", 180.0);
             info.worldX = e.wx;
             info.worldY = e.wy;
             info.worldAngle = e.wa;
@@ -148,7 +180,7 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
 
     Rig2D rig;
     rig.prefab = *norm;
-    rig.rootName = root.value("name", std::string());
+    rig.rootName = root.contains("name") && root["name"].is_string() ? root["name"].get<std::string>() : std::string();
     Walker w(*norm, rig);
     w.walk(root, "", -1, -1, 0);
     if (!w.error.empty()) return make_error(w.error, "Fix the prefab (or run rig2d.create again).");
@@ -191,10 +223,22 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
         }
         id = *d;
         rig.templateDetected = true;
+        // humanoid and quadruped share their names: a spine that runs sideways is a quadruped
+        if (id.rfind("humanoid", 0) == 0 || id == "quadruped") {
+            const int sp = rig.find_bone("spine");
+            if (sp >= 0) {
+                const double a = rig.bones[std::size_t(sp)].worldAngle * 3.14159265358979 / 180.0;
+                const bool horizontal = std::abs(double(det::cos(float(a)))) > std::abs(double(det::sin(float(a))));
+                if (horizontal)
+                    id = "quadruped";
+                else if (id == "quadruped")
+                    id = "humanoid_side";
+            }
+        }
         if (id.rfind("humanoid", 0) == 0) {
             const int l = rig.find_bone("arm_upper_l"), r = rig.find_bone("arm_upper_r");
             if (l >= 0 && r >= 0 && rig.height() > 0 &&
-                std::abs(rig.bones[std::size_t(l)].worldX - rig.bones[std::size_t(r)].worldX) > 0.12 * rig.height())
+                std::abs(rig.bones[std::size_t(l)].worldX - rig.bones[std::size_t(r)].worldX) > 0.08 * rig.height())
                 id = "humanoid_front";
             else
                 id = "humanoid_side";
@@ -232,8 +276,19 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
         c.bone = e.name;
         c.boneIndex = rig.find_bone(e.name);
         if (c.boneIndex < 0) continue;  // IK2D on an entity that is not a bone: not part of the rig
-        c.chainLength = int(std::clamp(ik.value("chainLength", 2), 1, 64));
-        c.bendNegative = ik.value("bend", std::string("positive")) == "negative";
+        const std::string where = std::format("{} entity '{}' /components/IK2D", *norm, e.path);
+        double chain = 2;
+        if (std::string err = read_number(ik, "chainLength", chain, where); !err.empty())
+            return make_error(err, "chainLength is how many bones the chain has, e.g. 2.");
+        c.chainLength = int(std::clamp(chain, 1.0, 64.0));
+        if (ik.contains("bend")) {
+            if (!ik["bend"].is_string() ||
+                (ik["bend"].get<std::string>() != "negative" && ik["bend"].get<std::string>() != "positive"))
+                return make_error(std::format("{}/bend: must be \"positive\" or \"negative\", got {}", where,
+                                              describe_json_value(ik["bend"])),
+                                  "Write \"negative\" for a knee that folds clockwise, \"positive\" otherwise.");
+            c.bendNegative = ik["bend"].get<std::string>() == "negative";
+        }
         if (!ik.contains("target") || !ik["target"].is_string() || ik["target"].get<std::string>().empty())
             return make_error(std::format("{} {}: IK2D on '{}' has no `target` entity name", *norm, e.path, e.name),
                               "IK2D.target is the name of the entity the foot or hand is brought to.");
