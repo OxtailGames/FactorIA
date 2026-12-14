@@ -91,6 +91,7 @@ struct ExportOptions {
     bool hintHand = true;              // a pointing hand over the canvas until the first touch
     double hintX = 0.5, hintY = 0.65;  // where the hand points, as fractions of the page's width and height
     bool installButton = true;         // a small Install button, always visible after the first touch
+    bool checkLicenses = true;         // false: skip export.licenseCheck (a test build for a phone is not a release)
     bool strict =
         false;  // with a network named, an `error` finding of the checks makes the export fail AFTER it wrote the files
     std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)
@@ -261,6 +262,9 @@ struct ExportReport {
     // ("quantize + compress", "compress", "quantize"); empty when no model was looked at.
     std::vector<ExportGeometry> geometry;
     std::string meshSteps;
+    // How many shipped files (PNG, WAV, Ogg, glTF, GLB) had the embedded asset source (fa/tooling/asset_source.h) removed:
+    // 0 when export.keepAssetSource is true or no file carried one.
+    std::uint64_t assetSourceStripped = 0;
     std::vector<ExportSize>
         largestFolders;  // the folders (at most two levels deep) that weigh most in what ships, biggest first (at most 5)
     std::vector<ExportSize>

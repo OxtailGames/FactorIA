@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/profiler.h"
+#include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
 #include "fa/platform/hdr_output.h"
 #include "fa/render/renderer.h"
@@ -95,6 +96,13 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "Examples: game.screenshot {\"path\":\"shots/start.png\",\"scale\":1.5}; game.screenshot "
              "{\"region\":[600,0,80,720],\"zoom\":8}; game.screenshot "
              "{\"frames\":48,\"everyFrames\":4,\"region\":[400,200,480,300]}" FA_COMMAND_DETAILS
+             "`keep` (1 to 32 characters of a-z 0-9 _ -) keeps the picture as `.factoria/screenshots/keep_<name>.png` "
+             "(the result has `path` and `kept`): nobody deletes it after showing it and it needs no writeProject, so "
+             "a "
+             "read-only role can take a before and an after and pass them to game.screenshot_diff (as "
+             "\"keep:<name>\"); "
+             "the newest 16 kept pictures stay, older ones are removed, and the same name replaces its file. Not with "
+             "`path`.\n"
              "`scale` (0.25 to 4, default 1) draws the same frame into an image scale times larger, sharp and "
              "not upscaled, for store screenshots: HUD, camera and visible area stay the same, so a 1280x720 "
              "game at scale 1.5 gives a 1920x1080 PNG.\n"
@@ -129,6 +137,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "on).",
              parse_schema(R"({"type":"object","properties":{
                "path":{"type":"string","x-fa-path":"write","description":"Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary picture that the client deletes after reading it."},
+               "keep":{"type":"string","pattern":"^[a-z0-9_-]{1,32}$","description":"Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or \"keep:<name>\") to game.screenshot_diff. Not together with path."},
                "scale":{"type":"number","minimum":0.25,"maximum":4,"description":"Render scale of the whole view (default 1): image size = design size * scale, drawn natively (sharp), same HUD and visible area. 1.5 on 1280x720 = 1920x1080. Not together with zoom."},
                "region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x, y, width, height] in design pixels (origin top-left): only this part of the view is captured, magnified by zoom."},
                "zoom":{"type":"number","minimum":0.25,"maximum":32,"description":"Magnification of the region (or of the whole view): up to 4 a native sharp re-render, above 4 nearest-neighbour enlargement of the 4x picture. Default 1 (a filmstrip without zoom: sized to a sheet about 2048 px wide)."},
@@ -139,10 +148,10 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                "forceTouch":{"type":"boolean","description":"true: show the touch interface (the touch-only TouchStick and TouchButton) before the picture; false: the real last input. Only for this call: the previous setting is restored afterwards (ui.force_touch keeps it)."}}})"),
              false, "game"},
             [&engine, &I](const Json& a) {
-                check_args_known(
-                    a,
-                    {"path", "scale", "region", "zoom", "frames", "everyFrames", "columns", "simulate", "forceTouch"},
-                    "game.screenshot");
+                check_args_known(a,
+                                 {"path", "keep", "scale", "region", "zoom", "frames", "everyFrames", "columns",
+                                  "simulate", "forceTouch"},
+                                 "game.screenshot");
                 std::optional<bool> forceTouch;
                 if (a.contains("forceTouch")) {
                     if (!a["forceTouch"].is_boolean())
@@ -152,10 +161,23 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 }
                 std::string given =
                     a.contains("path") && a["path"].is_string() ? a["path"].get<std::string>() : std::string();
-                const bool temporary = given.empty();
+                std::string keep;
+                if (a.contains("keep")) {
+                    if (!a["keep"].is_string() || !is_valid_keep_name(a["keep"].get<std::string>()))
+                        throw CommandError("invalid_argument",
+                                           "keep must be 1 to 32 characters of a-z, 0-9, _ and - (at /keep).",
+                                           "Example: game.screenshot {\"keep\":\"before\"}");
+                    if (!given.empty())
+                        throw CommandError(
+                            "invalid_argument", "path and keep were both given.",
+                            "Use `path` to write a file of your own, or `keep` for a named picture under "
+                            ".factoria/screenshots/ (no writeProject needed).");
+                    keep = a["keep"].get<std::string>();
+                }
+                const bool temporary = given.empty() && keep.empty();
                 // A `path` is a file the caller names: it needs writeProject and stays inside the project. Without it the picture
                 // goes under .factoria/screenshots/ (the engine's own records), which needs no more than {read, state}.
-                if (!temporary) given = resolve_caller_write_path(given, "game.screenshot");
+                if (!given.empty()) given = resolve_caller_write_path(given, "game.screenshot");
                 if (a.contains("scale") && a.contains("zoom"))
                     throw CommandError("invalid_argument", "scale and zoom were both given.",
                                        "Use `scale` for a whole-view render scale (store screenshots) or `zoom` (with "
@@ -296,16 +318,23 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     extra["zoom"] = zoom;
                 }
                 if (!filmstrip) simulate_color_vision(img, *sim);
-                const std::string path =
-                    temporary ? ".factoria/screenshots/frame_" + std::to_string(I.frame) + kind + ".png" : given;
+                const std::string path = !keep.empty() ? kept_screenshot_path(keep)
+                                         : temporary
+                                             ? ".factoria/screenshots/frame_" + std::to_string(I.frame) + kind + ".png"
+                                             : given;
                 auto saved = save_png(img, path);
                 if (!saved.ok())
                     throw CommandError("unavailable", saved.error().message,
-                                       saved.error().hint.empty() ? "Check the path is inside a writable folder."
-                                                                  : saved.error().hint);
+                                       !saved.error().hint.empty() ? saved.error().hint
+                                       : !keep.empty() ? "Close the program that has '" + path +
+                                                             "' open (a picture viewer holds it on Windows), or "
+                                                             "keep the picture under another `keep` name."
+                                                       : "Check the path is inside a writable folder.");
                 const std::string abs = abs_path(path);
+                if (!keep.empty()) prune_kept_screenshots(fs::project_root(), "keep_" + keep + ".png");
                 Json j = Json::object();
                 if (!temporary) j["path"] = abs;
+                if (!keep.empty()) j["kept"] = keep;
                 j["width"] = img.width;
                 j["height"] = img.height;
                 j["frame"] = I.frame;

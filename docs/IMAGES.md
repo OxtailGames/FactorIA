@@ -122,7 +122,8 @@ Decided once, for every layer kind and every tool built on this:
   interpolate premultiplied values.
 - The result is quantized to 8 bits once, at the end. A fully transparent pixel is written as `(0, 0, 0, 0)`; a picture
   with no transparent pixel is saved as an RGB PNG.
-- No clock, no random numbers and no threads are used: the same document and files give the same bytes on the same build.
+- No clock, no random numbers and no threads are used: the same document and files give the same bytes at the same path on the same build (the
+  PNG carries its recipe and its source, which name the path, but not the date).
   (Another compiler or CPU may differ in the last bit of a float, which can change a byte.)
 
 ## Masks

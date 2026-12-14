@@ -375,6 +375,18 @@ from the first pose through the clip (at most 7200 steps in all, `settle` includ
 nearest its time, so the result is the same on every machine. The sheet's header says "springs on", and the result's `springs` field
 reports the chains, `settle` and `steps`. Settings the `SpringBones` check refuses are an error with the pointer under `/springs`.
 
+## Exposure of a 3D clip
+
+`anim.exposure {clip, rig?, entity?, from?, to?, step?, mode?, view?, limits?}` draws a 3D bone clip over time in one picture, without a
+window (layers, `step` and the numbers: "Exposure: a still of a motion" in docs/animation/ANIMATION_2D.md). `clip` is a clip file (or a clip
+of the entity's Animator); the rig is found as `anim.check` finds it. `view` is `side` (the character faces right, the default) or `front`.
+The ground moves under the feet at the clip's `groundSpeed`, so a planted foot stays where it lands in the picture. The result's `feet`
+lists every contact of the clip in the window as `{bone, from, to, slide, slideRatio, atT, skates}`: `slide` is the largest horizontal
+distance the foot moves from where the contact began (the number `anim.check`'s `foot_skate` judges), `atT` the moment of it and `skates`
+is true from 5% of the leg. A rig carries no joint limits, so for 3D the `limits` you pass are checked: `{"knee_l": {"x": [-5, 140]}}`
+(degrees of the clip's euler rotation, `x`, `y` or `z`; not for quaternion clips) and the worst moment per bone and axis is returned with
+`by` degrees past the range. `pops` finds a bone that jumps between two samples.
+
 ## Checking a 3D clip
 
 `anim.check {path, rig?}` takes a 3D bone clip as well as a 2D one (`entity` and `clip` are for 2D clips: a 3D clip is never posed). Its findings

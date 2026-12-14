@@ -227,8 +227,31 @@ Destruction is applied immediately when called outside a frame. With `expectedRe
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
+
+## `scene.diff`
+
+Since 0.61.0.
+
+See what changed in a scene: entities added, removed and changed, field by field.
+
+Capabilities: read
+
+Three ways. `mark` keeps the running scene under a name; later `since` (that name) lists what changed since: entities added and removed (id, name, path) and, for the changed ones, components added or removed and every field change as a JSON pointer with `before` and `after` (op add, remove or replace). `a` and `b` (scene files) compare two files without touching the running scene; `a` alone compares the file with the running scene. Arrays compare by index. Ordering is by entity id, then field name. `limit` caps the entities listed and `maxChanges` the field changes; `counts` and `omitted` say how many there are. Example: scene.diff {"mark":"before"}, then scene.diff {"since":"before"}
+
+Marks live in memory in the engine, at most 8 (a new one beyond that drops the oldest; the same name replaces itself) and are gone when the engine stops. An entity whose edit revision did not move since the mark is not read (`counts.notRead`, and a `note` says so): `identical` then means no edit moved a revision. Not seen: what physics, animation and script field assignments write every frame, and any code that writes component memory without calling bump_revision; the tilemap, terrain and foliage commands do bump it. `full` true reads every entity and sees all of it. Edits through commands, the editor and undo are seen. Each mark holds a full JSON copy of the scene (8 at most): on a big scene that is memory. Each entity is compared as scene.get_entity shows it, defaults included, without runtime-only values; `parent` is a field of the entity. Comparing a file with the running scene leaves out the entities scripts spawned at runtime. The scene's own settings are not compared. The scene editing commands (scene.spawn, destroy, set_parent, set_component, remove_component) take `diff: true` and return the same shape under `diff`, for the entities they touched.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `mark` | string | no | Keep the running scene under this name (max 64 characters) to compare with later. Alone: no other argument. |
+| `since` | string | no | Compare the running scene with the mark of this name. |
+| `a` | string | no | Scene file (project-relative, e.g. scenes/main.scene.json). Alone: compared with the running scene; with `b`: the 'before' file. |
+| `b` | string | no | Second scene file, the 'after' side. Needs `a`. |
+| `full` | boolean | no | With `since`: read every entity, not only those whose edit revision moved. Slower; use it when something that writes memory directly (see the details) may have changed the scene. Default false. |
+| `limit` | integer | no | Most entities listed in each of added, removed and changed (the rest are counted in `omitted`). Default 100. |
+| `maxChanges` | integer | no | Most field changes listed over all changed entities (the rest are counted in `omitted`). Default 200. |
 
 ## `scene.format` (modifies state)
 
@@ -409,6 +432,7 @@ Transform and EntityInfo cannot be removed. With `expectedRevision` (the `revisi
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `component` | string | yes | Component name, e.g. Script. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is removed and the call fails with stale_revision. Omitted: no check. |
@@ -436,6 +460,7 @@ Capabilities: read, state
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | no | Entity id (or name). Required for every component except SceneSettings, which belongs to the scene: leave it out. |
 | `component` | string | yes | Component name, e.g. Transform, Sprite, RigidBody2D. |
 | `fields` | object | no | Field name -> value. |
@@ -456,6 +481,7 @@ The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name) to move. |
 | `parent` | any | no | New parent's id (or name); null or empty = top level. |
 | `keepWorldTransform` | boolean | no | true = keep the world position, rotation and scale (the local Transform changes); false = keep the local Transform. Default true. |
@@ -472,6 +498,7 @@ Either pass entity JSON ({name, id?, tags?, components:{...}}) or {prefab, posit
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `prefab` | string | no | Project-relative prefab path to instantiate. |
 | `position` | array | no | [x, y] or [x, y, z] world position (Transform.position). |
 | `entity` | object | no | Entity JSON; alternatively put its fields (name, components...) at top level. |

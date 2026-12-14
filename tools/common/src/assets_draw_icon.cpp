@@ -414,6 +414,7 @@ void write_png_file(const std::string& projectDir, const std::string& rel, const
     if (!r.ok())
         fail("failed", "'" + rel + "' was written, but assets.json was not updated: " + r.error().message,
              r.error().hint);
+    embed_recorded_source(projectDir, rel);  // the icon carries its provenance too
 }
 
 std::string target_path(std::string p, const std::string& configured, const char* fallback) {

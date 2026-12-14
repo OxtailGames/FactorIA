@@ -7,6 +7,7 @@
 #include "fa/core/hash.h"
 #include <set>
 
+#include "fa/tooling/asset_source.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/validate.h"
 
@@ -265,10 +266,19 @@ TEST_CASE("assets.synth_sound is a preset rendered through the patch synthesizer
           "sfx.render of the preset") {
     AssetsProject p;
     p.ok("assets.synth_sound", {{"path", "assets/audio/hit.wav"}, {"preset", "hit"}, {"seed", 5}});
-    const std::string a = read_all(p.file("assets/audio/hit.wav"));
+    // each file carries its own source (its recipe names its own path), so the sound itself is compared without it
+    const auto without_source = [&](const char* rel) {
+        const std::string text = read_all(p.file(rel));
+        std::vector<std::uint8_t> bytes(text.begin(), text.end());
+        auto stripped = strip_wav_source(bytes);
+        REQUIRE(stripped.ok());
+        CHECK(*stripped);
+        return std::string(bytes.begin(), bytes.end());
+    };
+    const std::string a = without_source("assets/audio/hit.wav");
     CHECK(a.substr(0, 4) == "RIFF");
     p.ok("assets.synth_sound", {{"path", "assets/audio/hit2.wav"}, {"preset", "hit"}, {"seed", 5}});
-    CHECK(read_all(p.file("assets/audio/hit2.wav")) == a);
+    CHECK(without_source("assets/audio/hit2.wav") == a);
     p.ok("assets.synth_sound", {{"path", "assets/audio/short.wav"}, {"preset", "whoosh"}, {"seconds", 0.3}});
     const std::string wav = read_all(p.file("assets/audio/short.wav"));
     auto loudness = measure_loudness({reinterpret_cast<const std::uint8_t*>(wav.data()), wav.size()}, ".wav");

@@ -17,7 +17,8 @@ struct Wav {
     std::vector<double> s;
 };
 
-Wav read_wav(const std::string& bytes) {
+Wav read_wav(const std::string& file) {
+    const std::string bytes = without_source(file, ".wav");  // the samples run to the end of the file
     Wav w;
     REQUIRE(bytes.size() > 44);
     REQUIRE(bytes.substr(0, 4) == "RIFF");
@@ -66,7 +67,7 @@ TEST_CASE("assets.generate_loop: noise beds are seamless, deterministic, the ask
 
     args["path"] = "assets/audio/wind2.wav";
     p.ok("assets.generate_loop", args);
-    CHECK(read_all(p.file("assets/audio/wind2.wav")) == first);
+    CHECK(without_source(read_all(p.file("assets/audio/wind2.wav")), ".wav") == without_source(first, ".wav"));
     args["path"] = "assets/audio/wind3.wav";
     args["seed"] = 6;
     p.ok("assets.generate_loop", args);

@@ -82,7 +82,7 @@ several; none when it has no private network address, since a code of `127.0.0.1
 firewall prompt on Windows and macOS, guest networks that isolate devices, a VPN; [MOBILE.md](../mobile/MOBILE_DEVICE.md#play-on-a-phone)).
 A changed script or asset exports again and the phone's page reloads; what the page logs comes to the Console with the
 category `phone`. The scene on disk is what the phone gets: the window warns about unsaved changes and has **Save scene**.
-Without the web player the window says how to install it (**Open Set Up This Computer...**). The server stops with **Stop**,
+Without the web player the window says how to install it (**Open Set Up This Computer...**). Play on phone is a test build, not a release: it does not run the export licence check (`export.licenseCheck`); a real export does. The window shows three export warnings and folds the rest into one line (the full list is in its tooltip). The server stops with **Stop**,
 when you switch project and when the editor quits. The window fits a 1024x642 display; the autotest section T2 covers it with
 a stand-in player.
 

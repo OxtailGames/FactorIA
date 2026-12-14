@@ -215,6 +215,7 @@ std::vector<std::string> engine_skill_default_roles(std::string_view name) {
     // The roles that build the game. Reading order of the table: who does the work the skill is about.
     static const std::map<std::string, std::vector<std::string>, std::less<>> table = {
         {"review-ready", {"orchestrator", "worker", "artist", "audio"}},
+        {"game-design-stages", {"orchestrator", "worker"}},
         {"make-art", {"orchestrator", "artist"}},
         {"pixel-art-rules", {"orchestrator", "artist", "artCritic"}},
         {"make-audio", {"orchestrator", "audio"}},

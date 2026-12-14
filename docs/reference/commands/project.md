@@ -218,6 +218,24 @@ Writes "storage": {"encryptionSecret": <64 random hex characters>} into factoria
 |---|---|---|---|
 | `replace` | boolean | no | Make a new secret even when the project has one. Every save written with {encrypt: true} so far stops opening: use it only when the secret leaked and the saves can be lost. Default false. |
 
+## `project.credits` (modifies state)
+
+Since 0.61.0.
+
+List the game's credit lines (assets by author, AI-made assets, engine software); write data/credits.json.
+
+Capabilities: read, writeProject
+
+Reads the provenance records of assets.json for the files of the project and returns the credit lines grouped by author (the attribution text when a record has one, else a line built from author, licence and source), the AI-made assets as a group of their own (provider and model, with counts), and the software inside the engine runtime. With `write` it also writes data/credits.json, which the menu kit's credits screen shows (docs/MENUS.md). Run it again after the assets change. Example: {"write":true}.
+
+Result: {format "factoria.credits/1", groups[{title, kind "author"|"ai", lines[], assets[]}], software[{name, license, url, usedFor}], noticesFile, uncredited (assets with nothing to credit), written (the path, with `write`), text (with format "text"), noticeText (with `includeNoticeTexts`: the full licence texts of FACTORIA_NOTICES.txt)}. Assets that need a credit but have no author or attribution are listed by assets.check_licenses.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `write` | boolean | no | Write data/credits.json (the file the menu kit's credits screen reads). Default false. |
+| `format` | string ["json","text"] | no | text adds `text`, the lines as plain text to paste anywhere. Default "json". |
+| `includeNoticeTexts` | boolean | no | Add `noticeText`: the full licence texts of the engine's third-party software (large). Default false. |
+
 ## `project.examples` (modifies state)
 
 Since 0.30.0.

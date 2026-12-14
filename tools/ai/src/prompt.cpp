@@ -113,6 +113,13 @@ constexpr const char* kAudioIntro =
     "You make all of the game's audio: sound effects, music, ambience, voice, buses and mixing. Use the asset and "
     "audio "
     "tools; you cannot hear, so check every clip with the analysis tools and audio_log.";
+// The orchestrator's design hook: when the user asks for a game it builds it in stages; the craft is the skill game-design-stages.
+constexpr const char* kDesignIntro =
+    "When you are asked to make a game (not a small change), build it in stages, each with a command that proves it is "
+    "done: "
+    "pitch and core loop, a greybox prototype, play_auto with three seeds and design_review, a vertical slice, "
+    "content, polish. "
+    "The principles and the numbers that check them are in the guide `game-design` (docs_read).";
 constexpr const char* kArtist = R"(# Your role: artist
 %GUIDE%
 You do not write gameplay code (that is the worker) or audio (that is the audio role); hook the art into scenes and
@@ -162,7 +169,7 @@ The automatic player is a SUPPORT for your hands, never a replacement. The order
 3. Jump to the phases you did not reach (scene_load, or the ways REVIEW.md names) and play each one a little by hand
    before you judge it.
 4. Back your opinions with the report's numbers where they help (a perceived stutter against the perf spikes, the warnings
-   and errors it logged), and say in your review which parts you judged by hand and which only from the bot's report and
+   and errors it logged; design_review grades the sessions against the rules of the guide `game-design`, read-only), and say in your review which parts you judged by hand and which only from the bot's report and
    screenshots.
 That the bot finished the game says nothing about whether a person finds the game clear, fair or fun: a bot does not get
 lost, bored or frustrated. Never use its success as evidence for the game's design or onboarding.
@@ -488,7 +495,7 @@ std::string build_system_prompt(const PromptContext& ctx) {
         } else {
             out += fill(fill(kOrchestratorAlone, "%SELF%", self), "%REVIEWABLE%", reviewable(ctx));
         }
-        out += "\n\n";
+        out += "\n\n# Making a game\n" + craft_guide(ctx, "game-design-stages", kDesignIntro) + "\n\n";
     } else if (ctx.role == kRoleWorker) {
         out += "# Your role: worker\nYou implement the task you were given completely and report concisely.\n\n";
         if (const std::string r = reviewable(ctx); !r.empty()) out += r + "\n\n";

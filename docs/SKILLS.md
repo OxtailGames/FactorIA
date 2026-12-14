@@ -48,6 +48,7 @@ The engine's own skills (topic guides that used to be part of the prompt and the
 | `pixel-art-rules` | readable pixel art (outlines, clusters, ramps, shading, dithering, animation timing) and the check of each rule | orchestrator, artist, artCritic |
 | `make-audio` | sound effects, music, voice, mixing | orchestrator, audio |
 | `review-ready` | keeping `REVIEW.md` and one-step access to every scene so reviewers can play | orchestrator, worker, artist, audio |
+| `game-design-stages` | building a game in stages (pitch and core loop, greybox, play.auto + design.review, vertical slice, content, polish), each with its exit check | orchestrator, worker |
 | `custom-shaders` | writing and compiling a material shader | orchestrator, worker, artist |
 | `glow-and-effects` | bloom, additive glow, one-shot particle bursts | orchestrator, worker, artist |
 | `inspect-the-picture` | zoomed regions, filmstrips, `render_inspect`, `render_pick` | orchestrator, worker, artist |

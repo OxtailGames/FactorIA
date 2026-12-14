@@ -262,6 +262,16 @@ struct ProjectExportSettings {
     // script_debug_info(release).
     std::optional<bool> scriptDebugInfo;
     bool script_debug_info(bool release) const { return scriptDebugInfo.value_or(!release); }
+    // export.keepAssetSource: false (the default) = an export strips the embedded source (fa/tooling/asset_source.h: who
+    // made the file, its licence, its recipe) from the files it ships; true keeps it. The assets.json of the project is
+    // never touched. The strip itself lands in the same version as this setting.
+    bool keepAssetSource = false;
+    // export.licenseCheck: what an export does with the licences of the assets (assets.check_licenses, the game counted as
+    // sold): "error" (the default) stops the export on a licence that forbids a game that is sold (a non-commercial one) and
+    // lists the assets; "warn" reports those as warnings and goes on; "off" does not check. A missing record or licence, an
+    // unclear text and the share-alike and no-derivatives notes are warnings in every mode but "off". The valid values are
+    // license_check_modes().
+    std::string licenseCheck = "error";
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
     std::vector<SecretScanAllow>
         secretScanAllow;            // export.secretScan.allow: findings of the secret scan accepted as not secret
@@ -291,6 +301,9 @@ struct ProjectExportSettings {
     // macos.buildNumber when set, else projectVersion.
     std::string macos_build_number() const;
 };
+
+// The three values of export.licenseCheck, in the order the docs list them.
+const std::vector<std::string>& license_check_modes();
 
 // True for "a.b.c.d": four whole numbers from 0 to 65535 (an MSIX package version, a Windows build number).
 bool is_msix_version(const std::string& v);

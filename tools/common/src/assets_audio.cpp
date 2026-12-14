@@ -293,7 +293,8 @@ double number_arg(const char* command, const Json& a, const char* key, double de
     return a[key].get<double>();
 }
 
-void record_provenance(const std::string& projectDir, const std::string& path, const Json& provenance) {
+// Records the provenance and puts it into the sound file too; returns the file's size as it is now (0 when unknown).
+std::uintmax_t record_provenance(const std::string& projectDir, const std::string& path, const Json& provenance) {
     ProjectRootGuard root(projectDir);
     auto r = assets::update_entry(path, [&](Json& e) {
         e.erase("analysis");
@@ -301,6 +302,7 @@ void record_provenance(const std::string& projectDir, const std::string& path, c
     });
     if (!r.ok())
         fail("failed", "The sound was written, but assets.json was not updated: " + r.error().message, r.error().hint);
+    return embed_recorded_source(projectDir, path);
 }
 
 Json generate_loop(const std::string& projectDir, const Json& a) {
@@ -452,9 +454,9 @@ Json generate_loop(const std::string& projectDir, const Json& a) {
               recipe_args(a,
                           {{"path", path}, {"kind", kind}, {"seed", seed}, {"seconds", seconds}, {"sampleRate", rate}}),
               {})}});
-    record_provenance(projectDir, path, provenance);
+    const std::uintmax_t written = record_provenance(projectDir, path, provenance);
     Json next = Json::array({"Loop it: an AudioSource with \"loop\": true, or audio.music(\"" + path + "\").",
-                             "Another take: change `seed`. Same arguments, same bytes."});
+                             "Another take: change `seed`. Same arguments and path, same bytes."});
     if (ogg)
         next.push_back("A WAV loop repeats sample for sample; an Ogg Vorbis loop is within the codec's noise at its "
                        "seam, which ambience hides.");
@@ -463,7 +465,7 @@ Json generate_loop(const std::string& projectDir, const Json& a) {
                          {"seconds", seconds},
                          {"sampleRate", rate},
                          {"seed", seed},
-                         {"bytes", bytes.size()},
+                         {"bytes", written ? std::size_t(written) : bytes.size()},
                          {"provenance", provenance},
                          {"nextSteps", next}});
 }
@@ -518,12 +520,12 @@ Json convert_audio(const std::string& projectDir, const Json& a) {
                                   " (which had no provenance record) to Ogg Vorbis by assets.convert_audio. Describe "
                                   "where the WAV came from with assets.set_provenance.";
     }
-    record_provenance(projectDir, to, provenance);
+    const std::uintmax_t written = record_provenance(projectDir, to, provenance);
     Json out = Json::object({{"path", to},
                              {"source", path},
                              {"quality", quality},
                              {"sourceBytes", wav->size()},
-                             {"bytes", encoded->size()},
+                             {"bytes", written ? std::size_t(written) : encoded->size()},
                              {"provenance", provenance},
                              {"nextSteps", Json::array({"Point scenes and scripts at '" + to + "' and delete '" + path +
                                                             "' when nothing else uses it (the WAV is kept).",
@@ -544,7 +546,8 @@ void register_audio_commands(CommandRegistry& registry, const std::string& proje
                        "Ogg: no provider, no key.";
         info.description =
             "Synthesizes a mono loop at `path` (under assets/, .wav or .ogg) from `kind`, with no AI "
-            "provider and no key. The same arguments and `seed` always give the same bytes. The end of the "
+            "provider and no key. The same arguments, `seed` and path always give the same bytes (the file carries its "
+            "source, which names the path, but not the date). The end of the "
             "loop meets its start: filters run round the loop, gusts and hums have a whole number of cycles, "
             "and pops, ticks and notes wrap round the end. Records provenance in assets.json (origin "
             "original, ai false, license CC0).\n"
@@ -571,7 +574,7 @@ void register_audio_commands(CommandRegistry& registry, const std::string& proje
             "kind":{"type":"string","enum":["noise","drone"],"description":"noise: a bed (wind, fire, rain, a clock). drone: pads and chords (music, a mood)."},
             "seconds":{"type":"number","minimum":1,"maximum":120,"description":"Length of the loop (default 12). For a drone with chordSeconds, leave it out to get chords x chordSeconds."},
             "sampleRate":{"type":"integer","minimum":8000,"maximum":48000,"default":22050,"description":"Sample rate in Hz. 22050 is plenty for ambience; the engine resamples."},
-            "seed":{"type":"integer","default":0,"description":"Chooses the take: the same arguments and seed give the same file."},
+            "seed":{"type":"integer","default":0,"description":"Chooses the take: the same arguments and seed give the same file at the same path."},
             "peak":{"type":"number","minimum":0.05,"maximum":0.95,"default":0.6,"description":"Loudest sample as a fraction of full scale. Default 0.6 (-4.4 dBFS)."},
             "quality":{"type":"number","minimum":0,"maximum":1,"default":0.6,"description":"Ogg only: quality of the encoding (more quality, bigger file)."},
             "overwrite":{"type":"boolean","default":false,"description":"Replace the file when it already exists."},

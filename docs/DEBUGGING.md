@@ -484,6 +484,30 @@ factoria call --project games/x play.tune '{"knobs":[{"path":"prefabs/boss.prefa
   A copy that cannot be removed (an antivirus holding a file) is named in `leftover`. Each run is a child process, so plan minutes, not seconds. Cancelling stops it and removes the copy.
 - Project trust is per folder, so the copy has none: a project with native plugins plays without them, and `notes` says so. `scene` must be project-relative (the copy's scene is played).
 
+## Seeing what changed
+
+`game.screenshot_diff {a, b}` compares two screenshots in one call instead of by eye. Use it before and after an edit
+(take `game.screenshot` with a `path`, change the scene or script, step, take another), or to compare a golden image of the
+project with the game now. It needs no graphics device: it only reads the two PNGs, which must have the same size (capture
+both with the same `scale` and `region`; a different size is an error that names both).
+
+The result lists `regions`, largest first: the `box` `[x, y, w, h]`, the `area` in changed pixels, `meanDiff` and `maxDiff`
+(0..1), and the mean RGB of those pixels `before` and `after`. `identical` is true when no pixel differs by more than
+`threshold`. The `$image` is a sheet: a and b side by side with numbered boxes, then a before|after crop of the largest
+regions. It is a temporary file under `.factoria/screenshots/` unless you pass `path` (a `.png` inside the project, which
+needs the writeProject capability and refuses a file that exists unless `overwrite: true`; it never replaces `a` or `b`).
+No picture is made when the pictures are identical.
+
+A role that cannot write the project (the reviewer and the art critic) has no `path`, and its plain screenshots are deleted
+once shown. For a before and an after it takes `game.screenshot {"keep":"before"}` and `{"keep":"after"}`: each is kept as
+`.factoria/screenshots/keep_<name>.png` (a name of 1 to 32 characters a-z, 0-9, `_`, `-`; the same name replaces its file;
+the newest 16 stay), and `game.screenshot_diff {"a":"keep:before","b":"keep:after"}` reads them.
+
+Tuning: `threshold` (default 24 of 255) ignores faint changes such as filtering or dithering; `minArea` (default 16 pixels)
+drops specks, which are counted in `noiseRegions`; changes a few pixels apart are one region; `maxRegions` (default 12) caps the
+list, `regionCount` says how many there were. Only the 512 largest groups are merged and listed; the smaller ones beyond that
+are counted in `droppedRegions` (they are not noise: raise `threshold` or `minArea` when it is not 0). For what changed between two scenes use `scene.diff`.
+
 ## Under the hood
 
 `factoria dap` is a Debug Adapter Protocol server on stdio, which is what VS Code starts. It runs the game on the main
@@ -491,6 +515,25 @@ thread (windows must be created there on macOS) with a debugger attached; the sc
 of their source with hooks added before each statement (line numbers do not change). Only a debugging run does this; a
 normal `factoria run`, a test run and an export are untouched. Other DAP clients (Neovim, Emacs, JetBrains with a DAP
 plugin) can launch `factoria dap` with the same launch arguments.
+
+## What an edit changed: `scene.diff`
+
+When a scene looks wrong after a series of edits, ask for the difference instead of reading the whole scene again.
+
+- `scene.diff {"mark":"before"}` keeps the running scene in memory under a name (at most 8 marks; a ninth drops the oldest, the same name replaces itself; they are gone when the engine stops). After the edits, `scene.diff {"since":"before"}` lists the entities added and removed (`id`, `name`, `path`) and, for each changed entity, the components added or removed and every field change as a JSON pointer with `before` and `after` (`{"op":"replace","pointer":"/components/Sprite/color/1","before":0,"after":1}`). Arrays compare by index. The result is ordered by entity id and field name, so the same change always reads the same.
+- `scene.diff {"a":"scenes/old.scene.json","b":"scenes/new.scene.json"}` compares two scene files without touching the running scene; with only `a` the file is compared with the running scene (entities a script spawned at runtime are left out).
+- `limit` (entities per list, default 100) and `maxChanges` (field changes, default 200) cap the output; `counts` always has the real numbers and `omitted` says what the lists left out.
+- Any of `scene.spawn`, `scene.destroy`, `scene.set_parent`, `scene.set_component` and `scene.remove_component` takes `diff: true` and returns the same shape under `diff`, for the entities that call touched. Without it the result is what it always was.
+
+Since a mark, an entity whose edit revision did not move is not read: the result counts them as `counts.notRead` and a `note` says that `identical` then means "no edit moved a revision". The revision moves for commands, the editor, undo, script calls that patch components and for the tilemap, terrain and foliage commands that write (tilemap.set_tiles, fill, stamp, paint_terrain, retile, set_terrains, apply_rules (for the layers it changed); the terrain brushes, generate, undo and redo; foliage scatter, paint, clear, undo and redo). A command that only reads (tilemap.copy, tilemap.terrains, terrain.save) or that is refused before it writes does not move it, so an `expectedRevision` taken before it still holds. It does not move for what physics, animation and script field assignments write every frame, nor for any code that writes component memory directly without `bump_revision`. Pass `full: true` to read every entity and see all of it (slower).
+
+Other things to know:
+
+- Each mark holds a full JSON copy of the scene (entities with every field, defaults included), up to 8 marks. On a big scene (tens of thousands of entities, large tilemaps) that is real memory: take a mark when you need one and re-use names, which replace the old copy.
+- A `scene.destroy` with `diff: true` inside a frame is applied at the end of the frame: its `diff` lists the entities as removed and carries `pending: true`.
+- `scene.set_component` on `SceneSettings` returns a `diff` with a `note`: scene settings are not compared.
+- A changed entity whose field changes did not all fit under `maxChanges` says how many it lost in `changesOmitted`.
+- A file against the running scene leaves out the entities scripts spawned and the streamed cells, and `warningsA` / `warningsB` carry the load warnings of the files.
 
 ## Limits
 

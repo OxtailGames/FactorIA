@@ -264,11 +264,92 @@ Every generated asset gets a `provenance` record in assets.json:
 whether AI made the content; `kind` tells sound effects, music and voice apart; `license` is the provider's `license`
 field in `ai.json`, or a note saying where its terms are (check them: commercial use often depends on your plan).
 
+Four optional fields describe an asset for search and credits (an old record without them stays valid):
+
+- `caption`: a short plain-text description of what the asset shows or sounds like ("a knight in blue armour, side
+  view"), up to 1000 characters; `assets.search` matches it (see "Finding an asset: assets.search"). An asset made by
+  `assets.generate_*` gets one from its prompt (the first paragraph, up to 160 characters).
+- `tags`: up to 32 words (1 to 40 characters each) someone would search the asset by (`["forest", "low-poly"]`);
+  `assets.search` matches them, second in weight after the file name. `assets.set_provenance` takes them.
+- `licenseId`: the licence as an SPDX identifier, so tools can read it; `license` stays the free text for terms an
+  identifier cannot say. Known ids: `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `CC-BY-SA-3.0`, `CC-BY-SA-4.0`,
+  `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-ND-4.0`, `OFL-1.1`, `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`,
+  `Zlib`, `Unlicense`, `GPL-3.0-only`, `LGPL-3.0-only`; any other licence is `LicenseRef-<name>` (letters, digits,
+  `.` and `-`), `LicenseRef-Proprietary` for a purchased asset. A near miss is an error with the id it probably means
+  (`CC-BY-4` -> `CC-BY-4.0`). Per id the engine knows whether it needs attribution, allows commercial use, is
+  share-alike or forbids derivatives (`fa/tooling/licenses.h`); a `LicenseRef-*` has no known terms.
+- `attribution`: the credit line the licence asks for, as it should read in the credits.
+
+`assets.check_licenses` lists what is wrong with the licence of each asset (no licence, free text instead of an id, a
+non-commercial licence in a game that is sold, a credit the licence asks for with nobody to credit, share-alike and
+no-derivatives notes), each with the `assets.set_provenance` call that fixes it, and `project.credits` turns the records
+into the credit lines (`data/credits.json`, which the menu kit's credits screen shows). `factoria export` runs the check
+(`export.licenseCheck`); see [Exporting](EXPORTING.md#asset-source-and-licence-check).
+
+**Embedded source.** A file can also carry its provenance inside itself, as `{"factoria": "assetSource/1",
+"provenance": {...}, "recipe": {...}}` (`recipe` optional; `fa/tooling/asset_source.h`), so it keeps its prompt, author,
+licence, AI model and recipe when it is copied out of the project. Where it lives, per format:
+
+| Format | Where the source is | Other metadata |
+|---|---|---|
+| PNG | a text chunk (`iTXt`) named `factoria.source`, next to the `factoria.recipe` chunk of a baked picture | every other chunk stays |
+| WAV | a `LIST`/`INFO` chunk at the end of the file with one private sub-chunk, `FSRC` (the JSON, NUL-ended, padded to an even size) | other tools' `LIST`/`INFO` chunks (`ICMT`, `INAM`...) are not touched; the RIFF size is updated |
+| Ogg Vorbis (`.ogg`) | the comment `FACTORIA_SOURCE=<json>` in the comment header (the second packet), found whatever the case of its key | other comments stay |
+| glTF (`.gltf`) | `asset.extras.factoria` in the JSON | other `asset.extras` keys stay |
+| GLB (`.glb`) | `asset.extras.factoria` in the JSON chunk, padded with spaces to a multiple of 4 bytes, its length and the file length updated | the BIN chunk and any other chunk are copied as they are |
+
+Ogg Opus, MP3, FLAC and every other format cannot carry it yet: a file of those formats keeps its record in `assets.json`
+only (an Ogg Opus file made by a maker or a provider reports it as a warning, see below). Each format has write, read and strip. Strip gives back the file as it was without the
+source, byte for byte, for a PNG, a WAV, a glTF/GLB that was written by the engine (or any compact or indented JSON) and
+an Ogg Vorbis made by the engine's encoder. An Ogg Vorbis from another encoder (libvorbis, ffmpeg) is rewritten with the
+engine's header layout, since the comment packet changes size and the header pages are cut again: its pages after the
+headers are copied as they are (their sequence numbers and checksums are updated), and it decodes to the same samples,
+but a strip does not give back the exact bytes of its header pages. Bytes that are not a whole file of the format
+(a cut-off WAV, a header that says another size, a page with a wrong checksum, a JSON chunk that does not parse) are
+refused with an error that says what is wrong, and the file is not changed.
+
+The generators write it right after the file, from the same record they write to `assets.json`: the AI providers
+(`assets.generate_image`, `generate_sound`, `generate_music`, `generate_voice`, `generate_model`, `generate_sprite_sheet`
+and the direction sheets), the sound makers (`assets.synth_sound`, `assets.generate_loop`, `assets.convert_audio`,
+`sfx.render`, `music.render`, `audio.bake`), `model.bake` and `rig.bake` (the baked `.glb`; the LOD files, prefabs and texture
+layers a bake also writes are not marked) and the picture makers (`assets.generate_texture`, `assets.rasterize_svg`,
+`assets.draw_icon`, `assets.draw_capsules`, `assets.pack_atlas`, `assets.bake_sheet`, `assets.bake_directions`,
+`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `vector.to_rig`). Writing the source is
+best effort, and it says when it fails: a file the format code cannot take (an Ogg Opus file, a damaged one) stays as the
+maker wrote it, `assets.json` has the record, and the command's result has a `warnings` entry, `"<path> does not carry its
+source: <why>; assets.json has the record."`. The embedded `provenance` has no `date`, `recipe` or `extras` (the date stays in
+`assets.json`; the recipe is a separate member of the source), so baking the same thing again on another day gives the same bytes; the
+recipe holds the path, so the same recipe written to another path gives a different file (the sound, mesh or picture inside
+is the same). When both exist, a field written in `assets.json` wins over the embedded one.
+
+**Import reads it back.** `assets.import` of a PNG, WAV, Ogg Vorbis, glTF or GLB that carries a source (a file another
+FactorIA project made, or one you copied out of a game) merges it into the record in `assets.json`: what you pass
+(`license`, `author`, `ai`, `sourceUrl`) wins, the file fills in the rest (caption, tags, kind...), and the import's own
+defaults (today's date, where it came from) cover what is still missing. The result's `embeddedSource` lists, per file,
+the fields that came from the file. What the file says about itself is the claim of whoever made it, **not verified**, so
+three things never override you: the licence (a `license` you pass replaces the file's `license`, `licenseId` and
+`attribution` as a whole; an `author` you pass replaces its `attribution`), the origin (it stays `imported`; a file that
+claims `original` or `generated` is shown in `embeddedSource.claimed.origin`, and an import never skips the missing-licence
+warning because of it) and the generation fields (prompt, model, provider, seed, references are copied only when the origin
+is `generated`, which `assets.set_provenance` takes from you). `embeddedSource.claimed.notCopied` lists what was left out. The file's recipe is not recorded: its paths and
+inputs belong to the project that made it, and `assets.regenerate` would run it here. A source that cannot be read (it is
+not JSON, it says another format version) gives a warning that says what is wrong, and the file is imported without it.
+`assets.set_provenance` does the same for a file that was copied in by hand: what its arguments say wins (the same rules), the
+source the file carries fills in the rest, and `embeddedSource` names those fields. A file that cannot carry a source, or
+carries none, is not read in full: its structure is looked at first, and one over 1 GiB that may carry a source gives a
+warning.
+
+**Export strips it.** A shipped game does not carry its prompts, authors or licence notes inside its files: `factoria
+export` removes the embedded source from every PNG, WAV, Ogg Vorbis, glTF and GLB it ships (converted, re-encoded or copied
+as they are) unless `export.keepAssetSource` is true. The export report says how many files were stripped
+(`assetSourceStripped`); the project's own files are not touched. See
+[Exporting](EXPORTING.md#asset-source-and-licence-check).
+
 - `assets.provenance {"path": "assets/hero.png"}` shows one record; without `path` it lists all of them, how many are AI-made
   and the art, sound and model files under `assets/` that have no record yet.
 - `assets.set_provenance` writes the record of a file the generate commands did not make: `{"path":
-  "assets/music/theme.ogg", "origin": "imported", "ai": false, "license": "CC0", "source": "https://example.com/theme",
-  "author": "A. Composer"}`. Use `ai: true` for a file made with AI elsewhere (a Suno track, a Midjourney picture). It
+  "assets/music/theme.ogg", "origin": "imported", "ai": false, "license": "CC0", "licenseId": "CC0-1.0", "source": "https://example.com/theme",
+  "author": "A. Composer"}` (also `caption` and `attribution`). Use `ai: true` for a file made with AI elsewhere (a Suno track, a Midjourney picture). It
   replaces the whole record.
 - The importers (`assets.import`) record their files the same way.
 
@@ -283,3 +364,54 @@ the top of the export folder whenever any asset has `ai: true`, and says so in `
 paste into the store form, not part of the game; the store's current form is what counts.
 
 The shipped `assets.json` does not carry provenance (exports keep the import settings only).
+
+## Finding an asset: assets.search
+
+`assets.search {query, kind?, limit?}` finds an asset by what it shows or sounds like: `"a red potion"`, `"footstep on
+gravel"`, `"a tree with no leaves"`, `"short loud sound"`, `"a 2 second explosion"`. It is read-only and offline (no
+network, no model): the words of the query are matched against text and against features measured on the files
+themselves, and the answer is the best matches first, each with `why` (the field, the word of the asset and the word of
+the query that found it, with the points it added). The same project and query always give the same order (ties by path).
+
+- **Text it reads**: the file name and the folders of the path, the `kind`, and in `assets.json` the `provenance` `tags`,
+  `caption`, `prompt` and the other text of the record (`notes`, `author`, `provider`, `model`, `origin`, the name of the `source`). Words split at `_`, `-`, camelCase
+  and digits (`FootstepGravel_01` is `footstep gravel 01`). Plurals and a table of near words are understood
+  (`potion` finds `elixir`, `footstep` finds `step`), a word of 4 or more letters also matches a longer word that starts
+  with it. Stop words ("a", "the", "of", "with"...) are dropped. `no`, `not` and `without` before a word say the asset must
+  not have it (`"tree with no leaves"`): such an asset keeps a quarter of its score and shows `excluded` in `why`.
+- **Features measured from the file** (the colour, size and length words are what the query's colour, "big", "short"
+  words match):
+  - a picture: its dominant colours named from a fixed table (`red`, `dark green`, `light grey`...; the nearest in OKLab,
+    a colour counts by its share of the pixels, at least 0.3 of its weight), its shape and size (`small` up to 64 px a
+    side, `large` from 1024, `wide`, `tall`, `square`), `transparent` when a fifth of the pixels are clear or partly clear
+    (else `opaque`), and `pixel` (at most 256 px a side, 2 to 48 colours, no partial transparency) or `smooth` (more than
+    256 colours);
+  - a sound: its length (`short` under 1 s, `long` from 8 s, and a number: `"2 seconds"`, `"1.5s"` matches a sound within
+    20%), its loudness (`loud` from -14 LUFS, `quiet` to -30 LUFS, `silent`) and its timbre from the first 10 s (`bright` with a
+    spectral centroid from 3000 Hz, `dark` to 600 Hz, `noisy` for a flat spectrum, `tonal` for a peaky one);
+  - a model (`.glb`, `.gltf` with the data inside the file): its size (`small` under 1 m, `large` from 10 m, `tall`,
+    `wide`), its parts (node names) and its materials.
+    A `.gltf` that points at an outside `.bin` is listed by its text only.
+- **Weights** (points per matching query word, times the match quality: exact 1, near word 0.7, prefix 0.5): name 10,
+  tags 8, caption 6, colour 6 (times the colour's share), a length in numbers 6, material 5, path 4, `short`/`long` 4, part 4,
+  prompt 3, kind 3, size 3, transparency 3, style (`pixel`, `smooth`) 3, loudness 3, timbre 3, other text 2. The score is the sum times
+  `0.5 + 0.5 * coverage`, where `coverage` is the share of the query's words that found something; it is rounded to 2
+  decimals.
+- **`kind`** narrows the search: `texture` (also `image`, `picture`, `sprite`), `audio` (`sound`, `sfx`, `music`), `model`
+  (`mesh`, `3d`), `font`, `video`, `hdri`. A kind word inside the query ("a red sprite") only scores the kind (3
+  points), it does not filter. `limit` is 1 to 200 (default 20).
+  `.qoa` and `.ktx2` twins of a `.wav` or a `.png` are not listed twice, and hidden folders are skipped.
+- **The index** is cached in `.factoria/assets-search.json` (format `factoria.assets-search/1`), one entry per file keyed
+  by its size, times and identity: a second search opens no asset file, and a changed file is the only one measured
+  again. `index` in the answer says how many files were `reused`, `computed` and `filesRead`. A missing, old or damaged
+  cache is rebuilt, never an error; a cache that cannot be written (another program holds it open, a read-only folder)
+  is a `cacheNote`, and the search still answers. The cache is a generated file: keep it out of version control
+  (`.factoria/` is already ignored by the new-project `.gitignore`).
+- **Caps** (counts, never time, so the answer does not depend on the machine): 20000 files looked at (`truncated` says
+  more exist), a query of at most 500 characters and 12 words, at most 1500 files measured per call (`index.pending`
+  counts the rest: search again and they are measured), a file over 64 MB or a picture over 16 megapixels is listed by
+  its text only, sounds are measured on their first 10 seconds.
+
+The Project panel's **Meaning** checkbox runs the same search from the editor (docs/editor/EDITOR_PANELS.md, "Project
+panel"). The result carries the project's own text (captions and prompts), so for an AI session it is project content
+like `design.review` and `assets.list` results.

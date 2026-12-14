@@ -28,6 +28,7 @@
 #include <stdexcept>
 
 #include "fa/core/asset_manifest.h"
+#include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "fa/core/import_limits.h"
 #include "fa/core/palette.h"
@@ -549,21 +550,23 @@ Result<void> png_text_set(std::vector<std::uint8_t>& png, std::string_view key, 
     return {};
 }
 
-std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::string_view key) {
+Result<std::optional<std::string>> png_text_find(std::span<const std::uint8_t> png, std::string_view key) {
+    if (key.empty()) return std::optional<std::string>();  // a PNG keyword has 1 to 79 bytes
     std::vector<PngChunk> chunks;
     std::string why;
     (void)walk_png_chunks(png, chunks, why);  // a cut file still gives the chunks before the cut
     for (const PngChunk& c : chunks) {
-        if (!c.is("tEXt") && !c.is("iTXt")) continue;
+        if (!png_text_chunk(c)) continue;
         if (c.end() > png.size() || !png_chunk_crc_ok(png, c)) continue;
         const std::string_view name = png_chunk_keyword(png, c);
         if (name != key) continue;
         const char* d = reinterpret_cast<const char*>(png.data() + c.data);
         std::size_t at = name.size() + 1;  // past the keyword's NUL
-        if (c.is("tEXt")) {
+        const std::string where = "the PNG chunk " + std::string(c.type, 4) + " '" + std::string(key) + "'";
+        auto latin1 = [&](std::string_view text) {
             std::string out;
-            for (std::size_t i = at; i < c.size; ++i) {  // Latin-1 to UTF-8
-                const unsigned char ch = static_cast<unsigned char>(d[i]);
+            for (char raw : text) {  // Latin-1 to UTF-8
+                const unsigned char ch = static_cast<unsigned char>(raw);
                 if (ch < 0x80) {
                     out.push_back(char(ch));
                 } else {
@@ -572,10 +575,36 @@ std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::
                 }
             }
             return out;
+        };
+        auto inflate = [&](std::size_t from) -> Result<std::string> {
+            // A text chunk holds a small document: a hostile file must not make a reader unpack a gigabyte.
+            ImportLimits textLimits;
+            textLimits.maxDecompressedBytes = std::uint64_t(16) << 20;
+            auto r = zlib_decompress(std::string_view(d + from, c.size - from), 0, textLimits, where);
+            if (!r.ok())
+                return make_error(where + " is compressed and cannot be unpacked: " + r.error().message,
+                                  "The chunk is damaged: write the text again, or remove it.");
+            return *r;
+        };
+        if (c.is("tEXt")) return std::optional<std::string>(latin1(std::string_view(d + at, c.size - at)));
+        if (c.is("zTXt")) {  // keyword NUL, compression method (0 = deflate), then the zlib stream of Latin-1 text
+            if (at >= c.size || d[at] != 0)
+                return make_error(where + " has a compression method that is not deflate",
+                                  "Only method 0 (deflate) exists in the PNG spec; write the text again.");
+            auto text = inflate(at + 1);
+            if (!text.ok()) return text.error();
+            return std::optional<std::string>(latin1(*text));
         }
-        if (at + 2 > c.size || d[at] != 0) continue;  // compressed (or malformed) iTXt
-        at += 2;                                      // flag and method
-        for (int field = 0; field < 2; ++field) {     // language tag, translated keyword: each ends in a NUL
+        // iTXt: keyword NUL, compression flag, compression method, language tag NUL, translated keyword NUL, text
+        if (at + 2 > c.size)
+            return make_error(where + " is cut short before its text",
+                              "The chunk is damaged: write the text again, or remove it.");
+        const bool compressed = d[at] == 1;
+        if (d[at] > 1 || (compressed && d[at + 1] != 0))
+            return make_error(where + " has a compression flag or method the PNG spec does not define",
+                              "Write the text again as uncompressed or deflate-compressed UTF-8.");
+        at += 2;                                   // flag and method
+        for (int field = 0; field < 2; ++field) {  // language tag, translated keyword: each ends in a NUL
             const void* nul = at < c.size ? std::memchr(d + at, 0, c.size - at) : nullptr;
             if (!nul) {
                 at = c.size + 1;
@@ -583,10 +612,20 @@ std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::
             }
             at = std::size_t(static_cast<const char*>(nul) - d) + 1;
         }
-        if (at > c.size) continue;
-        return std::string(d + at, c.size - at);
+        if (at > c.size)
+            return make_error(where + " is cut short before its text",
+                              "The chunk is damaged: write the text again, or remove it.");
+        if (!compressed) return std::optional<std::string>(std::string(d + at, c.size - at));
+        auto text = inflate(at);
+        if (!text.ok()) return text.error();
+        return std::optional<std::string>(std::move(*text));
     }
-    return std::nullopt;
+    return std::optional<std::string>();
+}
+
+std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::string_view key) {
+    auto r = png_text_find(png, key);
+    return r.ok() ? std::move(*r) : std::optional<std::string>();
 }
 
 namespace {

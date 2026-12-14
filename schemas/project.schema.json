@@ -1931,6 +1931,17 @@
           "default": true,
           "description": "Release builds of the desktop platforms (factoria export --release for windows, macos, linux): compile the scripts (.js) to QuickJS bytecode inside the game pack instead of shipping their source. Default true. The compiled scripts only run on the FactorIA version that wrote them (a game that meets another version says so and asks for a new export), leave out the source text, and by default (export.scriptDebugInfo) their file names and line tables too. false ships the scripts as plain source in the pack. A script with a syntax error is shipped as source with a warning. Without --release, and on Android and iOS, the setting changes nothing. See docs/EXPORTING.md, \"Release build\"."
         },
+        "keepAssetSource": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether an export keeps the source info an asset file carries inside itself (who made it, its licence and attribution, the recipe that made it again: a PNG's \"factoria.source\" text chunk). false (the default) strips it from the files the export ships, so the shipped game does not tell where its art came from; true keeps it. The project's own files and assets.json are never changed, and the shipped assets.json never carries provenance either way. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
+        "licenseCheck": {
+          "type": "string",
+          "enum": ["error", "warn", "off"],
+          "default": "error",
+          "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
         "scriptDebugInfo": {
           "type": "boolean",
           "default": false,

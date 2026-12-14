@@ -35,7 +35,9 @@ Checked against the code of this repository:
   to you.
 - **The editor's AI features are the developer's tool, not the shipped game.** When you use the built-in AI with an API,
   your prompts and project context go to the AI provider you chose, under that provider's terms
-  ([AI_PROVIDERS.md](AI_PROVIDERS.md)). Nothing of this is in the exported game.
+  ([AI_PROVIDERS.md](AI_PROVIDERS.md)). Nothing of this is in the exported game: an export also removes the prompt, author
+  and licence a generated or imported file carries inside itself, unless `export.keepAssetSource` is true
+  ([EXPORTING.md](EXPORTING.md#asset-source-and-licence-check)).
 - **Store plugins bring the store's data collection.** Steam, Apple (StoreKit, Game Center, iCloud) and Google Play
   (Billing, Play Games Services) process purchases, achievements, leaderboards and cloud saves in the store's own
   services under the store's privacy policy ([PLATFORM.md](PLATFORM.md); what to answer in the store forms:
@@ -190,6 +192,9 @@ Contact: [CONTACT EMAIL]
 - [ ] Accounts, if any: players can delete their account from inside the app.
 - [ ] Children: I decided whether the game is for them, set the age rating and target audience to match, and asked a
       lawyer if it is.
+- [ ] The licence of every asset is recorded and `assets.check_licenses` has no error (a non-commercial licence cannot ship
+      in a game that is sold), and the credits (`project.credits {"write":true}`) name whoever the licences ask for
+      ([Exporting](EXPORTING.md#asset-source-and-licence-check)).
 - [ ] EULA: the store's covers me, or I added my own (direct sales, multiplayer, user content, mods).
 - [ ] A contact e-mail that works is in the policy and on the store page.
 - [ ] I will update the policy and the forms when I add an SDK, plugin or server.

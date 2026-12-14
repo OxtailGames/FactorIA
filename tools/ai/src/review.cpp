@@ -63,11 +63,18 @@ std::vector<ReviewPersona> make_game_personas() {
                       "scene changes, "
                       "script errors and warnings in the logs, things that stay on screen. Every bug you report has "
                       "steps to reproduce "
-                      "it and how bad it is."},
+                      "it and how bad it is. After an action, game_screenshot_diff shows what changed between two "
+                      "screenshots and scene_diff what changed between two scenes."},
         {"design critic",
          "You examine the systems: rules, balance, difficulty curve, pacing, progression, player agency, risk and "
          "reward, "
-         "how the parts reinforce each other. You say which decisions are interesting and which are noise."},
+         "how the parts reinforce each other. You say which decisions are interesting and which are noise. Judge "
+         "against the "
+         "principles of the guide `game-design` (docs_read) and, after a play_auto run, read design_review's findings: "
+         "they "
+         "say which rule and which section of the guide each comes from. A principle with no measured number is judged "
+         "by "
+         "playing, never by inventing one."},
     };
 }
 

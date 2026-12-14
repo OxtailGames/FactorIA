@@ -221,6 +221,7 @@ cannot call them (a game plays clips with the `Animator` component and `entity.a
 | `anim.list {entity \| path, full?}` | The Animator's clips with their tracks (the `index` the commands take), events and problems; `full` adds the whole file. |
 | `anim.pose {entity, clip, t}` | Poses the entity (parts, bones, skins, IK) as the clip is at `t` and leaves it there; the Animator pauses. |
 | `anim.filmstrip {entity, clip, frames?, onionSkin?, region?, zoom?, path?}` | One labelled picture with a grid of poses (the game is not stepped, the entity is put back). `onionSkin` draws faint neighbours under each pose. Needs graphics. |
+| `anim.exposure {entity \| clip, from?, to?, step?, mode?, view?, width?, rig?, limits?, path?}` | One still picture of the whole motion (see "Exposure: a still of a motion" below) plus numbers: foot slides, pops, joints past their limits. No graphics needed. |
 | `anim.check {entity \| path, clip?, rig?, samples?}` | Findings `{kind, severity, clip, track?, part?, message, hint}`: `no_change`, `loop_jump`, `unknown_part`, `leaves_view`, `ik_out_of_reach`, `foot_skate` (3D clips only, docs/animation/ANIMATION_3D.md), `invalid_clip`. |
 | `bones.create {parent, points, names?}` | A chain of `Bone2D` entities along joint positions. |
 | `skin.bind {entity, root \| bones, mesh?}`, `skin.auto_weights`, `skin.set_weights {entity, vertices, bone, weight, mode}` | Skin a Sprite to bones, write the automatic weights out, and paint them (`set`, `add`, `smooth`). |
@@ -229,6 +230,23 @@ cannot call them (a game plays clips with the `Animator` component and `entity.a
 (the entity is put back afterwards) to find a part that is in the camera's view in some poses and completely outside it in
 others, and an `IK2D` target the bones cannot reach in some poses. A clip with a track that names no part is reported once as
 `unknown_part` and the posed checks are skipped for it until it is fixed. `leaves_view` needs an orthographic primary Camera.
+
+### Exposure: a still of a motion
+
+`anim.exposure {entity, clip, from?, to?, step?, mode?}` draws ONE image of a clip over time, like a long-exposure photograph, so a bug
+shows in a single picture. It samples the clip every `step` seconds (default: the window `from`..`to`, the whole clip, divided by 24, so 25 poses; at
+most 600 poses, else the error says which `step` fits) and draws, on a light background: `ghosts` (the skeleton at up to 12 earlier poses,
+fainter the older), `trails` (the path of every joint, blue at `from` to red at `to`, with a legend bar under the picture), `skeleton` (the
+last pose solid: bones as lines, joints as dots) and, for 3D clips, `contacts` (a ring where each planted foot lands, a line to where it
+ends and its slide in model units, pink when it slides 5% of its leg or more). `mode` is `all` (the default) or a comma list of those
+names. The drawing is on the CPU, so it needs no graphics, and the same input gives the same PNG bytes and numbers. The joints of a 2D
+clip are the entity's `Bone2D` bones (origin, and the tip of the last bone of a chain); an entity with none uses the parts the clip's
+tracks drive. The entity is put back as it was. Without `path` the picture is temporary; with `path` it is kept.
+
+The result carries what the picture cannot say: `pops` (`{joint, t, distance, typicalStep}`: a joint that moves over 5 times its mean step
+and over 2% of the motion's size between two samples; `t` is the later sample, so it is the frame where the jump lands) and `limits`
+(`{joint, t, by, value, min, max}`, the worst moment of each joint: a 2D bone whose pose is past its `Bone2D.minAngle`/`maxAngle`). Lower
+`step` to find where a pop begins. For a 3D clip see "Exposure of a 3D clip" in docs/animation/ANIMATION_3D.md.
 
 `factoria validate` checks every `*.anim.json` of the project (hidden folders, `node_modules` and a top-level `build/` skipped),
 and every clip an `Animator` of a scene or prefab names: a missing file (with "did you mean" over the project's clips), and

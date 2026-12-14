@@ -1512,3 +1512,45 @@ TEST_CASE("export settings: project_ships_steam_plugin by name, by the plugin's 
     other.path = "plugins/ads";
     CHECK_FALSE(project_ships_steam_plugin(dir, project_of({other}), "windows"));
 }
+
+TEST_CASE("export settings: keepAssetSource and licenseCheck default, parse, validate and save") {
+    const auto d = parse_export_settings(parse(R"({"name": "G"})"));
+    CHECK_FALSE(d.settings.keepAssetSource);
+    CHECK(d.settings.licenseCheck == "error");
+
+    auto ok = parse_export_settings(parse(R"({"export": {"keepAssetSource": true, "licenseCheck": "warn"}})"));
+    CHECK(ok.errors.empty());
+    CHECK(ok.warnings.empty());
+    CHECK(ok.settings.keepAssetSource);
+    CHECK(ok.settings.licenseCheck == "warn");
+    CHECK(parse_export_settings(parse(R"({"export": {"licenseCheck": "off"}})")).settings.licenseCheck == "off");
+
+    auto badKeep = parse_export_settings(parse(R"({"export": {"keepAssetSource": "yes"}})"));
+    REQUIRE(badKeep.errors.size() == 1);
+    CHECK(badKeep.errors[0].pointer == "/export/keepAssetSource");
+    CHECK(badKeep.errors[0].message.find("expected true or false") != std::string::npos);
+    CHECK_FALSE(badKeep.settings.keepAssetSource);
+
+    auto badMode = parse_export_settings(parse(R"({"export": {"licenseCheck": "wran"}})"));
+    REQUIRE(badMode.errors.size() == 1);
+    CHECK(badMode.errors[0].pointer == "/export/licenseCheck");
+    CHECK(badMode.errors[0].hint.find("warn") != std::string::npos);  // did you mean
+    CHECK(badMode.settings.licenseCheck == "error");
+    CHECK(parse_export_settings(parse(R"({"export": {"licenseCheck": 3}})")).errors.size() == 1);
+
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp), kTemplateStyle);
+    auto s = load_export_settings(tmp.str());
+    REQUIRE(s.ok());
+    s->keepAssetSource = true;
+    s->licenseCheck = "off";
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    auto back = load_export_settings(tmp.str());
+    REQUIRE(back.ok());
+    CHECK(back->keepAssetSource);
+    CHECK(back->licenseCheck == "off");
+    back->keepAssetSource = false;
+    back->licenseCheck = "error";
+    REQUIRE(save_export_settings(tmp.str(), *back).ok());
+    CHECK(testing::read_all(project_file(tmp)) == kTemplateStyle);  // defaults are removed again
+}

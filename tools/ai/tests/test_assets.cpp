@@ -4,10 +4,21 @@
 
 #include "asset_test.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/tooling/asset_source.h"
 
 using namespace fa;
 using namespace fa::ai;
 using namespace fa::ai::test;
+
+namespace {
+// A generated WAV without the source it carries (its samples run to the end of the file).
+std::string without_source(const std::string& wav) {
+    std::vector<std::uint8_t> bytes(wav.begin(), wav.end());
+    auto r = strip_wav_source(bytes);
+    REQUIRE(r.ok());
+    return std::string(bytes.begin(), bytes.end());
+}
+}  // namespace
 
 TEST_CASE("assets.generate_image with the fake provider writes the PNG and its provenance") {
     Game game(fake_config());
@@ -350,7 +361,10 @@ TEST_CASE(
     "assets.generate_sound, music and voice with the fake provider: WAV files with their kind in the provenance") {
     Game game(fake_config());
     auto wav_samples = [&](const std::string& rel) {
-        const std::string wav = game.file(rel);
+        const std::string file = game.file(rel);
+        std::vector<std::uint8_t> bytes(file.begin(), file.end());
+        CHECK(*strip_wav_source(bytes));  // the file carries its source after the audio
+        const std::string wav(bytes.begin(), bytes.end());
         REQUIRE(wav.size() > 44);
         CHECK(wav.substr(0, 4) == "RIFF");
         CHECK(wav.substr(8, 4) == "WAVE");
@@ -437,6 +451,7 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     const Json one = game.ok("assets.provenance", {{"path", "assets/gem.png"}});
     CHECK(one["exists"] == true);
     CHECK(one["provenance"]["provider"] == "fake");
+    CHECK(one["provenance"]["caption"] == "a gem");  // the prompt, as the caption assets.search reads
     const Json none = game.ok("assets.provenance", {{"path", "assets/hero.png"}});
     CHECK(none["exists"] == true);
     CHECK(none["provenance"].is_null());
@@ -467,6 +482,38 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK(game.provenance("assets/sfx/step.wav") ==
           Json::parse(R"({"origin":"original","ai":false,"date":")" + assets::today() + R"("})"));
 
+    // caption, licenseId and attribution are written to the record; a near-miss licence id is refused with the right one
+    const Json spdx = game.ok("assets.set_provenance", {{"path", "assets/hero.png"},
+                                                        {"origin", "imported"},
+                                                        {"licenseId", "CC-BY-4.0"},
+                                                        {"attribution", "Hero by Ana (CC-BY-4.0)"},
+                                                        {"caption", "a knight"}});
+    CHECK(spdx["provenance"]["licenseId"] == "CC-BY-4.0");
+    CHECK(game.provenance("assets/hero.png")["attribution"] == "Hero by Ana (CC-BY-4.0)");
+    CHECK(game.provenance("assets/hero.png")["caption"] == "a knight");
+    game.ok("assets.set_provenance", {{"path", "assets/hero.png"},
+                                      {"origin", "imported"},
+                                      {"licenseId", "CC-BY-4.0"},
+                                      {"tags", Json::array({"knight", "low-poly"})}});
+    CHECK(game.provenance("assets/hero.png")["tags"] == Json::array({"knight", "low-poly"}));
+    auto badTags = game.call("assets.set_provenance",
+                             {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", Json::array({"ok", ""})}});
+    REQUIRE_FALSE(badTags.ok);
+    CHECK(badTags.error.dump().find("tags") != std::string::npos);
+    CHECK_FALSE(
+        game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "imported"}, {"tags", "knight"}})
+            .ok);
+    auto nearMiss = game.call("assets.set_provenance",
+                              {{"path", "assets/hero.png"}, {"origin", "imported"}, {"licenseId", "CC-BY-4"}});
+    REQUIRE_FALSE(nearMiss.ok);
+    CHECK(nearMiss.error.dump().find("CC-BY-4.0") != std::string::npos);
+    CHECK(nearMiss.error.dump().find("argument/licenseId") != std::string::npos);
+    auto notText =
+        game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "imported"}, {"caption", 3}});
+    REQUIRE_FALSE(notText.ok);
+    CHECK(notText.error.dump().find("caption") != std::string::npos);
+    CHECK(game.provenance("assets/hero.png")["licenseId"] == "CC-BY-4.0");  // refused calls changed nothing
+
     auto missing = game.call("assets.set_provenance", {{"path", "assets/nope.png"}, {"origin", "original"}});
     REQUIRE_FALSE(missing.ok);
     CHECK(missing.error["code"] == "not_found");
@@ -479,6 +526,36 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK_FALSE(
         game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "original"}, {"date", "yesterday"}})
             .ok);
+}
+
+TEST_CASE(
+    "generating a picture again keeps its tags and a hand-written caption, and renews a caption made from the prompt") {
+    Game game(fake_config());
+    const Json args = {{"prompt", "a flame"}, {"path", "assets/fx/flame.png"}, {"width", 16}, {"height", 16}};
+    game.ok("assets.generate_image", args);
+    CHECK(game.provenance("assets/fx/flame.png")["caption"] == "a flame");
+    // made again with another prompt: the caption that came from the old prompt follows the new one
+    game.ok("assets.generate_image", {{"prompt", "a bigger flame\n\nStyle: pixel art"},
+                                      {"path", "assets/fx/flame.png"},
+                                      {"width", 16},
+                                      {"height", 16},
+                                      {"overwrite", true}});
+    CHECK(game.provenance("assets/fx/flame.png")["caption"] == "a bigger flame");
+    // someone wrote a caption and tags: making it again (assets.generate_image, as Regenerate does) keeps both
+    game.ok("assets.set_provenance", {{"path", "assets/fx/flame.png"},
+                                      {"origin", "generated"},
+                                      {"ai", true},
+                                      {"caption", "torch fire for the cave"},
+                                      {"tags", Json::array({"fire", "cave"})}});
+    game.ok("assets.generate_image", {{"prompt", "a roaring flame"},
+                                      {"path", "assets/fx/flame.png"},
+                                      {"width", 16},
+                                      {"height", 16},
+                                      {"overwrite", true}});
+    const Json again = game.provenance("assets/fx/flame.png");
+    CHECK(again["prompt"] == "a roaring flame");
+    CHECK(again["caption"] == "torch fire for the cave");
+    CHECK(again["tags"] == Json::array({"fire", "cave"}));
 }
 
 TEST_CASE("assets.set_provenance: a role is kept when left out, removed with \"\" or null, and kept when the picture "
@@ -598,7 +675,7 @@ TEST_CASE("assets.generate_voice without a provider: the error names the keys, s
     Json made =
         game.ok("assets.generate_voice", {{"text", text}, {"path", "assets/voice/welcome.wav"}, {"silent", true}});
     CHECK(made["silent"] == true);
-    const std::string wav = game.file("assets/voice/welcome.wav");
+    const std::string wav = without_source(game.file("assets/voice/welcome.wav"));
     REQUIRE(wav.size() > 44);
     CHECK(wav.substr(0, 4) == "RIFF");
     for (std::size_t i = 44; i < wav.size(); ++i) REQUIRE(wav[i] == 0);
@@ -613,9 +690,103 @@ TEST_CASE("assets.generate_voice without a provider: the error names the keys, s
     // `seconds` sets the length; a silent clip is a WAV; an existing file is kept
     game.ok("assets.generate_voice",
             {{"text", "Hi"}, {"path", "assets/voice/hi.wav"}, {"silent", true}, {"seconds", 2.5}});
-    CHECK(game.file("assets/voice/hi.wav").size() == 44 + 2 * 55125);
+    CHECK(without_source(game.file("assets/voice/hi.wav")).size() == 44 + 2 * 55125);
     CHECK_FALSE(
         game.call("assets.generate_voice", {{"text", "Hi"}, {"path", "assets/voice/hi.mp3"}, {"silent", true}}).ok);
     CHECK(game.call("assets.generate_voice", {{"text", "Hi"}, {"path", "assets/voice/hi.wav"}, {"silent", true}})
               .error["code"] == "exists");
+}
+
+TEST_CASE("generated files carry their source: the PNG, the WAV and the glTF of the fake provider say what assets.json "
+          "says") {
+    Game game(fake_config());
+    const auto source_in = [&](const std::string& rel) {
+        const std::string text = game.file(rel);
+        const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+        auto read = read_source_for(rel, bytes);
+        REQUIRE_MESSAGE(read.ok(), rel);
+        REQUIRE_MESSAGE(read->has_value(), rel);
+        return **read;
+    };
+    const auto check = [&](const std::string& rel, const char* prompt) {
+        const Json embedded = source_in(rel);
+        const Json prov = game.provenance(rel);
+        CHECK(embedded["factoria"] == "assetSource/1");
+        CHECK(embedded["provenance"]["prompt"] == prompt);
+        CHECK(embedded["provenance"]["provider"] == "fake");
+        CHECK_FALSE(embedded["provenance"].contains("date"));  // only assets.json keeps the date
+        CHECK(prov.contains("date"));
+        CHECK(embedded["provenance"]["origin"] == "generated");
+        CHECK(embedded["provenance"]["ai"] == true);
+    };
+    const Json image =
+        game.ok("assets.generate_image",
+                {{"prompt", "a red potion"}, {"path", "assets/potion.png"}, {"width", 16}, {"height", 16}});
+    check("assets/potion.png", "a red potion");
+    CHECK(image["bytes"] == game.file("assets/potion.png").size());  // the size reported is the file's, source included
+    CHECK(decode_png(game.file("assets/potion.png")).width == 16);
+
+    game.ok("assets.generate_sound", {{"prompt", "coin pickup"}, {"path", "assets/coin.wav"}, {"seconds", 1}});
+    check("assets/coin.wav", "coin pickup");
+    game.ok("assets.generate_model", {{"prompt", "a crate"}, {"path", "assets/crate.gltf"}});
+    check("assets/crate.gltf", "a crate");
+    // still a glTF the importer reads
+    const std::string gltf = game.file("assets/crate.gltf");
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    REQUIRE(cgltf_parse(&options, gltf.data(), gltf.size(), &data) == cgltf_result_success);
+    CHECK(cgltf_validate(data) == cgltf_result_success);
+    cgltf_free(data);
+
+    // a file recorded afterwards by a person (assets.set_provenance) keeps its bytes: only a maker writes the source
+    const std::string before = game.file("assets/coin.wav");
+    game.ok("assets.set_provenance",
+            {{"path", "assets/coin.wav"}, {"origin", "generated"}, {"ai", true}, {"license", "CC0-1.0"}});
+    CHECK(game.file("assets/coin.wav") == before);
+}
+
+TEST_CASE("assets.set_provenance reads the source a file carries: the file fills in what the call leaves out") {
+    Game game(fake_config());
+    // a sound another project made: the fake provider's WAV, moved here by hand
+    game.ok("assets.generate_sound", {{"prompt", "coin pickup"}, {"path", "assets/made.wav"}, {"seconds", 1}});
+    game.put("assets/coin.wav", game.file("assets/made.wav"));
+    const Json set =
+        game.ok("assets.set_provenance", {{"path", "assets/coin.wav"}, {"origin", "imported"}, {"author", "Ana"}});
+    const Json prov = set["provenance"];
+    CHECK(prov["author"] == "Ana");        // what the call says wins over the file's "factoria"
+    CHECK_FALSE(prov.contains("prompt"));  // the call says imported: the file's generation fields are not copied
+    CHECK_FALSE(prov.contains("provider"));
+    CHECK(prov["origin"] == "imported");  // the call's origin wins too
+    CHECK(prov["ai"] == true);            // the file says an AI made it, the call did not say otherwise
+    CHECK(prov["date"] == assets::today());
+    CHECK_FALSE(prov.contains("recipe"));
+    REQUIRE(set.contains("embeddedSource"));
+    bool hasAuthor = false, notCopiedPrompt = false;
+    for (const Json& f : set["embeddedSource"]["fields"]) hasAuthor = hasAuthor || f == "author";
+    for (const Json& f : set["embeddedSource"]["claimed"]["notCopied"])
+        notCopiedPrompt = notCopiedPrompt || f == "prompt";
+    CHECK_FALSE(hasAuthor);
+    CHECK(notCopiedPrompt);
+    CHECK_FALSE(game.provenance("assets/coin.wav").contains("prompt"));
+
+    // the call says generated: the file's prompt and provider are what made it
+    game.put("assets/coin2.wav", game.file("assets/made.wav"));
+    const Json gen = game.ok("assets.set_provenance", {{"path", "assets/coin2.wav"}, {"origin", "generated"}});
+    CHECK(gen["provenance"]["prompt"] == "coin pickup");
+    CHECK(gen["provenance"]["provider"] == "fake");
+
+    // the call's licence replaces the one the file claims, as a whole
+    game.put("assets/coin3.wav", game.file("assets/made.wav"));
+    const Json lic = game.ok("assets.set_provenance",
+                             {{"path", "assets/coin3.wav"}, {"origin", "imported"}, {"license", "CC-BY-NC 4.0"}});
+    CHECK(lic["provenance"]["license"] == "CC-BY-NC 4.0");
+    CHECK_FALSE(lic["provenance"].contains("licenseId"));
+
+    // a source that cannot be read: the call still records what it was given, and warns
+    game.put("assets/broken.wav", "RIFF----WAVEfmt ");
+    const Json broken = game.ok("assets.set_provenance", {{"path", "assets/broken.wav"}, {"origin", "original"}});
+    CHECK(broken["provenance"]["origin"] == "original");
+    REQUIRE(broken.contains("warnings"));
+    CHECK(broken["warnings"][0].get<std::string>().find("assets/broken.wav") == 0);
+    CHECK_FALSE(broken.contains("embeddedSource"));
 }

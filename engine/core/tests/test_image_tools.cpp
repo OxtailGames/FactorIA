@@ -340,3 +340,46 @@ TEST_CASE("image tools: contrast_ratio gives the WCAG 2.x ratios") {
     CHECK(relative_luminance(blue) == doctest::Approx(0.0722));
     CHECK(contrast_ratio_of(1.0, 0.0) == doctest::Approx(21.0));
 }
+
+TEST_CASE(
+    "screenshot_files: kept screenshots have validated names, are never discarded or pruned as temporary, and only the "
+    "newest 16 stay") {
+    CHECK(is_valid_keep_name("before"));
+    CHECK(is_valid_keep_name("a-1_b"));
+    CHECK_FALSE(is_valid_keep_name(""));
+    CHECK_FALSE(is_valid_keep_name("Before"));
+    CHECK_FALSE(is_valid_keep_name("../x"));
+    CHECK_FALSE(is_valid_keep_name("a b"));
+    CHECK_FALSE(is_valid_keep_name(std::string(33, 'a')));
+    CHECK(kept_screenshot_path("before") == ".factoria/screenshots/keep_before.png");
+    CHECK_FALSE(is_engine_named_screenshot("keep_before.png"));
+
+    const stdfs::path dir = fs::make_temp_dir("fa_keep_shots").value();
+    const stdfs::path shots = dir / ".factoria" / "screenshots";
+    stdfs::create_directories(shots);
+    auto make = [&](const std::string& name, int ageMinutes) {
+        std::ofstream(shots / name, std::ios::binary) << "png";
+        stdfs::last_write_time(shots / name, stdfs::file_time_type::clock::now() - std::chrono::minutes(ageMinutes));
+    };
+    for (int i = 0; i < 20; ++i) make("keep_n" + std::to_string(i) + ".png", 100 - i);  // n19 is the newest
+    make("keep_old.png", 500);                                                          // the oldest of all
+    make("hall.png", 900);
+    // an unflagged-by-name file is never discarded, flagged or not: only frame_<n> files are
+    CHECK_FALSE(discard_temporary_image(
+        Json::object({{"path", (shots / "keep_n19.png").generic_string()}, {"temporary", true}}), dir));
+    CHECK(prune_screenshots(dir, 3, 0) == 0);
+    CHECK(stdfs::exists(shots / "keep_old.png"));
+    // 21 kept files (20 others and the new one): the newest 16 stay, the file just written is never removed even when it is the oldest
+    CHECK(prune_kept_screenshots(dir, "keep_old.png") == 5);
+    CHECK(stdfs::exists(shots / "keep_old.png"));
+    CHECK(stdfs::exists(shots / "keep_n19.png"));
+    CHECK_FALSE(stdfs::exists(shots / "keep_n0.png"));
+    CHECK(stdfs::exists(shots / "hall.png"));
+    std::size_t left = 0;
+    for (const auto& e : stdfs::directory_iterator(shots))
+        if (e.path().filename().string().rfind("keep_", 0) == 0) ++left;
+    CHECK(left == kKeptScreenshotMax);
+    CHECK(prune_kept_screenshots(dir, "keep_old.png") == 0);
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}

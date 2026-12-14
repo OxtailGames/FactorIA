@@ -191,6 +191,7 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             }
             auto r = tilemap_set_cells(tm, layer, cells, layer == TileLayer::Tiles ? tile_count_of(tm) : 0);
             if (!r.ok()) throw_error(r.error());
+            I.world.bump_revision(e);  // written: an edit (scene.diff since, expectedRevision)
             return outcome_json(I.world.id_of(e), layer, *r);
         });
 
@@ -242,6 +243,7 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
                 const EditRect r = read_rect(a["rect"], "/rect");
                 auto res = tilemap_fill_rect(tm, layer, r.col, r.row, r.w, r.h, value, count);
                 if (!res.ok()) throw_error(res.error());
+                I.world.bump_revision(e);
                 return outcome_json(I.world.id_of(e), layer, *res);
             }
             const Json& f = a["flood"];
@@ -251,6 +253,7 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             const int col = member(f, "col", "/flood", true), row = member(f, "row", "/flood", true);
             auto res = tilemap_fill_flood(tm, layer, col, row, value, flag(f, "diagonal"), count);
             if (!res.ok()) throw_error(res.error());
+            I.world.bump_revision(e);
             return outcome_json(I.world.id_of(e), layer, *res);
         });
 
@@ -302,6 +305,7 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             auto r = tilemap_stamp_block(tm, layer, col, row, block, flag(a, "flipX"), flag(a, "flipY"), rotate,
                                          layer == TileLayer::Tiles ? tile_count_of(tm) : 0);
             if (!r.ok()) throw_error(r.error());
+            I.world.bump_revision(e);  // written: an edit (scene.diff since, expectedRevision)
             return outcome_json(I.world.id_of(e), layer, *r);
         });
 

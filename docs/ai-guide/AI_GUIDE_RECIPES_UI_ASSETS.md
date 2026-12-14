@@ -238,6 +238,13 @@ texture's import settings (`assets.json`) to have the export pack that group int
 particles and UI widgets only (not tilesets or mesh textures; validate warns). `factoria run` keeps using your PNGs. Details:
 `docs/ASSETS.md` > Textures.
 
+**Find before you make.** `assets.search {"query":"a red potion"}` finds what the project already has by what a file shows or
+sounds like (`"footstep on gravel"`, `"short loud sound"`, `"a tree with no leaves"`): the colours of a picture, the length,
+loudness and timbre of a sound, the parts of a model, and the file name, `tags`, `caption` and prompt in `assets.json`. It
+answers best first with `why` for each match. Run it before generating another one; write a `caption` and `tags` with
+`assets.set_provenance` for art you import (generated assets get a caption from their prompt), and read the picture
+yourself before using a match (`docs_read {"name":"assets"}`, "Finding an asset: assets.search").
+
 **Shipping audio.** Audio ships with three import settings (`assets.json`, `docs_read {"name":"assets"}` "Import
 settings > Audio"): `stream` (`auto` streams sounds over 10 seconds; `always`/`never` force it), `normalize` with
 `targetLufs` (play every sound at the same loudness, default -16 LUFS) and `convert: "qoa"` (the export ships WAV files
@@ -383,7 +390,9 @@ without redrawing everything. The recipe, in order:
 4. **Clips with commands.** `anim.create_clip` then `anim.set_keys`, one track per part and field; first and last key equal for a
    loop. Hook it up: `scene.set_component {id: "hero", component: "Animator", fields: {clips: {walk: "anim/hero_walk.anim.json"}}}`.
 5. **Look, then check.** `anim.filmstrip {entity: "hero", clip: "walk", frames: 8, onionSkin: true}` draws the whole motion in one
-   picture; judge the arc of the limbs and any jump between poses. `anim.check {entity: "hero"}` lists what is wrong in words
+   picture; judge the arc of the limbs and any jump between poses. `anim.exposure {entity: "hero", clip: "walk"}` is one still of the whole motion (ghost poses, joint trails coloured by time, foot
+   contacts and how far a planted foot slid) and returns the numbers: `pops` (a joint that jumps between samples), `limits` (a bone past
+   its angle limits) and, for a 3D clip, `feet`. `anim.check {entity: "hero"}` lists what is wrong in words
    (`loop_jump`, `unknown_part`, `leaves_view`, `ik_out_of_reach`, `no_change`). Fix with `anim.set_keys`, `anim.move_keys`,
    `anim.set_interp`; every command returns an `undo`. `factoria validate` repeats the file and part checks.
 

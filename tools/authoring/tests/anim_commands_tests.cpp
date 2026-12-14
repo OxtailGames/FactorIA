@@ -1,11 +1,14 @@
 // anim.* clip commands (create, edit, undo, list, pose, check, filmstrip) and bones.create / skin.* (M42.3).
 #include <doctest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <set>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/anim_clip.h"
@@ -553,4 +556,135 @@ TEST_CASE("anim.filmstrip draws the poses of a clip into one picture") {
     CHECK_FALSE(c.call("anim.filmstrip", Json{{"entity", "hero"}, {"clip", "walk"}, {"frames", 65}}).ok);
     // The entity is put back: the arm is where the scene had it.
     CHECK(e.world().get<Transform>(e.world().find("arm"))->rotation.z == doctest::Approx(0.0f));
+}
+
+// ------------------------------------------------------------------------------------------------------ anim.exposure --
+namespace {
+
+// Pixels of the picture above its legend bar (the bottom 40 rows) with a saturated colour, and the darkest luma there.
+struct Stats {
+    int coloured = 0;
+    int darkest = 255;
+};
+Stats picture_stats(const Image& img) {
+    Stats s;
+    for (int y = 0; y < img.height - 40; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const std::uint8_t* p = &img.rgba[(std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4];
+            const int hi = std::max({p[0], p[1], p[2]}), lo = std::min({p[0], p[1], p[2]});
+            if (hi - lo > 120) ++s.coloured;
+            s.darkest = std::min(s.darkest, (p[0] + p[1] + p[2]) / 3);
+        }
+    return s;
+}
+
+Image exposure_image(Engine& e, const TempProject& p, const std::string& file, Json args) {
+    args["path"] = (p.dir / file).generic_string();
+    auto r = e.commands().call("anim.exposure", args);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    auto img = load_image((p.dir / file).generic_string());
+    REQUIRE(img.ok());
+    return *img;
+}
+
+}  // namespace
+
+TEST_CASE("anim.exposure draws trails, ghosts and the skeleton of a 2D clip, reports a pop, and is deterministic") {
+    TempProject p("exposure2d");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    // The arm drifts right, then jumps 100 units between t=0.5 and t=0.51.
+    REQUIRE(
+        c.call("anim.set_keys", Json{{"path", kWalk},
+                                     {"track", track("body/arm", "position.x")},
+                                     {"keys", Json::array({key(0, 10), key(0.5, 20), key(0.51, 120), key(1, 130)})}})
+            .ok);
+    const Json base = Json{{"entity", "hero"}, {"clip", "walk"}, {"step", 0.1}, {"width", 400}};
+    Json all = base;
+    Json trails = base, ghosts = base, skeleton = base;
+    trails["mode"] = "trails";
+    ghosts["mode"] = "ghosts";
+    skeleton["mode"] = "skeleton";
+    const Image imgAll = exposure_image(e, p, "all.png", all);
+    const Image imgTrails = exposure_image(e, p, "trails.png", trails);
+    const Image imgGhosts = exposure_image(e, p, "ghosts.png", ghosts);
+    const Image imgSkeleton = exposure_image(e, p, "skeleton.png", skeleton);
+    CHECK(picture_stats(imgTrails).coloured > 20);
+    CHECK(picture_stats(imgAll).coloured > 20);
+    CHECK(picture_stats(imgSkeleton).coloured == 0);
+    // A ghost is fainter (lighter) than the solid final pose.
+    CHECK(picture_stats(imgGhosts).darkest > picture_stats(imgSkeleton).darkest + 40);
+
+    auto r = c.call("anim.exposure", base);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["samples"] == 11);
+    CHECK(r.result["popCount"].get<int>() >= 1);
+    bool popAtJump = false;
+    for (const Json& pop : r.result["pops"])
+        if (pop["joint"] == "body/arm" && std::fabs(pop["t"].get<double>() - 0.6) < 1e-6) {
+            popAtJump = true;
+            CHECK(pop["distance"].get<double>() > 90);
+        }
+    CHECK_MESSAGE(popAtJump, r.result["pops"].dump());
+    // Same input, same bytes and numbers.
+    const Image again = exposure_image(e, p, "all2.png", all);
+    CHECK(again.rgba == imgAll.rgba);
+    auto r2 = c.call("anim.exposure", base);
+    CHECK(r2.result["pops"] == r.result["pops"]);
+    // The entity is put back.
+    CHECK(e.world().get<Transform>(e.world().find("arm"))->position.x == doctest::Approx(10.0f));
+
+    // Errors teach.
+    auto bad = [&](Json args) {
+        auto res = c.call("anim.exposure", args);
+        REQUIRE_FALSE(res.ok);
+        return res.error.dump();
+    };
+    Json args = base;
+    args["step"] = 0;
+    CHECK(bad(args).find("/step") != std::string::npos);
+    args = base;
+    args["from"] = 0.8;
+    args["to"] = 0.2;
+    CHECK(bad(args).find("/from") != std::string::npos);
+    args = base;
+    args["step"] = 0.001;
+    CHECK(bad(args).find("Raise `step`") != std::string::npos);
+    args = base;
+    args["entity"] = "hreo";
+    CHECK(bad(args).find("hero") != std::string::npos);
+    args = base;
+    args["clip"] = "wlak";
+    CHECK(bad(args).find("walk") != std::string::npos);
+    args = base;
+    args["mode"] = "trial";
+    CHECK(bad(args).find("trails") != std::string::npos);
+}
+
+TEST_CASE("anim.exposure reports a Bone2D driven past its angle limits") {
+    TempProject p("exposurelimit");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("scene.set_component", Json{{"id", "arm"},
+                                               {"component", "Bone2D"},
+                                               {"fields", Json{{"length", 20}, {"minAngle", -10}, {"maxAngle", 10}}}})
+                .ok);
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    REQUIRE(c.call("anim.set_keys", Json{{"path", kWalk},
+                                         {"track", track("body/arm", "rotation.z")},
+                                         {"keys", Json::array({key(0, 0), key(0.5, 40), key(1, 0)})}})
+                .ok);
+    auto r = c.call("anim.exposure", Json{{"entity", "hero"}, {"clip", "walk"}, {"step", 0.25}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result["limitCount"] == 1);
+    CHECK(r.result["notes"].dump().find("A 2D clip has no foot contacts") != std::string::npos);
+    const Json& hit = r.result["limits"][0];
+    CHECK(hit["joint"] == "body/arm");
+    CHECK(hit["t"].get<double>() == doctest::Approx(0.5));
+    CHECK(hit["by"].get<double>() == doctest::Approx(30.0));
 }

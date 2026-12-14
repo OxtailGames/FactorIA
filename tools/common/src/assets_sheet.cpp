@@ -423,6 +423,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
     // Where the sheet is: the image itself, or a new PNG when the pixels changed (or `out` asks for one).
     std::string target = *path;
     std::vector<std::uint8_t> sheetPng;
+    bool wroteSheet = false;  // sheetPng is moved into the writer, so remember that it was written
     if (changed || a.contains("out")) {
         const stdfs::path sheetPath = fs::path_from_utf8(*path);
         const std::string defaultOut = fs::path_to_utf8(
@@ -463,6 +464,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
             std::string err;
             if (!write_png_with_recipe(project_write_file(projectDir, target), std::move(sheetPng), recipe, &err))
                 fail("failed", err);
+            wroteSheet = true;
         }
         const bool replaced = target == *path && (changed || a.contains("out"));
         auto r = assets::update_entry(target, [&](Json& e) {
@@ -481,6 +483,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
         });
         if (!r.ok()) fail("failed", r.error().message, r.error().hint);
     }
+    if (wroteSheet) embed_recorded_source(projectDir, target);  // the new picture carries its provenance too
 
     const double fps = a.value("fps", 10.0);
     Json result = Json::object({{"path", target},

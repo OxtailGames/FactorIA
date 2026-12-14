@@ -23,6 +23,8 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/asset_source.h"
+#include "fa/tooling/licenses.h"
 #include "fa/tooling/palette.h"
 #include "fa/tooling/review.h"
 #include "fa/tooling/style_guide.h"
@@ -268,6 +270,32 @@ std::vector<ReferenceImage> load_references(const std::vector<std::string>& path
 
 // ---- Provenance -------------------------------------------------------------------------------------------------------
 
+// The caption recorded with a generated asset: the first paragraph of the prompt (the style tail, "Style: ...", and the
+// layout lines come after a blank line), spaces collapsed, at most 160 bytes, cut at a word and never inside a UTF-8 character.
+std::string short_caption(const std::string& prompt) {
+    std::string out;
+    bool space = false;
+    const std::size_t end = std::min(prompt.find("\n\n"), prompt.size());
+    for (std::size_t i = 0; i < end; ++i) {
+        const char c = prompt[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            space = !out.empty();
+        } else {
+            if (space) out += ' ';
+            space = false;
+            out += c;
+        }
+    }
+    if (out.size() > 160) {
+        std::size_t cut = 160;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
+        const std::size_t word = out.rfind(' ', cut);
+        if (word != std::string::npos && word > 80) cut = word;
+        out.resize(cut);
+    }
+    return out;
+}
+
 Json generated_provenance(const Json& args, const ProviderConfig& provider, const AssetResult& made, MediaKind kind,
                           const std::string& prompt, const std::vector<std::string>& references,
                           const std::string& notes) {
@@ -275,6 +303,7 @@ Json generated_provenance(const Json& args, const ProviderConfig& provider, cons
         {{"origin", "generated"}, {"ai", true}, {"kind", media_kind_name(kind)}, {"provider", provider.name}});
     if (!made.model.empty()) p["model"] = made.model;
     p["prompt"] = prompt;
+    if (const std::string caption = short_caption(prompt); !caption.empty()) p["caption"] = caption;
     if (!references.empty()) p["references"] = references;
     if (made.seed) p["seed"] = *made.seed;
     if (const std::string license = asset_license(provider); !license.empty()) p["license"] = license;
@@ -284,19 +313,53 @@ Json generated_provenance(const Json& args, const ProviderConfig& provider, cons
     return p;
 }
 
+// Puts the provenance a file was just recorded with into the file itself (a PNG, WAV, Ogg Vorbis, glTF or GLB: the formats that
+// can carry it), so a copy taken out of the project keeps its prompt, model and licence. Best effort: a file the format code
+// does not take (another codec, a damaged file) stays as the provider made it, and assets.json has the record either way.
+// Returns the size of the file as it is now, 0 when it was left as it was; a failure (not a format error: a format that cannot carry
+// a source is no failure) goes to `warnings` as "the file does not carry its source: <why>; assets.json has the record".
+std::size_t embed_provenance(const std::string& path, const Json& provenance, std::vector<std::string>* warnings) {
+    if (source_format_for(path) == SourceFormat::None) return 0;
+    auto fail_note = [&](const std::string& why, const std::string& hint) {
+        if (warnings)
+            warnings->push_back(std::format("{}: the file does not carry its source: {}{}; assets.json has the record.",
+                                            path, why, hint.empty() ? std::string() : " (" + hint + ")"));
+        return std::size_t(0);
+    };
+    auto bytes = fs::read_bytes(path);
+    if (!bytes) return fail_note("it cannot be read again: " + bytes.error().message, bytes.error().hint);
+    auto done = embed_source_in_bytes(path, *bytes, provenance);
+    if (!done) return fail_note(done.error().message, done.error().hint);
+    if (!*done) return 0;
+    if (auto written = fs::write_bytes(path, bytes->data(), bytes->size()); !written)
+        return fail_note("it cannot be written again: " + written.error().message, written.error().hint);
+    return bytes->size();
+}
+
 // Stores the provenance (and the sheet layout) of a file that was just written. A new file replaces what the tools measured
-// or sliced from the old one.
-void record(const std::string& path, const Json& provenance, const Json& sheet = nullptr) {
+// or sliced from the old one. `embed`: the file carries the source too (what a generator wants; not a record of a file that
+// was already there).
+std::size_t record(const std::string& path, const Json& provenance, const Json& sheet = nullptr, bool embed = true,
+                   std::vector<std::string>* warnings = nullptr) {
+    Json recorded = provenance;
     auto r = assets::update_entry(path, [&](Json& entry) {
         entry.erase("analysis");
         entry.erase("sheet");
-        // What the picture is for (style role) does not change because it was made again.
-        Json role;
-        if (entry.contains("provenance") && entry["provenance"].is_object() && entry["provenance"].contains("role") &&
-            !provenance.contains("role"))
-            role = entry["provenance"]["role"];
-        entry["provenance"] = provenance;
-        if (!role.is_null()) entry["provenance"]["role"] = role;
+        // What the picture is for (style role), the tags and a caption someone wrote by hand do not change because it was
+        // made again. A caption is the hand-written one when it is not what short_caption makes of its own prompt.
+        const Json none;
+        const Json& old = entry.contains("provenance") && entry["provenance"].is_object() ? entry["provenance"] : none;
+        auto text = [](const Json& j, const char* key) {
+            return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string();
+        };
+        if (old.is_object() && old.contains("role") && !recorded.contains("role")) recorded["role"] = old["role"];
+        if (old.is_object() && old.contains("tags") && !recorded.contains("tags")) recorded["tags"] = old["tags"];
+        const std::string oldCaption = text(old, "caption");
+        const std::string newCaption = text(recorded, "caption");
+        const bool oldByHand = !oldCaption.empty() && oldCaption != short_caption(text(old, "prompt"));
+        const bool newByHand = !newCaption.empty() && newCaption != short_caption(text(recorded, "prompt"));
+        if (oldByHand && !newByHand) recorded["caption"] = oldCaption;
+        entry["provenance"] = recorded;
         if (sheet.is_object()) entry["sheet"] = sheet;
     });
     if (!r) {
@@ -305,6 +368,7 @@ void record(const std::string& path, const Json& provenance, const Json& sheet =
             std::format("'{}' was written, but its provenance could not be recorded: {}", path, r.error().message),
             (r.error().hint.empty() ? "" : r.error().hint + " ") + "Then run assets.set_provenance for the file.");
     }
+    return embed ? embed_provenance(path, recorded, warnings) : 0;
 }
 
 AiConfig load_ai_config(const Ctx& ctx) {
@@ -479,12 +543,13 @@ Json generate_image_file(const Ctx& ctx, const Json& args, const ImageJob& job) 
     const Json provenance =
         generated_provenance(args, *target.provider, *made, MediaKind::Image, request.prompt,
                              made->usedReferences ? plan.referencePaths : std::vector<std::string>(), written.notes);
-    record(job.path, provenance, job.sheet);
+    const std::size_t fileBytes =
+        record(job.path, provenance, job.sheet, true, &warnings);  // 0: the file has no source in it
 
     Json out = Json::object({{"path", job.path},
                              {"width", written.image.width},
                              {"height", written.image.height},
-                             {"bytes", written.bytes},
+                             {"bytes", fileBytes ? fileBytes : written.bytes},
                              {"provenance", provenance}});
     add_cost(out, guard, warnings);
     if (!warnings.empty()) out["warnings"] = warnings;
@@ -669,8 +734,13 @@ Json generate_image_candidates(const Ctx& ctx, const Json& args, const ImageJob&
                                               result->usedReferences ? plan.referencePaths : std::vector<std::string>(),
                                               picture.notes);
             provenance["candidate"] = Json::object({{"slot", job.path}, {"n", i + 1}, {"count", count}});
+            if (record(paths[std::size_t(i)], provenance, nullptr, true, &warnings)) {
+                // the file carries its source now: assets.pick compares the sheet's hash with the file's
+                if (auto now = sha256_file_hex(fs::os_path(fs::resolve(paths[std::size_t(i)])))) picture.sha256 = *now;
+                if (const std::int64_t size = fs::file_size(paths[std::size_t(i)]); size >= 0)
+                    picture.bytes = static_cast<decltype(picture.bytes)>(size);
+            }
             meta["sha256"].push_back(picture.sha256);
-            record(paths[std::size_t(i)], provenance);
         } catch (const CommandError& e) {
             fail_part_way(i + 1, i + 1, e.what(),
                           e.hint + (fileWritten ? " The file was written but its provenance was not recorded." : ""));
@@ -1136,7 +1206,8 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                                                                {"lastFrame", static_cast<int>(frameImages.size()) - 1},
                                                                {"fps", fps},
                                                                {"loop", true}})})}});
-        record(r.path, provenance, sheet);
+        if (const std::size_t n = record(r.path, provenance, sheet, true, &warnings))
+            r.bytes = n;  // the file with its source in it
         r.written = true;
     };
     CleanDirectionOptions cleanOptions;
@@ -1312,7 +1383,7 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                     first.made->usedReferences ? plan.referencePaths : std::vector<std::string>(),
                     "The directions " + join(directions, ", ") + " of " + imagePath + " in one sheet, one row each.");
                 provenance["source"] = imagePath;
-                record(combinedPath, provenance, sheet);
+                record(combinedPath, provenance, sheet, true, &warnings);
                 combinedOut = Json::object({{"path", combinedPath},
                                             {"width", big.width},
                                             {"height", big.height},
@@ -1449,15 +1520,19 @@ Json generate_silent_voice(const Json& args, const std::string& path, const std:
                                                         " s standing in for the spoken line; replace it with a real "
                                                         "recording or assets.generate_voice before shipping."},
                                           {"date", assets::today()}});
-    record(path, provenance);
-    return Json::object({{"path", path},
-                         {"bytes", bytes.size()},
-                         {"kind", "voice"},
-                         {"seconds", seconds},
-                         {"silent", true},
-                         {"provenance", provenance},
-                         {"next", "Play it like any clip; run assets.generate_voice again without `silent` (and with "
-                                  "overwrite:true) once a voice provider is configured."}});
+    std::vector<std::string> warnings;
+    const std::size_t fileBytes = record(path, provenance, nullptr, true, &warnings);
+    Json out =
+        Json::object({{"path", path},
+                      {"bytes", fileBytes ? fileBytes : bytes.size()},
+                      {"kind", "voice"},
+                      {"seconds", seconds},
+                      {"silent", true},
+                      {"provenance", provenance},
+                      {"next", "Play it like any clip; run assets.generate_voice again without `silent` (and with "
+                               "overwrite:true) once a voice provider is configured."}});
+    if (!warnings.empty()) out["warnings"] = warnings;
+    return out;
 }
 
 Json generate_file(const Ctx& ctx, const Json& args, MediaKind kind) {
@@ -1511,10 +1586,12 @@ Json generate_file(const Ctx& ctx, const Json& args, MediaKind kind) {
     const Json provenance =
         generated_provenance(args, *target.provider, *made, kind, prompt, {},
                              voice && !made->voice.empty() ? "Voice: " + made->voice + "." : std::string());
-    record(path, provenance);
+    const std::size_t fileBytes = record(path, provenance, nullptr, true, &warnings);
 
-    Json out = Json::object(
-        {{"path", path}, {"bytes", made->bytes.size()}, {"kind", media_kind_name(kind)}, {"provenance", provenance}});
+    Json out = Json::object({{"path", path},
+                             {"bytes", fileBytes ? fileBytes : made->bytes.size()},
+                             {"kind", media_kind_name(kind)},
+                             {"provenance", provenance}});
     add_cost(out, guard, warnings);
     if (!warnings.empty()) out["warnings"] = warnings;
     out["next"] =
@@ -1580,9 +1657,29 @@ Json set_provenance(const Ctx&, const Json& args) {
                            "AI did not make.");
     }
     Json p = Json::object({{"origin", origin}, {"ai", ai}, {"date", str(args, "date", assets::today())}});
-    for (const char* key : {"kind", "provider", "model", "prompt", "license", "author", "source", "notes"}) {
+    for (const char* key : {"kind", "provider", "model", "prompt", "license", "licenseId", "attribution", "caption",
+                            "author", "source", "notes"}) {
         if (const std::string v = str(args, key); !v.empty()) p[key] = v;
     }
+    for (const char* key : {"licenseId", "attribution", "caption"}) {
+        auto it = args.find(key);
+        if (it == args.end() || it->is_null()) continue;
+        if (!it->is_string() || it->get<std::string>().empty())
+            throw CommandError(
+                "invalid_argument",
+                std::format("argument '{}' must be a non-empty string, got {}", key, describe_json_value(*it)),
+                std::format("Write {} as text, or leave the argument out.", key));
+    }
+    if (args.contains("tags") && !args["tags"].is_null()) {
+        if (!args["tags"].is_array())
+            throw CommandError(
+                "invalid_argument",
+                std::format("argument 'tags' must be a list of strings, got {}", describe_json_value(args["tags"])),
+                "Write tags as [\"forest\", \"night\"], or leave the argument out.");
+        p["tags"] = args["tags"];
+    }
+    if (auto v = validate_provenance_extras(p, "argument"); !v)
+        throw CommandError("invalid_argument", v.error().message, v.error().hint);
     if (const std::optional<i64> seed = seed_arg(args)) p["seed"] = *seed;
     if (std::vector<std::string> refs = string_list(args, "references"); !refs.empty()) p["references"] = refs;
     if (const std::string role = str(args, "role"); !role.empty()) {
@@ -1592,6 +1689,42 @@ Json set_provenance(const Ctx&, const Json& args) {
                                std::format("unknown role '{}'. {}", role, did_you_mean(role, roles)),
                                "A role is ui, icon or effect.");
         p["role"] = role;
+    }
+    // A file that carries its own source (a copy of a file another FactorIA project made) fills in what the call leaves out: the
+    // arguments win, the file gives the rest (its prompt, model, licence...). Its recipe is not taken: its paths are another project's.
+    Json fromFile = Json::array();
+    Json embedWarnings = Json::array();
+    bool recipeLeftOut = false;
+    Json claimed;
+    // Most files carry no source: look at the structure of the file first and read it whole only when it may have one.
+    bool mayCarry = false;
+    if (source_format_for(path) != SourceFormat::None) {
+        if (auto may = file_may_carry_source(fs::resolve(path)); may.ok()) mayCarry = *may;
+    }
+    if (mayCarry) {
+        if (const std::int64_t size = fs::file_size(path); size > (std::int64_t(1) << 30)) {
+            embedWarnings.push_back(
+                std::format("{}: the file may carry an embedded source but is over 1 GiB, which is too "
+                            "large to read, so nothing was taken from it.",
+                            path));
+        } else if (auto bytes = fs::read_bytes(path)) {
+            Json explicitFields = p;
+            if (!args.contains("ai")) explicitFields.erase("ai");
+            if (!args.contains("date")) explicitFields.erase("date");
+            SourceFromFile sf = provenance_from_file(path, *bytes, explicitFields);
+            if (!sf.warning.empty()) embedWarnings.push_back(std::format("{}: {}", path, sf.warning));
+            if (sf.carried) {
+                p = std::move(sf.provenance);
+                if (!p.contains("ai")) p["ai"] = ai;
+                if (origin == "generated" && !args.contains("ai")) p["ai"] = true;
+                if (!p.contains("date")) p["date"] = assets::today();
+                for (const std::string& key : sf.fromFile) fromFile.push_back(key);
+                claimed = sf.claimed;
+                recipeLeftOut = sf.recipeLeftOut;
+                if (auto v = validate_provenance_extras(p, "argument"); !v)
+                    throw CommandError("invalid_argument", v.error().message, v.error().hint);
+            }
+        }
     }
     // `role` null or "" takes the role back; no `role` keeps the one the entry has.
     const bool dropRole =
@@ -1613,6 +1746,15 @@ Json set_provenance(const Ctx&, const Json& args) {
     if (!r) fail("manifest_failed", r.error());
     Json out = Json::object({{"path", path}, {"provenance", p}});
     if (roleRemoved) out["roleRemoved"] = true;
+    if (!fromFile.empty() || claimed.is_object()) {
+        Json info = Json::object({{"fields", fromFile}});
+        if (claimed.is_object()) info["claimed"] = claimed;
+        if (recipeLeftOut)
+            info["recipe"] =
+                "carried by the file and not recorded: its paths and inputs belong to the project that made it";
+        out["embeddedSource"] = std::move(info);
+    }
+    if (!embedWarnings.empty()) out["warnings"] = embedWarnings;
     return out;
 }
 
@@ -2293,7 +2435,15 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
                 "(it defaults to "
                 "true for origin generated, false otherwise). Example: "
                 "{\"path\":\"assets/music/theme.ogg\",\"origin\":\"imported\","
-                "\"ai\":false,\"license\":\"CC0\",\"source\":\"https://example.com/theme\",\"author\":\"A. Composer\"}",
+                "\"ai\":false,\"license\":\"CC0\",\"source\":\"https://example.com/theme\",\"author\":\"A. "
+                "Composer\"} " FA_COMMAND_DETAILS "A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source "
+                "(docs/ASSETS.md, \"Embedded source\") gives the fields "
+                "you leave out (prompt, model, licence, author...); what you pass wins, and the result's "
+                "`embeddedSource.fields` names "
+                "the ones the file gave. The file's licence is what its maker claims, not checked: your `license` or "
+                "`licenseId` replaces it as a whole, and generation fields (prompt, model...) are taken from the file "
+                "only for origin generated (`embeddedSource.claimed.notCopied` lists what was left out). A source "
+                "that cannot be read is a warning.",
                 Json::parse(R"({"type":"object","properties":{
             "path":{"type":"string","description":"Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project)."},
             "origin":{"type":"string","enum":["generated","imported","original"],"description":"generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game."},
@@ -2307,6 +2457,10 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
             "license":{"type":"string","description":"License or terms (\"CC0\", \"Purchased, standard license\"...)."},
             "author":{"type":"string","description":"Person, studio or agent that made or chose the asset."},
             "source":{"type":"string","description":"Where an imported asset came from: a URL or the original file."},
+            "licenseId":{"type":"string","description":"The licence as an SPDX id: CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0, MIT, OFL-1.1... or LicenseRef-<name> (LicenseRef-Proprietary for a purchased asset). A near miss is refused with the id it probably means."},
+            "attribution":{"type":"string","description":"The credit line the licence asks for, as it should read in the credits."},
+            "caption":{"type":"string","description":"Short plain-text description of the asset, for search."},
+            "tags":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":40},"description":"Words someone would search the asset by (\"forest\", \"low-poly\"): assets.search matches them."},
             "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"YYYY-MM-DD. Default: today."},
             "notes":{"type":"string","description":"Anything else, such as edits made by hand."},
             "role":{"type":["string","null"],"enum":["ui","icon","effect","",null],"description":"What the picture is for: the style checks leave out the rules that do not apply to it (ui and icon: texelsPerUnit, lightDirection; effect: also outline, value, saturation). Left out: the role the asset already has stays. \"\" or null takes the role back. docs.read ASSETS, \"Scoping the style rules\"."}},
@@ -2352,7 +2506,7 @@ Json image_provenance(const Json& args, const ProviderConfig& provider, const As
                       const std::string& prompt, const std::vector<std::string>& references, const std::string& notes) {
     return generated_provenance(args, provider, made, MediaKind::Image, prompt, references, notes);
 }
-void record_provenance(const std::string& path, const Json& provenance) { record(path, provenance); }
+void record_provenance(const std::string& path, const Json& provenance) { record(path, provenance, nullptr, false); }
 
 }  // namespace asset_support
 

@@ -481,6 +481,16 @@ void prune_histories(const Engine::Impl& I, Histories& H) {
     }
 }
 
+// The commands write the instances in place: a result that is not a dry run is an edit (scene.diff since,
+// expectedRevision). A call that threw never gets here, so a refused one does not bump.
+Json with_edit(Engine::Impl& I, const Json& a, Json res) {
+    if (!res.is_object()) return res;
+    const bool wrote = !res.value("dryRun", false) && !res.contains("__unchanged");
+    res.erase("__unchanged");  // set by unchanged(): the call wrote nothing
+    if (wrote) I.world.bump_revision(need_entity(I.world, a, "entity"));
+    return res;
+}
+
 // Adds `historiesPruned` to a result: the ids whose history was dropped because the entity is gone (the editor takes the undo rows of
 // those out quietly: an Undo of its delete brings the entity back with no history). A command that throws leaves the list for the
 // next result.
@@ -906,6 +916,7 @@ private:
 
 // The result of a call that changed nothing.
 Json unchanged(const Session& ses, Json res) {
+    res["__unchanged"] = true;  // with_edit takes it out again: nothing was written, so no revision moves
     add_history_fields(res, *ses.h);
     if (!ses.resetNote.empty()) res["historyReset"] = ses.resetNote;
     return res;
@@ -1365,7 +1376,7 @@ void register_foliage_commands(Engine&, Engine::Impl& I) {
                     "undo history (foliage.undo, foliage.redo; in memory, the last 64 steps): `undo` is {command: "
                     "\"foliage.undo\", args: {entity}}. A scatter over a filled file costs a history step about the "
                     "size of both files."},
-                   [&I, H](const Json& a) { return with_pruned(*H, do_scatter(I, *H, a)); });
+                   [&I, H](const Json& a) { return with_pruned(*H, with_edit(I, a, do_scatter(I, *H, a))); });
     I.commands.add(
         {"foliage.paint", "Add or remove foliage instances by hand in a circle on the ground.",
          "Adds instances (mode \"add\") within `radius` metres of `center` (world [x, z]) or of every one of `points` "
@@ -1408,7 +1419,7 @@ void register_foliage_commands(Engine&, Engine::Impl& I) {
          "next to the "
          "scene when Foliage.instances is empty. One undo step per call (foliage.undo); a continued stroke joins the "
          "newest step."},
-        [&I, H](const Json& a) { return with_pruned(*H, do_paint(I, *H, a)); });
+        [&I, H](const Json& a) { return with_pruned(*H, with_edit(I, a, do_paint(I, *H, a))); });
     I.commands.add(
         {"foliage.clear", "Remove every instance of a Foliage, or those in a rectangle.",
          "Empties the Foliage's instances file (the file stays, with 0 instances), or removes only the instances "
@@ -1422,7 +1433,7 @@ void register_foliage_commands(Engine&, Engine::Impl& I) {
          false, "world",
          "A Foliage with no file, or a file with nothing in the region, changes nothing (no undo step). One undo "
          "step (foliage.undo)."},
-        [&I, H](const Json& a) { return with_pruned(*H, do_clear(I, *H, a)); });
+        [&I, H](const Json& a) { return with_pruned(*H, with_edit(I, a, do_clear(I, *H, a))); });
     for (bool undo : {true, false}) {
         I.commands.add(
             {undo ? "foliage.undo" : "foliage.redo",
@@ -1442,7 +1453,7 @@ void register_foliage_commands(Engine&, Engine::Impl& I) {
              parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity id of the Foliage."}},"required":["entity"]})"),
              false, "world"},
-            [&I, H, undo](const Json& a) { return with_pruned(*H, do_undo_redo(I, *H, a, undo)); });
+            [&I, H, undo](const Json& a) { return with_pruned(*H, with_edit(I, a, do_undo_redo(I, *H, a, undo))); });
     }
     declare_command_capabilities(I.commands, {{"foliage.scatter", capability_sets::edits_project()},
                                               {"foliage.paint", capability_sets::edits_project()},

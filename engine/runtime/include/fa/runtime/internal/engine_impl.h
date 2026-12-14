@@ -439,6 +439,7 @@ UiPageAimFn make_ui_page_aim(
 UiSurfaceFn make_ui_surface_pointer(
     Engine::Impl& impl);  // surface_pointer.cpp: the pointer through a render target shown on a mesh
 void register_builtin_commands(Engine& engine, Engine::Impl& impl);
+void register_scene_diff_commands(Engine& engine, Engine::Impl& impl);  // scene_diff_commands.cpp: scene.diff
 void register_level_commands(Engine& engine, Engine::Impl& impl);  // level_commands.cpp: scene.place_ascii, tilemap.*
 void register_terrain_commands(
     Engine& engine,

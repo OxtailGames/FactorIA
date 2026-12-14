@@ -77,6 +77,32 @@ Creates the file with `duration` seconds, `loop`, and optionally its `tracks` an
 | `events` | array | no | Events [{t, name?, data?, feel?}]: a game event and/or game feel actions run when the clip passes t. |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 
+## `anim.exposure` (modifies state)
+
+Since 0.61.0.
+
+One still picture of a 2D or 3D clip over time (ghost poses, joint trails, skeleton, foot contacts) plus the numbers: foot slides, pops and joints past their limits. CLI, editor, MCP only (not in the exported player).
+
+Capabilities: read, state
+
+Like a long-exposure photograph of the motion, drawn without a renderer (no graphics needed), so an agent sees an animation bug in one picture. The clip is sampled every `step` seconds from `from` to `to` (default: the whole clip in 24 equal steps, so 25 poses; at most 600 poses). Layers (`mode`, default "all", or a comma list): `ghosts` (the skeleton at up to 12 earlier poses, fainter the older), `trails` (the path of every joint, coloured blue at `from` to red at `to`, with a legend bar), `skeleton` (the last pose solid: bones as lines, joints as dots), `contacts` (3D: a ring where each planted foot lands, a line to where it ends and its slide in model units; pink when it slides 5% of its leg or more). Give `entity` (a 2D clip needs it; the entity is put back as it was) and `clip` (an Animator clip name or file); a 3D clip may be a file `clip` alone, with the baked `rig` (else as anim.check finds it). Example: anim.exposure {"entity":"hero","clip":"walk","mode":"trails,skeleton"}. Details: docs.read animation-2d, "Exposure: a still of a motion".
+
+Result: {path?, width, height, samples, from, to, step, mode, joints, feet: [{bone, from, to, slide, slideRatio, atT, skates}], pops: [{joint, t, distance, typicalStep}] (a joint that moves over 5x its mean step and 2% of the motion's size between two samples; t is the later sample), limits: [{joint, t, by, value, min, max, axis?}] (2D: Bone2D minAngle/maxAngle vs the pose; 3D: the `limits` you pass, degrees per euler axis; t is the worst moment), counts popCount and limitCount, notes, $image}. Foot contacts are 3D only (a 2D clip has none). Same input, same PNG bytes. Without `path` the picture is temporary; with `path` it is kept.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity with the Animator (id or name). Required for a 2D clip. |
+| `clip` | string | no | Clip name from Animator.clips, or a clip file (a 3D clip file may be used without `entity`). |
+| `from` | number | no | Window start, seconds into the clip. Default 0. |
+| `to` | number | no | Window end, seconds (default: the clip's duration). |
+| `step` | number | no | Seconds between two poses (default: the window / 24, so 25 poses). At most 600 poses. |
+| `mode` | string | no | Layers: all, or a comma list of ghosts, trails, skeleton, contacts. Default "all". |
+| `view` | string ["side","front"] | no | 3D only: side (the character faces right) or front. Default "side". |
+| `width` | integer | no | Picture width in pixels; the height follows the motion (at most 4096). Default 960. |
+| `rig` | string | no | 3D: the baked rig (.rig.glb) the clip is for; default the clip's own, then the entity's model. |
+| `limits` | object | no | 3D: joint limits to check, {bone: {x\|y\|z: [min, max]}} in degrees of the clip's euler rotation tracks. |
+| `path` | string | no | Keep the PNG here, inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
 ## `anim.filmstrip` (modifies state)
 
 Since 0.7.0.
