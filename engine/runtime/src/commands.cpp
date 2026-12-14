@@ -10,6 +10,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/command_features.h"
+#include "fa/runtime/internal/scene_diff.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
 #include "fa/scene/serialize.h"
@@ -439,6 +440,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "\"Shape2D\":{\"shape\":\"circle\",\"size\":[20,20],\"color\":\"gold\"}}}  or  "
          "scene.spawn {\"prefab\":\"prefabs/enemy.prefab.json\",\"position\":[300,0]}",
          parse_schema(R"({"type":"object","properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff."},
                "prefab":{"type":"string","description":"Project-relative prefab path to instantiate."},
                "position":{"type":"array","description":"[x, y] or [x, y, z] world position (Transform.position)."},
                "entity":{"type":"object","description":"Entity JSON; alternatively put its fields (name, components...) at top level."},
@@ -449,61 +451,65 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                "tags":{"type":"array","items":{"type":"string"}},
                "components":{"type":"object","description":"Component name -> field object."}}})"),
          false, "scene"},
-        [&I](const Json& a) {
-            Entity parent = kNullEntity;
-            if (a.contains("parent")) parent = need_entity(I.world, a, "parent");
-            int index = -1;
-            if (a.contains("index") && !a["index"].is_null()) {
-                if (!a["index"].is_number())
-                    throw CommandError("invalid_argument", "'index' must be a whole number.",
-                                       "Example: \"index\": 0 puts the entity first.");
-                std::string bad = I.world.check_child_index(parent, kNullEntity, a["index"].get<double>());
-                if (!bad.empty())
-                    throw CommandError("invalid_argument", bad,
-                                       "scene.get_entity on the parent lists its children in order.");
-                index = a["index"].get<int>();
-            }
-            Json spec = a.contains("entity") && a["entity"].is_object() ? a["entity"] : Json::object();
-            if (!a.contains("entity"))
-                for (const char* k : {"name", "id", "tags", "components", "active", "children", "overrides"})
-                    if (a.contains(k)) spec[k] = a[k];
-            if (a.contains("position")) {
-                Json pos = a["position"];
-                if (pos.is_array() && pos.size() == 2) pos.push_back(0);
-                spec["components"]["Transform"]["position"] = pos;
-            }
-            LoadReport report;
-            Entity e;
-            if (a.contains("prefab") && a["prefab"].is_string()) {
-                e = instantiate_prefab(I.world, a["prefab"].get<std::string>(), parent, report, spec, index);
-            } else {
-                if (!spec.contains("components") && !spec.contains("name") && !spec.contains("prefab") &&
-                    !spec.contains("id"))
-                    throw CommandError("invalid_argument", "Nothing to spawn: pass 'prefab' or entity JSON.",
-                                       "Example: {\"name\":\"Box\",\"components\":{\"Shape2D\":{\"size\":[50,50]}}}");
-                e = entity_from_json(I.world, spec, parent, report, "scene.spawn", "", index);
-            }
-            if (!e || !I.world.alive(e))
-                throw CommandError(
-                    "invalid_argument", "Spawn failed:\n" + report.summary(),
-                    "Use api.components for valid component names and fields; prefabs live in prefabs/.");
-            if (report.error_count() > 0) {
-                // Unknown component/field names etc.: no half-built entity is left behind, the caller gets the fix.
-                for (Entity c : report.created)
-                    if (I.world.alive(c)) I.world.destroy(c);
-                I.world.flush();
-                throw CommandError(
-                    "invalid_argument", "Spawn failed, nothing was created:\n" + report.summary(),
-                    "Fix the names above (the hints list valid ones); api.components describes every component.");
-            }
-            EntityJsonOptions o;
-            o.includeDefaults = true;
-            Json out = Json::object();
-            out["id"] = I.world.id_of(e);
-            out["entity"] = entity_to_json(I.world, e, o);
-            out["created"] = report.created.size();
-            if (!report.messages.empty()) out["messages"] = load_messages_json(report);
-            return out;
+        [&I](const Json& args) {
+            return scene_run_with_diff(I.world, args, false, [&]() -> Json {
+                const Json& a = args;
+                Entity parent = kNullEntity;
+                if (a.contains("parent")) parent = need_entity(I.world, a, "parent");
+                int index = -1;
+                if (a.contains("index") && !a["index"].is_null()) {
+                    if (!a["index"].is_number())
+                        throw CommandError("invalid_argument", "'index' must be a whole number.",
+                                           "Example: \"index\": 0 puts the entity first.");
+                    std::string bad = I.world.check_child_index(parent, kNullEntity, a["index"].get<double>());
+                    if (!bad.empty())
+                        throw CommandError("invalid_argument", bad,
+                                           "scene.get_entity on the parent lists its children in order.");
+                    index = a["index"].get<int>();
+                }
+                Json spec = a.contains("entity") && a["entity"].is_object() ? a["entity"] : Json::object();
+                if (!a.contains("entity"))
+                    for (const char* k : {"name", "id", "tags", "components", "active", "children", "overrides"})
+                        if (a.contains(k)) spec[k] = a[k];
+                if (a.contains("position")) {
+                    Json pos = a["position"];
+                    if (pos.is_array() && pos.size() == 2) pos.push_back(0);
+                    spec["components"]["Transform"]["position"] = pos;
+                }
+                LoadReport report;
+                Entity e;
+                if (a.contains("prefab") && a["prefab"].is_string()) {
+                    e = instantiate_prefab(I.world, a["prefab"].get<std::string>(), parent, report, spec, index);
+                } else {
+                    if (!spec.contains("components") && !spec.contains("name") && !spec.contains("prefab") &&
+                        !spec.contains("id"))
+                        throw CommandError(
+                            "invalid_argument", "Nothing to spawn: pass 'prefab' or entity JSON.",
+                            "Example: {\"name\":\"Box\",\"components\":{\"Shape2D\":{\"size\":[50,50]}}}");
+                    e = entity_from_json(I.world, spec, parent, report, "scene.spawn", "", index);
+                }
+                if (!e || !I.world.alive(e))
+                    throw CommandError(
+                        "invalid_argument", "Spawn failed:\n" + report.summary(),
+                        "Use api.components for valid component names and fields; prefabs live in prefabs/.");
+                if (report.error_count() > 0) {
+                    // Unknown component/field names etc.: no half-built entity is left behind, the caller gets the fix.
+                    for (Entity c : report.created)
+                        if (I.world.alive(c)) I.world.destroy(c);
+                    I.world.flush();
+                    throw CommandError(
+                        "invalid_argument", "Spawn failed, nothing was created:\n" + report.summary(),
+                        "Fix the names above (the hints list valid ones); api.components describes every component.");
+                }
+                EntityJsonOptions o;
+                o.includeDefaults = true;
+                Json out = Json::object();
+                out["id"] = I.world.id_of(e);
+                out["entity"] = entity_to_json(I.world, e, o);
+                out["created"] = report.created.size();
+                if (!report.messages.empty()) out["messages"] = load_messages_json(report);
+                return out;
+            });
         });
 
     I.commands.add(
@@ -513,16 +519,19 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "hint "
          "carries the entity as it is now. Example: scene.destroy {\"id\":\"coin_3\"}",
          parse_schema(R"({"type":"object","required":["id"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff."},
                "id":{"type":"string","description":"Entity id (or name)."},
                "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check."}}})"),
          false, "scene"},
         [&I](const Json& a) {
-            Entity e = need_entity(I.world, a);
-            check_expected_revision(I.world, e, a);
-            std::string id = I.world.id_of(e);
-            I.world.destroy(e);
-            if (!I.inFrame) I.world.flush();
-            return Json::object({{"destroyed", id}});
+            return scene_run_with_diff(I.world, a, true, [&]() -> Json {
+                Entity e = need_entity(I.world, a);
+                check_expected_revision(I.world, e, a);
+                std::string id = I.world.id_of(e);
+                I.world.destroy(e);
+                if (!I.inFrame) I.world.flush();
+                return Json::object({{"destroyed", id}});
+            });
         });
 
     I.commands.add(
@@ -549,55 +558,60 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "entity "
          "changed since; the hint carries the entity as it is now, and the result carries its new `revision`.",
          parse_schema(R"({"type":"object","required":["id"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff."},
                "id":{"type":"string","description":"Entity id (or name) to move."},
                "parent":{"type":["string","null"],"description":"New parent's id (or name); null or empty = top level."},
                "keepWorldTransform":{"type":"boolean","default":true,"description":"true = keep the world position, rotation and scale (the local Transform changes); false = keep the local Transform."},
                "index":{"type":"integer","minimum":0,"description":"Place among the new parent's other children (0 = first). Omitted = last. Needs a parent."},
                "expectedRevision":{"type":"integer","minimum":0,"description":"The moved entity's `revision` from scene.get_entity. Given and different from its current one: nothing moves and the call fails with stale_revision. Omitted: no check."}}})"),
          false, "scene"},
-        [&I](const Json& a) {
-            Entity e = need_entity(I.world, a);
-            check_expected_revision(I.world, e, a);
-            Entity parent = kNullEntity;
-            if (a.contains("parent") && !a["parent"].is_null()) {
-                if (!a["parent"].is_string())
-                    throw CommandError("invalid_argument", "'parent' must be an entity id string, null or \"\".",
-                                       "Use scene.list_entities to find entity ids.");
-                if (!a["parent"].get<std::string>().empty()) parent = need_entity(I.world, a, "parent");
-            }
-            for (Entity p = parent; p; p = I.world.parent(p))
-                if (p == e)
-                    throw CommandError(
-                        "invalid_argument",
-                        "Cannot make '" + I.world.id_of(e) + "' a child of '" + I.world.id_of(parent) +
-                            "': that would put an entity inside itself (a cycle).",
-                        "Pick a parent that is not the entity or one of its children, or move the other entity first.");
-            if (auto ok = I.world.check_set_parent(e, parent); !ok)
-                throw CommandError("invalid_argument", ok.error().message, ok.error().hint);
-            int index = -1;
-            if (a.contains("index") && !a["index"].is_null()) {
-                if (!a["index"].is_number())
-                    throw CommandError("invalid_argument", "'index' must be a whole number.",
-                                       "Example: \"index\": 0 puts the entity first.");
-                std::string bad = I.world.check_child_index(parent, e, a["index"].get<double>());
-                if (!bad.empty())
-                    throw CommandError("invalid_argument", bad,
-                                       "scene.get_entity on the parent lists its children in order.");
-                index = a["index"].get<int>();
-            }
-            const bool keepWorld = a.value("keepWorldTransform", true);
-            const Entity before = I.world.parent(e);
-            I.world.set_parent(e, parent, keepWorld, index);
-            Entity now = I.world.parent(e);
-            Json out =
-                Json::object({{"id", I.world.id_of(e)}, {"parent", now ? Json(I.world.id_of(now)) : Json(nullptr)}});
-            out["revision"] = I.world.entity_revision(e);
-            if (keepWorld && now != before && ui_layout_places(I.world, now, e)) out["positionReset"] = true;
-            if (now) {
-                const auto& sib = I.world.children(now);
-                out["index"] = std::find(sib.begin(), sib.end(), e) - sib.begin();
-            }
-            return out;
+        [&I](const Json& args) {
+            return scene_run_with_diff(I.world, args, false, [&]() -> Json {
+                const Json& a = args;
+                Entity e = need_entity(I.world, a);
+                check_expected_revision(I.world, e, a);
+                Entity parent = kNullEntity;
+                if (a.contains("parent") && !a["parent"].is_null()) {
+                    if (!a["parent"].is_string())
+                        throw CommandError("invalid_argument", "'parent' must be an entity id string, null or \"\".",
+                                           "Use scene.list_entities to find entity ids.");
+                    if (!a["parent"].get<std::string>().empty()) parent = need_entity(I.world, a, "parent");
+                }
+                for (Entity p = parent; p; p = I.world.parent(p))
+                    if (p == e)
+                        throw CommandError("invalid_argument",
+                                           "Cannot make '" + I.world.id_of(e) + "' a child of '" +
+                                               I.world.id_of(parent) +
+                                               "': that would put an entity inside itself (a cycle).",
+                                           "Pick a parent that is not the entity or one of its children, or move the "
+                                           "other entity first.");
+                if (auto ok = I.world.check_set_parent(e, parent); !ok)
+                    throw CommandError("invalid_argument", ok.error().message, ok.error().hint);
+                int index = -1;
+                if (a.contains("index") && !a["index"].is_null()) {
+                    if (!a["index"].is_number())
+                        throw CommandError("invalid_argument", "'index' must be a whole number.",
+                                           "Example: \"index\": 0 puts the entity first.");
+                    std::string bad = I.world.check_child_index(parent, e, a["index"].get<double>());
+                    if (!bad.empty())
+                        throw CommandError("invalid_argument", bad,
+                                           "scene.get_entity on the parent lists its children in order.");
+                    index = a["index"].get<int>();
+                }
+                const bool keepWorld = a.value("keepWorldTransform", true);
+                const Entity before = I.world.parent(e);
+                I.world.set_parent(e, parent, keepWorld, index);
+                Entity now = I.world.parent(e);
+                Json out = Json::object(
+                    {{"id", I.world.id_of(e)}, {"parent", now ? Json(I.world.id_of(now)) : Json(nullptr)}});
+                out["revision"] = I.world.entity_revision(e);
+                if (keepWorld && now != before && ui_layout_places(I.world, now, e)) out["positionReset"] = true;
+                if (now) {
+                    const auto& sib = I.world.children(now);
+                    out["index"] = std::find(sib.begin(), sib.end(), e) - sib.begin();
+                }
+                return out;
+            });
         });
 
     I.commands.add(
@@ -622,13 +636,16 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "the hint carries the component as it is now; the result carries the new `revision`. Without it nothing is "
          "checked.",
          parse_schema(R"({"type":"object","required":["component"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff."},
                "id":{"type":"string","description":"Entity id (or name). Required for every component except SceneSettings, which belongs to the scene: leave it out."},
                "component":{"type":"string","description":"Component name, e.g. Transform, Sprite, RigidBody2D."},
                "fields":{"type":"object","description":"Field name -> value."},
                "merge":{"type":"boolean","default":false,"description":"true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole."},
                "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings."}}})"),
          false, "scene"},
-        [&I](const Json& a) { return set_component(I.world, a); });
+        [&I](const Json& a) {
+            return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_component(I.world, a); });
+        });
 
     I.commands.add({"scene.remove_component", "Remove a component from an entity.",
                     "Transform and EntityInfo cannot be removed. With `expectedRevision` (the `revision` "
@@ -636,24 +653,28 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                     "and the hint carries the component as it is now. Example: scene.remove_component "
                     "{\"id\":\"player\",\"component\":\"Script\"}",
                     parse_schema(R"({"type":"object","required":["id","component"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff."},
                "id":{"type":"string","description":"Entity id (or name)."},
                "component":{"type":"string","description":"Component name, e.g. Script."},
                "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is removed and the call fails with stale_revision. Omitted: no check."}}})"),
                     false, "scene"},
-                   [&I](const Json& a) {
-                       Entity e = need_entity(I.world, a);
-                       const std::string cname = a["component"].get<std::string>();
-                       const TypeInfo& t = need_component_type(cname);
-                       check_expected_revision(I.world, e, a, &t);
-                       if (t.name == "Transform" || t.name == "EntityInfo")
-                           throw CommandError("invalid_argument", t.name + " cannot be removed.",
-                                              "Destroy the entity instead (scene.destroy).");
-                       bool had = I.world.get(e, t) != nullptr;
-                       I.world.remove(e, t);
-                       return Json::object({{"id", I.world.id_of(e)},
-                                            {"component", t.name},
-                                            {"removed", had},
-                                            {"revision", I.world.entity_revision(e)}});
+                   [&I](const Json& args) {
+                       return scene_run_with_diff(I.world, args, false, [&]() -> Json {
+                           const Json& a = args;
+                           Entity e = need_entity(I.world, a);
+                           const std::string cname = a["component"].get<std::string>();
+                           const TypeInfo& t = need_component_type(cname);
+                           check_expected_revision(I.world, e, a, &t);
+                           if (t.name == "Transform" || t.name == "EntityInfo")
+                               throw CommandError("invalid_argument", t.name + " cannot be removed.",
+                                                  "Destroy the entity instead (scene.destroy).");
+                           bool had = I.world.get(e, t) != nullptr;
+                           I.world.remove(e, t);
+                           return Json::object({{"id", I.world.id_of(e)},
+                                                {"component", t.name},
+                                                {"removed", had},
+                                                {"revision", I.world.entity_revision(e)}});
+                       });
                    });
 
     I.commands.add(
@@ -792,6 +813,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                        return Json::object({{"ok", ok}, {"scene", I.currentScene}, {"messages", I.sceneIssues}});
                    });
 
+    register_scene_diff_commands(engine, I);  // scene.diff
     register_level_commands(engine, I);  // scene.place_ascii, tilemap.set_tile, tilemap.cell_at, tilemap.cell_to_world
     // Procedural level generation is game functionality (a dungeon made when the game starts), so every profile has it.
     register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
