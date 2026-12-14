@@ -12,6 +12,7 @@
 #include <map>
 #include <set>
 
+#include "anim_view_internal.h"
 #include "authoring_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_tools.h"
@@ -26,7 +27,7 @@
 
 namespace fa {
 
-namespace {
+namespace anim_internal {
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -86,67 +87,49 @@ std::string part_path(const World& w, Entity root, Entity e) {
 
 // Everything a posing session changes: the Animator's clip, time and playing, the fields the clips drive and the bones'
 // Transform (the IK writes them). Put back by the destructor, so a failed command leaves the entity as it was.
-class PoseGuard {
-public:
-    PoseGuard(World& w, Entity root, const std::vector<const ClipAsset*>& clips) : w_(w), root_(root) {
-        Animator* a = w.get<Animator>(root);
-        if (a) {
-            clip_ = a->clip;
-            time_ = a->time;
-            playing_ = a->playing;
-            hasAnimator_ = true;
-        }
-        std::vector<Entity> sub;
-        collect_subtree(w, root, sub);
-        std::set<std::pair<u64, const FieldInfo*>> seen;
-        auto remember = [&](Entity e, const TypeInfo& type, const FieldInfo& f) {
-            if (!seen.insert({e.bits(), &f}).second) return;
-            if (const void* obj = std::as_const(w_).get(e, type))
-                saved_.push_back({e, &type, &f, field_to_json(f, obj)});
-        };
-        for (const ClipAsset* clip : clips)
-            for (const ClipTrack& tr : clip->tracks) {
-                auto part = resolve_clip_path(w, root, tr.path);
-                if (part.ok() && tr.type && tr.info) remember(*part, *tr.type, *tr.info);
-            }
-        if (const TypeInfo* tt = TypeRegistry::global().of<Transform>())
-            if (const FieldInfo *p = tt->field("position"), *r = tt->field("rotation"); p && r)
-                for (Entity e : sub)
-                    if (w.has<Bone2D>(e)) {
-                        remember(e, *tt, *p);
-                        remember(e, *tt, *r);
-                    }
+// (PoseGuard is declared in anim_view_internal.h.)
+PoseGuard::PoseGuard(World& w, Entity root, const std::vector<const ClipAsset*>& clips) : w_(w), root_(root) {
+    Animator* a = w.get<Animator>(root);
+    if (a) {
+        clip_ = a->clip;
+        time_ = a->time;
+        playing_ = a->playing;
+        hasAnimator_ = true;
     }
-    ~PoseGuard() {
-        for (const Saved& s : saved_)
-            if (w_.alive(s.e))
-                if (void* obj = w_.get(s.e, *s.type)) (void)field_from_json(*s.field, obj, s.value);
-        Animator* a = w_.alive(root_) ? w_.get<Animator>(root_) : nullptr;
-        if (a && hasAnimator_) {
-            if (!clip_.empty() && a->clips.is_object() && a->clips.contains(clip_))
-                (void)animator_sample(w_, root_, clip_, time_);
-            a->clip = clip_;
-            a->time = time_;
-            a->playing = playing_;
-        }
-    }
-    PoseGuard(const PoseGuard&) = delete;
-    PoseGuard& operator=(const PoseGuard&) = delete;
-
-private:
-    struct Saved {
-        Entity e;
-        const TypeInfo* type;
-        const FieldInfo* field;
-        Json value;
+    std::vector<Entity> sub;
+    collect_subtree(w, root, sub);
+    std::set<std::pair<u64, const FieldInfo*>> seen;
+    auto remember = [&](Entity e, const TypeInfo& type, const FieldInfo& f) {
+        if (!seen.insert({e.bits(), &f}).second) return;
+        if (const void* obj = std::as_const(w_).get(e, type)) saved_.push_back({e, &type, &f, field_to_json(f, obj)});
     };
-    World& w_;
-    Entity root_;
-    std::vector<Saved> saved_;
-    std::string clip_;
-    float time_ = 0;
-    bool playing_ = true, hasAnimator_ = false;
-};
+    for (const ClipAsset* clip : clips)
+        for (const ClipTrack& tr : clip->tracks) {
+            auto part = resolve_clip_path(w, root, tr.path);
+            if (part.ok() && tr.type && tr.info) remember(*part, *tr.type, *tr.info);
+        }
+    if (const TypeInfo* tt = TypeRegistry::global().of<Transform>())
+        if (const FieldInfo *p = tt->field("position"), *r = tt->field("rotation"); p && r)
+            for (Entity e : sub)
+                if (w.has<Bone2D>(e)) {
+                    remember(e, *tt, *p);
+                    remember(e, *tt, *r);
+                }
+}
+
+PoseGuard::~PoseGuard() {
+    for (const Saved& s : saved_)
+        if (w_.alive(s.e))
+            if (void* obj = w_.get(s.e, *s.type)) (void)field_from_json(*s.field, obj, s.value);
+    Animator* a = w_.alive(root_) ? w_.get<Animator>(root_) : nullptr;
+    if (a && hasAnimator_) {
+        if (!clip_.empty() && a->clips.is_object() && a->clips.contains(clip_))
+            (void)animator_sample(w_, root_, clip_, time_);
+        a->clip = clip_;
+        a->time = time_;
+        a->playing = playing_;
+    }
+}
 
 void pose_entity(World& w, Entity e, const std::string& clip, float t) {
     auto r = animator_sample(w, e, clip, t);
@@ -323,7 +306,6 @@ float leg_length(const Rig3D& rig, int node) {
 }
 
 // A foot that slides this much of its leg length while it is planted is a `warning`; this much, an `error` (the foot visibly skates).
-constexpr double kSlideWarning = 0.05, kSlideError = 0.25;
 
 std::string anim3d_track_label(const Anim3DTrack& tr) { return tr.bone + "." + anim3d_channel_name(tr.channel); }
 
@@ -622,7 +604,9 @@ void grow_rect(std::optional<Rect>& acc, const Rect& r) {
     acc = Rect{x0, y0, x1 - x0, y1 - y0};
 }
 
-}  // namespace
+}  // namespace anim_internal
+
+using namespace anim_internal;
 
 void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
@@ -1034,6 +1018,8 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                                  {"samples", root != kNullEntity ? samples : 0},
                                  {"notes", notes}});
         });
+
+    register_anim_exposure_commands(engine, I);
 
     // Capabilities (capability.h): what each command does outside the engine's memory.
     declare_command_capabilities(I.commands, {
