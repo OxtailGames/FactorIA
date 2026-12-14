@@ -215,7 +215,7 @@ Result<Json> make_gait(const Anim2DRequest& q, bool run) {
     };
     auto local = [&](int idx, const Limb& l) { return (idx - l.offset + n) % n; };
     auto thigh_deg = [&](int idx, const Limb& l) {
-        return deg_of(det::asin(std::clamp(foot_x(local(idx, l)) / L, -1.0, 1.0)));
+        return deg_of(det::f64::asin(std::clamp(foot_x(local(idx, l)) / L, -1.0, 1.0)));
     };
 
     // the body: it sinks while the legs are apart (walk) or on the ground (run), by what keeps the legs' reach, and sways in a front view
@@ -264,7 +264,7 @@ Result<Json> make_gait(const Anim2DRequest& q, bool run) {
         const int knee = s.bend_dir(*l.low, l.isArm ? 1 : -1);
         auto flex = [&](int i) {  // the knee: bent to lift the swinging foot, and a little under load
             const int p = local(i, l);
-            double k = deg_of(det::asin(std::clamp(1.5 * foot_y(p) / std::max(lowLen, 1e-9), 0.0, 1.0)));
+            double k = deg_of(det::f64::asin(std::clamp(1.5 * foot_y(p) / std::max(lowLen, 1e-9), 0.0, 1.0)));
             if (p < duty) k += (run ? 14.0 : 6.0) * sn(kPi * double(p) / duty);
             return k;
         };

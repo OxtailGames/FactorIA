@@ -132,7 +132,7 @@ void key_legs(Sampler& s, const std::vector<Leg>& legs, bool front, Depth depth,
             for (int i = 0; i <= s.n(); ++i) below[std::size_t(i)] = std::max(0.0, -s.carried(*l.up, i).y);
         auto fold = [=](int i) {  // degrees of thigh swing
             const double d = std::min(l.isArm ? below[std::size_t(i)] : depth(i), 0.9 * len);
-            return (d <= 1e-9 ? 0.0 : deg_of(det::acos(std::clamp(1.0 - d / len, -1.0, 1.0)))) + tuck(i);
+            return (d <= 1e-9 ? 0.0 : deg_of(det::f64::acos(std::clamp(1.0 - d / len, -1.0, 1.0)))) + tuck(i);
         };
         // a front leg hangs from the chest: it turns the opposite way to what the torso carries (keyed once, before the leg's own tracks)
         std::vector<double> counter(std::size_t(s.n()) + 1, 0.0);
