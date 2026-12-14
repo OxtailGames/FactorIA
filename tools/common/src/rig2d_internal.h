@@ -6,7 +6,9 @@
 // Conventions of the template data: the figure box is the picture of the whole character; x is a fraction of its width from
 // the left, y a fraction of its height from the TOP (picture space); lengths are fractions of the height; angles are degrees
 // in the world with y up (0 = towards +x, 90 = up, -90 = down). `l` is the character's own left: on the right of the picture
-// in a front view, the near side in a side view.
+// in a front view, the near side in a side view. x, y and the lengths are PROPORTIONS inside the figure box, not absolute
+// positions: a quadruped or a bird does not fill its box (its feet are not at y = 1, its tail may leave it), and nothing
+// renormalises them; the part builder places the bones from the parts and uses these only as defaults and as ratios.
 #pragma once
 
 #include <functional>

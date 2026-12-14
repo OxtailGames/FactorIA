@@ -289,6 +289,7 @@ bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
 struct NormalizedName {
     std::string compact;
+    std::vector<std::string> tokens;  // without the side words
     Rig2DSide side = Rig2DSide::None;
 };
 
@@ -320,6 +321,7 @@ NormalizedName normalize_part_name(std::string_view name) {
             n.side = Rig2DSide::Right;
         } else {
             n.compact += t;
+            n.tokens.push_back(t);
         }
     }
     return n;
@@ -373,26 +375,58 @@ std::optional<std::string> detect_rig2d_template(const std::vector<std::string>&
     return best->id;
 }
 
-const Rig2DBoneDef* match_part_to_bone(const Rig2DTemplate& tmpl, std::string_view partName) {
-    const NormalizedName n = normalize_part_name(partName);
+namespace {
+
+// The bone for a normalized name: an exact word first, else a word of four letters or more inside the name, a shorter word
+// only as a whole token ("arm" is not in "armor", "ear" not in "beard").
+const Rig2DBoneDef* match_normalized(const Rig2DTemplate& tmpl, const NormalizedName& n) {
     if (n.compact.empty()) return nullptr;
     auto eligible = [&](const Rig2DBoneDef& d) {
-        if (d.side == n.side) return true;
+        if (d.side == Rig2DSide::None || d.side == n.side) return true;
         return tmpl.facing == "side" && d.side == Rig2DSide::Left && n.side == Rig2DSide::None;
     };
     for (const Rig2DBoneDef& d : tmpl.bones)
         if (eligible(d) && std::find(d.words.begin(), d.words.end(), n.compact) != d.words.end()) return &d;
     const Rig2DBoneDef* best = nullptr;
-    std::size_t bestLen = 2;
+    std::size_t bestLen = 0;
     for (const Rig2DBoneDef& d : tmpl.bones) {
         if (!eligible(d)) continue;
-        for (const std::string& w : d.words)
-            if (w.size() > bestLen && n.compact.find(w) != std::string::npos) {
+        for (const std::string& w : d.words) {
+            const bool hit = w.size() >= 4 ? n.compact.find(w) != std::string::npos
+                                           : std::find(n.tokens.begin(), n.tokens.end(), w) != n.tokens.end();
+            if (hit && w.size() > bestLen) {
                 best = &d;
                 bestLen = w.size();
             }
+        }
     }
     return best;
+}
+
+}  // namespace
+
+const Rig2DBoneDef* match_part_to_bone(const Rig2DTemplate& tmpl, std::string_view partName) {
+    NormalizedName n = normalize_part_name(partName);
+    if (const Rig2DBoneDef* d = match_normalized(tmpl, n)) return d;
+    // a side glued to the name: "leftarm", "armright"
+    if (n.side == Rig2DSide::None)
+        for (const auto& [word, side] :
+             {std::pair<const char*, Rig2DSide>{"left", Rig2DSide::Left}, {"right", Rig2DSide::Right}}) {
+            const std::string w = word;
+            if (n.compact.size() > w.size() + 2) {
+                NormalizedName m;
+                m.side = side;
+                if (n.compact.compare(0, w.size(), w) == 0)
+                    m.compact = n.compact.substr(w.size());
+                else if (n.compact.compare(n.compact.size() - w.size(), w.size(), w) == 0)
+                    m.compact = n.compact.substr(0, n.compact.size() - w.size());
+                else
+                    continue;
+                m.tokens = {m.compact};
+                if (const Rig2DBoneDef* d = match_normalized(tmpl, m)) return d;
+            }
+        }
+    return nullptr;
 }
 
 }  // namespace fa::assets_detail
