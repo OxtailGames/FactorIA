@@ -9,6 +9,8 @@
 
 namespace fa::assets_detail {
 
+Json rig2d_split(const std::string& projectDir, const Json& args);  // assets_rig2d_split.cpp
+
 Result<Json> build_rig2d(const std::string& projectDir, const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& parts,
                          const Rig2DBuildOptions& options) {
     (void)projectDir;
@@ -249,7 +251,7 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "{\"image\":\"assets/"
             "hero.png\",\"template\":\"humanoid_front\",\"joints\":[{\"name\":\"arm_upper_l\",\"x\":210,\"y\":96}],"
             "\"out\":"
-            "\"prefabs/hero.prefab.json\"}. NOT IMPLEMENTED YET: it fails until the splitter lands.";
+            "\"prefabs/hero.prefab.json\"}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"image", "joints", "out"})},
@@ -273,8 +275,10 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
                    {"skin", boolean("Add a SpriteSkin to the parts that bend.", true)},
+                   {"name", str("The prefab root's name (default: the file's stem).")},
+                   {"pixelArt", boolean("The picture is pixel art: no smoothing.", false)},
                    {"overwrite", boolean("Replace files that are already there.", false)}})}});
-        registry.add(info, [](const Json&) -> Json { return not_implemented("rig2d.split"); });
+        registry.add(info, [projectDir](const Json& a) -> Json { return rig2d_split(projectDir, a); });
     }
     using namespace capability_sets;
     declare_command_capabilities(
