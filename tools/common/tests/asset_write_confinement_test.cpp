@@ -143,6 +143,10 @@ const std::vector<Writer>& project_writers() {
          [](const std::string& p) {
              return Json{{"rig", "prefabs/hero.prefab.json"}, {"kind", "walk"}, {"out", p + ".anim.json"}};
          }},
+        // `out` must be a .png to get as far as the confinement check
+        {"sprite.generate", "out",
+         [](const std::string& p) { return Json{{"kind", "creature"}, {"seed", 1}, {"out", p + ".png"}}; }},
+        {"sprite.restore", "path", [](const std::string& p) { return Json{{"path", p + ".png"}, {"png", nullptr}}; }},
     };
     return list;
 }

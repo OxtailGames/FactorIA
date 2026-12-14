@@ -38,6 +38,7 @@ bool is_ai(const Json& provenance) {
 // provenance.kind, else what the file is.
 std::string category_of(const std::string& path, const Json& provenance) {
     const std::string kind = text_of(provenance, "kind");
+    if (kind == "sprite") return kCategories[0];  // a drawn picture, listed with the art
     for (std::size_t i = 0; i < std::size(kKinds); ++i) {
         if (kind == kKinds[i]) return kCategories[i];
     }

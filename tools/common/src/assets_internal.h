@@ -204,6 +204,9 @@ void register_kit_commands(
     CommandRegistry& registry,
     const std::string&
         projectDir);  // kit.check, kit.random, kit.compose (assets_kit.cpp, docs/animation/ANIMATION_KITS.md)
+void register_sprite_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // sprite.generators, sprite.generate, sprite.restore (assets_sprite_generate.cpp)
 void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
@@ -355,10 +358,10 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 11> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
-    "assets.bake_directions", "image.tileset.extract"};
+    "assets.bake_directions", "image.tileset.extract",   "sprite.generate"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
