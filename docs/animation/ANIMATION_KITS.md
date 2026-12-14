@@ -163,15 +163,23 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   - **The prefab's art.** While at least one visible layer gives a picture to a bone, the prefab's `<bone>_art` of that bone is
     not drawn (a helmet that gives `head` a picture replaces the bare head; take the helmet off and the hair, or the bare art,
     is back). Its `Sprite` is not edited, so the saved scene and the prefab instance stay as they were, and the art is drawn
-    again as soon as no layer gives its bone a picture, or the component is removed or `enabled` is false. A `SpriteFx` or a
-    `SpriteSkin` on the prefab's `<bone>_art` is NOT carried to the layers: a skinned rig (the `rig2d.create` default) is dressed
-    with rigid parts, so make the rig with `skin: false` to dress it.
+    again as soon as no layer gives its bone a picture, or the component is removed or `enabled` is false. A `SpriteFx` on the
+    prefab's `<bone>_art` is NOT carried to the layers.
+  - **Skinned rigs.** A `SpriteSkin` on the prefab's `<bone>_art` (the `rig2d.create` default) is carried to every layer under that
+    bone: the same `bones`, `weights`, `outline`, `outlineDetail` and bind pose, and the mesh of the art's `Sprite` (`meshColumns`,
+    `meshRows`, `vertexOffsets`, `vertexColors`), copied again every step. The layer hangs from the same bone and has the art's
+    transform, so it deforms exactly as the art does when a bone turns. A layer gets the skin only while the art's skin is bound
+    (it has a bind pose: the engine binds it when the scene loads); until then the layer is drawn undeformed, so it is never bound to
+    a pose a clip has already moved. With `outline: true` the outline is traced from the alpha of the part's picture file, also when
+    the layer shows a recoloured copy of it (a recolour keeps the alpha), so the cells kept are those of the part's picture, not of the art's. When the art
+    loses its skin, its layers lose it too.
   - **Draw order.** A layer has the same `layer` and the same place in the y sort as the `<bone>_art` it replaces. Where two
     sprites are exactly tied there (two layers of one bone, or two characters standing on the same y), the layers of one character
     stay together and go in the order of their slots (the renderer's sort block, as in mode `frames`), so rotating or mirroring
     the character never changes it.
   - **Problems.** A bone the kit names that the entity does not have is said once ("did you mean"), the rest is dressed, and it is
-    looked for again once per frame (a prefab that is still filling gets its layers when its bones exist). A bone without a
+    looked for again as soon as the number of entities under the owner changes, and in any case every 60 frames (a prefab that is
+    still filling gets its layers when its bones exist). A bone without a
     `<bone>_art` child that has a `Sprite` is said once and draws nothing.
   - **Saving.** The layers are children of the prefab's own bones but transient: never in `scene.save`, a snapshot or a
     prefab instance's differences, and not shown in the Hierarchy.

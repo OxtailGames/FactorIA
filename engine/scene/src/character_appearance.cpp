@@ -16,6 +16,13 @@ static const CharacterRigMark* rig_mark(const World& world, Entity e) {
     return it != marks.end() && it->second.entity == e ? &it->second : nullptr;
 }
 
+const std::string& character_texture_source(const World& world, const std::string& texture) {
+    const auto& sources = character_appearance_store(world).textureSources;
+    if (sources.empty()) return texture;
+    const auto it = sources.find(texture);
+    return it != sources.end() ? it->second : texture;
+}
+
 std::uint64_t character_rig_block(const World& world, Entity e) {
     const CharacterRigMark* m = rig_mark(world, e);
     return m ? m->block : 0;

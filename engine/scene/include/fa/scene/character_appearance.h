@@ -66,7 +66,11 @@ struct CharacterAppearanceRuntime {
     // rigMarks make the renderer skip them).
     std::vector<Entity> hiddenArts;
     bool rigRetry =
-        false;  // a bone the kit names was not found: looked for again once per frame (the prefab may still be filling)
+        false;  // a bone or a `<bone>_art` the kit needs was not found: looked for again when the entities under the owner change
+    // What rigRetry waits on: the number of entities under the owner when the rig was last looked at, and the frames since (a retry
+    // also happens every kRigRetryFrames frames, for a bone that was only renamed).
+    std::size_t rigSeen = 0;
+    std::int32_t rigRetryFrames = 0;
     // What this state put in the store's rigMarks (so they can be taken out again).
     std::vector<Entity> marked;
     // True while at least one layer exists: the entity's own Sprite (the animator's driver) is then not drawn, the layers are.
@@ -90,14 +94,22 @@ public:
     // Rig kits: Entity::index -> the mark of that entity (a rig layer or a hidden `<bone>_art`), so the renderer asks in O(1) and
     // nothing is written into the saved fields of the rig.
     std::unordered_map<std::uint32_t, CharacterRigMark> rigMarks;
+    // A recoloured picture's run-time texture ("runtime:N") -> the file it was made from, so a SpriteSkin outline on a layer traces the
+    // alpha of the file (a recolour keeps the alpha), which a run-time texture has no file for (character_texture_source).
+    std::unordered_map<std::string, std::string> textureSources;
     void clear() {
         all.clear();
         rigMarks.clear();
+        textureSources.clear();
     }
 };
 // The store of `world`. Internal to update_character_appearance (and its tests).
 CharacterAppearanceStore& character_appearance_store(World& world);
 const CharacterAppearanceStore& character_appearance_store(const World& world);
+
+// The picture file whose alpha `texture` has: the file a recoloured run-time texture ("runtime:N") of a CharacterAppearance layer was
+// made from, else `texture` itself. What SpriteSkin.outline reads (bones2d.cpp).
+const std::string& character_texture_source(const World& world, const std::string& texture);
 
 // The sort block of `e` when it is a layer of a rig kit (the same ordering role as a frames layer's block, scene2d.cpp), else 0.
 std::uint64_t character_rig_block(const World& world, Entity e);
