@@ -76,7 +76,8 @@ Json read_doc(const std::string& path) {
 }
 
 // The document in the order the files are written: format, doc, duration, loop, tracks, events; each track path, component,
-// field, keys; keys sorted by t as t, value, interp, in, out. Anything unknown stays (at the end) for the loader to refuse.
+// field, keys; keys sorted by t as t, value, interp, in, out. `generated` (written by anim2d.generate) stays unchanged, last;
+// anything else unknown stays (at the end) for the loader to refuse.
 Json canonical(const Json& in) {
     auto copy_known = [](const Json& src, std::initializer_list<const char*> order) {
         Json out = Json::object();
