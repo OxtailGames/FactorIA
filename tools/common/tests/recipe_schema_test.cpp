@@ -198,6 +198,13 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
          {"model", "assets/models/giant.model.json"},
          {"template", "humanoid"}});
     run(p, "vector.to_rig", {{"source", "assets/art/hero.svg"}, {"pixelsPerUnit", 4}});
+    write_png(p.file("assets/art/blob.png"), make_image(40, 40, {200, 80, 80, 255}));
+    run(p, "rig2d.create",
+        {{"template", "chain"},
+         {"out", "prefabs/chain.prefab.json"},
+         {"parts",
+          {{{"name", "chain_1"}, {"image", "assets/art/blob.png"}, {"x", 0}, {"y", 0}},
+           {{"name", "chain_2"}, {"image", "assets/art/blob.png"}, {"x", 40}, {"y", 0}}}}});
     run(p, "anim3d.generate",
         {{"rig", "assets/models/hero.rig.glb"}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
     run(p, "anim3d.retarget",

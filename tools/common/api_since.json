@@ -1918,6 +1918,7 @@
     "rig.remove_chain": "0.48.0",
     "rig.templates": "0.16.0",
     "rig2d.create": "unreleased",
+    "rig2d.restore": "unreleased",
     "rig2d.split": "unreleased",
     "rig2d.templates": "unreleased",
     "scene.ascii_edit": "0.2.0",

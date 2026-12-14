@@ -494,6 +494,19 @@ ancestor.
   because the spring runs after it in the same step. Deactivating the entity of the component gives the animated angles back;
   removing the component leaves the last written angles until a clip or IK2D sets them (set `enabled` to false first).
 
+### Rigging from parts: rig2d.create
+
+`rig2d.create {template, parts | image, out}` writes the whole prefab from the pictures of a character: one entity per
+bone named as the template names it (`rig2d.templates` lists the templates, bone names and the words of a part name that
+pick each bone), a child `<bone>_art` of each bone with the `Sprite` (pivot at the joint, upright at rest), a
+`SpriteSkin` on the parts whose bone continues into another, the template's angle limits (around the rest angle), `IK2D`
+on the legs with their target entities, and `SpringBones2D` on tails, ears and hair. `parts` lists `{name, image, x, y}`
+(x, y: the picture's top-left corner in the figure, y down); `image` is a layered image document (each visible pixel layer
+is a part) or a folder of PNGs, which the template lays out. The joint of a bone is the part's `pivot`, else the centre of
+where the part overlaps its parent's picture, else the template's place. A part that matches no bone is listed in
+`unmatched`; a required bone with no part is an error that names the part to add. Hand IK is not added. `overwrite`
+replaces the whole prefab, and the `undo` it returns is a `rig2d.restore` call.
+
 ### Scripts, debugging and cost
 
 ```js
