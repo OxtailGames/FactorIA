@@ -46,7 +46,8 @@ struct EntityInfo {
     bool streamedCell = false;
     // Not serialized and not reflected: true on the entity the streamer makes to draw the HLOD proxy of a streamed cell that is not loaded
     // (engine/runtime world_streamer.h, M75 P1e). It is transient: scene.save and snapshots leave it out, the streamer makes and
-    // destroys it, and the renderer counts its mesh in renderStats.hlodProxies.
+    // destroys it, and the renderer counts its mesh in renderStats.hlodProxies. The same flag marks the child sprites that
+    // update_character_appearance makes for the slots of a CharacterAppearance: transient, never saved, never listed.
     bool streamedProxy = false;
     // Not serialized and not reflected: where the entity came from when a prefab made it. `prefab` is the project-relative
     // path of the prefab on the ROOT of an instance (a scene entry {"prefab": ...}, scene.spawn or instantiate_prefab) and

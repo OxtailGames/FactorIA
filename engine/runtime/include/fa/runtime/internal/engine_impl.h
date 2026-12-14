@@ -24,6 +24,7 @@
 #include "fa/core/jobs.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
+#include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
@@ -178,6 +179,9 @@ struct Engine::Impl {
         runtimeCommandNames;  // Engine::runtime_command_names(): the built-ins, before plugins and extensions
     std::unique_ptr<HeadlessGpu> gpu;
     std::unique_ptr<Renderer> renderer;
+    // The recoloured textures of CharacterAppearance layers (made in the renderer; declared after it so they go first).
+    RendererTextureHost characterTextures{renderer};
+    CharacterAppearanceCache characterAppearance{&characterTextures};
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer

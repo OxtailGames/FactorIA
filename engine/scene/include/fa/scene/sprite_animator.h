@@ -42,6 +42,11 @@ SpriteAnimPlan resolve_sprite_animator(const SpriteAnimator& a, std::string_view
 std::string sprite_clip_error(std::string_view texture, std::string_view clip,
                               const std::shared_ptr<const assets::Sheet>& sheet);
 
+// The size the renderer gives `texture`, read from its file the way update_sprite_animators does (cached by file name, looked at again
+// once per frame). Returns false for a texture only the GPU knows (`runtime:`, `target:`, `compute:`); a texture with no readable file
+// answers the 32x32 of the renderer's missing-texture checker, and no texture 1x1.
+bool sprite_texture_size(const std::string& texture, int& width, int& height);
+
 // Number of frames a pass over the clip shows, and the frame (an index of the sheet's grid, row-major) shown `n` frame-steps
 // after the start. n is clamped for a clip that does not loop.
 int sprite_anim_steps(

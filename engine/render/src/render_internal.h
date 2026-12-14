@@ -1090,6 +1090,10 @@ struct Fx2D {
 struct QuadItem {
     int layer = 0;
     float secondary = 0;  // larger = drawn earlier
+    // Items of one layer and secondary key: the smaller `block` is drawn first, then the smaller seq. 0 for everything but the layers
+    // of a CharacterAppearance, whose block is (owner index + 1) << 32 | slot rank + 1: the layers of one character stay together
+    // and in the order of their slots, whatever the position, rotation or scale of the entity.
+    std::uint64_t block = 0;
     std::uint32_t seq = 0;
     std::uint32_t firstVert = 0;
     std::uint32_t quadCount = 0;
@@ -1192,6 +1196,7 @@ public:
     void quad(const Vertex2D& a, const Vertex2D& b, const Vertex2D& c,
               const Vertex2D& d);  // a,b,c,d = TL,BL,BR,TR style loop
     // Marks the item opened by begin_item() as lit: its quads are kModeLit and `normal` (may be null) is the normal map.
+    void set_block(std::uint64_t block) { cur_.block = block; }
     void set_lit(TextureAsset* normal) {
         cur_.lit = true;
         cur_.normal = normal;
@@ -1251,7 +1256,7 @@ public:
     }
     void end_item();
     bool empty() const { return items.empty(); }
-    // Sorts items (layer asc, secondary desc, seq asc) and appends the vertices in
+    // Sorts items (layer asc, secondary desc, block asc, seq asc) and appends the vertices in
     // draw order to `out`; returns merged batches referencing `out` (quad indices
     // relative to out's start + `baseQuad`).
     // As jobs when the list is big (render_jobs.h): the sort, then the copy of the vertices; the same result either way.
