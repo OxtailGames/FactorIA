@@ -52,7 +52,7 @@ The system keeps the value the author chose for each thing it drives (the base) 
 is in the world differs from what it wrote, a script or the editor changed it: that value becomes the new base. So you tune
 the sun's `Light.intensity` or the `ambientLight` as always, and the day scales from what you set. Weather will layer on the
 same base later (base, then time of day, then weather, then write; `fa/scene/outdoor.h`). A scene saved while the system is
-driving holds the values it wrote (the editor's time panel, a later package, will restore the authored ones before a save).
+driving holds the values it wrote (the editor's time panel, a later package, will restore the authored ones before a save). A saved game keeps the base: the component holds it in the internal field `outdoorBase` (float bits; do not edit it), so after a load the morning sun is not the night's. A field a cycle stops driving (a hot edit removes its curve) goes back to its base.
 
 ## `*.daycycle.json`
 
@@ -81,7 +81,7 @@ driving holds the values it wrote (the editor's time panel, a later package, wil
 - `events` send a game event with that name when the hour is crossed.
 
 A file with a problem is logged with its path and the JSON pointer of the first mistake (an unknown curve name gets a "did you
-mean"), and the built-in day is used. The file is read again when `cycle` changes and checked for changes every 60 steps (cached by path, modification time and size).
+mean"), and the built-in day is used (once per change of the file, not every check). When a file that loaded before breaks in a hot edit, the previous document is kept until the file is fixed. The file is read again when `cycle` changes and checked for changes every 60 steps (cached by path, modification time and size).
 
 ## Events
 

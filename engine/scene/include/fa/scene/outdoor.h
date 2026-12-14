@@ -19,7 +19,8 @@ namespace fa {
 struct OutdoorSlot {
     float base[4] = {0, 0, 0, 0};
     float written[4] = {0, 0, 0, 0};
-    bool known = false;  // base and written hold something
+    bool known = false;   // base and written hold something
+    bool driven = false;  // the system has written this field (wrote() was called): it is the system's until released
 
     // The base for this frame, given the value `current` the world holds now (`n` floats, 1..4): the first time, or when it is not
     // what was written last, `current` becomes the base.
@@ -31,7 +32,10 @@ struct OutdoorSlot {
         return base;
     }
     // Remembers what the system is about to write (call it with the value you store in the world).
-    void wrote(const float* value, int n) { std::memcpy(written, value, sizeof(float) * std::size_t(n)); }
+    void wrote(const float* value, int n) {
+        std::memcpy(written, value, sizeof(float) * std::size_t(n));
+        driven = true;
+    }
 };
 
 // The slots of one driving system, by field name ("sunIntensity", "ambientLight", ...).

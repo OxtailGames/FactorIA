@@ -60,16 +60,16 @@ struct DayCycleEvent {
 
 // The curves of a day. A curve that is empty is not in the file.
 struct DayCycleDoc {
-    Curve sunIntensity;     // Light.intensity of the sun entity
-    Gradient sunColor;      // Light.color of the sun entity
-    Curve moonIntensity;    // Light.intensity of the moon entity
-    Gradient moonColor;     // Light.color of the moon entity
-    Gradient ambientLight;  // SceneSettings.ambientLight
-    Gradient fogColor;      // SceneSettings.fogColor
-    Curve fogDensity;       // SceneSettings.fogDensity
-    Curve skyExposure;      // SceneSettings.skyExposure
-    Curve cloudCoverage;    // SceneSettings.cloudCoverage
-    Curve skyStars;         // SceneSettings.skyStars
+    Curve sunIntensity;                 // Light.intensity of the sun entity
+    Gradient sunColor;                  // Light.color of the sun entity
+    Curve moonIntensity;                // Light.intensity of the moon entity
+    Gradient moonColor;                 // Light.color of the moon entity
+    Gradient ambientLight;              // SceneSettings.ambientLight
+    Gradient fogColor;                  // SceneSettings.fogColor
+    Curve fogDensity;                   // SceneSettings.fogDensity
+    Curve skyExposure;                  // SceneSettings.skyExposure
+    Curve cloudCoverage;                // SceneSettings.cloudCoverage
+    Curve skyStars;                     // SceneSettings.skyStars
     std::vector<DayCycleEvent> events;  // sorted by hour
     std::int64_t mtime = 0;
 };
@@ -93,7 +93,7 @@ struct SkyInput {
 };
 
 struct SkyBodies {
-    Vec3 sunDir{0, 1, 0};   // unit vector from the ground towards the sun (world space)
+    Vec3 sunDir{0, 1, 0};        // unit vector from the ground towards the sun (world space)
     float sunElevation = 90.0f;  // degrees above the horizon (negative = below)
     Vec3 moonDir{0, -1, 0};
     float moonElevation = -90.0f;
@@ -116,7 +116,7 @@ struct OutdoorBase {
     Color sunColor{1, 1, 1, 1};
     float sunIntensity = 1.0f;  // the sun's intensity at full day
     Color moonColor{1, 1, 1, 1};
-    float moonIntensity = 1.0f;  // the moon's intensity at full moon
+    float moonIntensity = 1.0f;                    // the moon's intensity at full moon
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};  // the ambient light of a day
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};        // the fog colour of a day
 };
@@ -135,7 +135,8 @@ struct TimeOfDayValues {
 };
 // `skyTintsSun`: the renderer already makes the sun warm near the horizon (SceneSettings.skyTintsSun with the physical sky), so the
 // built-in colour does not.
-TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycle, const OutdoorBase& base, bool skyTintsSun);
+TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycle, const OutdoorBase& base,
+                                     bool skyTintsSun);
 
 // ------------------------------------------------------------------------------------------------------------ events --
 enum class TimeOfDayEventKind { Hour, Sunrise, Sunset, Named };
@@ -147,19 +148,22 @@ struct TimeOfDayEvent {
 };
 // The events crossed when the clock goes from `fromHour` (0..24) to `toHour` (> fromHour, may pass 24 several times), in time order. A
 // moment exactly at `fromHour` is not sent again, one exactly at `toHour` is. `dayOfYear` is the day of `fromHour`.
-std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double toHour, double dayOfYear, double latitude,
-                                                        const DayCycleDoc* cycle);
+std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double toHour, double dayOfYear,
+                                                       double latitude, const DayCycleDoc* cycle);
 
 // -------------------------------------------------------------------------------------------------------------- system --
 // What the system keeps for a TimeOfDay (not saved, not reflected).
 struct TimeOfDayRuntime {
     bool seen = false;
-    double hour = 12.0;      // the clock in double precision; `time` is adopted from the component when a script or the editor changes it
-    float lastTime = 0.0f;   // what the system wrote into `time` last
-    int lastDay = 0;         // what it wrote into `dayOfYear`
+    double hour =
+        12.0;  // the clock in double precision; `time` is adopted from the component when a script or the editor changes it
+    float lastTime = 0.0f;  // what the system wrote into `time` last
+    int lastDay = 0;        // what it wrote into `dayOfYear`
     std::string loadedCycle;
     std::shared_ptr<const DayCycleDoc> cycle;
     int sinceCycleCheck = 0;
+    std::int64_t cycleMtime = -1,
+                 cycleSize = -1;  // of the file last read (or that failed to read): a change reads it again
     bool warnedSecond = false, warnedSun = false, warnedMoon = false;
     OutdoorState outdoor;
 };
@@ -174,6 +178,9 @@ struct TimeOfDay {
     Entity sun = kNullEntity;
     Entity moon = kNullEntity;
     std::string cycle;
+    // INTERNAL, written by the system: the authored base and the last written value of each driven field (float bits), so a saved
+    // game keeps the base and the sun does not stay at the night value after a load. Do not edit it.
+    Json outdoorBase = Json::object();
     TimeOfDayRuntime rt;
 };
 

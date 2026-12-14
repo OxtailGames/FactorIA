@@ -31,9 +31,7 @@ double smoothstep_d(double a, double b, double x) {
     const double t = saturate_d((x - a) / (b - a));
     return t * t * (3.0 - 2.0 * t);
 }
-double solar_declination_deg(double dayOfYear) {
-    return -23.44 * dm::cos(2.0 * kPiD / 365.0 * (dayOfYear + 10.0));
-}
+double solar_declination_deg(double dayOfYear) { return -23.44 * dm::cos(2.0 * kPiD / 365.0 * (dayOfYear + 10.0)); }
 double clamp_lat(double lat) { return lat < -89.9 ? -89.9 : (lat > 89.9 ? 89.9 : (lat == lat ? lat : 0.0)); }
 
 // Unit vector from the ground to a body at declination `decl` and hour angle `ha` (degrees), seen from `lat`, in world space.
@@ -78,7 +76,8 @@ SkyBodies evaluate_sky_bodies(const SkyInput& in) {
     age -= kMoonMonthDays * std::floor(age / kMoonMonthDays);
     const double phaseAngle = 2.0 * kPiD * age / kMoonMonthDays;
     double moonElev = 0;
-    out.moonDir = body_direction(lat, decl * dm::cos(phaseAngle), ha + 360.0 * age / kMoonMonthDays, in.northDeg, moonElev);
+    out.moonDir =
+        body_direction(lat, decl * dm::cos(phaseAngle), ha + 360.0 * age / kMoonMonthDays, in.northDeg, moonElev);
     out.moonElevation = float(moonElev);
     out.moonAge = float(age);
     out.moonPhase = float((1.0 - dm::cos(phaseAngle)) * 0.5);
@@ -111,7 +110,8 @@ bool sun_rise_set_hours(double latitude, double dayOfYear, double& sunrise, doub
     return true;
 }
 
-TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycle, const OutdoorBase& base, bool skyTintsSun) {
+TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycle, const OutdoorBase& base,
+                                     bool skyTintsSun) {
     TimeOfDayValues v;
     v.sky = evaluate_sky_bodies(in);
     const double sunEl = v.sky.sunElevation, moonEl = v.sky.moonElevation;
@@ -122,7 +122,8 @@ TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycl
     v.sunIntensity = base.sunIntensity * sunFade;
     v.sunColor = base.sunColor;
     if (!skyTintsSun) {
-        const float warm = float(1.0 - smoothstep_d(0.0, 20.0, sunEl));  // 1 at the horizon and below, 0 from 20 degrees up
+        const float warm =
+            float(1.0 - smoothstep_d(0.0, 20.0, sunEl));  // 1 at the horizon and below, 0 from 20 degrees up
         v.sunColor = mul_rgb(base.sunColor, 1.0f, 1.0f - 0.38f * warm, 1.0f - 0.62f * warm);
     }
     const float night = float(1.0 - smoothstep_d(-8.0, 0.0, sunEl));  // the moon only lights a night
@@ -150,8 +151,8 @@ TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycl
 
 // --------------------------------------------------------------------------------------------------------- events --
 
-std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double toHour, double dayOfYear, double latitude,
-                                                        const DayCycleDoc* cycle) {
+std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double toHour, double dayOfYear,
+                                                       double latitude, const DayCycleDoc* cycle) {
     std::vector<TimeOfDayEvent> out;
     if (!(toHour > fromHour) || !std::isfinite(fromHour) || !std::isfinite(toHour)) return out;
     const long long lastDay = (long long)std::floor(toHour / 24.0);
@@ -171,41 +172,43 @@ std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double t
         if (cycle)
             for (const DayCycleEvent& e : cycle->events) add(TimeOfDayEventKind::Named, e.hour, e.name);
     }
-    std::stable_sort(out.begin(), out.end(), [](const TimeOfDayEvent& a, const TimeOfDayEvent& b) { return a.at < b.at; });
+    std::stable_sort(out.begin(), out.end(),
+                     [](const TimeOfDayEvent& a, const TimeOfDayEvent& b) { return a.at < b.at; });
     return out;
 }
 
 // ------------------------------------------------------------------------------------------------------- document --
 
 const std::vector<std::string>& daycycle_curve_names() {
-    static const std::vector<std::string> names = {"sunIntensity", "sunColor",     "moonIntensity", "moonColor",
-                                                   "ambientLight", "fogColor",     "fogDensity",    "skyExposure",
+    static const std::vector<std::string> names = {"sunIntensity",  "sunColor", "moonIntensity", "moonColor",
+                                                   "ambientLight",  "fogColor", "fogDensity",    "skyExposure",
                                                    "cloudCoverage", "skyStars"};
     return names;
 }
 
 namespace {
 
-const char* kDayCycleForm =
-    "A day cycle is {\"version\": 1, \"curves\": {\"sunIntensity\": [[0, 0], [12, 1], [24, 0]]}, \"events\": [{\"hour\": 6, "
-    "\"name\": \"dawn\"}]}; the x axis of a curve is the hour 0..24.";
+const char* kDayCycleForm = "A day cycle is {\"version\": 1, \"curves\": {\"sunIntensity\": [[0, 0], [12, 1], [24, "
+                            "0]]}, \"events\": [{\"hour\": 6, "
+                            "\"name\": \"dawn\"}]}; the x axis of a curve is the hour 0..24.";
 
-Error cycle_error(std::string_view source, const std::string& pointer, const std::string& message, const std::string& hint) {
+Error cycle_error(std::string_view source, const std::string& pointer, const std::string& message,
+                  const std::string& hint) {
     return Error{std::format("{}: {}: {}", source, pointer.empty() ? "/" : pointer, message), hint};
 }
 
 }  // namespace
 
 Result<std::shared_ptr<const DayCycleDoc>> parse_daycycle(const Json& json, std::string_view source) {
-    if (!json.is_object())
-        return cycle_error(source, "", "a day cycle is a JSON object", kDayCycleForm);
+    if (!json.is_object()) return cycle_error(source, "", "a day cycle is a JSON object", kDayCycleForm);
     static const std::vector<std::string> topKeys = {"version", "curves", "events"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             return cycle_error(source, "/" + it.key(), std::format("unknown key '{}'", it.key()),
                                did_you_mean(it.key(), topKeys) + " " + kDayCycleForm);
     if (!json.contains("version") || !json["version"].is_number_integer() || json["version"].get<long long>() != 1)
-        return cycle_error(source, "/version", "\"version\" must be 1", std::string("Add \"version\": 1. ") + kDayCycleForm);
+        return cycle_error(source, "/version", "\"version\" must be 1",
+                           std::string("Add \"version\": 1. ") + kDayCycleForm);
 
     auto doc = std::make_shared<DayCycleDoc>();
     if (json.contains("curves")) {
@@ -242,16 +245,26 @@ Result<std::shared_ptr<const DayCycleDoc>> parse_daycycle(const Json& json, std:
                 return std::nullopt;
             };
             std::optional<Error> err;
-            if (name == "sunIntensity") err = scalar(doc->sunIntensity);
-            else if (name == "sunColor") err = colour(doc->sunColor);
-            else if (name == "moonIntensity") err = scalar(doc->moonIntensity);
-            else if (name == "moonColor") err = colour(doc->moonColor);
-            else if (name == "ambientLight") err = colour(doc->ambientLight);
-            else if (name == "fogColor") err = colour(doc->fogColor);
-            else if (name == "fogDensity") err = scalar(doc->fogDensity);
-            else if (name == "skyExposure") err = scalar(doc->skyExposure);
-            else if (name == "cloudCoverage") err = scalar(doc->cloudCoverage);
-            else err = scalar(doc->skyStars);
+            if (name == "sunIntensity")
+                err = scalar(doc->sunIntensity);
+            else if (name == "sunColor")
+                err = colour(doc->sunColor);
+            else if (name == "moonIntensity")
+                err = scalar(doc->moonIntensity);
+            else if (name == "moonColor")
+                err = colour(doc->moonColor);
+            else if (name == "ambientLight")
+                err = colour(doc->ambientLight);
+            else if (name == "fogColor")
+                err = colour(doc->fogColor);
+            else if (name == "fogDensity")
+                err = scalar(doc->fogDensity);
+            else if (name == "skyExposure")
+                err = scalar(doc->skyExposure);
+            else if (name == "cloudCoverage")
+                err = scalar(doc->cloudCoverage);
+            else
+                err = scalar(doc->skyStars);
             if (err) return *err;
         }
     }
@@ -260,17 +273,20 @@ Result<std::shared_ptr<const DayCycleDoc>> parse_daycycle(const Json& json, std:
         if (!events.is_array())
             return cycle_error(source, "/events", "\"events\" must be an array of {\"hour\", \"name\"}", kDayCycleForm);
         if (int(events.size()) > kDayCycleMaxEvents)
-            return cycle_error(source, "/events", std::format("{} events, at most {} are allowed", events.size(), kDayCycleMaxEvents),
+            return cycle_error(source, "/events",
+                               std::format("{} events, at most {} are allowed", events.size(), kDayCycleMaxEvents),
                                "Drop the events scripts do not listen to.");
         static const std::vector<std::string> evKeys = {"hour", "name"};
         for (std::size_t i = 0; i < events.size(); ++i) {
             const Json& e = events[i];
             const std::string ptr = "/events/" + std::to_string(i);
             if (!e.is_object())
-                return cycle_error(source, ptr, "an event is an object {\"hour\": 6, \"name\": \"dawn\"}", kDayCycleForm);
+                return cycle_error(source, ptr, "an event is an object {\"hour\": 6, \"name\": \"dawn\"}",
+                                   kDayCycleForm);
             for (auto it = e.begin(); it != e.end(); ++it)
                 if (std::find(evKeys.begin(), evKeys.end(), it.key()) == evKeys.end())
-                    return cycle_error(source, ptr + "/" + it.key(), std::format("unknown key '{}' in an event", it.key()),
+                    return cycle_error(source, ptr + "/" + it.key(),
+                                       std::format("unknown key '{}' in an event", it.key()),
                                        did_you_mean(it.key(), evKeys) + " An event has \"hour\" and \"name\".");
             if (!e.contains("hour") || !e["hour"].is_number() || !std::isfinite(e["hour"].get<double>()) ||
                 e["hour"].get<double>() < 0.0 || e["hour"].get<double>() >= 24.0)
@@ -312,7 +328,8 @@ Result<std::shared_ptr<const DayCycleDoc>> load_daycycle(std::string_view pathVi
     auto text = fs::read_text(path);
     if (!text)
         return make_error(path + ": cannot read the day cycle: " + text.error().message,
-                          text.error().hint.empty() ? "Day cycles are *.daycycle.json files; check the path." : text.error().hint);
+                          text.error().hint.empty() ? "Day cycles are *.daycycle.json files; check the path."
+                                                    : text.error().hint);
     auto json = parse_json(*text, path);
     if (!json) return json.error();
     auto parsed = parse_daycycle(*json, path);
@@ -348,13 +365,34 @@ struct Targets {
     Light* moon = nullptr;
     SceneSettings* ss = nullptr;
 };
-enum Field { SunColor, SunIntensity, MoonColor, MoonIntensity, Ambient, FogColor, FogDensity, SkyExposure, CloudCoverage, SkyStars, kFields };
-const char* const kFieldNames[kFields] = {"sunColor",    "sunIntensity", "moonColor",     "moonIntensity", "ambientLight",
-                                          "fogColor",    "fogDensity",   "skyExposure",   "cloudCoverage", "skyStars"};
+enum Field {
+    SunColor,
+    SunIntensity,
+    MoonColor,
+    MoonIntensity,
+    Ambient,
+    FogColor,
+    FogDensity,
+    SkyExposure,
+    CloudCoverage,
+    SkyStars,
+    kFields
+};
+const char* const kFieldNames[kFields] = {"sunColor", "sunIntensity", "moonColor",   "moonIntensity", "ambientLight",
+                                          "fogColor", "fogDensity",   "skyExposure", "cloudCoverage", "skyStars"};
 
 int read_field(Field f, const Targets& t, float out[4]) {
-    auto col = [&](const Color& c) { out[0] = c.r; out[1] = c.g; out[2] = c.b; out[3] = c.a; return 4; };
-    auto one = [&](float v) { out[0] = v; return 1; };
+    auto col = [&](const Color& c) {
+        out[0] = c.r;
+        out[1] = c.g;
+        out[2] = c.b;
+        out[3] = c.a;
+        return 4;
+    };
+    auto one = [&](float v) {
+        out[0] = v;
+        return 1;
+    };
     switch (f) {
         case SunColor: return t.sun ? col(t.sun->color) : 0;
         case SunIntensity: return t.sun ? one(t.sun->intensity) : 0;
@@ -390,10 +428,12 @@ Light* directional_light(World& world, Entity e, bool& warned, const char* role)
     if (!usable(world, e)) return nullptr;
     Light* l = world.get<Light>(e);
     if (!l || l->type != LightType::Directional) {
-        warn_once_flag(warned, std::format("TimeOfDay.{} names an entity that has no directional Light, so it is not lit by the {}. "
-                                           "Hint: add a Light component of type Directional to that entity (a Transform is turned "
-                                           "to aim it).",
-                                           role, role));
+        warn_once_flag(
+            warned,
+            std::format("TimeOfDay.{} names an entity that has no directional Light, so it is not lit by the {}. "
+                        "Hint: add a Light component of type Directional to that entity (a Transform is turned "
+                        "to aim it).",
+                        role, role));
         return nullptr;
     }
     return l;
@@ -413,6 +453,54 @@ void release(TimeOfDay& tod, Targets t) {
     tod.rt.outdoor.clear();
 }
 
+// The base and the written value of every driven field as float bits, in TimeOfDay.outdoorBase (a saved game keeps them).
+Json outdoor_to_json(const OutdoorState& st) {
+    Json out = Json::object();
+    for (const auto& [name, slot] : st.slots) {
+        if (!slot.known || !slot.driven) continue;
+        Json b = Json::array(), w = Json::array();
+        for (int i = 0; i < 4; ++i) {
+            std::uint32_t bb, ww;
+            std::memcpy(&bb, &slot.base[i], 4);
+            std::memcpy(&ww, &slot.written[i], 4);
+            b.push_back(bb);
+            w.push_back(ww);
+        }
+        out[name] = Json::object({{"base", std::move(b)}, {"written", std::move(w)}});
+    }
+    return out;
+}
+
+void outdoor_from_json(const Json& j, OutdoorState& st) {
+    st.clear();
+    if (!j.is_object()) return;
+    for (int f = 0; f < kFields; ++f) {
+        const auto it = j.find(kFieldNames[f]);
+        if (it == j.end() || !it->is_object() || !it->contains("base") || !it->contains("written")) continue;
+        const Json& b = (*it)["base"];
+        const Json& w = (*it)["written"];
+        if (!b.is_array() || !w.is_array() || b.size() != 4 || w.size() != 4) continue;
+        OutdoorSlot& slot = st.slot(kFieldNames[f]);
+        bool ok = true;
+        for (int i = 0; i < 4; ++i) {
+            if (!b[i].is_number_unsigned() || !w[i].is_number_unsigned()) {
+                ok = false;
+                break;
+            }
+            const std::uint32_t bb = std::uint32_t(b[i].get<std::uint64_t>()),
+                                ww = std::uint32_t(w[i].get<std::uint64_t>());
+            std::memcpy(&slot.base[i], &bb, 4);
+            std::memcpy(&slot.written[i], &ww, 4);
+        }
+        if (!ok) {
+            st.slots.erase(kFieldNames[f]);
+            continue;
+        }
+        slot.known = true;
+        slot.driven = true;
+    }
+}
+
 }  // namespace
 
 void update_time_of_day(World& world, float dt) {
@@ -430,12 +518,14 @@ void update_time_of_day(World& world, float dt) {
                 Targets t{usable(world, tp->sun) ? world.get<Light>(tp->sun) : nullptr,
                           usable(world, tp->moon) ? world.get<Light>(tp->moon) : nullptr, &ss};
                 release(*tp, t);
+                tp->outdoorBase = Json::object();
             }
             continue;
         }
         if (driver) {
-            warn_once_flag(tp->rt.warnedSecond, "a second active TimeOfDay is ignored: a world has one sky, and the first one drives "
-                                                 "it. Hint: delete the extra TimeOfDay component or switch it off.");
+            warn_once_flag(tp->rt.warnedSecond,
+                           "a second active TimeOfDay is ignored: a world has one sky, and the first one drives "
+                           "it. Hint: delete the extra TimeOfDay component or switch it off.");
             continue;
         }
         driver = tp;
@@ -448,6 +538,8 @@ void update_time_of_day(World& world, float dt) {
 
     // The clock. A time a script or the editor wrote is taken as it is (no event is sent for the jump).
     const bool first = !rt.seen;
+    if (first)
+        outdoor_from_json(tod.outdoorBase, rt.outdoor);  // a loaded game: the base the system kept before the save
     if (first || tod.time != rt.lastTime) rt.hour = double(tod.time);
     rt.seen = true;
     rt.hour = wrap24(rt.hour);
@@ -474,35 +566,50 @@ void update_time_of_day(World& world, float dt) {
     rt.lastTime = tod.time;
     tod.dayOfYear = doy;
 
-    // The document: read again when the path changes, and now and then in case the file changed on disk.
+    // The document: read again when the path changes, and every 60 steps in case the file changed on disk (a changed modification
+    // time or size). A file that fails is reported once per change; on a hot edit that breaks it the previous document is kept.
     if (rt.loadedCycle != tod.cycle || (!tod.cycle.empty() && ++rt.sinceCycleCheck >= 60)) {
         rt.sinceCycleCheck = 0;
+        const bool pathChanged = rt.loadedCycle != tod.cycle;
         if (tod.cycle.empty()) {
             rt.cycle.reset();
+            rt.cycleMtime = rt.cycleSize = -1;
         } else {
-            const bool changed = rt.loadedCycle != tod.cycle;
-            auto loaded = load_daycycle(tod.cycle);
-            if (loaded) {
-                rt.cycle = *loaded;
-            } else {
-                if (changed) rt.cycle.reset();
-                if (changed || !rt.cycle)
-                    FA_WARN("timeOfDay", "TimeOfDay.cycle: {} Hint: {} The built-in day is used.", loaded.error().message,
-                            loaded.error().hint);
+            const std::int64_t mtime = fs::modified_time(tod.cycle), size = fs::file_size(tod.cycle);
+            if (pathChanged || mtime != rt.cycleMtime || size != rt.cycleSize) {
+                rt.cycleMtime = mtime;
+                rt.cycleSize = size;
+                auto loaded = load_daycycle(tod.cycle);
+                if (loaded) {
+                    rt.cycle = *loaded;
+                } else {
+                    if (pathChanged) rt.cycle.reset();
+                    FA_WARN("timeOfDay", "TimeOfDay.cycle: {} Hint: {} {}", loaded.error().message, loaded.error().hint,
+                            rt.cycle ? "The previous document is kept until the file is fixed."
+                                     : "The built-in day is used.");
+                }
             }
         }
         rt.loadedCycle = tod.cycle;
     }
 
-    Targets t{directional_light(world, tod.sun, rt.warnedSun, "sun"), directional_light(world, tod.moon, rt.warnedMoon, "moon"),
-              &ss};
+    Targets t{directional_light(world, tod.sun, rt.warnedSun, "sun"),
+              directional_light(world, tod.moon, rt.warnedMoon, "moon"), &ss};
     OutdoorBase base;
     float cur[4];
     float baseVal[kFields][4] = {};
     for (int i = 0; i < kFields; ++i) {
         const int n = read_field(Field(i), t, cur);
         if (n == 0) continue;
-        const float* b = rt.outdoor.slot(kFieldNames[i]).adopt(cur, n);
+        OutdoorSlot& slot = rt.outdoor.slot(kFieldNames[i]);
+        if (first && slot.driven) {
+            // A loaded game: a colour went through a file that keeps 8 bits per channel, so what the world holds is the value the
+            // system wrote, rounded. Within that rounding it is still the system's own value, not an edit.
+            bool close = true;
+            for (int k = 0; k < n; ++k) close = close && std::abs(cur[k] - slot.written[k]) <= 0.01f;
+            if (close) std::memcpy(slot.written, cur, sizeof(float) * std::size_t(n));
+        }
+        const float* b = slot.adopt(cur, n);
         std::memcpy(baseVal[i], b, sizeof(float) * std::size_t(n));
     }
     if (t.sun) {
@@ -510,7 +617,8 @@ void update_time_of_day(World& world, float dt) {
         base.sunIntensity = baseVal[SunIntensity][0];
     }
     if (t.moon) {
-        base.moonColor = Color{baseVal[MoonColor][0], baseVal[MoonColor][1], baseVal[MoonColor][2], baseVal[MoonColor][3]};
+        base.moonColor =
+            Color{baseVal[MoonColor][0], baseVal[MoonColor][1], baseVal[MoonColor][2], baseVal[MoonColor][3]};
         base.moonIntensity = baseVal[MoonIntensity][0];
     }
     base.ambientLight = Color{baseVal[Ambient][0], baseVal[Ambient][1], baseVal[Ambient][2], baseVal[Ambient][3]};
@@ -550,6 +658,27 @@ void update_time_of_day(World& world, float dt) {
     if (v.fogDensity) put_scalar(FogDensity, *v.fogDensity);
     if (v.skyExposure) put_scalar(SkyExposure, *v.skyExposure);
     if (v.cloudCoverage) put_scalar(CloudCoverage, *v.cloudCoverage);
+    // A field a cycle stopped driving (its curve was removed by a hot edit): back to its base, and the slot is free.
+    const bool drives[kFields] = {true,
+                                  true,
+                                  true,
+                                  true,
+                                  true,
+                                  true,
+                                  v.fogDensity.has_value(),
+                                  v.skyExposure.has_value(),
+                                  v.cloudCoverage.has_value(),
+                                  true};
+    for (int i = FogDensity; i <= CloudCoverage; ++i) {
+        auto it = rt.outdoor.slots.find(kFieldNames[i]);
+        if (drives[i] || it == rt.outdoor.slots.end() || !it->second.driven) continue;
+        float now[4];
+        const int n = read_field(Field(i), t, now);
+        if (n > 0 && std::memcmp(now, it->second.written, sizeof(float) * std::size_t(n)) == 0)
+            write_field(Field(i), t, it->second.base);
+        rt.outdoor.slots.erase(it);
+    }
+    tod.outdoorBase = outdoor_to_json(rt.outdoor);
     ss.skyMoonDirection = v.sky.moonDir;
     ss.skyMoonPhase = v.sky.moonPhase;
 }

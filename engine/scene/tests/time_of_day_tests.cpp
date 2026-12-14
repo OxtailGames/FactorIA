@@ -7,6 +7,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/scene/components.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/world.h"
 
@@ -73,8 +74,10 @@ TEST_CASE("time of day: the sun's elevation at noon and midnight follows latitud
         CHECK(noon.stars == doctest::Approx(0.0f));
     }
     // Midsummer in the north is higher than midwinter, and the other way round in the south.
-    CHECK(evaluate_sky_bodies(sky(12, 50, 172)).sunElevation > evaluate_sky_bodies(sky(12, 50, 355)).sunElevation + 40.0f);
-    CHECK(evaluate_sky_bodies(sky(12, -50, 355)).sunElevation > evaluate_sky_bodies(sky(12, -50, 172)).sunElevation + 40.0f);
+    CHECK(evaluate_sky_bodies(sky(12, 50, 172)).sunElevation >
+          evaluate_sky_bodies(sky(12, 50, 355)).sunElevation + 40.0f);
+    CHECK(evaluate_sky_bodies(sky(12, -50, 355)).sunElevation >
+          evaluate_sky_bodies(sky(12, -50, 172)).sunElevation + 40.0f);
     // The polar night: the sun never rises at 80 degrees north in midwinter.
     CHECK(evaluate_sky_bodies(sky(12, 80, 355)).sunElevation < 0.0f);
     double sr = 0, ss = 0;
@@ -119,7 +122,8 @@ TEST_CASE("time of day: the moon has a 29.53-day phase") {
     const SkyBodies q = evaluate_sky_bodies(sky(0, 40, 1 + 29.53 / 4.0));
     CHECK(q.moonPhase == doctest::Approx(0.5f).epsilon(0.02));
     // After a whole month it repeats.
-    CHECK(evaluate_sky_bodies(sky(7, 40, 40)).moonAge == doctest::Approx(evaluate_sky_bodies(sky(7, 40, 40 + 29.53)).moonAge).epsilon(0.001));
+    CHECK(evaluate_sky_bodies(sky(7, 40, 40)).moonAge ==
+          doctest::Approx(evaluate_sky_bodies(sky(7, 40, 40 + 29.53)).moonAge).epsilon(0.001));
 }
 
 TEST_CASE("time of day: the evaluator is deterministic") {
@@ -151,7 +155,8 @@ TEST_CASE("time of day: built-in curves fade the sun below the horizon and warm 
     CHECK(night.sunIntensity == doctest::Approx(0.0f));
     CHECK(night.ambientLight.r < noon.ambientLight.r * 0.5f);
     CHECK(night.skyStars > 0.99f);
-    const TimeOfDayValues low = evaluate_time_of_day(sky(6.1, 40, 80), nullptr, base, false);  // sun just above the horizon
+    const TimeOfDayValues low =
+        evaluate_time_of_day(sky(6.1, 40, 80), nullptr, base, false);  // sun just above the horizon
     CHECK(low.sunColor.b < low.sunColor.r);
     // The renderer's own tint (skyTintsSun) means the built-in colour stays white.
     const TimeOfDayValues tinted = evaluate_time_of_day(sky(6.1, 40, 80), nullptr, base, true);
@@ -176,7 +181,7 @@ TEST_CASE("time of day: curves of a cycle override the built-in ones, by the hou
 TEST_CASE("time of day: the system drives the sun, the moon and the settings, and adopts an edited base") {
     Scene s;
     s.tod->time = 12.0f;
-    update_time_of_day(s.w, 0.0f);  // the first step: it only reads
+    update_time_of_day(s.w, 0.0f);                           // the first step: it only reads
     CHECK(s.sunLight().intensity == doctest::Approx(2.0f));  // the base 2 at full day
     CHECK(s.w.settings().skyStars == doctest::Approx(0.0f));
     const Vec3 rot = s.w.get<Transform>(s.sun)->rotation;
@@ -234,7 +239,8 @@ TEST_CASE("time of day: the events crossed, in order, also past 24") {
     auto doc = parse_ok(R"({"version":1,"events":[{"hour":6,"name":"dawn"},{"hour":23.5,"name":"lateShift"}]})");
     const auto ev = time_of_day_events_between(5.5, 7.2, 80, 0, doc.get());
     std::vector<std::string> names;
-    for (const auto& e : ev) names.push_back(e.name.empty() ? std::to_string(int(e.kind)) + ":" + std::to_string(int(e.hour * 10)) : e.name);
+    for (const auto& e : ev)
+        names.push_back(e.name.empty() ? std::to_string(int(e.kind)) + ":" + std::to_string(int(e.hour * 10)) : e.name);
     // hour 6 (kind 0) and sunrise at the equator at 6 are the same instant: hour, sunrise, dawn in that order, then hour 7.
     REQUIRE(ev.size() == 4);
     CHECK(ev[0].kind == TimeOfDayEventKind::Hour);
@@ -333,4 +339,109 @@ TEST_CASE("daycycle: the loader caches by path, mtime and size and reads a chang
     REQUIRE_FALSE(missing.ok());
     CHECK(has(missing.error().message, "none.daycycle.json"));
     clear_daycycle_cache();
+}
+
+namespace {
+void run_seconds(World& w, int seconds) {
+    for (int i = 0; i < seconds; ++i) update_time_of_day(w, 1.0f);
+}
+}  // namespace
+
+TEST_CASE("time of day: a saved game keeps the base, so the morning sun is not the night's") {
+    Scene a;
+    a.w.settings().ambientLight = Color{0.4f, 0.37f, 0.31f, 1};
+    a.tod->time = 12.0f;
+    update_time_of_day(a.w, 0.0f);
+    run_seconds(a.w, 120);  // noon -> midnight
+    REQUIRE(a.sunLight().intensity == doctest::Approx(0.0f));
+    // Save to JSON text and load into a new world.
+    const Json saved = Json::parse(save_scene(a.w).dump());
+    World b;
+    const LoadReport rep = load_scene(b, saved, "save");
+    REQUIRE(rep.ok());
+    TimeOfDay* tb = nullptr;
+    Entity sunB = kNullEntity;
+    for (Entity e : b.entities_with(&World::type_of<TimeOfDay>())) {
+        tb = b.get<TimeOfDay>(e);
+        sunB = tb->sun;
+    }
+    REQUIRE(tb);
+    REQUIRE(b.get<Light>(sunB));
+    update_time_of_day(b, 0.0f);
+    run_seconds(a.w, 120);
+    run_seconds(b, 120);
+    CHECK(b.get<Light>(sunB)->intensity == doctest::Approx(a.sunLight().intensity));
+    CHECK(a.sunLight().intensity == doctest::Approx(2.0f));
+    CHECK(b.settings().ambientLight.r == doctest::Approx(a.w.settings().ambientLight.r));
+    CHECK(b.settings().ambientLight.r == doctest::Approx(0.4f));
+    CHECK(b.settings().fogColor.b == doctest::Approx(a.w.settings().fogColor.b));
+}
+
+TEST_CASE("time of day: a disabled TimeOfDay gives the authored values back") {
+    Scene s;
+    s.w.settings().ambientLight = Color{0.4f, 0.4f, 0.4f, 1};
+    s.tod->time = 12.0f;
+    update_time_of_day(s.w, 0.0f);
+    run_seconds(s.w, 120);  // midnight
+    CHECK(s.sunLight().intensity == doctest::Approx(0.0f));
+    CHECK(s.w.settings().ambientLight.r < 0.2f);
+    s.w.set_active(s.clock, false);
+    update_time_of_day(s.w, 1.0f);
+    CHECK(s.sunLight().intensity == doctest::Approx(2.0f));
+    CHECK(s.w.settings().ambientLight.r == doctest::Approx(0.4f));
+    CHECK(s.tod->outdoorBase.empty());
+}
+
+TEST_CASE(
+    "time of day: a cycle that is edited on disk is read again, errors are kept quiet and the old document stays") {
+    auto dir = fs::make_temp_dir("fa_daycycle_hot");
+    REQUIRE(dir.ok());
+    const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("hot.daycycle.json"));
+    REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"fogDensity":[[0,0.3],[24,0.3]]}})").ok());
+    clear_daycycle_cache();
+    Scene s;
+    s.w.settings().fogDensity = 0.05f;
+    s.tod->cycle = file;
+    update_time_of_day(s.w, 0.0f);
+    update_time_of_day(s.w, 1.0f);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.3f));
+    // A hot edit adds a curve of another size: it is read within 60 steps.
+    REQUIRE(
+        fs::write_text(file, R"({"version":1,"curves":{"fogDensity":[[0,0.6],[24,0.6]],"skyExposure":[[0,3],[24,3]]}})")
+            .ok());
+    run_seconds(s.w, 61);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
+    CHECK(s.w.settings().skyExposure == doctest::Approx(3.0f));
+    // A hot edit that breaks the file keeps the previous document.
+    REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"fogDensty":[[0,0.9]]}})").ok());
+    run_seconds(s.w, 61);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
+    // A fix that no longer has the fogDensity and skyExposure curves gives their authored values back.
+    REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"skyStars":[[0,0.5],[24,0.5]]}})").ok());
+    run_seconds(s.w, 61);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.05f));
+    CHECK(s.w.settings().skyExposure == doctest::Approx(1.0f));
+    CHECK(s.w.settings().skyStars == doctest::Approx(0.5f));
+    clear_daycycle_cache();
+}
+
+TEST_CASE("time of day: a jump of more than kTimeOfDayMaxDaysPerStep days sends only the last days' events") {
+    const double hours = 24.0 * 100;
+    const auto ev = time_of_day_events_between(0.5, hours, 80, 0, nullptr);
+    int hourEvents = 0;
+    for (const auto& e : ev) {
+        CHECK(e.at > hours - 24.0 * kTimeOfDayMaxDaysPerStep - 1e-9);
+        if (e.kind == TimeOfDayEventKind::Hour) ++hourEvents;
+    }
+    CHECK(hourEvents == 24 * (kTimeOfDayMaxDaysPerStep - 1) + 1);  // 29 whole days and the hour 0 at the end
+    // Through the system: the clock still ends where it should (100 days later) and dayOfYear moved by 100.
+    Scene s;
+    s.tod->time = 0.5f;
+    update_time_of_day(s.w, 0.0f);
+    s.take_events();
+    s.tod->dayLength = 24;  // one game hour per second
+    update_time_of_day(s.w, float(hours));
+    CHECK(s.tod->time == doctest::Approx(0.5f).epsilon(0.001));
+    CHECK(s.tod->dayOfYear == ((80 - 1 + 100) % 365) + 1);
+    CHECK(s.take_events().size() < size_t(24 * kTimeOfDayMaxDaysPerStep * 3 + 10));
 }

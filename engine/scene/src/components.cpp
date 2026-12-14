@@ -5500,7 +5500,12 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, "
             "skyExposure, cloudCoverage, skyStars) that replace the built-in day, and named events. Empty "
             "(default) = the built-in day. A file that is missing or has errors is logged and the built-in day "
-            "is used. See docs/OUTDOORS.md.");
+            "is used. See docs/OUTDOORS.md.")
+        .field("outdoorBase", &TimeOfDay::outdoorBase,
+               "INTERNAL, written by the system every step, never by hand: the value the author chose for each field "
+               "the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a "
+               "saved game that is loaded keeps the authored base (without it the night values written before the "
+               "save would become the base and the sun would stay dark). Leave it as it is.");
 
     r.add<SceneSettings>("SceneSettings",
                          "Scene-wide settings stored under \"settings\" in the scene file: lighting, fog, gravity and "
@@ -5687,17 +5692,20 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "[0, 0] stands still. Only used with skyModel physical.")
         .field("skyMoonDirection", &SceneSettings::skyMoonDirection,
                "The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; "
-               "set it by hand for a night that never changes. The default [0, -1, 0] puts the moon below the "
+               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] "
+               "puts the moon below the "
                "horizon. The sky does not draw the moon yet (a later milestone package); today it is data for "
                "scripts.")
         .field("skyMoonPhase", &SceneSettings::skyMoonPhase,
                "How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A "
-               "TimeOfDay writes it every step. The sky does not draw the moon yet.")
+               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The sky does not "
+               "draw the moon yet.")
         .range(0, 1)
         .field("skyStars", &SceneSettings::skyStars,
                "Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes "
                "it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named "
-               "skyStars does; set it by hand for a night that never changes. The sky does not draw the stars yet.")
+               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. The sky "
+               "does not draw the stars yet.")
         .range(0, 1)
         .field("volumetricFog", &SceneSettings::volumetricFog,
                "Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface "
