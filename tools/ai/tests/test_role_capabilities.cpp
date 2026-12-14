@@ -8,6 +8,9 @@
 #include <string>
 
 #include "fa/ai/cli_agent.h"
+#include "fa/core/fs.h"
+#include "fa/core/image.h"
+#include "fa/core/screenshot_files.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/tooling.h"
@@ -54,6 +57,8 @@ CommandRegistry capability_registry(std::map<std::string, int>& ran) {
     add("scene.list_entities", true, {});
     add("anim.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
     add("vfx.filmstrip", false, CapabilitySet{Capability::Read, Capability::State});
+    add("game.screenshot_diff", false, CapabilitySet{Capability::Read, Capability::State});
+    add("scene.diff", true, {});
     add("scene.export_anywhere", false, CapabilitySet{Capability::Read, Capability::WriteAnywhere});
     return r;
 }
@@ -97,6 +102,11 @@ TEST_CASE(
     const auto ro = tool_names(tools_from_registry(reg, false, true));
     CHECK(contains(ro, "anim_filmstrip"));
     CHECK(contains(ro, "vfx_filmstrip"));
+    // The diffs are offered to the critics too: a play tool that only looks.
+    CHECK(is_read_only_tool(*info_of(reg, "game.screenshot_diff")));
+    CHECK(is_read_only_tool(*info_of(reg, "scene.diff")));
+    CHECK(contains(ro, "game_screenshot_diff"));
+    CHECK(contains(ro, "scene_diff"));
     CHECK_FALSE(contains(ro, "scene_save"));
     const auto rev = cli_disallowed_tools(reg, kRoleReviewer, false);
     CHECK_FALSE(contains(rev, "mcp__factoria__anim_filmstrip"));
@@ -415,4 +425,60 @@ TEST_CASE("role capabilities: checkpoint.read `out` and feedback.check `reject` 
     std::stringstream text;
     text << in.rdbuf();
     CHECK(text.str() == "original");
+}
+
+TEST_CASE(
+    "role capabilities: a reviewer takes two kept screenshots and diffs them; the kept files survive the attach") {
+    auto made = fs::make_temp_dir("fa_keep_role");
+    REQUIRE(made.ok());
+    const std::filesystem::path dir = *made;
+    REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
+                           R"({"format":"factoria.project/1","name":"R","id":"com.example.r","mainScene":"s.json"})")
+                .ok());
+    CommandRegistry reg;
+    register_tooling_commands(reg, dir.generic_string());
+    // A stand-in for game.screenshot {keep}: the real one needs a window; it declares the same {read, state}, writes
+    // keep_<name>.png and returns an $image that is not temporary.
+    int shot = 0;
+    CommandInfo c;
+    c.name = "game.screenshot";
+    c.summary = "x";
+    c.readOnly = false;
+    c.capabilities = CapabilitySet{Capability::Read, Capability::State};
+    c.inputSchema = Json::parse(R"({"type":"object","properties":{"keep":{"type":"string"}}})");
+    reg.add(c, [&](const Json& a) {
+        const std::string name = a.value("keep", std::string());
+        REQUIRE(is_valid_keep_name(name));
+        Image img;
+        img.width = 64;
+        img.height = 48;
+        img.rgba.assign(std::size_t(64) * 48 * 4, 120);
+        for (std::size_t i = 3; i < img.rgba.size(); i += 4) img.rgba[i] = 255;
+        if (++shot == 2)
+            for (int y = 5; y < 25; ++y)
+                for (int x = 5; x < 25; ++x) img.rgba[(std::size_t(y) * 64 + x) * 4] = 255;
+        const std::string rel = kept_screenshot_path(name);
+        REQUIRE(save_png(img, (dir / rel).generic_string()).ok());
+        return Json::object(
+            {{"path", (dir / rel).generic_string()},
+             {"kept", name},
+             {"$image", Json::object({{"path", (dir / rel).generic_string()}, {"mimeType", "image/png"}})}});
+    });
+    CHECK(is_read_only_tool(*info_of(reg, "game.screenshot_diff")));
+    CommandCallerScope caller(CommandCaller::Agent);
+    CommandCapabilityScope caps(role_capabilities(kRoleReviewer), role_denial_hint(kRoleReviewer));
+    const CommandResult before = reg.call("game.screenshot", Json::object({{"keep", "before"}}));
+    const CommandResult after = reg.call("game.screenshot", Json::object({{"keep", "after"}}));
+    REQUIRE_MESSAGE(before.ok, before.error.dump());
+    REQUIRE_MESSAGE(after.ok, after.error.dump());
+    // what the session does once the bytes are attached: a kept picture is not temporary, so it stays
+    CHECK_FALSE(discard_temporary_image(before.result["$image"], dir));
+    CHECK(std::filesystem::exists(dir / kept_screenshot_path("before")));
+    const CommandResult d =
+        reg.call("game.screenshot_diff", Json::object({{"a", before.result["path"]}, {"b", "keep:after"}}));
+    REQUIRE_MESSAGE(d.ok, d.error.dump());
+    CHECK(d.result["regions"].size() == 1);
+    CHECK(d.result["regions"][0]["box"] == Json::array({5, 5, 20, 20}));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

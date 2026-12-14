@@ -63,7 +63,8 @@ std::vector<ReviewPersona> make_game_personas() {
                       "scene changes, "
                       "script errors and warnings in the logs, things that stay on screen. Every bug you report has "
                       "steps to reproduce "
-                      "it and how bad it is."},
+                      "it and how bad it is. After an action, game_screenshot_diff shows what changed between two "
+                      "screenshots and scene_diff what changed between two scenes."},
         {"design critic",
          "You examine the systems: rules, balance, difficulty curve, pacing, progression, player agency, risk and "
          "reward, "

@@ -1682,6 +1682,7 @@
     "game.render_stats": "0.3.0",
     "game.resume": "0.1.0",
     "game.screenshot": "0.1.0",
+    "game.screenshot_diff": "unreleased",
     "game.state": "0.1.0",
     "game.state_hash": "0.19.0",
     "game.step": "0.1.0",

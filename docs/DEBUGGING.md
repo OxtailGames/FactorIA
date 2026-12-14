@@ -484,6 +484,30 @@ factoria call --project games/x play.tune '{"knobs":[{"path":"prefabs/boss.prefa
   A copy that cannot be removed (an antivirus holding a file) is named in `leftover`. Each run is a child process, so plan minutes, not seconds. Cancelling stops it and removes the copy.
 - Project trust is per folder, so the copy has none: a project with native plugins plays without them, and `notes` says so. `scene` must be project-relative (the copy's scene is played).
 
+## Seeing what changed
+
+`game.screenshot_diff {a, b}` compares two screenshots in one call instead of by eye. Use it before and after an edit
+(take `game.screenshot` with a `path`, change the scene or script, step, take another), or to compare a golden image of the
+project with the game now. It needs no graphics device: it only reads the two PNGs, which must have the same size (capture
+both with the same `scale` and `region`; a different size is an error that names both).
+
+The result lists `regions`, largest first: the `box` `[x, y, w, h]`, the `area` in changed pixels, `meanDiff` and `maxDiff`
+(0..1), and the mean RGB of those pixels `before` and `after`. `identical` is true when no pixel differs by more than
+`threshold`. The `$image` is a sheet: a and b side by side with numbered boxes, then a before|after crop of the largest
+regions. It is a temporary file under `.factoria/screenshots/` unless you pass `path` (a `.png` inside the project, which
+needs the writeProject capability and refuses a file that exists unless `overwrite: true`; it never replaces `a` or `b`).
+No picture is made when the pictures are identical.
+
+A role that cannot write the project (the reviewer and the art critic) has no `path`, and its plain screenshots are deleted
+once shown. For a before and an after it takes `game.screenshot {"keep":"before"}` and `{"keep":"after"}`: each is kept as
+`.factoria/screenshots/keep_<name>.png` (a name of 1 to 32 characters a-z, 0-9, `_`, `-`; the same name replaces its file;
+the newest 16 stay), and `game.screenshot_diff {"a":"keep:before","b":"keep:after"}` reads them.
+
+Tuning: `threshold` (default 24 of 255) ignores faint changes such as filtering or dithering; `minArea` (default 16 pixels)
+drops specks, which are counted in `noiseRegions`; changes a few pixels apart are one region; `maxRegions` (default 12) caps the
+list, `regionCount` says how many there were. Only the 512 largest groups are merged and listed; the smaller ones beyond that
+are counted in `droppedRegions` (they are not noise: raise `threshold` or `minArea` when it is not 0). For what changed between two scenes use `scene.diff`.
+
 ## Under the hood
 
 `factoria dap` is a Debug Adapter Protocol server on stdio, which is what VS Code starts. It runs the game on the main
