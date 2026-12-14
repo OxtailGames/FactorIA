@@ -1,8 +1,9 @@
 // Cutting one flat picture of a character into parts at marked joints, and "extending under" (rig2d.split): pure pixel code,
 // no project, no commands. Every opaque pixel goes to exactly one bone (the nearest bone segment, ties to the lower index);
-// each bone's pixels are cut to their own RGBA image; then at every joint each of the two parts (parent and child) is
-// carried `extend` pixels into the other's territory, in a rounded cap around the joint, with the colour of its own nearest
-// pixel, so that when the child turns at the joint the wedge that opens shows picture and not a hole. Deterministic: the same
+// each bone's pixels are cut to their own RGBA image; then at every joint the parent part is
+// carried `extend` pixels into the child's territory, in a rounded cap around the joint, with the colour of its own nearest
+// pixel. The parts are drawn parent behind child, so the rest pose is unchanged, and when the child turns at the joint the
+// wedge that opens shows the parent's colours and not a hole. Deterministic: the same
 // input gives the same bytes (scan order, no hashing, no threads).
 #pragma once
 
@@ -15,25 +16,25 @@ namespace fa::assets_detail {
 
 struct SplitBone {
     std::string name;
-    int parent = -1;     // index in the same list, -1 for a root; a parent that has no joint is skipped by the caller
+    int parent = -1;      // index in the same list, -1 for a root; a parent that has no joint is skipped by the caller
     double x = 0, y = 0;  // the bone's joint (its start) in image pixels, y down
 };
 
 struct SplitPart {
     std::string name;
-    Image image;          // the part's pixels (own region plus extension), trimmed to them with a 1 px margin
-    int x = 0, y = 0;     // where the image's top-left corner sits in the source picture
+    Image image;       // the part's pixels (own region plus extension), trimmed to them with a 1 px margin
+    int x = 0, y = 0;  // where the image's top-left corner sits in the source picture
     double jointX = 0, jointY = 0;
-    long pixels = 0;      // opaque pixels of the part's own region
-    long extended = 0;    // pixels added by extending under (own region excluded)
-    int pieces = 0;       // connected pieces of the own region (more than 1: the cut left a stray bit)
+    long pixels = 0;    // opaque pixels of the part's own region
+    long extended = 0;  // pixels added by extending under (own region excluded; only parents have any)
+    int pieces = 0;     // connected pieces of the own region (more than 1: the cut left a stray bit)
 };
 
 struct SplitResult {
-    std::vector<SplitPart> parts;           // same order as the bones
-    std::vector<int> owner;                 // per source pixel: the bone index, -1 for a transparent pixel
-    long opaque = 0;                        // opaque pixels of the source
-    int extend = 0;                         // the extension used (pixels)
+    std::vector<SplitPart> parts;            // same order as the bones
+    std::vector<int> owner;                  // per source pixel: the bone index, -1 for a transparent pixel
+    long opaque = 0;                         // opaque pixels of the source
+    int extend = 0;                          // the extension used (pixels)
     std::vector<std::string> jointsOutside;  // joints that fall on a transparent pixel or outside the picture
 };
 

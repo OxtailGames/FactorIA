@@ -146,8 +146,10 @@ SplitResult split_image(const Image& source, const std::vector<SplitBone>& bones
         }
     }
 
-    // Extending under: at the joint of every bone with a parent, each of the two carries its own edge colours, in a rounded cap
-    // of radius `extend` around the joint, into the other's pixels.
+    // Extending under: at the joint of every bone with a parent, the PARENT carries its own edge colours, in a rounded cap of
+    // radius `extend` around the joint, into the child's pixels. The caller draws the parent behind the child, so the rest pose
+    // is the picture again and, when the child turns about the joint, the wedge it leaves open shows the parent's colours.
+    // (The child needs nothing: where it turns into the parent it overlaps it.)
     std::vector<std::vector<ExtPixel>> ext(n);
     const int R = out.extend;
     auto extend_into = [&](int a, int other, double jx, double jy) {
@@ -192,7 +194,6 @@ SplitResult split_image(const Image& source, const std::vector<SplitBone>& bones
     for (int i = 0; i < n; ++i) {
         const int p = bones[i].parent;
         if (p < 0 || p >= n || p == i) continue;
-        extend_into(i, p, bones[i].x, bones[i].y);
         extend_into(p, i, bones[i].x, bones[i].y);
     }
 

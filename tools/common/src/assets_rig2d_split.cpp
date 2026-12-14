@@ -26,8 +26,9 @@ bool ends_with(const std::string& s, const std::string& suffix) {
 }  // namespace
 
 Json rig2d_split(const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "", {"image", "joints", "template", "out", "name", "extend", "ik", "springs", "skin",
-                                     "pixelArt", "overwrite"});
+    check_arg_keys(
+        kCommand, a, "",
+        {"image", "joints", "template", "out", "name", "extend", "ik", "springs", "skin", "pixelArt", "overwrite"});
     for (const char* key : {"image", "joints", "out"})
         if (!a.contains(key))
             arg_error(kCommand, std::string("/") + key, "is required",
@@ -41,19 +42,22 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
         arg_error(kCommand, "/out", "'" + out + "' does not end in " + kPrefabSuffix,
                   "Name the prefab like prefabs/hero.prefab.json; the part PNGs go in prefabs/hero.parts/.");
     const bool overwrite = tooling_detail::arg_bool(a, "overwrite", false);
-    if (a.contains("extend") && (!a["extend"].is_number() || a["extend"].get<double>() < 0 ||
-                                 a["extend"].get<double>() > 64 || a["extend"].get<double>() != std::floor(a["extend"].get<double>())))
+    if (a.contains("extend") &&
+        (!a["extend"].is_number() || a["extend"].get<double>() < 0 || a["extend"].get<double>() > 64 ||
+         a["extend"].get<double>() != std::floor(a["extend"].get<double>())))
         arg_error(kCommand, "/extend", "must be a whole number from 0 to 64, got " + describe_json_value(a["extend"]),
                   "Leave it out for 4% of the figure's height.");
     if (a.contains("name") && !a["name"].is_string())
-        arg_error(kCommand, "/name", "must be a string, got " + describe_json_value(a["name"]), "Write the root's name.");
+        arg_error(kCommand, "/name", "must be a string, got " + describe_json_value(a["name"]),
+                  "Write the root's name.");
     for (const char* key : {"ik", "springs", "skin", "pixelArt", "overwrite"})
         if (a.contains(key) && !a[key].is_boolean())
             arg_error(kCommand, std::string("/") + key, "must be true or false, got " + describe_json_value(a[key]),
                       "Write true or false.");
     if (!a["joints"].is_array() || a["joints"].size() == 0)
         arg_error(kCommand, "/joints", "must be a list of {name, x, y}, got " + describe_json_value(a["joints"]),
-                  "Mark the joints of the figure: [{\"name\":\"head\",\"x\":120,\"y\":40}, ...]; rig2d.templates lists the names.");
+                  "Mark the joints of the figure: [{\"name\":\"head\",\"x\":120,\"y\":40}, ...]; rig2d.templates lists "
+                  "the names.");
 
     // The template: given, or the one the joint names fit best.
     std::vector<std::string> jointNames;
@@ -61,10 +65,12 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
         const Json& j = a["joints"][i];
         const std::string at = "/joints/" + std::to_string(i);
         if (!j.is_object())
-            arg_error(kCommand, at, "must be {name, x, y}, got " + describe_json_value(j), "Write {\"name\":\"head\",\"x\":120,\"y\":40}.");
+            arg_error(kCommand, at, "must be {name, x, y}, got " + describe_json_value(j),
+                      "Write {\"name\":\"head\",\"x\":120,\"y\":40}.");
         check_arg_keys(kCommand, j, at, {"name", "x", "y"});
         if (!j.contains("name") || !j["name"].is_string())
-            arg_error(kCommand, at + "/name", "must be the name of a bone of the template", "rig2d.templates lists them.");
+            arg_error(kCommand, at + "/name", "must be the name of a bone of the template",
+                      "rig2d.templates lists them.");
         jointNames.push_back(j["name"].get<std::string>());
     }
     const Rig2DTemplate* tmpl = nullptr;
@@ -98,15 +104,16 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
         const std::string at = "/joints/" + std::to_string(i);
         const int bi = tmpl->index(jointNames[i]);
         if (bi < 0)
-            arg_error(kCommand, at + "/name", "'" + jointNames[i] + "' is not a bone of the '" + tmpl->id + "' template",
+            arg_error(kCommand, at + "/name",
+                      "'" + jointNames[i] + "' is not a bone of the '" + tmpl->id + "' template",
                       did_you_mean(jointNames[i], boneNames));
         for (const char* axis : {"x", "y"})
             if (!j.contains(axis) || !j[axis].is_number() || !std::isfinite(j[axis].get<double>()))
                 arg_error(kCommand, at + "/" + axis, "must be a number (pixels of the picture, y down)",
                           "Write the joint's position in the picture's pixels.");
         if (byBone.count(bi))
-            arg_error(kCommand, at + "/name", "'" + jointNames[i] + "' is marked twice (also at /joints/" +
-                                                  std::to_string(byBone[bi].at) + ")",
+            arg_error(kCommand, at + "/name",
+                      "'" + jointNames[i] + "' is marked twice (also at /joints/" + std::to_string(byBone[bi].at) + ")",
                       "Mark each joint once.");
         byBone[bi] = {j["x"].get<double>(), j["y"].get<double>(), i};
     }
@@ -116,8 +123,7 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     if (!missing.empty()) {
         std::string list;
         for (const std::string& m : missing) list += (list.empty() ? "" : ", ") + m;
-        arg_error(kCommand, "/joints",
-                  "the '" + tmpl->id + "' template also needs the joints " + list,
+        arg_error(kCommand, "/joints", "the '" + tmpl->id + "' template also needs the joints " + list,
                   "Add them to `joints` (rig2d.templates {\"template\":\"" + tmpl->id +
                       "\"} says where each sits on a figure), or pick a template with fewer bones.");
     }
@@ -146,8 +152,9 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     for (const auto& [bi, joint] : byBone)
         if (joint.x < 0 || joint.y < 0 || joint.x > img.width || joint.y > img.height)
             arg_error(kCommand, "/joints/" + std::to_string(joint.at),
-                      "the joint '" + tmpl->bones[bi].name + "' (" + std::to_string(joint.x) + ", " + std::to_string(joint.y) +
-                          ") is outside the picture (" + std::to_string(img.width) + " x " + std::to_string(img.height) + ")",
+                      "the joint '" + tmpl->bones[bi].name + "' (" + std::to_string(joint.x) + ", " +
+                          std::to_string(joint.y) + ") is outside the picture (" + std::to_string(img.width) + " x " +
+                          std::to_string(img.height) + ")",
                       "Give x from 0 to the picture's width and y from 0 to its height, in pixels, y down.");
 
     // The bones with a joint, each with its nearest ancestor that has one as parent.
@@ -174,32 +181,37 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
         }
     }
 
-    const SplitResult split = split_image(img, bones, a.contains("extend") ? static_cast<int>(a["extend"].get<double>()) : -1);
+    const SplitResult split =
+        split_image(img, bones, a.contains("extend") ? static_cast<int>(a["extend"].get<double>()) : -1);
     if (split.opaque == 0)
         fail("invalid_argument", "The picture '" + imagePath + "' has no opaque pixel to cut.",
              "Use a picture of the character on a transparent background (image.remove_background makes one).");
 
     Json warnings = Json::array();
     for (const std::string& n : split.jointsOutside)
-        warnings.push_back("The joint '" + n + "' is on a transparent pixel: the cut around it may leave the wrong pixels in its part.");
+        warnings.push_back("The joint '" + n +
+                           "' is on a transparent pixel: the cut around it may leave the wrong pixels in its part.");
     Json partList = Json::array();
     std::vector<Rig2DPart> parts;
     long extendedTotal = 0;
     for (std::size_t k = 0; k < split.parts.size(); ++k) {
         const SplitPart& sp = split.parts[k];
         if (sp.image.empty()) {
-            warnings.push_back("The bone '" + sp.name + "' got no pixel: its joint is not near any part of the figure, so it has no part.");
+            warnings.push_back("The bone '" + sp.name +
+                               "' got no pixel: its joint is not near any part of the figure, so it has no part.");
             continue;
         }
         if (sp.pieces > 1)
-            warnings.push_back("The part '" + sp.name + "' is " + std::to_string(sp.pieces) +
-                               " separate pieces: a joint is probably misplaced, or the figure has a loose bit near it.");
+            warnings.push_back(
+                "The part '" + sp.name + "' is " + std::to_string(sp.pieces) +
+                " separate pieces: a joint is probably misplaced, or the figure has a loose bit near it.");
         extendedTotal += sp.extended;
         const std::string rel = stem + ".parts/" + sp.name + ".png";
         const stdfs::path path = project_write_file(projectDir, rel);
         const auto png = encode_png(sp.image);
         std::string err;
-        if (!tooling_detail::write_file(path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
+        if (!tooling_detail::write_file(path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
+                                        &err))
             fail("failed", "Cannot write '" + rel + "': " + err, "Check that the folder is writable.");
         Rig2DPart part;
         part.name = sp.name;

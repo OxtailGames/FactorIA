@@ -236,15 +236,16 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         info.readOnly = false;
         info.summary =
             "Cut one flat picture of a character into parts at the joints you mark, extend each part under its "
-            "parent so a bent joint shows no hole, and build the rig from them.";
+            "child so a bent joint shows no hole, and build the rig from them.";
         info.description =
             "For a character drawn as one picture (a generated image, a sketch): `joints` is [{name, x, y}] in pixels, "
             "the "
             "bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided "
             "between "
-            "the bones along the joints; each part is cut to its own PNG, and each child part is extended `extend` "
+            "the bones along the joints; each part is cut to its own PNG, and each parent part is carried `extend` "
             "pixels "
-            "under its parent (the colours at the cut are carried inward) so rotating the joint shows no gap. Then it "
+            "under its child (its edge colours continue past the cut; the parent is drawn behind the child) so "
+            "rotating the joint shows no gap. Then it "
             "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`). The answer lists the parts, how many "
             "pixels "
             "each extension filled, the joints that fall outside the figure and the warnings. Example: "
@@ -271,7 +272,7 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                          {"description", "Where the joints are."}})},
                    {"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json; the "
                                                   "part PNGs go next to it in a folder named like it.")},
-                   {"extend", integer("How many pixels each part is carried under its parent.", 0, 64)},
+                   {"extend", integer("How many pixels each parent part is carried under its child.", 0, 64)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
                    {"skin", boolean("Add a SpriteSkin to the parts that bend.", true)},

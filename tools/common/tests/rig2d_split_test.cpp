@@ -23,9 +23,7 @@ Image arm_picture() {
     return img;
 }
 
-std::vector<SplitBone> arm_bones() {
-    return {{"upper", -1, 10, 50}, {"fore", 0, 60, 50}};
-}
+std::vector<SplitBone> arm_bones() { return {{"upper", -1, 10, 50}, {"fore", 0, 60, 50}}; }
 
 // The picture with the forearm turned `degrees` about the elbow (60, 50), over the upper arm: nearest-pixel sampling.
 Image bend(const SplitResult& r, int width, int height, double degrees) {
@@ -78,18 +76,17 @@ TEST_CASE("split_image: every opaque pixel lands in exactly one part, with its o
             ++owned;
             const SplitPart& p = r.parts[o];
             CHECK(get(p.image, x - p.x, y - p.y) == get(img, x, y));
-            // the other part has the pixel only as extension, in the colour of its own edge
+            // the parent has a child's pixel only as extension, in the colour of its own edge
             const SplitPart& q = r.parts[1 - o];
             const int qx = x - q.x, qy = y - q.y;
             if (qx >= 0 && qy >= 0 && qx < q.image.width && qy < q.image.height && get(q.image, qx, qy).a > 0)
-                CHECK(get(q.image, qx, qy) == (o == 0 ? kRed : kBlue));
+                CHECK((o == 1 && get(q.image, qx, qy) == kBlue));
         }
     CHECK(owned == r.opaque);
-    // The upper arm is carried into the forearm's territory in blue, the forearm into the upper arm's in red.
+    // The upper arm is carried into the forearm's territory in blue; the forearm has nothing to add.
     CHECK(get(r.parts[0].image, 62 - r.parts[0].x, 50 - r.parts[0].y) == kBlue);
-    CHECK(get(r.parts[1].image, 57 - r.parts[1].x, 50 - r.parts[1].y) == kRed);
     CHECK(r.parts[0].extended > 0);
-    CHECK(r.parts[1].extended > 0);
+    CHECK(r.parts[1].extended == 0);
 }
 
 TEST_CASE("split_image: a forearm bent 60 degrees shows no hole at the elbow with extend, and a hole without") {
@@ -161,17 +158,20 @@ TEST_CASE("rig2d.split writes the part PNGs and hands them to the builder") {
     const Image top = read_png(p.file("prefabs/stick.parts/chain_1.png"));
     const Image bottom = read_png(p.file("prefabs/stick.parts/chain_2.png"));
     CHECK(top.height >= 50 + 6);
-    CHECK(bottom.height >= 50 + 6);
+    CHECK(bottom.height == 50 + 2);  // only the parent is carried under its child
     if (r.ok) {
         CHECK(p.exists("prefabs/stick.prefab.json"));
         CHECK(r.result["split"]["extend"] == 6);
         CHECK(r.result["split"]["parts"].size() == 2);
-        CHECK(r.result["split"]["parts"][0]["pixels"].get<long>() + r.result["split"]["parts"][1]["pixels"].get<long>() ==
+        CHECK(r.result["split"]["parts"][0]["pixels"].get<long>() +
+                  r.result["split"]["parts"][1]["pixels"].get<long>() ==
               100 * 10);
     }
 
     // The parts are in the way of a second run until `overwrite`.
-    const Json again = {{"image", "assets/stick.png"}, {"template", "chain"}, {"joints", stick_joints()},
+    const Json again = {{"image", "assets/stick.png"},
+                        {"template", "chain"},
+                        {"joints", stick_joints()},
                         {"out", "prefabs/stick.prefab.json"}};
     CommandResult second = p.call("rig2d.split", again);
     REQUIRE_FALSE(second.ok);
@@ -191,7 +191,8 @@ TEST_CASE("rig2d.split teaches on a wrong joint and writes nothing") {
                                       {"joints", std::move(joints)},
                                       {"out", "prefabs/s.prefab.json"}});
     };
-    CommandResult r = call(Json::array({{{"name", "chain_x"}, {"x", 50}, {"y", 10}}, {{"name", "chain_2"}, {"x", 50}, {"y", 60}}}));
+    CommandResult r =
+        call(Json::array({{{"name", "chain_x"}, {"x", 50}, {"y", 10}}, {{"name", "chain_2"}, {"x", 50}, {"y", 60}}}));
     REQUIRE_FALSE(r.ok);
     CHECK(r.error.dump().find("/joints/0/name") != std::string::npos);
     CHECK(r.error.dump().find("chain_1") != std::string::npos);  // did you mean
