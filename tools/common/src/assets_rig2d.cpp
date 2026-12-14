@@ -193,7 +193,10 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "that bend, IK2D on the legs with their targets (`ik`) and SpringBones2D on tails, ears and hair "
             "(`springs`). A part is matched to a bone by the words in its name, or by `bone`. A part that matches no "
             "bone is listed in `unmatched`; a required bone with no part is an error that says what to add. "
-            "An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs` and `undo`. "
+            "An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs`, `puppet` ({params, "
+            "deformations}: the Puppet2D parameters and how many deformations were written) and `undo`. By default a "
+            "Puppet2D with the template's face and head deformations is added to the root; pass `puppet:false` for "
+            "none. "
             "Details and example: docs/animation/ANIMATION_2D.md, \"Bones and IK\"." FA_COMMAND_DETAILS
             "With no `template` the one most parts fit is used (on a tie the first of the catalog, never "
             "humanoid_front, "
@@ -231,9 +234,13 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                    {"pixelsPerUnit", number("World units are pixels divided by this (default 100).", 1, 10000)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
-                   {"puppet", boolean("Add a Puppet2D on the root with the template's default deformations "
-                                      "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has).",
-                                      true)},
+                   {"puppet",
+                    boolean(
+                        "Add a Puppet2D on the root with the template's default deformations "
+                        "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 "
+                        "moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a "
+                        "front view the head leans the way it slides.",
+                        true)},
                    {"skin",
                     boolean("Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend.", true)},
                    {"pixelArt", boolean("Draw the parts with nearest-neighbour filtering (pixel art).", false)},
@@ -289,8 +296,9 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "segment, so a limb drawn over the body may lose pixels to it near the joint: put each joint on its own "
             "limb. "
             "The part pictures are written before the rig is built and stay if the build fails. Then it "
-            "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`). The answer lists the parts, how many "
-            "pixels "
+            "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`); like it, the root gets a Puppet2D by "
+            "default (the answer's `puppet` is {params, deformations}; `puppet:false` adds none). The answer lists "
+            "the parts, how many pixels "
             "each extension filled, the joints that fall outside the figure and the warnings. Example: "
             "{\"image\":\"assets/"
             "hero.png\",\"template\":\"humanoid_front\",\"joints\":[{\"name\":\"arm_upper_l\",\"x\":210,\"y\":96}],"
@@ -316,14 +324,19 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                    {"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json; the "
                                                   "part PNGs go next to it in a folder named like it.")},
                    {"extend", integer("How deep, in pixels, each parent part is carried under its child across the cut "
-                                      "(default: half the cut's width, at least 4% of the figure's height). Less than "
+                                      "(default: half the cut's width, at least 4% of the figure's height, at most 128 "
+                                      "when automatic; an explicit value goes up to 64). Less than "
                                       "half the width leaves the cut's outer corners open.",
                                       0, 64)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
-                   {"puppet", boolean("Add a Puppet2D on the root with the template's default deformations "
-                                      "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has).",
-                                      true)},
+                   {"puppet",
+                    boolean(
+                        "Add a Puppet2D on the root with the template's default deformations "
+                        "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 "
+                        "moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a "
+                        "front view the head leans the way it slides.",
+                        true)},
                    {"skin", boolean("Add a SpriteSkin to the parts that bend.", true)},
                    {"name", str("The prefab root's name (default: the file's stem).")},
                    {"pixelArt", boolean("The picture is pixel art: no smoothing.", false)},

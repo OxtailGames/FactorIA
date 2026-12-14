@@ -73,6 +73,19 @@ int holes_around(const Image& bent, const Image& original, double jx, double jy,
     return holes;
 }
 
+// Pixels of the picture in the square of half-size `half` around the joint that the bent figure leaves transparent (a square,
+// not a disc: its corners are farther than `half` from the joint).
+int holes_in_box(const Image& bent, const Image& original, double jx, double jy, double half) {
+    int holes = 0;
+    for (int y = 0; y < bent.height; ++y)
+        for (int x = 0; x < bent.width; ++x) {
+            const double dx = x + 0.5 - jx, dy = y + 0.5 - jy;
+            if (std::abs(dx) <= half && std::abs(dy) <= half && get(original, x, y).a > 0 && get(bent, x, y).a == 0)
+                ++holes;
+        }
+    return holes;
+}
+
 }  // namespace
 
 TEST_CASE("split_image: every opaque pixel lands in exactly one part, with its own colour") {
@@ -113,13 +126,13 @@ TEST_CASE(
     for (const int w : {1, 2, 3, 10, 40}) {
         CAPTURE(w);
         const Image img = arm_picture(w);
-        const double radius = w / 2.0 + 1;  // the cut's corners are w / 2 from the joint
+        const double radius = w / 2.0 + 1;  // the half of the square that holds the whole cut, corners included
         const SplitResult automatic = split_image(img, arm_bones());
         const SplitResult asked = split_image(img, arm_bones(), w / 2 + 2);
         for (const double deg : {30.0, -30.0, 60.0, -60.0}) {
             CAPTURE(deg);
-            CHECK(holes_around(bend(automatic, arm_bones(), 120, 100, {0, deg}), img, 60, 50, radius) == 0);
-            CHECK(holes_around(bend(asked, arm_bones(), 120, 100, {0, deg}), img, 60, 50, radius) == 0);
+            CHECK(holes_in_box(bend(automatic, arm_bones(), 120, 100, {0, deg}), img, 60, 50, radius) == 0);
+            CHECK(holes_in_box(bend(asked, arm_bones(), 120, 100, {0, deg}), img, 60, 50, radius) == 0);
         }
         // The rest pose is the picture again, extension or not.
         CHECK(diff_images(bend(automatic, arm_bones(), 120, 100, {0, 0}), img).differingPixels == 0);
@@ -132,6 +145,32 @@ TEST_CASE(
     CHECK(holes_around(bend(none, arm_bones(), 120, 100, {0, -60}), img, 60, 50, 6) > 0);
     const SplitResult thin = split_image(img, arm_bones(), 2);
     CHECK(holes_around(bend(thin, arm_bones(), 120, 100, {0, 60}), img, 60, 50, 6) > 0);
+}
+
+TEST_CASE("split_image: a wide piece on a short bone: the cut still covers its full width, corners included") {
+    // A broad hip (80 px) over a short thigh (20 px): the cut at the thigh's joint is 80 px wide, far more than the search
+    // radius the segments alone give.
+    Image img = make_image(140, 140);
+    fill_rect(img, 30, 20, 80, 40, kBlue);               // the hip, y 20..59
+    fill_rect(img, 30, 60, 80, 20, kRed);                // the thigh, y 60..79
+    fill_rect(img, 30, 80, 80, 40, {40, 170, 60, 255});  // the shin
+    const std::vector<SplitBone> bones = {{"hip", -1, 70, 20}, {"thigh", 0, 70, 60}, {"shin", 1, 70, 80}};
+    const SplitResult r = split_image(img, bones);
+    REQUIRE(r.parts.size() == 3);
+    CHECK(r.parts[0].depth >= 40);  // half of the 80 px cut
+    // every column of the cut carries an extension, up to the outer corners
+    CHECK(get(r.parts[0].image, 31 - r.parts[0].x, 62 - r.parts[0].y).a == 255);
+    CHECK(get(r.parts[0].image, 108 - r.parts[0].x, 62 - r.parts[0].y).a == 255);
+    for (const double deg : {30.0, -30.0}) {
+        CAPTURE(deg);
+        const Image bent = bend(r, bones, 140, 140, {0, deg, 0});
+        // the band along the cut, over its whole width
+        int holes = 0;
+        for (int y = 57; y <= 63; ++y)
+            for (int x = 30; x < 110; ++x)
+                if (get(img, x, y).a > 0 && get(bent, x, y).a == 0) ++holes;
+        CHECK(holes == 0);
+    }
 }
 
 TEST_CASE("split_image: a chain of three bones: each joint turns without a hole, the turned bone carries its child") {

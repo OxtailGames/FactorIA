@@ -7,6 +7,7 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/det_math.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/serialize.h"
@@ -289,8 +290,8 @@ void lay_out(const std::string& projectDir, const Rig2DTemplate& tmpl, std::vect
         double mx = 0, my = 0;
         if (d) {
             const double rad = d->angle * kPi / 180.0;
-            mx = (d->x + 0.5 * d->length * std::cos(rad) / tmpl.aspect) * W;
-            my = (d->y - 0.5 * d->length * std::sin(rad)) * H;
+            mx = (d->x + 0.5 * d->length * det::f64::cos(rad) / tmpl.aspect) * W;
+            my = (d->y - 0.5 * d->length * det::f64::sin(rad)) * H;
         }
         parts[i].x = int(std::lround(mx - items[i].w / 2.0));
         parts[i].y = int(std::lround(my - items[i].h / 2.0));

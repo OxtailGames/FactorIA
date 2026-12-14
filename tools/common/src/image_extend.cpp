@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "fa/core/det_math.h"
+
 namespace fa::assets_detail {
 namespace {
 
@@ -162,7 +164,7 @@ SplitResult split_image(const Image& source, const std::vector<SplitBone>& bones
             v = bones[v].parent;
         }
     }
-    auto seg_length = [&](int i) { return std::hypot(segs[i].bx - segs[i].ax, segs[i].by - segs[i].ay); };
+    auto seg_length = [&](int i) { return det::f64::hypot(segs[i].bx - segs[i].ax, segs[i].by - segs[i].ay); };
     std::vector<std::vector<ExtPixel>> ext(n);
     const int base = out.extend;
     for (int c = 0; c < n; ++c) {
@@ -170,27 +172,38 @@ SplitResult split_image(const Image& source, const std::vector<SplitBone>& bones
         const int p = bones[c].parent;
         const double jx = bones[c].x, jy = bones[c].y;
         if (extend == 0) continue;
-        const double cap = 0.5 * std::min(seg_length(p), seg_length(c)) + 2.0 * base;
-        const int x0 = std::max(0, static_cast<int>(std::floor(jx - cap)) - 1);
-        const int x1 = std::min(W - 1, static_cast<int>(std::ceil(jx + cap)) + 1);
-        const int y0 = std::max(0, static_cast<int>(std::floor(jy - cap)) - 1);
-        const int y1 = std::min(H - 1, static_cast<int>(std::ceil(jy + cap)) + 1);
+        // The cut is searched within `cap` of the joint. A wide piece on a short bone (a broad hip over a short thigh) has a
+        // cut wider than that: while a cut pixel lies at the edge of the search, the search grows by half (at most 8 times,
+        // and never beyond the longer of the two segments plus the margin), so the cut covers the piece's real width.
+        double cap = 0.5 * std::min(seg_length(p), seg_length(c)) + 2.0 * base;
+        const double capMax = std::max(cap, std::max(seg_length(p), seg_length(c)) + 2.0 * base);
         std::vector<std::pair<int, int>> cut;  // the parent's pixels that touch the child's subtree, scan order
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x) {
-                if (out.owner[std::size_t(y) * W + x] != p) continue;
-                const double dx = x + 0.5 - jx, dy = y + 0.5 - jy;
-                if (dx * dx + dy * dy > cap * cap) continue;
-                const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
-                for (int k = 0; k < 4; ++k) {
-                    if (nx[k] < 0 || ny[k] < 0 || nx[k] >= W || ny[k] >= H) continue;
-                    const int o = out.owner[std::size_t(ny[k]) * W + nx[k]];
-                    if (o >= 0 && inSubtree[c][o]) {
-                        cut.emplace_back(x, y);
-                        break;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            cut.clear();
+            double reach = 0;  // the farthest cut pixel from the joint
+            const int x0 = std::max(0, static_cast<int>(std::floor(jx - cap)) - 1);
+            const int x1 = std::min(W - 1, static_cast<int>(std::ceil(jx + cap)) + 1);
+            const int y0 = std::max(0, static_cast<int>(std::floor(jy - cap)) - 1);
+            const int y1 = std::min(H - 1, static_cast<int>(std::ceil(jy + cap)) + 1);
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    if (out.owner[std::size_t(y) * W + x] != p) continue;
+                    const double dx = x + 0.5 - jx, dy = y + 0.5 - jy;
+                    if (dx * dx + dy * dy > cap * cap) continue;
+                    const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
+                    for (int k = 0; k < 4; ++k) {
+                        if (nx[k] < 0 || ny[k] < 0 || nx[k] >= W || ny[k] >= H) continue;
+                        const int o = out.owner[std::size_t(ny[k]) * W + nx[k]];
+                        if (o >= 0 && inSubtree[c][o]) {
+                            cut.emplace_back(x, y);
+                            reach = std::max(reach, std::sqrt(dx * dx + dy * dy));
+                            break;
+                        }
                     }
                 }
-            }
+            if (reach < cap - 1.5 || cap >= capMax) break;
+            cap = std::min(capMax, cap * 1.5);
+        }
         if (cut.empty()) continue;
         // `extend` asked: that depth. Automatic: at least half the cut's width (a cut of w pixels needs w / 2 to cover its outer
         // corners when the child turns), at least the default.
