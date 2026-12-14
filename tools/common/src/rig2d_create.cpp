@@ -362,8 +362,8 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
              "{\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\",\"out\":\"prefabs/"
              "hero.prefab.json\"}.");
     check_arg_keys(kCreate, a, "",
-                   {"out", "template", "image", "parts", "name", "pixelsPerUnit", "ik", "springs", "skin", "pixelArt",
-                    "overwrite"});
+                   {"out", "template", "image", "parts", "name", "pixelsPerUnit", "ik", "springs", "puppet", "skin",
+                    "pixelArt", "overwrite"});
     if (!a.contains("out") || !a["out"].is_string())
         arg_error(kCreate, "/out", "`out` is required: the prefab to write.", "Example: \"prefabs/hero.prefab.json\".");
     // what it writes is judged first, as every writer does (outside the project, .git and .factoria are refused with their own codes)
@@ -380,7 +380,7 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
     for (const char* key : {"template", "name"})
         if (a.contains(key) && !a[key].is_string())
             arg_error(kCreate, std::string("/") + key, "must be a string, got " + describe_json_value(a[key]), "");
-    for (const char* key : {"ik", "springs", "skin", "pixelArt", "overwrite"})
+    for (const char* key : {"ik", "springs", "puppet", "skin", "pixelArt", "overwrite"})
         if (a.contains(key) && !a[key].is_boolean())
             arg_error(kCreate, std::string("/") + key, "must be true or false, got " + describe_json_value(a[key]), "");
     Rig2DBuildOptions options;
@@ -395,6 +395,7 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
     }
     options.ik = a.value("ik", true);
     options.springs = a.value("springs", true);
+    options.puppet = a.value("puppet", true);
     options.skin = a.value("skin", true);
     options.pixelArt = a.value("pixelArt", false);
     options.overwrite = a.value("overwrite", false);

@@ -231,6 +231,9 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                    {"pixelsPerUnit", number("World units are pixels divided by this (default 100).", 1, 10000)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
+                   {"puppet", boolean("Add a Puppet2D on the root with the template's default deformations "
+                                      "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has).",
+                                      true)},
                    {"skin",
                     boolean("Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend.", true)},
                    {"pixelArt", boolean("Draw the parts with nearest-neighbour filtering (pixel art).", false)},
@@ -318,6 +321,9 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                                       0, 64)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
+                   {"puppet", boolean("Add a Puppet2D on the root with the template's default deformations "
+                                      "(headTurn, headTilt, breath, lean, and face parameters for bones the rig has).",
+                                      true)},
                    {"skin", boolean("Add a SpriteSkin to the parts that bend.", true)},
                    {"name", str("The prefab root's name (default: the file's stem).")},
                    {"pixelArt", boolean("The picture is pixel art: no smoothing.", false)},
