@@ -491,12 +491,12 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         Json animator = Json::object({{"columns", sheet.value("columns", 1)}, {"rows", sheet.value("rows", 1)}});
         if (clips.is_array() && !clips.empty() && clips[0].is_object()) animator["clip"] = clips[0].value("name", "");
         const std::size_t slash = out.rfind('/');
-        Json root = Json::object(
+        Json rootEntity = Json::object(
             {{"name", stem.substr(slash == std::string::npos ? 0 : slash + 1)},
              {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
                                           {"Sprite", Json::object({{"texture", plan[0].rel}, {"pixelArt", true}})},
                                           {"SpriteAnimator", animator}})}});
-        prefabDoc = Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
+        prefabDoc = Json::object({{"format", "factoria.prefab/1"}, {"entity", rootEntity}});
     }
     if (prefab) {
         Planned p;
@@ -532,20 +532,26 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
                                     {"date", assets::today()},
                                     {"recipe", recipe}});
 
-    // Writes everything; on a failure puts every file back, so nothing is left half done.
+    // Writes everything; on a failure puts back the files it got to (the first `reached`), so nothing is left half
+    // done and a file it never touched (on Windows, often the one open in another program) is not written again.
+    std::size_t reached = 0;
     auto rollback = [&](const std::string& why, const std::string& hint) {
         bool back = true;
-        for (const FileState& s : before) back = apply_state(projectDir, s).empty() && back;
+        for (std::size_t i = 0; i < reached && i < before.size(); ++i)
+            back = apply_state(projectDir, before[i]).empty() && back;
         fail("failed",
              why + (back ? " The previous files were put back." : " The previous files could not all be put back."),
              hint);
     };
     for (const Planned& p : plan) {
+        ++reached;
         const stdfs::path file = project_write_file(projectDir, p.rel);
         std::string err;
         const bool wrote = p.prefab ? tooling_detail::write_file(file, p.text, &err)
                                     : write_png_with_recipe(file, p.png, recipe, &err);
-        if (!wrote) rollback(err.empty() ? "Cannot write '" + p.rel + "'." : err, "Check that the folder is writable.");
+        if (!wrote)
+            rollback(err.empty() ? "Cannot write '" + p.rel + "'." : err,
+                     "Check that the folder is writable and that the file is not open in another program.");
         auto up = assets::update_entry(p.rel, [&](Json& e) {
             if (!p.sheet.is_null()) e["sheet"] = p.sheet;
             Json merged = provenance;
