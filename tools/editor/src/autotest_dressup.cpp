@@ -63,8 +63,8 @@ void Editor::at_section_D4(AtScript& at) {
             atWaitUntil_ = cond;
         });
     };
-    // No asset load is going on: the editor's engine has no background load of a file left (a file a load still reads cannot be
-    // deleted on Windows, which the undo of a Bake does a few frames after the file was written).
+    // No asset load is going on: the editor's engine has no background load (scene or asset preload) left. A cheap guard: a Bake
+    // starts none, so what keeps the undo of a Bake off the files it just wrote is that the undo runs in a step of its own.
     auto loads_idle = [this]() {
         if (!engine_) return true;
         const auto& loader = engine_->runtime_impl().loader;

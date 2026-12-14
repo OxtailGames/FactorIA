@@ -52,10 +52,6 @@ void Editor::dressup_refresh(const std::string& id, const CharacterAppearance& c
     d.viewKey = key;
     d.viewFrame = uiFrame_;
     d.viewValid = true;
-    if (d.entity != id) {  // another entity: what the last action said was about the one before
-        d.message.clear();
-        d.messageBad = false;
-    }
     d.entity = id;
 }
 
@@ -146,8 +142,8 @@ void Editor::draw_dressup_panel() {
     const bool editing = play_ == PlayState::Edit;
     const Entity e = selected();
     const std::string id = selected_id();
-    if (d.entity !=
-        id) {  // also for an entity without a CharacterAppearance (dressup_refresh only sees the dressed ones)
+    // Another entity (dressed or not): what the last action said was about the one before.
+    if (d.entity != id) {
         d.message.clear();
         d.messageBad = false;
         d.entity = id;

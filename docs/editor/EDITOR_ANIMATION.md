@@ -160,8 +160,9 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   Click selects a marker (a nameless event shows its actions), drag moves it (`anim.move_event`), double click or right click
   renames it, edits its `feel` or deletes it, Delete removes the selected one.
 - **Onion skin.** With **Onion** on, the viewport draws the sprites of the animated entity in the poses before (red) and after
-  (green) the playhead, faded; the numbers set how many poses on each side and how many frames apart. The layers a `CharacterAppearance` makes for itself (transient
-  children, never saved) and the rig art a kit layer covers are not drawn as ghosts.
+  (green) the playhead, faded; the numbers set how many poses on each side and how many frames apart. The layers of a `frames` kit (transient children a
+  `CharacterAppearance` makes, never saved) and the rig art a kit layer covers are not drawn as ghosts; the layers of a `rig`
+  kit are, since they move with the bones.
 - **Record mode.** **REC** turns it on: the viewport gets a red frame and a `REC` label, and the button and the status line of
   the panel say so. While it is on, moving, rotating or scaling a part with the gizmo, or changing an animatable field in the
   Inspector (a number, vector, colour, bool, enum or asset that the scene saves), writes a key at the playhead (`anim.set_keys`)
