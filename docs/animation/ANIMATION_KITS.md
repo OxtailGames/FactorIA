@@ -8,8 +8,10 @@ animation of the kit, so a hat, a shirt and a sword all follow the walk clip of 
 **ramps** and can **hide** other slots (a helmet hides the hair). The same file is read by the game, by the `kit.*` commands
 and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h`.
 
-Status: the file format, its checks and the two rules below (`kit_resolve`, `kit_random`) exist. The runtime
-component that dresses an entity from a kit, the commands and the editor's dress-up panel are in development: see "Commands" at the end.
+Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`) and the commands `kit.random`,
+`kit.check` and `kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The runtime component that
+dresses an entity from a kit, the prefab output and the rig mode of `kit.compose` and the editor's dress-up panel are in
+development.
 
 ## The file
 
@@ -107,13 +109,81 @@ Every problem is reported with the file, the JSON pointer and the fix: a duplica
 does not exist (`/items/2/slot`, with a "did you mean"), a `hides` toward an unknown or its own slot, an unknown `mode`, a
 required slot with no item, a bad colour. `parse_kit` lists them all.
 
-## Commands (in development)
+## Commands
 
-These three are registered and documented, and answer "not implemented yet" until their bodies land:
+All paths are project-relative. A wrong argument is an error with its JSON pointer and the fix.
 
-- `kit.check {path}`: the file, the pictures, and that every item has the grid and the clips of the kit.
-- `kit.random {kit, seed?, count?}`: a random valid appearance.
-- `kit.compose {kit, out, as?, items?, ramps?, random?, seed?, overwrite?}`: bake the chosen items into one sheet
-  (`as: "sheet"`) or build a prefab that wears them (`as: "prefab"`).
+### `kit.random {kit, seed?, count?}`
 
-The component that dresses an entity from a kit at runtime (kit, items, ramps, seed) and the editor's dress-up panel come after them.
+Read-only. The appearance `kit_random` makes from the seed, and the layers it draws (back to front):
+
+```text
+{"kit": "assets/kits/hero.kit.json", "seed": 7}
+```
+
+```text
+{"kit": "assets/kits/hero.kit.json", "seed": 7,
+ "appearance": {"items": {"body": "body_light", "top": "shirt"}, "ramps": {"top": "red"}, "seed": 7},
+ "layers": [{"slot": "body", "item": "body_light", "ramp": ""}, {"slot": "top", "item": "shirt", "ramp": "red"}]}
+```
+
+With `count` (1 to 64) the answer has `appearances`, one per seed (`seed`, `seed+1`...). The same kit and seed give the same
+answer on every machine.
+
+### `kit.check {path}`
+
+Read-only. Lists every problem of the kit with the JSON pointer of the item and what to do, and the warnings. `ok` is true when
+there is no problem (a warning does not change it). `project.validate` runs the same check on every `*.kit.json` of the project,
+so the problems come out with the rest.
+
+- The file itself: the parser's errors (an unknown slot or item, a bad `hides`, a bad colour).
+- Mode `frames`: the base `sheet` and the picture of every item must exist and have a `sheet` entry in `assets.json`; every item
+  must have the grid of the base sheet (columns, rows, cell size, padding), at least its frames, and every clip of the base
+  sheet with the same frames. The problem names the item, the clip and the frames: `Item 'shirt': 'assets/hero/shirt.png' has no
+  clip 'walk' (frames 2-3 of the base sheet).` (`/items/1/sheet`).
+- Mode `rig`: the `rig` prefab must exist, every key of `parts` must be a bone of it (`/items/0/parts/hed`: "not a bone", with a
+  "did you mean") and every picture must exist.
+- Warning: an item with `ramps` whose art is neither grey nor in the colours of one of its ramps. The recolour looks at the
+  lightness only, so such art comes out in odd colours. Draw recolourable items in greys, or in the tones of one ramp.
+
+```text
+{"path": "assets/kits/hero.kit.json"}
+```
+
+```text
+{"path": "assets/kits/hero.kit.json", "mode": "frames", "ok": false, "slots": 4, "items": 4, "warnings": [],
+ "problems": [{"pointer": "/items/1/sheet",
+               "message": "Item 'shirt': 'assets/hero/shirt.png' has no clip 'walk' (frames 2-3 of the base sheet).",
+               "hint": "Add the clip to the `sheet` entry of the item in assets.json, with the same frames."}]}
+```
+
+### `kit.compose {kit, out, as?, items?, ramps?, random?, seed?, overwrite?}`
+
+Bakes a kit of mode `frames` into one sprite sheet (`as: "sheet"`, the default). The appearance is `items` (slot to item;
+`""` leaves the slot empty) and `ramps` (slot to ramp name), or, with `random: true`, `kit_random(seed)` with `items` and `ramps`
+applied on top. A required slot left out takes its default and `hides` applies, as in `kit_resolve`. Each visible item is
+recoloured by its ramp (`kit_ramp_color`, the same colours as the live character), then the layers are stacked in slot order
+with alpha-over in sRGB, frame by frame (every item has the size and grid of the base sheet, so the whole picture is stacked at
+once). The alpha-over is integer arithmetic; the recolour goes through OKLab in floating point and its ramp index is rounded, so the bytes can differ between machines only on a pixel exactly on the boundary between two ramp steps.
+
+```text
+{"kit": "assets/kits/hero.kit.json", "items": {"top": "shirt", "hair": "hair_short"},
+ "ramps": {"top": "red", "hair": "brown"}, "out": "assets/hero_red.png"}
+```
+
+It writes the PNG `out` and the `sheet` entry of `out` in `assets.json`: the base sheet's grid and clips, copied, so the result
+plays with the same `SpriteAnimator` clips. The entry has a provenance (`kind: "kit"`, `origin: "original"`; `ai` is true when
+any picture it was made of is AI-made) and a recipe (the kit, the resolved appearance with every slot and ramp, the seed, and the
+pictures it read), so `assets.regenerate` remakes the sheet after the kit or its pictures change. The answer has `layers`
+(what was drawn), `hidden`, `appearance`, `sheet` and `undo`: a `kit.restore` call that puts back the old picture and entry, or
+deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it). An existing `out` needs `overwrite: true`.
+
+`as: "prefab"` and kits of mode `rig` answer `unavailable` with a hint: they come in a later package.
+
+### `kit.restore {path, png, entry}`
+
+The undo of `kit.compose`; use the `undo` it returned as it is. `png` is the base64 of the old picture (null deletes the file)
+and `entry` the old `assets.json` entry (null removes it). It returns its own `undo`, which redoes the change.
+
+The component that dresses an entity from a kit at runtime (kit, items, ramps, seed) and the editor's dress-up panel are separate
+pieces.

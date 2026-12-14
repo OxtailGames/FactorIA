@@ -14,6 +14,7 @@ Older versions, one file per minor version with its patch releases: [0.60](chang
 - Editor: Auto-rig in the Bone tools and "Generate a clip" in the Animation 2D panel.
 - `anim2d.generate`: `attack`'s `side` defaults to `left` (the near arm of `humanoid_side`); hand IK targets follow the shoulder in every kind; a front view without IK does not fold the legs in `jump`, `attack`, `hit` and `death`; the provenance has `kind: "anim2d"` and clips made with `ai: true` are listed in the "2D animation" category of the AI declaration.
 - Docs: ANIMATION_2D.md covers part-name matching, `rig2d.split` and `Puppet2D`; the AI guide has a new recipe, 9.25.4, that takes a drawn character to an animated one.
+- Character kits: `kit.random` (a valid appearance from a seed), `kit.check` (missing pictures, other grids, missing clips and frames per item, parts that are not bones, art that a colour ramp would recolour badly; `project.validate` lists the same for every `*.kit.json`) and `kit.compose` (bakes the chosen items of a `frames` kit into one sprite sheet with the base sheet's clips, recoloured by ramp, with a recipe so `assets.regenerate` remakes it, and `kit.restore` as its undo). Provenance `kind` has a new value, `kit`. See docs/animation/ANIMATION_KITS.md.
 
 ## 0.61.0
 

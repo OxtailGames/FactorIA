@@ -42,6 +42,7 @@ std::string category_of(const std::string& path, const Json& provenance) {
     for (std::size_t i = 0; i < std::size(kKinds); ++i) {
         if (kind == kKinds[i]) return kCategories[i];
     }
+    if (kind == "kit") return kCategories[0];  // a sprite sheet baked from the layers of a character kit
     switch (assets::kind_of(path)) {
         case assets::AssetKind::Texture: return kCategories[0];
         case assets::AssetKind::Model: return kCategories[4];
