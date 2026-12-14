@@ -237,7 +237,7 @@ others, and an `IK2D` target the bones cannot reach in some poses. A clip with a
 `anim2d.generate {rig, kind, params?, out, overwrite?}` writes a clip made from a rig's own proportions (a prefab made by
 `rig2d.create`, "Rigging from parts" below), so a character with bones and no hand-keyed animation moves in one call. `anim2d.generators`
 lists the kinds with their parameters. Every key is an absolute value (the bone's rest value plus an offset), rotations stay inside the
-bones' limits, the same call writes the same bytes, and the clip records how it was made in `generated`, so `assets.regenerate`
+bones' limits, the same call writes the same bytes, and the clip records how it was made in `generated` (its provenance has `kind: "anim2d"`, and a clip made with `ai: true` is listed in the "2D animation" category of the AI declaration), so `assets.regenerate`
 remakes it when the rig changes and the undo (`anim.restore`) puts the old file back.
 
 The kinds that play once (`loop` false) are the actions, for the templates `humanoid_side`, `humanoid_front`, `quadruped` and `bird` (a
@@ -246,13 +246,13 @@ The kinds that play once (`loop` false) are the actions, for the templates `huma
 | Kind | What it does | Parameters |
 |---|---|---|
 | `jump` | Crouch (hips down, knees bent), take off with the legs extended and the arms up, hang in the air, land with a cushion and come back to the rest pose. | `height` (hips rise, in leg lengths, default 0.6), `crouch` (in leg lengths, 0.25). The height reached, in world units, is `generated.jumpHeight`. |
-| `attack` | Wind up, strike and recover. A humanoid strikes with one arm (the torso and the hips go with it, the other arm balances); a quadruped and a bird strike with the neck and head. Ends in the rest pose. | `swing` (degrees, 100), `side` (`left` or `right`, the humanoid's striking arm). |
+| `attack` | Wind up, strike and recover. A humanoid strikes with one arm (the torso and the hips go with it, the other arm balances); a quadruped and a bird strike with the neck and head. Ends in the rest pose. | `swing` (degrees, 100), `side` (`left` or `right`, the humanoid's striking arm; default `left`, which in `humanoid_side` is the near arm). |
 | `hit` | A short recoil of the hips, spine and head (the head lags) and back to the rest pose. | `force` (1), `from` (`front` pushes the body back, `back` forwards). |
 | `death` | A stagger, then the fall to the ground with a small bounce; the last key stays, the clip does not return to the rest pose. | `direction` (`forward` or `backward`). |
 
 A foot on the ground keeps its `IK2D` target in a jump: the hips never rise above the rest height while it is planted, and when the
 hips move sideways (attack, hit) they sink as far as the leg's reach needs. A rig without IK gets its legs folded by rotation
-instead. A front view (`humanoid_front`) has no sideways movement of the feet: its arms raise outwards and chop, and it buckles and
+instead; a `humanoid_front` without IK does not fold its legs in `jump`, `attack`, `hit` or `death`. When the arms have `IK2D` hand targets, the targets follow the shoulder (hips, spine and chest) in every kind. A front view (`humanoid_front`) has no sideways movement of the feet: its arms raise outwards and chop, and it buckles and
 rolls in a death. `idle`, `breath`, `blink`, `walk` and `run` are the kinds that loop (blink plays once).
 `swing` of `attack` is ignored in `humanoid_front` (the arm always goes up and chops the same way); it sets the arc of the strike in the side views.
 
@@ -528,8 +528,8 @@ on the legs with their target entities, and `SpringBones2D` on tails, ears and h
 (x, y: the picture's top-left corner in the figure, y down); `image` is a layered image document (each visible pixel layer
 is a part) or a folder of PNGs, which the template lays out and orders (far-side limbs, tail and cape, body, near-side
 limbs, head in front). A part may also give `bone` (when its name does not say which), `pivot` and `layer`; `skin`,
-`pixelArt` and `name` are options. Without `template`, the one most part names fit is used; on a tie the first of the
-catalog wins (humanoid_front never does) and a warning says so. The prefab root sits at the bottom centre of the figure and
+`pixelArt` and `name` are options. Without `template`, the one most part names fit is used; on a tie the one with fewer bones left without a part wins, then the first of the
+catalog (humanoid_front never does), and a warning says so. The prefab root sits at the bottom centre of the figure and
 world units are pixels divided by `pixelsPerUnit` (default 100). The joint of a bone is the part's `pivot`, else the centre
 of where the visible pixels of the part overlap its parent's (an overlap of 60% or more of the part is ignored), else the
 template's place. A part that matches no bone is listed in
@@ -552,7 +552,7 @@ the template lists (`rig2d.templates`): a whole-name match wins; else a listed w
 side view puts a name with no side on the near (`_l`) limb. A `bone` on the part skips all this. Two limits to know:
 
 - The template is chosen from the names only, never from the shape of the pictures: the one that fits most names wins, and on a tie
-  the first of the catalog does. A character lying down, or a quadruped standing on two legs, has the same names as an upright
+  the one with fewer bones left uncovered, then the first of the catalog (`rig2d.split` decides its template from the joint names the same way). A character lying down, or a quadruped standing on two legs, has the same names as an upright
   humanoid or a four-legged animal, so it is not told apart: pass `template`, and expect the template's rest angles and limits to
   be those of the pose it names, so draw the figure in that pose.
 - Names the template does not know go to `unmatched` and are not built; a required bone with no part is an error.
@@ -568,7 +568,7 @@ own limb (a limb drawn over the body loses pixels to it near the joint). Each pa
 
 So that a bent joint shows no hole, every parent part is extended under its child: the edge colours of the picture continue past
 the whole cut, and the parent is drawn behind the child. The depth is `extend` pixels (0 to 64) when given; otherwise automatic:
-the larger of 4% of the picture's height and half the cut's width plus 1, never more than 128 pixels. The part pictures are
+the larger of 4% of the figure's height (the opaque rows, at least 2) and half the cut's width plus 1, never more than 128 pixels. The part pictures are
 written before the rig is built and stay if the build fails. The answer lists the parts, how many pixels each extension filled, the
 joints outside the figure and the warnings.
 
@@ -586,8 +586,9 @@ into offsets of the bones' transforms, so a clip, a timeline or a script drives 
 
 The parameters are ordinary float fields (`scene.set_component`, a clip track `{"path": "", "component": "Puppet2D", "field": "headTurn"}` when the Animator sits on the puppet's root, `entity.get("Puppet2D").headTurn = 1`);
 the range is only where the generated table has keys (a value outside the keys holds the last one). In the table
-`rig2d.create` writes, `headTurn` +1 rotates the head by -6 degrees (clockwise, towards the front of a `humanoid_side`) and in the
-front view slides the head and face parts towards the LEFT of the picture (-x), so -1 is the right; `headTilt` +1 is -10 degrees;
+`rig2d.create` writes, in a `humanoid_side`, `headTurn` +1 rotates the head by -6 degrees (clockwise: the character, facing +x, looks to
+ITS right); in a `humanoid_front`, +1 slides the head and face parts towards -x (the character's right, the left of the picture)
+and -1 towards +x, and the head's rotation goes to the same side as the slide. `headTilt` +1 is -10 degrees;
 `lean` +1 is -8 degrees on the spine; `breath` 1 scales the chest by 1.03.
 
 `deformations` is the table, a JSON array. Each entry says what one parameter does to one bone:
@@ -609,7 +610,7 @@ between the two keys around the parameter's value, and a value outside the keys 
 - A bone that `IK2D` turns (any bone of a chain), a `SpringBones2D` chain swings, or another `Puppet2D` deforms is a CONFLICT: the
   later system would overwrite the result, so the entry is left out and reported. Deform the parent of the chain or move the IK
   target. An unknown parameter or bone, or a bad key, is left out too, with a message that names the JSON pointer, what is wrong and a
-  "did you mean". `factoria validate` reports each one as a warning (`/components/Puppet2D/deformations`).
+  "did you mean". `factoria validate` reports each one as a warning at the entry's pointer (`/components/Puppet2D/deformations/<i>/bone`), and also two `Puppet2D` that deform the same bone, which only a running game would find. A `Puppet2D` that comes from a prefab is reported in the prefab file, not in each scene that places it.
 - A deactivated puppet, or one whose component is removed, gives its bones their animated pose back.
 - There are no `puppet2d.*` commands: edit `deformations` and the parameters with the component commands (`scene.set_component`,
   `scene.add_component`) like any component. Only `+ - * /` are used, so the same scene gives the same bits everywhere.
