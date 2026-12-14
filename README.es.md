@@ -172,7 +172,7 @@ español de esta página y de la guía de primeros pasos ([docs/i18n/es/GETTING_
 Temas, una página cada uno (en inglés):
 
 - Arte 2D y 3D: [docs/ASSETS.md](docs/ASSETS.md), [docs/IMAGES.md](docs/IMAGES.md), [docs/VECTOR.md](docs/VECTOR.md), [docs/MODELING.md](docs/MODELING.md), [docs/RIGGING.md](docs/RIGGING.md), [docs/ANIMATION.md](docs/ANIMATION.md).
-- Aspecto y sensación: [docs/PARTICLES.md](docs/PARTICLES.md), [docs/EFFECTS.md](docs/EFFECTS.md), [docs/GAME_FEEL.md](docs/GAME_FEEL.md), [docs/SHADERS.md](docs/SHADERS.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/UPSCALING.md](docs/UPSCALING.md), [docs/LATENCY.md](docs/LATENCY.md), [docs/FRAME_GENERATION.md](docs/FRAME_GENERATION.md), [docs/RAY_TRACING.md](docs/RAY_TRACING.md).
+- Aspecto y sensación: [docs/PARTICLES.md](docs/PARTICLES.md), [docs/EFFECTS.md](docs/EFFECTS.md), [docs/GAME_FEEL.md](docs/GAME_FEEL.md), [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md), [docs/SHADERS.md](docs/SHADERS.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/UPSCALING.md](docs/UPSCALING.md), [docs/LATENCY.md](docs/LATENCY.md), [docs/FRAME_GENERATION.md](docs/FRAME_GENERATION.md), [docs/RAY_TRACING.md](docs/RAY_TRACING.md).
 - Sonido: [docs/SOUND.md](docs/SOUND.md), [docs/MUSIC.md](docs/MUSIC.md).
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (varios idiomas: tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md), [docs/UI.md](docs/UI.md) (movimiento declarado de la UI).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion, ids de línea, localización, voz y el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas de datos tipadas en `*.table.json`).

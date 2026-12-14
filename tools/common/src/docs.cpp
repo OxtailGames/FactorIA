@@ -272,6 +272,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"finishing", "From playable to ready for a store: polish, settings, accessibility, checks.",
          aud({kGameAi, kUser})},
         {"first-game-with-ai", "Tutorial for a person: make a first game by talking to an AI.", aud({kUser})},
+        {"game-design",
+         "Game design for an AI: core loop, onboarding, feedback, pacing, agency, retry, scope, and the numbers that "
+         "check them.",
+         aud({kGameAi})},
         {"game-feel", "Shake, hit-stop, flash, knockback, squash and stretch.", aud({kGameAi})},
         {"getting-started", "Install FactorIA, create a project and run it.", aud({kUser})},
         {"hooks",
