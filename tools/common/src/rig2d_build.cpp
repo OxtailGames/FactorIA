@@ -83,8 +83,7 @@ std::vector<std::string> nearest_names(const std::string& name, const std::vecto
                                        std::size_t count) {
     std::vector<std::pair<std::size_t, std::string>> scored;
     for (const std::string& c : candidates) scored.emplace_back(edit_distance(name, c), c);
-    std::stable_sort(scored.begin(), scored.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> out;
     for (std::size_t i = 0; i < scored.size() && i < count; ++i) out.push_back(scored[i].second);
     return out;
@@ -187,7 +186,8 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
             const Rig2DBoneDef& d = tmpl.bones[std::size_t(tmpl.index(missing[i]))];
             hint += std::format("'{}' is a part named with one of: {}. ", d.name, names_of(d.words, 6));
             const std::string near = closest_match(d.name, partNames);
-            if (!near.empty()) hint += std::format("Did you mean the part '{}'? Give it `bone: \"{}\"`. ", near, d.name);
+            if (!near.empty())
+                hint += std::format("Did you mean the part '{}'? Give it `bone: \"{}\"`. ", near, d.name);
         }
         if (unmatched.size() > 0) {
             std::vector<std::string> un;
@@ -196,8 +196,9 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
         }
         hint += "Add the missing parts, or choose another template (rig2d.templates lists them).";
         fail("invalid_argument",
-             std::format("rig2d.create: the '{}' template needs a part for {} bone(s) that none of the {} part(s) is: {}.",
-                         tmpl.id, missing.size(), parts.size(), names_of(missing)),
+             std::format(
+                 "rig2d.create: the '{}' template needs a part for {} bone(s) that none of the {} part(s) is: {}.",
+                 tmpl.id, missing.size(), parts.size(), names_of(missing)),
              hint);
     }
 
@@ -209,8 +210,9 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
         bool first = true;
         for (const Node& n : nodes) {
             if (n.part < 0) continue;
-            box = first ? n.ink : IRect{std::min(box.x0, n.ink.x0), std::min(box.y0, n.ink.y0),
-                                        std::max(box.x1, n.ink.x1), std::max(box.y1, n.ink.y1)};
+            box = first ? n.ink
+                        : IRect{std::min(box.x0, n.ink.x0), std::min(box.y0, n.ink.y0), std::max(box.x1, n.ink.x1),
+                                std::max(box.y1, n.ink.y1)};
             first = false;
         }
     }
@@ -329,8 +331,8 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
         const Node& n = nodes[std::size_t(idx)];
         const Rig2DPart& p = parts[std::size_t(n.part)];
         Json comps = Json::object();
-        comps["Transform"] = Json::object(
-            {{"position", arr3(n.local.x, n.local.y, 0)}, {"rotation", arr3(0, 0, n.localRotation)}});
+        comps["Transform"] =
+            Json::object({{"position", arr3(n.local.x, n.local.y, 0)}, {"rotation", arr3(0, 0, n.localRotation)}});
         Json bone = Json::object({{"length", n.length}});
         const double lo = n.localRotation + n.def->minAngle, hi = n.localRotation + n.def->maxAngle;
         if (hi - lo < 360.0) {
@@ -384,7 +386,9 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
 
     std::string rootName = options.name;
     if (rootName.empty()) {
-        rootName = stdfs::path(prefabRel).filename().string();
+        // cut the UTF-8 text itself: a path round trip through std::string is code-page dependent on Windows
+        const std::size_t slash = prefabRel.rfind('/');
+        rootName = prefabRel.substr(slash == std::string::npos ? 0 : slash + 1);
         rootName = rootName.substr(0, rootName.size() - std::string(".prefab.json").size());
     }
     Json rootKids = Json::array();
@@ -401,9 +405,10 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
                  {"components", Json::object({{"Transform", Json::object({{"position", arr3(tip.x, tip.y, 0)}})}})}}));
         }
     }
-    Json root = Json::object({{"name", rootName},
-                              {"components", Json::object({{"Transform", Json::object({{"position", arr3(0, 0, 0)}})}})},
-                              {"children", rootKids}});
+    Json root =
+        Json::object({{"name", rootName},
+                      {"components", Json::object({{"Transform", Json::object({{"position", arr3(0, 0, 0)}})}})},
+                      {"children", rootKids}});
     Json prefab = Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
     std::string err;
     if (!tooling_detail::write_file(prefabAbs, dump_scene_json(prefab), &err))
@@ -435,13 +440,14 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
     result["skippedBones"] = std::move(skipped);
     result["ik"] = Json(ikTargets);
     result["springs"] = Json(springRoots);
-    result["figure"] = Json::object({{"box", Json::array({round2(box.x0), round2(box.y0), round2(bw), round2(bh)})},
-                                     {"pixelsPerUnit", ppu}});
+    result["figure"] = Json::object(
+        {{"box", Json::array({round2(box.x0), round2(box.y0), round2(bw), round2(bh)})}, {"pixelsPerUnit", ppu}});
     Json warnings = Json::array();
     if (result["unmatched"].size() > 0)
-        warnings.push_back(std::format("{} part(s) matched no bone and are not in the rig: see `unmatched` (name the part "
-                                       "with the words rig2d.templates lists, or give it `bone`).",
-                                       result["unmatched"].size()));
+        warnings.push_back(
+            std::format("{} part(s) matched no bone and are not in the rig: see `unmatched` (name the part "
+                        "with the words rig2d.templates lists, or give it `bone`).",
+                        result["unmatched"].size()));
     if (fromTemplate > 0)
         warnings.push_back(std::format("{} joint(s) were placed where the template puts them, not where parts overlap "
                                        "(`jointFrom: \"template\"` in `bones`): give a `pivot` to place them exactly.",
@@ -450,7 +456,7 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
     result["nextSteps"] = Json::array(
         {"Rotate a bone with Transform.rotation.z (anim.pose and anim.filmstrip show a pose), or make a clip with "
          "anim2d.generate {\"rig\":\"" +
-         prefabRel + "\",\"kind\":\"walk\"}.",
+             prefabRel + "\",\"kind\":\"walk\"}.",
          "Each part's picture is on the child entity named <bone>_art; the bones are the entities with a Bone2D."});
     return result;
 }

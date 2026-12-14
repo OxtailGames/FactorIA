@@ -502,8 +502,13 @@ pick each bone), a child `<bone>_art` of each bone with the `Sprite` (pivot at t
 `SpriteSkin` on the parts whose bone continues into another, the template's angle limits (around the rest angle), `IK2D`
 on the legs with their target entities, and `SpringBones2D` on tails, ears and hair. `parts` lists `{name, image, x, y}`
 (x, y: the picture's top-left corner in the figure, y down); `image` is a layered image document (each visible pixel layer
-is a part) or a folder of PNGs, which the template lays out. The joint of a bone is the part's `pivot`, else the centre of
-where the part overlaps its parent's picture, else the template's place. A part that matches no bone is listed in
+is a part) or a folder of PNGs, which the template lays out and orders (far-side limbs, tail and cape, body, near-side
+limbs, head in front). A part may also give `bone` (when its name does not say which), `pivot` and `layer`; `skin`,
+`pixelArt` and `name` are options. Without `template`, the one most part names fit is used; on a tie the first of the
+catalog wins (humanoid_front never does) and a warning says so. The prefab root sits at the bottom centre of the figure and
+world units are pixels divided by `pixelsPerUnit` (default 100). The joint of a bone is the part's `pivot`, else the centre
+of where the visible pixels of the part overlap its parent's (an overlap of 60% or more of the part is ignored), else the
+template's place. A part that matches no bone is listed in
 `unmatched`; a required bone with no part is an error that names the part to add. Hand IK is not added. `overwrite`
 replaces the whole prefab, and the `undo` it returns is a `rig2d.restore` call.
 

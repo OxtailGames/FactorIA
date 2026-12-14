@@ -52,7 +52,8 @@ std::vector<Rig2DPart> parts_from_list(const std::string& projectDir, const Json
         arg_error(kCreate, "/parts", "must be a non-empty array of {name, image, x, y}.",
                   "Example: [{\"name\":\"head\",\"image\":\"assets/hero/head.png\",\"x\":120,\"y\":10}].");
     if (list.size() > kMaxParts)
-        arg_error(kCreate, "/parts", std::format("{} parts is more than a rig has (at most {}).", list.size(), kMaxParts),
+        arg_error(kCreate, "/parts",
+                  std::format("{} parts is more than a rig has (at most {}).", list.size(), kMaxParts),
                   "A template has at most thirty bones: give one part per bone.");
     std::vector<Rig2DPart> out;
     int withXY = 0;
@@ -71,7 +72,8 @@ std::vector<Rig2DPart> parts_from_list(const std::string& projectDir, const Json
         if (!j.contains("image") || !j["image"].is_string())
             arg_error(kCreate, ptr + "/image", "is required: the part's PNG, project-relative.",
                       "Example: \"assets/hero/arm.png\".");
-        p.image = project_rel(projectDir, kCreate, ptr + "/image", j["image"].get<std::string>(), "assets/hero/arm.png");
+        p.image =
+            project_rel(projectDir, kCreate, ptr + "/image", j["image"].get<std::string>(), "assets/hero/arm.png");
         if (j.contains("bone")) {
             if (!j["bone"].is_string())
                 arg_error(kCreate, ptr + "/bone", "must be a bone name.", "Example: \"arm_upper_l\".");
@@ -84,10 +86,12 @@ std::vector<Rig2DPart> parts_from_list(const std::string& projectDir, const Json
         long n = 0;
         if (hasX) {
             if (!whole_number(j["x"], -kMaxPixel, kMaxPixel, n))
-                arg_error(kCreate, ptr + "/x", "must be a whole number of pixels from -100000 to 100000.", "Example: 120.");
+                arg_error(kCreate, ptr + "/x", "must be a whole number of pixels from -100000 to 100000.",
+                          "Example: 120.");
             p.x = int(n);
             if (!whole_number(j["y"], -kMaxPixel, kMaxPixel, n))
-                arg_error(kCreate, ptr + "/y", "must be a whole number of pixels from -100000 to 100000.", "Example: 40.");
+                arg_error(kCreate, ptr + "/y", "must be a whole number of pixels from -100000 to 100000.",
+                          "Example: 40.");
             p.y = int(n);
             ++withXY;
         }
@@ -96,12 +100,14 @@ std::vector<Rig2DPart> parts_from_list(const std::string& projectDir, const Json
             if (!pv.is_array() || pv.size() != 2 || !pv[0].is_number() || !pv[1].is_number() ||
                 !std::isfinite(pv[0].get<double>()) || !std::isfinite(pv[1].get<double>()) ||
                 std::abs(pv[0].get<double>()) > kMaxPixel || std::abs(pv[1].get<double>()) > kMaxPixel)
-                arg_error(kCreate, ptr + "/pivot", "must be [x, y], the joint in figure pixels.", "Example: [150, 96].");
+                arg_error(kCreate, ptr + "/pivot", "must be [x, y], the joint in figure pixels.",
+                          "Example: [150, 96].");
             p.pivot = std::make_pair(pv[0].get<double>(), pv[1].get<double>());
         }
         if (j.contains("layer")) {
             if (!whole_number(j["layer"], -100000, 100000, n))
-                arg_error(kCreate, ptr + "/layer", "must be a whole number from -100000 to 100000.", "Higher draws in front.");
+                arg_error(kCreate, ptr + "/layer", "must be a whole number from -100000 to 100000.",
+                          "Higher draws in front.");
             p.layer = int(n);
         } else {
             p.layer = int(i);
@@ -109,8 +115,9 @@ std::vector<Rig2DPart> parts_from_list(const std::string& projectDir, const Json
         out.push_back(std::move(p));
     }
     if (withXY != 0 && withXY != int(out.size()))
-        arg_error(kCreate, "/parts", std::format("{} of {} parts have x and y and the others do not.", withXY, out.size()),
-                  "Give x and y to every part (a layered document has them), or to none: then the template lays them out.");
+        arg_error(
+            kCreate, "/parts", std::format("{} of {} parts have x and y and the others do not.", withXY, out.size()),
+            "Give x and y to every part (a layered document has them), or to none: then the template lays them out.");
     positioned = withXY != 0;
     return out;
 }
@@ -141,9 +148,11 @@ void layers_of(const Json& layers, int offX, int offY, std::vector<Rig2DPart>& o
     }
 }
 
-std::vector<Rig2DPart> parts_from_document(const std::string& projectDir, const std::string& rel, std::vector<std::string>& warnings) {
+std::vector<Rig2DPart> parts_from_document(const std::string& projectDir, const std::string& rel,
+                                           std::vector<std::string>& warnings) {
     auto text = tooling_detail::read_file(project_file(projectDir, rel));
-    if (!text) arg_error(kCreate, "/image", std::format("'{}' cannot be read.", rel), "Import the PSD first (assets.import).");
+    if (!text)
+        arg_error(kCreate, "/image", std::format("'{}' cannot be read.", rel), "Import the PSD first (assets.import).");
     auto doc = parse_json(*text, rel);
     if (!doc.ok() || !doc->is_object() || !doc->contains("layers"))
         arg_error(kCreate, "/image",
@@ -156,15 +165,17 @@ std::vector<Rig2DPart> parts_from_document(const std::string& projectDir, const 
     if (!skipped.empty()) {
         std::string list;
         for (std::size_t i = 0; i < skipped.size() && i < 8; ++i) list += (i ? ", " : "") + skipped[i];
-        warnings.push_back(std::format("{} layer(s) of '{}' are not pictures (only pixel layers with a `source` PNG are "
-                                       "parts) and were left out: {}.",
-                                       skipped.size(), rel, list));
+        warnings.push_back(
+            std::format("{} layer(s) of '{}' are not pictures (only pixel layers with a `source` PNG are "
+                        "parts) and were left out: {}.",
+                        skipped.size(), rel, list));
     }
     if (out.empty())
         arg_error(kCreate, "/image", std::format("'{}' has no visible pixel layers.", rel),
                   "Each visible layer with a picture is one part.");
     if (out.size() > kMaxParts)
-        arg_error(kCreate, "/image", std::format("{} layers is more than a rig has (at most {}).", out.size(), kMaxParts),
+        arg_error(kCreate, "/image",
+                  std::format("{} layers is more than a rig has (at most {}).", out.size(), kMaxParts),
                   "Hide or merge the layers that are not parts.");
     for (std::size_t i = 0; i < out.size(); ++i)
         out[i].image = project_rel(projectDir, kCreate, std::format("/image (layer '{}')", out[i].name), out[i].image,
@@ -185,7 +196,8 @@ std::vector<Rig2DPart> parts_from_folder(const std::string& projectDir, const st
         arg_error(kCreate, "/image", std::format("the folder '{}' has no PNG files.", rel),
                   "One PNG per part, named after its bone: arm_upper_l.png, head.png.");
     if (files.size() > kMaxParts)
-        arg_error(kCreate, "/image", std::format("{} pictures is more than a rig has (at most {}).", files.size(), kMaxParts),
+        arg_error(kCreate, "/image",
+                  std::format("{} pictures is more than a rig has (at most {}).", files.size(), kMaxParts),
                   "Keep one picture per part.");
     std::vector<Rig2DPart> out;
     for (const std::string& f : files) {
@@ -222,18 +234,30 @@ Fit fit_of(const Rig2DTemplate& t, const std::vector<Rig2DPart>& parts) {
 }
 
 // The template that most parts are a bone of; on a tie the one that lacks fewer bones, then the first of the catalog.
-const Rig2DTemplate& pick_template(const std::vector<Rig2DPart>& parts) {
+const Rig2DTemplate& pick_template(const std::vector<Rig2DPart>& parts, std::string& tieWarning) {
     Fit best;
+    std::vector<Fit> fits;
     for (const Rig2DTemplate& t : rig2d_templates()) {
         const Fit f = fit_of(t, parts);
+        fits.push_back(f);
         if (!best.tmpl || f.matched > best.matched || (f.matched == best.matched && f.missing < best.missing)) best = f;
+    }
+    if (best.tmpl && best.matched > 0) {
+        std::string tied;
+        for (const Fit& f : fits)
+            if (f.tmpl != best.tmpl && f.matched == best.matched && f.missing == best.missing)
+                tied += (tied.empty() ? "" : ", ") + f.tmpl->id;
+        if (!tied.empty())
+            tieWarning = std::format("The parts fit '{}' as well as {}: the first of the catalog was chosen ('{}'; "
+                                     "humanoid_front is never picked on a tie). Pass `template` to choose.",
+                                     best.tmpl->id, tied, best.tmpl->id);
     }
     if (!best.tmpl || best.matched == 0) {
         std::string names;
         for (const Rig2DPart& p : parts) names += (names.empty() ? "" : ", ") + p.name;
-        fail("invalid_argument",
-             std::format("rig2d.create: no part name ({}) matches a bone of any template.", names),
-             "Name the parts with the words rig2d.templates {\"template\":\"humanoid_side\"} lists (head, upper arm, thigh...), "
+        fail("invalid_argument", std::format("rig2d.create: no part name ({}) matches a bone of any template.", names),
+             "Name the parts with the words rig2d.templates {\"template\":\"humanoid_side\"} lists (head, upper arm, "
+             "thigh...), "
              "or give each part `bone`.");
     }
     return *best.tmpl;
@@ -273,8 +297,33 @@ void lay_out(const std::string& projectDir, const Rig2DTemplate& tmpl, std::vect
     }
 }
 
-Json provenance_of(const std::string& projectDir, const Json& args, const std::string& prefabRel, const Rig2DTemplate& tmpl,
-                   const std::vector<Rig2DPart>& parts, const std::string& source) {
+// A folder has no layer order: far-side limbs go behind, then the tail and cape, the body, the near-side limbs, and the head in front;
+// ties keep the template's order. (The right side is the far one in a side view.)
+void order_layers(const Rig2DTemplate& tmpl, std::vector<Rig2DPart>& parts) {
+    auto rank = [&](const Rig2DPart& p) {
+        const Rig2DBoneDef* d = !p.bone.empty() ? tmpl.find(p.bone) : match_part_to_bone(tmpl, p.name);
+        if (!d) return std::pair<int, int>{2, 1 << 20};
+        int r = 2;
+        if (d->role.rfind("tail", 0) == 0 || d->role.rfind("cape", 0) == 0)
+            r = 0;
+        else if (d->role.rfind("head", 0) == 0 || d->role.rfind("ear", 0) == 0 || d->role.rfind("hair", 0) == 0 ||
+                 d->role.rfind("jaw", 0) == 0)
+            r = 4;
+        else if (d->side == Rig2DSide::Right)
+            r = 1;
+        else if (d->side == Rig2DSide::Left)
+            r = 3;
+        return std::pair<int, int>{r, tmpl.index(d->name)};
+    };
+    std::vector<std::size_t> order(parts.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return rank(parts[a]) < rank(parts[b]); });
+    for (std::size_t k = 0; k < order.size(); ++k) parts[order[k]].layer = int(k);
+}
+
+Json provenance_of(const std::string& projectDir, const Json& args, const std::string& prefabRel,
+                   const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& parts, const std::string& source) {
     std::vector<std::string> inputs;
     if (!source.empty() && ends_with(to_lower(source), ".json")) inputs.push_back(source);
     for (const Rig2DPart& p : parts)
@@ -288,13 +337,13 @@ Json provenance_of(const std::string& projectDir, const Json& args, const std::s
          {"author", "factoria"},
          {"notes", std::format("A 2D rig of the '{}' template from {} part(s).", tmpl.id, parts.size())},
          {"date", assets::today()},
-         {"recipe", make_recipe(projectDir, kCreate, recipe_args(args, {{"out", prefabRel}, {"template", tmpl.id}}), inputs)}});
+         {"recipe",
+          make_recipe(projectDir, kCreate, recipe_args(args, {{"out", prefabRel}, {"template", tmpl.id}}), inputs)}});
 }
 
 Json undo_of(const std::string& rel, const Json& before, const Json& provenance) {
-    return Json::object(
-        {{"command", kRestore},
-         {"args", Json::object({{"path", rel}, {"prefab", before}, {"provenance", provenance}})}});
+    return Json::object({{"command", kRestore},
+                         {"args", Json::object({{"path", rel}, {"prefab", before}, {"provenance", provenance}})}});
 }
 
 Json prefab_before(const stdfs::path& file) {
@@ -309,7 +358,9 @@ Json prefab_before(const stdfs::path& file) {
 Json rig2d_create_command(const std::string& projectDir, const Json& a) {
     if (!a.is_object())
         fail("invalid_argument", "rig2d.create expects an object.",
-             "Example: {\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\",\"out\":\"prefabs/hero.prefab.json\"}.");
+             "Example: "
+             "{\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\",\"out\":\"prefabs/"
+             "hero.prefab.json\"}.");
     check_arg_keys(kCreate, a, "",
                    {"out", "template", "image", "parts", "name", "pixelsPerUnit", "ik", "springs", "skin", "pixelArt",
                     "overwrite"});
@@ -317,13 +368,15 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
         arg_error(kCreate, "/out", "`out` is required: the prefab to write.", "Example: \"prefabs/hero.prefab.json\".");
     // what it writes is judged first, as every writer does (outside the project, .git and .factoria are refused with their own codes)
     const stdfs::path prefabAbs = project_write_file(projectDir, a["out"].get<std::string>());
-    const std::string prefabRel = project_rel(projectDir, kCreate, "/out", a["out"].get<std::string>(), "prefabs/hero.prefab.json");
+    const std::string prefabRel =
+        project_rel(projectDir, kCreate, "/out", a["out"].get<std::string>(), "prefabs/hero.prefab.json");
     if (!ends_with(to_lower(prefabRel), ".prefab.json"))
         arg_error(kCreate, "/out", std::format("'{}' does not end in .prefab.json.", prefabRel),
                   "Use a path such as \"prefabs/hero.prefab.json\".");
     if (a.contains("parts") == a.contains("image"))
-        arg_error(kCreate, a.contains("parts") ? "/parts" : "", "give `parts` or `image`, one of them.",
-                  "`image` is a layered image document (an imported PSD) or a folder of PNGs; `parts` lists the pictures.");
+        arg_error(
+            kCreate, a.contains("parts") ? "/parts" : "", "give `parts` or `image`, one of them.",
+            "`image` is a layered image document (an imported PSD) or a folder of PNGs; `parts` lists the pictures.");
     for (const char* key : {"template", "name"})
         if (a.contains(key) && !a[key].is_string())
             arg_error(kCreate, std::string("/") + key, "must be a string, got " + describe_json_value(a[key]), "");
@@ -336,7 +389,8 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
     if (a.contains("pixelsPerUnit")) {
         if (!a["pixelsPerUnit"].is_number() || !(a["pixelsPerUnit"].get<double>() >= 1) ||
             !(a["pixelsPerUnit"].get<double>() <= 10000))
-            arg_error(kCreate, "/pixelsPerUnit", "must be a number from 1 to 10000.", "World units are pixels divided by this: 100.");
+            arg_error(kCreate, "/pixelsPerUnit", "must be a number from 1 to 10000.",
+                      "World units are pixels divided by this: 100.");
         options.pixelsPerUnit = a["pixelsPerUnit"].get<double>();
     }
     options.ik = a.value("ik", true);
@@ -358,7 +412,7 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> warnings;
     std::vector<Rig2DPart> parts;
     std::string source;
-    bool positioned = true;
+    bool positioned = true, fromFolder = false;
     if (a.contains("parts")) {
         parts = parts_from_list(projectDir, a["parts"], positioned);
     } else {
@@ -369,25 +423,50 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
         if (stdfs::is_directory(project_file(projectDir, source), ec)) {
             parts = parts_from_folder(projectDir, source);
             positioned = false;
+            fromFolder = true;
         } else {
             parts = parts_from_document(projectDir, source, warnings);
         }
     }
-    const Rig2DTemplate& tmpl = chosen ? *chosen : pick_template(parts);
+    std::string tieWarning;
+    const Rig2DTemplate& tmpl = chosen ? *chosen : pick_template(parts, tieWarning);
     const bool detected = chosen == nullptr;
+    if (!tieWarning.empty()) warnings.push_back(tieWarning);
+    if (!a.contains("parts")) {
+        // the pictures of a document or a folder are read here, so a bad one is reported at /image with its file name
+        const ImportLimits limits = project_import_limits_or_default(projectDir);
+        for (const Rig2DPart& part : parts) {
+            auto img = imgedit::read_project_picture(projectDir, part.image, limits);
+            if (!img.ok())
+                arg_error(kCreate, "/image", std::format("'{}': {}", part.image, img.error().message),
+                          img.error().hint);
+        }
+    }
+    if (fromFolder) order_layers(tmpl, parts);
     if (!positioned) {
         lay_out(projectDir, tmpl, parts);
-        warnings.push_back("The pictures had no positions: they were laid out where the template puts each bone, so the joints "
-                           "are the template's. Give `parts` with x and y (or a layered document) for exact joints.");
+        warnings.push_back(
+            "The pictures had no positions: they were laid out where the template puts each bone, so the joints "
+            "are the template's. Give `parts` with x and y (or a layered document) for exact joints.");
     }
 
-    require_usable_manifest(projectDir);  // before the prefab changes: a broken assets.json must not leave a written file and an error
+    require_usable_manifest(
+        projectDir);  // before the prefab changes: a broken assets.json must not leave a written file and an error
+    std::error_code existsEc;
+    const bool exists = stdfs::exists(prefabAbs, existsEc);
+    if (exists && !options.overwrite)
+        fail("exists", std::format("'{}' already exists.", prefabRel),
+             "Pass overwrite: true to replace it (the whole prefab: entities added to it by hand are not kept), or "
+             "choose "
+             "another `out`.");
     const Json before = prefab_before(prefabAbs);
+    if (exists && before.is_null())
+        fail("invalid_argument",
+             std::format("'{}' exists but is not a readable prefab, so rig2d.create could not give it back on undo.",
+                         prefabRel),
+             "Move or delete the file, or choose another `out`.");
     auto built = build_rig2d(projectDir, tmpl, parts, options);
-    if (!built.ok()) {
-        const bool exists = built.error().message.find("already exists") != std::string::npos;
-        fail(exists ? "exists" : "invalid_argument", built.error().message, built.error().hint);
-    }
+    if (!built.ok()) fail("invalid_argument", built.error().message, built.error().hint);
     Json result = std::move(*built);
     const Json prov = provenance_of(projectDir, a, prefabRel, tmpl, parts, source);
     Json previous = nullptr;
@@ -398,7 +477,8 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
             e["provenance"] = prov;
         });
         if (!r.ok())
-            fail("failed", "The rig was written, but assets.json was not updated: " + r.error().message, r.error().hint);
+            fail("failed", "The rig was written, but assets.json was not updated: " + r.error().message,
+                 r.error().hint);
     }
     result["templateDetected"] = detected;
     result["written"] = Json::array({prefabRel});
@@ -414,27 +494,42 @@ Json rig2d_create_command(const std::string& projectDir, const Json& a) {
 Json rig2d_restore_command(const std::string& projectDir, const Json& a) {
     check_arg_keys(kRestore, a, "", {"path", "prefab", "provenance"});
     if (!a.contains("path") || !a["path"].is_string())
-        arg_error(kRestore, "/path", "`path` is required: the prefab to put back.", "Use the `undo` rig2d.create returned.");
+        arg_error(kRestore, "/path", "`path` is required: the prefab to put back.",
+                  "Use the `undo` rig2d.create returned.");
     const stdfs::path abs = project_write_file(projectDir, a["path"].get<std::string>());
-    const std::string rel = project_rel(projectDir, kRestore, "/path", a["path"].get<std::string>(), "prefabs/hero.prefab.json");
+    const std::string rel =
+        project_rel(projectDir, kRestore, "/path", a["path"].get<std::string>(), "prefabs/hero.prefab.json");
     if (!ends_with(to_lower(rel), ".prefab.json"))
-        arg_error(kRestore, "/path", std::format("'{}' does not end in .prefab.json.", rel), "Use the `undo` rig2d.create returned.");
+        arg_error(kRestore, "/path", std::format("'{}' does not end in .prefab.json.", rel),
+                  "Use the `undo` rig2d.create returned.");
     if (!a.contains("prefab"))
-        fail("invalid_argument", "rig2d.restore: give `prefab`, the whole document to write, or null to delete the file.",
+        fail("invalid_argument",
+             "rig2d.restore: give `prefab`, the whole document to write, or null to delete the file.",
              "rig2d.create returns the call that undoes it as `undo`.");
     const Json& doc = a["prefab"];
-    if (!doc.is_null() && !(doc.is_object() && doc.contains("entity") && doc["entity"].is_object()))
-        arg_error(kRestore, "/prefab", "must be a prefab document ({format, entity}) or null.", "Pass the `prefab` the undo returned.");
+    if (!doc.is_null() && !(doc.is_object() && doc.value("format", std::string()) == "factoria.prefab/1" &&
+                            doc.contains("entity") && doc["entity"].is_object()))
+        arg_error(kRestore, "/prefab",
+                  "must be a prefab document ({\"format\":\"factoria.prefab/1\", entity}) or null.",
+                  "Pass the `prefab` the undo returned.");
     const Json& pv = a.contains("provenance") ? a["provenance"] : Json();
     if (!pv.is_null() && !pv.is_object())
         arg_error(kRestore, "/provenance", "must be an object or null.", "Pass the `provenance` the undo returned.");
     require_usable_manifest(projectDir);
     const Json current = prefab_before(abs);
+    std::error_code ecx;
+    if (current.is_null() && stdfs::exists(abs, ecx))
+        fail("invalid_argument",
+             std::format("'{}' exists but is not a readable prefab, so rig2d.restore could not give it back on undo.",
+                         rel),
+             "Move or delete the file first.");
     bool deleted = false;
     if (doc.is_null()) {
         std::error_code ec;
         stdfs::remove(abs, ec);
-        if (ec) fail("failed", std::format("Cannot delete '{}': {}", rel, ec.message()), "Check that the file is not open elsewhere.");
+        if (ec)
+            fail("failed", std::format("Cannot delete '{}': {}", rel, ec.message()),
+                 "Check that the file is not open elsewhere.");
         deleted = true;
     } else {
         std::string err;
@@ -452,9 +547,11 @@ Json rig2d_restore_command(const std::string& projectDir, const Json& a) {
                 e.erase("provenance");
         });
         if (!r.ok())
-            fail("failed", "The prefab was restored, but assets.json was not updated: " + r.error().message, r.error().hint);
+            fail("failed", "The prefab was restored, but assets.json was not updated: " + r.error().message,
+                 r.error().hint);
     }
-    return Json::object({{"path", rel}, {"restored", !deleted}, {"deleted", deleted}, {"undo", undo_of(rel, current, previous)}});
+    return Json::object(
+        {{"path", rel}, {"restored", !deleted}, {"deleted", deleted}, {"undo", undo_of(rel, current, previous)}});
 }
 
 }  // namespace fa::assets_detail

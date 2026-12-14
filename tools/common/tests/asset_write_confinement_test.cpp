@@ -129,6 +129,7 @@ const std::vector<Writer>& project_writers() {
          [](const std::string& p) {
              return Json{{"out", p}, {"parts", Json::array({Json{{"name", "head"}, {"image", "assets/head.png"}}})}};
          }},
+        {"rig2d.restore", "path", [](const std::string& p) { return Json{{"path", p}, {"prefab", nullptr}}; }},
     };
     return list;
 }

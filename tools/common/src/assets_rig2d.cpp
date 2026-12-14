@@ -118,19 +118,27 @@ Json part_schema() {
                 str("The part's name; its words pick the bone (\"upper arm L\", \"leg_lower_r\", \"hair back\").")},
                {"image", str("The part's PNG, project-relative.")},
                {"bone", str("The template's bone name this part is (\"arm_upper_l\"), when its name does not say.")},
-               {"x", Json::object({{"type", "integer"},
-                                   {"description", "Where its top-left corner sits in the figure, in pixels (y down). "
-                                                   "Every part has x and y, or none does: then the template lays "
-                                                   "them out."}})},
-               {"y", Json::object({{"type", "integer"}, {"description", "The same, downwards."}})},
+               {"x",
+                Json::object({{"type", "integer"},
+                              {"description", "Whole pixels: where its top-left corner sits in the figure (y down). "
+                                              "Every part has x and y, or none does: then the template lays "
+                                              "them out."}})},
+               {"y", Json::object({{"type", "integer"}, {"description", "Whole pixels, the same, downwards."}})},
                {"pivot",
                 Json::object(
                     {{"type", "array"},
                      {"items", Json::object({{"type", "number"}})},
+                     {"minItems", 2},
+                     {"maxItems", 2},
                      {"description",
                       "[x, y] of the joint in figure pixels. It wins over the overlap with the parent part, which wins "
                       "over the template's place."}})},
-               {"layer", Json::object({{"type", "integer"}, {"description", "Draw order, higher in front."}})}})}});
+               {"layer",
+                Json::object(
+                    {{"type", "integer"},
+                     {"description",
+                      "Draw order, higher in front (default: the part's place in the list; a folder is ordered by the "
+                      "template: far-side limbs, tail and cape, body, near-side limbs, head)."}})}})}});
 }
 
 }  // namespace
@@ -190,9 +198,18 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "bone is listed in `unmatched`; a required bone with no part is an error that says what to add. "
             "An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs` and `undo`. "
             "Details and example: docs/animation/ANIMATION_2D.md, \"Bones and IK\"." FA_COMMAND_DETAILS
-            "With no `template` the one most parts fit is used. A folder of PNGs or a list of parts with no x and y "
+            "With no `template` the one most parts fit is used (on a tie the first of the catalog, never "
+            "humanoid_front, "
+            "and a warning says so). A folder of PNGs or a list of parts with no x and y "
             "is laid out where the template puts each bone. The joint of a bone is its part's `pivot`, else the centre "
-            "of where the part overlaps its parent's picture, else the template's place scaled into the figure's box. "
+            "of where the visible pixels of the part overlap the parent's (not when that is 60% or more of the part), "
+            "else "
+            "the template's place scaled into the figure's box. The prefab root sits at the bottom centre of the "
+            "figure "
+            "and world units are pixels divided by `pixelsPerUnit` (default 100). A folder's layers follow the "
+            "template: "
+            "far-side limbs, tail and cape, body, near-side limbs, head. Part fields: `bone` names the bone when the "
+            "name does not, `pivot` the joint, `layer` the draw order; `skin`, `pixelArt` and `name` are the options. "
             "Each bone has a child `<bone>_art` with the Sprite, so the picture stays upright while the bone points "
             "along the template's rest angle; Bone2D limits are the template's, around the rest angle. Hand IK is "
             "not added. Optional bones with no part are skipped (`skippedBones`). A recipe is recorded in assets.json "
@@ -214,7 +231,7 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                                            {"description",
                                             "The parts, when there is no layered document. Give this or `image`."}})},
                    {"name", str("The prefab root's name (default: the file's name).")},
-                   {"pixelsPerUnit", number("World units are pixels divided by this.", 1, 10000)},
+                   {"pixelsPerUnit", number("World units are pixels divided by this (default 100).", 1, 10000)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
                    {"skin",

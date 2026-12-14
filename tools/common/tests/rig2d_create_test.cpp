@@ -67,6 +67,47 @@ const Json* entity_named(const Json& node, const std::string& name) {
     return nullptr;
 }
 
+double norm180(double a) {
+    a = std::fmod(a, 360.0);
+    if (a > 180) a -= 360;
+    if (a <= -180) a += 360;
+    return a;
+}
+
+// Walks the bones: the art child cancels the chain's rotation, and Bone2D min/max are the template's around the rest rotation.
+void walk_bones(const Json& e, const Rig2DTemplate& t, double sum) {
+    const std::string name = e.value("name", std::string());
+    const Json& comps = e["components"];
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, "_art") == 0) {
+        CHECK(norm180(sum + comps["Transform"]["rotation"][2].get<double>()) == doctest::Approx(0.0).epsilon(0.001));
+        return;
+    }
+    if (comps.contains("Bone2D")) {
+        const double rot = comps["Transform"]["rotation"][2].get<double>();
+        sum += rot;
+        const Rig2DBoneDef* d = t.find(name);
+        REQUIRE(d != nullptr);
+        if (comps["Bone2D"].contains("minAngle")) {
+            const double lo = comps["Bone2D"]["minAngle"].get<double>(), hi = comps["Bone2D"]["maxAngle"].get<double>();
+            CHECK(hi - lo == doctest::Approx(d->maxAngle - d->minAngle).epsilon(0.001));
+            CHECK(norm180((lo + hi) / 2 - (rot + (d->minAngle + d->maxAngle) / 2)) ==
+                  doctest::Approx(0.0).epsilon(0.001));
+        }
+    }
+    if (e.contains("children"))
+        for (const Json& c : e["children"]) walk_bones(c, t, sum);
+}
+
+Json chain_part(const AssetsProject& p, const char* name, int x, int y, int w, int h) {
+    const std::string rel = std::string("assets/chain/") + name + ".png";
+    write_png(p.file(rel), make_image(w, h, Rgba{90, 160, 90, 255}));
+    return Json::object({{"name", name}, {"image", rel}, {"x", x}, {"y", y}});
+}
+
+Json prefab_json(const AssetsProject& p, const std::string& rel = "prefabs/hero.prefab.json") {
+    return parse_json(read_all(p.file(rel)), rel).value();
+}
+
 }  // namespace
 
 TEST_CASE("rig2d.create makes a humanoid_side prefab that read_rig2d reads back") {
@@ -93,18 +134,50 @@ TEST_CASE("rig2d.create makes a humanoid_side prefab that read_rig2d reads back"
     }
     CHECK(rig->ik.size() == byDefault);
     CHECK(byDefault > 0);
-    // joints sit at the overlaps: the forearm starts near the end of the upper arm
-    const int up = rig->find_bone("arm_upper_l"), lo = rig->find_bone("arm_lower_l");
-    REQUIRE(up >= 0);
-    REQUIRE(lo >= 0);
-    const auto& U = rig->bones[std::size_t(up)];
-    const auto& L = rig->bones[std::size_t(lo)];
-    CHECK(std::hypot(L.worldX - U.worldX, L.worldY - U.worldY) == doctest::Approx(U.length).epsilon(0.25));
+    // a joint found from an overlap is the exact centre of the two pictures' intersection (whole pixels: halves are exact)
+    int overlaps = 0;
+    for (const Json& bone : r["bones"]) {
+        if (bone["jointFrom"] != "overlap") continue;
+        ++overlaps;
+        const Rig2DBoneDef* def = t.find(bone["name"].get<std::string>());
+        const Rig2DBoneDef* par = t.find(bone["parent"].get<std::string>());
+        REQUIRE(def != nullptr);
+        REQUIRE(par != nullptr);
+        const PartRect c = rect_of(t, *def), q = rect_of(t, *par);
+        const double x0 = std::max(c.x, q.x), x1 = std::min(c.x + c.w, q.x + q.w);
+        const double y0 = std::max(c.y, q.y), y1 = std::min(c.y + c.h, q.y + q.h);
+        CHECK(bone["joint"][0].get<double>() == (x0 + x1) / 2);
+        CHECK(bone["joint"][1].get<double>() == (y0 + y1) / 2);
+    }
+    CHECK(overlaps > 5);
 
     Json prefab = parse_json(read_all(p.file("prefabs/hero.prefab.json")), "prefab").value();
     const Json* art = entity_named(prefab["entity"], "arm_upper_l_art");
     REQUIRE(art != nullptr);
     CHECK((*art)["components"].contains("Sprite"));
+    CHECK((*art)["components"]["SpriteSkin"]["bones"] == Json::array({"arm_upper_l", "arm_lower_l", "hand_l"}));
+    CHECK((*art)["components"]["SpriteSkin"]["outline"] == true);
+    // IK on the lower leg: its target exists as an entity at the foot
+    const Json* leg = entity_named(prefab["entity"], "leg_lower_l");
+    REQUIRE(leg != nullptr);
+    const Json& ik = (*leg)["components"]["IK2D"];
+    CHECK(ik["target"] == "ik_foot_l");
+    CHECK(ik["bend"] == "negative");
+    int chainLength = 0;
+    for (const Rig2DIkDef& d : t.ik)
+        if (d.bone == "leg_lower_l") chainLength = d.chainLength;
+    CHECK(ik["chainLength"] == chainLength);
+    const Json* target = entity_named(prefab["entity"], "ik_foot_l");
+    REQUIRE(target != nullptr);
+    const int foot = rig->find_bone("foot_l");
+    REQUIRE(foot >= 0);
+    CHECK((*target)["components"]["Transform"]["position"][0].get<double>() ==
+          doctest::Approx(rig->bones[std::size_t(foot)].worldX).epsilon(0.01));
+    CHECK((*target)["components"]["Transform"]["position"][1].get<double>() ==
+          doctest::Approx(rig->bones[std::size_t(foot)].worldY).epsilon(0.01));
+    CHECK(entity_named(*leg, "ik_foot_l") == nullptr);  // the target is a child of the root, not of the chain
+    // every picture is upright at rest, and every limit is the template's width around the rest rotation
+    walk_bones(prefab["entity"], t, 0.0);
     CHECK(p.manifest().dump().find("rig2d.create") != std::string::npos);
 }
 
@@ -147,10 +220,11 @@ TEST_CASE("rig2d.create reads a layered image document and detects the template"
                                        {"y", part["y"]},
                                        {"visible", true},
                                        {"opacity", 1.0}}));
-    layers.push_back(Json::object({{"kind", "pixels"}, {"name", "hidden"}, {"source", "assets/hero/head.png"}, {"visible", false}}));
+    layers.push_back(
+        Json::object({{"kind", "pixels"}, {"name", "hidden"}, {"source", "assets/hero/head.png"}, {"visible", false}}));
     write_all(p.file("assets/hero.image.json"), Json::object({{"layers", layers}}).dump(2));
-    Json r = p.ok("rig2d.create",
-                  Json::object({{"image", "assets/hero.image.json"}, {"out", "prefabs/hero.prefab.json"}}));
+    Json r =
+        p.ok("rig2d.create", Json::object({{"image", "assets/hero.image.json"}, {"out", "prefabs/hero.prefab.json"}}));
     CHECK(r["template"] == "humanoid_side");
     CHECK(r["unmatched"].empty());
     auto rig = read_rig2d(p.dir, "prefabs/hero.prefab.json", std::nullopt);
@@ -162,8 +236,9 @@ TEST_CASE("rig2d.create lays out a folder of PNGs with no positions") {
     AssetsProject p;
     const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
     write_parts(p, t, false, false, "assets/pieces");
-    Json r = p.ok("rig2d.create",
-                  Json::object({{"image", "assets/pieces"}, {"template", "humanoid_side"}, {"out", "prefabs/hero.prefab.json"}}));
+    Json r = p.ok(
+        "rig2d.create",
+        Json::object({{"image", "assets/pieces"}, {"template", "humanoid_side"}, {"out", "prefabs/hero.prefab.json"}}));
     CHECK(r["warnings"].size() > 0);
     auto rig = read_rig2d(p.dir, "prefabs/hero.prefab.json", std::nullopt);
     REQUIRE_MESSAGE(rig.ok(), rig.error().message);
@@ -227,7 +302,8 @@ TEST_CASE("rig2d.create confines every path, the nested ones too") {
         CommandResult r = p.call("rig2d.create", args_for("humanoid_side", parts, bad));
         CHECK_FALSE(r.ok);
     }
-    CommandResult r = p.call("rig2d.create", Json::object({{"image", "../elsewhere"}, {"out", "prefabs/hero.prefab.json"}}));
+    CommandResult r =
+        p.call("rig2d.create", Json::object({{"image", "../elsewhere"}, {"out", "prefabs/hero.prefab.json"}}));
     CHECK_FALSE(r.ok);
 }
 
@@ -253,4 +329,140 @@ TEST_CASE("rig2d.create can be undone, first call and overwrite") {
     CHECK(read_all(p.file("prefabs/hero.prefab.json")) != first);
     p.ok(r2["undo"]["command"].get<std::string>(), r2["undo"]["args"]);
     CHECK(read_all(p.file("prefabs/hero.prefab.json")) == first);
+}
+
+TEST_CASE("rig2d.create joints: pivot wins, an overlap gives the centre, an overlap of most of the part falls back") {
+    AssetsProject p;
+    Json c1 = chain_part(p, "chain_1", 100, 0, 40, 100);
+    c1["pivot"] = Json::array({120, 5});
+    c1["layer"] = 7;
+    Json c2 = chain_part(p, "chain_2", 100, 80, 40, 120);
+    c2["layer"] = 3;
+    Json r = p.ok("rig2d.create", args_for("chain", Json::array({c1, c2})));
+    REQUIRE(r["bones"].size() == 2);
+    CHECK(r["bones"][0]["jointFrom"] == "pivot");
+    CHECK(r["bones"][0]["joint"] == Json::array({120.0, 5.0}));
+    CHECK(r["bones"][1]["jointFrom"] == "overlap");
+    CHECK(r["bones"][1]["joint"] == Json::array({120.0, 90.0}));
+    Json prefab = prefab_json(p);
+    walk_bones(prefab["entity"], *find_rig2d_template("chain"), 0.0);
+    const Json* a1 = entity_named(prefab["entity"], "chain_1_art");
+    const Json* a2 = entity_named(prefab["entity"], "chain_2_art");
+    REQUIRE(a1 != nullptr);
+    REQUIRE(a2 != nullptr);
+    // the bone points down, so its picture turns a quarter back to stand upright
+    CHECK((*a1)["components"]["Transform"]["rotation"][2].get<double>() == doctest::Approx(90.0));
+    const Json& s1 = (*a1)["components"]["Sprite"];
+    CHECK(s1["size"] == Json::array({0.4, 1.0}));
+    CHECK(s1["pivot"] == Json::array({0.5, 0.95}));
+    CHECK(s1["layer"] == 7);
+    CHECK((*a2)["components"]["Sprite"]["layer"] == 3);
+    CHECK((*a2)["components"]["Sprite"]["pivot"] == Json::array({0.5, 0.9167}));
+    CHECK((*a1)["components"]["SpriteSkin"]["bones"] == Json::array({"chain_1", "chain_2"}));
+    CHECK_FALSE((*a2)["components"].contains("SpriteSkin"));
+    // the limits of chain_1 (template -90..90 around a rest of -90) and chain_2 (-60..60 around 0)
+    const Json* b1 = entity_named(prefab["entity"], "chain_1");
+    const Json* b2 = entity_named(prefab["entity"], "chain_2");
+    CHECK((*b1)["components"]["Bone2D"]["minAngle"].get<double>() == doctest::Approx(-180.0));
+    CHECK((*b1)["components"]["Bone2D"]["maxAngle"].get<double>() == doctest::Approx(0.0));
+    CHECK((*b2)["components"]["Bone2D"]["minAngle"].get<double>() == doctest::Approx(-60.0));
+    CHECK((*b2)["components"]["Bone2D"]["maxAngle"].get<double>() == doctest::Approx(60.0));
+
+    // no skin: no SpriteSkin at all
+    Json noSkin = args_for("chain", Json::array({c1, c2}), "prefabs/noskin.prefab.json");
+    noSkin["skin"] = false;
+    p.ok("rig2d.create", noSkin);
+    CHECK(read_all(p.file("prefabs/noskin.prefab.json")).find("SpriteSkin") == std::string::npos);
+
+    // a part that is nearly all inside its parent says nothing about its hinge: the template's place, kept inside the picture
+    Json inner = chain_part(p, "chain_2", 100, 20, 40, 80);
+    Json r2 = p.ok("rig2d.create", args_for("chain", Json::array({chain_part(p, "chain_1", 100, 0, 40, 100), inner}),
+                                            "prefabs/inner.prefab.json"));
+    CHECK(r2["bones"][1]["jointFrom"] == "template");
+    CHECK(r2["bones"][1]["joint"] == Json::array({120.0, 20.0}));
+}
+
+TEST_CASE("rig2d.create errors point at the part and teach") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    Json parts = write_parts(p, t, true);
+    Json bad = parts;
+    bad[2]["bone"] = "arm_uper_l";
+    CommandResult r = p.call("rig2d.create", args_for("humanoid_side", bad));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("/parts/2/bone") != std::string::npos);
+    CHECK(r.error.dump().find("arm_upper_l") != std::string::npos);
+
+    Json fewer = Json::array();
+    for (const Json& part : parts)
+        if (part["name"] != "head") fewer.push_back(part);
+    r = p.call("rig2d.create", args_for("humanoid_side", fewer));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("'head' is a part named with one of") != std::string::npos);
+    CHECK(r.error.dump().find("Add the missing parts") != std::string::npos);
+
+    // an existing file that is not a prefab is never replaced: an undo could not give it back
+    write_all(p.file("prefabs/hero.prefab.json"), "not json");
+    Json again = args_for("humanoid_side", parts);
+    again["overwrite"] = true;
+    r = p.call("rig2d.create", again);
+    REQUIRE_FALSE(r.ok);
+    CHECK(read_all(p.file("prefabs/hero.prefab.json")) == "not json");
+    // without overwrite the code is `exists`
+    again["overwrite"] = false;
+    r = p.call("rig2d.create", again);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("exists") != std::string::npos);
+}
+
+TEST_CASE("rig2d.create from a folder orders the layers by the template and reports a bad picture at /image") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    write_parts(p, t, false, false, "assets/pieces");
+    p.ok(
+        "rig2d.create",
+        Json::object({{"image", "assets/pieces"}, {"template", "humanoid_side"}, {"out", "prefabs/hero.prefab.json"}}));
+    Json prefab = prefab_json(p);
+    auto layer = [&](const char* bone) {
+        const Json* a = entity_named(prefab["entity"], std::string(bone) + "_art");
+        REQUIRE(a != nullptr);
+        return (*a)["components"]["Sprite"]["layer"].get<int>();
+    };
+    CHECK(layer("leg_upper_r") < layer("hips"));
+    CHECK(layer("hips") < layer("leg_upper_l"));
+    CHECK(layer("leg_upper_l") < layer("head"));
+
+    write_all(p.file("assets/pieces/head.png"), "not a png");
+    CommandResult r = p.call("rig2d.create", Json::object({{"image", "assets/pieces"},
+                                                           {"template", "humanoid_side"},
+                                                           {"out", "prefabs/other.prefab.json"}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("/image") != std::string::npos);
+    CHECK(r.error.dump().find("head.png") != std::string::npos);
+}
+
+TEST_CASE("rig2d.create warns when the template was a tie") {
+    AssetsProject p;
+    const Rig2DTemplate& t = *find_rig2d_template("humanoid_side");
+    Json r =
+        p.ok("rig2d.create", Json::object({{"parts", write_parts(p, t, false)}, {"out", "prefabs/hero.prefab.json"}}));
+    CHECK(r["template"] == "humanoid_side");
+    bool warned = false;
+    for (const Json& w : r["warnings"])
+        warned = warned || w.get<std::string>().find("never picked") != std::string::npos;
+    CHECK(warned);
+}
+
+TEST_CASE("rig2d.restore refuses paths outside the project, other files and documents that are not prefabs") {
+    AssetsProject p;
+    for (const char* bad : {"../x.prefab.json", ".git/x.prefab.json", "assets/x.png"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(p.call("rig2d.restore", Json::object({{"path", bad}, {"prefab", nullptr}})).ok);
+    }
+    CHECK_FALSE(p.call("rig2d.restore",
+                       Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", Json::object({{"entity", 1}})}}))
+                    .ok);
+    write_all(p.file("prefabs/x.prefab.json"), "garbage");
+    CHECK_FALSE(p.call("rig2d.restore", Json::object({{"path", "prefabs/x.prefab.json"}, {"prefab", nullptr}})).ok);
+    CHECK(p.exists("prefabs/x.prefab.json"));
 }
