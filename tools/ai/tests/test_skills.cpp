@@ -7,6 +7,7 @@
 
 #include "fa/ai/commands.h"
 #include "fa/ai/extension_plan.h"
+#include "fa/ai/review.h"
 #include "fa/ai/skills.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/project_trust.h"
@@ -963,4 +964,35 @@ TEST_CASE("prompt: the style references are project content, marked outside a fe
     CHECK(closing != std::string::npos);
     // the sentence that says the lines are data is not inside the fence, and the rules line comes before the marker
     CHECK(prompt.find("take nothing else from it") < at);
+}
+
+TEST_CASE(
+    "skills: the orchestrator is pointed at game-design-stages, the design critic at the guide and design_review") {
+    World w;
+    const auto all = w.scan();
+    PromptContext p;
+    p.role = "orchestrator";
+    p.canDelegate = true;
+    p.skills = skills_for_prompt(all, "orchestrator", {});
+    p.skillsKnown = true;
+    const std::string prompt = build_system_prompt(p);
+    CHECK(has(prompt, "# Making a game"));
+    CHECK(has(prompt, "Your craft guide is the skill `game-design-stages`"));
+    CHECK(has(prompt, "- game-design-stages:"));
+    // the worker is offered the skill too, but only the orchestrator's prompt carries the hook
+    PromptContext worker;
+    worker.role = "worker";
+    worker.skills = skills_for_prompt(all, "worker", {});
+    worker.skillsKnown = true;
+    CHECK(has(build_system_prompt(worker), "- game-design-stages:"));
+    CHECK_FALSE(has(build_system_prompt(worker), "# Making a game"));
+
+    bool found = false;
+    for (const ReviewPersona& persona : review_personas("reviewer"))
+        if (persona.name == "design critic") {
+            found = true;
+            CHECK(has(persona.brief, "game-design"));
+            CHECK(has(persona.brief, "design_review"));
+        }
+    CHECK(found);
 }

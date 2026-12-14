@@ -1607,6 +1607,7 @@
     "data.restore": "0.57.0",
     "data.set": "0.57.0",
     "data.set_column": "0.57.0",
+    "design.review": "unreleased",
     "dialogue.add_node": "0.57.0",
     "dialogue.advance": "0.57.0",
     "dialogue.check": "0.57.0",

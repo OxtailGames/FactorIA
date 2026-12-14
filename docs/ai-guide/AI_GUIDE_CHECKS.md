@@ -202,6 +202,7 @@ The session's `input.json` replays a problem: `factoria run --headless --input <
 `scripts/autoplay.js` in step with the game: when the way through changes, the bot must still finish the level. A green run
 means the game can be finished by a script, not that a person finds it clear or fun: that is still the user's call. In the
 editor the user can start the same run from **Play > Let the AI play**; it appears in the Play sessions list marked "auto".
+`design_review {"last": 3}` (after `play_auto` with three seeds) grades the sessions against the rules of the game design guide (`factoria docs read game-design`): stuck or broken runs, script errors, a slow first stage, a lopsided phase, a game that is always or never won, slow frames, each with the numbers, a fix and the section to read. Build a whole game in the stages of the skill `game-design-stages`, each with the check that proves it.
 `play_best_window {"session": "..."}` picks the most eventful seconds of a session and returns them as a grid of frames, for the art critic or a trailer ([DEBUGGING.md](../DEBUGGING.md#the-best-stretch-of-a-session)).
 `video_check {"path": "out/run.avi", "store": "steam"}` finds black and frozen stretches, text that is hard to read or outside a store's safe margins and a soundtrack that is too loud, too quiet, clipping or silent in a recording (an .avi directly, an .mp4 through ffmpeg), with a picture of each; `play_check {"session": "..."}` checks the screenshots of a session, and with `replay: true` its recording too ([DEBUGGING.md](../DEBUGGING.md#checking-a-recording)).
 
@@ -250,6 +251,7 @@ editor the user can start the same run from **Play > Let the AI play**; it appea
 - `factoria api --md` and `factoria commands` (MCP `docs_components` and `docs_commands`): generated references for this build.
 - `factoria docs read big-worlds` (MCP `docs_read {"name":"big-worlds"}`): worlds kilometres wide: the floating origin (what it shifts, `originShifted`, `entity.absolutePosition`), levels of detail, streaming, terrain.
 - `factoria docs read game-feel` (MCP `docs_read {"name":"game-feel"}`): camera shake, hit-stop, flash, knockback and squash and stretch, their clocks and accessibility.
+- `factoria docs read game-design` (MCP `docs_read {"name":"game-design"}`): game design you can act on (core loop, first 30 seconds, feedback, pacing, risk, agency, retry cost, scope) and the `play_auto` numbers that check each; `design_review` grades sessions against it, and the skill `game-design-stages` builds a game in stages.
 - `factoria docs read effects` (MCP `docs_read {"name":"effects"}`): the draft, film, look, refine loop for hit sparks, pickups and fires, with three worked examples.
 - `factoria docs read animation` (MCP `docs_read {"name":"animation"}`): the Animator component (clips, cross-fades, events, state machine) and `tween` / `ease`.
 - `factoria docs read extending` (MCP `docs_read {"name":"extending"}`): how to add project tools, native plugins (C/C++ for one game) and engine commands.

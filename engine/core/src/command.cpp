@@ -589,6 +589,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "checkpoint.diff",
                                                    "checkpoint.list",
                                                    "checkpoint.read",
+                                                   "design.review",
                                                    "engine.update_status",
                                                    "feedback.check",
                                                    "feedback.list",
