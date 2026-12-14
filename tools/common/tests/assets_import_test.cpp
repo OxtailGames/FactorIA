@@ -144,8 +144,15 @@ std::string aseprite(int w, int h, int depth, const std::vector<Bytes>& frames, 
 }
 
 std::vector<std::uint8_t> rgba_block(int count, Rgba c) {
-    std::vector<std::uint8_t> v;
-    for (int i = 0; i < count; ++i) v.insert(v.end(), {c.r, c.g, c.b, c.a});
+    // Sized up front and filled by index: GCC 13 at -O2 reads the inlined initializer_list insert as a 4-byte write
+    // into an empty buffer (-Werror=stringop-overflow) in the small player profile's build.
+    std::vector<std::uint8_t> v(static_cast<std::size_t>(count > 0 ? count : 0) * 4);
+    for (std::size_t i = 0; i + 3 < v.size(); i += 4) {
+        v[i] = c.r;
+        v[i + 1] = c.g;
+        v[i + 2] = c.b;
+        v[i + 3] = c.a;
+    }
     return v;
 }
 
