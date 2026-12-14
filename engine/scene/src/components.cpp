@@ -12,6 +12,7 @@
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
+#include "fa/scene/time_of_day.h"
 
 namespace fa {
 
@@ -5447,6 +5448,65 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_character_appearance_components(r);  // fa/scene/character_appearance.h (M106.4)
 
     // ------------------------------------------------------------ Scene ---
+    r.add<TimeOfDay>(
+         "TimeOfDay",
+         "The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances "
+         "`time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, "
+         "`dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light "
+         "colour and intensity, and sets SceneSettings.ambientLight, fogColor, skyStars, skyMoonDirection and "
+         "skyMoonPhase; a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours "
+         "and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data "
+         "{hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first "
+         "active one drives and a second one is ignored with a warning. The values it writes are the base the author "
+         "chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient "
+         "light as you always did. The same time at the same steps gives the same sky on every platform.",
+         "Scene")
+        .field("time", &TimeOfDay::time,
+               "The hour of the day, 0..24 (6.5 is half past six in the morning, 12 noon, 0 midnight). Saved with the "
+               "scene, so a saved game resumes the same hour. A script or the editor that sets it moves the clock "
+               "there without sending the events of the hours it skips. Default 12.")
+        .range(0, 24)
+        .field(
+            "dayLength", &TimeOfDay::dayLength,
+            "Real seconds of game time (the game clock: it pauses with time.scale 0) one 24-hour day takes, 0..86400. "
+            "0 means time stands still (the sky still follows `time`, which you can set). 600 (default) is a "
+            "ten-minute day. When the clock passes 24 `dayOfYear` goes up by one.")
+        .range(0, 86400)
+        .field("latitude", &TimeOfDay::latitude,
+               "Degrees north of the equator, -90..90 (negative = south). It sets how high the sun climbs and how long "
+               "the days are: at 0 the sun rises straight up and every day is 12 hours; near 66 the summer sun hardly "
+               "sets. Default 40.")
+        .range(-90, 90)
+        .field("dayOfYear", &TimeOfDay::dayOfYear,
+               "The day of the year, 1..365: it sets the season (the sun's declination: 172 is the northern summer, "
+               "355 the northern winter, 80 and 266 the equinoxes) and the phase of the moon (day 1 is a new moon, "
+               "every 29.53 days again). It goes up by one each day the clock passes 24 and wraps from 365 to 1. "
+               "Default 80.")
+        .range(1, 365)
+        .field("north", &TimeOfDay::north,
+               "The world heading of north, degrees about the +Y axis: 0 (default) means north is -Z and east is +X. "
+               "Turn it to put the sunrise where your level needs it.")
+        .field("sun", &TimeOfDay::sun,
+               "The entity whose directional Light is the sun: its Transform rotation is aimed along the sun's rays "
+               "and its Light colour and intensity follow the day (the intensity you set on the Light is its value at "
+               "full day). Empty = no sun entity is driven (the sky settings still are). An entity without a "
+               "directional Light is ignored with a warning. Give it no rotated parent.")
+        .field("moon", &TimeOfDay::moon,
+               "The entity whose directional Light is the moon, driven like `sun` (the intensity you set on its Light "
+               "is its value at a full moon; it is 0 by day, below the horizon and at a new moon). Empty = none.")
+        .asset_field(
+            "cycle", &TimeOfDay::cycle, "daycycle",
+            "Project path of a *.daycycle.json, e.g. \"assets/cycles/forest.daycycle.json\": curves over the "
+            "hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, "
+            "skyExposure, cloudCoverage, skyStars) that replace the built-in day, and named events. Empty "
+            "(default) = the built-in day. A file that is missing or has errors is logged and the built-in day "
+            "is used. See docs/OUTDOORS.md.")
+        .field("outdoorBase", &TimeOfDay::outdoorBase,
+               "INTERNAL, written by the system every step, never by hand: the value the author chose for each field "
+               "the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a "
+               "saved game that is loaded keeps the authored base (without it the night values written before the "
+               "save would become the base and the sun would stay dark). Leave it as it is.");
+
     r.add<SceneSettings>("SceneSettings",
                          "Scene-wide settings stored under \"settings\" in the scene file: lighting, fog, gravity and "
                          "background music.",
@@ -5630,6 +5690,23 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "Physical sky: metres per second [x, z] the clouds drift along the world axes (beyond 1000 it is "
                "clamped). The drift follows the game clock (never the wall clock), so a replay shows the same sky. "
                "[0, 0] stands still. Only used with skyModel physical.")
+        .field("skyMoonDirection", &SceneSettings::skyMoonDirection,
+               "The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; "
+               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] "
+               "puts the moon below the "
+               "horizon. The sky does not draw the moon yet (a later milestone package); today it is data for "
+               "scripts.")
+        .field("skyMoonPhase", &SceneSettings::skyMoonPhase,
+               "How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A "
+               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The sky does not "
+               "draw the moon yet.")
+        .range(0, 1)
+        .field("skyStars", &SceneSettings::skyStars,
+               "Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes "
+               "it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named "
+               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. The sky "
+               "does not draw the stars yet.")
+        .range(0, 1)
         .field("volumetricFog", &SceneSettings::volumetricFog,
                "Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface "
                "behind each pixel (or volumetricDistance, in the sky). Lights with volumetric above 0 and the "

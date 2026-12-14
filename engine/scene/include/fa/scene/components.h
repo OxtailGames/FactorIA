@@ -2145,6 +2145,9 @@ struct SceneSettings {
     float cloudDensity = 0.6f;                      // how opaque and dark the clouds are, 0..1
     float cloudAltitude = 2500.0f;                  // metres above the observer
     Vec2 cloudWind{8.0f, 3.0f};                     // metres per second the clouds drift along world x and z
+    Vec3 skyMoonDirection{0, -1, 0};  // M109: unit vector from the ground to the moon (TimeOfDay writes it)
+    float skyMoonPhase = 0.5f;        // M109: lit fraction of the moon's disc, 0 new .. 1 full
+    float skyStars = 0.0f;            // M109: brightness of the stars, 0 = none .. 1 = all
     // The volumetric fog (M73.5): read only with volumetricFog on. The medium's colour is fogColor.
     bool volumetricFog = false;            // off = nothing changes
     float volumetricDensity = 0.02f;       // extinction per metre at the height base
