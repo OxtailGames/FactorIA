@@ -27,6 +27,8 @@ seed). The colours come from generated ramps (`generate_ramps` in palette_ramps.
 answer lists as `palette` the colours the picture uses. `colors` is 1 or 2 ramps (creature, fish, ship): with 1, the patches, fins or wings are another step of the same ramp. `scale` (1 to 8) enlarges the finished picture by whole pixels; the written picture may not pass
 1024 pixels on a side.
 
+- `creature_parts`: not a picture but a SET, one picture per bone of a 2D rig template (see "A creature in parts" below).
+
 ## Same seed, same bytes
 
 The drawing is whole-number work from `fa::Rng` seeded by `seed` mixed with the kind, so the same kind, params and seed write the same
@@ -45,7 +47,7 @@ and makes a review sheet of them (`candidate: true`, each labelled with its seed
 `seed + 2`... Show the sheet (`$image` of the answer) to the person and ask for ONE number, then
 `assets.pick {"slot": "assets/sprites/slime.png", "n": 3}` keeps that variant as `out`, with a recipe that draws the same picture, and moves the
 others to `.factoria/assets/candidates/<sheet>/`. (`dropDir` is fixed; it is not an argument.) Until then the variants are files under
-assets/: pick before exporting. Variants have no undo, and `assets.regenerate` leaves a pending variant alone (its recipe draws the slot): pick first, then regenerate the slot. If a write fails part way, the variants already written are deleted and the error says so (or names the ones that could not be deleted).
+assets/: pick before exporting. Variants have no undo, and with `overwrite: true` the candidates of an earlier run are deleted without undo. `assets.regenerate` leaves a pending variant alone (its recipe draws the slot): pick first, then regenerate the slot. If a write fails part way, the variants already written are deleted and the error says so (or names the ones that could not be deleted).
 
 ## Undo
 
@@ -53,8 +55,37 @@ A single picture's answer carries `undo`: a call of `sprite.restore {path, png, 
 base64, or `null` to delete a file that did not exist) and the previous provenance. A file you replace with `overwrite: true` must be at most
 4 MiB, because it travels in the undo. `sprite.restore` returns its own `undo`, so it can be undone too.
 
+## A creature in parts
+
+`kind: "creature_parts"` draws a creature as separate parts for a 2D rig. `out` is a FOLDER under assets/, and it gets one PNG per
+bone of the template in `params.template` (`humanoid_side`, `humanoid_front`, `quadruped`, `bird` or `chain`; `rig2d.templates` lists
+the bones), named after the bone (`head.png`, `leg_upper.png`...), so `rig2d.create` takes each one without a mapping. Each part is a
+tapered capsule drawn at rest, a little longer than its bone, so it overlaps the neighbours and no joint shows a hole; the pictures
+carry no pivot, so `rig2d.create` finds each joint in the overlap (`jointFrom` of the answer). Limbs, tails, wings, hair, capes and ears
+take the second colour, the far limbs of a side view are darker, and the head has its eye or eyes (`eyes`). `size` (32 to 128) is the
+height of the creature in pixels, `bulk` (60 to 140) how thick the parts are.
+
+```json
+{"kind": "creature_parts", "seed": 3, "out": "assets/creatures/beetle", "params": {"template": "quadruped", "size": 64}}
+```
+
+The chain to a creature that walks, which the answer's `nextSteps` spells out with the real paths:
+
+1. `rig2d.create {"image": "assets/creatures/beetle", "template": "quadruped", "out": "prefabs/beetle.prefab.json", "pixelArt": true}`:
+   `unmatched` is empty. Keep the folder to these pictures: `rig2d.create` reads every PNG of it as a part.
+2. `anim2d.generate {"rig": "prefabs/beetle.prefab.json", "kind": "walk", "out": "anim/beetle_walk.anim.json"}`. (`anim2d.generate`
+   has no kind for the `chain` template: pose it with `anim.set_keys`.)
+
+The command makes ONE creature per call: `count` and `seeds` are refused (call once per seed with a different `out`), and it does not run
+`rig2d.create` or `anim2d.generate` itself. The recipe holds the folder, so `assets.regenerate` of ANY one of the pictures draws the whole
+set again with the same bytes (the recipe's `files_written` is every picture of the folder). If one of the files already exists, the
+call fails unless `overwrite: true` is given; then the answer's `undo` is a `sprite.restore {files: [{path, png, provenance}, ...]}`
+that puts every file back (or deletes the ones that did not exist). If a write fails part way, the files already written are put back
+before the error. Each file that is replaced must be at most 4 MiB.
+
 ## Adding a kind
 
 A kind is a `SpriteFamily` (sprite_gen_internal.h in tools/common/src): an id, a doc string, its parameter table and two functions, one that
-makes the picture and one that says its size. Adding it takes one line in `sprite_families()` in sprite_gen_core.cpp; `sprite.generate` and
+makes the picture and one that says its size. A kind of parts (`creature_parts`) leaves `make` empty and gives `makeParts` (the named
+pictures) and `partNames` (their names, which the recipe needs to list the files); `sprite.generators` says `"output": "folder"` for it. Adding it takes one line in `sprite_families()` in sprite_gen_core.cpp; `sprite.generate` and
 `sprite.generators` read only that table.

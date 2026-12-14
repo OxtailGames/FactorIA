@@ -312,6 +312,7 @@ TEST_CASE("sprite.generate sweep: every kind at its smallest and largest size, e
     const Json kinds = p.ok("sprite.generators", Json::object())["kinds"];
     for (const Json& k : kinds) {
         const std::string kind = k["kind"].get<std::string>();
+        if (k["output"] == "folder") continue;  // a set of pictures: sprite_creature_parts_test.cpp sweeps it
         int lo = 0, hi = 0;
         for (const Json& param : k["params"])
             if (param["name"] == "size") {

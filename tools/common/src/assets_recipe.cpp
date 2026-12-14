@@ -16,6 +16,7 @@
 #include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
+#include "sprite_gen_internal.h"
 #include "util.h"
 #include "fa/tooling/style_guide.h"
 
@@ -284,6 +285,20 @@ std::string checked_assets_png(const std::string& path, const char* command, con
     return *norm;
 }
 
+std::string checked_assets_folder(const std::string& path, const char* command, const char* what, const char* example) {
+    auto norm = fs::normalize_checked(path);
+    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/") || norm->size() <= 7)
+        fail("invalid_argument",
+             std::string("The ") + what + " goes in a folder under assets/, and '" + path + "' is not one.",
+             std::string("Use a path such as \"") + example + "\".");
+    if (to_lower(fs::extension(*norm)) == ".png")
+        fail("invalid_argument",
+             std::string(command) + " writes a set of pictures into a folder, and '" + *norm +
+                 "' ends in .png like a file.",
+             std::string("Use a folder such as \"") + example + "\"; each picture is <folder>/<name>.png.");
+    return *norm;
+}
+
 PngRecipeKeys png_recipe_keys(std::string_view command) {
     // the arguments of each command (its input schema), minus the ones that write other files
     if (command == "assets.bake_sheet")
@@ -364,6 +379,16 @@ struct Written {
     std::string pointer, path;
 };
 
+// A file of the same set (the folder of sprite.generate kind creature_parts): the recipe in its own picture is this very call, so
+// running it makes the set again, not a file nobody asked for.
+bool is_own_sibling(const std::string& projectDir, const std::string& command, const Json& args,
+                    const std::string& path) {
+    if (command != "sprite.generate") return false;
+    const Json mine = recipe_from_png_file(projectDir, path);
+    return mine.is_object() && mine.value("command", std::string()) == "sprite.generate" && mine.contains("args") &&
+           mine["args"].is_object() && mine["args"].value("out", std::string()) == args.value("out", std::string());
+}
+
 // Every file the maker `command` writes for `args`, with the maker's own defaults (the helpers it calls itself).
 std::vector<Written> files_written(const std::string& projectDir, const std::string& command, const Json& args) {
     auto str = [&](const char* key) {
@@ -379,9 +404,21 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
     if (command == "assets.animate_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.animate_svg", "sheet", "assets/art/coin_spin.png")}};
-    if (command == "sprite.generate")
+    if (command == "sprite.generate") {
+        const SpriteFamily* family = find_sprite_family(str("kind"));
+        if (family && family->makeParts) {  // a set: one file per part, in the folder `out`
+            const std::string folder =
+                checked_assets_folder(need("out"), "sprite.generate", "pictures", "assets/creatures/beetle");
+            const Json given = args.contains("params") && args["params"].is_object() ? args["params"] : Json::object();
+            std::vector<Written> out;
+            for (const std::string& name :
+                 sprite_part_names(*family, sprite_resolve_params("sprite.generate", *family, given)))
+                out.push_back({"/args/out", folder + "/" + name + ".png"});
+            return out;
+        }
         return {
             {"/args/out", checked_assets_png(need("out"), "sprite.generate", "picture", "assets/sprites/slime.png")}};
+    }
     if (command == "assets.rasterize_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.rasterize_svg", "picture", "assets/art/crest.png")}};
@@ -518,7 +555,7 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
         std::error_code ec;
         auto p = resolve_project_path(projectDir, w.path);
         if (!p.ok()) return {"the path '" + w.path + "' is not inside the project", w.pointer, ""};
-        if (stdfs::exists(*p, ec))
+        if (stdfs::exists(*p, ec) && !is_own_sibling(projectDir, command, args, w.path))
             return {"it also writes '" + w.path + "', which already exists and is not the file you asked for",
                     w.pointer, ""};
     }

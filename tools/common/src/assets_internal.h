@@ -392,6 +392,8 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
 // A project path under assets/ ending in .png (what a sheet, picture or texture maker writes); fails like the maker, with `what`
 // ("sheet") and an `example` in the message.
 std::string checked_assets_png(const std::string& path, const char* command, const char* what, const char* example);
+// A folder under assets/ (a set of pictures, sprite.generate kind creature_parts); fails like the maker. Not a .png path.
+std::string checked_assets_folder(const std::string& path, const char* command, const char* what, const char* example);
 // assets.pack_atlas: the picture and the frame table (`tableArg` empty: beside the picture, with .json).
 struct AtlasPaths {
     std::string out, table;

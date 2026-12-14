@@ -43,7 +43,7 @@ SpriteParamDef sprite_bool_param(const char* name, bool def, const char* doc) {
 
 const std::vector<const SpriteFamily*>& sprite_families() {
     static const std::vector<const SpriteFamily*> table = {
-        &kCreatureFamily, &kFishFamily, &kShipFamily, &kPlantFamily, &kFaceFamily,
+        &kCreatureFamily, &kFishFamily, &kShipFamily, &kPlantFamily, &kFaceFamily, &kCreaturePartsFamily,
     };
     return table;
 }
@@ -138,8 +138,19 @@ Json sprite_family_json(const SpriteFamily& family) {
     in.params = defaults;
     int w = 0, h = 0;
     if (family.dimensions) family.dimensions(in, w, h);
-    return Json::object(
-        {{"kind", family.id}, {"doc", family.doc}, {"defaultWidth", w}, {"defaultHeight", h}, {"params", params}});
+    return Json::object({{"kind", family.id},
+                         {"output", family.makeParts ? "folder" : "picture"},
+                         {"doc", family.doc},
+                         {"defaultWidth", w},
+                         {"defaultHeight", h},
+                         {"params", params}});
+}
+
+std::vector<std::string> sprite_part_names(const SpriteFamily& family, const Json& resolvedParams) {
+    if (!family.partNames) return {};
+    SpriteInput in;
+    in.params = resolvedParams;
+    return family.partNames(in);
 }
 
 SpriteMade sprite_make(const SpriteFamily& family, const Json& resolvedParams, std::uint32_t seed) {
