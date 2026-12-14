@@ -379,3 +379,25 @@ TEST_CASE("validate: a clip with a `generated` record passes, a `generated` that
     REQUIRE(gi);
     CHECK(gi->pointer == "/generated");
 }
+
+TEST_CASE("validate: a Puppet2D table that names an unknown bone is a warning with the component's pointer") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    Json puppet = Json::parse(
+        R"({"id":"doll","name":"doll","components":{"Puppet2D":{"deformations":[
+          {"param":"headTurn","bone":"upper","at":[{"value":1,"rotation":5}]},
+          {"param":"headTurn","bone":"uper","at":[{"value":1,"rotation":5}]}]}},
+          "children":[{"id":"upper","name":"upper","components":{"Bone2D":{}}}]})");
+    (*scene)["entities"].push_back(puppet);
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    for (const auto& e : r.errors) MESSAGE(e.to_string());
+    CHECK(r.ok);  // a warning, not an error: the engine skips the entry
+    const ValidationIssue* bad = find_in(r.warnings, "scenes/main.scene.json", "uper");
+    REQUIRE(bad);
+    CHECK(bad->pointer.find("/components/Puppet2D/deformations") != std::string::npos);
+    CHECK(bad->message.find("doll") != std::string::npos);
+    CHECK(r.warnings.size() == 1);
+}

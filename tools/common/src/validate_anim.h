@@ -29,6 +29,10 @@ void check_ik3d(const std::string& file, const World& world, const Json& source,
 void check_spring_bones(const std::string& file, const World& world, const Json& source, ValidationReport& report,
                         const ImportLimits& limits);
 
+// Each Puppet2D component of `world`: what puppet2d_problems finds in its `deformations` (an unknown parameter or bone, a bone that
+// IK2D, SpringBones2D or another Puppet2D also moves, a bad key) is a warning, since the engine leaves that entry out.
+void check_puppet2d(const std::string& file, const World& world, const Json& source, ValidationReport& report);
+
 // Every *.anim.json under the project (hidden folders, node_modules and a top-level build/ skipped) and every file in
 // `named`: valid JSON and a valid clip (parse_anim_clip's own messages, with the JSON pointer inside the file).
 void check_clip_files(const std::set<std::string>& named, ValidationReport& report);

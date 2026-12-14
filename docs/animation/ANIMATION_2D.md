@@ -254,6 +254,7 @@ A foot on the ground keeps its `IK2D` target in a jump: the hips never rise abov
 hips move sideways (attack, hit) they sink as far as the leg's reach needs. A rig without IK gets its legs folded by rotation
 instead. A front view (`humanoid_front`) has no sideways movement of the feet: its arms raise outwards and chop, and it buckles and
 rolls in a death. `idle`, `breath`, `blink`, `walk` and `run` are the kinds that loop (blink plays once).
+`swing` of `attack` is ignored in `humanoid_front` (the arm always goes up and chops the same way); it sets the arc of the strike in the side views.
 
 ### Exposure: a still of a motion
 
@@ -543,6 +544,75 @@ The prefab root also gets a `Puppet2D` (`puppet: false` leaves it out; `rig2d.sp
 prefab's `IK2D` or `SpringBones2D` moves is never deformed (the engine would skip it). Slide amounts scale with the
 head's length. The answer's `puppet` lists the `params` used and the number of `deformations`. They are ordinary
 `Puppet2D` fields: edit them with the component commands, there are no puppet-specific commands.
+
+**How a part name finds its bone.** The name is split into words (`Upper Arm L`, `upper_arm_l` and `upperArmL` are the same), the side
+words `l`, `left`, `lt`, `r`, `right`, `rt` are taken out and set the side, and what is left is compared with the words each bone of
+the template lists (`rig2d.templates`): a whole-name match wins; else a listed word of four letters or more found inside the name
+(longest word first); a shorter word (`arm`, `ear`) only as a whole word, so `armor` is not an arm and `beard` is not an ear. A
+side view puts a name with no side on the near (`_l`) limb. A `bone` on the part skips all this. Two limits to know:
+
+- The template is chosen from the names only, never from the shape of the pictures: the one that fits most names wins, and on a tie
+  the first of the catalog does. A character lying down, or a quadruped standing on two legs, has the same names as an upright
+  humanoid or a four-legged animal, so it is not told apart: pass `template`, and expect the template's rest angles and limits to
+  be those of the pose it names, so draw the figure in that pose.
+- Names the template does not know go to `unmatched` and are not built; a required bone with no part is an error.
+
+### Rigging from one picture: rig2d.split
+
+`rig2d.split {image, joints, out, template?, extend?, ik?, springs?, puppet?, skin?, name?, pixelArt?, overwrite?}` is for a
+character drawn as ONE picture (a generated image, a sketch). `joints` is `[{name, x, y}]`: the bone names of the template
+(`rig2d.templates`) and where each joint is in the picture's pixels (y down); every required bone needs one, and the template is
+detected from the names unless `template` is given. Each opaque pixel goes to the nearest bone segment, so put each joint on its
+own limb (a limb drawn over the body loses pixels to it near the joint). Each part is written as a PNG in `<out without
+.prefab.json>.parts/`, then the rig is built as `rig2d.create` builds it (same `ik`, `springs`, `skin` and `puppet` options).
+
+So that a bent joint shows no hole, every parent part is extended under its child: the edge colours of the picture continue past
+the whole cut, and the parent is drawn behind the child. The depth is `extend` pixels (0 to 64) when given; otherwise automatic:
+the larger of 4% of the picture's height and half the cut's width plus 1, never more than 128 pixels. The part pictures are
+written before the rig is built and stay if the build fails. The answer lists the parts, how many pixels each extension filled, the
+joints outside the figure and the warnings.
+
+### Puppet2D: face and body parameters
+
+`Puppet2D` goes on the root entity of a `Bone2D` tree (`rig2d.create` and `rig2d.split` add it) and turns a few named parameters
+into offsets of the bones' transforms, so a clip, a timeline or a script drives a face or a breath with one number.
+
+| Parameter | Neutral | Range of the generated table |
+|---|---|---|
+| `headTurn`, `headTilt` | 0 | -1 to 1 |
+| `eyeOpen` | 1 | 0 (closed) to 1 |
+| `browRaise`, `mouthSmile`, `lean` | 0 | -1 to 1 |
+| `mouthOpen`, `breath` | 0 | 0 to 1 |
+
+The parameters are ordinary float fields (`scene.set_component`, a clip track `{"path": "", "component": "Puppet2D", "field": "headTurn"}` when the Animator sits on the puppet's root, `entity.get("Puppet2D").headTurn = 1`);
+the range is only where the generated table has keys (a value outside the keys holds the last one). In the table
+`rig2d.create` writes, `headTurn` +1 rotates the head by -6 degrees (clockwise, towards the front of a `humanoid_side`) and in the
+front view slides the head and face parts towards the LEFT of the picture (-x), so -1 is the right; `headTilt` +1 is -10 degrees;
+`lean` +1 is -8 degrees on the spine; `breath` 1 scales the chest by 1.03.
+
+`deformations` is the table, a JSON array. Each entry says what one parameter does to one bone:
+
+```json
+{ "Puppet2D": { "headTurn": 0.5, "deformations": [
+  { "param": "headTurn", "bone": "head",
+    "at": [ { "value": -1, "rotation": 6 }, { "value": 0 }, { "value": 1, "rotation": -6 } ] } ] } }
+```
+
+`bone` is a name, id or path from the root; `at` lists keys by ascending `value`, each with optional `position` ([x, y], added) and `rotation`
+(degrees, added) offsets and a `scale` ([x, y], default [1, 1]) that multiplies the bone's scale. The change is blended linearly
+between the two keys around the parameter's value, and a value outside the keys holds the first or last key (the neutral key is
+`{value: 0}`, or `{value: 1}` for `eyeOpen`). Several entries may move the same bone: positions and rotations add up, scales multiply.
+
+- The order of a fixed step is: the clips and Animators pose the bones, then `Puppet2D` adds its offsets on top of that pose, then
+  `IK2D`, then `SpringBones2D`. The offsets are re-applied every step on the animated pose, so they never pile up; a clip that
+  poses the same bone again wins on that field (it is the new base).
+- A bone that `IK2D` turns (any bone of a chain), a `SpringBones2D` chain swings, or another `Puppet2D` deforms is a CONFLICT: the
+  later system would overwrite the result, so the entry is left out and reported. Deform the parent of the chain or move the IK
+  target. An unknown parameter or bone, or a bad key, is left out too, with a message that names the JSON pointer, what is wrong and a
+  "did you mean". `factoria validate` reports each one as a warning (`/components/Puppet2D/deformations`).
+- A deactivated puppet, or one whose component is removed, gives its bones their animated pose back.
+- There are no `puppet2d.*` commands: edit `deformations` and the parameters with the component commands (`scene.set_component`,
+  `scene.add_component`) like any component. Only `+ - * /` are used, so the same scene gives the same bits everywhere.
 
 ### Scripts, debugging and cost
 

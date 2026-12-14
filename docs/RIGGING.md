@@ -6,6 +6,9 @@ the intent; the joint positions are computed from the model every time, so the s
 platform. `rig.bake` writes the model again as a skinned `.glb`: the model's mesh, one glTF **skin** whose joints are the bones, and
 the inverse bind matrices that make the rest pose draw the model exactly as it was built.
 
+This page is about 3D models. A 2D character made of pictures has its own rig, `rig2d.create` and `rig2d.split` (Bone2D prefabs with IK2D,
+spring bones and a `Puppet2D`), and `anim2d.generate` for its clips: [ANIMATION_2D.md](animation/ANIMATION_2D.md), "Rigging from parts".
+
 ```json
 {
   "format": "factoria.rig/1",

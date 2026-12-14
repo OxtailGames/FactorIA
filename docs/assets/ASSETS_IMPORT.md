@@ -319,6 +319,9 @@ indexed or 32 bit colour) the merged image saved in the file becomes the PNG, wi
 how to save it again (Maximize PSD Compatibility) or to export a PNG. Importing again needs `overwrite`, which replaces the document,
 the layer PNGs and the PNG.
 
+A PSD of a character drawn in named layers (head, upper arm, thigh...) becomes a 2D rig with one call:
+`rig2d.create {image: "assets/<name>.image.json", out: ...}` ([ANIMATION_2D.md](../animation/ANIMATION_2D.md), "Rigging from parts").
+
 ### OBJ
 
 Vertices, texture coordinates, normals and faces are imported (polygons are triangulated as a fan, which is right for

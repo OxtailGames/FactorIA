@@ -16,6 +16,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
 
@@ -384,6 +385,25 @@ void check_spring_bones(const std::string& file, const World& world, const Json&
         }
         for (const SpringIssue& i : spring_bones_check(sb->chains, sb->colliders, skeleton.get()))
             report.errors.push_back({file, base + i.pointer, "SpringBones on " + who + ": " + i.message, i.hint});
+    }
+}
+
+void check_puppet2d(const std::string& file, const World& world, const Json& source, ValidationReport& report) {
+    std::map<std::string, std::string> pointers;
+    if (source.is_object()) {
+        if (source.contains("entities") && source["entities"].is_array()) {
+            int i = 0;
+            for (const Json& e : source["entities"]) collect_pointers(e, "/entities/" + std::to_string(i++), pointers);
+        }
+        if (source.contains("entity")) collect_pointers(source["entity"], "/entity", pointers);
+    }
+    for (Entity e : world.entities_with(TypeRegistry::global().of<Puppet2D>())) {
+        auto at = pointers.find(world.id_of(e));
+        const std::string base = (at == pointers.end() ? std::string() : at->second) + "/components/Puppet2D";
+        for (const std::string& problem : puppet2d_problems(world, e))
+            report.warnings.push_back({file, base + "/deformations", problem,
+                                       "The engine leaves that entry out and applies the rest. Fix the table with "
+                                       "scene.set_component (docs_read {\"name\":\"animation\"}, \"Puppet2D\")."});
     }
 }
 
