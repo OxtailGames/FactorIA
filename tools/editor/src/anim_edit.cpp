@@ -17,6 +17,7 @@
 #include "editor_internal.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/puppet2d.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -416,6 +417,7 @@ void Editor::anim_update_onion(Renderer& r) {
     for (const auto& [t, side] : times) {
         (void)animator_sample(w, owner, u.clipName, float(t));
         bind_pending_skins(w);
+        update_puppets2d(w, 1.0f / 60.0f);  // the order of the engine step: clips, puppets, IK
         update_ik2d(w);
         OnionPose pose;
         pose.t = t;

@@ -169,6 +169,16 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
   below the Animator, are ordinary edits. One gizmo drag is one undo step; Esc during the drag takes the key back out. Outside
   record mode, editing a field the current clip drives changes the rest value, and the pose (which wins while the panel poses
   the entity) hides it: turn record mode on to key it, or move the playhead off the clip's keys.
+- **Generate a clip.** The section at the foot of the panel (`anim2d.generate`) makes a clip from the proportions of a rig prefab
+  (the one **Auto-rig** in the Bone tools writes, [Bone tools](#bone-tools)): a `kind` from the menu (the list is what
+  `anim2d.generators` returns: idle, breath, blink, walk, run and the others the build has), the kind's parameters as the command
+  describes them (a slider for a number, a check for a flag, a menu for a choice; the ones you leave alone take their default), the
+  **rig** prefab (it starts as the prefab the selected entity was made from, and follows it until you type over it) and the clip
+  **file** (`anim/<rig>_<kind>.anim.json`). **Generate** writes the file, lists it in the selected Animator's `clips` under the
+  kind's name (the file's name when that is taken by another clip) and opens it. A clip that already exists is replaced only with
+  **replace the file if it exists**. The command's refusal (a rig that lacks a bone the kind needs, a rig that is not there) is
+  shown in red in the section and nothing is written. Undo takes two steps, like **New clip**: the first removes the entry from
+  `Animator.clips`, the second deletes the file (or puts back the one it replaced).
 - **Undo.** Every edit is a command (`anim.*`), so it is on the Console and visible to an AI, and it is in the same Undo /
   Redo list as scene edits (Ctrl+Z). A clip file is not part of the scene: editing it does not mark the scene as changed, and
   the file on disk is already written. Save is for the scene.
@@ -326,6 +336,21 @@ with one Undo step.
 - **IK targets.** A diamond marks the target of every `IK2D` that has one; drag it to move the target entity (`Transform.position`,
   one undo step) and the chain solves at once. The solved bone rotations stay in the scene: they are the bones' own
   `Transform.rotation`, so Undo takes them back and a clip that drives those bones overrides them again when it plays.
+  The editor poses a clip (the Animation panel, `anim.pose`, `anim.filmstrip`, the onion skin) and solves a dragged target in the
+  engine's order: the clip, then `Puppet2D` (its face and body parameters turn the bones), then `IK2D`, so the pose on screen is the
+  one the game plays.
+- **Auto-rig.** The section at the foot of the window (`rig2d.create`) builds a Bone2D prefab from pictures, with no clicking in the
+  viewport: **source** is a project folder of part PNGs named after the bones (`head.png`, `upper arm L.png`, `leg_lower_r.png`...)
+  or the `*.image.json` an imported PSD made; **prefab** is the file to write (`prefabs/<source name>.prefab.json` until you type
+  over it); **template** is `auto` (the one the part names fit best) or one of `rig2d.templates` (the menu reads the list from the
+  command). **IK on the legs**, **springs** (tails, ears, hair), **skin** (a SpriteSkin on the parts that bend), **pixel art** and
+  **replace the prefab if it exists** are the command's own options. **Make the rig** writes the prefab and records how it was
+  made; the line under the button says how many bones it has and which template was used, and names the parts that matched no
+  bone and the command's warnings. One undo step (`rig2d.restore`, from the `undo` the command returns): it deletes the prefab, or
+  puts back the one it replaced. A refusal (a folder with no PNGs, a required bone with no part, a prefab that exists) is shown in
+  red in the section and nothing is written. The window does not offer `rig2d.split`, which cuts one flat picture at the joints:
+  it needs the position of every joint in pixels, and the window has no tool to place them, so it stays a command (Console, AI).
+  Make clips for the rig in the Animation panel, **Generate a clip**.
 
 ## Previews in the Inspector (UiMotion, Text reveal, SpriteFx)
 

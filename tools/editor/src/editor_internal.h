@@ -548,6 +548,8 @@ public:
     void anim_unpose();  // puts the rest values back (before a save, a scene edit, Play)
     void anim_set_playhead(double t, bool pose = true);
     void anim_apply_clip_undo(const Json& entry, bool forward);  // an undo / redo step of a clip file
+    void draw_anim_generate();  // the "Generate a clip" section: anim2d.generate for a rig prefab (anim_generate.cpp)
+    bool anim_generate_clip(std::string* error = nullptr);
     bool anim_record_edit(const std::string& key, const Json& args, CommandResult& out, std::string* error);
     void anim_cancel_step();  // Esc during a recorded gizmo drag: the key it wrote goes away
     void anim_update_onion(Renderer& r);
@@ -1086,6 +1088,9 @@ public:
     void bone_finish_chain();
     void bone_cancel_chain();
     bool bone_bind(std::string* error = nullptr);
+    void draw_bone_autorig();  // the "Auto-rig" section: rig2d.create from a folder of part pictures (bone_autorig.cpp)
+    bool bone_autorig(std::string* error = nullptr);
+    void rig2d_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a rig prefab file (rig2d.restore)
     bool bone_paint_at(Vec2 localPoint, bool firstOfStroke);
     Entity bone_skin_entity();
     SkinBox sprite_local_box(Entity e);  // the rectangle a Sprite covers in its own space, as the renderer lays it out

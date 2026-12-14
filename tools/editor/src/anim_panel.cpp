@@ -146,6 +146,7 @@ void Editor::draw_animation_panel() {
     else
         ImGui::TextDisabled(
             "This Animator has no clip yet. New clip makes anim/<name>.anim.json and lists it in Animator.clips.");
+    draw_anim_generate();
     anim_event_popups(path);
     if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
 

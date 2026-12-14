@@ -7,6 +7,7 @@
 #include <format>
 
 #include "editor_internal.h"
+#include "fa/scene/puppet2d.h"
 #include "gizmo_model.h"
 #include "imgui_internal.h"
 
@@ -340,9 +341,12 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
                         true);  // a snapshot: the solve below turns the bones too, which a command step would not undo
                     if (!res.ok)
                         bone_.error = "Could not move the target: " + err;
-                    else
-                        update_ik2d(
-                            w);  // the editor does not tick the engine: solve the chains now so the bones follow
+                    else {
+                        // the editor does not tick the engine: run the steps after the clips now, in the engine's order
+                        // (puppets, then IK), so the bones follow
+                        update_puppets2d(w, 1.0f / 60.0f);
+                        update_ik2d(w);
+                    }
                 }
             }
             return true;
@@ -642,6 +646,7 @@ void Editor::draw_bone_tools_panel() {
             ImGui::TextWrapped("Drag the diamonds in the viewport. The bones turn to follow; the pose stays in the "
                                "bones' rotation until you change it.");
     }
+    draw_bone_autorig();
     if (!b.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", b.error.c_str());
     ImGui::End();
 }

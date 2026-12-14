@@ -31,6 +31,35 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
+// Writes a small picture named after each required bone of a rig2d template (rig2d.templates) into `folder`, the parts folder
+// rig2d.create takes. False, with `why`, when a picture could not be written.
+bool write_rig_parts(CommandRegistry& commands, const std::function<std::string(const std::string&)>& project_file,
+                     const std::string& templateId, const std::string& folder, std::string& why) {
+    const CommandResult r = commands.call("rig2d.templates", Json::object({{"template", templateId}}));
+    if (!r.ok || !r.result.contains("template")) {
+        why = "rig2d.templates " + templateId + " failed";
+        return false;
+    }
+    std::error_code ec;
+    stdfs::create_directories(project_file(folder), ec);
+    int n = 0;
+    for (const Json& bone : r.result["template"]["bones"]) {
+        if (bone.value("optional", false)) continue;
+        Image img;
+        img.width = 16;
+        img.height = 16;
+        img.rgba.assign(size_t(16) * 16 * 4, 255);
+        for (size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i + 1] = std::uint8_t(60 + (n * 20) % 180);
+        const auto saved = save_png(img, project_file(folder + "/" + bone.value("name", std::string()) + ".png"));
+        if (!saved) {
+            why = saved.error().to_string();
+            return false;
+        }
+        ++n;
+    }
+    return n > 0;
+}
+
 }  // namespace
 
 void Editor::at_section_Y(AtScript& at) {
@@ -269,6 +298,7 @@ void Editor::at_section_B2(AtScript& at) {
             size_t undo = 0;
             Vec2 grab{}, cur{};
             float firstX = 0, secondX = 0;
+            Json rigUndo;  // the rig2d.restore call that removes the rig the Generate test made
         };
         auto b = std::make_shared<Bs>();
         auto click_widget = [this, &step](const std::string& name, int button = 0) {
@@ -632,6 +662,88 @@ void Editor::at_section_B2(AtScript& at) {
             std::error_code ec;
             stdfs::remove(project_file("anim/clip.anim.json"), ec);
         });
+
+        // ---- Generate a clip: anim2d.generate for a rig made by rig2d.create, listed in the Animator and opened
+        step(2, [this, project_file, b] {
+            std::string why;
+            at_check(write_rig_parts(engine_->commands(), project_file, "humanoid_side", "assets/autotest_hero", why),
+                     "part pictures for a humanoid_side rig were written: " + why);
+            const CommandResult r =
+                engine_->commands().call("rig2d.create", Json::object({{"image", "assets/autotest_hero"},
+                                                                       {"out", "prefabs/autotest_hero.prefab.json"},
+                                                                       {"template", "humanoid_side"}}));
+            at_check(r.ok, "rig2d.create made the rig to generate from: " +
+                               (r.ok ? std::string() : command_error_text(r.error)));
+            if (r.ok && r.result.contains("undo") && r.result["undo"].contains("args"))
+                b->rigUndo = r.result["undo"]["args"];
+            showAnimation_ = true;
+            select_id("puppet_body");
+            focus_window("Animation");
+            anim_.genKind = "idle";
+            anim_.genParams = Json::object();
+            anim_.genRig = "prefabs/autotest_hero.prefab.json";
+            anim_.genRigEdited = true;
+            anim_.genOutEdited = false;
+            anim_.generated = 0;
+            b->undo = undo_depth();
+        });
+        wait_until([this] { return at_visible("anim:newclip"); });
+        scroll_to("anim:section:generate", "Animation");
+        click_widget("anim:section:generate");
+        scroll_to("anim:gen:generate", "Animation");
+        step(2, [this] {
+            at_check(at_enabled("anim:gen:generate"), "Generate is on once the rig and the clip file are named");
+            at_check(anim_.genKinds.is_array() && anim_.genKinds.size() >= 5,
+                     "the kinds come from anim2d.generators (" + std::to_string(anim_.genKinds.size()) + ")");
+            at_check(anim_.genOut == "anim/autotest_hero_idle.anim.json",
+                     "the clip file follows the rig and the kind: " + anim_.genOut);
+        });
+        click_widget("anim:gen:generate");
+        step(6, [this, project_file, b] {
+            at_check(anim_.generated == 1, "Generate runs anim2d.generate: " + anim_.genError);
+            at_check(stdfs::exists(project_file("anim/autotest_hero_idle.anim.json")), "...the clip file exists");
+            const Animator* a = world().get<Animator>(world().find_by_id("puppet"));
+            at_check(a && a->clips.is_object() &&
+                         a->clips.value("idle", std::string()) == "anim/autotest_hero_idle.anim.json",
+                     "...the Animator lists it as idle");
+            at_check(anim_.clipName == "idle" && anim_clip_path() == "anim/autotest_hero_idle.anim.json",
+                     "...and the panel has it open");
+            at_check(undo_depth() > b->undo, "...as undo steps");
+            undo();
+            const Animator* back = world().get<Animator>(world().find_by_id("puppet"));
+            at_check(back && !(back->clips.is_object() && back->clips.contains("idle")),
+                     "Undo takes the clip out of the Animator");
+            at_check(stdfs::exists(project_file("anim/autotest_hero_idle.anim.json")),
+                     "...the file stays for one more step");
+            undo();
+            at_check(!stdfs::exists(project_file("anim/autotest_hero_idle.anim.json")),
+                     "...and the next Undo deletes the file");
+            redo();
+            redo();
+            at_check(stdfs::exists(project_file("anim/autotest_hero_idle.anim.json")), "Redo writes the file again");
+        });
+        // a rig that is not there is reported in the section and writes nothing
+        step(2, [this, project_file] {
+            anim_.genRig = "prefabs/nothing_here.prefab.json";
+            anim_.genOut = "anim/nothing_here_idle.anim.json";
+            anim_.genOutEdited = true;
+            std::string err;
+            at_check(!anim_generate_clip(&err) && !anim_.genError.empty(),
+                     "a rig that does not exist is refused: " + err);
+            at_check(!stdfs::exists(project_file("anim/nothing_here_idle.anim.json")), "...and nothing is written");
+        });
+        step(2, [this, project_file, b] {
+            undo();
+            undo();
+            at_check(!stdfs::exists(project_file("anim/autotest_hero_idle.anim.json")), "the generated clip is undone");
+            if (!b->rigUndo.is_null()) (void)engine_->commands().call("rig2d.restore", b->rigUndo);
+            std::error_code ec;
+            stdfs::remove_all(project_file("assets/autotest_hero"), ec);
+            anim_.genRigEdited = false;
+            anim_.genOutEdited = false;
+            showAnimation_ = false;
+            select_id("");
+        });
     }
 }
 
@@ -868,6 +980,53 @@ void Editor::at_section_C2(AtScript& at) {
                      "...and the bones with it");
         });
         snap("editor_bone_ik.png");
+
+        // ---- Auto-rig: rig2d.create from a folder of part pictures, one undo step that removes the prefab
+        step(2, [this, project_file, c] {
+            std::string why;
+            at_check(write_rig_parts(engine_->commands(), project_file, "chain", "assets/autotest_chain", why),
+                     "part pictures for a chain rig were written: " + why);
+            select_id("");
+            bone_.rigSource = "assets/autotest_chain";
+            bone_.rigOutEdited = false;
+            bone_.rigTemplate = "chain";
+            bone_.rigsMade = 0;
+            bone_.rigError.clear();
+            c->undo = undo_depth();
+        });
+        scroll_to("bone:rig:create", "Bone tools");
+        step(2, [this] {
+            at_check(bone_.rigTemplates.is_array() && bone_.rigTemplates.size() >= 5,
+                     "the templates come from rig2d.templates (" + std::to_string(bone_.rigTemplates.size()) + ")");
+            at_check(bone_.rigOut == "prefabs/autotest_chain.prefab.json",
+                     "the prefab follows the folder: " + bone_.rigOut);
+        });
+        click_widget("bone:rig:create");
+        step(5, [this, project_file, c] {
+            at_check(bone_.rigsMade == 1, "Make the rig runs rig2d.create: " + bone_.rigError);
+            at_check(stdfs::exists(project_file("prefabs/autotest_chain.prefab.json")), "...the prefab exists");
+            at_check(undo_depth() == c->undo + 1, "...as ONE undo step");
+            undo();
+            at_check(!stdfs::exists(project_file("prefabs/autotest_chain.prefab.json")), "Undo removes the prefab");
+            redo();
+            at_check(stdfs::exists(project_file("prefabs/autotest_chain.prefab.json")), "Redo writes it again");
+            undo();
+            at_check(!stdfs::exists(project_file("prefabs/autotest_chain.prefab.json")),
+                     "...and Undo once more removes it");
+        });
+        // a folder that is not there is reported in the section and writes nothing
+        step(2, [this, project_file] {
+            bone_.rigSource = "assets/nothing_here";
+            bone_.rigOutEdited = false;
+            std::string err;
+            at_check(!bone_autorig(&err) && !bone_.rigError.empty(), "a folder that does not exist is refused: " + err);
+            at_check(!stdfs::exists(project_file("prefabs/nothing_here.prefab.json")), "...and nothing is written");
+            std::error_code ec;
+            stdfs::remove_all(project_file("assets/autotest_chain"), ec);
+            bone_.rigSource = "assets/";
+            bone_.rigTemplate.clear();
+            bone_.rigError.clear();
+        });
         step(2, [this] {
             bone_.tool = BoneTool::Off;
             showBoneTools_ = false;

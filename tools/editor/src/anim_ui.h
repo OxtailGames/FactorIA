@@ -90,6 +90,17 @@ struct AnimUi {
     std::string newClipName = "idle";
     float newClipDuration = 1.0f;
     bool newClipLoop = true;
+    // ---- Generate a clip (anim2d.generate)
+    Json genKinds;                    // anim2d.generators' list, read from the command once
+    std::string genKind = "idle";     // one of its kinds
+    Json genParams = Json::object();  // the parameters the user changed, by name; the others take their default
+    std::string genRig;               // the rig prefab; follows the Animator's prefab until typed over
+    bool genRigEdited = false;
+    std::string genOut;  // the clip file; follows the rig and the kind until typed over
+    bool genOutEdited = false;
+    bool genOverwrite = false;
+    std::string genError;  // what anim2d.generate (or the Animator edit after it) refused
+    int generated = 0;     // clips the section made (the autotest reads it)
     std::string eventName = "event";
     std::string eventFeel;  // the event's game feel actions as JSON text (an array), "" = none
     double eventAt = 0;
@@ -153,6 +164,16 @@ struct BoneUi {
     int bonesDrawn = 0;  // bone outlines the viewport drew in the last frame
     int weightDots = 0;  // weight dots the viewport drew in the last frame
     int ikHandles = 0;   // IK handles the viewport drew in the last frame
+    // ---- auto-rig (rig2d.create)
+    Json rigTemplates;                  // rig2d.templates' list, read from the command once
+    std::string rigTemplate;            // "" = the one the part names fit best
+    std::string rigSource = "assets/";  // a folder of part PNGs, or a layered image document
+    std::string rigOut;                 // the prefab; follows the source until typed over
+    bool rigOutEdited = false;
+    bool rigIk = true, rigSprings = true, rigSkin = true, rigPixelArt = false, rigOverwrite = false;
+    std::string rigError;  // what rig2d.create refused
+    std::string rigNote;   // what it made, for the panel
+    int rigsMade = 0;      // prefabs the section made (the autotest reads it)
     std::string error;
 };
 

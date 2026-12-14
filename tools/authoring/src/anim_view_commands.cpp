@@ -23,6 +23,7 @@
 #include "fa/scene/rig_doc.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/puppet2d.h"
 #include "fa/scene/bounds.h"
 
 namespace fa {
@@ -109,11 +110,13 @@ PoseGuard::PoseGuard(World& w, Entity root, const std::vector<const ClipAsset*>&
             if (part.ok() && tr.type && tr.info) remember(*part, *tr.type, *tr.info);
         }
     if (const TypeInfo* tt = TypeRegistry::global().of<Transform>())
-        if (const FieldInfo *p = tt->field("position"), *r = tt->field("rotation"); p && r)
+        if (const FieldInfo *p = tt->field("position"), *r = tt->field("rotation"), *s = tt->field("scale");
+            p && r && s)
             for (Entity e : sub)
                 if (w.has<Bone2D>(e)) {
                     remember(e, *tt, *p);
                     remember(e, *tt, *r);
+                    remember(e, *tt, *s);  // a Puppet2D scales bones too
                 }
 }
 
@@ -135,6 +138,7 @@ void pose_entity(World& w, Entity e, const std::string& clip, float t) {
     auto r = animator_sample(w, e, clip, t);
     if (!r.ok()) throw CommandError("invalid_argument", r.error().message, r.error().hint);
     bind_pending_skins(w);
+    update_puppets2d(w, 1.0f / 60.0f);  // the order of the engine step: clips, puppets, IK
     update_ik2d(w);
 }
 
