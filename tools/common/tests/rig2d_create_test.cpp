@@ -5,6 +5,9 @@
 #include <set>
 
 #include "asset_test_helpers.h"
+#include "fa/core/fs.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 #include "rig2d_internal.h"
 
 using namespace fa;
@@ -169,6 +172,14 @@ TEST_CASE("rig2d.create makes a humanoid_side prefab that read_rig2d reads back"
     CHECK(ik["chainLength"] == chainLength);
     const Json* target = entity_named(prefab["entity"], "ik_foot_l");
     REQUIRE(target != nullptr);
+    CHECK((*target)["id"] == "ik_foot_l");  // IK2D.target is resolved by id when the prefab is instantiated
+    {
+        World w;
+        LoadReport report;
+        Entity hero = instantiate_prefab(w, fa::fs::path_to_utf8(p.file("prefabs/hero.prefab.json")), Entity{}, report);
+        CHECK_MESSAGE(report.ok(), report.summary());
+        CHECK(!hero.is_null());
+    }
     const int foot = rig->find_bone("foot_l");
     REQUIRE(foot >= 0);
     CHECK((*target)["components"]["Transform"]["position"][0].get<double>() ==

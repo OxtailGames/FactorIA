@@ -402,6 +402,7 @@ Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const 
             const Pt tip{n.world.x + n.length * std::cos(rad), n.world.y + n.length * std::sin(rad)};
             rootKids.push_back(Json::object(
                 {{"name", t},
+                 {"id", t},  // IK2D.target names an entity by id, so the target needs one (a name is not looked up)
                  {"components", Json::object({{"Transform", Json::object({{"position", arr3(tip.x, tip.y, 0)}})}})}}));
         }
     }
