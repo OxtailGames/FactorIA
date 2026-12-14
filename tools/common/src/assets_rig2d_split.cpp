@@ -3,6 +3,7 @@
 // build_rig2d like rig2d.create does.
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <map>
 #include <set>
 
@@ -130,12 +131,19 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
 
     // Where the files go, before any pixel is read or written.
     const std::string stem = out.substr(0, out.size() - std::string(kPrefabSuffix).size());
-    project_write_file(projectDir, out);  // refuses a path outside the project or in .git before anything else happens
+    const stdfs::path outPath =
+        project_write_file(projectDir, out);                   // refuses a path outside the project or in .git first
     std::vector<std::pair<std::string, stdfs::path>> targets;  // project-relative path, absolute
     for (const auto& [bi, joint] : byBone) {
         (void)joint;
         const std::string rel = stem + ".parts/" + tmpl->bones[bi].name + ".png";
         targets.emplace_back(rel, project_write_file(projectDir, rel));
+    }
+    if (!overwrite) {
+        std::error_code ec;
+        if (stdfs::exists(outPath, ec))
+            fail("exists", "The prefab '" + out + "' is already there.",
+                 "Pass overwrite: true to replace it and its parts, or choose another `out`.");
     }
     if (!overwrite)
         for (const auto& [rel, path] : targets) {
@@ -232,6 +240,7 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
                                          {"height", sp.image.height},
                                          {"pixels", sp.pixels},
                                          {"extendedPixels", sp.extended},
+                                         {"extendDepth", sp.depth},
                                          {"pieces", sp.pieces}}));
     }
 
@@ -246,7 +255,13 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     options.pixelArt = tooling_detail::arg_bool(a, "pixelArt", false);
     options.overwrite = overwrite;
     Result<Json> built = build_rig2d(projectDir, *tmpl, parts, options);
-    if (!built.ok()) fail("failed", built.error().message, built.error().hint);
+    if (!built.ok()) {
+        // The parts are on disk already; say what the cut found, so the answer is not lost with the rig.
+        std::string hint = built.error().hint;
+        for (const Json& w : warnings) hint += (hint.empty() ? "" : " ") + w.get<std::string>();
+        fail("failed",
+             built.error().message + " (the part pictures were written to " + stem + ".parts/ before the rig)", hint);
+    }
 
     Json result = *built;
     if (!result.is_object()) result = Json::object();

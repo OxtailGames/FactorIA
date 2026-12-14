@@ -242,10 +242,14 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "the "
             "bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided "
             "between "
-            "the bones along the joints; each part is cut to its own PNG, and each parent part is carried `extend` "
-            "pixels "
-            "under its child (its edge colours continue past the cut; the parent is drawn behind the child) so "
-            "rotating the joint shows no gap. Then it "
+            "the bones along the joints; each part is cut to its own PNG, and each parent part is carried under its "
+            "child (its edge colours continue past the whole cut, `extend` pixels deep, by default half the cut's "
+            "width; "
+            "the parent is drawn behind the child) so rotating the joint shows no gap. A pixel goes to the nearest "
+            "bone "
+            "segment, so a limb drawn over the body may lose pixels to it near the joint: put each joint on its own "
+            "limb. "
+            "The part pictures are written before the rig is built and stay if the build fails. Then it "
             "builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`). The answer lists the parts, how many "
             "pixels "
             "each extension filled, the joints that fall outside the figure and the warnings. Example: "
@@ -272,7 +276,10 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                          {"description", "Where the joints are."}})},
                    {"out", path_property("write", "The prefab to write, project-relative, ending in .prefab.json; the "
                                                   "part PNGs go next to it in a folder named like it.")},
-                   {"extend", integer("How many pixels each parent part is carried under its child.", 0, 64)},
+                   {"extend", integer("How deep, in pixels, each parent part is carried under its child across the cut "
+                                      "(default: half the cut's width, at least 4% of the figure's height). Less than "
+                                      "half the width leaves the cut's outer corners open.",
+                                      0, 64)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
                    {"skin", boolean("Add a SpriteSkin to the parts that bend.", true)},

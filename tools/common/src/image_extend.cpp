@@ -146,55 +146,95 @@ SplitResult split_image(const Image& source, const std::vector<SplitBone>& bones
         }
     }
 
-    // Extending under: at the joint of every bone with a parent, the PARENT carries its own edge colours, in a rounded cap of
-    // radius `extend` around the joint, into the child's pixels. The caller draws the parent behind the child, so the rest pose
-    // is the picture again and, when the child turns about the joint, the wedge it leaves open shows the parent's colours.
-    // (The child needs nothing: where it turns into the parent it overlaps it.)
+    // Extending under: at the joint of every bone with a parent, the PARENT carries its own edge colours across the whole cut,
+    // `depth` pixels into the pixels of the child and everything below it. The caller draws the parent behind the child, so the
+    // rest pose is the picture again and, when the child turns about the joint, the wedge it leaves open shows the parent's
+    // colours and not a hole. (The child needs nothing: where it turns into the parent it overlaps it.) The cut is the parent's
+    // pixels that touch the child's subtree, near the joint. A pixel of the subtree that is not fully opaque gets no extension:
+    // under a translucent pixel the extension would show at rest.
+    std::vector<std::vector<char>> inSubtree(n, std::vector<char>(n, 0));  // [c][o]: bone o is c or below it
+    auto valid_parent = [&](int i) { return bones[i].parent >= 0 && bones[i].parent < n && bones[i].parent != i; };
+    for (int o = 0; o < n; ++o) {
+        int v = o;
+        for (int step = 0; step <= n; ++step) {
+            inSubtree[v][o] = 1;
+            if (!valid_parent(v)) break;
+            v = bones[v].parent;
+        }
+    }
+    auto seg_length = [&](int i) { return std::hypot(segs[i].bx - segs[i].ax, segs[i].by - segs[i].ay); };
     std::vector<std::vector<ExtPixel>> ext(n);
-    const int R = out.extend;
-    auto extend_into = [&](int a, int other, double jx, double jy) {
-        if (R <= 0) return;
-        const int x0 = std::max(0, static_cast<int>(std::floor(jx)) - 2 * R - 2);
-        const int x1 = std::min(W - 1, static_cast<int>(std::floor(jx)) + 2 * R + 2);
-        const int y0 = std::max(0, static_cast<int>(std::floor(jy)) - 2 * R - 2);
-        const int y1 = std::min(H - 1, static_cast<int>(std::floor(jy)) + 2 * R + 2);
-        // The edge pixels of `a` near the joint (a pixel of `a` with a neighbour that is not `a`).
-        std::vector<std::pair<int, int>> edge;
+    const int base = out.extend;
+    for (int c = 0; c < n; ++c) {
+        if (!valid_parent(c)) continue;
+        const int p = bones[c].parent;
+        const double jx = bones[c].x, jy = bones[c].y;
+        if (extend == 0) continue;
+        const double cap = 0.5 * std::min(seg_length(p), seg_length(c)) + 2.0 * base;
+        const int x0 = std::max(0, static_cast<int>(std::floor(jx - cap)) - 1);
+        const int x1 = std::min(W - 1, static_cast<int>(std::ceil(jx + cap)) + 1);
+        const int y0 = std::max(0, static_cast<int>(std::floor(jy - cap)) - 1);
+        const int y1 = std::min(H - 1, static_cast<int>(std::ceil(jy + cap)) + 1);
+        std::vector<std::pair<int, int>> cut;  // the parent's pixels that touch the child's subtree, scan order
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x) {
-                if (out.owner[std::size_t(y) * W + x] != a) continue;
-                bool isEdge = false;
-                const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
-                for (int k = 0; k < 4 && !isEdge; ++k)
-                    isEdge = nx[k] < 0 || ny[k] < 0 || nx[k] >= W || ny[k] >= H ||
-                             out.owner[std::size_t(ny[k]) * W + nx[k]] != a;
-                if (isEdge) edge.emplace_back(x, y);
-            }
-        if (edge.empty()) return;
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x) {
-                const std::size_t idx = std::size_t(y) * W + x;
-                if (out.owner[idx] != other) continue;
+                if (out.owner[std::size_t(y) * W + x] != p) continue;
                 const double dx = x + 0.5 - jx, dy = y + 0.5 - jy;
-                if (dx * dx + dy * dy > double(R) * R) continue;
-                long bestD = -1;
-                std::pair<int, int> bestP{0, 0};
-                for (const auto& e : edge) {
-                    const long ddx = e.first - x, ddy = e.second - y;
-                    const long d = ddx * ddx + ddy * ddy;
-                    if (bestD < 0 || d < bestD) {
-                        bestD = d;
-                        bestP = e;
+                if (dx * dx + dy * dy > cap * cap) continue;
+                const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
+                for (int k = 0; k < 4; ++k) {
+                    if (nx[k] < 0 || ny[k] < 0 || nx[k] >= W || ny[k] >= H) continue;
+                    const int o = out.owner[std::size_t(ny[k]) * W + nx[k]];
+                    if (o >= 0 && inSubtree[c][o]) {
+                        cut.emplace_back(x, y);
+                        break;
                     }
                 }
-                const std::uint8_t* c = &source.rgba[(std::size_t(bestP.second) * W + bestP.first) * 4];
-                ext[a].push_back({idx, c[0], c[1], c[2], c[3]});
             }
-    };
-    for (int i = 0; i < n; ++i) {
-        const int p = bones[i].parent;
-        if (p < 0 || p >= n || p == i) continue;
-        extend_into(p, i, bones[i].x, bones[i].y);
+        if (cut.empty()) continue;
+        // `extend` asked: that depth. Automatic: at least half the cut's width (a cut of w pixels needs w / 2 to cover its outer
+        // corners when the child turns), at least the default.
+        const int depth =
+            extend >= 0 ? base : std::clamp(std::max(base, static_cast<int>(cut.size() + 1) / 2 + 1), 1, 128);
+        out.parts[p].depth = std::max(out.parts[p].depth, depth);
+        int bx0 = W, by0 = H, bx1 = -1, by1 = -1;
+        for (const auto& e : cut) {
+            bx0 = std::min(bx0, e.first - depth);
+            bx1 = std::max(bx1, e.first + depth);
+            by0 = std::min(by0, e.second - depth);
+            by1 = std::max(by1, e.second + depth);
+        }
+        bx0 = std::max(bx0, 0);
+        by0 = std::max(by0, 0);
+        bx1 = std::min(bx1, W - 1);
+        by1 = std::min(by1, H - 1);
+        const int bw = bx1 - bx0 + 1;
+        std::vector<long> bestD(std::size_t(bw) * (by1 - by0 + 1), -1);
+        std::vector<int> bestE(bestD.size(), 0);
+        for (std::size_t ei = 0; ei < cut.size(); ++ei)
+            for (int dy = -depth; dy <= depth; ++dy)
+                for (int dx = -depth; dx <= depth; ++dx) {
+                    const long d2 = long(dx) * dx + long(dy) * dy;
+                    if (d2 > long(depth) * depth) continue;
+                    const int x = cut[ei].first + dx, y = cut[ei].second + dy;
+                    if (x < bx0 || x > bx1 || y < by0 || y > by1) continue;
+                    const std::size_t idx = std::size_t(y) * W + x;
+                    const int o = out.owner[idx];
+                    if (o < 0 || !inSubtree[c][o] || source.rgba[idx * 4 + 3] != 255) continue;
+                    const std::size_t local = std::size_t(y - by0) * bw + (x - bx0);
+                    if (bestD[local] < 0 || d2 < bestD[local]) {
+                        bestD[local] = d2;
+                        bestE[local] = static_cast<int>(ei);
+                    }
+                }
+        for (int y = by0; y <= by1; ++y)
+            for (int x = bx0; x <= bx1; ++x) {
+                const std::size_t local = std::size_t(y - by0) * bw + (x - bx0);
+                if (bestD[local] < 0) continue;
+                const auto& e = cut[bestE[local]];
+                const std::uint8_t* col = &source.rgba[(std::size_t(e.second) * W + e.first) * 4];
+                ext[p].push_back({std::size_t(y) * W + x, col[0], col[1], col[2], col[3]});
+            }
     }
 
     // Each part's image: bounding box of its pixels and extension, 1 px margin, clamped to the picture.
