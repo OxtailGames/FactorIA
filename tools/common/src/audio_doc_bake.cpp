@@ -177,8 +177,8 @@ Result<AudioBakeResult> bake_audio_document(const std::string& projectDir, const
         const Json previousProv = previous.is_object() ? previous.value("provenance", Json()) : Json();
         std::string err;
         bool same = false;
-        if (auto old = tooling_detail::read_file(*outPath))
-            same = *old == std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        same = assets_detail::file_holds_bytes_but_source(
+            *outPath, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
         if (!same && !tooling_detail::write_file(
                          *outPath, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &err))
             return make_error("Cannot write '" + result.output + "': " + err, "Check that the folder is writable.");
@@ -227,6 +227,11 @@ Result<AudioBakeResult> bake_audio_document(const std::string& projectDir, const
         if (!updated.ok())
             return make_error("The sound was written, but assets.json was not updated: " + updated.error().message,
                               updated.error().hint);
+        // the file carries its provenance too (a copy out of the project keeps it): its bytes and hash are the file's now
+        if (const std::uintmax_t n = assets_detail::embed_recorded_source(projectDir, result.output)) {
+            result.bytes = static_cast<decltype(result.bytes)>(n);
+            if (auto h = sha256_file_hex(*outPath); h.ok()) result.sha256 = *h;
+        }
     } catch (const CommandError& e) {
         return make_error(e.what(), e.hint);
     }

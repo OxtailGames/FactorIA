@@ -129,13 +129,21 @@ TEST_CASE("music.render: the whole song as a WAV whose loop points are the loop 
     CHECK(e["provenance"]["recipe"]["inputs"][0]["path"] == kSong);
 
     // again: same bytes, updated in place, and a license a person wrote stays
-    const std::string bytes = read_all(p.file(kWav));
+    const std::string bytes = without_source(read_all(p.file(kWav)), kWav);
     Json m = p.manifest();
     m["assets"][kWav]["provenance"]["license"] = "CC-BY-4.0";
     write_all(p.file("assets.json"), m.dump(2) + "\n");
     p.ok("music.render", {{"path", kSong}, {"sampleRate", 22050}});
-    CHECK(read_all(p.file(kWav)) == bytes);
+    CHECK(without_source(read_all(p.file(kWav)), kWav) ==
+          bytes);  // the sound is the same; its source says the new licence
     CHECK(entry(p, kWav)["provenance"]["license"] == "CC-BY-4.0");
+    {
+        const std::string file = read_all(p.file(kWav));
+        auto carried = read_wav_source({reinterpret_cast<const std::uint8_t*>(file.data()), file.size()});
+        REQUIRE(carried.ok());
+        REQUIRE(carried->has_value());
+        CHECK((**carried)["provenance"]["license"] == "CC-BY-4.0");
+    }
 
     // no loop: no points, anywhere
     const Json once = p.ok("music.render",

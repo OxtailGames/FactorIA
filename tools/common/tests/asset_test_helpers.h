@@ -11,9 +11,20 @@
 #include "fa/core/command.h"
 #include "fa/core/image.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/asset_source.h"
 #include "test_helpers.h"
 
 namespace fa::testing {
+
+// The bytes of a generated file without the source it carries about itself (fa/tooling/asset_source.h): the sound, the mesh or the
+// picture alone, for a test that compares two files or two bakes whose recipes (path, input hashes) or licence differ. `name` picks
+// the format by its extension.
+inline std::string without_source(const std::string& bytes, const std::string& name) {
+    std::vector<std::uint8_t> v(bytes.begin(), bytes.end());
+    auto r = strip_source_for(name, v);
+    REQUIRE(r.ok());
+    return std::string(v.begin(), v.end());
+}
 
 struct Rgba {
     std::uint8_t r = 0, g = 0, b = 0, a = 0;

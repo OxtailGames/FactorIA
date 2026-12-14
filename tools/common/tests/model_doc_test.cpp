@@ -184,7 +184,7 @@ TEST_CASE("model.bake: a changed document makes the .glb stale; validate warns, 
     REQUIRE(baked.ok());
     CHECK(baked->size() == 1);
     CHECK(bake_model_documents_if_needed(p.dir)->empty());
-    CHECK(read_all(p.file("assets/models/door.glb")) == second);
+    CHECK(without_source(read_all(p.file("assets/models/door.glb")), ".glb") == without_source(second, ".glb"));
 }
 
 TEST_CASE(
@@ -1100,7 +1100,7 @@ TEST_CASE("model.bake: a stale document is baked again with the knob values of i
     const std::string path = "assets/models/kit.model.json";
     write_all(p.file(path), kKit);
     p.ok("model.bake", {{"path", path}, {"knobs", {{"width", 3}}}});
-    const std::string member = read_all(p.file("assets/models/kit.glb"));
+    const std::string member = without_source(read_all(p.file("assets/models/kit.glb")), ".glb");
 
     std::string changed = kKit;
     changed.replace(changed.find("\"doc\": \"a kit\""), 14, "\"doc\": \"a kit.\"");
@@ -1111,16 +1111,16 @@ TEST_CASE("model.bake: a stale document is baked again with the knob values of i
     REQUIRE(baked->size() == 1);
     CHECK((*baked)[0].knobs.at("width") == 3);
     CHECK((*baked)[0].warnings.empty());
-    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    CHECK(without_source(read_all(p.file("assets/models/kit.glb")), ".glb") == member);
 
     // model.bake with no path and assets.regenerate do the same
     write_all(p.file(path), changed + " ");
     const Json all = p.ok("model.bake", {});
     CHECK(all["baked"][0]["knobs"]["width"] == 3);
-    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    CHECK(without_source(read_all(p.file("assets/models/kit.glb")), ".glb") == member);
     write_all(p.file(path), changed + "  ");
     p.ok("assets.regenerate", {{"stale", true}});
-    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    CHECK(without_source(read_all(p.file("assets/models/kit.glb")), ".glb") == member);
 
     // values the document no longer allows: the defaults are baked and the result says so
     std::string narrow = changed;
@@ -1194,7 +1194,8 @@ TEST_CASE("model knobs: a document without knobs bakes the same bytes as before,
     p.ok("model.bake", {{"path", "assets/models/b.model.json"}});
     REQUIRE(p.exists("assets/models/a.glb"));
     CHECK(read_all(p.file("assets/models/a.glb")).size() > 100);
-    CHECK(read_all(p.file("assets/models/a.glb")) == read_all(p.file("assets/models/b.glb")));
+    CHECK(without_source(read_all(p.file("assets/models/a.glb")), ".glb") ==
+          without_source(read_all(p.file("assets/models/b.glb")), ".glb"));
 }
 
 TEST_CASE("model knobs: a knob with no default is reported once, not as an unknown knob at every reference; a pointer "

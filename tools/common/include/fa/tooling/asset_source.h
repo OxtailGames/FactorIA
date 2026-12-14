@@ -6,14 +6,32 @@
 //                                                                                      // `recipe` and `extras`
 //    "recipe": {"command": "assets.rasterize_svg", "args": {...}, "inputs": [...]}}    // optional; same as provenance.recipe
 //
-// A PNG keeps it in an iTXt chunk with the keyword "factoria.source" (the "factoria.recipe" chunk of a baked picture stays
-// as it is). Other formats (WAV, OGG, glTF) get their writers in a later package: each adds its functions here. An export
-// strips the embedded source from the files it ships unless `export.keepAssetSource` is true (fa/tooling/export_settings.h).
-// docs/ASSETS.md ("Provenance and store disclosure") describes the fields.
+// Where each format keeps it:
+//   PNG        an iTXt chunk with the keyword "factoria.source" (the "factoria.recipe" chunk of a baked picture stays as it is).
+//   WAV        a RIFF `LIST` chunk of type `INFO` of its own, appended after the other chunks, with one sub-chunk `FSRC` that holds
+//              the JSON (zero-terminated like every INFO string). `FSRC` is a private id on purpose: the standard `ICMT` comment is
+//              written, shown and replaced by other programs (Audacity, ffmpeg), so a source in it could not be told from theirs.
+//              The `LIST/INFO` chunks of other tools are never touched; a reader that does not know `FSRC` skips it.
+//   OGG Vorbis the Vorbis comment `FACTORIA_SOURCE=<json>` of the comment header (packet 2). The header packets are paginated
+//              again (the identification page and every audio page keep their bytes; the audio pages only get a new sequence
+//              number and CRC when the page count of the headers changes). Ogg Opus (`OpusTags`) is NOT supported yet: the
+//              functions answer with an error that says so. The engine writes Vorbis only.
+//   glTF       `asset.extras.factoria` of the JSON (an object, not a string); other `extras` keys stay.
+//   GLB        the same, in the JSON chunk (padded with spaces to 4 bytes, the total length updated); the BIN chunk and any other
+//              chunk keep their bytes.
+// Byte-exact round trip (write, then strip, gives back the file): PNG always; WAV when the RIFF size field is right (it is
+// checked); OGG when the header pages were paginated like the engine's encoder does (whole packets per page, at most 255
+// segments and 8000 bytes; a file from libvorbis has another layout and comes back decoding to the same samples, with its
+// header pages laid out the engine's way); glTF and GLB when the JSON text is what Json::dump writes (compact, or indented by 2
+// or 4 spaces) with the keys in file order, which holds for every file the engine writes; another layout comes back as the same
+// JSON in the nearest of those layouts; a `"extras": {}` the file had before is gone after a write and strip.
+// An export strips the embedded source from the files it ships unless `export.keepAssetSource` is true
+// (fa/tooling/export_settings.h). docs/ASSETS.md ("Provenance and store disclosure") describes the fields.
 #pragma once
 
 #include <cstdint>
 #include <optional>
+#include <filesystem>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -51,5 +69,46 @@ Result<std::optional<Json>> read_png_source(std::span<const std::uint8_t> png);
 // Removes the "factoria.source" chunk (the rest of the file stays byte for byte). True when there was one. An error, and
 // `png` unchanged, for bytes that are not a whole PNG.
 Result<bool> strip_png_source(std::vector<std::uint8_t>& png);
+
+// ---- WAV --------------------------------------------------------------------------------------------------------------
+// All of them take the bytes of a whole RIFF/WAVE file (RF64 and files over 4 GB are refused with an error that says so).
+Result<void> write_wav_source(std::vector<std::uint8_t>& wav, const Json& source);
+Result<std::optional<Json>> read_wav_source(std::span<const std::uint8_t> wav);
+Result<bool> strip_wav_source(std::vector<std::uint8_t>& wav);
+
+// ---- OGG Vorbis -------------------------------------------------------------------------------------------------------
+inline constexpr const char* kOggSourceKey =
+    "FACTORIA_SOURCE";  // the Vorbis comment key (compared without regard to case)
+Result<void> write_ogg_source(std::vector<std::uint8_t>& ogg, const Json& source);
+Result<std::optional<Json>> read_ogg_source(std::span<const std::uint8_t> ogg);
+Result<bool> strip_ogg_source(std::vector<std::uint8_t>& ogg);
+
+// ---- glTF (.gltf, the bytes of the JSON text) and GLB ------------------------------------------------------------------
+Result<void> write_gltf_source(std::vector<std::uint8_t>& gltf, const Json& source);
+Result<std::optional<Json>> read_gltf_source(std::span<const std::uint8_t> gltf);
+Result<bool> strip_gltf_source(std::vector<std::uint8_t>& gltf);
+Result<void> write_glb_source(std::vector<std::uint8_t>& glb, const Json& source);
+Result<std::optional<Json>> read_glb_source(std::span<const std::uint8_t> glb);
+Result<bool> strip_glb_source(std::vector<std::uint8_t>& glb);
+
+// ---- By file name ----------------------------------------------------------------------------------------------------
+// The formats that can carry a source, picked by the extension (case-insensitive).
+enum class SourceFormat { None, Png, Wav, Ogg, Gltf, Glb };
+SourceFormat source_format_for(std::string_view pathOrExtension);
+// The three functions above for the format of `path`'s extension. A format without support (.mp3, .fbx...) is not an error:
+// write does nothing and returns false, read answers nullopt, strip returns false. True from write: the bytes carry the source now.
+Result<bool> write_source_for(std::string_view path, std::vector<std::uint8_t>& bytes, const Json& source);
+Result<std::optional<Json>> read_source_for(std::string_view path, std::span<const std::uint8_t> bytes);
+Result<bool> strip_source_for(std::string_view path, std::vector<std::uint8_t>& bytes);
+
+// What a maker of an asset file calls right after writing it: puts the source of `provenance` (the assets.json record; its
+// `recipe` goes along unless `recipe` is given) into the file at `file`, replacing an earlier one. Does nothing, and is no error,
+// for a format without support (false). The file is written again only when its bytes change. An error (file unreadable, over
+// 1 GiB, not a whole file of its format, a provenance that parse_embedded_source refuses) leaves the file as it was: a maker
+// keeps its file, which is good without the note, and may report the error.
+Result<bool> embed_source_for(const std::filesystem::path& file, const Json& provenance, const Json* recipe = nullptr);
+// Same on bytes already in memory (a maker that has not written the file yet, or writes through fa::fs): `path` picks the format.
+Result<bool> embed_source_in_bytes(std::string_view path, std::vector<std::uint8_t>& bytes, const Json& provenance,
+                                   const Json* recipe = nullptr);
 
 }  // namespace fa

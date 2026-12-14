@@ -11,6 +11,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
@@ -173,6 +174,32 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
     const std::vector<std::uint8_t> bytes = png_with_recipe(std::move(png), recipe);
     return tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
                                       err);
+}
+
+std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel) {
+    Json provenance;
+    {
+        ProjectRootGuard root(projectDir);
+        const Json entry = assets::entry(rel);
+        if (entry.is_object() && entry.contains("provenance")) provenance = entry["provenance"];
+    }
+    auto file = project_write_path(projectDir, rel);
+    if (!file.ok()) return 0;
+    if (provenance.is_object()) (void)embed_source_for(*file, provenance);
+    std::error_code ec;
+    const std::uintmax_t size = stdfs::file_size(*file, ec);
+    return ec ? 0 : size;
+}
+
+bool file_holds_bytes_but_source(const stdfs::path& file, std::string_view fresh) {
+    auto old = tooling_detail::read_file(file);
+    if (!old) return false;
+    if (*old == fresh) return true;
+    std::vector<std::uint8_t> bytes(old->begin(), old->end());
+    old.reset();
+    auto stripped = strip_source_for(fs::path_to_utf8(file), bytes);
+    return stripped.ok() && *stripped && bytes.size() == fresh.size() &&
+           std::equal(bytes.begin(), bytes.end(), reinterpret_cast<const std::uint8_t*>(fresh.data()));
 }
 
 Json recipe_from_png(std::span<const std::uint8_t> png) {
