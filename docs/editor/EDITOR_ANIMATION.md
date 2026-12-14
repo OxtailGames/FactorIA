@@ -338,9 +338,9 @@ with one Undo step.
 - **IK targets.** A diamond marks the target of every `IK2D` that has one; drag it to move the target entity (`Transform.position`,
   one undo step) and the chain solves at once. The solved bone rotations stay in the scene: they are the bones' own
   `Transform.rotation`, so Undo takes them back and a clip that drives those bones overrides them again when it plays.
-  The editor poses a clip (the Animation panel, `anim.pose`, `anim.filmstrip`, the onion skin) and solves a dragged target in the
-  engine's order: the clip, then `Puppet2D` (its face and body parameters turn the bones), then `IK2D`, so the pose on screen is the
-  one the game plays.
+  The editor poses a clip (the Animation panel, `anim.pose`, `anim.filmstrip`, the onion skin) in the engine's order: the clip,
+  then `Puppet2D` (its face and body parameters turn the bones), then `IK2D`, so the pose on screen is the one the game plays.
+  Dragging a target solves only the `IK2D` chain: `Puppet2D` does not run, so its offsets are never saved into the scene.
 - **Auto-rig.** The section at the foot of the window (`rig2d.create`) builds a Bone2D prefab from pictures, with no clicking in the
   viewport: **source** is a project folder of part PNGs named after the bones (`head.png`, `upper arm L.png`, `leg_lower_r.png`...)
   or the `*.image.json` an imported PSD made; **prefab** is the file to write (`prefabs/<source name>.prefab.json` until you type
