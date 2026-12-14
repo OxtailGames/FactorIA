@@ -200,6 +200,9 @@ void register_anim2d_commands(
     CommandRegistry& registry,
     const std::string&
         projectDir);  // anim2d.generators, anim2d.generate (assets_anim2d.cpp, docs/animation/ANIMATION_2D.md)
+void register_sprite_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // sprite.generators, sprite.generate, sprite.restore (assets_sprite_generate.cpp)
 void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
