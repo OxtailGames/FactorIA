@@ -516,3 +516,22 @@ TEST_CASE("polish: a flood over the cell limit is refused, and a hostile size is
     CHECK_MESSAGE(contains(error_text(stamp), "a Tilemap can hold"), error_text(stamp));
     CHECK(hostile.tiles.size() == 2);  // nothing could be written, nothing was allocated
 }
+
+TEST_CASE("tilemap commands: only a successful write moves the entity revision (reads and refused edits do not)") {
+    Session s;
+    World& w = s.engine.world();
+    const Entity map = w.find("map");
+    const std::uint64_t r0 = w.entity_revision(map);
+    REQUIRE(s.call("tilemap.copy", R"({"id":"map","rect":{"col":0,"row":0,"w":2,"h":2}})").ok);
+    REQUIRE(s.call("tilemap.terrains", R"({"id":"map"})").ok);
+    CHECK(w.entity_revision(map) == r0);
+    // refused before anything is written: a cell without `tile`, and a tile the map cannot hold
+    REQUIRE_FALSE(s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":1,"row":1}]})").ok);
+    REQUIRE_FALSE(s.call("tilemap.fill", R"({"id":"map","value":1})").ok);
+    CHECK(w.entity_revision(map) == r0);
+    REQUIRE(s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":3}]})").ok);
+    CHECK(w.entity_revision(map) != r0);
+    const std::uint64_t r1 = w.entity_revision(map);
+    REQUIRE(s.call("tilemap.fill", R"({"id":"map","value":2,"rect":{"col":0,"row":0,"w":2,"h":2}})").ok);
+    CHECK(w.entity_revision(map) != r1);
+}

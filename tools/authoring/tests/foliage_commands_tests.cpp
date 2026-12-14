@@ -666,3 +666,30 @@ TEST_CASE("foliage commands report historyId and historyLost so the editor can n
     CHECK(undone["historyLost"] == 2);
     CHECK(undone["historyId"] == first["historyId"]);
 }
+
+TEST_CASE("foliage commands: the entity revision moves only when instances were written") {
+    Project p;
+    p.field("f", kOne);
+    World& w = p.e.world();
+    const Entity f = w.find("f");
+    std::uint64_t r = w.entity_revision(f);
+    p.ok("foliage.scatter", R"({"entity":"f","dryRun":true})");
+    CHECK(w.entity_revision(f) == r);  // counted, not written
+    p.ok("foliage.scatter", R"({"entity":"f"})");
+    CHECK(w.entity_revision(f) != r);
+    r = w.entity_revision(f);
+    p.refused("foliage.paint", R"({"entity":"f","center":[0,0],"radius":-1})");
+    CHECK(w.entity_revision(f) == r);  // refused
+    p.ok("foliage.clear", R"({"entity":"f"})");
+    CHECK(w.entity_revision(f) != r);
+    r = w.entity_revision(f);
+    p.ok("foliage.clear", R"({"entity":"f"})");  // nothing left: no write
+    CHECK(w.entity_revision(f) == r);
+    p.ok("foliage.paint", R"({"entity":"f","center":[10,10],"radius":5,"density":2})");
+    CHECK(w.entity_revision(f) != r);
+    r = w.entity_revision(f);
+    Json again = p.ok("foliage.paint", R"({"entity":"f","center":[10,10],"radius":5,"density":2})");
+    CHECK(again["added"] == 0);
+    CHECK(w.entity_revision(f) == r);  // the same stroke adds nothing
+    CHECK_FALSE(again.contains("__unchanged"));
+}

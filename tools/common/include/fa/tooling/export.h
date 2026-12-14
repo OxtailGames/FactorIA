@@ -91,6 +91,7 @@ struct ExportOptions {
     bool hintHand = true;              // a pointing hand over the canvas until the first touch
     double hintX = 0.5, hintY = 0.65;  // where the hand points, as fractions of the page's width and height
     bool installButton = true;         // a small Install button, always visible after the first touch
+    bool checkLicenses = true;         // false: skip export.licenseCheck (a test build for a phone is not a release)
     bool strict =
         false;  // with a network named, an `error` finding of the checks makes the export fail AFTER it wrote the files
     std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)

@@ -122,7 +122,6 @@ Entity need_terrain_entity(Engine::Impl& I, const Json& a, Terrain3D*& t) {
                            "Entity '" + I.world.id_of(e) + "' has no Terrain component (at /entity).",
                            "Make a terrain with terrain.create, or add the component: scene.set_component {\"id\":\"" +
                                I.world.id_of(e) + "\",\"component\":\"Terrain\"}.");
-    I.world.bump_revision(e);  // the brushes write in place: that is an edit (scene.diff since, expectedRevision)
     return e;
 }
 
@@ -447,7 +446,9 @@ std::vector<std::string> save_files(Engine::Impl& I, Entity e) {
 }
 
 // What every editing command returns besides its own fields, and the optional save.
-Json finish(Engine::Impl& I, const Target& tg, const Json& a, Json out) {
+Json finish(Engine::Impl& I, const Target& tg, const Json& a, Json out, bool wrote = true) {
+    // The brushes write in place: that is an edit (scene.diff since, expectedRevision).
+    if (wrote) I.world.bump_revision(tg.entity);
     out["entity"] = tg.id;
     if (a.contains("save") && a["save"].is_boolean() && a["save"].get<bool>()) {
         Json files = Json::array();
@@ -482,7 +483,7 @@ Json do_sculpt(Engine::Impl& I, const Json& a) {
     Json out = Json::object({{"tool", tool}, {"stamps", s.stamps.size()}, {"changedSamples", 0}});
     if (s.all.empty()) {
         out["note"] = "The brush is outside the terrain: nothing changed.";
-        return finish(I, tg, a, out);
+        return finish(I, tg, a, out, false);
     }
     // The target of "flatten": a world height, or the surface under the first stamp.
     float flatRaw = 0.0f;
@@ -603,7 +604,7 @@ Json do_holes(Engine::Impl& I, const Json& a) {
     Json out = Json::object({{"mode", cut ? "cut" : "fill"}, {"stamps", s.stamps.size()}, {"changedTexels", 0}});
     if (s.all.empty()) {
         out["note"] = "The brush is outside the terrain: nothing changed.";
-        return finish(I, tg, a, out);
+        return finish(I, tg, a, out, false);
     }
     const IRect u = s.all;
     const bool haveMask = h.holes.size() == std::size_t(l.n) * std::size_t(l.n);
@@ -710,7 +711,7 @@ Json do_paint(Engine::Impl& I, const Json& a) {
                              {"changedTexels", 0}});
     if (s.all.empty()) {
         out["note"] = "The brush is outside the terrain: nothing changed.";
-        return finish(I, tg, a, out);
+        return finish(I, tg, a, out, false);
     }
     const IRect u = s.all;
     std::vector<std::uint8_t> before[2], after[2];
@@ -1102,6 +1103,7 @@ Json do_undo_redo(Engine::Impl& I, const Json& a, bool undo) {
                            undo ? "The history holds the last " + std::to_string(kTerrainHistorySteps) +
                                       " terrain edits since the scene loaded; terrain.redo brings back an undone one."
                                 : "Redo only follows an undo; a new edit clears the redo list.");
+    I.world.bump_revision(e);  // the heights changed in place: an edit (scene.diff since, expectedRevision)
     Json out = Json::object({{"entity", id}, {undo ? "undone" : "redone", label}});
     if (created.any()) {  // the edit had named the holes or splat files of the terrain: the fields follow the planes
         if (created.holes) t->holes = undo ? created.holesBefore : created.holesPath;

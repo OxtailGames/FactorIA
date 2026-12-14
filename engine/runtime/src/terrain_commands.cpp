@@ -34,8 +34,6 @@ Tilemap& need_tilemap(Engine::Impl& I, const Json& a, Entity& e) {
         throw CommandError(
             "invalid_argument", "Entity '" + I.world.id_of(e) + "' has no Tilemap component",
             "Pass the id of the entity that holds the Tilemap (scene.place_ascii names it 'tilemap' by default).");
-    I.world.bump_revision(
-        e);  // the command writes the Tilemap in place: that is an edit (scene.diff since, expectedRevision)
     return *tm;
 }
 
@@ -153,6 +151,7 @@ void register_terrain_commands(Engine&, Engine::Impl& I) {
             const auto cells = read_cells(a);
             auto r = paint_terrain(tm, a["terrain"].get<std::string>(), cells, a.value("erase", false));
             if (!r.ok()) throw_error(r.error());
+            I.world.bump_revision(e);  // written: an edit (scene.diff since, expectedRevision)
             Json out = result_json(I.world.id_of(e), *r);
             out["terrain"] = a["terrain"];
             out["erase"] = a.value("erase", false);
@@ -175,6 +174,7 @@ void register_terrain_commands(Engine&, Engine::Impl& I) {
             Tilemap& tm = need_tilemap(I, a, e);
             auto r = retile_terrains(tm);
             if (!r.ok()) throw_error(r.error());
+            I.world.bump_revision(e);  // written: an edit (scene.diff since, expectedRevision)
             return result_json(I.world.id_of(e), *r);
         });
 
@@ -274,6 +274,7 @@ void register_terrain_commands(Engine&, Engine::Impl& I) {
             auto parsed = parse_terrains(rules);
             if (!parsed.ok()) throw_error(parsed.error());
             tm.terrains = rules;
+            I.world.bump_revision(e);  // written: an edit (scene.diff since, expectedRevision)
             bool retiled = false;
             if (a.value("retile", false) && !parsed->empty()) {
                 auto r = retile_terrains(tm);

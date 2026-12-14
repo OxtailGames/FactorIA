@@ -122,20 +122,24 @@ Two settings of the `export` key of `factoria.json`:
 - `export.licenseCheck` (`"error"` by default): what an export does with the licences recorded in `assets.json`. A wrong
   value is an error naming `factoria.json#/export/licenseCheck` with a "did you mean".
 
-The check is the one of `assets.check_licenses`, run on the assets that ship, with the game counted as **sold** (a project
+The check is the one of `assets.check_licenses`, run on the assets that ship (the files the export copies: `export.exclude`, dev-only folders and the folders of earlier exports are left out, in the command too), with the game counted as **sold** (a project
 has no setting that says otherwise; `assets.check_licenses {"for":"noncommercial"}` checks a free game by hand). It reports,
 per asset, with its path, the JSON pointer into `assets.json` and the `assets.set_provenance` call that fixes it:
 
 | Finding | Severity |
 | --- | --- |
-| `forbidsUse`: the licence does not allow a game that is sold (`CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`) | error |
+| `forbidsUse`: the licence does not allow a game that is sold (`CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`; also a licence text or id the table does not know that holds the word NC or NonCommercial, such as `CC BY-NC 3.0`: the finding says the id it guessed) | error |
 | `noLicense`: no provenance record, or a record with neither `license` nor `licenseId` | warning |
 | `unknownLicense`: a `licenseId` the table does not know, or a `license` text that is not an SPDX id (the finding says the id it probably is) | warning |
 | `attributionMissing`: the licence asks for a credit and the record has no `attribution` and no `author` | warning |
 | `shareAlike`, `noDerivatives`: what the licence asks of the game, to read before you sell it | warning |
 
 `"error"` stops the export before anything is written when there is an error finding, with the list, the fix and how to
-switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. Warnings are never
+switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. An `assets.json` that
+does not parse is reported, never read as empty (that would check nothing): an export with `"error"` stops (in practice the
+export's own project check names the file and line first), `"warn"` reports it, and `project.credits` and
+`assets.check_licenses` fail with the file, the line and how to fix it. Play on phone (`project.serve_web`) skips the
+licence check: it is a test build. Warnings are never
 errors, in any mode, with one line per kind in the export report. A project whose `assets.json` holds no provenance record
 at all (a game made before licences were recorded) is not checked by the export, so upgrading never stops or fills the
 report of an old game; once one asset has a record, every asset of the game without one is reported. Only an asset whose

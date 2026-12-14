@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/tooling/credits.h"
 #include "fa/tooling/export.h"
@@ -270,4 +272,188 @@ TEST_CASE("export: missing or unclear licences are warnings, so an old project s
     auto text = g.run();
     REQUIRE_MESSAGE(text.ok(), (text.ok() ? "" : text.error().to_string()));
     CHECK(mentions(text->warnings, "licence check (unknownLicense)"));
+}
+
+TEST_CASE(
+    "licence check: a non-commercial licence in a form the table does not know is still forbidden for a sold game") {
+    auto manifest = [](const std::string& provenance) {
+        return parse_json(R"J({"format":"factoria.assets/1","assets":{"assets/a.png":{"provenance":)J" + provenance +
+                              "}}}",
+                          "assets.json")
+            .value();
+    };
+    const std::vector<std::string> files = {"assets/a.png"};
+    for (const char* p : {R"J({"origin":"imported","author":"A","license":"CC BY-NC 3.0"})J",
+                          R"J({"origin":"imported","author":"A","license":"Creative Commons Non-Commercial"})J",
+                          R"J({"origin":"imported","author":"A","license":"CC-BY-NC-ND 4.0"})J",
+                          R"J({"origin":"imported","author":"A","licenseId":"CC-BY-NC-3.0"})J",
+                          R"J({"origin":"generated","license":"Terms: noncommercial use only"})J"}) {
+        CAPTURE(p);
+        auto findings = check_asset_licenses(manifest(p), files, true);
+        const LicenseFinding* f = find(findings, "assets/a.png", "forbidsUse");
+        REQUIRE(f != nullptr);
+        CHECK(f->severity == "error");
+        // the guessed id, when the text is Creative Commons (a plain "noncommercial use only" has no id to guess)
+        if (std::string(p).find("Terms:") == std::string::npos) CHECK(f->message.find("CC-BY-NC") != std::string::npos);
+        // A free game may ship it.
+        CHECK(find(check_asset_licenses(manifest(p), files, false), "assets/a.png", "forbidsUse") == nullptr);
+    }
+    auto nd = check_asset_licenses(manifest(R"J({"origin":"imported","author":"A","license":"CC BY-NC-ND 4.0"})J"),
+                                   files, true);
+    CHECK(find(nd, "assets/a.png", "noDerivatives") != nullptr);
+    // Words only: "Financial" and "Sand" hold the letters but not the word.
+    auto plain = check_asset_licenses(manifest(R"J({"origin":"imported","author":"A","license":"Financial Sand"})J"),
+                                      files, true);
+    CHECK(find(plain, "assets/a.png", "forbidsUse") == nullptr);
+}
+
+TEST_CASE("credits: an assets.json that does not parse is an error, not an empty manifest") {
+    testing::TempDir tmp;
+    const std::string proj = tmp.sub("proj");
+    REQUIRE(create_project(proj, "2d-platformer").ok());
+    testing::write_all(stdfs::path(proj) / "assets/forest.png", "x");
+    testing::write_all(stdfs::path(proj) / "assets.json",
+                       "{\n  \"format\": \"factoria.assets/1\",\n  \"assets\": {,}\n}");
+    CommandRegistry registry;
+    register_tooling_commands(registry, proj);
+    for (const char* cmd : {"project.credits", "assets.check_licenses"}) {
+        CAPTURE(cmd);
+        CommandResult r = registry.call(cmd, Json::object());
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.dump().find("assets.json") != std::string::npos);
+        CHECK(r.error.dump().find("Fix the JSON") != std::string::npos);
+    }
+}
+
+TEST_CASE(
+    "credits: the commands read the files the export ships (export.exclude and old-export folders are left out)") {
+    testing::TempDir tmp;
+    const std::string proj = tmp.sub("proj");
+    REQUIRE(create_project(proj, "2d-platformer").ok());
+    testing::write_all(stdfs::path(proj) / "assets/boss.png", "x");
+    testing::write_all(stdfs::path(proj) / "assets/skipped/boss2.png", "x");
+    testing::write_all(stdfs::path(proj) / "assets.json", R"J({"format": "factoria.assets/1", "assets": {
+      "assets/boss.png": {"provenance": {"origin": "imported", "author": "B", "licenseId": "CC-BY-NC-4.0"}},
+      "assets/skipped/boss2.png": {"provenance": {"origin": "imported", "author": "B", "licenseId": "CC-BY-NC-4.0"}}}})J");
+    const stdfs::path json = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(json), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["exclude"] = Json::array({"assets/skipped/**"});
+    testing::write_all(json, j->dump(2));
+    CommandRegistry registry;
+    register_tooling_commands(registry, proj);
+    CommandResult checked = registry.call("assets.check_licenses", Json::object());
+    REQUIRE_MESSAGE(checked.ok, checked.error.dump());
+    CHECK(checked.result["errors"] == 1);  // boss.png only: the excluded one never ships
+    for (const Json& f : checked.result["findings"]) CHECK(f["path"] != "assets/skipped/boss2.png");
+}
+
+TEST_CASE("export: an assets.json that does not parse is reported, not read as empty") {
+    LicenseExport f;
+    f.manifest(kNc);
+    testing::write_all(stdfs::path(f.proj) / "assets.json", "{ \"assets\": {,} }");
+    auto r = f.run();
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("assets.json") != std::string::npos);
+}
+
+TEST_CASE("export: checkLicenses false (a Play on phone build) skips the licence check; the default stays strict") {
+    LicenseExport f;
+    f.manifest(kNc);
+    ExportOptions o;
+    o.projectDir = f.proj;
+    o.platform = "linux";
+    o.outDir = f.tmp.sub("out");
+    o.playerBinary = f.tmp.sub("fake_player/factoria_player");
+    o.checkLicenses = false;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK_FALSE(mentions(r->warnings, "licence check"));
+    CHECK_FALSE(f.run().ok());
+}
+
+TEST_CASE(
+    "licence check: trailing periods, share-alike and no-derivatives guesses, and words that only look like codes") {
+    auto manifest = [](const std::string& provenance) {
+        return parse_json(R"J({"format":"factoria.assets/1","assets":{"assets/a.png":{"provenance":)J" + provenance +
+                              "}}}",
+                          "assets.json")
+            .value();
+    };
+    const std::vector<std::string> files = {"assets/a.png"};
+    auto check = [&](const std::string& license, bool sold = true) {
+        return check_asset_licenses(
+            manifest(R"J({"origin":"imported","author":"A","license":")J" + license + R"J("})J"), files, sold);
+    };
+    // A full stop after the words does not hide them.
+    for (const char* text :
+         {"CC BY-NC.", "non-commercial.", "noncommercial. See terms", "Creative Commons BY-NC 4.0."}) {
+        CAPTURE(text);
+        const auto findings = check(text);
+        const LicenseFinding* f = find(findings, "assets/a.png", "forbidsUse");
+        REQUIRE(f != nullptr);
+        CHECK(f->severity == "error");
+    }
+    // A text that is not Creative Commons is forbidden too, with no invented id and no fix to apply.
+    {
+        const auto findings = check("Terms: noncommercial use only");
+        const LicenseFinding* f = find(findings, "assets/a.png", "forbidsUse");
+        REQUIRE(f != nullptr);
+        CHECK(f->message.find("CC-BY") == std::string::npos);
+        CHECK(f->fix.dump().find("CC-BY") == std::string::npos);
+    }
+    // A known id with a restriction in the text beside it.
+    const auto mit = check("MIT (non-commercial use only)");
+    CHECK(find(mit, "assets/a.png", "forbidsUse") != nullptr);
+    // Share-alike and no-derivatives: the guessed id is the one of the text.
+    for (const auto& [text, kind, id] :
+         {std::tuple<const char*, const char*, const char*>{"CC BY-SA 2.0 Generic", "shareAlike", "CC-BY-SA-2.0"},
+          {"Creative Commons BY-ND 3.0.", "noDerivatives", "CC-BY-ND-3.0"}}) {
+        CAPTURE(text);
+        const auto findings = check(text);
+        const LicenseFinding* f = find(findings, "assets/a.png", kind);
+        REQUIRE(f != nullptr);
+        CHECK(f->message.find(id) != std::string::npos);
+    }
+    // "SA" and "ND" alone are words of other languages and names.
+    for (const char* text : {"Painted by Acme SA", "Foo ND by Bar", "Made by Acme NC Studio"}) {
+        CAPTURE(text);
+        const auto named = check(text);
+        CHECK(find(named, "assets/a.png", "shareAlike") == nullptr);
+        CHECK(find(named, "assets/a.png", "noDerivatives") == nullptr);
+        CHECK(find(named, "assets/a.png", "forbidsUse") == nullptr);
+    }
+    // A year is not a version; a hyphenated token needs no "cc".
+    const auto year = check("CC BY-NC 2020 Foo");
+    const LicenseFinding* y = find(year, "assets/a.png", "forbidsUse");
+    REQUIRE(y != nullptr);
+    CHECK(y->message.find("CC-BY-NC") != std::string::npos);
+    CHECK(y->message.find("CC-BY-NC-2020") == std::string::npos);
+    const auto hyphen = check("licensed by-sa 4.0");
+    CHECK(find(hyphen, "assets/a.png", "shareAlike") != nullptr);
+    const auto plain = check("Foo SA, Bar ND");
+    CHECK(find(plain, "assets/a.png", "shareAlike") == nullptr);
+    CHECK(find(plain, "assets/a.png", "noDerivatives") == nullptr);
+    CHECK(find(plain, "assets/a.png", "forbidsUse") == nullptr);
+}
+
+TEST_CASE("credits: a non-ASCII asset name matches its assets.json record") {
+    testing::TempDir tmp;
+    const std::string proj = tmp.sub("proj");
+    REQUIRE(create_project(proj, "2d-platformer").ok());
+    const std::string name = "assets/m\xC3\xBA"
+                             "sica.png";  // assets/música.png
+    testing::write_all(fs::path_from_utf8(proj + "/" + name), "x");
+    testing::write_all(
+        stdfs::path(proj) / "assets.json",
+        R"J({"format":"factoria.assets/1","assets":{")J" + name +
+            R"J(":{"provenance":{"origin":"imported","author":"A","licenseId":"CC-BY-4.0","date":"2026-10-16"}}}})J");
+    CommandRegistry registry;
+    register_tooling_commands(registry, proj);
+    CommandResult checked = registry.call("assets.check_licenses", Json::object());
+    REQUIRE_MESSAGE(checked.ok, checked.error.dump());
+    for (const Json& f : checked.result["findings"]) CHECK(f.value("path", std::string()) != name);
+    CommandResult credits = registry.call("project.credits", Json::object({{"format", "text"}}));
+    REQUIRE(credits.ok);
+    CHECK(credits.result["text"].get<std::string>().find("A") != std::string::npos);
 }

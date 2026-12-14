@@ -174,3 +174,19 @@ TEST_CASE("tilemap.retile and tilemap.terrains") {
     CHECK(info.result["terrains"][0]["slots"].size() == 16);
     CHECK(info.result["terrains"][0]["slots"][5]["mask"] == 17);  // slot 5 = N + S
 }
+
+TEST_CASE("tilemap terrain commands: the revision moves for a write, not for tilemap.terrains or a refused paint") {
+    Session s;
+    World& w = s.engine.world();
+    const Entity map = w.find("map");
+    std::uint64_t r = w.entity_revision(map);
+    REQUIRE(s.call("tilemap.terrains", Json::parse(R"({"id":"map"})")).ok);
+    CHECK(w.entity_revision(map) == r);
+    CHECK_FALSE(s.call("tilemap.paint_terrain", Json::parse(R"({"id":"map","terrain":"nope","cells":[[1,1]]})")).ok);
+    CHECK(w.entity_revision(map) == r);
+    REQUIRE(s.call("tilemap.paint_terrain", Json::parse(R"({"id":"map","terrain":"grass","cells":[[1,1]]})")).ok);
+    CHECK(w.entity_revision(map) != r);
+    r = w.entity_revision(map);
+    REQUIRE(s.call("tilemap.retile", Json::parse(R"({"id":"map"})")).ok);
+    CHECK(w.entity_revision(map) != r);
+}

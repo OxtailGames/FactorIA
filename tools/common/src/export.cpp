@@ -710,8 +710,23 @@ static Result<void> check_licenses_of(const Project& p, const stdfs::path& outDi
                                       std::vector<std::string>& warnings) {
     if (p.settings.licenseCheck == "off") return {};
     Json manifest = Json::object();
-    if (auto text = read_file(p.dir / assets::kManifestFile))
-        if (auto parsed = parse_json(*text, assets::kManifestFile); parsed.ok()) manifest = *parsed;
+    if (auto text = read_file(p.dir / assets::kManifestFile)) {
+        auto parsed = parse_json(*text, assets::kManifestFile);
+        if (parsed.ok()) {
+            manifest = *parsed;
+        } else {
+            // Reading it as empty would check no licence at all: a non-commercial asset would pass.
+            const std::string what = std::string(assets::kManifestFile) +
+                                     " cannot be read, so no licence was checked: " + parsed.error().message;
+            if (p.settings.licenseCheck == "error")
+                return err(
+                    "export: " + what,
+                    "fix the JSON of assets.json (the message names the line), or restore it from version control; "
+                    "to export anyway, set \"export\": {\"licenseCheck\": \"warn\"} in factoria.json");
+            warnings.push_back("licence check: " + what + " (export.licenseCheck is \"warn\")");
+            return {};
+        }
+    }
     // A project that records no provenance at all has not started on licences: the export says nothing about the files it
     // lacks (assets.check_licenses lists them), instead of a warning on every export of every older project.
     bool anyRecord = false;
@@ -1139,7 +1154,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     // a dry run of project.export checks them (`checkTables`).
     if (forExport || checkTables)
         if (auto e = data_table_error(p)) return *e;
-    if (forExport || checkTables)
+    if ((forExport || checkTables) && options.checkLicenses)
         if (auto r = check_licenses_of(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent, plan.warnings);
             !r.ok())
             return r.error();

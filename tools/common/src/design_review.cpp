@@ -49,11 +49,15 @@ const std::vector<Rule> kRules = {
      "repeats."},
     {"D08", "slow-frames", "warning", "Numbers a play session gives",
      "The 95th percentile frame is over 33 ms: open play.report's profile and spikes, and the performance checks "
-     "(docs_read ai-guide, section 13)."},
+     "(docs_read ai-guide, section 13). The frame times depend on the machine the session ran on: a slow or busy "
+     "machine "
+     "gives slow frames the game does not have elsewhere, so measure again on the target machine before you chase "
+     "the number."},
     {"D09", "frame-spike", "warning", "Numbers a play session gives",
      "One frame took over 200 ms: look at the spike's frame in play.report spikes (entities, render stats) and what "
      "the game "
-     "loaded or spawned there."},
+     "loaded or spawned there. One slow frame can come from the machine it ran on (a busy or slow computer, a first "
+     "load): run the session again and act only on a spike that comes back."},
     {"D10", "always-won", "info", "Difficulty curve and pacing",
      "Every run was won with no problem: if the game should challenge, add pressure that costs something (an enemy, a "
      "timer, "
