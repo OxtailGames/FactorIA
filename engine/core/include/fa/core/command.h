@@ -207,6 +207,10 @@ void require_capability(Capability needed, std::string_view command, std::string
 // require_capability(WriteProject, ...) and then fs::resolve_for_write(path, WriteRoot::Project, <writeAnywhere granted>):
 // returns the absolute UTF-8 path to write, or throws CommandError with the path error's code (path_outside_root,
 // absolute_path_denied, managed_path_denied...), message and hint.
+// Relative paths resolve against fs::project_root() (the game's folder, set when the engine opens a project; the working
+// directory until then), the same root every project file API uses. That is safe for a caller with no project (a CLI run outside
+// one): the path must still stay inside that root unless writeAnywhere is granted, so it can never reach another folder by
+// being relative.
 std::string resolve_caller_write_path(std::string_view path, std::string_view command);
 // The same, returned in the form the project's file API takes (fs::project_spelling): relative to the project when the
 // file lies inside it, else absolute. For a command that reads the file back, names it in its result or keeps it in a map.

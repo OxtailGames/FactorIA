@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "fa/core/compress.h"
 #include "fa/core/image.h"
 #include "fa/tooling/asset_source.h"
 #include "fa/tooling/licenses.h"
@@ -303,4 +304,114 @@ TEST_CASE("asset source: provenance_from_file says which fields the file gave, a
     CHECK(bad.provenance == explicitFields);
     CHECK(bad.warning.find("cannot be read") != std::string::npos);
     CHECK(bad.warning.find("assets.set_provenance") != std::string::npos);
+}
+
+namespace {
+
+std::uint32_t crc32_of(const std::vector<std::uint8_t>& bytes) {
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (std::uint8_t b : bytes) {
+        crc ^= b;
+        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+// `png` with one more chunk of `type` and `body` right after IHDR (25 bytes into the file: signature 8 + IHDR 25 - 8).
+std::vector<std::uint8_t> with_chunk(std::vector<std::uint8_t> png, const std::string& type, const std::string& body) {
+    std::vector<std::uint8_t> chunk;
+    auto be32 = [&](std::uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8) chunk.push_back(std::uint8_t(v >> shift));
+    };
+    be32(std::uint32_t(body.size()));
+    chunk.insert(chunk.end(), type.begin(), type.end());
+    chunk.insert(chunk.end(), body.begin(), body.end());
+    be32(crc32_of(std::vector<std::uint8_t>(chunk.begin() + 4, chunk.end())));
+    png.insert(png.begin() + 33, chunk.begin(), chunk.end());
+    return png;
+}
+
+const std::string kSourceJson = R"({"factoria":"assetSource/1","provenance":{"origin":"original","caption":"hello"}})";
+
+}  // namespace
+
+TEST_CASE(
+    "embedded source in a PNG: tEXt, zTXt and iTXt (plain or compressed) are all read; a bad stream is an error") {
+    const std::vector<std::uint8_t> base = small_png();
+    const std::string key(kPngSourceKey);
+    const std::string z = zlib_compress(kSourceJson);
+    const std::vector<std::pair<std::string, std::string>> forms = {
+        {"tEXt", key + std::string(1, '\0') + kSourceJson},
+        {"zTXt", key + std::string(2, '\0') + z},
+        {"iTXt", key + std::string(5, '\0') + kSourceJson},
+        {"iTXt", key + std::string("\0\1\0\0\0", 5) + z},
+    };
+    for (const auto& [type, body] : forms) {
+        INFO(type);
+        const auto png = with_chunk(base, type, body);
+        auto got = read_png_source(png);
+        REQUIRE_MESSAGE(got.ok(), got.error().message);
+        REQUIRE(got->has_value());
+        CHECK((**got)["provenance"]["caption"] == "hello");
+        // Strip removes it whatever its kind, and gives back the file as it was.
+        std::vector<std::uint8_t> copy = png;
+        auto stripped = strip_png_source(copy);
+        REQUIRE(stripped.ok());
+        CHECK(*stripped);
+        CHECK(copy == base);
+    }
+    // A compressed chunk whose stream does not unpack is an error that says so, not "no source".
+    for (const auto& [type, body] : std::vector<std::pair<std::string, std::string>>{
+             {"zTXt", key + std::string(2, '\0') + "not a zlib stream"},
+             {"iTXt", key + std::string("\0\1\0\0\0", 5) + "not a zlib stream"}}) {
+        INFO(type);
+        auto got = read_png_source(with_chunk(base, type, body));
+        REQUIRE_FALSE(got.ok());
+        CHECK(got.error().message.find("cannot be unpacked") != std::string::npos);
+        CHECK_FALSE(got.error().hint.empty());
+    }
+}
+
+TEST_CASE("embedded source in a PNG: bytes after IEND are kept by writing and stripping, never read as source") {
+    std::vector<std::uint8_t> png = small_png();
+    const std::vector<std::uint8_t> trailer = {'t', 'r', 'a', 'i', 'l'};
+    png.insert(png.end(), trailer.begin(), trailer.end());
+    const std::vector<std::uint8_t> before = png;
+    const Json src = embedded_source_of(parse(R"({"origin":"original","caption":"x"})"));
+    REQUIRE(write_png_source(png, src).ok());
+    CHECK(std::equal(trailer.begin(), trailer.end(), png.end() - std::ptrdiff_t(trailer.size())));
+    auto got = read_png_source(png);
+    REQUIRE(got.ok());
+    CHECK(got->has_value());
+    auto stripped = strip_png_source(png);
+    REQUIRE(stripped.ok());
+    CHECK(*stripped);
+    CHECK(png == before);
+    // A source-shaped chunk after IEND is not read.
+    std::vector<std::uint8_t> late = before;
+    const auto withSource =
+        with_chunk(small_png(), "iTXt", std::string(kPngSourceKey) + std::string(5, '\0') + kSourceJson);
+    const auto chunkLen = std::ptrdiff_t(withSource.size() - small_png().size());
+    late.insert(late.end(), withSource.begin() + 33, withSource.begin() + 33 + chunkLen);
+    auto none = read_png_source(late);
+    REQUIRE(none.ok());
+    CHECK_FALSE(none->has_value());
+}
+
+TEST_CASE("embedded source in a PNG: invalid UTF-8 in a caption never reaches the file as bad JSON") {
+    std::vector<std::uint8_t> png = small_png();
+    Json prov = parse(R"({"origin":"original"})");
+    prov["caption"] = std::string("bad \xC3\x28 caption");  // not UTF-8 (a lone lead byte)
+    auto r = write_png_source(png, embedded_source_of(prov));
+    if (r.ok()) {
+        // Replaced by U+FFFD: what is written parses and carries the replacement.
+        auto got = read_png_source(png);
+        REQUIRE_MESSAGE(got.ok(), got.error().message);
+        REQUIRE(got->has_value());
+        CHECK((**got)["provenance"]["caption"].get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
+    } else {
+        CHECK_FALSE(r.error().message.empty());
+        CHECK_FALSE(r.error().hint.empty());
+        CHECK(png == small_png());
+    }
 }

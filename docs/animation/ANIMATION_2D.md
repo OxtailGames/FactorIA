@@ -234,7 +234,7 @@ others, and an `IK2D` target the bones cannot reach in some poses. A clip with a
 ### Exposure: a still of a motion
 
 `anim.exposure {entity, clip, from?, to?, step?, mode?}` draws ONE image of a clip over time, like a long-exposure photograph, so a bug
-shows in a single picture. It samples the clip every `step` seconds (default: the window `from`..`to`, the whole clip, divided by 24; at
+shows in a single picture. It samples the clip every `step` seconds (default: the window `from`..`to`, the whole clip, divided by 24, so 25 poses; at
 most 600 poses, else the error says which `step` fits) and draws, on a light background: `ghosts` (the skeleton at up to 12 earlier poses,
 fainter the older), `trails` (the path of every joint, blue at `from` to red at `to`, with a legend bar under the picture), `skeleton` (the
 last pose solid: bones as lines, joints as dots) and, for 3D clips, `contacts` (a ring where each planted foot lands, a line to where it

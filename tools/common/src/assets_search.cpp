@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -920,17 +921,28 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
         const auto assets = manifest.find("assets");
         if (assets != manifest.end() && assets->is_object())
             for (const auto& [rawKey, v] : assets->items()) {
-                if (rawKey.empty() || !v.is_object() || rawKey.front() == '/' ||
-                    rawKey.find(':') != std::string::npos || rawKey.find('\\') != std::string::npos)
+                if (rawKey.empty() || !v.is_object() || rawKey.front() == '/' || rawKey.find('\\') != std::string::npos)
                     continue;
+                // A drive letter ("C:...") is an absolute path on Windows; elsewhere ':' is a valid file name character
+                // (on Windows it also names an alternate data stream, which is no asset).
+                if (rawKey.size() >= 2 && rawKey[1] == ':' && std::isalpha(static_cast<unsigned char>(rawKey[0])))
+                    continue;
+#ifdef _WIN32
+                if (rawKey.find(':') != std::string::npos) continue;
+#endif
                 const auto norm = fs::normalize_checked(rawKey);
                 if (!norm || norm->empty()) continue;
                 const std::string& path = *norm;
                 if (is_hidden_path(path)) continue;
-                const auto known = byLower.find(fa::to_lower(path));
-                if (known != byLower.end()) {
-                    if (known->second != path) manifestKey.emplace(known->second, path);
-                    listed.insert(known->second);
+                // The exact name first (a case-sensitive disk may hold A.png and a.png), then the one that differs in case.
+                const std::string* onDisk = nullptr;
+                if (const auto exact = all.find(path); exact != all.end())
+                    onDisk = &*exact;
+                else if (const auto known = byLower.find(fa::to_lower(path)); known != byLower.end())
+                    onDisk = &known->second;
+                if (onDisk) {
+                    if (*onDisk != path) manifestKey.emplace(*onDisk, path);
+                    listed.insert(*onDisk);
                     continue;
                 }
                 std::error_code ec;

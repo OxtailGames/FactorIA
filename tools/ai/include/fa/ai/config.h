@@ -260,7 +260,7 @@ bool is_review_role(std::string_view role);
 // not offered), by the MCP endpoint of the editor's run and by the environment of the CLI agents it starts (FACTORIA_CAPABILITIES).
 //   orchestrator, worker, fast, artist, audio: capability_sets::agent() (all but writeAnywhere and publish).
 //   artCritic, reviewer: {read, state} (the value of capability_sets::mcp_read_only()) and only is_read_only_tool commands. They
-//   look and play; "state" is the running game (game.step, game.input). They have no writeProject: game.screenshot, anim.filmstrip
+//   look and play; "state" is the running game (game.step, game.input). They have no writeProject: game.screenshot, anim.filmstrip, anim.exposure
 //   and vfx.filmstrip work without a `path` (they keep the image in memory / under .factoria/) and are refused with capability_denied
 //   when given one, and the registry refuses every command that edits the project (scene.save...) even if one were offered. Never
 //   writeProject, writeAnywhere, network, process, spend or publish.

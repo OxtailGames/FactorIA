@@ -1382,7 +1382,8 @@ void Editor::reset_feel_choices() {
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
         return false;  // files only
-    if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip")
+    if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
+        name != "anim.exposure")
         return false;  // clip files only
     if (name.rfind("timeline.", 0) == 0 && name != "timeline.play" && name != "timeline.seek" &&
         name != "timeline.stop" && name != "timeline.state")
@@ -1427,7 +1428,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
     if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenSampleStale_ = true;
     // A clip file changed (the Console, the AI or the panel): the pose on screen is out of date.
     if (name.rfind("anim.", 0) == 0 && command_edits_scene(name, args) == false && name != "anim.check" &&
-        name != "anim.filmstrip")
+        name != "anim.filmstrip" && name != "anim.exposure")
         anim_.dirtyPose = true;
     // Commands that write or delete project files: the Project panel reads the folder again (it never walks the disk per frame).
     // vfx.play and vfx.stop change the running game only (they write no file), and a game plays many of them: no rescan for those.

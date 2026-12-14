@@ -109,9 +109,12 @@ std::vector<std::uint8_t> encode_png_indexed(int width, int height, std::span<co
 // small enough for one chunk (under 1 GiB). An error, and `png` unchanged, for bytes that are not a whole PNG (signature,
 // IHDR first, every chunk inside the bytes, IEND last), a bad key or a bad value.
 Result<void> png_text_set(std::vector<std::uint8_t>& png, std::string_view key, std::string_view value);
-// The text stored under `key` by a tEXt chunk (Latin-1, returned as UTF-8) or an uncompressed iTXt chunk, the first one with
-// a valid CRC, or nullopt: no such chunk, the bytes are not a PNG, or a chunk is cut short (nothing is read outside `png`).
-// A zTXt chunk and a compressed iTXt chunk are skipped, as the files FactorIA writes never use them.
+// The text stored under `key` by a tEXt or zTXt chunk (Latin-1, returned as UTF-8) or an iTXt chunk (UTF-8, compressed or
+// not), the first one with a valid CRC: a value with no text (nullopt) when there is no such chunk, the bytes are not a PNG or
+// a chunk is cut short; an error that says why when a chunk of that key is there but cannot be read (a compressed stream
+// that does not unpack, or past the import limits; an unknown compression method). Nothing is read outside `png`.
+Result<std::optional<std::string>> png_text_find(std::span<const std::uint8_t> png, std::string_view key);
+// png_text_find without the errors: a chunk that cannot be read is no text (nullopt).
 std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::string_view key);
 
 // Baseline JPEG (quality 1..100) of the RGB of `img`; alpha is ignored. Empty for an empty image. Deterministic: the

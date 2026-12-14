@@ -188,7 +188,7 @@ bool is_read_only_tool(const CommandInfo& info) {
         // One PNG of poses / frames (a filmstrip): {read, state}, so not readOnly. By default it is
         // an engine-chosen temporary picture under .factoria/; a `path` needs writeProject, which
         // these roles lack. The art critic and the reviewers look at an animation or an effect.
-        "anim.filmstrip", "vfx.filmstrip",
+        "anim.filmstrip", "vfx.filmstrip", "anim.exposure",
         // What changed between two pictures (game.screenshot_diff: regions + a picture, temporary unless `path`, which needs
         // writeProject) and between two scenes (scene.diff).
         "game.screenshot_diff", "scene.diff",

@@ -24,12 +24,13 @@ using namespace anim_internal;
 
 namespace {
 
-constexpr int kMaxSamples = 600;    // poses of one exposure
-constexpr int kMaxGhosts = 12;      // ghosted poses drawn under the solid one
+constexpr int kMaxSamples = 600;  // poses of one exposure
+constexpr int kMaxGhosts = 12;    // ghosted poses drawn under the solid one
 constexpr int kMaxExposureSide = 4096;
-constexpr int kMaxListed = 50;      // pops and limit entries returned (the count of all is returned too)
-constexpr double kPopFactor = 5.0;  // a step this many times the joint's typical (mean) step is a pop ...
-constexpr double kPopFloor = 0.02;  // ... when it is also this fraction of the whole motion's extent
+constexpr std::size_t kMaxNotes = 10;  // notes returned, then "and N more"
+constexpr int kMaxListed = 50;         // pops and limit entries returned (the count of all is returned too)
+constexpr double kPopFactor = 5.0;     // a step this many times the joint's typical (mean) step is a pop ...
+constexpr double kPopFloor = 0.02;     // ... when it is also this fraction of the whole motion's extent
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -49,11 +50,15 @@ struct Rgb {
 // The colour of time u in 0..1: blue, cyan, green, yellow, red.
 Rgb time_color(double u) {
     u = std::clamp(u, 0.0, 1.0);
-    static const std::array<std::array<int, 3>, 5> stops{{{40, 80, 230}, {0, 190, 220}, {40, 190, 70}, {235, 200, 20}, {225, 40, 40}}};
+    static const std::array<std::array<int, 3>, 5> stops{
+        {{40, 80, 230}, {0, 190, 220}, {40, 190, 70}, {235, 200, 20}, {225, 40, 40}}};
     const double f = u * 4.0;
     const int i = std::min(3, int(f));
     const double k = f - i;
-    auto mix = [&](int c) { return std::uint8_t(std::lround(stops[std::size_t(i)][std::size_t(c)] * (1 - k) + stops[std::size_t(i + 1)][std::size_t(c)] * k)); };
+    auto mix = [&](int c) {
+        return std::uint8_t(std::lround(stops[std::size_t(i)][std::size_t(c)] * (1 - k) +
+                                        stops[std::size_t(i + 1)][std::size_t(c)] * k));
+    };
     return {mix(0), mix(1), mix(2)};
 }
 
@@ -173,15 +178,20 @@ Layers parse_mode(const Json& a) {
     for (const std::string& part : split(text, ',')) {
         const std::string m = to_lower(trim(part));
         if (m.empty()) continue;
-        if (m == "all") l = {true, true, true, true};
-        else if (m == "ghosts") l.ghosts = true;
-        else if (m == "trails") l.trails = true;
-        else if (m == "skeleton") l.skeleton = true;
-        else if (m == "contacts") l.contacts = true;
+        if (m == "all")
+            l = {true, true, true, true};
+        else if (m == "ghosts")
+            l.ghosts = true;
+        else if (m == "trails")
+            l.trails = true;
+        else if (m == "skeleton")
+            l.skeleton = true;
+        else if (m == "contacts")
+            l.contacts = true;
         else
-            throw CommandError("invalid_argument",
-                               std::format("/mode: '{}' is not a layer. {}", m, did_you_mean(m, valid)),
-                               "Use \"all\" (the default) or a comma-separated list of: ghosts, trails, skeleton, contacts.");
+            throw CommandError(
+                "invalid_argument", std::format("/mode: '{}' is not a layer. {}", m, did_you_mean(m, valid)),
+                "Use \"all\" (the default) or a comma-separated list of: ghosts, trails, skeleton, contacts.");
         any = true;
     }
     if (!any) l = {true, true, true, true};
@@ -287,9 +297,8 @@ std::vector<Pop> find_pops(const Motion& m) {
         for (std::size_t s = 0; s < steps.size(); ++s)
             if (steps[s] > limit) out.push_back({m.names[j], m.times[s + 1], steps[s], typical});
     }
-    std::sort(out.begin(), out.end(), [](const Pop& a, const Pop& c) {
-        return a.t != c.t ? a.t < c.t : a.joint < c.joint;
-    });
+    std::sort(out.begin(), out.end(),
+              [](const Pop& a, const Pop& c) { return a.t != c.t ? a.t < c.t : a.joint < c.joint; });
     return out;
 }
 
@@ -302,7 +311,8 @@ struct LimitHit {
 std::vector<double> sample_times(const Json& a, double duration) {
     const double from = a.value("from", 0.0), to = a.value("to", duration);
     if (!(from >= 0))
-        throw CommandError("invalid_argument", std::format("/from: {} is negative.", from), "Seconds from the start of the clip.");
+        throw CommandError("invalid_argument", std::format("/from: {} is negative.", from),
+                           "Seconds from the start of the clip.");
     if (!(to <= duration + 1e-9))
         throw CommandError("invalid_argument",
                            std::format("/to: {} is past the end of the clip ({} s).", to, round3(duration)),
@@ -313,18 +323,22 @@ std::vector<double> sample_times(const Json& a, double duration) {
     const double step = a.contains("step") ? a.value("step", 0.0) : (to - from) / 24.0;
     if (!(step > 0))
         throw CommandError("invalid_argument", std::format("/step: {} must be above 0 seconds.", step),
-                           "Time between two poses, e.g. 0.05. Omit it for 24 poses over the window.");
-    const double count = std::floor((to - from) / step + 1e-9) + 1;
+                           "Time between two poses, e.g. 0.05. Omit it for 25 poses (24 equal steps) over the window.");
+    // The poses on the step grid, plus `to` itself when the grid stops short of it (that last one counts toward the cap too).
+    const double grid = std::floor((to - from) / step + 1e-9) + 1;
+    const double count = grid + (to - (from + (grid - 1) * step) > 1e-6 ? 1 : 0);
     if (count > kMaxSamples)
         throw CommandError("invalid_argument",
-                           std::format("step {} over {} s would take {} poses, over the cap of {}.", step, round3(to - from),
-                                       count, kMaxSamples),
+                           std::format("step {} over {} s would take {} poses, over the cap of {}.", step,
+                                       round3(to - from), count, kMaxSamples),
                            std::format("Raise `step` to at least {} or narrow from/to.",
                                        round3((to - from) / (kMaxSamples - 1) + 0.0005)));
     std::vector<double> t;
-    for (int i = 0; i < int(count); ++i) t.push_back(from + i * step);
-    if (to - t.back() > 1e-6) t.push_back(to);
-    else t.back() = to;
+    for (int i = 0; i < int(grid); ++i) t.push_back(from + i * step);
+    if (to - t.back() > 1e-6)
+        t.push_back(to);
+    else
+        t.back() = to;
     return t;
 }
 
@@ -340,12 +354,21 @@ Json pops_json(const std::vector<Pop>& pops) {
     return arr;
 }
 
-Json limits_json(const std::vector<LimitHit>& hits) {
+// The worst kMaxListed limit hits, the largest overshoot (`by`) first, then the earlier moment and the joint name.
+Json limits_json(std::vector<LimitHit> hits) {
+    std::sort(hits.begin(), hits.end(), [](const LimitHit& a, const LimitHit& b) {
+        if (a.by != b.by) return a.by > b.by;
+        return a.t != b.t ? a.t < b.t : a.joint < b.joint;
+    });
     Json arr = Json::array();
     for (const LimitHit& h : hits) {
         if (int(arr.size()) >= kMaxListed) break;
-        Json j = Json::object({{"joint", h.joint}, {"t", round3(h.t)}, {"by", round3(h.by)}, {"value", round3(h.value)},
-                               {"min", round3(h.lo)}, {"max", round3(h.hi)}});
+        Json j = Json::object({{"joint", h.joint},
+                               {"t", round3(h.t)},
+                               {"by", round3(h.by)},
+                               {"value", round3(h.value)},
+                               {"min", round3(h.lo)},
+                               {"max", round3(h.hi)}});
         if (!h.axis.empty()) j["axis"] = h.axis;
         arr.push_back(j);
     }
@@ -397,7 +420,10 @@ Result2D expose_2d(Engine::Impl& I, Entity root, const std::string& name, const 
             if (Entity pb = bone_parent(e); pb != kNullEntity) hasChildBone.insert(pb.bits());
         for (Entity e : bones) {
             Entity pb = bone_parent(e);
-            const int parent = pb == kNullEntity ? -1 : originOf[pb.bits()];
+            const auto po = pb == kNullEntity ? originOf.end() : originOf.find(pb.bits());
+            const int parent = po == originOf.end()
+                                   ? -1
+                                   : po->second;  // a parent bone outside the subtree is no point of this picture
             originOf[e.bits()] = int(points.size());
             points.push_back({e, false, parent, label(e)});
         }
@@ -409,7 +435,11 @@ Result2D expose_2d(Engine::Impl& I, Entity root, const std::string& name, const 
         for (const ClipTrack& tr : clip.tracks)
             if (auto part = resolve_clip_path(w, root, tr.path); part.ok() && seen.insert(part->bits()).second)
                 driven.push_back(*part);
-        std::sort(driven.begin(), driven.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
+        // In the subtree's order (a parent before its children), so a part finds the point of the part above it.
+        std::vector<Entity> ordered;
+        for (Entity e : sub)
+            if (seen.count(e.bits())) ordered.push_back(e);
+        driven = std::move(ordered);
         for (Entity e : driven) {
             int parent = -1;
             for (Entity c = w.parent(e); c != kNullEntity && parent < 0; c = w.parent(c))
@@ -419,9 +449,10 @@ Result2D expose_2d(Engine::Impl& I, Entity root, const std::string& name, const 
         }
     }
     if (points.empty())
-        throw CommandError("invalid_argument",
-                           std::format("anim.exposure: '{}' has no Bone2D and the clip drives none of its parts.", w.id_of(root)),
-                           "Add bones (bones.create) or a clip track for the parts to follow (anim.add_track).");
+        throw CommandError(
+            "invalid_argument",
+            std::format("anim.exposure: '{}' has no Bone2D and the clip drives none of its parts.", w.id_of(root)),
+            "Add bones (bones.create) or a clip track for the parts to follow (anim.add_track).");
     Result2D out;
     for (const Point& p : points) {
         out.motion.names.push_back(p.name);
@@ -454,9 +485,8 @@ Result2D expose_2d(Engine::Impl& I, Entity root, const std::string& name, const 
         }
     }
     for (auto& [k, h] : worst) out.limits.push_back(h);
-    std::sort(out.limits.begin(), out.limits.end(), [](const LimitHit& a, const LimitHit& b) {
-        return a.t != b.t ? a.t < b.t : a.joint < b.joint;
-    });
+    std::sort(out.limits.begin(), out.limits.end(),
+              [](const LimitHit& a, const LimitHit& b) { return a.t != b.t ? a.t < b.t : a.joint < b.joint; });
     return out;
 }
 
@@ -490,7 +520,8 @@ Result3D expose_3d(const Anim3DClip& clip, const Rig3D& rig, const std::vector<d
     for (int n : nodes) {
         out.motion.names.push_back(rig.node(n).name);
         int parent = -1;
-        for (int p = rig.node(n).parent; p >= 0 && parent < 0; p = rig.node(p).parent) parent = pointOfNode[std::size_t(p)];
+        for (int p = rig.node(n).parent; p >= 0 && parent < 0; p = rig.node(p).parent)
+            parent = pointOfNode[std::size_t(p)];
         out.motion.parent.push_back(parent);
     }
     for (double t : times) {
@@ -539,32 +570,57 @@ Result3D expose_3d(const Anim3DClip& clip, const Rig3D& rig, const std::vector<d
             j["slideRatio"] = round3(dc.ratio);
             j["atT"] = round3(atT);
             j["skates"] = dc.ratio >= kSlideWarning;
-        }
+        } else
+            notes.push_back(std::format("Contact {} on '{}': the rig has no such bone, so it is not drawn or measured.",
+                                        i, f.bone));
         out.feet.push_back(j);
         out.contacts.push_back(dc);
     }
     // Limits: Rig3D carries none, so they are the caller's `limits` (degrees per axis of an euler rotation track).
+    if (!limitsArg.is_null() && !limitsArg.is_object())
+        throw CommandError("invalid_argument", "/limits: expected an object {bone: {x|y|z: [min, max]}}.",
+                           "Example: {\"knee_l\":{\"x\":[-5,140]}}.");
     if (limitsArg.is_object() && !limitsArg.empty()) {
+        // Validate every entry first, whether or not the clip animates that bone, so a typo never passes silently.
+        for (auto it = limitsArg.begin(); it != limitsArg.end(); ++it) {
+            if (rig.find(it.key()) < 0)
+                throw CommandError("invalid_argument",
+                                   std::format("/limits/{}: the rig has no bone '{}'. {}", it.key(), it.key(),
+                                               did_you_mean(it.key(), rig.bone_names())),
+                                   "Use the bone names of the rig (anim3d.info shows them).");
+            if (!it.value().is_object())
+                throw CommandError("invalid_argument",
+                                   std::format("/limits/{}: expected an object {{x|y|z: [min, max]}}.", it.key()),
+                                   "Example: {\"knee_l\":{\"x\":[-5,140]}}.");
+            for (auto ax = it.value().begin(); ax != it.value().end(); ++ax) {
+                if (ax.key() != "x" && ax.key() != "y" && ax.key() != "z")
+                    throw CommandError("invalid_argument",
+                                       std::format("/limits/{}/{}: '{}' is not an axis. {}", it.key(), ax.key(),
+                                                   ax.key(),
+                                                   did_you_mean(ax.key(), std::vector<std::string>{"x", "y", "z"})),
+                                       "Use the axes \"x\", \"y\" and \"z\" (degrees of the euler rotation).");
+                const Json& range = ax.value();
+                if (!range.is_array() || range.size() != 2 || !range[0].is_number() || !range[1].is_number())
+                    throw CommandError(
+                        "invalid_argument",
+                        std::format("/limits/{}/{}: expected [min, max] in degrees.", it.key(), ax.key()),
+                        "Example: {\"knee_l\":{\"x\":[-5,140]}}.");
+            }
+        }
         if (clip.quat)
-            notes.push_back("`limits` were not checked: the clip stores quaternion rotations (limits are degrees per euler axis).");
+            notes.push_back(
+                "`limits` were not checked: the clip stores quaternion rotations (limits are degrees per euler axis).");
         else {
             std::map<std::string, LimitHit> worst;
             for (auto it = limitsArg.begin(); it != limitsArg.end(); ++it) {
-                if (rig.find(it.key()) < 0)
-                    throw CommandError("invalid_argument",
-                                       std::format("/limits/{}: the rig has no bone '{}'. {}", it.key(), it.key(),
-                                                   did_you_mean(it.key(), rig.bone_names())),
-                                       "Use the bone names of the rig (anim3d.info shows them).");
+                bool hasTrack = false;
                 for (const Anim3DTrack& tr : clip.tracks) {
                     if (tr.bone != it.key() || tr.channel != Anim3DChannel::Rotation) continue;
+                    hasTrack = true;
                     for (std::size_t ax = 0; ax < 3; ++ax) {
                         const std::string axisName(1, "xyz"[ax]);
-                        if (!it.value().is_object() || !it.value().contains(axisName)) continue;
+                        if (!it.value().contains(axisName)) continue;
                         const Json& range = it.value()[axisName];
-                        if (!range.is_array() || range.size() != 2 || !range[0].is_number() || !range[1].is_number())
-                            throw CommandError("invalid_argument",
-                                               std::format("/limits/{}/{}: expected [min, max] in degrees.", it.key(), axisName),
-                                               "Example: {\"knee_l\":{\"x\":[-5,140]}}.");
                         const double lo = range[0].get<double>(), hi = range[1].get<double>();
                         for (double t : times) {
                             const double v = sample_anim3d_track(tr, false, float(t))[ax];
@@ -574,15 +630,19 @@ Result3D expose_3d(const Anim3DClip& clip, const Rig3D& rig, const std::vector<d
                         }
                     }
                 }
+                if (!hasTrack)
+                    notes.push_back(
+                        std::format("/limits/{}: the clip has no rotation track for '{}', so nothing was checked.",
+                                    it.key(), it.key()));
             }
             for (auto& [k, h] : worst)
                 if (h.by > 0) out.limits.push_back(h);
-            std::sort(out.limits.begin(), out.limits.end(), [](const LimitHit& a, const LimitHit& b) {
-                return a.t != b.t ? a.t < b.t : a.joint < b.joint;
-            });
+            std::sort(out.limits.begin(), out.limits.end(),
+                      [](const LimitHit& a, const LimitHit& b) { return a.t != b.t ? a.t < b.t : a.joint < b.joint; });
         }
     } else {
-        notes.push_back("3D joint limits were not checked: a rig carries none. Pass `limits` {bone: {x|y|z: [min, max]}} in degrees.");
+        notes.push_back("3D joint limits were not checked: a rig carries none. Pass `limits` {bone: {x|y|z: [min, "
+                        "max]}} in degrees.");
     }
     return out;
 }
@@ -593,30 +653,42 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
         {"anim.exposure",
-         "One still picture of a 2D or 3D clip over time (ghost poses, joint trails, skeleton, foot contacts) plus the numbers: "
+         "One still picture of a 2D or 3D clip over time (ghost poses, joint trails, skeleton, foot contacts) plus the "
+         "numbers: "
          "foot slides, pops and joints past their limits. CLI, editor, MCP only (not in the exported player).",
-         "Like a long-exposure photograph of the motion, drawn without a renderer (no graphics needed), so an agent sees an "
-         "animation bug in one picture. The clip is sampled every `step` seconds from `from` to `to` (default: the whole clip, 24 "
-         "poses; at most 600). Layers (`mode`, default \"all\", or a comma list): `ghosts` (the skeleton at up to 12 earlier poses, "
-         "fainter the older), `trails` (the path of every joint, coloured blue at `from` to red at `to`, with a legend bar), "
-         "`skeleton` (the last pose solid: bones as lines, joints as dots), `contacts` (3D: a ring where each planted foot "
-         "lands, a line to where it ends and its slide in model units; pink when it slides 5% of its leg or more). Give `entity` "
-         "(a 2D clip needs it; the entity is put back as it was) and `clip` (an Animator clip name or file); a 3D clip may be a file "
+         "Like a long-exposure photograph of the motion, drawn without a renderer (no graphics needed), so an agent "
+         "sees an "
+         "animation bug in one picture. The clip is sampled every `step` seconds from `from` to `to` (default: the "
+         "whole clip in 24 "
+         "equal steps, so 25 poses; at most 600 poses). Layers (`mode`, default \"all\", or a comma list): `ghosts` "
+         "(the skeleton at up to 12 earlier poses, "
+         "fainter the older), `trails` (the path of every joint, coloured blue at `from` to red at `to`, with a legend "
+         "bar), "
+         "`skeleton` (the last pose solid: bones as lines, joints as dots), `contacts` (3D: a ring where each planted "
+         "foot "
+         "lands, a line to where it ends and its slide in model units; pink when it slides 5% of its leg or more). "
+         "Give `entity` "
+         "(a 2D clip needs it; the entity is put back as it was) and `clip` (an Animator clip name or file); a 3D clip "
+         "may be a file "
          "`clip` alone, with the baked `rig` (else as anim.check finds it). Example: anim.exposure "
-         "{\"entity\":\"hero\",\"clip\":\"walk\",\"mode\":\"trails,skeleton\"}. Details: docs.read animation-2d, \"Exposure: a still of a motion\"."
-         FA_COMMAND_DETAILS
+         "{\"entity\":\"hero\",\"clip\":\"walk\",\"mode\":\"trails,skeleton\"}. Details: docs.read animation-2d, "
+         "\"Exposure: a still of a motion\"." FA_COMMAND_DETAILS
          "Result: {path?, width, height, samples, from, to, step, mode, "
-         "joints, feet: [{bone, from, to, slide, slideRatio, atT, skates}], pops: [{joint, t, distance, typicalStep}] (a joint that "
-         "moves over 5x its mean step and 2% of the motion's size between two samples; t is the later sample), limits: [{joint, "
-         "t, by, value, min, max, axis?}] (2D: Bone2D minAngle/maxAngle vs the pose; 3D: the `limits` you pass, degrees per euler "
-         "axis; t is the worst moment), counts popCount and limitCount, notes, $image}. Foot contacts are 3D only (a 2D clip has "
+         "joints, feet: [{bone, from, to, slide, slideRatio, atT, skates}], pops: [{joint, t, distance, typicalStep}] "
+         "(a joint that "
+         "moves over 5x its mean step and 2% of the motion's size between two samples; t is the later sample), limits: "
+         "[{joint, "
+         "t, by, value, min, max, axis?}] (2D: Bone2D minAngle/maxAngle vs the pose; 3D: the `limits` you pass, "
+         "degrees per euler "
+         "axis; t is the worst moment), counts popCount and limitCount, notes, $image}. Foot contacts are 3D only (a "
+         "2D clip has "
          "none). Same input, same PNG bytes. Without `path` the picture is temporary; with `path` it is kept.",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity with the Animator (id or name). Required for a 2D clip."},
                "clip":{"type":"string","description":"Clip name from Animator.clips, or a clip file (a 3D clip file may be used without `entity`)."},
                "from":{"type":"number","minimum":0,"default":0,"description":"Window start, seconds into the clip."},
                "to":{"type":"number","minimum":0,"description":"Window end, seconds (default: the clip's duration)."},
-               "step":{"type":"number","exclusiveMinimum":0,"description":"Seconds between two poses (default: the window / 24). At most 600 poses."},
+               "step":{"type":"number","exclusiveMinimum":0,"description":"Seconds between two poses (default: the window / 24, so 25 poses). At most 600 poses."},
                "mode":{"type":"string","default":"all","description":"Layers: all, or a comma list of ghosts, trails, skeleton, contacts."},
                "view":{"type":"string","enum":["side","front"],"default":"side","description":"3D only: side (the character faces right) or front."},
                "width":{"type":"integer","minimum":256,"maximum":4096,"default":960,"description":"Picture width in pixels; the height follows the motion (at most 4096)."},
@@ -630,16 +702,20 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
             const std::string requested =
                 temporary ? std::string() : resolve_caller_write_path(a["path"].get<std::string>(), "anim.exposure");
             if (!a.contains("entity") && !a.contains("clip"))
-                throw CommandError("invalid_argument", "Pass `entity` (with its Animator's `clip`) or a 3D clip file as `clip`.",
+                throw CommandError("invalid_argument",
+                                   "Pass `entity` (with its Animator's `clip`) or a 3D clip file as `clip`.",
                                    "Example: anim.exposure {\"entity\":\"hero\",\"clip\":\"walk\"}.");
             const Layers layers = parse_mode(a);
             const int width = a.value("width", 960);
             if (width < 256 || width > kMaxExposureSide)
-                throw CommandError("invalid_argument", std::format("/width: {} is out of range (256 to {}).", width, kMaxExposureSide),
+                throw CommandError("invalid_argument",
+                                   std::format("/width: {} is out of range (256 to {}).", width, kMaxExposureSide),
                                    "Use 960 for an overview, up to 4096 for detail.");
             const std::string view = a.value("view", std::string("side"));
             if (view != "side" && view != "front")
-                throw CommandError("invalid_argument", std::format("/view: '{}' is not a view. {}", view, did_you_mean(view, std::vector<std::string>{"side", "front"})),
+                throw CommandError("invalid_argument",
+                                   std::format("/view: '{}' is not a view. {}", view,
+                                               did_you_mean(view, std::vector<std::string>{"side", "front"})),
                                    "Use \"side\" or \"front\".");
             Entity root = kNullEntity;
             Animator* an = nullptr;
@@ -656,7 +732,8 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
                     if (an->clips.is_object())
                         for (auto it = an->clips.begin(); it != an->clips.end(); ++it) names.push_back(it.key());
                     throw CommandError("invalid_argument", "Missing `clip`.",
-                                       names.empty() ? "Its Animator.clips is empty." : "Its clips: " + join(names, ", ") + ".");
+                                       names.empty() ? "Its Animator.clips is empty."
+                                                     : "Its clips: " + join(names, ", ") + ".");
                 }
                 file = an->clips[name].get<std::string>();
             } else {
@@ -680,22 +757,28 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
                     std::string detail = clip.error().message;
                     for (const ClipIssue& i : issues) detail += "\n  " + i.pointer + ": " + i.message;
                     throw CommandError("invalid_argument", "clip '" + name + "': " + detail,
-                                       clip.error().hint.empty() ? "Fix the file; anim3d.info {path} shows what loads." : clip.error().hint);
+                                       clip.error().hint.empty() ? "Fix the file; anim3d.info {path} shows what loads."
+                                                                 : clip.error().hint);
                 }
                 times = sample_times(a, (*clip)->duration);
                 const std::string rigArg = a.contains("rig") && a["rig"].is_string() ? a["rig"].get<std::string>() : "";
                 std::string rigPath;
-                auto skeleton = rig_for_anim3d_check(I, root, name, rigArg, **clip, an, rigPath, notes);
+                auto skeleton =
+                    rig_for_anim3d_check(I, root, name, "anim.exposure", rigArg, **clip, an, rigPath, notes);
                 if (!skeleton)
-                    throw CommandError("invalid_argument", "anim.exposure: no baked rig found for the 3D clip '" + name + "'. " + join(notes, " "),
+                    throw CommandError("invalid_argument",
+                                       "anim.exposure: no baked rig found for the 3D clip '" + name + "'. " +
+                                           join(notes, " "),
                                        "Pass `rig`: the .rig.glb the clip is for.");
                 const Rig3D rig = make_rig3d(*skeleton);
                 if (rig.bones.empty())
-                    throw CommandError("invalid_argument", "The rig '" + rigPath + "' has no skin joints.", "Pass the skinned .rig.glb the clip is for.");
+                    throw CommandError("invalid_argument", "The rig '" + rigPath + "' has no skin joints.",
+                                       "Pass the skinned .rig.glb the clip is for.");
                 for (const ClipIssue& issue : check_anim3d_rig(**clip, rig))
                     if (issue.pointer.rfind("/tracks/", 0) == 0)
                         notes.push_back(file + " " + issue.pointer + ": " + issue.message);
-                Result3D r = expose_3d(**clip, rig, times, view == "front", a.contains("limits") ? a["limits"] : Json(), notes);
+                Result3D r =
+                    expose_3d(**clip, rig, times, view == "front", a.contains("limits") ? a["limits"] : Json(), notes);
                 img = draw_exposure(r.motion, r.contacts, layers, width, times.front(), times.back());
                 motion = std::move(r.motion);
                 j["feet"] = r.feet;
@@ -725,7 +808,8 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
             auto saved = save_png(img, path);
             if (!saved.ok())
                 throw CommandError("unavailable", saved.error().message,
-                                   saved.error().hint.empty() ? "Check the path is inside a writable folder." : saved.error().hint);
+                                   saved.error().hint.empty() ? "Check the path is inside a writable folder."
+                                                              : saved.error().hint);
             const std::string abs = abs_path(path);
             if (!temporary) j["path"] = abs;
             j["width"] = img.width;
@@ -736,6 +820,11 @@ void register_anim_exposure_commands(Engine& engine, Engine::Impl& I) {
             j["step"] = times.size() > 1 ? round3(times[1] - times[0]) : 0.0;
             j["mode"] = a.value("mode", std::string("all"));
             j["joints"] = motion.names.size();
+            if (notes.size() > kMaxNotes) {
+                const std::size_t more = notes.size() - kMaxNotes;
+                notes.resize(kMaxNotes);
+                notes.push_back(std::format("... and {} more.", more));
+            }
             j["notes"] = notes;
             Json image = Json::object({{"path", abs}, {"mimeType", "image/png"}});
             if (temporary) {
