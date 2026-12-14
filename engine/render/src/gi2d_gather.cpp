@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "fa/scene/bounds.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/tilemap.h"
 
 #include "color_space.h"
@@ -355,6 +356,8 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
     world.each<Sprite>([&](Entity e, Sprite& s) {
         if (s.space == RenderSpace::Screen || !glows(s.emissive, s.emissiveIntensity)) return;
         if (!entity_active(world, fr, e) || !fr.mask.draws(world, e)) return;
+        if (character_rig_hidden(world, e))
+            return;  // a `<bone>_art` that a CharacterAppearance layer replaces is not drawn: it does not glow
         const Color tinted = s.color * inherited_tint(world, fr, e);
         if (tinted.a <= 0.0f) return;
         const bool mapped = !s.emissiveMap.empty();
@@ -518,6 +521,9 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
         if (!sc.enabled || !entity_active(world, fr, e) || !fr.mask.draws(world, e)) return;
         const Mat4 m = drawn_visual_matrix(world, e);
         const Sprite* sprite = world.get<Sprite>(e);
+        // A hidden `<bone>_art` casts no shadow shaped by its picture either (a box or a polygon is the author's own shape, not the
+        // picture's, and stays).
+        if (sc.shape == ShadowCaster2DShape::SpriteAlpha && character_rig_hidden(world, e)) return;
         Color albedo = grey;
         if (sprite) albedo = albedo_of(to_scene(sprite->color, linear));
         albedo.a = 1.0f;

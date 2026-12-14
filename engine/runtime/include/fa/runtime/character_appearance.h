@@ -51,7 +51,7 @@ private:
 class CharacterAppearanceCache {
 public:
     static constexpr std::size_t kMaxCached = 64;
-    explicit CharacterAppearanceCache(CharacterTextureHost* host = nullptr) : host_(host) {}
+    explicit CharacterAppearanceCache(CharacterTextureHost* host = nullptr);
     ~CharacterAppearanceCache();
     CharacterAppearanceCache(const CharacterAppearanceCache&) = delete;
     CharacterAppearanceCache& operator=(const CharacterAppearanceCache&) = delete;
@@ -72,6 +72,8 @@ private:
     std::unordered_map<std::string, Entry> entries_;
     std::uint64_t pass_ = 0;
     std::size_t recolors_ = 0;
+    std::uint64_t id_ =
+        0;  // unique per cache (never reused): the World's alias table says which cache made its textures
 };
 
 // One pass over every CharacterAppearance of `world`: removes the layers of a component that was removed or disabled, resolves and

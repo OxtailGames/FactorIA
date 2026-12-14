@@ -359,6 +359,60 @@ TEST_CASE("kit_resolve: a hidden item hides nothing, behind or in front; a cycle
     }
 }
 
+TEST_CASE("kit_resolve: a cycle is settled by `order`, then by file order, never by slot names, and only a cycle's own "
+          "slots win") {
+    // Slots a and b hide each other. The winner is the higher `order`; with the same `order` the one first in `slots`, whatever the names
+    // (alphabetically "alpha" < "zed", the files below put them both ways).
+    auto kit_of = [](const char* first, const char* second, int orderFirst, int orderSecond) {
+        Json j = Json::parse(R"({"format": "factoria.kit/1", "mode": "frames", "sheet": "a.png",
+          "slots": [], "items": []})");
+        const std::pair<const char*, int> parts[] = {{first, orderFirst}, {second, orderSecond}};
+        for (const auto& [id, order] : parts) {
+            j["slots"].push_back(Json::object({{"id", id}, {"order", order}}));
+            j["items"].push_back(Json::object({{"id", std::string(id) + "_1"},
+                                               {"slot", id},
+                                               {"sheet", "s.png"},
+                                               {"hides", Json::array({std::string(id) == first ? second : first})}}));
+        }
+        return parse_ok(j);
+    };
+    KitAppearance both;
+    both.items = {{"alpha", "alpha_1"}, {"zed", "zed_1"}};
+    CHECK(kit_resolve(*kit_of("alpha", "zed", 1, 1), both).hidden == std::vector<std::string>{"zed"});
+    CHECK(kit_resolve(*kit_of("zed", "alpha", 1, 1), both).hidden == std::vector<std::string>{"alpha"});
+    CHECK(kit_resolve(*kit_of("alpha", "zed", 1, 2), both).hidden ==
+          std::vector<std::string>{"alpha"});  // the higher order wins
+    CHECK(kit_resolve(*kit_of("zed", "alpha", 2, 1), both).hidden == std::vector<std::string>{"alpha"});
+    // A slot with the highest order that only the cycle covers does not win: a and b hide each other, b hides c, c has the top order.
+    // The winner is b (the higher of the cycle's), so c is hidden by it; before, c was made visible first and b still hid it.
+    Json j = Json::parse(R"({
+      "format": "factoria.kit/1", "mode": "frames", "sheet": "a.png",
+      "slots": [{"id": "a", "order": 1}, {"id": "b", "order": 2}, {"id": "c", "order": 9}],
+      "items": [
+        {"id": "a1", "slot": "a", "sheet": "a.png", "hides": ["b"]},
+        {"id": "b1", "slot": "b", "sheet": "b.png", "hides": ["a", "c"]},
+        {"id": "c1", "slot": "c", "sheet": "c.png"}]})");
+    auto kit = parse_ok(j);
+    KitAppearance all;
+    all.items = {{"a", "a1"}, {"b", "b1"}, {"c", "c1"}};
+    const KitResolved r = kit_resolve(*kit, all);
+    CHECK(r.hidden == std::vector<std::string>{"a", "c"});
+    REQUIRE(r.layers.size() == 1);
+    CHECK(r.layers[0].slot == "b");
+    // A three slot cycle (a hides b, b hides c, c hides a): the highest order stays visible, deterministically.
+    j = Json::parse(R"({
+      "format": "factoria.kit/1", "mode": "frames", "sheet": "a.png",
+      "slots": [{"id": "a", "order": 1}, {"id": "b", "order": 5}, {"id": "c", "order": 3}],
+      "items": [
+        {"id": "a1", "slot": "a", "sheet": "a.png", "hides": ["b"]},
+        {"id": "b1", "slot": "b", "sheet": "b.png", "hides": ["c"]},
+        {"id": "c1", "slot": "c", "sheet": "c.png", "hides": ["a"]}]})");
+    auto ring = parse_ok(j);
+    const KitResolved rr = kit_resolve(*ring, all);
+    for (int i = 0; i < 3; ++i) CHECK(kit_resolve(*ring, all).hidden == rr.hidden);
+    CHECK(rr.hidden == std::vector<std::string>{"c"});  // b wins, hides c; a (covered by c, which is hidden) shows
+}
+
 TEST_CASE("kit_resolve: a ramp of an unknown, empty or hidden slot is a problem") {
     auto kit = parse_ok(frames_kit());
     KitAppearance a;
@@ -421,6 +475,7 @@ struct TempKitProject {
 
 TEST_CASE(
     "load_kit: reads the file, shares the cached kit, reads again when the size changes, and says what is wrong") {
+    clear_kit_cache();  // no kit that an earlier case cached can answer for these paths
     TempKitProject p;
     const std::string text = frames_kit().dump();
     p.write("a.kit.json", text);

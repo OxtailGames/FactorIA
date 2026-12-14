@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -233,6 +234,7 @@ TEST_CASE("character appearance: the same seed makes the same character, with no
         CHECK(ra.layers[i].ramp == rb.layers[i].ramp);
     }
     // And it is the kit's kit_random, the one kit.random gives.
+    clear_kit_cache();  // the file is read now, whatever an earlier case left in the cache
     auto kit = load_kit("hero.kit.json");
     REQUIRE(kit.ok());
     const KitResolved expect = kit_resolve(**kit, kit_random(**kit, 12345));
@@ -517,6 +519,51 @@ TEST_CASE("character appearance: the textures nobody wears go oldest first past 
     CHECK(host.destroyed.size() == 6);
     CHECK(host.destroyed[0] == "runtime:1");  // the oldest went first
     CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:70");
+    // The alias of a texture that went goes with it (the id answers as itself); the one a layer wears is still mapped.
+    CHECK(character_texture_source(w, "runtime:1") == "runtime:1");
+    CHECK(character_texture_source(w, "runtime:6") == "runtime:6");
+    CHECK(character_texture_source(w, "runtime:7") == "hair_short.png");
+    CHECK(character_texture_source(w, "runtime:70") == "hair_short.png");
+    CHECK(character_appearance_store(w).textureSources.size() == CharacterAppearanceCache::kMaxCached);
+}
+
+TEST_CASE("character appearance: the aliases of the recoloured textures go with the world and with the cache that made "
+          "them") {
+    KitProject p;
+    World w;
+    FakeHost host;
+    {
+        CharacterAppearanceCache cache(&host);
+        const Entity hero =
+            make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+        step(w, &cache);
+        const std::string tex = w.get<Sprite>(layer(w, hero, "hair"))->texture;
+        REQUIRE(tex.rfind("runtime:", 0) == 0);
+        CHECK(character_texture_source(w, tex) == "hair_short.png");
+        CHECK(character_appearance_store(w).textureSources.size() == 1);
+        // Another cache (ids "runtime:N" of its own): the old aliases would name other pictures. The table starts again and the layer is
+        // made again with the new cache's texture.
+        CharacterAppearanceCache other(&host);
+        step(w, &other);
+        CHECK(other.recolors() == 1);
+        const std::string tex2 = w.get<Sprite>(layer(w, hero, "hair"))->texture;
+        REQUIRE(tex2.rfind("runtime:", 0) == 0);
+        CHECK(tex2 != tex);
+        CHECK(character_appearance_store(w).textureSources.size() == 1);
+        CHECK(character_texture_source(w, tex) == tex);
+        CHECK(character_texture_source(w, tex2) == "hair_short.png");
+        // No cache at all: the layers show the files and no alias is left.
+        step(w, nullptr);
+        CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "hair_short.png");
+        CHECK(character_appearance_store(w).textureSources.empty());
+        step(w, &cache);  // and back to the first cache: its entries are still there, shared
+        CHECK(character_texture_source(w, w.get<Sprite>(layer(w, hero, "hair"))->texture) == "hair_short.png");
+        // World::clear empties the table.
+        CHECK_FALSE(character_appearance_store(w).textureSources.empty());
+        w.clear();
+        CHECK(character_appearance_store(w).textureSources.empty());
+        CHECK(character_appearance_store(w).cacheId == 0);
+    }
 }
 
 // ---- mode `rig` (M106.4 P6a) ------------------------------------------------------------------------------------------------------------
@@ -773,10 +820,15 @@ TEST_CASE("character appearance rig: a bone the kit names and the entity lacks i
     const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(r.root)->rt;
     CHECK(rt.warned.size() == 1);
     CHECK(rt.rigRetry);
-    // The head shows up later (a prefab still filling): the next frame dresses it.
+    // The head shows up later (a prefab still filling): within 8 frames (the entities are counted every 8th) it is dressed.
     const Entity head = add_bone(w, r.torso, "hero_head", "head", {0, 2, 0}, 0, 2);
-    update_character_appearance(w, nullptr, true);
-    w.flush();
+    int passes = 0;
+    while (passes < 8 && proxies(w, head).empty()) {
+        update_character_appearance(w, nullptr, true);
+        w.flush();
+        ++passes;
+    }
+    CHECK(passes <= 8);
     CHECK(proxies(w, head) == std::vector<std::string>{"head_art_hair"});
     CHECK_FALSE(rt.rigRetry);
 }
@@ -866,6 +918,9 @@ TEST_CASE("character appearance rig: a recoloured layer on a skinned art has the
     write_half_png("orig_head.png");
     write_half_png("p_hair_a.png");
     invalidate_sprite_outlines();
+    struct OutlineGuard {  // the traced outlines are global: dropped even when a REQUIRE below fails
+        ~OutlineGuard() { invalidate_sprite_outlines(); }
+    } outlineGuard;
     World w;
     FakeHost host;
     CharacterAppearanceCache cache(&host);
@@ -908,7 +963,6 @@ TEST_CASE("character appearance rig: a recoloured layer on a skinned art has the
     w.remove<SpriteSkin>(r.headArt);
     step(w, &cache);
     CHECK_FALSE(w.has<SpriteSkin>(hair));
-    invalidate_sprite_outlines();
 }
 
 TEST_CASE("character appearance rig: a skinned layer deforms like its art when a bone turns") {
@@ -1000,12 +1054,22 @@ TEST_CASE("character appearance rig: a rig that lacks a bone is looked at again 
     }
     CHECK(rt.warned.size() == 1);
     for (int i = 0; i < 60; ++i) look(w);
-    CHECK(rt.rigRetryFrames < 60);  // looked at again after 60 frames
-    CHECK(rt.warned.size() == 1);   // and said once
+    CHECK(rt.rigRetryFrames ==
+          5);  // 65 passes in all: looked at again at the 60th (the counter began again), 5 passes ago
+    CHECK(rt.warned.size() == 1);  // and said once
     const std::size_t seen = rt.rigSeen;
     add_bone(w, r.torso, "hero_head", "head", {0, 2, 0}, 0, 2);
+    // The entities are counted only every 8th pass: the new bone is found within 8 passes (the counter is at 5, so on the 3rd), not in the
+    // next one.
     look(w);
+    CHECK(rt.rigRetryFrames == 6);
+    CHECK(rt.rigSeen == seen);
+    CHECK(rt.rigRetry);
+    look(w);
+    CHECK(rt.rigSeen == seen);
+    look(w);  // pass 8 since the rig was looked at: the count differs
     CHECK(rt.rigSeen > seen);
+    CHECK(rt.rigRetryFrames == 0);
     CHECK_FALSE(rt.rigRetry);
 }
 
@@ -1114,4 +1178,104 @@ TEST_CASE(
     CHECK(character_appearance_store(w).rigMarks.empty());
     CHECK(character_appearance_store(w).all.empty());
     (void)r;
+}
+
+// ---- the order of the layers, and the skin copy (M106.4-5 POLISH-2a) ---------------------------------------------------------------------
+
+namespace {
+
+// Two parts on the head: hair (order 3) and a cap (order 4, hides nothing), and a body on the torso.
+const char* kMidKit = R"({
+  "format": "factoria.kit/1", "mode": "rig", "rig": "prefabs/rig.prefab.json",
+  "slots": [
+    {"id": "body", "order": 0, "required": true},
+    {"id": "hair", "order": 3},
+    {"id": "cap", "order": 4}
+  ],
+  "items": [
+    {"id": "body_base", "slot": "body", "parts": {"torso": "p_torso.png"}},
+    {"id": "hair_a", "slot": "hair", "parts": {"head": "p_hair_a.png"}},
+    {"id": "cap_a", "slot": "cap", "parts": {"head": "p_helmet.png"}}
+  ]})";
+
+}  // namespace
+
+TEST_CASE("character appearance rig: a slot put in the middle of the range takes its place in the draw order and the "
+          "others keep "
+          "theirs") {
+    RigProject p;
+    REQUIRE(fs::write_text("mid.kit.json", kMidKit).ok());
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"cap":"cap_a"})"), Json::object(), "mid.kit.json");
+    step(w);
+    const Entity cap = proxy(w, r.head, "head_art_cap");
+    const Entity body = proxy(w, r.torso, "torso_art_body");
+    REQUIRE_FALSE(cap.is_null());
+    REQUIRE_FALSE(body.is_null());
+    const std::uint64_t bodyBlock = character_rig_block(w, body), capBlock = character_rig_block(w, cap);
+    CHECK(bodyBlock != 0);
+    CHECK(bodyBlock < capBlock);
+    // The hair (order 3) goes between the body (0) and the cap (4): the cap's rank moves up, the layers that were there stay the same
+    // entities.
+    w.get<CharacterAppearance>(r.root)->items = Json::parse(R"({"cap":"cap_a","hair":"hair_a"})");
+    step(w);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE_FALSE(hair.is_null());
+    CHECK(proxy(w, r.head, "head_art_cap") == cap);
+    CHECK(proxy(w, r.torso, "torso_art_body") == body);
+    const std::uint64_t hairBlock = character_rig_block(w, hair);
+    CHECK(character_rig_block(w, body) == bodyBlock);
+    CHECK(character_rig_block(w, body) < hairBlock);
+    CHECK(hairBlock < character_rig_block(w, cap));
+    CHECK(character_rig_block(w, cap) > capBlock);  // the cap is now the third layer
+    // Taking it out again puts the cap back where it was.
+    w.get<CharacterAppearance>(r.root)->items = Json::parse(R"({"cap":"cap_a"})");
+    step(w);
+    CHECK(character_rig_block(w, cap) == capBlock);
+}
+
+TEST_CASE("character appearance rig: the layers of one art copy its skin when it changes, and say a bone that does not "
+          "resolve once "
+          "per art") {
+    RigProject p;
+    REQUIRE(fs::write_text("mid.kit.json", kMidKit).ok());
+    World w;
+    const RigEntities r =
+        make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a","cap":"cap_a"})"), Json::object(), "mid.kit.json");
+    skin_art(w, r.headArt, false);
+    bind_pending_skins(w);
+    step(w);
+    const Entity hair = proxy(w, r.head, "head_art_hair"), cap = proxy(w, r.head, "head_art_cap");
+    REQUIRE(w.has<SpriteSkin>(hair));
+    REQUIRE(w.has<SpriteSkin>(cap));
+    const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(r.root)->rt;
+    std::uint64_t sigs = 0;
+    for (const CharacterLayerState& l : rt.rigLayers)
+        if (l.entity == hair || l.entity == cap) {
+            CHECK(l.hasSkin);
+            sigs += l.skinSig != 0 ? 1 : 0;
+        }
+    CHECK(sigs == 2);
+    // The art's skin changes (other weights, an outline): both layers follow.
+    SpriteSkin* as = w.get<SpriteSkin>(r.headArt);
+    as->outlineDetail = 12;
+    as->weights = Json::parse("[[0,1],[1,1]]");
+    step(w);
+    for (Entity l : {hair, cap}) {
+        CHECK(w.get<SpriteSkin>(l)->outlineDetail == 12);
+        CHECK(w.get<SpriteSkin>(l)->weights == as->weights);
+    }
+    // One layer that said "my bones do not resolve" (the renderer sets it while it draws): the art and the other layer know it, so
+    // it is not said again.
+    CHECK_FALSE(w.get<SpriteSkin>(cap)->warned);
+    w.get<SpriteSkin>(hair)->warned = true;
+    step(w);
+    CHECK(w.get<SpriteSkin>(r.headArt)->warned);
+    CHECK(w.get<SpriteSkin>(cap)->warned);
+    // A bind pose that is not finite is not bound: the layers lose the skin, as with skin_is_bound.
+    w.get<SpriteSkin>(r.headArt)->bindPose[0] = std::numeric_limits<float>::quiet_NaN();
+    REQUIRE_FALSE(skin_is_bound(w, r.headArt));
+    step(w);
+    CHECK_FALSE(w.has<SpriteSkin>(hair));
+    CHECK_FALSE(w.has<SpriteSkin>(cap));
 }

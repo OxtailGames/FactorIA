@@ -1,6 +1,9 @@
 #include "fa/runtime/character_appearance.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
 #include <format>
 #include <unordered_map>
 
@@ -25,6 +28,12 @@ std::string RendererTextureHost::create_texture(const Image& image, std::string*
 
 void RendererTextureHost::destroy_texture(const std::string& id) {
     if (renderer_) renderer_->destroy_runtime_texture(id);
+}
+
+CharacterAppearanceCache::CharacterAppearanceCache(CharacterTextureHost* host) : host_(host) {
+    static std::atomic<std::uint64_t> next{0};
+    id_ =
+        ++next;  // 1, 2, ...: never 0 (the store's "no cache yet") and never reused by a later cache at the same address
 }
 
 CharacterAppearanceCache::~CharacterAppearanceCache() {
@@ -192,6 +201,12 @@ struct CharacterAppearanceSystem {
                       std::to_string(l.sheetMtime));  // said again when the file changes and fails again
     }
 
+    // `dst = src` only when they differ: a string or a Json is not copied in every step for nothing.
+    template <class T>
+    static void set_if(T& dst, const T& src) {
+        if (!(dst == src)) dst = src;
+    }
+
     // The frame of the owner's animator on every layer.
     static void sync_layers(World& world, Entity owner, CharacterAppearanceRuntime& rt) {
         const Sprite* rs = world.get<Sprite>(owner);
@@ -228,8 +243,8 @@ struct CharacterAppearanceSystem {
             s->lightLayers = rs->lightLayers;
             // The look of the owner's sprite goes to every layer. NOT copied: the pictures laid out like the BASE sheet (normalMap,
             // heightMap, emissiveMap), which do not fit the sheet of an item; normalFrom "sprite" makes the normals from each layer's own picture.
-            s->material = rs->material;
-            s->materialParams = rs->materialParams;
+            set_if(s->material, rs->material);
+            set_if(s->materialParams, rs->materialParams);
             s->emissive = rs->emissive;
             s->emissiveIntensity = rs->emissiveIntensity;
             s->rimColor = rs->rimColor;
@@ -307,9 +322,11 @@ struct CharacterAppearanceSystem {
         return n;
     }
 
-    // A rig that lacks a bone or a `<bone>_art` is looked at again every this many frames even when no entity came or went (a bone that was
-    // renamed), and at once when the number of entities under the owner changes.
+    // A rig that lacks a bone or a `<bone>_art` is looked at again every kRigRetryFrames frames even when no entity came or went (a bone
+    // that was renamed). Between those, the entities under the owner are counted (a walk of its whole subtree) only every kRigCountFrames
+    // frames, so a kit that names a bone the rig never has costs one such walk per 8 frames, not one per frame, for as long as it lives.
     static constexpr std::int32_t kRigRetryFrames = 60;
+    static constexpr std::int32_t kRigCountFrames = 8;
 
     // The prefab's own `<bone>_art` under `bone`: a child with a Sprite named `<name>_art`.
     static Entity find_art(const World& world, Entity bone, const std::string& name) {
@@ -429,34 +446,119 @@ struct CharacterAppearanceSystem {
         mark_rig(world, rt, owner);
     }
 
-    // `dst = src` only when they differ: a string or a Json is not copied in every step for nothing.
-    template <class T>
-    static void set_if(T& dst, const T& src) {
-        if (!(dst == src)) dst = src;
+    // What the layers under one art need to know about the art's SpriteSkin, worked out once per art in a pass (the layers of one bone
+    // follow each other): whether it is bound and its signature. Holds no pointer into a component table (adding a component moves it).
+    struct ArtSkin {
+        Entity art = kNullEntity;
+        bool bound = false;
+        std::uint64_t sig = 0;
+    };
+
+    static void mix(std::uint64_t& h, std::uint64_t v) { h = (h ^ v) * 0x100000001b3ULL; }
+
+    // A hash of a Json value that allocates nothing (what SpriteSkin.bones and weights are made of); a value nested deeper than 16 levels
+    // only counts its kind.
+    static void hash_json(const Json& j, std::uint64_t& h, int depth = 0) {
+        mix(h, std::uint64_t(j.type()));
+        if (depth > 16) return;
+        if (j.is_string()) {
+            const std::string& str = j.get_ref<const std::string&>();
+            mix(h, str.size());
+            for (char c : str) mix(h, std::uint8_t(c));
+        } else if (j.is_number()) {
+            const double d = j.get<double>();
+            std::uint64_t bits = 0;
+            std::memcpy(&bits, &d, sizeof bits);
+            mix(h, bits);
+        } else if (j.is_boolean()) {
+            mix(h, j.get<bool>() ? 1 : 0);
+        } else if (j.is_array()) {
+            mix(h, j.size());
+            for (const Json& x : j) hash_json(x, h, depth + 1);
+        } else if (j.is_object()) {
+            mix(h, j.size());
+            for (auto it = j.begin(); it != j.end(); ++it) {
+                for (char c : it.key()) mix(h, std::uint8_t(c));
+                hash_json(it.value(), h, depth + 1);
+            }
+        }
+    }
+
+    // skin_is_bound (bones2d.cpp) without its allocation: bones named, a finite bind pose of 6 numbers per bone (as many bones as the
+    // engine reads, kMaxSkinBones).
+    static bool skin_looks_bound(const SpriteSkin& skin) {
+        if (!skin.bones.is_array() || skin.bones.empty()) return false;
+        const std::size_t n = std::min<std::size_t>(skin.bones.size(), kMaxSkinBones);
+        if (skin.bindPose.size() != n * 6) return false;
+        const float* p = skin.bindPose.cdata();
+        for (std::size_t i = 0; i < n * 6; ++i)
+            if (!std::isfinite(p[i])) return false;
+        return true;
+    }
+
+    static const ArtSkin& art_skin(const World& world, Entity art, ArtSkin& memo) {
+        if (memo.art == art) return memo;
+        memo = ArtSkin{};
+        memo.art = art;
+        const SpriteSkin* as = world.get<SpriteSkin>(art);
+        if (!as || !skin_looks_bound(*as)) return memo;
+        memo.bound = true;
+        std::uint64_t h = 0xcbf29ce484222325ULL;
+        hash_json(as->bones, h);
+        hash_json(as->weights, h);
+        const float* p = as->bindPose.cdata();
+        for (std::size_t i = 0; i < as->bindPose.size(); ++i) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &p[i], sizeof bits);
+            mix(h, bits);
+        }
+        mix(h, as->outline ? 1 : 0);
+        mix(h, std::uint64_t(std::uint32_t(as->outlineDetail)));
+        memo.sig = h;
+        return memo;
     }
 
     // The SpriteSkin of the art on its layer: the same bones (by name: the layer hangs from the same bone as the art, so they resolve to
     // the same entities), weights, outline and bind pose, so the layer deforms as the art does. Only while the art's skin is BOUND: a
     // layer with bones and no bind pose would be bound by bind_pending_skins to the pose the bones have now (an animated one), not to the
-    // pose the art was authored in. An art that has no bound skin gives its layer none.
-    static void sync_skin(World& world, Entity layer, Entity art) {
-        const SpriteSkin* as = world.get<SpriteSkin>(art);
-        if (!as || !skin_is_bound(world, art)) {
-            if (world.has<SpriteSkin>(layer)) world.remove<SpriteSkin>(layer);
+    // pose the art was authored in. An art that has no bound skin gives its layer none. The copy is made when the signature of the art's
+    // skin differs from the one the layer was copied from (once per art and step it costs one walk over bones, weights and bind pose, not a
+    // deep comparison per layer).
+    static void sync_skin(World& world, CharacterLayerState& l, ArtSkin& memo) {
+        const ArtSkin& art = art_skin(world, l.artEntity, memo);
+        if (!art.bound) {
+            if (world.has<SpriteSkin>(l.entity)) world.remove<SpriteSkin>(l.entity);
+            l.hasSkin = false;
             return;
         }
-        SpriteSkin* ls = world.get<SpriteSkin>(layer);
-        if (!ls) ls = &world.add<SpriteSkin>(layer);
-        set_if(ls->bones, as->bones);
-        set_if(ls->weights, as->weights);
-        set_if(ls->bindPose, as->bindPose);
-        ls->outline = as->outline;
-        ls->outlineDetail = as->outlineDetail;
+        SpriteSkin* ls = world.get<SpriteSkin>(l.entity);
+        if (!ls || !l.hasSkin || l.skinSig != art.sig) {
+            if (!ls) ls = &world.add<SpriteSkin>(l.entity);
+            const SpriteSkin* as = world.get<SpriteSkin>(l.artEntity);  // after the add: it may move the table
+            set_if(ls->bones, as->bones);
+            set_if(ls->weights, as->weights);
+            set_if(ls->bindPose, as->bindPose);
+            ls->outline = as->outline;
+            ls->outlineDetail = as->outlineDetail;
+            l.skinSig = art.sig;
+            l.hasSkin = true;
+        }
+        // A bone that does not resolve is said once by the renderer, for the first skin that draws; the art itself is never drawn, so
+        // the layers of one art share its flag: a layer that said it tells the art, and the layers made or copied later start as said.
+        SpriteSkin* as = world.get<SpriteSkin>(l.artEntity);
+        ls = world.get<SpriteSkin>(l.entity);
+        if (as && ls) {
+            if (ls->warned)
+                as->warned = true;
+            else if (as->warned)
+                ls->warned = true;
+        }
     }
 
     // The place and the look of the prefab's `<bone>_art` on every layer under it (the same fields as sync_layers copies from the
     // owner's Sprite): a clip, a script or a tint that changes the art changes the layers.
     static void sync_rig(World& world, CharacterAppearanceRuntime& rt) {
+        ArtSkin skinMemo;
         for (CharacterLayerState& l : rt.rigLayers) {
             if (!layer_alive(world, l) || !world.alive(l.artEntity)) continue;
             Sprite* s = world.get<Sprite>(l.entity);
@@ -493,7 +595,7 @@ struct CharacterAppearanceSystem {
             s->meshRows = a->meshRows;
             set_if(s->vertexOffsets, a->vertexOffsets);
             set_if(s->vertexColors, a->vertexColors);
-            sync_skin(world, l.entity, l.artEntity);
+            sync_skin(world, l, skinMemo);
             // The layer sits where the art does (same parent, same local transform), so the renderer's y sort puts them at the same
             // place; the block of the store orders the layers of one character within it.
             Transform* t = world.get<Transform>(l.entity);
@@ -589,15 +691,18 @@ struct CharacterAppearanceSystem {
             changed = true;
         }
         // A layer entity that was destroyed by someone else (a script) is made again; so is a rig layer whose bone or `<bone>_art` went,
-        // and a rig that lacked a bone or an art is looked at again when the entities under the owner change, or every kRigRetryFrames
-        // frames (its prefab may still be filling).
+        // and a rig that lacked a bone or an art is looked at again when the entities under the owner change (counted every
+        // kRigCountFrames frames), or every kRigRetryFrames frames (its prefab may still be filling).
         for (const CharacterLayerState& l : rt.layers)
             if (!layer_alive(world, l)) changed = true;
         for (const CharacterLayerState& l : rt.rigLayers)
             if (!layer_alive(world, l) || !world.alive(l.boneEntity) || !world.alive(l.artEntity)) changed = true;
-        if (rig && rt.rigRetry && checkFiles &&
-            (++rt.rigRetryFrames >= kRigRetryFrames || count_entities(world, e) != rt.rigSeen))
-            changed = true;
+        if (rig && rt.rigRetry && checkFiles) {
+            ++rt.rigRetryFrames;
+            if (rt.rigRetryFrames >= kRigRetryFrames ||
+                (rt.rigRetryFrames % kRigCountFrames == 0 && count_entities(world, e) != rt.rigSeen))
+                changed = true;
+        }
         // A picture that was recoloured, or that failed to be (recolorWanted), and has changed on disk is recoloured again.
         if (checkFiles && cache) {
             for (auto* layers : {&rt.layers, &rt.rigLayers})
@@ -628,6 +733,17 @@ struct CharacterAppearanceSystem {
     static void run(World& world, CharacterAppearanceCache* cache, bool checkFiles) {
         CharacterAppearanceStore& store = character_appearance_store(world);
         if (cache) ++cache->pass_;
+        // The aliases of "runtime:N" belong to the cache that made those textures. A World that is given another cache (or none) would
+        // keep ids that the new cache can hand to other pictures: the table starts again and every layer's texture is made again.
+        const std::uint64_t cacheId = cache ? cache->id_ : 0;
+        if (cacheId != store.cacheId) {
+            store.cacheId = cacheId;
+            store.textureSources.clear();
+            for (const auto& rtp : store.all) {
+                rtp->kitReloaded = true;
+                rtp->built = false;
+            }
+        }
         StampMemo memo;  // the files looked at in this pass
         // A state only the store holds belongs to a component that was removed (or whose entity went): its layers go.
         for (std::size_t i = 0; i < store.all.size();) {
