@@ -1,20 +1,25 @@
 // anim2d.generators and anim2d.generate (docs/animation/ANIMATION_2D.md): 2D clips made from a rig's proportions.
 // The table of kinds, the parameter reader and the clip builder are here; the kinds are in anim2d_cycles.cpp and anim2d_actions.cpp.
-// anim2d.generate is a STUB from the scaffold (M106 P0): its arguments are final, its handler says it is not implemented yet.
 #include <algorithm>
 #include <cmath>
 #include <format>
 
 #include "anim2d_internal.h"
+#include "assets_anim3d_internal.h"
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim_clip.h"
+#include "fa/scene/components.h"
+#include "util.h"
 
 namespace fa::assets_detail {
 
 namespace {
 
 // Schema helpers for the input schemas.
-Json obj(std::initializer_list<std::pair<const char*, Json>> props) {
+Json props_of(std::initializer_list<std::pair<const char*, Json>> props) {
     Json p = Json::object();
     for (const auto& [k, v] : props) p[k] = v;
     return p;
@@ -239,10 +244,106 @@ Json generators_command(const Json& a) {
     return r;
 }
 
+// What anim2d.generate says about the new clip: the Animator that plays it goes on the entity of the rig's prefab.
+Json anim2d_generate_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys("anim2d.generate", a, "", {"rig", "kind", "params", "out", "template", "overwrite"});
+    if (!a.contains("rig") || !a["rig"].is_string() || a["rig"].get<std::string>().empty())
+        fail("invalid_argument", "anim2d.generate: give `rig`, the rig prefab.",
+             "A prefab that rig2d.create wrote, e.g. \"prefabs/hero.prefab.json\".");
+    if (!a.contains("kind") || !a["kind"].is_string())
+        fail("invalid_argument", "anim2d.generate: give `kind`, one of " + join(anim2d_kind_ids(), ", ") + ".",
+             "anim2d.generators {} lists the kinds with their parameters.");
+    const std::string kind = a["kind"].get<std::string>();
+    Json params = Json::object();
+    if (a.contains("params") && !a["params"].is_null()) {
+        if (!a["params"].is_object())
+            fail("invalid_argument",
+                 "anim2d.generate /params: must be an object, got " + describe_json_value(a["params"]) + ".",
+                 "Example: {\"stride\":0.8}. anim2d.generators {} lists them.");
+        params = a["params"];
+    }
+    std::optional<std::string> templateId;
+    if (a.contains("template") && !a["template"].is_null()) {
+        if (!a["template"].is_string() || !find_rig2d_template(a["template"].get<std::string>()))
+            fail("invalid_argument",
+                 "anim2d.generate /template: " +
+                     (a["template"].is_string() ? "there is no template '" + a["template"].get<std::string>() + "'"
+                                                : "must be a template id, got " + describe_json_value(a["template"])),
+                 a["template"].is_string() ? did_you_mean(a["template"].get<std::string>(), rig2d_template_ids())
+                                           : "One of " + join(rig2d_template_ids(), ", ") + ".");
+        templateId = a["template"].get<std::string>();
+    }
+    std::string out;  // judged before the rig is read: a path outside the project is refused whatever the rig is
+    if (a.contains("out") && !a["out"].is_null())
+        out = clip_path_arg("anim2d.generate", a, "out");
+    else
+        out = "anim/" + stem_of(a["rig"].get<std::string>()) + "_" + kind + kClipSuffix;
+    check_can_write("anim2d.generate", projectDir, out, tooling_detail::arg_bool(a, "overwrite", false));
+    auto rig = read_rig2d(projectDir, a["rig"].get<std::string>(), templateId);
+    if (!rig.ok()) fail("invalid_argument", "anim2d.generate: " + rig.error().message, rig.error().hint);
+    const Rig2DTemplate* tmpl = find_rig2d_template(rig->templateId);
+    if (!tmpl)
+        fail("invalid_argument", "anim2d.generate: the rig's template '" + rig->templateId + "' is unknown.", "");
+    auto made = generate_anim2d(kind, *rig, *tmpl, params);
+    if (!made.ok()) {
+        std::string msg = made.error().message;
+        if (msg.rfind("anim2d.generate", 0) != 0) msg = "anim2d.generate: " + msg;
+        fail("invalid_argument", msg, made.error().hint);
+    }
+    const Json clip = std::move(*made);
+    ensure_builtin_components();  // the parser checks the track's component and field against the registry
+    std::vector<ClipIssue> issues;
+    auto parsed = parse_anim_clip(clip, out, &issues);  // what was made reads back
+    if (!parsed.ok())
+        fail("failed", "anim2d.generate made a clip that does not load: " + parsed.error().message,
+             parsed.error().hint);
+    const Json before = clip_before(projectDir, out);
+    const std::string rigPath = rig->prefab;
+    Json recipe =
+        make_recipe(projectDir, "anim2d.generate",
+                    recipe_args(a, {{"rig", rigPath}, {"kind", kind}, {"params", params}, {"out", out}}), {rigPath});
+    const Json provenance = Json::object({{"origin", "original"},
+                                          {"ai", false},
+                                          {"provider", "factoria anim2d.generate"},
+                                          {"license", "CC0-1.0"},
+                                          {"author", "factoria"},
+                                          {"notes", "Generated from " + rigPath + ": " + kind + "."},
+                                          {"date", assets::today()},
+                                          {"recipe", std::move(recipe)}});
+    write_clip_json(projectDir, out, clip, provenance);
+    clear_anim_clip_cache();
+
+    Json r = Json::object();
+    r["clip"] = out;
+    r["kind"] = kind;
+    r["duration"] = clip["duration"];
+    r["loop"] = clip["loop"];
+    Json tracks = Json::array();
+    for (const Json& t : clip["tracks"])
+        tracks.push_back(Json::object(
+            {{"path", t["path"]}, {"component", t["component"]}, {"field", t["field"]}, {"keys", t["keys"].size()}}));
+    r["tracks"] = tracks;
+    r["params"] = clip["generated"]["params"];
+    r["template"] = tmpl->id;
+    r["generated"] = clip["generated"];
+    r["undo"] = Json::object({{"command", "anim.restore"}, {"args", Json::object({{"path", out}, {"clip", before}})}});
+    Json steps = Json::array();
+    steps.push_back("On the entity of " + rigPath + ": Animator {\"clips\":{\"" + kind + "\":\"" + out +
+                    "\"},\"clip\":\"" + kind + "\"}.");
+    if (clip["generated"].contains("groundSpeed"))
+        steps.push_back(
+            std::format("Move the entity at {} units per second and the planted feet stand still on the ground "
+                        "(a different `speed` or `stride` in params changes it).",
+                        clip["generated"]["groundSpeed"].get<double>()));
+    steps.push_back("anim.pose and anim.filmstrip show the clip; anim.exposure measures the foot slide. The same call "
+                    "writes the same clip; assets.regenerate remakes it after the rig changes.");
+    r["nextSteps"] = steps;
+    return r;
+}
+
 }  // namespace
 
 void register_anim2d_commands(CommandRegistry& registry, const std::string& projectDir) {
-    (void)projectDir;
     {
         CommandInfo info;
         info.name = "anim2d.generators";
@@ -286,14 +387,14 @@ void register_anim2d_commands(CommandRegistry& registry, const std::string& proj
             "nothing; the error names the bone. The answer lists the tracks, the Animator snippet that plays the clip, "
             "and the "
             "undo (anim.restore). Example: {\"rig\":\"prefabs/hero.prefab.json\",\"kind\":\"walk\",\"out\":\"anim/"
-            "hero_walk.anim.json\",\"params\":{\"duration\":0.7}}. NOT IMPLEMENTED YET: it fails until the generators "
-            "land.";
+            "hero_walk.anim.json\",\"params\":{\"duration\":0.7}}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"rig", "kind", "out"})},
              {"additionalProperties", false},
              {"properties",
-              obj({{"rig", str("The rig prefab, project-relative, written by rig2d.create (bones named as its template "
+              props_of(
+                  {{"rig", str("The rig prefab, project-relative, written by rig2d.create (bones named as its template "
                                "does).")},
                    {"kind", str("What to make: idle, breath, blink, walk, run, jump, attack, hit or death.")},
                    {"out", str("Where to write the clip, project-relative, ending in .anim.json.")},
@@ -304,9 +405,8 @@ void register_anim2d_commands(CommandRegistry& registry, const std::string& proj
                    {"overwrite", boolean("Replace a clip that is already there.", false)}})}});
         mark_paths(info.inputSchema, "read", {"rig"});
         mark_paths(info.inputSchema, "write", {"out"});
-        registry.add(info, [](const Json&) -> Json {
-            fail("not_implemented", "anim2d.generate is not implemented yet.",
-                 "The generators of M106 fill it in; anim2d.generators already lists the kinds.");
+        registry.add(info, [projectDir](const Json& args) {
+            return anim2d_generate_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
     using namespace capability_sets;
