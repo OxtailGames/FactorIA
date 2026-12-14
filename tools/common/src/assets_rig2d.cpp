@@ -105,11 +105,6 @@ Json templates_command(const Json& a) {
     return r;
 }
 
-Json not_implemented(const char* command) {
-    fail("not_implemented", std::string(command) + " is not implemented yet.",
-         "rig2d.templates already lists the templates; the part builder of M106 fills this command in.");
-}
-
 Json part_schema() {
     return Json::object(
         {{"type", "object"},
