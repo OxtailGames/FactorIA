@@ -112,7 +112,7 @@ Result<ImageRegionResult> find_diff_regions(const Image& a, const Image& b, cons
     if (result.diffPixels == 0) return result;
 
     // Components of the dilated mask (8 neighbours): changes a few pixels apart are one thing.
-    const std::vector<std::uint8_t> dil = dilate(mask, w, h, result.gap);
+    std::vector<std::uint8_t> dil = dilate(mask, w, h, result.gap);
     std::vector<int> label(count, -1);
     int labels = 0;
     std::vector<int> stack;
@@ -137,6 +137,7 @@ Result<ImageRegionResult> find_diff_regions(const Image& a, const Image& b, cons
         }
     }
 
+    dil = std::vector<std::uint8_t>();  // free the big buffers as soon as they are done (8K pictures)
     // What each component holds: only the pixels that really differ count (the dilation just joins them).
     std::vector<Acc> comps(static_cast<std::size_t>(labels));
     for (Acc& c : comps) {
@@ -162,6 +163,9 @@ Result<ImageRegionResult> find_diff_regions(const Image& a, const Image& b, cons
             }
         }
 
+    label = std::vector<int>();
+    mask = std::vector<std::uint8_t>();
+    level = std::vector<std::uint8_t>();
     // Noise out (before merging, so a speck cannot widen a real region), then the cap on the merge's work.
     std::vector<Acc> kept;
     for (const Acc& c : comps) {
@@ -177,7 +181,7 @@ Result<ImageRegionResult> find_diff_regions(const Image& a, const Image& b, cons
     };
     std::sort(kept.begin(), kept.end(), order);
     if (kept.size() > kMaxComponents) {
-        result.noiseRegions += int(kept.size() - kMaxComponents);
+        result.droppedRegions = int(kept.size() - kMaxComponents);
         kept.resize(kMaxComponents);
     }
 

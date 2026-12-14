@@ -40,6 +40,7 @@ struct ImageRegionResult {
     int mergeDistance = 0;     // boxes closer than this were merged
     int regionCount = 0;       // regions found, before the maxRegions cap
     int noiseRegions = 0;      // components dropped for being under minArea
+    int droppedRegions = 0;    // real components (over minArea) not merged or listed: only the 512 largest are kept
     std::vector<DiffRegion> regions;
     bool identical() const { return diffPixels == 0; }
 };
@@ -51,7 +52,8 @@ Result<ImageRegionResult> find_diff_regions(const Image& a, const Image& b, cons
 
 namespace fa {
 class CommandRegistry;
-// game.screenshot_diff: read-only; reads two pictures of the project (the ones game.screenshot returns, so no GPU is needed),
-// returns the differing regions and a picture of them.
+// game.screenshot_diff: reads two pictures of the project (the ones game.screenshot returns, so no GPU is needed) and returns the
+// differing regions and a picture of them. It writes only that picture: a temporary file under .factoria/screenshots/, or the
+// caller's `path` (needs writeProject), so it is declared with changes_state(), not readOnly.
 void register_screenshot_diff_commands(CommandRegistry& registry, const std::string& projectDir);
 }  // namespace fa

@@ -6,6 +6,8 @@
 #include "assets_shots.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/screenshot_files.h"
+#include "fa/core/strings.h"
 #include "fa/tooling/image_regions.h"
 #include "util.h"
 
@@ -39,6 +41,15 @@ stdfs::path input_file(const std::string& projectDir, const Json& a, const char*
              "Pass the paths of two screenshots, e.g. the `path` that game.screenshot returned before and after the "
              "edit.");
     std::string rel = a[key].get<std::string>();
+    // "keep:<name>" is the picture game.screenshot {keep: "<name>"} wrote.
+    if (rel.rfind("keep:", 0) == 0) {
+        const std::string name = rel.substr(5);
+        if (!is_valid_keep_name(name))
+            fail("invalid_argument", "/" + std::string(key) + ": '" + rel + "' is not a kept screenshot name.",
+                 "Use \"keep:before\" for game.screenshot {\"keep\":\"before\"} (1 to 32 characters of a-z, 0-9, _ and "
+                 "-).");
+        rel = kept_screenshot_path(name);
+    }
     const stdfs::path given = fs::path_from_utf8(rel);
     if (given.is_absolute()) {
         std::error_code ec;
@@ -163,7 +174,7 @@ Json region_json(const DiffRegion& r, int number) {
 
 Json run(const Json& a, const std::string& projectDir) {
     check_arg_keys(kCommand, a.is_object() ? a : Json::object(), "",
-                   {"a", "b", "threshold", "minArea", "maxRegions", "path"});
+                   {"a", "b", "threshold", "minArea", "maxRegions", "path", "overwrite"});
     const stdfs::path fileA = input_file(projectDir, a, "a"), fileB = input_file(projectDir, a, "b");
     ImageRegionOptions o;
     o.threshold = int_arg(a, "threshold", o.threshold, 0, 254);
@@ -174,7 +185,22 @@ Json run(const Json& a, const std::string& projectDir) {
         fail("invalid_argument", "`path` must be a string (at /path).", "Leave it out for a temporary picture.");
     // Checked before the pictures are read: a `path` the caller may not write is refused at once.
     stdfs::path givenFile;
-    if (!givenArg.empty()) givenFile = caller_output_file(projectDir, givenArg, kCommand);
+    if (!givenArg.empty()) {
+        givenFile = caller_output_file(projectDir, givenArg, kCommand);
+        if (to_lower(fs::extension(givenArg)) != ".png")
+            fail("invalid_argument", "`path` '" + givenArg + "' does not end in .png (at /path).",
+                 "The picture is a PNG, so a script or scene cannot be overwritten by mistake. Example: "
+                 "\"docs/review/diff.png\". Leave `path` out for a temporary picture.");
+        std::error_code ec;
+        if (stdfs::exists(givenFile, ec)) {
+            if (stdfs::equivalent(givenFile, fileA, ec) || stdfs::equivalent(givenFile, fileB, ec))
+                fail("invalid_argument", "`path` '" + givenArg + "' is one of the two pictures being compared.",
+                     "Choose another `path`: the picture must not replace its own input.");
+            if (!tooling_detail::arg_bool(a, "overwrite", false))
+                fail("exists", "'" + givenArg + "' already exists.",
+                     "Pass overwrite: true to replace it, or choose another `path`.");
+        }
+    }
 
     const Image imgA = load_picture(fileA, "a"), imgB = load_picture(fileB, "b");
     auto found = find_diff_regions(imgA, imgB, o);
@@ -187,6 +213,7 @@ Json run(const Json& a, const std::string& projectDir) {
                              {"percent", res.percent},
                              {"regionCount", res.regionCount},
                              {"noiseRegions", res.noiseRegions},
+                             {"droppedRegions", res.droppedRegions},
                              {"threshold", o.threshold},
                              {"minArea", o.minArea}});
     Json regions = Json::array();
@@ -238,18 +265,24 @@ void register_screenshot_diff_commands(CommandRegistry& registry, const std::str
         "changes a few pixels apart are one region; groups under `minArea` pixels (default 16) are noise and counted "
         "in "
         "`noiseRegions`; boxes that overlap or lie close are merged; `maxRegions` (1..64, default 12) caps the list "
-        "(`regionCount` says how many there were). `path` keeps the picture (a PNG inside the project; needs "
-        "writeProject); without it the picture is a temporary file under .factoria/screenshots/. No picture when the "
+        "(`regionCount` says how many there were; at most 512 groups are merged, the smallest beyond that are counted "
+        "in "
+        "`droppedRegions`). `a` and `b` also take \"keep:<name>\", the picture of game.screenshot "
+        "{\"keep\":\"<name>\"}, which "
+        "a read-only role can take. `path` keeps the picture (a .png inside the project; needs "
+        "writeProject; refuses an existing file unless `overwrite`); without it the picture is a temporary file under "
+        ".factoria/screenshots/. No picture when the "
         "images are identical. Example: "
         "{\"a\":\".factoria/screenshots/before.png\",\"b\":\".factoria/screenshots/after.png\"}. "
         "Docs: docs/DEBUGGING.md, \"Seeing what changed\".";
     info.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["a","b"],"properties":{
-        "a":{"type":"string","x-fa-path":"read","description":"The picture before (a PNG in the project; game.screenshot returns its path)."},
+        "a":{"type":"string","x-fa-path":"read","description":"The picture before: a PNG in the project (game.screenshot returns its path) or \"keep:<name>\" for game.screenshot {keep}."},
         "b":{"type":"string","x-fa-path":"read","description":"The picture after; the same size as a."},
         "threshold":{"type":"integer","minimum":0,"maximum":254,"description":"A pixel differs when a channel differs by more than this (of 255). Default 24."},
         "minArea":{"type":"integer","minimum":1,"description":"Differing pixels a region needs; fewer is noise. Default 16."},
         "maxRegions":{"type":"integer","minimum":1,"maximum":64,"description":"Regions listed, largest first. Default 12."},
-        "path":{"type":"string","x-fa-path":"write","description":"Keep the picture here (a PNG inside the project; needs writeProject). Omitted: a temporary picture that the client deletes after reading it."}}})");
+        "path":{"type":"string","x-fa-path":"write","description":"Keep the picture here (a .png inside the project; needs writeProject). Omitted: a temporary picture that the client deletes after reading it."},
+        "overwrite":{"type":"boolean","description":"Replace the file at path when it exists (default false: an error)."}}})");
     registry.add(info, [projectDir](const Json& a) { return run(a, projectDir); });
     // Like game.screenshot: the default writes only a temporary picture under .factoria/; a `path` is checked in the handler.
     registry.declare_capabilities(kCommand, capability_sets::changes_state());
