@@ -28,24 +28,31 @@ bool entity_active(const World& w, Entity e) { return w.active_in_hierarchy(e) &
 
 bool entity_active(const World& w, const Frame& f, Entity e) { return entity_active_in_scope(w, f.scopeRoot, e); }
 
-// The Sprite of a CharacterAppearance that is dressed only drives its SpriteAnimator: its layers (children) are what shows.
+// The Sprite of a CharacterAppearance that is dressed only drives its SpriteAnimator: its layers (children) are what shows. In mode
+// `rig` the prefab's own `<bone>_art` of a bone that a layer gives a picture to is not drawn either (the field is never touched:
+// the store of the World says so, character_rig_hidden).
 static bool is_dressed_driver(const World& world, Entity e) {
     const CharacterAppearance* c = world.get<CharacterAppearance>(e);
-    return c && c->rt->dressed;
+    return (c && c->rt->dressed) || character_rig_hidden(world, e);
 }
 
 // The sort block of a Sprite that is a layer of a dressed CharacterAppearance (QuadItem::block), else 0. The layers are children at the
 // owner's position, so they share the owner's secondary key; the block keeps one character's layers together (a character at the same
-// y never interleaves) and in the order of their slots, which a position or a rotated or mirrored parent cannot change.
+// y never interleaves) and in the order of their slots, which a position or a rotated or mirrored parent cannot change. The layers of a
+// rig kit hang from their bone, not from the owner: their block comes from the store (the owner and the rank of the slot), and they
+// sit on the same position of the y sort as the `<bone>_art` they replace, so only a tie there is broken by it.
 static std::uint64_t dressed_layer_block(const World& world, Entity e) {
     const Entity owner = world.parent(e);
-    if (owner == kNullEntity) return 0;
-    const CharacterAppearance* c = world.get<CharacterAppearance>(owner);
-    if (!c || !c->rt->dressed) return 0;
-    const auto& layers = c->rt->layers;
-    for (std::size_t i = 0; i < layers.size(); ++i)
-        if (layers[i].entity == e) return (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(i + 1);
-    return 0;
+    if (owner != kNullEntity) {
+        const CharacterAppearance* c = world.get<CharacterAppearance>(owner);
+        if (c && c->rt->dressed) {
+            const auto& layers = c->rt->layers;
+            for (std::size_t i = 0; i < layers.size(); ++i)
+                if (layers[i].entity == e) return (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(i + 1);
+            return 0;
+        }
+    }
+    return character_rig_block(world, e);
 }
 
 Color inherited_tint(const World& world, const Frame& f, Entity e) {

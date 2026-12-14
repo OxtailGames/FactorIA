@@ -2,7 +2,9 @@
 //
 // For every active entity with a CharacterAppearance it resolves the kit (kit_resolve, or kit_random from the seed) and keeps ONE child
 // entity per visible slot, named after the slot, with a Sprite of the item's sheet. The children are made and destroyed by this
-// system (EntityInfo::streamedProxy: never saved, never listed) and only what changes is rebuilt. Each layer takes the clip frame of the
+// system (EntityInfo::streamedProxy: never saved, never listed) and only what changes is rebuilt. A kit of mode "rig" does the same on the
+// root of an instance of the kit's rig prefab: a child `<bone>_art_<slot>` under each bone (same box, pivot and draw order as the prefab's
+// own `<bone>_art`, which the renderer then skips: the store's rigMarks, nothing of the rig is edited). Each layer takes the clip frame of the
 // SpriteAnimator of the owner (its region, its pivot), so the layers never drift apart, also when an item changes in the middle of a clip.
 // A layer with a ramp shows the item's picture recoloured pixel by pixel (kit_ramp_color) as a run-time texture of the renderer,
 // made once per (picture, ramp, modification time) and shared by every entity. No clock, no rand(): the same kit, items and seed

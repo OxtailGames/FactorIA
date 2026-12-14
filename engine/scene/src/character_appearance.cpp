@@ -9,6 +9,23 @@ namespace fa {
 CharacterAppearanceStore& character_appearance_store(World& world) { return *world.characterAppearances_; }
 const CharacterAppearanceStore& character_appearance_store(const World& world) { return *world.characterAppearances_; }
 
+static const CharacterRigMark* rig_mark(const World& world, Entity e) {
+    const auto& marks = character_appearance_store(world).rigMarks;
+    if (marks.empty()) return nullptr;  // the common case: no rig kit is dressed
+    const auto it = marks.find(e.index);
+    return it != marks.end() && it->second.entity == e ? &it->second : nullptr;
+}
+
+std::uint64_t character_rig_block(const World& world, Entity e) {
+    const CharacterRigMark* m = rig_mark(world, e);
+    return m ? m->block : 0;
+}
+
+bool character_rig_hidden(const World& world, Entity e) {
+    const CharacterRigMark* m = rig_mark(world, e);
+    return m && m->hidden;
+}
+
 namespace {
 // A {slot: name} object of the component into a map; a value that is not a string is a problem and is left out.
 void read_map(const Json& j, const char* field, std::map<std::string, std::string>& out,
@@ -57,7 +74,15 @@ void register_character_appearance_components(TypeRegistry& r) {
          "slot is drawn "
          "by a child Sprite that shows the item's sheet with the same clip, time and frame, so the layers never drift "
          "apart, "
-         "also when an item changes in the middle of a clip. The children are made and removed by the engine "
+         "also when an item changes in the middle of a clip. A kit of mode \"rig\" is put on the ROOT of an instance "
+         "of its "
+         "rig prefab instead (no Sprite is needed): each picture of an item goes to a child Sprite `<bone>_art_<slot>` "
+         "under "
+         "that bone, in the box, pivot and draw order of the prefab's own `<bone>_art`, which is not drawn while a "
+         "layer "
+         "replaces it (its fields are never edited), so clips, IK2D, SpringBones2D and Puppet2D move the layers with "
+         "the bone. "
+         "The children are made and removed by the engine "
          "(never saved, not shown in the Hierarchy); this entity's own Sprite is no longer drawn while there are "
          "layers. A "
          "slot with a `ramps` entry is recoloured pixel by pixel with that colour ramp of the item "
@@ -70,9 +95,9 @@ void register_character_appearance_components(TypeRegistry& r) {
          "give the same character.",
          "2D")
         .field("kit", &CharacterAppearance::kit,
-               "Project-relative path of the character kit, e.g. \"assets/hero/hero.kit.json\". Only kits of mode "
-               "\"frames\" are "
-               "dressed; one that does not load is logged once and the entity keeps drawing its own Sprite.")
+               "Project-relative path of the character kit, e.g. \"assets/hero/hero.kit.json\": mode \"frames\" (this "
+               "entity has the base sheet's Sprite and animator) or mode \"rig\" (this entity is the root of the kit's "
+               "rig prefab). A kit that does not load is logged once and the entity keeps drawing its own Sprite.")
         .field("items", &CharacterAppearance::items,
                "What the character wears: an object {slot: item}, e.g. {\"hair\": \"hair_short\", \"hat\": "
                "\"helmet\"}. A slot "

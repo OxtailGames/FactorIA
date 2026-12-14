@@ -343,7 +343,8 @@ TEST_CASE("character appearance: removing or disabling the component removes the
     CHECK(character_appearance_store(w).all.empty());
 }
 
-TEST_CASE("character appearance: problems leave the entity drawing its own sprite; a rig kit is not dressed") {
+TEST_CASE(
+    "character appearance: problems leave the entity drawing its own sprite; a rig kit with no bones dresses nothing") {
     KitProject p;
     World w;
     REQUIRE(fs::write_text("rig.kit.json", R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/hero.prefab.json",
@@ -515,4 +516,311 @@ TEST_CASE("character appearance: the textures nobody wears go oldest first past 
     CHECK(host.destroyed.size() == 6);
     CHECK(host.destroyed[0] == "runtime:1");  // the oldest went first
     CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:70");
+}
+
+// ---- mode `rig` (M106.4 P6a) ------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+const char* kRigKit = R"({
+  "format": "factoria.kit/1", "mode": "rig", "rig": "prefabs/rig.prefab.json",
+  "slots": [
+    {"id": "body", "order": 0, "required": true},
+    {"id": "hair", "order": 3},
+    {"id": "hat", "order": 4}
+  ],
+  "items": [
+    {"id": "body_base", "slot": "body", "parts": {"torso": "p_torso.png"}},
+    {"id": "hair_a", "slot": "hair", "parts": {"head": "p_hair_a.png"},
+     "ramps": {"brown": ["#102030", "#a0b0c0"], "black": ["#000000", "#333333"]}},
+    {"id": "hair_b", "slot": "hair", "parts": {"head": "p_hair_b.png"}},
+    {"id": "helmet", "slot": "hat", "parts": {"head": "p_helmet.png"}, "hides": ["hair"],
+     "ramps": {"steel": ["#222a33", "#667788"]}}
+  ]})";
+
+// A rig kit project: the pictures of the parts and the kit, on top of the frames project.
+struct RigProject : KitProject {
+    RigProject() {
+        int base = 40;
+        for (const char* n :
+             {"p_torso.png", "p_hair_a.png", "p_hair_b.png", "p_helmet.png", "orig_head.png", "orig_torso.png"}) {
+            const auto png = sheet_png(base, true);
+            REQUIRE(fs::write_bytes(n, png.data(), png.size()).ok());
+            base += 9;
+        }
+        REQUIRE(fs::write_text("rig.kit.json", kRigKit).ok());
+    }
+};
+
+// The rig of a prefab made by rig2d.create, by hand: root > torso (Bone2D) > head (Bone2D), each bone with a `<bone>_art` child that
+// carries the picture (a counter-rotated child at the bone's origin, a pivot, the template's layer).
+struct RigEntities {
+    Entity root, torso, head, torsoArt, headArt;
+};
+
+Entity add_bone(World& w, Entity parent, const std::string& id, const std::string& name, Vec3 at, float rotZ,
+                int layer) {
+    const Entity bone = w.create(name, id);
+    w.set_parent(bone, parent);
+    w.get<Transform>(bone)->position = at;
+    w.get<Transform>(bone)->rotation.z = rotZ;
+    w.add<Bone2D>(bone);
+    const Entity art = w.create(name + "_art", id + "_art");
+    w.set_parent(art, bone);
+    w.get<Transform>(art)->position = Vec3{0.25f, 0.5f, 0};
+    w.get<Transform>(art)->rotation.z = -rotZ;
+    Sprite& s = w.add<Sprite>(art);
+    s.texture = "orig_" + name + ".png";
+    s.size = {2, 3};
+    s.pivot = {0.25f, 0.75f};
+    s.layer = layer;
+    s.color = Color{0.5f, 0.6f, 0.7f, 1.0f};
+    return bone;
+}
+
+RigEntities make_rig(World& w, const std::string& id, Vec3 at = {}, const Json& items = Json::object(),
+                     const Json& ramps = Json::object(), const std::string& kit = "rig.kit.json",
+                     bool withHead = true) {
+    RigEntities r;
+    r.root = w.create(id, id);
+    w.get<Transform>(r.root)->position = at;
+    r.torso = add_bone(w, r.root, id + "_torso", "torso", {0, 0, 0}, 0, 1);
+    if (withHead) r.head = add_bone(w, r.torso, id + "_head", "head", {0, 2, 0}, 30, 2);
+    r.torsoArt = w.find(id + "_torso_art");
+    if (withHead) r.headArt = w.find(id + "_head_art");
+    CharacterAppearance& c = w.add<CharacterAppearance>(r.root);
+    c.kit = kit;
+    c.items = items;
+    c.ramps = ramps;
+    return r;
+}
+
+// The names of the engine's layers under a bone.
+std::vector<std::string> proxies(const World& w, Entity bone) {
+    std::vector<std::string> out;
+    for (Entity c : w.children(bone))
+        if (w.info(c).streamedProxy) out.push_back(w.info(c).name);
+    return out;
+}
+
+Entity proxy(const World& w, Entity bone, const std::string& name) {
+    for (Entity c : w.children(bone))
+        if (w.info(c).streamedProxy && w.info(c).name == name) return c;
+    return kNullEntity;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "character appearance rig: the layers stack under the bone, the helmet hides the hair and the art comes back") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    CHECK(proxies(w, r.head) == std::vector<std::string>{"head_art_hair"});
+    CHECK(proxies(w, r.torso) == std::vector<std::string>{"torso_art_body"});
+    CHECK(w.id_of(proxy(w, r.head, "head_art_hair")) == "hero_head_art_hair");
+    CHECK(character_rig_hidden(w,
+                               r.headArt));  // the prefab's own art is not drawn while a layer gives its bone a picture
+    CHECK(character_rig_hidden(w, r.torsoArt));
+    CHECK(w.get<Sprite>(proxy(w, r.head, "head_art_hair"))->texture == "p_hair_a.png");
+    CHECK(w.get<Sprite>(r.headArt)->texture == "orig_head.png");  // never written
+    CHECK(w.get<Sprite>(r.headArt)->color.a == 1.0f);
+    const Entity body = proxy(w, r.torso, "torso_art_body");
+
+    // A helmet that hides the hair takes its place; only that layer is rebuilt.
+    CharacterAppearance& c = *w.get<CharacterAppearance>(r.root);
+    c.items = Json::parse(R"({"hair":"hair_a","hat":"helmet"})");
+    step(w);
+    CHECK(proxies(w, r.head) == std::vector<std::string>{"head_art_hat"});
+    CHECK(w.get<Sprite>(proxy(w, r.head, "head_art_hat"))->texture == "p_helmet.png");
+    CHECK(proxy(w, r.torso, "torso_art_body") == body);
+    CHECK(character_rig_hidden(w, r.headArt));
+    // Without the helmet the hair comes back.
+    c.items = Json::parse(R"({"hair":"hair_a"})");
+    step(w);
+    CHECK(proxies(w, r.head) == std::vector<std::string>{"head_art_hair"});
+    // A hat and hair that both give the head a picture stack in the order of the slots (the hat in front).
+    c.items = Json::parse(R"({"hair":"hair_b"})");
+    step(w);
+    CHECK(w.get<Sprite>(proxy(w, r.head, "head_art_hair"))->texture == "p_hair_b.png");
+    // No picture on the head at all: the prefab's own art is drawn again (nothing was ever changed on it).
+    c.items = Json::parse(R"({"hair":""})");
+    step(w);
+    CHECK(proxies(w, r.head).empty());
+    CHECK_FALSE(character_rig_hidden(w, r.headArt));
+    CHECK(character_rig_hidden(w, r.torsoArt));  // the body still dresses the torso
+    CHECK(w.get<Sprite>(r.headArt)->texture == "orig_head.png");
+    c.items = Json::parse(R"({"hair":"hair_a"})");
+    step(w);
+    CHECK(character_rig_hidden(w, r.headArt));
+}
+
+TEST_CASE(
+    "character appearance rig: a layer takes the place and the look of its art and follows the bone when it turns") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {5, 1, 0}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    const Entity hair = proxy(w, r.head, "head_art_hair");
+    REQUIRE_FALSE(hair.is_null());
+    const Sprite* hs = w.get<Sprite>(hair);
+    const Sprite* as = w.get<Sprite>(r.headArt);
+    CHECK(hs->size == as->size);
+    CHECK(hs->pivot == as->pivot);
+    CHECK(hs->layer == as->layer);
+    CHECK(hs->color.r == doctest::Approx(0.5f));
+    CHECK(w.get<Transform>(hair)->position == w.get<Transform>(r.headArt)->position);
+    CHECK(w.get<Transform>(hair)->rotation.z == doctest::Approx(-30.0f));
+    // The bone turns (a clip, IK2D, a spring): the layer is its child, so it goes where the original art goes.
+    w.get<Transform>(r.head)->rotation.z = 120.0f;
+    w.get<Transform>(r.torso)->position = Vec3{2, 0, 0};
+    w.get<Sprite>(r.headArt)->color = Color{1, 0, 0, 0.5f};  // and the art's own look reaches the layer
+    step(w);
+    const Vec3 a = w.world_position(r.headArt), b = w.world_position(hair);
+    CHECK(b.x == doctest::Approx(a.x));
+    CHECK(b.y == doctest::Approx(a.y));
+    CHECK(b.x != doctest::Approx(0.0f));
+    const Mat4 ma = w.world_matrix(r.headArt), mb = w.world_matrix(hair);
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) CHECK(mb.at(i, j) == doctest::Approx(ma.at(i, j)));
+    CHECK(w.get<Sprite>(hair)->color.a == doctest::Approx(0.5f));
+    CHECK(w.get<Sprite>(hair)->color.g == doctest::Approx(0.0f));
+}
+
+TEST_CASE("character appearance rig: the layers are never saved and the prefab instance still saves as an instance") {
+    RigProject p;
+    REQUIRE(
+        fs::write_text("prefabs/rig.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"hero","children":[
+      {"id":"torso","name":"torso","components":{"Transform":{},"Bone2D":{}},"children":[
+        {"id":"torso_art","name":"torso_art","components":{"Sprite":{"texture":"orig_torso.png","size":[2,3]}}},
+        {"id":"head","name":"head","components":{"Transform":{"position":[0,2,0]},"Bone2D":{}},"children":[
+          {"id":"head_art","name":"head_art","components":{"Sprite":{"texture":"orig_head.png","size":[2,3]}}}]}]}]}})")
+            .ok());
+    World w;
+    LoadReport report;
+    const Entity root = instantiate_prefab(w, "prefabs/rig.prefab.json", kNullEntity, report);
+    REQUIRE_MESSAGE(report.ok(), report.summary());
+    CharacterAppearance& c = w.add<CharacterAppearance>(root);
+    c.kit = "rig.kit.json";
+    c.items = Json::parse(R"({"hair":"hair_a"})");
+    // The instance is written as {prefab, the differences} (PrefabSave::Keep) before and after the dressing: the layers under the
+    // prefab's bones are not "children added to a part of the prefab".
+    auto keep = [&](std::vector<PrefabExpanded>& expanded) {
+        SaveSceneOptions o;
+        o.prefabs = PrefabSave::Keep;
+        o.prefabsExpanded = &expanded;
+        return save_scene(w, o).dump();
+    };
+    std::vector<PrefabExpanded> expandedBefore, expandedAfter;
+    const std::string sceneBefore = keep(expandedBefore), snapBefore = snapshot_scene(w).dump(),
+                      expandedSaveBefore = save_scene(w).dump();
+    CHECK(sceneBefore.find("\"prefab\"") != std::string::npos);
+    CHECK(expandedBefore.empty());
+    step(w);
+    const Entity head = w.find("head");
+    REQUIRE_FALSE(proxy(w, head, "head_art_hair").is_null());  // dressed
+    CHECK(character_rig_hidden(w, w.find("head_art")));
+    CHECK(keep(expandedAfter) == sceneBefore);  // not a byte more: no layer, no change on the art, still an instance
+    CHECK(expandedAfter.empty());
+    CHECK(save_scene(w).dump() == expandedSaveBefore);
+    CHECK(snapshot_scene(w).dump() == snapBefore);
+    CHECK(save_scene(w).dump().find("head_art_") == std::string::npos);
+}
+
+TEST_CASE("character appearance rig: a ramp is shared between the entities that wear it, and a ramp change rebuilds "
+          "one layer") {
+    RigProject p;
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    const RigEntities a = make_rig(w, "a", {}, Json::parse(R"({"hair":"hair_a"})"), Json::parse(R"({"hair":"brown"})"));
+    const RigEntities b =
+        make_rig(w, "b", {3, 0, 0}, Json::parse(R"({"hair":"hair_a"})"), Json::parse(R"({"hair":"brown"})"));
+    step(w, &cache);
+    CHECK(cache.recolors() == 1);  // one texture for the two heads (the body has no ramp)
+    CHECK(host.made.size() == 1);
+    const Entity ha = proxy(w, a.head, "head_art_hair"), hb = proxy(w, b.head, "head_art_hair");
+    CHECK(w.get<Sprite>(ha)->texture == w.get<Sprite>(hb)->texture);
+    CHECK(w.get<Sprite>(ha)->texture.rfind("runtime:", 0) == 0);
+    const Entity body = proxy(w, a.torso, "torso_art_body");
+    w.get<CharacterAppearance>(a.root)->ramps = Json::parse(R"({"hair":"black"})");
+    step(w, &cache);
+    CHECK(cache.recolors() == 2);
+    CHECK(w.get<Sprite>(ha)->texture != w.get<Sprite>(hb)->texture);
+    CHECK(proxy(w, a.head, "head_art_hair") == ha);  // the same entity, a new texture
+    CHECK(proxy(w, a.torso, "torso_art_body") == body);
+    // The helmet hides the hair: its ramp is not asked for the hair any more.
+    w.get<CharacterAppearance>(a.root)->items = Json::parse(R"({"hair":"hair_a","hat":"helmet"})");
+    w.get<CharacterAppearance>(a.root)->ramps = Json::parse(R"({"hat":"steel"})");
+    step(w, &cache);
+    CHECK(cache.recolors() == 3);
+    CHECK(proxies(w, a.head) == std::vector<std::string>{"head_art_hat"});
+}
+
+TEST_CASE("character appearance rig: a bone the kit names and the entity lacks is said once, the rest is dressed") {
+    RigProject p;
+    World w;
+    const RigEntities r =
+        make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"), Json::object(), "rig.kit.json", false);
+    for (int i = 0; i < 4; ++i) {
+        update_sprite_animators(w, 0.1f);
+        update_character_appearance(w, nullptr, true);
+        w.flush();
+    }
+    CHECK(proxies(w, r.torso) == std::vector<std::string>{"torso_art_body"});
+    const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(r.root)->rt;
+    CHECK(rt.warned.size() == 1);
+    CHECK(rt.rigRetry);
+    // The head shows up later (a prefab still filling): the next frame dresses it.
+    const Entity head = add_bone(w, r.torso, "hero_head", "head", {0, 2, 0}, 0, 2);
+    update_character_appearance(w, nullptr, true);
+    w.flush();
+    CHECK(proxies(w, head) == std::vector<std::string>{"head_art_hair"});
+    CHECK_FALSE(rt.rigRetry);
+}
+
+TEST_CASE("character appearance rig: removing or disabling the component gives the rig back as it was") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    Json before = save_scene(w);
+    before["entities"][0].erase("components");  // the component itself is the one thing the rig does not have back
+    step(w);
+    REQUIRE(character_rig_hidden(w, r.headArt));
+    w.get<CharacterAppearance>(r.root)->enabled = false;
+    step(w);
+    CHECK(proxies(w, r.head).empty());
+    CHECK(proxies(w, r.torso).empty());
+    CHECK_FALSE(character_rig_hidden(w, r.headArt));
+    CHECK(character_appearance_store(w).rigMarks.empty());
+    w.get<CharacterAppearance>(r.root)->enabled = true;
+    step(w);
+    CHECK(character_rig_hidden(w, r.headArt));
+    w.remove<CharacterAppearance>(r.root);
+    step(w);
+    CHECK(proxies(w, r.head).empty());
+    CHECK_FALSE(character_rig_hidden(w, r.headArt));
+    CHECK_FALSE(character_rig_hidden(w, r.torsoArt));
+    CHECK(character_appearance_store(w).all.empty());
+    CHECK(character_appearance_store(w).rigMarks.empty());
+    CHECK(save_scene(w).dump() == before.dump());
+}
+
+TEST_CASE("character appearance rig: a layer a script destroyed is made again, and a bone that goes takes its layers") {
+    RigProject p;
+    World w;
+    const RigEntities r = make_rig(w, "hero", {}, Json::parse(R"({"hair":"hair_a"})"));
+    step(w);
+    w.destroy(proxy(w, r.head, "head_art_hair"));
+    w.flush();
+    CHECK(proxies(w, r.head).empty());
+    step(w);
+    CHECK(proxies(w, r.head) == std::vector<std::string>{"head_art_hair"});
+    // The owner's bone is destroyed with its layers: the art goes too, and the rest keeps working.
+    w.destroy(r.head);
+    w.flush();
+    step(w);
+    CHECK(proxies(w, r.torso) == std::vector<std::string>{"torso_art_body"});
+    CHECK(character_appearance_store(w).rigMarks.size() == 2);  // the torso layer and the torso art
 }

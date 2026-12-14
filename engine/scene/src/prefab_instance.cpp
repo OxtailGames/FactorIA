@@ -198,6 +198,9 @@ private:
 
         std::vector<Entity> cch;
         for (Entity x : cw_.children(c)) {
+            // The engine's own transient children (the layers of a rig kit's CharacterAppearance hang from the prefab's bones) are
+            // never part of the instance: they are not saved either (serialize.cpp).
+            if (cw_.info(x).streamedProxy) continue;
             if (childOpts_.skipSpawned && cw_.info(x).scriptSpawned) {
                 skippedSpawned_.push_back(x);
                 continue;

@@ -6,6 +6,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/character_kit.h"
@@ -61,13 +62,39 @@ struct CharacterAppearanceSystem {
         return !l.entity.is_null() && world.alive(l.entity) && !world.pending_destroy(l.entity);
     }
 
-    static void clear_layers(World& world, CharacterAppearanceRuntime& rt) {
+    // Takes out of the store what a rig kit's layers and hidden `<bone>_art` of `rt` put there (the renderer draws the art again).
+    static void unmark(World& world, CharacterAppearanceRuntime& rt) {
+        auto& marks = character_appearance_store(world).rigMarks;
+        for (Entity m : rt.marked) {
+            const auto it = marks.find(m.index);
+            if (it != marks.end() && it->second.entity == m) marks.erase(it);
+        }
+        rt.marked.clear();
+    }
+
+    static void clear_frames_layers(World& world, CharacterAppearanceRuntime& rt) {
         for (const CharacterLayerState& l : rt.layers)
             if (!l.entity.is_null() && world.alive(l.entity) && !world.pending_destroy(l.entity))
                 world.destroy(l.entity);
         rt.layers.clear();
         rt.dressed = false;
         rt.built = false;
+    }
+
+    static void clear_rig_layers(World& world, CharacterAppearanceRuntime& rt) {
+        unmark(world, rt);
+        for (const CharacterLayerState& l : rt.rigLayers)
+            if (!l.entity.is_null() && world.alive(l.entity) && !world.pending_destroy(l.entity))
+                world.destroy(l.entity);
+        rt.rigLayers.clear();
+        rt.hiddenArts.clear();
+        rt.rigRetry = false;
+        rt.built = false;
+    }
+
+    static void clear_layers(World& world, CharacterAppearanceRuntime& rt) {
+        clear_frames_layers(world, rt);
+        clear_rig_layers(world, rt);
     }
 
     // The recoloured texture of `sheet` with `ramp`: from the cache, or made now. False (layer shows the sheet as drawn) without a
@@ -127,11 +154,13 @@ struct CharacterAppearanceSystem {
         return true;
     }
 
-    // Gives `l` the texture of its item: the recoloured one when it has a ramp, else the sheet.
+    // Gives `l` the texture of its item: the recoloured one when it has a ramp, else the picture `image` (the item's sheet, or the
+    // picture of its part of a bone).
     static void build_texture(World& world, CharacterAppearanceCache* cache, CharacterAppearanceRuntime& rt,
-                              Entity owner, const KitItem& item, const std::string& rampName, CharacterLayerState& l) {
-        l.sheet = item.sheet;
-        l.texture = item.sheet;
+                              Entity owner, const KitItem& item, const std::string& image, const std::string& rampName,
+                              CharacterLayerState& l) {
+        l.sheet = image;
+        l.texture = image;
         l.recolorKey.clear();
         l.sizeKnown = false;
         l.sheetMtime = -1;
@@ -141,14 +170,14 @@ struct CharacterAppearanceSystem {
         for (const KitRamp& r : item.ramps)
             if (r.name == rampName) ramp = &r;
         if (!ramp) return;  // kit_resolve has already said so
-        l.sheetMtime = fs::modified_time(item.sheet);
+        l.sheetMtime = fs::modified_time(image);
         l.recolorWanted = true;  // also after a failure: the file is looked at again when it changes
         std::string why;
-        if (!recolor(world, *cache, item.sheet, *ramp, l.sheetMtime, l, why) && !why.empty())
+        if (!recolor(world, *cache, image, *ramp, l.sheetMtime, l, why) && !why.empty())
             warn_once(world, rt, owner,
                       std::format(
                           "cannot recolour '{}' of item '{}' with ramp '{}': {} The layer shows the picture as drawn.",
-                          item.sheet, item.id, rampName, why),
+                          image, item.id, rampName, why),
                       std::to_string(l.sheetMtime));  // said again when the file changes and fails again
     }
 
@@ -225,7 +254,7 @@ struct CharacterAppearanceSystem {
             // A changed item or ramp, a sheet that the kit now names differently (hot reload), or a kit file that was reloaded (its ramp
             // colours may have changed under the same names).
             if (!reuse || l.item != d.item || l.ramp != d.ramp || l.sheet != item->sheet || rt.kitReloaded)
-                build_texture(world, cache, rt, owner, *item, d.ramp, l);
+                build_texture(world, cache, rt, owner, *item, item->sheet, d.ramp, l);
             l.slot = d.slot;
             l.item = d.item;
             l.ramp = d.ramp;
@@ -244,6 +273,170 @@ struct CharacterAppearanceSystem {
         rt.layers = std::move(next);
         rt.kitReloaded = false;
         rt.dressed = !rt.layers.empty();
+    }
+
+    // ---- mode `rig`: one sprite `<bone>_art_<slot>` per picture of KitResolved::bones, under its bone ------------------------------
+
+    // The Bone2D entities under `e` by name (the first in hierarchy order wins), the engine's own layers left out.
+    static void collect_bones(const World& world, Entity e, std::unordered_map<std::string, Entity>& out) {
+        for (Entity c : world.children(e)) {
+            if (world.info(c).streamedProxy) continue;
+            if (world.has<Bone2D>(c)) out.emplace(world.info(c).name, c);
+            collect_bones(world, c, out);
+        }
+    }
+
+    // The prefab's own `<bone>_art` under `bone`: a child with a Sprite named `<name>_art`.
+    static Entity find_art(const World& world, Entity bone, const std::string& name) {
+        const std::string want = name + "_art";
+        for (Entity c : world.children(bone))
+            if (!world.info(c).streamedProxy && world.info(c).name == want && world.has<Sprite>(c)) return c;
+        return kNullEntity;
+    }
+
+    // Tells the renderer which entities are layers (their sort block) and which `<bone>_art` stay undrawn.
+    static void mark_rig(World& world, CharacterAppearanceRuntime& rt, Entity owner) {
+        unmark(world, rt);
+        auto& marks = character_appearance_store(world).rigMarks;
+        for (const CharacterLayerState& l : rt.rigLayers) {
+            if (!layer_alive(world, l)) continue;
+            marks[l.entity.index] =
+                CharacterRigMark{l.entity, (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(l.rank), false};
+            rt.marked.push_back(l.entity);
+        }
+        for (Entity a : rt.hiddenArts) {
+            marks[a.index] = CharacterRigMark{a, 0, true};
+            rt.marked.push_back(a);
+        }
+    }
+
+    // Brings the rig layers to rt.resolved.bones: keeps what is the same, rebuilds the picture that changed, destroys what went.
+    static void reconcile_rig(World& world, CharacterAppearanceCache* cache, CharacterAppearanceRuntime& rt,
+                              Entity owner) {
+        std::unordered_map<std::string, Entity> bones;
+        collect_bones(world, owner, bones);
+        std::unordered_map<std::string, std::uint32_t> rankOf;  // slot -> 1 for the slot drawn first
+        std::unordered_map<std::string, std::string> rampOf;
+        for (std::size_t i = 0; i < rt.resolved.layers.size(); ++i) {
+            rankOf[rt.resolved.layers[i].slot] = std::uint32_t(i + 1);
+            rampOf[rt.resolved.layers[i].slot] = rt.resolved.layers[i].ramp;
+        }
+        std::vector<std::string> boneNames;
+        for (const auto& [name, e] : bones) boneNames.push_back(name);
+        std::sort(boneNames.begin(), boneNames.end());
+
+        const std::string rootId = world.id_of(owner);
+        std::vector<CharacterLayerState> next;
+        std::vector<Entity> hidden;
+        rt.rigRetry = false;
+        for (const auto& [bone, parts] : rt.resolved.bones) {
+            const auto found = bones.find(bone);
+            if (found == bones.end()) {
+                warn_once(world, rt, owner,
+                          std::format("the kit \"{}\" dresses the bone '{}', which this entity does not have (a Bone2D "
+                                      "entity of that name under it): its pictures are not drawn. {}",
+                                      rt.kitPath, bone, did_you_mean(bone, boneNames)));
+                rt.rigRetry = true;
+                continue;
+            }
+            const Entity boneEntity = found->second;
+            const Entity art = find_art(world, boneEntity, bone);
+            if (art.is_null()) {
+                warn_once(
+                    world, rt, owner,
+                    std::format("the bone '{}' has no child '{}_art' with a Sprite: the layers copy their place, size, "
+                                "pivot and draw order from it, so nothing is drawn for this bone.",
+                                bone, bone));
+                rt.rigRetry = true;
+                continue;
+            }
+            hidden.push_back(art);
+            for (const KitBoneLayer& part : parts) {
+                const KitItem* item = rt.kit->find_item(part.item);
+                if (!item) continue;
+                const std::string& ramp = rampOf[part.slot];
+                CharacterLayerState l;
+                auto old = std::find_if(rt.rigLayers.begin(), rt.rigLayers.end(), [&](const CharacterLayerState& x) {
+                    return x.bone == bone && x.slot == part.slot && !x.entity.is_null();
+                });
+                const bool reuse =
+                    old != rt.rigLayers.end() && layer_alive(world, *old) && old->boneEntity == boneEntity;
+                if (reuse) {
+                    l = std::move(*old);
+                    old->entity = kNullEntity;  // handed over: the loop below must not destroy it
+                }
+                if (!reuse || l.item != part.item || l.ramp != ramp || l.sheet != part.image || rt.kitReloaded)
+                    build_texture(world, cache, rt, owner, *item, part.image, ramp, l);
+                l.bone = bone;
+                l.slot = part.slot;
+                l.item = part.item;
+                l.ramp = ramp;
+                l.boneEntity = boneEntity;
+                l.artEntity = art;
+                l.rank = rankOf[part.slot];
+                if (!reuse) {
+                    const std::string name = bone + "_art_" + part.slot;
+                    l.entity = world.create(name, rootId + "_" + name);
+                    world.set_parent(l.entity, boneEntity);
+                    world.info(l.entity).streamedProxy = true;
+                    world.add<Sprite>(l.entity);
+                }
+                next.push_back(std::move(l));
+            }
+        }
+        for (const CharacterLayerState& gone : rt.rigLayers)
+            if (!gone.entity.is_null() && world.alive(gone.entity) && !world.pending_destroy(gone.entity))
+                world.destroy(gone.entity);
+        rt.rigLayers = std::move(next);
+        rt.hiddenArts = std::move(hidden);
+        rt.kitReloaded = false;
+        mark_rig(world, rt, owner);
+    }
+
+    // The place and the look of the prefab's `<bone>_art` on every layer under it (the same fields as sync_layers copies from the
+    // owner's Sprite): a clip, a script or a tint that changes the art changes the layers.
+    static void sync_rig(World& world, CharacterAppearanceRuntime& rt) {
+        for (CharacterLayerState& l : rt.rigLayers) {
+            if (!layer_alive(world, l) || !world.alive(l.artEntity)) continue;
+            Sprite* s = world.get<Sprite>(l.entity);
+            const Sprite* a = world.get<Sprite>(l.artEntity);
+            if (!s || !a) continue;
+            if (s->texture != l.texture) s->texture = l.texture;
+            s->region = a->region;
+            s->pivot = a->pivot;
+            s->size = a->size;
+            s->color = a->color;
+            s->flipX = a->flipX;
+            s->flipY = a->flipY;
+            s->layer = a->layer;
+            s->space = a->space;
+            s->pixelArt = a->pixelArt;
+            s->blend = a->blend;
+            s->anchor = a->anchor;
+            s->safeArea = a->safeArea;
+            s->slice = a->slice;
+            s->skew = a->skew;
+            s->lit = a->lit;
+            s->lightLayers = a->lightLayers;
+            s->material = a->material;
+            s->materialParams = a->materialParams;
+            s->emissive = a->emissive;
+            s->emissiveIntensity = a->emissiveIntensity;
+            s->rimColor = a->rimColor;
+            s->rimIntensity = a->rimIntensity;
+            s->rimWidth = a->rimWidth;
+            s->normalFrom = a->normalFrom;
+            s->normalStrength = a->normalStrength;
+            // The layer sits where the art does (same parent, same local transform), so the renderer's y sort puts them at the same
+            // place; the block of the store orders the layers of one character within it.
+            Transform* t = world.get<Transform>(l.entity);
+            const Transform* at = world.get<Transform>(l.artEntity);
+            if (t && at && (t->position != at->position || t->rotation != at->rotation || t->scale != at->scale)) {
+                t->position = at->position;
+                t->rotation = at->rotation;
+                t->scale = at->scale;
+            }
+        }
     }
 
     // The kit of `c`: the loaded one, or null (said once). `changed` is set when the layers must be resolved again.
@@ -279,16 +472,6 @@ struct CharacterAppearanceSystem {
         }
         rt.failedStamp.clear();
         rt.kitStamp = stamp;
-        if ((*loaded)->mode == KitMode::Rig) {
-            warn_once(world, rt, e,
-                      std::format(
-                          "the kit \"{}\" is a rig kit (mode \"rig\"): dressing rigs comes in a later step of M106.4, "
-                          "so nothing is dressed. Use a kit of mode \"frames\" for now.",
-                          c.kit));
-            if (rt.kit) changed = true;
-            rt.kit.reset();
-            return;
-        }
         if (rt.kit != *loaded) {
             if (rt.kit) rt.kitReloaded = true;
             rt.kit = *loaded;
@@ -301,53 +484,75 @@ struct CharacterAppearanceSystem {
         bool changed = !rt.built;
         load(world, c, rt, e, checkFiles, memo, changed);
         if (!rt.kit) {
-            if (rt.dressed || !rt.layers.empty()) clear_layers(world, rt);
+            if (rt.dressed || !rt.layers.empty() || !rt.rigLayers.empty()) clear_layers(world, rt);
             return;
         }
-        const Sprite* rs = world.get<Sprite>(e);
-        if (!rs) {
-            warn_once(
-                world, rt, e,
-                std::format(
-                    "the entity has no Sprite, so it has no animator to follow and nothing is dressed. Add a Sprite "
-                    "whose texture is the kit's base sheet (\"{}\") and, to play clips, a SpriteAnimator.",
-                    rt.kit->sheet));
-            if (!rt.layers.empty()) clear_layers(world, rt);
-            return;
+        const bool rig = rt.kit->mode == KitMode::Rig;
+        // A kit file that changed its mode: what the other mode made goes.
+        if (rig ? (rt.dressed || !rt.layers.empty()) : !rt.rigLayers.empty()) {
+            if (rig)
+                clear_frames_layers(world, rt);
+            else
+                clear_rig_layers(world, rt);
+            changed = true;
         }
-        if (fs::normalize(rs->texture) != fs::normalize(rt.kit->sheet))
-            warn_once(
-                world, rt, e,
-                std::format(
-                    "Sprite.texture is \"{}\" but the kit's base sheet is \"{}\": the clips and the grid of the layers "
-                    "come from the sheet of Sprite.texture, so set it to the kit's sheet.",
-                    rs->texture, rt.kit->sheet));
+        if (!rig) {
+            const Sprite* rs = world.get<Sprite>(e);
+            if (!rs) {
+                warn_once(
+                    world, rt, e,
+                    std::format("the entity has no Sprite, so it has no animator to follow and nothing is dressed. Add "
+                                "a Sprite "
+                                "whose texture is the kit's base sheet (\"{}\") and, to play clips, a SpriteAnimator.",
+                                rt.kit->sheet));
+                if (!rt.layers.empty()) clear_layers(world, rt);
+                return;
+            }
+            if (fs::normalize(rs->texture) != fs::normalize(rt.kit->sheet))
+                warn_once(world, rt, e,
+                          std::format("Sprite.texture is \"{}\" but the kit's base sheet is \"{}\": the clips and the "
+                                      "grid of the layers "
+                                      "come from the sheet of Sprite.texture, so set it to the kit's sheet.",
+                                      rs->texture, rt.kit->sheet));
+        }
         if (c.items != rt.itemsKey || c.ramps != rt.rampsKey || c.seed != rt.seed) {
             rt.itemsKey = c.items;
             rt.rampsKey = c.ramps;
             rt.seed = c.seed;
             changed = true;
         }
-        // A layer entity that was destroyed by someone else (a script) is made again.
+        // A layer entity that was destroyed by someone else (a script) is made again; so is a rig layer whose bone or `<bone>_art` went,
+        // and a rig that lacked a bone or an art is looked at again once per frame (its prefab may still be filling).
         for (const CharacterLayerState& l : rt.layers)
             if (!layer_alive(world, l)) changed = true;
+        for (const CharacterLayerState& l : rt.rigLayers)
+            if (!layer_alive(world, l) || !world.alive(l.boneEntity) || !world.alive(l.artEntity)) changed = true;
+        if (rig && rt.rigRetry && checkFiles) changed = true;
         // A picture that was recoloured, or that failed to be (recolorWanted), and has changed on disk is recoloured again.
-        if (checkFiles && cache)
-            for (CharacterLayerState& l : rt.layers)
-                if (l.recolorWanted && stamp_of(memo, l.sheet).mtime != l.sheetMtime) {
-                    l.item.clear();  // the layer is built again below
-                    changed = true;
-                }
+        if (checkFiles && cache) {
+            for (auto* layers : {&rt.layers, &rt.rigLayers})
+                for (CharacterLayerState& l : *layers)
+                    if (l.recolorWanted && stamp_of(memo, l.sheet).mtime != l.sheetMtime) {
+                        l.item.clear();  // the layer is built again below
+                        changed = true;
+                    }
+        }
         if (changed || !rt.built) {
             std::vector<std::string> problems;
             const KitAppearance want = character_appearance_of(c, *rt.kit, &problems);
             rt.resolved = kit_resolve(*rt.kit, want);
             problems.insert(problems.end(), rt.resolved.problems.begin(), rt.resolved.problems.end());
             for (const std::string& p : problems) warn_once(world, rt, e, p);
-            reconcile(world, cache, rt, e);
+            if (rig)
+                reconcile_rig(world, cache, rt, e);
+            else
+                reconcile(world, cache, rt, e);
             rt.built = true;
         }
-        sync_layers(world, e, rt);
+        if (rig)
+            sync_rig(world, rt);
+        else
+            sync_layers(world, e, rt);
     }
 
     static void run(World& world, CharacterAppearanceCache* cache, bool checkFiles) {
@@ -373,7 +578,7 @@ struct CharacterAppearanceSystem {
                 store.all.push_back(c->rt);
             }
             if (!c->enabled) {
-                if (rt.dressed || !rt.layers.empty()) clear_layers(world, rt);
+                if (rt.dressed || !rt.layers.empty() || !rt.rigLayers.empty()) clear_layers(world, rt);
                 continue;
             }
             if (!world.active_in_hierarchy(e)) continue;  // the layers are its children: they are off with it
@@ -382,11 +587,12 @@ struct CharacterAppearanceSystem {
         if (!cache) return;
         // The textures a layer shows stay. Past kMaxCached the others go, the least recently used first.
         for (const auto& rtp : store.all)
-            for (const CharacterLayerState& l : rtp->layers)
-                if (!l.recolorKey.empty()) {
-                    auto it = cache->entries_.find(l.recolorKey);
-                    if (it != cache->entries_.end()) it->second.lastUse = cache->pass_;
-                }
+            for (const auto* layers : {&rtp->layers, &rtp->rigLayers})
+                for (const CharacterLayerState& l : *layers)
+                    if (!l.recolorKey.empty()) {
+                        auto it = cache->entries_.find(l.recolorKey);
+                        if (it != cache->entries_.end()) it->second.lastUse = cache->pass_;
+                    }
         if (cache->entries_.size() > CharacterAppearanceCache::kMaxCached) {
             std::vector<std::pair<std::uint64_t, std::string>>
                 idle;  // (last pass that used it, key): a total order, no clock
