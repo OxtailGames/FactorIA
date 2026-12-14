@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <format>
 #include <functional>
+#include <map>
 #include <set>
 
 #include "assets_internal.h"
@@ -256,6 +257,14 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
                                     std::format("The rig prefab '{}' does not exist or is not a prefab.", kit.rig),
                                     "Make it with rig2d.create, or change `rig`."});
         const std::vector<std::string> names(bones.begin(), bones.end());
+        // the size of every picture of a bone: kit.compose stacks the layers of one bone in one picture, so two items of
+        // different slots that dress the same bone must have pictures of one size
+        struct Seen {
+            const KitItem* item;
+            std::string image;
+            int width, height;
+        };
+        std::map<std::string, std::vector<Seen>> seen;
         for (std::size_t i = 0; i < kit.items.size(); ++i) {
             const KitItem& item = kit.items[i];
             for (const auto& [bone, image] : item.parts) {
@@ -271,6 +280,24 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
                         {ptr,
                          std::format("Item '{}': the picture '{}' of bone '{}' does not exist.", item.id, image, bone),
                          "Draw or import it, or fix the path."});
+                else if (auto norm = fs::normalize_checked(image); norm.ok()) {
+                    if (auto img = load(*norm)) {
+                        for (const Seen& other : seen[bone])
+                            if (other.item->slot != item.slot &&
+                                (other.width != img->width || other.height != img->height)) {
+                                rep.problems.push_back(
+                                    {ptr,
+                                     std::format(
+                                         "Item '{}': the picture '{}' of bone '{}' is {}x{} px, but '{}' ('{}') "
+                                         "is {}x{} px: kit.compose cannot stack them on one bone.",
+                                         item.id, image, bone, img->width, img->height, other.item->id, other.image,
+                                         other.width, other.height),
+                                     "Draw every picture of a bone on a canvas of the same size."});
+                                break;
+                            }
+                        seen[bone].push_back({&item, image, img->width, img->height});
+                    }
+                }
             }
         }
     }

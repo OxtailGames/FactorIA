@@ -321,7 +321,7 @@ TEST_CASE("kit.compose: undo restores the old picture and entry, or deletes the 
     CHECK_FALSE(p.manifest()["assets"].contains("assets/hero.png"));
 }
 
-TEST_CASE("kit.compose: errors name the pointer and say how to fix; prefab and rig answer that they come later") {
+TEST_CASE("kit.compose: errors name the pointer and say how to fix; a rig kit has no sheet") {
     KitProject p;
     const Json base = {{"kit", "assets/kits/hero.kit.json"}, {"out", "assets/x.png"}};
     auto with = [&](const char* key, const Json& v) {
@@ -351,17 +351,13 @@ TEST_CASE("kit.compose: errors name the pointer and say how to fix; prefab and r
     r = p.call("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"out", "assets/x.gif"}});
     CHECK_FALSE(r.ok);
     CHECK(r.error["message"].get<std::string>().find("/out") != std::string::npos);
-    r = p.call("kit.compose",
-               {{"kit", "assets/kits/hero.kit.json"}, {"out", "prefabs/x.prefab.json"}, {"as", "prefab"}});
-    CHECK_FALSE(r.ok);
-    CHECK(r.error["code"] == "unavailable");
-    CHECK_FALSE(r.error["hint"].get<std::string>().empty());
     write_all(p.file("assets/kits/doll.kit.json"),
               R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
       "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"torso":"assets/body.png"}}]})");
     r = p.call("kit.compose", {{"kit", "assets/kits/doll.kit.json"}, {"out", "assets/y.png"}});
-    CHECK_FALSE(r.ok);
-    CHECK(r.error["code"] == "unavailable");
+    CHECK_FALSE(r.ok);  // a rig kit has no sheet
+    CHECK(r.error["message"].get<std::string>().find("/as") != std::string::npos);
+    CHECK(r.error["hint"].get<std::string>().find("use as: \"prefab\"") != std::string::npos);
     // an item of another size
     write_png(p.file("assets/shirt.png"), make_image(8, 4));
     r = p.call("kit.compose",
@@ -519,4 +515,197 @@ TEST_CASE("kit.compose: regenerate after the kit changes, stale after a picture 
     const std::string text = r.ok ? r.result.dump() : r.error.dump();
     CHECK(text.find("shirt") != std::string::npos);
     CHECK(text.find("/items/top") != std::string::npos);
+}
+
+namespace {
+
+// A rig kit: the prefab has the bones torso and head (each with its `_art` sprite) and arm (not dressed by any item).
+struct RigKitProject : KitProject {
+    RigKitProject() {
+        write_all(file("prefabs/doll.prefab.json"),
+                  R"({"format":"factoria.prefab/1","entity":{"name":"doll","children":[
+ {"name":"torso","components":{"Bone2D":{"length":1}},"children":[
+   {"name":"head","components":{"Bone2D":{"length":1}},"children":[
+     {"name":"head_art","components":{"Sprite":{"texture":"assets/head_orig.png","size":[1,1],"pivot":[0.5,0.25]}}}]},
+   {"name":"arm","components":{"Bone2D":{"length":1}},"children":[
+     {"name":"arm_art","components":{"Sprite":{"texture":"assets/arm_orig.png"}}}]},
+   {"name":"torso_art","components":{"Sprite":{"texture":"assets/torso_orig.png"}}}]}]}})");
+        write_png(file("assets/torso.png"), make_image(4, 4, {10, 20, 30, 255}));
+        write_png(file("assets/head.png"), make_image(4, 4, {200, 150, 100, 255}));
+        Image hair = make_image(4, 4);
+        fill_rect(hair, 1, 1, 1, 1, {50, 50, 50, 255});
+        write_png(file("assets/hair4.png"), hair);
+        Image helmet = make_image(4, 4);
+        fill_rect(helmet, 3, 3, 1, 1, {10, 200, 10, 255});
+        write_png(file("assets/helmet4.png"), helmet);
+        write_all(file("assets/kits/doll.kit.json"),
+                  R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+  "slots":[{"id":"body","order":0,"required":true},{"id":"hair","order":3},{"id":"hat","order":4}],
+  "items":[
+   {"id":"body_a","slot":"body","parts":{"torso":"assets/torso.png","head":"assets/head.png"}},
+   {"id":"hair_a","slot":"hair","parts":{"head":"assets/hair4.png"},"ramps":{"brown":["#2b1a10","#a8743a"]}},
+   {"id":"helmet","slot":"hat","parts":{"head":"assets/helmet4.png"},"hides":["hair"]}]})");
+    }
+};
+
+const Json* prefab_entity(const Json& node, const std::string& name) {
+    if (node.value("name", std::string()) == name) return &node;
+    if (node.contains("children"))
+        for (const Json& c : node["children"])
+            if (const Json* hit = prefab_entity(c, name)) return hit;
+    return nullptr;
+}
+
+Json read_prefab(const AssetsProject& p, const std::string& rel) {
+    return parse_json(read_all(p.file(rel)), rel).value();
+}
+
+}  // namespace
+
+TEST_CASE("kit.compose as prefab, mode frames: a prefab with a Sprite on the baked sheet and the clips of the base") {
+    KitProject p;
+    const Json r = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"},
+                                        {"items", {{"top", "shirt"}}},
+                                        {"ramps", {{"top", "red"}}},
+                                        {"as", "prefab"},
+                                        {"out", "prefabs/hero.prefab.json"}});
+    CHECK(r["written"] == Json::array({"prefabs/hero.png", "prefabs/hero.prefab.json"}));
+    const Json doc = read_prefab(p, "prefabs/hero.prefab.json");
+    const Json& comps = doc["entity"]["components"];
+    CHECK(comps["Sprite"]["texture"] == "prefabs/hero.png");
+    CHECK(comps["SpriteAnimator"]["clip"] == "idle");
+    const Json m = p.manifest();
+    CHECK(m["assets"]["prefabs/hero.png"]["sheet"] == kSheet);  // idle and walk, as the base
+    CHECK(m["assets"]["prefabs/hero.prefab.json"]["provenance"]["recipe"]["command"] == "kit.compose");
+    const Image img = read_png(p.file("prefabs/hero.png"));
+    CHECK(get(img, 2, 1) == Rgba{0x20, 0x00, 0x00, 255});
+    // the same recipe on both: regenerating either remakes both with the same bytes
+    const std::string sheetBytes = read_all(p.file("prefabs/hero.png")),
+                      prefabBytes = read_all(p.file("prefabs/hero.prefab.json"));
+    write_all(p.file("prefabs/hero.png"), "spoiled");
+    write_all(p.file("prefabs/hero.prefab.json"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "prefabs/hero.prefab.json"}});
+    CHECK(read_all(p.file("prefabs/hero.png")) == sheetBytes);
+    CHECK(read_all(p.file("prefabs/hero.prefab.json")) == prefabBytes);
+    // the undo of a new file deletes both
+    p.ok(r["undo"]["command"], r["undo"]["args"]);
+    CHECK_FALSE(p.exists("prefabs/hero.png"));
+    CHECK_FALSE(p.exists("prefabs/hero.prefab.json"));
+    CHECK_FALSE(p.manifest()["assets"].contains("prefabs/hero.png"));
+}
+
+TEST_CASE(
+    "kit.compose as prefab, mode rig: one picture per dressed bone, recoloured, helmet over hair, other bones intact") {
+    RigKitProject p;
+    const Json r = p.ok("kit.compose", {{"kit", "assets/kits/doll.kit.json"},
+                                        {"items", {{"hair", "hair_a"}}},
+                                        {"ramps", {{"hair", "brown"}}},
+                                        {"as", "prefab"},
+                                        {"out", "prefabs/doll_red.prefab.json"}});
+    CHECK(r["written"].size() == 3);
+    const Json doc = read_prefab(p, "prefabs/doll_red.prefab.json");
+    const Json* head = prefab_entity(doc["entity"], "head_art");
+    REQUIRE(head);
+    CHECK((*head)["components"]["Sprite"]["texture"] == "prefabs/doll_red_parts/head.png");
+    CHECK((*head)["components"]["Sprite"]["pivot"] == Json::array({0.5, 0.25}));  // the rest of the sprite is kept
+    CHECK(prefab_entity(doc["entity"], "torso_art")->at("components")["Sprite"]["texture"] ==
+          "prefabs/doll_red_parts/torso.png");
+    CHECK(prefab_entity(doc["entity"], "arm_art")->at("components")["Sprite"]["texture"] == "assets/arm_orig.png");
+    const Image headImg = read_png(p.file("prefabs/doll_red_parts/head.png"));
+    CHECK(get(headImg, 0, 0) == Rgba{200, 150, 100, 255});     // the body's head
+    CHECK(get(headImg, 1, 1) == Rgba{0x2b, 0x1a, 0x10, 255});  // the hair over it, first colour of its ramp
+    CHECK_FALSE(p.exists("prefabs/doll_red_parts/arm.png"));
+
+    // the helmet hides the hair
+    p.ok("kit.compose", {{"kit", "assets/kits/doll.kit.json"},
+                         {"items", {{"hair", "hair_a"}, {"hat", "helmet"}}},
+                         {"as", "prefab"},
+                         {"out", "prefabs/doll_helmet.prefab.json"}});
+    const Image helmet = read_png(p.file("prefabs/doll_helmet_parts/head.png"));
+    CHECK(get(helmet, 1, 1) == Rgba{200, 150, 100, 255});
+    CHECK(get(helmet, 3, 3) == Rgba{10, 200, 10, 255});
+
+    // regenerate from any of the files remakes all of them with the same bytes
+    const std::string prefabBytes = read_all(p.file("prefabs/doll_red.prefab.json"));
+    const std::string headBytes = read_all(p.file("prefabs/doll_red_parts/head.png"));
+    write_all(p.file("prefabs/doll_red.prefab.json"), "spoiled");
+    write_all(p.file("prefabs/doll_red_parts/head.png"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "prefabs/doll_red_parts/torso.png"}});
+    CHECK(read_all(p.file("prefabs/doll_red.prefab.json")) == prefabBytes);
+    CHECK(read_all(p.file("prefabs/doll_red_parts/head.png")) == headBytes);
+
+    // the undo of a second call over the first puts all three files back, the undo of the first deletes them
+    const Json again = p.ok("kit.compose", {{"kit", "assets/kits/doll.kit.json"},
+                                            {"items", {{"hat", "helmet"}}},
+                                            {"as", "prefab"},
+                                            {"out", "prefabs/doll_red.prefab.json"},
+                                            {"overwrite", true}});
+    CHECK(read_all(p.file("prefabs/doll_red_parts/head.png")) != headBytes);
+    p.ok(again["undo"]["command"], again["undo"]["args"]);
+    CHECK(read_all(p.file("prefabs/doll_red.prefab.json")) == prefabBytes);
+    CHECK(read_all(p.file("prefabs/doll_red_parts/head.png")) == headBytes);
+    p.ok(r["undo"]["command"], r["undo"]["args"]);
+    CHECK_FALSE(p.exists("prefabs/doll_red.prefab.json"));
+    CHECK_FALSE(p.exists("prefabs/doll_red_parts/head.png"));
+    CHECK_FALSE(p.exists("prefabs/doll_red_parts/torso.png"));
+    CHECK_FALSE(p.manifest()["assets"].contains("prefabs/doll_red_parts/head.png"));
+}
+
+TEST_CASE(
+    "kit.compose as prefab: a rig kit has no sheet, `out` is never a picture of the kit, paths stay in the project") {
+    RigKitProject p;
+    CommandResult r =
+        p.call("kit.compose", {{"kit", "assets/kits/doll.kit.json"}, {"as", "sheet"}, {"out", "assets/doll.png"}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["hint"].get<std::string>().find("a rig kit has no sheet: use as: \"prefab\"") != std::string::npos);
+    // `out` is the rig prefab of the kit
+    r = p.call("kit.compose", {{"kit", "assets/kits/doll.kit.json"},
+                               {"as", "prefab"},
+                               {"out", "prefabs/doll.prefab.json"},
+                               {"overwrite", true}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("pictures the kit is made of") != std::string::npos);
+    // the pictures folder would hold a picture of the kit
+    write_png(p.file("prefabs/x_parts/head.png"), make_image(4, 4));
+    write_all(p.file("assets/kits/doll2.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+  "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"head":"prefabs//x_parts/head.png"}}]})");
+    r = p.call("kit.compose", {{"kit", "assets/kits/doll2.kit.json"},
+                               {"as", "prefab"},
+                               {"out", "prefabs/x.prefab.json"},
+                               {"overwrite", true}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("pictures the kit is made of") != std::string::npos);
+    // a picture outside the project
+    write_all(p.file("assets/kits/doll3.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+  "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"head":"../outside.png"}}]})");
+    r = p.call("kit.compose",
+               {{"kit", "assets/kits/doll3.kit.json"}, {"as", "prefab"}, {"out", "prefabs/y.prefab.json"}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(p.exists("prefabs/y.prefab.json"));
+    // frames: the same picture written another way
+    for (const char* in : {"./assets/body.png", "assets//body.png", "assets\\body.png"}) {
+        r = p.call(
+            "kit.compose",
+            {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", in}, {"overwrite", true}});
+        CHECK_FALSE(r.ok);
+    }
+    // pictures of one bone with different sizes
+    write_png(p.file("assets/helmet_big.png"), make_image(8, 8, {1, 2, 3, 255}));
+    write_all(p.file("assets/kits/doll4.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+  "slots":[{"id":"body","order":0,"required":true},{"id":"hat","order":2}],
+  "items":[{"id":"b","slot":"body","parts":{"head":"assets/head.png"}},{"id":"h","slot":"hat","parts":{"head":"assets/helmet_big.png"}}]})");
+    const Json check = p.ok("kit.check", {{"path", "assets/kits/doll4.kit.json"}});
+    CHECK_FALSE(check["ok"].get<bool>());
+    CHECK(find_problem(check["problems"], "/items/1/parts/head", "cannot stack"));
+    r = p.call("kit.compose", {{"kit", "assets/kits/doll4.kit.json"},
+                               {"items", {{"hat", "h"}}},
+                               {"as", "prefab"},
+                               {"out", "prefabs/z.prefab.json"}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("/items/1/parts/head") != std::string::npos);
+    CHECK_FALSE(p.exists("prefabs/z.prefab.json"));
+    CHECK_FALSE(p.exists("prefabs/z_parts/head.png"));
 }

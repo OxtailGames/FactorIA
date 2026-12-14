@@ -10,8 +10,8 @@ and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h
 
 Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`), the `CharacterAppearance` component
 that dresses an entity from a `frames` kit at runtime (see "At runtime") and the commands `kit.random`, `kit.check` and
-`kit.compose` (mode `frames`, baked to a sheet) exist; see "Commands" at the end. The prefab output, the rig mode (of the
-component and of `kit.compose`) and the editor's dress-up panel are in development.
+`kit.compose` (`frames` baked to a sheet; `frames` and `rig` baked to a prefab) exist; see "Commands" at the end. The rig mode
+of the component and the editor's dress-up panel are in development.
 
 ## The file
 
@@ -192,7 +192,8 @@ so the problems come out with the rest.
   sheet with the same frames. The problem names the item, the clip and the frames: `Item 'shirt': 'assets/hero/shirt.png' has no
   clip 'walk' (frames 2-3 of the base sheet).` (`/items/1/sheet`).
 - Mode `rig`: the `rig` prefab must exist, every key of `parts` must be a bone of it (`/items/0/parts/hed`: "not a bone", with a
-  "did you mean") and every picture must exist.
+  "did you mean") and every picture must exist. Two items of different slots that dress the same bone must have pictures of
+  the same size (`kit.compose` stacks them in one picture).
 - Warning: an item with `ramps` whose art is neither grey nor in the colours of one of its ramps. The recolour looks at the
   lightness only, so such art comes out in odd colours. Draw recolourable items in greys, or in the tones of one ramp.
 
@@ -228,11 +229,30 @@ pictures it read), so `assets.regenerate` remakes the sheet after the kit or its
 (what was drawn), `hidden`, `appearance`, `sheet` and `undo`: a `kit.restore` call that puts back the old picture and entry, or
 deletes the new ones (a picture over 8 MiB is not replaced: the undo carries it). An existing `out` needs `overwrite: true`.
 
-`as: "prefab"` and kits of mode `rig` answer `unavailable` with a hint: they come in a later package.
+#### `as: "prefab"`: bake a prefab
+
+`as: "prefab"` BAKES the dressing into files: the prefab does not need the kit at runtime. For a character that changes its
+clothes while the game plays, put a `CharacterAppearance` on an entity instead. `out` is the prefab (`*.prefab.json`); the
+pictures go next to it, named after it (`<out without .prefab.json>`).
+
+- Mode `frames`: the baked sheet is `<out without .prefab.json>.png` (with the `sheet` entry of `as: "sheet"`: the grid and the
+  clips of the base sheet). The prefab's root has a `Sprite` on that sheet and a `SpriteAnimator` on the first clip of the base
+  sheet (`columns`, `rows`, `clip`); every clip of the sheet plays.
+- Mode `rig`: a copy of the kit's `rig` prefab. For every bone of `bones` (the bones that have a visible layer) the pictures of
+  that bone are recoloured, stacked with alpha-over in drawing order into ONE picture, `<out without .prefab.json>_parts/<bone>.png`,
+  and that picture is the `texture` of the copy's `<bone>_art` (its size, pivot, layer and the rest of its `Sprite` stay). Bones
+  without a layer keep their art. The pictures of one bone must have the same size (they share the sprite's size and pivot, as
+  the live layers do): a bone whose pictures differ is an error with the JSON pointer of the item (`/items/1/parts/head`), and
+  `kit.check` reports it first. A rig kit has no sheet: `as: "sheet"` is an error (`use as: "prefab"`).
+- Every file written (the prefab, the sheet or the pictures) has an `assets.json` entry with the SAME recipe, so
+  `assets.regenerate` of any of them remakes all of them with the same bytes. The answer lists them in `written`, and `undo` is
+  one `kit.restore` with `files` that puts every file and entry back (or deletes the new ones). `out` must not be one of the
+  kit's own pictures or its rig prefab, however the path is written (`./assets/x.png`, `assets//x.png`, `assets\x.png`).
 
 ### `kit.restore {path, png, entry}`
 
 The undo of `kit.compose`; use the `undo` it returned as it is. `png` is the base64 of the old picture (null deletes the file)
-and `entry` the old `assets.json` entry (null removes it). It returns its own `undo`, which redoes the change.
+and `entry` the old `assets.json` entry (null removes it). For `as: "prefab"` the undo has `files` instead: `[{path, data, entry}]`
+(`data` is the base64 of the old file, null deletes it), all put back together. It returns its own `undo`, which redoes the change.
 
-The rig mode (of `CharacterAppearance` and of `kit.compose`), `as: "prefab"` and the editor's dress-up panel come after them.
+The rig mode of `CharacterAppearance` and the editor's dress-up panel come after them.

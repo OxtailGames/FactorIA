@@ -246,6 +246,13 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
              {"items", {{"hat", "cap"}}},
              {"ramps", {{"hat", "red"}}},
              {"out", "assets/kit_hero.png"}});
+        // the same kit baked to a prefab: every file written carries the recipe
+        run(p, "kit.compose",
+            {{"kit", "assets/kits/hero.kit.json"},
+             {"items", {{"hat", "cap"}}},
+             {"ramps", {{"hat", "red"}}},
+             {"as", "prefab"},
+             {"out", "prefabs/kit_hero.prefab.json"}});
     }
     run(p, "sprite.generate", {{"kind", "creature_parts"}, {"seed", 1}, {"out", "assets/creatures/beetle"}});
 

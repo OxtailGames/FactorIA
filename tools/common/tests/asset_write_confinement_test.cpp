@@ -150,6 +150,11 @@ const std::vector<Writer>& project_writers() {
         // `out` must end in .png to get as far as the confinement check, which comes before the kit is read
         {"kit.compose", "out",
          [](const std::string& p) { return Json{{"kit", "assets/kits/hero.kit.json"}, {"out", p + ".png"}}; }},
+        // as prefab: the pictures go next to `out`, so the same `out` path decides where all of them land
+        {"kit.compose", "out",
+         [](const std::string& p) {
+             return Json{{"kit", "assets/kits/hero.kit.json"}, {"as", "prefab"}, {"out", p + ".prefab.json"}};
+         }},
         {"kit.restore", "path",
          [](const std::string& p) { return Json{{"path", p + ".png"}, {"png", nullptr}, {"entry", nullptr}}; }},
         // a set of pictures: `out` is a folder (judged as a folder, then each file of it)
