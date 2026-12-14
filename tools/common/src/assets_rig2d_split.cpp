@@ -160,9 +160,9 @@ Json rig2d_split(const std::string& projectDir, const Json& a) {
     for (const auto& [bi, joint] : byBone)
         if (joint.x < 0 || joint.y < 0 || joint.x > img.width || joint.y > img.height)
             arg_error(kCommand, "/joints/" + std::to_string(joint.at),
-                      "the joint '" + tmpl->bones[bi].name + "' (" + std::to_string(joint.x) + ", " +
-                          std::to_string(joint.y) + ") is outside the picture (" + std::to_string(img.width) + " x " +
-                          std::to_string(img.height) + ")",
+                      "the joint '" + tmpl->bones[bi].name + "' (" + std::format("{}", joint.x) + ", " +
+                          std::format("{}", joint.y) + ") is outside the picture (" + std::to_string(img.width) +
+                          " x " + std::to_string(img.height) + ")",
                       "Give x from 0 to the picture's width and y from 0 to its height, in pixels, y down.");
 
     // The bones with a joint, each with its nearest ancestor that has one as parent.

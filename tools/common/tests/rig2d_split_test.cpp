@@ -309,6 +309,7 @@ TEST_CASE("rig2d.split teaches on a wrong joint and writes nothing") {
     r = call(Json::array({{{"name", "chain_1"}, {"x", 50}, {"y", 10}}, {{"name", "chain_2"}, {"x", 500}, {"y", 60}}}));
     REQUIRE_FALSE(r.ok);
     CHECK(r.error.dump().find("/joints/1") != std::string::npos);
+    CHECK(r.error.dump().find("(500, 60)") != std::string::npos);  // the coordinates as given, no trailing zeros
 
     r = call(Json::array({{{"name", "chain_1"}, {"x", "50"}, {"y", 10}}, {{"name", "chain_2"}, {"x", 50}, {"y", 60}}}));
     REQUIRE_FALSE(r.ok);
