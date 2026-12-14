@@ -10,12 +10,17 @@ Build in stages, each with a check that proves it: the skill `game-design-stages
 
 ## What the numbers can and cannot tell you
 
+How a run ends: `won` and `lost` (the game said so), `timeout` (it played the whole time with no problem), `stuck` (D02) and
+`broken` (D01) are problems or results `design.review` uses. `quit` (the game asked to quit) and `aborted` (the run hit a
+wall-clock cap, so it depends on the machine) say nothing about difficulty: the rules ignore them for too easy and too hard
+(D10, D11), which count only won runs and lost or timed out runs.
+
 `play.auto` plays the game headless with a bot (seeded, fast) and writes a play session; `play.report` shows it. What a session
 holds, and so what a principle below can be checked with:
 
 | Number | Where | What it tells |
 |---|---|---|
-| `ended`: won, lost, timeout, stuck, broken | session | how the run ended; `endedWhy` says why in a sentence |
+| `ended`: won, lost, timeout, stuck, broken, quit, aborted | session | how the run ended; `endedWhy` says why in a sentence |
 | `durationSec` and `phases` (name, game time) | session | how long the run took and when each scene or `game.phase` stage started |
 | `score` | session | the last score the bot reported |
 | `marks` with `kind` (stuck, menu, fall, not finite, exception loop, hook) | session | problems the bot hit, each with a step, time and screenshot |
@@ -55,8 +60,8 @@ Mark the first stage in the bot's hook with `game.phase("first goal")`.
 Mistake: a logo, a studio splash, a story crawl and a settings screen before the first input; teaching all the controls at
 once; a first level that is also the hardest to build and so the least tested.
 
-Check: in a `play.auto` session the second phase (the first stage change) should start within 30 s of game time
-(`design.review` rule D05). Without `game.phase` marks the review cannot grade this (rule D06). Whether the first screen
+Check: in a `play.auto` session the first phase after the start (the scene itself is a phase at time 0) should be a `game.phase` mark, or a scene change, placed at the moment the player achieves something, and it should come within 30 s of game time
+(`design.review` rule D05). A run of a minute or more with no `game.phase` mark and no scene change cannot be graded (rule D06). Whether the first screen
 makes sense to a person: play it by hand and look at the screenshot; ask the `newcomer` review persona.
 
 ## Readable goals and feedback
@@ -91,7 +96,7 @@ Mistake: a spike (a boss with new rules in the second stage); an even slope with
 
 Check: `phases` give the game time of each stage: a stage far longer than the others is out of proportion (rule D07: at
 least 20 s and over 4 times the median of the other stages). Across at least 3 `play.auto` sessions (different `seed`), every one won with no
-problem suggests too easy (D10); none won suggests too hard or a hook that cannot finish (D11). `play.tune` tries values of numbers in
+problem suggests too easy (D10); at least 3 lost or timed out and none won suggests too hard or a hook that cannot finish (D11; an endless game with no win condition should ignore it). `play.tune` tries values of numbers in
 your scenes and reports the win rate and time to win. Whether a stage feels fair to a person: not measured; ask the `design critic` and `newcomer` personas.
 
 ## Risk and reward
