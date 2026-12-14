@@ -467,6 +467,26 @@ TEST_CASE("assets.provenance and assets.set_provenance") {
     CHECK(game.provenance("assets/sfx/step.wav") ==
           Json::parse(R"({"origin":"original","ai":false,"date":")" + assets::today() + R"("})"));
 
+    // caption, licenseId and attribution are written to the record; a near-miss licence id is refused with the right one
+    const Json spdx = game.ok("assets.set_provenance", {{"path", "assets/hero.png"},
+                                                        {"origin", "imported"},
+                                                        {"licenseId", "CC-BY-4.0"},
+                                                        {"attribution", "Hero by Ana (CC-BY-4.0)"},
+                                                        {"caption", "a knight"}});
+    CHECK(spdx["provenance"]["licenseId"] == "CC-BY-4.0");
+    CHECK(game.provenance("assets/hero.png")["attribution"] == "Hero by Ana (CC-BY-4.0)");
+    CHECK(game.provenance("assets/hero.png")["caption"] == "a knight");
+    auto nearMiss = game.call("assets.set_provenance",
+                              {{"path", "assets/hero.png"}, {"origin", "imported"}, {"licenseId", "CC-BY-4"}});
+    REQUIRE_FALSE(nearMiss.ok);
+    CHECK(nearMiss.error.dump().find("CC-BY-4.0") != std::string::npos);
+    CHECK(nearMiss.error.dump().find("argument/licenseId") != std::string::npos);
+    auto notText =
+        game.call("assets.set_provenance", {{"path", "assets/hero.png"}, {"origin", "imported"}, {"caption", 3}});
+    REQUIRE_FALSE(notText.ok);
+    CHECK(notText.error.dump().find("caption") != std::string::npos);
+    CHECK(game.provenance("assets/hero.png")["licenseId"] == "CC-BY-4.0");  // refused calls changed nothing
+
     auto missing = game.call("assets.set_provenance", {{"path", "assets/nope.png"}, {"origin", "original"}});
     REQUIRE_FALSE(missing.ok);
     CHECK(missing.error["code"] == "not_found");

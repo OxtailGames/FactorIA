@@ -264,11 +264,31 @@ Every generated asset gets a `provenance` record in assets.json:
 whether AI made the content; `kind` tells sound effects, music and voice apart; `license` is the provider's `license`
 field in `ai.json`, or a note saying where its terms are (check them: commercial use often depends on your plan).
 
+Three optional fields describe an asset for search and credits (an old record without them stays valid):
+
+- `caption`: a short plain-text description of what the asset shows or sounds like ("a knight in blue armour, side
+  view"), up to 1000 characters; a later `assets.search` matches it.
+- `licenseId`: the licence as an SPDX identifier, so tools can read it; `license` stays the free text for terms an
+  identifier cannot say. Known ids: `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `CC-BY-SA-3.0`, `CC-BY-SA-4.0`,
+  `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-ND-4.0`, `OFL-1.1`, `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`,
+  `Zlib`, `Unlicense`, `GPL-3.0-only`, `LGPL-3.0-only`; any other licence is `LicenseRef-<name>` (letters, digits,
+  `.` and `-`), `LicenseRef-Proprietary` for a purchased asset. A near miss is an error with the id it probably means
+  (`CC-BY-4` -> `CC-BY-4.0`). Per id the engine knows whether it needs attribution, allows commercial use, is
+  share-alike or forbids derivatives (`fa/tooling/licenses.h`); a `LicenseRef-*` has no known terms.
+- `attribution`: the credit line the licence asks for, as it should read in the credits.
+
+**Embedded source.** A file can also carry its provenance inside itself, as `{"factoria": "assetSource/1",
+"provenance": {...}, "recipe": {...}}` (`recipe` optional; `fa/tooling/asset_source.h`). A PNG keeps it in a text chunk
+named `factoria.source`, next to the `factoria.recipe` chunk of a baked picture, which is not touched. When both
+exist, a field written in `assets.json` wins over the embedded one. An export strips the embedded source from the files
+it ships unless `export.keepAssetSource` is true ([Exporting](EXPORTING.md#asset-source-and-licence-check)). Only PNG
+is implemented so far; sound and model files follow in the same version.
+
 - `assets.provenance {"path": "assets/hero.png"}` shows one record; without `path` it lists all of them, how many are AI-made
   and the art, sound and model files under `assets/` that have no record yet.
 - `assets.set_provenance` writes the record of a file the generate commands did not make: `{"path":
-  "assets/music/theme.ogg", "origin": "imported", "ai": false, "license": "CC0", "source": "https://example.com/theme",
-  "author": "A. Composer"}`. Use `ai: true` for a file made with AI elsewhere (a Suno track, a Midjourney picture). It
+  "assets/music/theme.ogg", "origin": "imported", "ai": false, "license": "CC0", "licenseId": "CC0-1.0", "source": "https://example.com/theme",
+  "author": "A. Composer"}` (also `caption` and `attribution`). Use `ai: true` for a file made with AI elsewhere (a Suno track, a Midjourney picture). It
   replaces the whole record.
 - The importers (`assets.import`) record their files the same way.
 

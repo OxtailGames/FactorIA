@@ -105,6 +105,17 @@ button per platform (Windows, macOS, Linux, Android, iOS, Web), each running thi
 
 The export packages the files on disk: when the scene has unsaved changes the window says so and offers **Save scene**.
 
+## Asset source and licence check
+
+Two settings of the `export` key of `factoria.json` (they are read and validated now; the export acts on them in this same
+version, 0.61):
+
+- `export.keepAssetSource` (`false` by default): an export strips the embedded source (who made a file, its licence, the
+  recipe that made it; [ASSETS.md](ASSETS.md#provenance-and-store-disclosure)) from the asset files it ships. `true` keeps it.
+- `export.licenseCheck` (`"error"` by default): what an export does when an asset has no licence recorded or its licence
+  forbids the export. `"error"` stops it, `"warn"` reports it and goes on, `"off"` does not check. A wrong value is an
+  error naming `factoria.json#/export/licenseCheck` with a "did you mean".
+
 ## CI for your game
 
 `project.new_ci_workflow` writes `.github/workflows/factoria.yml` into the game's folder: a GitHub Actions workflow that

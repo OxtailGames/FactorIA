@@ -41,6 +41,11 @@ std::string ProjectExportSettings::icon_for(const std::string& platform) const {
     return own && !own->empty() ? *own : icon;
 }
 
+const std::vector<std::string>& license_check_modes() {
+    static const std::vector<std::string> modes = {"error", "warn", "off"};
+    return modes;
+}
+
 bool mesh_step_enabled(const std::string& mode, bool quantizeStep, const std::string& platform) {
     if (mode == "on") return true;
     if (mode == "off") return false;
@@ -1223,6 +1228,8 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("steam");
     known.push_back("web");
     known.push_back("meshes");
+    known.push_back("keepAssetSource");
+    known.push_back("licenseCheck");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1232,6 +1239,28 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                     "(the default, true, compiles them to bytecode).");
         else
             s.scriptBytecode = b->get<bool>();
+    }
+    if (auto b = exp.find("keepAssetSource"); b != exp.end() && !b->is_null()) {
+        if (!b->is_boolean())
+            r.error(
+                "/export/keepAssetSource", "expected true or false, got " + describe_json_value(*b),
+                "Write \"keepAssetSource\": true to ship the source info (author, licence, recipe) inside the exported "
+                "asset files, or remove the key (the default, false, strips it).");
+        else
+            s.keepAssetSource = b->get<bool>();
+    }
+    if (auto m = exp.find("licenseCheck"); m != exp.end() && !m->is_null()) {
+        if (!m->is_string())
+            r.error("/export/licenseCheck", "expected \"error\", \"warn\" or \"off\", got " + describe_json_value(*m),
+                    "Write \"licenseCheck\": \"warn\" to report licence problems without stopping the export.");
+        else if (const std::string v = m->get<std::string>();
+                 std::find(license_check_modes().begin(), license_check_modes().end(), v) ==
+                 license_check_modes().end())
+            r.error("/export/licenseCheck", "unknown value '" + v + "'",
+                    did_you_mean(v, license_check_modes()) +
+                        " Write \"error\" (the default: stop), \"warn\" (report and go on) or \"off\".");
+        else
+            s.licenseCheck = v;
     }
     if (auto b = exp.find("scriptDebugInfo"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1676,6 +1705,14 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
     }
     if (before.scriptBytecode != now.scriptBytecode) {
         sync_field(exp, "scriptBytecode", before.scriptBytecode, now.scriptBytecode, def.scriptBytecode);
+        exportChanged = true;
+    }
+    if (before.keepAssetSource != now.keepAssetSource) {
+        sync_field(exp, "keepAssetSource", before.keepAssetSource, now.keepAssetSource, def.keepAssetSource);
+        exportChanged = true;
+    }
+    if (before.licenseCheck != now.licenseCheck) {
+        sync_field(exp, "licenseCheck", before.licenseCheck, now.licenseCheck, def.licenseCheck);
         exportChanged = true;
     }
     if (before.scriptDebugInfo != now.scriptDebugInfo) {
