@@ -1,6 +1,7 @@
 // kit.check and the *.kit.json check of project.validate (docs/animation/ANIMATION_KITS.md, "Commands"): the one list of problems
 // of a kit file, with the JSON pointer of the item and what to do.
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <functional>
 #include <set>
@@ -9,6 +10,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/character_kit.h"
+#include "fa/tooling/project_fs.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -72,7 +74,9 @@ Cell cell_of(const assets::Sheet& s, const Image& img) {
     return c;
 }
 
-std::string frame_range(int a, int b) { return a == b ? std::format("frame {}", a) : std::format("frames {}-{}", a, b); }
+std::string frame_range(int a, int b) {
+    return a == b ? std::format("frame {}", a) : std::format("frames {}-{}", a, b);
+}
 
 void collect_bones(const Json& node, std::set<std::string>& out) {
     if (!node.is_object()) return;
@@ -87,7 +91,8 @@ void collect_bones(const Json& node, std::set<std::string>& out) {
 
 KitReport check_kit(const std::string& projectDir, const std::string& rel) {
     KitReport rep;
-    auto text = tooling_detail::read_file(project_file(projectDir, rel));
+    auto kitFile = resolve_project_path(projectDir, rel);
+    auto text = kitFile.ok() ? tooling_detail::read_file(*kitFile) : std::nullopt;
     if (!text) {
         rep.problems.push_back({"", std::format("The kit file '{}' cannot be read.", rel),
                                 "Check that it exists (assets.list) and its permissions."});
@@ -109,13 +114,25 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
     const KitDoc& kit = *rep.doc;
     ProjectRootGuard root(projectDir);
     const ImportLimits limits = project_import_limits(projectDir);
+    // A path that is absolute or leaves the project is a problem of the kit, never a crash.
+    auto path_ok = [&](const std::string& ptr, const std::string& p) {
+        auto norm = fs::normalize_checked(p);
+        if (norm.ok() && resolve_project_path(projectDir, *norm).ok()) return true;
+        rep.problems.push_back({ptr, std::format("The path '{}' is not inside the project.", p),
+                                "Use a path relative to the project, e.g. assets/hero.png."});
+        return false;
+    };
     auto exists = [&](const std::string& p) {
         std::error_code ec;
         auto norm = fs::normalize_checked(p);
-        return norm.ok() && stdfs::is_regular_file(project_file(projectDir, *norm), ec);
+        if (!norm.ok()) return false;
+        auto file = resolve_project_path(projectDir, *norm);
+        return file.ok() && stdfs::is_regular_file(*file, ec);
     };
     auto load = [&](const std::string& p) -> std::optional<Image> {
-        auto img = load_image(project_file(projectDir, p), limits);
+        auto file = resolve_project_path(projectDir, p);
+        if (!file.ok()) return std::nullopt;
+        auto img = load_image(*file, limits);
         if (!img.ok()) return std::nullopt;
         return std::move(*img);
     };
@@ -123,15 +140,15 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
     if (kit.mode == KitMode::Frames) {
         std::shared_ptr<const assets::Sheet> base = assets::sheet(kit.sheet);
         std::optional<Image> baseImg;
-        if (!exists(kit.sheet))
+        if (!path_ok("/sheet", kit.sheet)) {
+        } else if (!exists(kit.sheet))
             rep.problems.push_back({"/sheet", std::format("The base sheet '{}' does not exist.", kit.sheet),
                                     "Draw or import it, or change `sheet` to the picture of the base body."});
         else {
             baseImg = load(kit.sheet);
             if (!baseImg)
                 rep.problems.push_back(
-                    {"/sheet", std::format("The base sheet '{}' is not a readable picture.", kit.sheet),
-                     "Use a PNG."});
+                    {"/sheet", std::format("The base sheet '{}' is not a readable picture.", kit.sheet), "Use a PNG."});
             else if (!base)
                 rep.problems.push_back(
                     {"/sheet",
@@ -143,14 +160,17 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
         for (std::size_t i = 0; i < kit.items.size(); ++i) {
             const KitItem& item = kit.items[i];
             const std::string ptr = "/items/" + std::to_string(i) + "/sheet";
+            if (!path_ok(ptr, item.sheet)) continue;
             if (!exists(item.sheet)) {
-                rep.problems.push_back({ptr, std::format("Item '{}': the picture '{}' does not exist.", item.id, item.sheet),
-                                        "Draw or import it with the grid and clips of the base sheet, or fix the path."});
+                rep.problems.push_back(
+                    {ptr, std::format("Item '{}': the picture '{}' does not exist.", item.id, item.sheet),
+                     "Draw or import it with the grid and clips of the base sheet, or fix the path."});
                 continue;
             }
             auto img = load(item.sheet);
             if (!img) {
-                rep.problems.push_back({ptr, std::format("Item '{}': '{}' is not a readable picture.", item.id, item.sheet),
+                rep.problems.push_back({ptr,
+                                        std::format("Item '{}': '{}' is not a readable picture.", item.id, item.sheet),
                                         "Use a PNG."});
                 continue;
             }
@@ -160,7 +180,8 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
                      std::format("Item '{}' offers colour ramps but '{}' is neither grey nor in the colours of one of "
                                  "its ramps: the recolour by lightness will give odd colours.",
                                  item.id, item.sheet),
-                     "Draw the item in greys, or in the tones of one of its ramps, so the shading survives the change."});
+                     "Draw the item in greys, or in the tones of one of its ramps, so the shading survives the "
+                     "change."});
             if (!base || !baseImg || item.sheet == kit.sheet) continue;
             std::shared_ptr<const assets::Sheet> own = assets::sheet(item.sheet);
             if (!own) {
@@ -175,10 +196,20 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
             if (b.columns != c.columns || b.rows != c.rows || b.w != c.w || b.h != c.h || b.padding != c.padding) {
                 rep.problems.push_back(
                     {ptr,
-                     std::format("Item '{}': the grid of '{}' is {}x{} cells of {}x{} px, the base sheet's is {}x{} cells of "
-                                 "{}x{} px.",
-                                 item.id, item.sheet, c.columns, c.rows, c.w, c.h, b.columns, b.rows, b.w, b.h),
+                     std::format(
+                         "Item '{}': the grid of '{}' is {}x{} cells of {}x{} px, the base sheet's is {}x{} cells of "
+                         "{}x{} px.",
+                         item.id, item.sheet, c.columns, c.rows, c.w, c.h, b.columns, b.rows, b.w, b.h),
                      "Every item must have the grid of the base sheet: redraw it on that grid and slice it again."});
+                continue;
+            }
+            if (img->width != baseImg->width || img->height != baseImg->height) {
+                rep.problems.push_back({ptr,
+                                        std::format("Item '{}': '{}' is {}x{} px, the base sheet '{}' is {}x{} px, so "
+                                                    "kit.compose cannot stack them.",
+                                                    item.id, item.sheet, img->width, img->height, kit.sheet,
+                                                    baseImg->width, baseImg->height),
+                                        "Redraw the item on a canvas of the base sheet's size."});
                 continue;
             }
             if (c.frames < b.frames)
@@ -206,8 +237,13 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
         }
     } else {
         std::set<std::string> bones;
-        auto text2 = tooling_detail::read_file(project_file(projectDir, kit.rig));
         bool rigOk = false;
+        const bool rigPathOk = path_ok("/rig", kit.rig);
+        std::optional<std::string> text2;
+        if (rigPathOk) {
+            auto rigFile = resolve_project_path(projectDir, *fs::normalize_checked(kit.rig));
+            if (rigFile.ok()) text2 = tooling_detail::read_file(*rigFile);
+        }
         if (text2) {
             auto pj = parse_json(*text2, kit.rig);
             if (pj.ok() && pj->is_object() && pj->contains("entity")) {
@@ -215,8 +251,9 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
                 rigOk = true;
             }
         }
-        if (!rigOk)
-            rep.problems.push_back({"/rig", std::format("The rig prefab '{}' does not exist or is not a prefab.", kit.rig),
+        if (!rigOk && rigPathOk)
+            rep.problems.push_back({"/rig",
+                                    std::format("The rig prefab '{}' does not exist or is not a prefab.", kit.rig),
                                     "Make it with rig2d.create, or change `rig`."});
         const std::vector<std::string> names(bones.begin(), bones.end());
         for (std::size_t i = 0; i < kit.items.size(); ++i) {
@@ -228,9 +265,11 @@ KitReport check_kit(const std::string& projectDir, const std::string& rel) {
                         {ptr, std::format("Item '{}': '{}' is not a bone of '{}'.", item.id, bone, kit.rig),
                          names.empty() ? "The prefab has no bone."
                                        : did_you_mean(bone, names) + " Bones: " + join(names, ", ") + "."});
+                if (!path_ok(ptr, image)) continue;
                 if (!exists(image))
                     rep.problems.push_back(
-                        {ptr, std::format("Item '{}': the picture '{}' of bone '{}' does not exist.", item.id, image, bone),
+                        {ptr,
+                         std::format("Item '{}': the picture '{}' of bone '{}' does not exist.", item.id, image, bone),
                          "Draw or import it, or fix the path."});
             }
         }

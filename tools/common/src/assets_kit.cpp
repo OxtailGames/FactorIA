@@ -10,6 +10,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/command.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_fs.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -206,7 +207,13 @@ void alpha_over(std::uint8_t* dst, const std::uint8_t* src) {
 
 Image read_kit_picture(const char* command, const std::string& projectDir, const std::string& rel) {
     std::error_code ec;
-    const stdfs::path file = project_file(projectDir, rel);
+    auto resolved = fs::normalize_checked(rel);
+    auto where = resolved.ok() ? resolve_project_path(projectDir, *resolved) : Result<stdfs::path>(resolved.error());
+    if (!where.ok())
+        fail("invalid_argument",
+             std::string(command) + ": the picture path '" + rel + "' of the kit is not inside the project.",
+             "Use a path relative to the project, e.g. assets/hero.png; kit.check gives the JSON pointer of it.");
+    const stdfs::path file = *where;
     if (!stdfs::is_regular_file(file, ec))
         fail("not_found", std::string(command) + ": the picture '" + rel + "' of the kit does not exist.",
              "kit.check lists every missing picture.");
@@ -288,6 +295,10 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
         inputs.insert(item->sheet);
     }
 
+    for (const std::string& in : inputs)
+        if (to_lower(in) == to_lower(out))
+            fail("invalid_argument", "kit.compose: `out` '" + out + "' is one of the pictures the kit is made of.",
+                 "Write to another path, e.g. assets/hero_red.png: this call would overwrite the art of the kit.");
     ProjectRootGuard root(projectDir);
     require_usable_manifest(projectDir);
     for (const std::string& in : inputs)
@@ -338,11 +349,27 @@ Json kit_compose_command(const std::string& projectDir, const Json& a) {
                       {"recipe", recipe}});
     auto up = assets::update_entry(out, [&](Json& e) {
         e["sheet"] = sheet;
-        e["provenance"] = provenance;
+        Json merged = provenance;
+        if (e.contains("provenance") && e["provenance"].is_object())
+            for (const char* key : {"license", "notes", "author"})
+                if (e["provenance"].contains(key)) merged[key] = e["provenance"][key];
+        e["provenance"] = merged;
     });
-    if (!up.ok())
-        fail("failed", "The sheet was written, but assets.json was not updated: " + up.error().message,
+    if (!up.ok()) {
+        // put the old picture back, so the failure leaves nothing half done
+        std::error_code rec;
+        bool back = false;
+        if (previousPng.is_null())
+            back = stdfs::remove(outFile, rec) || !rec;
+        else {
+            const auto old = base64_decode(previousPng.get<std::string>());
+            back = tooling_detail::write_file(outFile, std::string(old.begin(), old.end()), nullptr);
+        }
+        fail("failed",
+             "The sheet was written, but assets.json was not updated: " + up.error().message +
+                 (back ? " The previous picture was put back." : " The previous picture could not be put back."),
              up.error().hint);
+    }
     embed_recorded_source(projectDir, out);
 
     Json r = Json::object({{"out", out}, {"as", "sheet"}, {"kit", kitRel}});
@@ -408,8 +435,12 @@ Json kit_restore_command(const std::string& projectDir, const Json& a) {
                  "Check that the file is not open elsewhere.");
     } else {
         const auto bytes = base64_decode(png.get<std::string>());
+        static const unsigned char kSig[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        if (bytes.size() < 8 || !std::equal(kSig, kSig + 8, bytes.begin()))
+            arg_error("kit.restore", "/png", "is not a base64 PNG picture.",
+                      "Copy the `png` of the `undo` as it is, without changing it.");
         std::string err;
-        if (bytes.empty() || !tooling_detail::write_file(file, std::string(bytes.begin(), bytes.end()), &err))
+        if (!tooling_detail::write_file(file, std::string(bytes.begin(), bytes.end()), &err))
             fail("failed", "Cannot write '" + *norm + "': " + (err.empty() ? "empty picture" : err),
                  "Check that the folder is writable.");
     }

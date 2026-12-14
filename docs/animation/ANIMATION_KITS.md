@@ -164,7 +164,7 @@ Bakes a kit of mode `frames` into one sprite sheet (`as: "sheet"`, the default).
 applied on top. A required slot left out takes its default and `hides` applies, as in `kit_resolve`. Each visible item is
 recoloured by its ramp (`kit_ramp_color`, the same colours as the live character), then the layers are stacked in slot order
 with alpha-over in sRGB, frame by frame (every item has the size and grid of the base sheet, so the whole picture is stacked at
-once). Integers only: the same call writes the same bytes on every machine.
+once). The alpha-over is integer arithmetic; the recolour goes through OKLab in floating point and its ramp index is rounded, so the bytes can differ between machines only on a pixel exactly on the boundary between two ramp steps.
 
 ```text
 {"kit": "assets/kits/hero.kit.json", "items": {"top": "shirt", "hair": "hair_short"},

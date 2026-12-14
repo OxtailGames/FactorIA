@@ -76,7 +76,8 @@ const Json* find_problem(const Json& list, const std::string& pointer, const std
 
 }  // namespace
 
-TEST_CASE("kit.random: the same seed gives the same character, a count gives consecutive seeds, errors name the pointer") {
+TEST_CASE(
+    "kit.random: the same seed gives the same character, a count gives consecutive seeds, errors name the pointer") {
     KitProject p;
     const Json a = p.ok("kit.random", {{"kit", "assets/kits/hero.kit.json"}, {"seed", 7}});
     const Json b = p.ok("kit.random", {{"kit", "assets/kits/hero.kit.json"}, {"seed", 7}});
@@ -144,7 +145,8 @@ TEST_CASE("kit.check: a missing picture, a different grid, missing clips and fra
     CHECK(r["problems"].size() == 3);
 }
 
-TEST_CASE("kit.check: fewer frames than the base sheet, a clip with other frames, and colour art with ramps is a warning") {
+TEST_CASE(
+    "kit.check: fewer frames than the base sheet, a clip with other frames, and colour art with ramps is a warning") {
     KitProject p;
     write_manifest(p, [](Json& m) {
         Json shirt = kSheet;
@@ -177,7 +179,8 @@ TEST_CASE("kit.check: a rig kit names the parts that are not bones, with a did y
     write_all(p.file("prefabs/doll.prefab.json"),
               R"({"format":"factoria.prefab/1","entity":{"name":"doll","children":[
     {"name":"torso","components":{"Bone2D":{"length":1}},"children":[{"name":"head","components":{"Bone2D":{"length":1}}}]}]}})");
-    write_all(p.file("assets/kits/doll.kit.json"), R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+    write_all(p.file("assets/kits/doll.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
       "slots":[{"id":"body","required":true}],
       "items":[{"id":"b","slot":"body","parts":{"torso":"assets/body.png","hed":"assets/body.png","head":"assets/nothing.png"}}]})");
     const Json r = p.ok("kit.check", {{"path", "assets/kits/doll.kit.json"}});
@@ -191,7 +194,8 @@ TEST_CASE("kit.check: a rig kit names the parts that are not bones, with a did y
 
 TEST_CASE("kit.check: a kit that does not parse lists the parser's problems with their pointers") {
     KitProject p;
-    write_all(p.file("assets/kits/bad.kit.json"), R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",
+    write_all(p.file("assets/kits/bad.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/body.png",
       "slots":[{"id":"body"}],"items":[{"id":"a","slot":"bdy","sheet":"assets/body.png"}]})");
     const Json r = p.ok("kit.check", {{"path", "assets/kits/bad.kit.json"}});
     CHECK_FALSE(r["ok"].get<bool>());
@@ -242,9 +246,12 @@ TEST_CASE("kit.compose: layers stack in slot order, the ramp gives exact colours
     CHECK(get(helmet, 3, 3) == Rgba{10, 200, 10, 255});
 }
 
-TEST_CASE("kit.compose: the sheet entry has the clips of the base sheet, the provenance is kind kit, the seed makes a character") {
+TEST_CASE("kit.compose: the sheet entry has the clips of the base sheet, the provenance is kind kit, the seed makes a "
+          "character") {
     KitProject p;
-    const Json r = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"random", true}, {"seed", 5}, {"out", "assets/rnd.png"}});
+    const Json r =
+        p.ok("kit.compose",
+             {{"kit", "assets/kits/hero.kit.json"}, {"random", true}, {"seed", 5}, {"out", "assets/rnd.png"}});
     const Json m = p.manifest();
     const Json& e = m["assets"]["assets/rnd.png"];
     CHECK(e["sheet"] == kSheet);
@@ -257,14 +264,18 @@ TEST_CASE("kit.compose: the sheet entry has the clips of the base sheet, the pro
     CHECK(r["appearance"] == random["appearance"]);
     CHECK(r["layers"] == random["layers"]);
     // an override of the random choice
-    const Json over = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"random", true}, {"seed", 5},
-                                           {"items", {{"hat", "helmet"}}}, {"out", "assets/rnd2.png"}});
+    const Json over = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"},
+                                           {"random", true},
+                                           {"seed", 5},
+                                           {"items", {{"hat", "helmet"}}},
+                                           {"out", "assets/rnd2.png"}});
     CHECK(over["appearance"]["items"]["hat"] == "helmet");
 }
 
 TEST_CASE("kit.compose: the recipe has the resolved appearance and assets.regenerate gives the same bytes") {
     KitProject p;
-    p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"random", true}, {"seed", 11}, {"out", "assets/rnd.png"}});
+    p.ok("kit.compose",
+         {{"kit", "assets/kits/hero.kit.json"}, {"random", true}, {"seed", 11}, {"out", "assets/rnd.png"}});
     const Json recipe = p.manifest()["assets"]["assets/rnd.png"]["provenance"]["recipe"];
     const Json& args = recipe["args"];
     CHECK(args["kit"] == "assets/kits/hero.kit.json");
@@ -285,12 +296,16 @@ TEST_CASE("kit.compose: the recipe has the resolved appearance and assets.regene
 TEST_CASE("kit.compose: undo restores the old picture and entry, or deletes the new ones") {
     KitProject p;
     const Json first = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"},
-                                            {"items", {{"top", "shirt"}}}, {"ramps", {{"top", "red"}}}, {"out", "assets/hero.png"}});
+                                            {"items", {{"top", "shirt"}}},
+                                            {"ramps", {{"top", "red"}}},
+                                            {"out", "assets/hero.png"}});
     const std::string bytes = read_all(p.file("assets/hero.png"));
     const Json entry = p.manifest()["assets"]["assets/hero.png"];
     const Json second = p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"},
-                                             {"items", {{"top", "shirt"}}}, {"ramps", {{"top", "blue"}}},
-                                             {"out", "assets/hero.png"}, {"overwrite", true}});
+                                             {"items", {{"top", "shirt"}}},
+                                             {"ramps", {{"top", "blue"}}},
+                                             {"out", "assets/hero.png"},
+                                             {"overwrite", true}});
     CHECK(read_all(p.file("assets/hero.png")) != bytes);
     const Json undone = p.ok(second["undo"]["command"].get<std::string>(), second["undo"]["args"]);
     CHECK(undone["restored"] == true);
@@ -336,18 +351,21 @@ TEST_CASE("kit.compose: errors name the pointer and say how to fix; prefab and r
     r = p.call("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"out", "assets/x.gif"}});
     CHECK_FALSE(r.ok);
     CHECK(r.error["message"].get<std::string>().find("/out") != std::string::npos);
-    r = p.call("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"out", "prefabs/x.prefab.json"}, {"as", "prefab"}});
+    r = p.call("kit.compose",
+               {{"kit", "assets/kits/hero.kit.json"}, {"out", "prefabs/x.prefab.json"}, {"as", "prefab"}});
     CHECK_FALSE(r.ok);
     CHECK(r.error["code"] == "unavailable");
     CHECK_FALSE(r.error["hint"].get<std::string>().empty());
-    write_all(p.file("assets/kits/doll.kit.json"), R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+    write_all(p.file("assets/kits/doll.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
       "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"torso":"assets/body.png"}}]})");
     r = p.call("kit.compose", {{"kit", "assets/kits/doll.kit.json"}, {"out", "assets/y.png"}});
     CHECK_FALSE(r.ok);
     CHECK(r.error["code"] == "unavailable");
     // an item of another size
     write_png(p.file("assets/shirt.png"), make_image(8, 4));
-    r = p.call("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/z.png"}});
+    r = p.call("kit.compose",
+               {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/z.png"}});
     CHECK_FALSE(r.ok);
     CHECK(r.error["message"].get<std::string>().find("shirt") != std::string::npos);
     CHECK_FALSE(p.exists("assets/z.png"));
@@ -369,10 +387,136 @@ TEST_CASE("project.validate: a kit with a missing picture is an error with the p
     const ValidationReport r = validate_project(dir.string());
     bool gone = false, warned = false;
     for (const ValidationIssue& i : r.errors)
-        if (i.file == "assets/kits/hero.kit.json" && i.pointer == "/items/1/sheet" && i.message.find("shirt") != std::string::npos) gone = true;
+        if (i.file == "assets/kits/hero.kit.json" && i.pointer == "/items/1/sheet" &&
+            i.message.find("shirt") != std::string::npos)
+            gone = true;
     for (const ValidationIssue& i : r.warnings)
         if (i.file == "assets/kits/hero.kit.json" && i.pointer == "/items/2/sheet") warned = true;
     CHECK(gone);
     CHECK(warned);
     CHECK_FALSE(r.ok);
+}
+
+namespace {
+std::string replace_text(std::string s, const std::string& from, const std::string& to) {
+    const std::size_t at = s.find(from);
+    REQUIRE(at != std::string::npos);
+    return s.replace(at, from.size(), to);
+}
+}  // namespace
+
+TEST_CASE("kit: an absolute path or one that leaves the project is a problem with its pointer, never a crash") {
+    KitProject p;
+    for (const char* bad : {"/assets/body.png", "../outside.png"}) {
+        write_all(p.file("assets/kits/hero.kit.json"),
+                  replace_text(kKit, "\"assets/shirt.png\"", std::string("\"") + bad + "\""));
+        const Json r = p.ok("kit.check", {{"path", "assets/kits/hero.kit.json"}});
+        const Json* item = find_problem(r["problems"], "/items/1/sheet", "not inside the project");
+        REQUIRE(item);
+        CHECK(item->at("hint").get<std::string>().find("relative to the project") != std::string::npos);
+        const ValidationReport v = validate_project(p.dir);
+        bool found = false;
+        for (const ValidationIssue& i : v.errors)
+            if (i.pointer == "/items/1/sheet" && i.message.find("not inside the project") != std::string::npos)
+                found = true;
+        CHECK(found);
+        const CommandResult c =
+            p.call("kit.compose",
+                   {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/x.png"}});
+        CHECK_FALSE(c.ok);
+        CHECK(c.error["message"].get<std::string>().find("not inside the project") != std::string::npos);
+    }
+    // the base sheet
+    write_all(p.file("assets/kits/hero.kit.json"),
+              replace_text(kKit, "\"sheet\":\"assets/body.png\",\n", "\"sheet\":\"/assets/body.png\",\n"));
+    Json r = p.ok("kit.check", {{"path", "assets/kits/hero.kit.json"}});
+    CHECK(find_problem(r["problems"], "/sheet", "not inside the project"));
+    CHECK(validate_project(p.dir).errors.size() >= 1);
+    // rig mode: the prefab and a part
+    write_all(p.file("assets/kits/doll.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"/prefabs/doll.prefab.json",
+      "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"torso":"assets/body.png"}}]})");
+    r = p.ok("kit.check", {{"path", "assets/kits/doll.kit.json"}});
+    CHECK(find_problem(r["problems"], "/rig", "not inside the project"));
+    write_all(p.file("assets/kits/doll.kit.json"),
+              R"({"format":"factoria.kit/1","mode":"rig","rig":"prefabs/doll.prefab.json",
+      "slots":[{"id":"body","required":true}],"items":[{"id":"b","slot":"body","parts":{"torso":"../x.png"}}]})");
+    write_all(
+        p.file("prefabs/doll.prefab.json"),
+        R"({"format":"factoria.prefab/1","entity":{"name":"doll","children":[{"name":"torso","components":{"Bone2D":{"length":1}}}]}})");
+    r = p.ok("kit.check", {{"path", "assets/kits/doll.kit.json"}});
+    CHECK(find_problem(r["problems"], "/items/0/parts/torso", "not inside the project"));
+    CHECK(validate_project(p.dir).errors.size() >= 1);
+}
+
+TEST_CASE("kit.compose: `out` that is a picture of the kit is refused, overwrite keeps license, notes and author") {
+    KitProject p;
+    for (const char* in : {"assets/body.png", "assets/BODY.png", "assets/shirt.png"}) {
+        const CommandResult r = p.call(
+            "kit.compose",
+            {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", in}, {"overwrite", true}});
+        CHECK_FALSE(r.ok);
+        CHECK(r.error["message"].get<std::string>().find("pictures the kit is made of") != std::string::npos);
+    }
+    p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"out", "assets/hero2.png"}});
+    Json m = p.manifest();
+    m["assets"]["assets/hero2.png"]["provenance"]["license"] = "CC0";
+    m["assets"]["assets/hero2.png"]["provenance"]["author"] = "me";
+    m["assets"]["assets/hero2.png"]["provenance"]["notes"] = "my notes";
+    write_all(p.file("assets.json"), m.dump(2));
+    p.ok("kit.compose", {{"kit", "assets/kits/hero.kit.json"},
+                         {"items", {{"top", "shirt"}}},
+                         {"out", "assets/hero2.png"},
+                         {"overwrite", true}});
+    const Json prov = p.manifest()["assets"]["assets/hero2.png"]["provenance"];
+    CHECK(prov["license"] == "CC0");
+    CHECK(prov["author"] == "me");
+    CHECK(prov["notes"] == "my notes");
+    CHECK(prov["kind"] == "kit");
+}
+
+TEST_CASE("kit.restore: a picture that is not a PNG, bad base64 and a path that is not .png are refused with a "
+          "teaching error") {
+    KitProject p;
+    CommandResult r =
+        p.call("kit.restore", {{"path", "assets/x.png"}, {"png", "!!!not base64!!!"}, {"entry", nullptr}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("/png") != std::string::npos);
+    CHECK(r.error["hint"].get<std::string>().find("undo") != std::string::npos);
+    r = p.call("kit.restore",
+               {{"path", "assets/x.png"}, {"png", "aGVsbG8gd29ybGQ="}, {"entry", nullptr}});  // "hello world"
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(p.exists("assets/x.png"));
+    r = p.call("kit.restore", {{"path", "assets/x.txt"}, {"png", nullptr}, {"entry", nullptr}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find(".png") != std::string::npos);
+}
+
+TEST_CASE("kit.check: an item picture of another size than the base sheet is a problem, though the grid matches") {
+    KitProject p;
+    write_png(p.file("assets/shirt.png"), make_image(16, 8));
+    const Json r = p.ok("kit.check", {{"path", "assets/kits/hero.kit.json"}});
+    CHECK(find_problem(r["problems"], "/items/1/sheet", "16x8 px"));
+    const CommandResult c = p.call(
+        "kit.compose", {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/x.png"}});
+    CHECK_FALSE(c.ok);
+}
+
+TEST_CASE("kit.compose: regenerate after the kit changes, stale after a picture changes, ai comes from an AI input") {
+    KitProject p;
+    write_manifest(p, [](Json& m) {
+        m["assets"]["assets/shirt.png"]["provenance"] = Json::object({{"origin", "generated"}, {"ai", true}});
+    });
+    p.ok("kit.compose",
+         {{"kit", "assets/kits/hero.kit.json"}, {"items", {{"top", "shirt"}}}, {"out", "assets/hero.png"}});
+    CHECK(p.manifest()["assets"]["assets/hero.png"]["provenance"]["ai"] == true);
+    CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 0);
+    write_png(p.file("assets/shirt.png"), make_image(16, 4, {1, 2, 3, 255}));
+    CHECK(p.ok("assets.regenerate", {{"stale", true}, {"dryRun", true}})["count"] == 1);
+    // the kit no longer has the shirt
+    write_all(p.file("assets/kits/hero.kit.json"), replace_text(kKit, "\"id\":\"shirt\"", "\"id\":\"jersey\""));
+    const CommandResult r = p.call("assets.regenerate", {{"path", "assets/hero.png"}});
+    const std::string text = r.ok ? r.result.dump() : r.error.dump();
+    CHECK(text.find("shirt") != std::string::npos);
+    CHECK(text.find("/items/top") != std::string::npos);
 }
