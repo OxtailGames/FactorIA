@@ -21,7 +21,8 @@ SpriteMade make_fish(const SpriteInput& in) {
     fish_dimensions(in, w, h);
     const int colors = in.i("colors"), steps = in.i("shades"), fins = in.i("fins"), stripes = in.i("stripes");
     std::string tail = in.s("tail");
-    if (tail == "auto") tail = std::array<const char*, 3>{"forked", "round", "pointed"}[std::size_t(rng.range_int(0, 2))];
+    if (tail == "auto")
+        tail = std::array<const char*, 3>{"forked", "round", "pointed"}[std::size_t(rng.range_int(0, 2))];
 
     SpriteMade m;
     m.grid = IndexGrid(w, h);
@@ -69,11 +70,13 @@ SpriteMade make_fish(const SpriteInput& in) {
         if (tail == "round")
             th = ped + (tailH - ped) * sprite_isqrt(1000 * 1000 - (1000 - frac) * (1000 - frac)) / 1000;
         else if (tail == "pointed")
-            th = frac <= 400 ? ped + (tailH - ped) * frac / 400 : tailH * (1000 - frac) / 600;  // widest at 40%, a point at the end
+            th = frac <= 400 ? ped + (tailH - ped) * frac / 400
+                             : tailH * (1000 - frac) / 600;  // widest at 40%, a point at the end
         else
             th = ped + (tailH - ped) * frac / 1000;
         for (int dy = -th; dy <= th; ++dy) {
-            if (tail == "forked" && frac > 500 && std::abs(dy) * 1000 < th * (frac - 500) * 2 / 3) continue;  // the notch
+            if (tail == "forked" && frac > 500 && std::abs(dy) * 1000 < th * (frac - 500) * 2 / 3)
+                continue;  // the notch
             m.grid.set(bodyEnd + dx, cy + dy, fin);
         }
     }
@@ -94,7 +97,8 @@ SpriteMade make_fish(const SpriteInput& in) {
     sprite_fill_holes(m.grid, body);
 
     std::vector<std::uint8_t> skip(m.grid.v.size(), 0);
-    const int eyeI = std::max(2, bodyLen * 18 / 100), eyeX = x0 + eyeI, eyeY = cy - std::max(0, hh[std::size_t(eyeI)] / 3);
+    const int eyeI = std::max(2, bodyLen * 18 / 100), eyeX = x0 + eyeI,
+              eyeY = cy - std::max(0, hh[std::size_t(eyeI)] / 3);
     if (w >= 24 && m.grid.at(eyeX - 1, eyeY) >= 0) {
         m.grid.set(eyeX - 1, eyeY, ex.white);
         skip[std::size_t(eyeY) * w + eyeX - 1] = 1;
@@ -154,8 +158,9 @@ SpriteMade make_ship(const SpriteInput& in) {
     // wings: swept triangles from the hull's side, a main pair, a smaller pair and one near the stern
     const int spanPct = in.i("wingSpan");
     for (int k = 0; k < wings; ++k) {
-        const int ya = y0 + L * (k == 2 ? 62 : 34 + 8 * k) / 100, rootLen = std::max(2, L * (k == 2 ? 20 : 34 - 8 * k) / 100),
-                  yb = ya + rootLen, tip = yb + std::max(1, L * rng.range_int(5, 20) / 100);
+        const int ya = y0 + L * (k == 2 ? 62 : 34 + 8 * k) / 100,
+                  rootLen = std::max(2, L * (k == 2 ? 20 : 34 - 8 * k) / 100), yb = ya + rootLen,
+                  tip = yb + std::max(1, L * rng.range_int(5, 20) / 100);
         const int span = hullHalf + (wingMax - hullHalf) * spanPct / 100 * (k == 0 ? 100 : 70) / 100;
         for (int y = ya; y <= std::min(tip, y0 + L - 1); ++y) {
             const int edge = hull_half(y);
@@ -188,29 +193,42 @@ SpriteMade make_ship(const SpriteInput& in) {
 
 const SpriteFamily kFishFamily = {
     "fish",
-    "A fish seen from the side, head on the left: a body whose profile is round at the head and slim at the tail, a forked, round "
-    "or pointed tail, fins, stripes, a lighter belly and an eye, shaded from above. The seed draws the colours, the tail (when "
+    "A fish seen from the side, head on the left: a body whose profile is round at the head and slim at the tail, a "
+    "forked, round "
+    "or pointed tail, fins, stripes, a lighter belly and an eye, shaded from above. The seed draws the colours, the "
+    "tail (when "
     "`tail` is auto) and where the stripes fall.",
-    {sprite_int_param("size", 12, 96, 32, "Width of the picture in pixels; the height is three fifths of it (at least 10)."),
+    {sprite_int_param("size", 12, 96, 32,
+                      "Width of the picture in pixels; the height is three fifths of it (at least 10)."),
      sprite_int_param("depth", 30, 100, 70, "How deep the body is, in percent of the height the picture leaves it."),
-     sprite_int_param("fins", 0, 3, 2, "0 none, 1 a dorsal fin, 2 adds one underneath, 3 adds a second dorsal fin near the tail."),
-     sprite_enum_param("tail", {"forked", "round", "pointed", "auto"}, "auto", "The tail's shape; auto lets the seed choose."),
+     sprite_int_param("fins", 0, 3, 2,
+                      "0 none, 1 a dorsal fin, 2 adds one underneath, 3 adds a second dorsal fin near the tail."),
+     sprite_enum_param("tail", {"forked", "round", "pointed", "auto"}, "auto",
+                       "The tail's shape; auto lets the seed choose."),
      sprite_int_param("stripes", 0, 6, 2, "Dark bands across the body."),
-     sprite_int_param("colors", 1, 3, 2, "Number of colour ramps; the body uses the first, the fins and the tail the second."),
+     sprite_int_param("colors", 1, 2, 2,
+                      "1: one colour ramp (the fins and the tail are its dark step); 2: a second ramp, half way around "
+                      "the hue circle, for the fins and the tail."),
      sprite_shades_param(), sprite_hue_param(), sprite_outline_param(), sprite_shade_param()},
     &make_fish,
     &fish_dimensions};
 
 const SpriteFamily kShipFamily = {
     "ship",
-    "A spaceship seen from above, nose up and mirrored left to right: a hull whose width follows seeded control points, swept "
+    "A spaceship seen from above, nose up and mirrored left to right: a hull whose width follows seeded control "
+    "points, swept "
     "wings, a cockpit and engine nozzles with a flame, shaded from the upper left.",
     {sprite_int_param("size", 12, 64, 24, "Side of the picture in pixels (it is square)."),
-     sprite_int_param("wings", 0, 3, 2, "Pairs of wings: 1 the main pair, 2 adds a smaller pair, 3 adds one near the stern."),
-     sprite_int_param("wingSpan", 20, 100, 60, "How far the wings reach out, in percent of the room the picture leaves them."),
-     sprite_int_param("engines", 1, 3, 2, "Engine nozzles at the stern (1 in the middle, 2 a pair, 3 a pair and the middle)."),
+     sprite_int_param("wings", 0, 3, 2,
+                      "Pairs of wings: 1 the main pair, 2 adds a smaller pair, 3 adds one near the stern."),
+     sprite_int_param("wingSpan", 20, 100, 60,
+                      "How far the wings reach out, in percent of the room the picture leaves them."),
+     sprite_int_param("engines", 1, 3, 2,
+                      "Engine nozzles at the stern (1 in the middle, 2 a pair, 3 a pair and the middle)."),
      sprite_bool_param("cockpit", true, "Draw a cockpit window near the nose."),
-     sprite_int_param("colors", 1, 3, 2, "Number of colour ramps; the hull uses the first, the wings and the window the second."),
+     sprite_int_param("colors", 1, 2, 2,
+                      "1: one colour ramp for hull, wings and window; 2: a second ramp, half way around the hue "
+                      "circle, for the wings and the window."),
      sprite_shades_param(), sprite_hue_param(), sprite_outline_param(), sprite_shade_param()},
     &make_ship,
     &ship_dimensions};

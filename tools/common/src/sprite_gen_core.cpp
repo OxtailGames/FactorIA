@@ -43,11 +43,7 @@ SpriteParamDef sprite_bool_param(const char* name, bool def, const char* doc) {
 
 const std::vector<const SpriteFamily*>& sprite_families() {
     static const std::vector<const SpriteFamily*> table = {
-        &kCreatureFamily,
-        &kFishFamily,
-        &kShipFamily,
-        &kPlantFamily,
-        &kFaceFamily,
+        &kCreatureFamily, &kFishFamily, &kShipFamily, &kPlantFamily, &kFaceFamily,
     };
     return table;
 }
@@ -78,7 +74,8 @@ Json sprite_resolve_params(const char* command, const SpriteFamily& family, cons
     Json out = Json::object();
     for (const SpriteParamDef& d : family.params) {
         const std::string pointer = "/params/" + d.name;
-        const Json* v = given.is_object() && given.contains(d.name) && !given[d.name].is_null() ? &given[d.name] : nullptr;
+        const Json* v =
+            given.is_object() && given.contains(d.name) && !given[d.name].is_null() ? &given[d.name] : nullptr;
         if (d.type == "integer") {
             if (!v) {
                 out[d.name] = d.defInt;
@@ -99,9 +96,9 @@ Json sprite_resolve_params(const char* command, const SpriteFamily& family, cons
             }
             if (!v->is_string() || std::find(d.values.begin(), d.values.end(), v->get<std::string>()) == d.values.end())
                 arg_error(command, pointer,
-                          v->is_string() ? "'" + v->get<std::string>() + "' is not one of " + join(d.values, ", ") + "."
-                                         : "expected one of " + join(d.values, ", ") + ", got " +
-                                               describe_json_value(*v) + ".",
+                          v->is_string()
+                              ? "'" + v->get<std::string>() + "' is not one of " + join(d.values, ", ") + "."
+                              : "expected one of " + join(d.values, ", ") + ", got " + describe_json_value(*v) + ".",
                           (v->is_string() ? did_you_mean(v->get<std::string>(), d.values) + " " : std::string()) +
                               "Default '" + d.defString + "'. " + d.doc);
             out[d.name] = *v;
@@ -300,21 +297,26 @@ PixelMask sprite_mask_of(const IndexGrid& g, const std::vector<std::uint8_t>& sk
 }
 
 SpriteParamDef sprite_hue_param() {
-    return sprite_int_param("hue", -1, 359, -1,
-                            "Hue of the first colour ramp in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it "
-                            "from the seed.");
+    return sprite_int_param(
+        "hue", -1, 359, -1,
+        "Hue of the first colour ramp in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it "
+        "from the seed.");
 }
 SpriteParamDef sprite_shades_param() {
-    return sprite_int_param("shades", 3, 5, 4, "Colours in each ramp, darkest to lightest (the base colour is the middle one).");
+    return sprite_int_param("shades", 3, 5, 4,
+                            "Colours in each ramp, darkest to lightest (the base colour is the middle one).");
 }
 SpriteParamDef sprite_outline_param() {
-    return sprite_bool_param("outline", true, "Draw a one-pixel outline around the shape, in the darkest colour of its ramp.");
+    return sprite_bool_param("outline", true,
+                             "Draw a one-pixel outline around the shape, in the darkest colour of its ramp.");
 }
 SpriteParamDef sprite_shade_param() {
-    return sprite_bool_param("shade", true, "Shade the shape: a darker band away from the light and a lighter edge towards it.");
+    return sprite_bool_param("shade", true,
+                             "Shade the shape: a darker band away from the light and a lighter edge towards it.");
 }
 
-void sprite_finish(SpriteMade& made, const SpriteInput& in, double lightDegrees, const std::vector<std::uint8_t>& skipShade) {
+void sprite_finish(SpriteMade& made, const SpriteInput& in, double lightDegrees,
+                   const std::vector<std::uint8_t>& skipShade) {
     if (in.b("shade")) {
         PixelShade s;
         s.lightDegrees = lightDegrees;

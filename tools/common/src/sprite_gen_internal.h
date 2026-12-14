@@ -59,6 +59,10 @@ struct SpriteFamily {
     SpriteMade (*make)(const SpriteInput& in) = nullptr;
     // The side of the picture in pixels (width, height) for the resolved parameters: what `scale` multiplies.
     void (*dimensions)(const SpriteInput& in, int& width, int& height) = nullptr;
+    // The version of the algorithm, recorded in every recipe as `generatorVersion`. CHANGING WHAT A FAMILY DRAWS FOR THE SAME
+    // KIND, PARAMS AND SEED (an algorithm, a table, a colour) REQUIRES RAISING THIS: the golden test of sprite_generate_test.cpp
+    // fails until the new hashes are put in with the new version.
+    int version = 1;
 };
 
 // The table, in the order sprite.generators lists it; nullptr when `id` is not a family.
@@ -113,7 +117,8 @@ SpriteParamDef sprite_shades_param();
 SpriteParamDef sprite_outline_param();
 SpriteParamDef sprite_shade_param();
 // Outlines (RampDarkest, outside the shape) and shades (light from `lightDegrees`) as the parameters say.
-void sprite_finish(SpriteMade& made, const SpriteInput& in, double lightDegrees, const std::vector<std::uint8_t>& skipShade);
+void sprite_finish(SpriteMade& made, const SpriteInput& in, double lightDegrees,
+                   const std::vector<std::uint8_t>& skipShade);
 
 // The families (one per file).
 extern const SpriteFamily kCreatureFamily, kFishFamily, kShipFamily, kPlantFamily, kFaceFamily;

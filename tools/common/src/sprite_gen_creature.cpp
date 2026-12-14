@@ -41,7 +41,8 @@ SpriteMade make(const SpriteInput& in) {
     for (int y = 1; y <= ymax; ++y)
         for (int x = 1; x <= xmax; ++x) {
             const int dx = 2 * x - (n - 1), dy = 2 * y - (n - 1), r2 = dx * dx + dy * dy;
-            const int roll = rng.range_int(0, 99);  // drawn for every cell, so the picture does not depend on the others
+            const int roll =
+                rng.range_int(0, 99);  // drawn for every cell, so the picture does not depend on the others
             if (r2 >= R2) continue;
             const int weight = 100 * (R2 - r2) / R2;  // 100 in the middle, 0 at the rim
             const int pct = std::min(100, density * (30 + weight) / 100);
@@ -121,19 +122,29 @@ SpriteMade make(const SpriteInput& in) {
 
 const SpriteFamily kCreatureFamily = {
     "creature",
-    "A pixel creature drawn like the classic procedural monsters: half the picture is filled with seeded noise, thicker towards "
-    "the middle, then mirrored, joined to its centre, cleaned of islands and one-pixel spurs, patched with a second colour, shaded "
-    "from the upper left, given eyes and outlined. Every seed is another animal; the colours are a palette of ramps made for the "
+    "A pixel creature drawn like the classic procedural monsters: half the picture is filled with seeded noise, "
+    "thicker towards "
+    "the middle, then mirrored, joined to its centre, cleaned of islands and one-pixel spurs, patched with a second "
+    "colour, shaded "
+    "from the upper left, given eyes and outlined. Every seed is another animal; the colours are a palette of ramps "
+    "made for the "
     "picture.",
-    {sprite_int_param("size", 8, 64, 16, "Side of the picture in pixels (it is square); the creature fills it, with a pixel of margin for the outline."),
-     sprite_int_param("density", 20, 90, 55, "How much of the body is filled, in percent: low gives thin spidery shapes, high gives round blobs."),
+    {sprite_int_param("size", 8, 64, 16,
+                      "Side of the picture in pixels (it is square); the creature fills it, with a pixel of margin for "
+                      "the outline."),
+     sprite_int_param(
+         "density", 20, 90, 55,
+         "How much of the body is filled, in percent: low gives thin spidery shapes, high gives round blobs."),
      sprite_enum_param("symmetry", {"vertical", "horizontal", "both", "none"}, "vertical",
-                       "Which mirror the shape has: vertical (left and right, a creature seen from the front), horizontal (top and bottom), both, or none."),
-     sprite_int_param("colors", 1, 4, 2, "Number of colour ramps (hues spread evenly around the circle); the body uses the first, the patches the second."),
+                       "Which mirror the shape has: vertical (left and right, a creature seen from the front), "
+                       "horizontal (top and bottom), both, or none."),
+     sprite_int_param("colors", 1, 2, 2,
+                      "1: one colour ramp (the patches are a lighter step of it); 2: a second ramp, half way around "
+                      "the hue circle, for the patches."),
      sprite_shades_param(), sprite_hue_param(),
      sprite_int_param("patches", 0, 60, 15, "Share of the body in percent that takes the second colour, as spots."),
-     sprite_int_param("eyes", 0, 2, 2, "0 none, 1 one eye in the middle, 2 a pair."),
-     sprite_outline_param(), sprite_shade_param()},
+     sprite_int_param("eyes", 0, 2, 2, "0 none, 1 one eye in the middle, 2 a pair."), sprite_outline_param(),
+     sprite_shade_param()},
     &make,
     &dimensions};
 

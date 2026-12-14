@@ -312,6 +312,9 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
                  "ramp",       "rampIndex",   "rampMap", "style",  "styleStrength", "padding", "timeLimitMs",
                  "overwrite",  "ai",          "author",  "license"},
                 {"layers", "prefab"}};
+    if (command == "sprite.generate")
+        return {{"kind", "seed", "params", "out", "scale", "author", "generatorVersion"},
+                {"seeds", "count", "overwrite"}};
     if (command == "assets.draw_icon") return {{"background", "layers", "path", "foreground"}, {}};
     if (command == "image.bake") return {{"path", "onlyIfNeeded"}, {}};
     // `prefab` writes one more file, which files_written lists (so a picture cannot make it replace a file that exists)
@@ -376,6 +379,9 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
     if (command == "assets.animate_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.animate_svg", "sheet", "assets/art/coin_spin.png")}};
+    if (command == "sprite.generate")
+        return {
+            {"/args/out", checked_assets_png(need("out"), "sprite.generate", "picture", "assets/sprites/slime.png")}};
     if (command == "assets.rasterize_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.rasterize_svg", "picture", "assets/art/crest.png")}};

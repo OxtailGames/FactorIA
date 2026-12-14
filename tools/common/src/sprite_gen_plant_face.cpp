@@ -57,7 +57,8 @@ SpriteMade make_plant(const SpriteInput& in) {
     const int woodRamp = sprite_add_ramps(m.palette, wood), leafRamp = sprite_add_ramps(m.palette, leaf),
               bloomRamp = sprite_add_ramps(m.palette, bloom);
     const SpriteExtras ex = sprite_add_extras(m.palette);
-    const int stem = sprite_ramp_index(m.palette, woodRamp, steps / 2), green = sprite_ramp_index(m.palette, leafRamp, steps / 2),
+    const int stem = sprite_ramp_index(m.palette, woodRamp, steps / 2),
+              green = sprite_ramp_index(m.palette, leafRamp, steps / 2),
               petal = sprite_ramp_index(m.palette, bloomRamp, steps / 2);
 
     // The length of the trunk so that the first node, every child at 72% of its parent, reaches about the top of the picture.
@@ -124,7 +125,8 @@ SpriteMade make_face(const SpriteInput& in) {
     const int n = in.i("size"), steps = in.i("shades");
     std::string mood = in.s("mood"), hairStyle = in.s("hair");
     if (mood == "auto") mood = std::array<const char*, 3>{"happy", "neutral", "sad"}[std::size_t(rng.range_int(0, 2))];
-    if (hairStyle == "auto") hairStyle = std::array<const char*, 3>{"none", "short", "long"}[std::size_t(rng.range_int(0, 2))];
+    if (hairStyle == "auto")
+        hairStyle = std::array<const char*, 3>{"none", "short", "long"}[std::size_t(rng.range_int(0, 2))];
     const int tone = in.i("skin") >= 0 ? in.i("skin") : rng.range_int(0, 5);
 
     SpriteMade m;
@@ -147,12 +149,14 @@ SpriteMade make_face(const SpriteInput& in) {
     const int skinRamp = sprite_add_ramps(m.palette, skin), hairRamp = sprite_add_ramps(m.palette, hairSpec),
               irisRamp = sprite_add_ramps(m.palette, iris);
     const SpriteExtras ex = sprite_add_extras(m.palette);
-    const int face = sprite_ramp_index(m.palette, skinRamp, steps / 2), hair = sprite_ramp_index(m.palette, hairRamp, steps / 2);
+    const int face = sprite_ramp_index(m.palette, skinRamp, steps / 2),
+              hair = sprite_ramp_index(m.palette, hairRamp, steps / 2);
 
     // The head: an ellipse of `headW` pixels across, from row `top` to row `chin`, tested in doubled coordinates.
     const int top = std::max(2, n * 16 / 100), chin = n - 2, H = chin - top + 1;
     const int headW = std::max(4, (n - 2) * in.i("width") / 100);
-    const std::int64_t A = headW, B = H, ycD = top + chin;  // semi-axes in doubled units, the middle's row in doubled units
+    const std::int64_t A = headW, B = H,
+                       ycD = top + chin;  // semi-axes in doubled units, the middle's row in doubled units
     const auto inside = [&](int x, int y, int grow) {
         const std::int64_t dx = 2 * x - (n - 1), dy = 2 * y - ycD, a = A + grow, b = B + grow;
         return dx * dx * b * b + dy * dy * a * a < a * a * b * b;
@@ -180,8 +184,8 @@ SpriteMade make_face(const SpriteInput& in) {
         for (const int px : {x, n - 1 - x})
             if (m.grid.at(px, y) >= 0) m.grid.set(px, y, colour);
     };
-    const int eyeY = top + H * 42 / 100, eyeE = std::max(e0 + 1, headW * 17 / 100), ew = n >= 24 ? std::max(2, n / 12) : 1,
-              eh = n >= 32 ? 2 : 1;
+    const int eyeY = top + H * 42 / 100, eyeE = std::max(e0 + 1, headW * 17 / 100),
+              ew = n >= 24 ? std::max(2, n / 12) : 1, eh = n >= 32 ? 2 : 1;
     const int ink = ex.ink, iride = sprite_ramp_index(m.palette, irisRamp, steps / 2);
     for (int dy = 0; dy < eh; ++dy)
         for (int k = 0; k < ew; ++k) {
@@ -205,30 +209,41 @@ SpriteMade make_face(const SpriteInput& in) {
 
 const SpriteFamily kPlantFamily = {
     "plant",
-    "A branching plant grown by a turtle: a trunk that forks at every node into shorter, slightly turned children (a small "
-    "L-system with seeded jitter), leaves at the tips, some tips flowering. Wood, leaves and flowers each have their own ramp; "
+    "A branching plant grown by a turtle: a trunk that forks at every node into shorter, slightly turned children (a "
+    "small "
+    "L-system with seeded jitter), leaves at the tips, some tips flowering. Wood, leaves and flowers each have their "
+    "own ramp; "
     "the leaves are shaded from the upper left and the whole plant outlined.",
-    {sprite_int_param("size", 16, 96, 32, "Side of the picture in pixels (it is square); the plant grows from the middle of the bottom edge."),
+    {sprite_int_param(
+         "size", 16, 96, 32,
+         "Side of the picture in pixels (it is square); the plant grows from the middle of the bottom edge."),
      sprite_int_param("depth", 1, 6, 4, "Generations of forks: more of them is a bushier plant with finer twigs."),
      sprite_int_param("branching", 1, 3, 2, "Children at every fork (1 a wavering stem, 2 a tree, 3 a fan)."),
      sprite_int_param("spread", 1, 3, 2, "How far the children turn from their parent, in steps of 22.5 degrees."),
      sprite_int_param("flowers", 0, 100, 20, "Share of the tips that flower, in percent."),
-     sprite_int_param("flowerHue", -1, 359, -1, "Hue of the flowers in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it from the seed."),
+     sprite_int_param(
+         "flowerHue", -1, 359, -1,
+         "Hue of the flowers in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it from the seed."),
      sprite_shades_param(), sprite_outline_param(), sprite_shade_param()},
     &make_plant,
     &plant_dimensions};
 
 const SpriteFamily kFaceFamily = {
     "face",
-    "A face seen from the front, mirrored: a head shaped by `width`, skin in one of six tones, hair (none, short or long) with a "
-    "seeded fringe, eyes with an iris, brows, a nose and a mouth that smiles, frowns or stays flat. Shaded from the upper left and "
+    "A face seen from the front, mirrored: a head shaped by `width`, skin in one of six tones, hair (none, short or "
+    "long) with a "
+    "seeded fringe, eyes with an iris, brows, a nose and a mouth that smiles, frowns or stays flat. Shaded from the "
+    "upper left and "
     "outlined.",
     {sprite_int_param("size", 16, 64, 32, "Side of the picture in pixels (it is square)."),
      sprite_int_param("width", 55, 100, 78, "How wide the head is, in percent of the picture."),
-     sprite_enum_param("mood", {"happy", "neutral", "sad", "auto"}, "auto", "The mouth and the brows; auto lets the seed choose."),
+     sprite_enum_param("mood", {"happy", "neutral", "sad", "auto"}, "auto",
+                       "The mouth and the brows; auto lets the seed choose."),
      sprite_enum_param("hair", {"none", "short", "long", "auto"}, "auto", "The hair; auto lets the seed choose."),
      sprite_int_param("skin", -1, 5, -1, "Skin tone from 0 (lightest) to 5 (darkest); -1 takes it from the seed."),
-     sprite_int_param("hairHue", -1, 359, -1, "Hue of the hair in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it from the seed."),
+     sprite_int_param(
+         "hairHue", -1, 359, -1,
+         "Hue of the hair in degrees (0 pink-red, 90 yellow, 180 cyan, 270 blue); -1 takes it from the seed."),
      sprite_shades_param(), sprite_outline_param(), sprite_shade_param()},
     &make_face,
     &face_dimensions};

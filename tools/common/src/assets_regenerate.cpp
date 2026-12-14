@@ -289,9 +289,24 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
     // The groups: assets with a recipe, those with the same command and arguments together, in the order of assets.json.
     std::vector<Group> groups;
     std::map<std::string, std::size_t> byKey;
+    std::vector<std::string>
+        pendingCandidates;  // candidates of a review sheet nobody answered: their recipe draws the SLOT
     for (const auto& [rel, entry] : assetsJson.items()) {
         const Json recipe = recipe_of(entry);
         if (recipe.is_null()) continue;
+        if (const Json prov = entry.value("provenance", Json());
+            prov.is_object() && prov.value("candidate", Json()).is_object()) {
+            const std::string slot = prov["candidate"].value("slot", std::string());
+            if (rel == wanted)
+                fail("pending_candidate",
+                     "'" + rel + "' is a candidate waiting for a pick, and its recipe would write over '" + slot + "'.",
+                     "Pick first: assets.pick {\"slot\":\"" + slot +
+                         "\",\"n\":<number>} makes the chosen candidate the slot, and "
+                         "then assets.regenerate {\"path\":\"" +
+                         slot + "\"} remakes it.");
+            pendingCandidates.push_back(rel);
+            continue;
+        }
         const std::string key = recipe["command"].get<std::string>() + "\n" + recipe["args"].dump();
         auto [it, inserted] = byKey.emplace(key, groups.size());
         if (inserted) groups.push_back({recipe["command"].get<std::string>(), recipe["args"], recipe, {}, {}});
@@ -343,6 +358,12 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
 
     const bool single = !wanted.empty();
     Json regenerated = Json::array(), skipped = Json::array(), failed = Json::array(), would = Json::array();
+    for (const std::string& rel : pendingCandidates)
+        if (wanted.empty())
+            skipped.push_back(
+                Json::object({{"outputs", Json::array({rel})},
+                              {"reason", "a candidate waiting for assets.pick: its recipe would write over the slot, "
+                                         "so pick first (assets.pick {slot, n}), then regenerate the slot"}}));
     for (std::size_t gi : order) {
         const Group& g = groups[gi];
         const RecipeCheck check =
