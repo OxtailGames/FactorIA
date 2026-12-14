@@ -58,7 +58,42 @@ PhysicalSkySettings physical_sky_settings(const SceneSettings& ss) {
         finite_clamp(finite_clamp(ss.cloudWind.x, -1000.0f, 1000.0f, 0.0f) + sceneWind.x, -1000.0f, 1000.0f, 0.0f);
     s.windZ =
         finite_clamp(finite_clamp(ss.cloudWind.y, -1000.0f, 1000.0f, 0.0f) + sceneWind.z, -1000.0f, 1000.0f, 0.0f);
+    s.moonSizeDeg = finite_clamp(ss.skyMoonSize, 0.1f, 20.0f, 1.0f);
     return s;
+}
+
+SkyNight sky_night(const SceneSettings& ss) {
+    SkyNight n;
+    const double x = ss.skyMoonDirection.x, y = ss.skyMoonDirection.y, z = ss.skyMoonDirection.z;
+    const double len = std::sqrt(x * x + y * y + z * z);
+    if (std::isfinite(len) && len > 1.0e-6) {
+        n.moonDir[0] = float(x / len);
+        n.moonDir[1] = float(y / len);
+        n.moonDir[2] = float(z / len);
+    }  // else the default: below the horizon
+    n.moonPhase = finite_clamp(ss.skyMoonPhase, 0.0f, 1.0f, 0.5f);
+    n.stars = finite_clamp(ss.skyStars, 0.0f, 1.0f, 0.0f);
+    return n;
+}
+
+void sky_star_frame(double latitudeDeg, double northDeg, double hour, double dayOfYear, float axis[3], float* angle) {
+    const double deg = kPi / 180.0;
+    const double lat = std::isfinite(latitudeDeg) ? std::clamp(latitudeDeg, -90.0, 90.0) : 0.0;
+    const double north = std::isfinite(northDeg) ? northDeg : 0.0;
+    const double h = std::isfinite(hour) ? hour : 12.0;
+    const double doy = std::isfinite(dayOfYear) ? dayOfYear : 80.0;
+    // The celestial pole is the direction of a body at declination 90 degrees: up by the latitude, the rest towards north.
+    const double sl = std::sin(lat * deg), cl = std::cos(lat * deg), sn = std::sin(north * deg),
+                 cn = std::cos(north * deg);
+    axis[0] = float(-sn * cl);
+    axis[1] = float(sl);
+    axis[2] = float(-cn * cl);
+    // The sidereal angle: the sun's hour angle (15 degrees an hour from noon) plus where the sun stands among the stars (a turn a year,
+    // the equinox of day 80 at 0).
+    double a = 15.0 * (h - 12.0) + 360.0 * (doy - 80.0) / 365.25;
+    a = std::fmod(a, 360.0);
+    if (a < 0.0) a += 360.0;
+    *angle = float(a * deg);
 }
 
 SkyAir sky_air(double turbidity) {
@@ -196,7 +231,7 @@ std::uint64_t sky_env_key(const PhysicalSkyState& st) {
     return f.h;
 }
 
-SkyShaderParams sky_shader_params(const PhysicalSkyState& st, bool sunDisc) {
+SkyShaderParams sky_shader_params(const PhysicalSkyState& st, bool sunDisc, bool nightSky) {
     SkyShaderParams p{};
     const PhysicalSkySettings& s = st.s;
     const SkyAir air = sky_air(s.turbidity);
@@ -224,7 +259,26 @@ SkyShaderParams sky_shader_params(const PhysicalSkyState& st, bool sunDisc) {
     };
     p.v[4][0] = float(wrap(-double(s.windX) * t / cell));
     p.v[4][1] = float(wrap(-double(s.windZ) * t / cell));
-    p.v[4][3] = sunDisc ? 1.0f : 0.0f;
+    // The night: the moon is drawn when it is above the horizon (its disc and its halo reach a little below its centre), the stars
+    // when they have any brightness. A sun that stands where the moon does is the moon (see the header): no second disc there.
+    const SkyNight& n = st.night;
+    const float moonR = float(0.5 * double(s.moonSizeDeg) * kPi / 180.0);
+    const bool moonOn = nightSky && n.moonDir[1] > -(std::sin(moonR) + 0.01f);
+    const bool starsOn = nightSky && n.stars > 0.0f;
+    const float sunAsMoon = st.sunDir[0] * n.moonDir[0] + st.sunDir[1] * n.moonDir[1] + st.sunDir[2] * n.moonDir[2];
+    const bool sunIsMoon = moonOn && sunAsMoon > kSkySunIsMoonCos && n.moonPhase > kSkySunIsMoonPhase;
+    p.v[4][3] = sunDisc && !sunIsMoon ? 1.0f : 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        p.v[8][i] = n.moonDir[i];
+        p.v[9][i] = n.litFrom[i];
+        p.v[10][i] = n.starAxis[i];
+    }
+    p.v[8][3] = moonR;
+    p.v[9][3] = n.moonPhase;
+    p.v[10][3] = n.starAngle;
+    p.v[11][0] = starsOn ? n.stars : 0.0f;
+    p.v[11][1] = s.exposure;
+    p.v[11][2] = moonOn ? 1.0f : 0.0f;
     p.v[5][3] = float(air.mieScatter);
     p.v[6][0] = float(air.mieAbsorb);
     p.v[6][1] = float(air.mieG);

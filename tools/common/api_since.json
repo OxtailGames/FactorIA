@@ -906,6 +906,7 @@
     "SceneSettings.cloudWind": "0.33.0",
     "SceneSettings.skyMoonDirection": "unreleased",
     "SceneSettings.skyMoonPhase": "unreleased",
+    "SceneSettings.skyMoonSize": "unreleased",
     "SceneSettings.skyStars": "unreleased",
     "SceneSettings.wind": "unreleased",
     "SceneSettings.windGust": "unreleased",

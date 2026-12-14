@@ -5710,21 +5710,30 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "[0, 0] stands still. Only used with skyModel physical.")
         .field("skyMoonDirection", &SceneSettings::skyMoonDirection,
                "The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; "
-               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] "
-               "puts the moon below the "
-               "horizon. The sky does not draw the moon yet (a later milestone package); today it is data for "
-               "scripts.")
+               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] puts the moon below the "
+               "horizon, where it is not drawn. Physical sky only: it draws the moon disc and its halo there, hidden "
+               "below the horizon and behind thick clouds, with its terminator towards the sun (the sun of the "
+               "TimeOfDay when there is one, else the sun light). The moon's light on the scene is the moon Light the "
+               "TimeOfDay drives, not this field.")
         .field("skyMoonPhase", &SceneSettings::skyMoonPhase,
                "How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A "
-               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The sky does not "
-               "draw the moon yet.")
+               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The physical sky draws the moon's disc lit by this fraction (0 shows "
+               "only a faint earthshine disc, 1 a full disc), the lit side towards the sun.")
         .range(0, 1)
         .field("skyStars", &SceneSettings::skyStars,
                "Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes "
                "it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named "
-               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. The sky "
-               "does not draw the stars yet.")
+               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. Physical sky only: it draws a fixed "
+               "field of "
+               "stars (the same on every machine and in every frame, no textures) that fades with this value, with "
+               "the clouds and near the horizon. Under a TimeOfDay the field turns with the hours and the days of "
+               "the year about the celestial pole of its latitude and north; without one it stands still.")
         .range(0, 1)
+        .field("skyMoonSize", &SceneSettings::skyMoonSize,
+               "Physical sky: angular diameter of the moon disc in degrees, 0.1..20. 1 (default) is a little more than "
+               "the real moon (0.52), which is easy to see in a small window. The halo round it grows with it. Only "
+               "used with skyModel physical, and only when the moon is above the horizon (skyMoonDirection).")
+        .range(0.1f, 20)
         .field("volumetricFog", &SceneSettings::volumetricFog,
                "Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface "
                "behind each pixel (or volumetricDistance, in the sky). Lights with volumetric above 0 and the "

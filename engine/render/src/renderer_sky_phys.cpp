@@ -186,8 +186,8 @@ void PhysicalSky::update(Gpu& gpu, int slot, const PhysicalSkyState& st, int* dr
     ++viewBuilds_[slot];
 }
 
-void PhysicalSky::draw(Gpu& gpu, int slot, const PhysicalSkyState& st, bool sunDisc, const float* invViewProj,
-                       const float camPos[3], const TargetFormat* format) {
+void PhysicalSky::draw(Gpu& gpu, int slot, const PhysicalSkyState& st, bool sunDisc, bool nightSky,
+                       const float* invViewProj, const float camPos[3], const TargetFormat* format) {
     if (state_ <= 0) return;
     slot &= 1;
     gpu::CommandList& list = gpu.commands();  // the pass being drawn is open on it
@@ -204,7 +204,8 @@ void PhysicalSky::draw(Gpu& gpu, int slot, const PhysicalSkyState& st, bool sunD
     for (int i = 0; i < 3; ++i) vu.cam_pos[i] = camPos[i];
     list.set_uniforms(UB_skyphys_sky_vs_params, gpu::Range{&vu, sizeof(vu)});
     skyphys_sky_params_t fu{};
-    const SkyShaderParams p = sky_shader_params(st, sunDisc);
+    const SkyShaderParams p = sky_shader_params(st, sunDisc, nightSky);
+    static_assert(sizeof(fu.q) == sizeof(p.v), "the shader's block and the CPU's packing are the same size");
     std::memcpy(fu.q, p.v, sizeof(fu.q));
     list.set_uniforms(UB_skyphys_sky_params, gpu::Range{&fu, sizeof(fu)});
     list.draw(0, 3, 1);

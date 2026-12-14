@@ -2152,6 +2152,7 @@ struct SceneSettings {
     Vec3 skyMoonDirection{0, -1, 0};  // M109: unit vector from the ground to the moon (TimeOfDay writes it)
     float skyMoonPhase = 0.5f;        // M109: lit fraction of the moon's disc, 0 new .. 1 full
     float skyStars = 0.0f;            // M109: brightness of the stars, 0 = none .. 1 = all
+    float skyMoonSize = 1.0f;         // M109: angular diameter of the moon disc of the physical sky, degrees
     // The volumetric fog (M73.5): read only with volumetricFog on. The medium's colour is fogColor.
     bool volumetricFog = false;            // off = nothing changes
     float volumetricDensity = 0.02f;       // extinction per metre at the height base
