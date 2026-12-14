@@ -34,6 +34,20 @@ static bool is_dressed_driver(const World& world, Entity e) {
     return c && c->rt->dressed;
 }
 
+// The sort block of a Sprite that is a layer of a dressed CharacterAppearance (QuadItem::block), else 0. The layers are children at the
+// owner's position, so they share the owner's secondary key; the block keeps one character's layers together (a character at the same
+// y never interleaves) and in the order of their slots, which a position or a rotated or mirrored parent cannot change.
+static std::uint64_t dressed_layer_block(const World& world, Entity e) {
+    const Entity owner = world.parent(e);
+    if (owner == kNullEntity) return 0;
+    const CharacterAppearance* c = world.get<CharacterAppearance>(owner);
+    if (!c || !c->rt->dressed) return 0;
+    const auto& layers = c->rt->layers;
+    for (std::size_t i = 0; i < layers.size(); ++i)
+        if (layers[i].entity == e) return (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(i + 1);
+    return 0;
+}
+
 Color inherited_tint(const World& world, const Frame& f, Entity e) {
     if (!f.anyTint) return Color{1, 1, 1, 1};
     Color out{1, 1, 1, 1};
@@ -441,6 +455,7 @@ struct SpritePrep {
         0;  // > 0: a material with buffers draws the sprite's one quad this many times (sprite_buffer_draw.h)
     std::uint32_t slotIndex = 0;  // the Scene2D slot of the entity (Entity::index)
     bool share = false;           // the first drawing of a shareable Sprite: Scene2D keeps where its items end up
+    std::uint64_t block = 0;      // QuadItem::block: the layer of a dressed CharacterAppearance
 };
 
 // What drawing a Sprite had to report: gather_2d logs it afterwards, in the order of the sprites, so the warnings (each
@@ -483,6 +498,7 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     notes.pos = m.translation();
     list.begin_item(s.layer, secondary_key(f, m, !screen), tex, s.pixelArt ? SamplerKind::Nearest : SamplerKind::Linear,
                     s.blend, prep.clip);
+    if (prep.block) list.set_block(prep.block);
     if (!screen)
         list.set_motion_source(e.bits(),
                                m);  // M76-P1d: the velocity image follows the sprite's translation, rotation and scale
@@ -1262,6 +1278,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
         if (const SpriteAnimator* anim = world.get<SpriteAnimator>(e))
             p.pivot = sprite_effective_pivot(s, *anim, animator_plan(f, *anim, s.texture));
         p.slotIndex = e.index;
+        p.block = dressed_layer_block(world, e);
         if (sl.state == State::Todo) {
             if (camera_independent(world, e, screen, s.texture, p.lit ? s.normalMap : std::string(),
                                    s.materialParams) &&

@@ -44,7 +44,8 @@ private:
 };
 
 // The recoloured textures, shared by every entity of the engine, keyed by (picture, ramp, modification time of the picture).
-// Entries that no layer uses are dropped once there are more than kMaxCached of them (a count, never a clock).
+// The cache keeps up to kMaxCached textures. Past that, the ones no layer shows go, the least recently used first (a count of passes,
+// never a clock); a texture a layer shows is never dropped, so a scene that wears more than kMaxCached recoloured pictures keeps them all.
 class CharacterAppearanceCache {
 public:
     static constexpr std::size_t kMaxCached = 64;

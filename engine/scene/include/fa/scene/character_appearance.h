@@ -26,9 +26,13 @@ struct CharacterLayerState {
     std::string texture;     // what the child's Sprite shows: `sheet`, or the recoloured run-time texture "runtime:N"
     std::string recolorKey;  // "" = not recoloured; else the key of the cache entry `texture` came from
     Entity entity = kNullEntity;
-    int texW = 0, texH = 0;  // size of the picture `texture` shows, when known (the recoloured image is known from its pixels)
+    int texW = 0,
+        texH = 0;  // size of the picture `texture` shows, when known (the recoloured image is known from its pixels)
     bool sizeKnown = false;
     std::int64_t sheetMtime = -1;  // modification time of `sheet` when the layer was built (-1 = not looked at)
+    // The layer has a ramp and a cache to recolour with: its picture is looked at again when the file changes, also when the last
+    // recolour failed (recolorKey is then empty and the layer shows the sheet as drawn).
+    bool recolorWanted = false;
 };
 
 // What update_character_appearance keeps per CharacterAppearance. Never serialized.
@@ -39,10 +43,14 @@ struct CharacterAppearanceRuntime {
     bool kitTried = false;  // `kitPath` was looked at (loaded or failed)
     std::string kitPath;
     std::shared_ptr<const KitDoc> kit;  // null when the kit did not load (or is a rig kit)
-    std::string itemsKey, rampsKey;     // the component's `items` and `ramps` as text
+    Json itemsKey = Json::object(),
+         rampsKey = Json::object();  // the component's `items` and `ramps` when the layers were resolved
+    std::string kitStamp;            // the (time, size) of the kit file `kit` was loaded from
+    bool kitReloaded = false;        // the kit file changed: every layer's texture is made again at the next reconcile
     std::int32_t seed = 0;
     KitResolved resolved;
-    std::string failedStamp;  // the (time, size) of the kit file that last failed to load: it is not read again until it changes
+    std::string
+        failedStamp;  // the (time, size) of the kit file that last failed to load: it is not read again until it changes
     std::vector<CharacterLayerState> layers;  // back to front
     // True while at least one layer exists: the entity's own Sprite (the animator's driver) is then not drawn, the layers are.
     bool dressed = false;
@@ -63,11 +71,11 @@ const CharacterAppearanceStore& character_appearance_store(const World& world);
 
 // Dresses the entity from a character kit. Reflected as "CharacterAppearance".
 struct CharacterAppearance {
-    std::string kit;                  // project-relative path of the *.kit.json
-    Json items = Json::object();      // {slot: item}
-    Json ramps = Json::object();      // {slot: ramp name}
-    std::int32_t seed = 0;            // with no `items`: the character is kit_random(kit, seed); 0 = none
-    bool enabled = true;              // false: the layers are removed and the entity's own Sprite draws again
+    std::string kit;              // project-relative path of the *.kit.json
+    Json items = Json::object();  // {slot: item}
+    Json ramps = Json::object();  // {slot: ramp name}
+    std::int32_t seed = 0;        // with no `items`: the character is kit_random(kit, seed); 0 = none
+    bool enabled = true;          // false: the layers are removed and the entity's own Sprite draws again
     // The state of the system, shared with the table of the World: a copy of the component starts without one.
     std::shared_ptr<CharacterAppearanceRuntime> rt = std::make_shared<CharacterAppearanceRuntime>();
 
@@ -88,7 +96,8 @@ struct CharacterAppearance {
 
 // The appearance a CharacterAppearance asks for, before the kit's rules: `items` and `ramps` when `items` is not empty or `seed` is 0,
 // else kit_random(doc, seed) with the component's `ramps` on top. Entries that are not strings are left out and listed in `problems`.
-KitAppearance character_appearance_of(const CharacterAppearance& c, const KitDoc& doc, std::vector<std::string>* problems = nullptr);
+KitAppearance character_appearance_of(const CharacterAppearance& c, const KitDoc& doc,
+                                      std::vector<std::string>* problems = nullptr);
 
 // Registers CharacterAppearance (components.cpp, next to the other component groups).
 void register_character_appearance_components(TypeRegistry& registry);

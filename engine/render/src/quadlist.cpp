@@ -147,7 +147,7 @@ inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v, std::uint32_t fxRo
 
 void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batches, std::vector<float>* instOut,
                        std::vector<float>* motionOut, SpriteFxStream* fxOut) {
-    // seq is unique within a list and a NaN secondary key counts as +infinity (order_float), so the order is total:
+    // seq is unique within a list (and block only refines it) and a NaN secondary key counts as +infinity (order_float), so the order is total:
     // any correct sort gives this one.
     rjobs::stable_sort(
         "render.sort_quads", items,
@@ -155,6 +155,7 @@ void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batch
             if (a.layer != b.layer) return a.layer < b.layer;
             const float sa = rjobs::order_float(a.secondary), sb = rjobs::order_float(b.secondary);
             if (sa != sb) return sa > sb;
+            if (a.block != b.block) return a.block < b.block;
             return a.seq < b.seq;
         },
         kParallelSortItems, kSortGrain);

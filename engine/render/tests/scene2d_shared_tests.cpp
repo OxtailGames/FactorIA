@@ -4,11 +4,14 @@
 // by item and vertex by vertex, and must build each entity once.
 #include "test_util.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "fa/core/jobs.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/components.h"
 #include "fa/scene/tilemap.h"
 #include "render_internal.h"
@@ -580,4 +583,65 @@ TEST_CASE("QuadList::append_items copies a range of items with its vertices and 
     // An empty range changes nothing and answers the end of the list.
     CHECK(other.append_items(src, 0, 0) == 1);
     CHECK(other.items.size() == 1);
+}
+
+// The layers of a dressed CharacterAppearance are drawn as a block in the order of their slots: two characters at the same y (or at y
+// that differ by a hair) never interleave, and a rotated or mirrored parent does not reverse the order. The layers are made here by hand
+// (what update_character_appearance does is tested in the runtime module), created in an order that is not their rank.
+TEST_CASE("Scene2D: the layers of a dressed character are drawn together, in the order of their slots") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = camera_entity(w, "cam", {0, 0, 0});
+    struct Spot {
+        Vec3 at;
+        float roll = 0;
+        float flipY = 1;
+    };
+    // Character k has layers of width 10k+1, 10k+2, 10k+3 (rank 0, 1, 2): a quad's width says which layer it is.
+    const Spot spots[] = {{{0, 0, 0}},         {{0, 0, 0}},
+                          {{30, 0.001f, 0}},   {{-30, 0, 0}, 180.0f, 1},
+                          {{60, 0, 0}, 0, -1}, {{90, 0, 0}, 180.0f, -1}};
+    int k = 0;
+    for (const Spot& sp : spots) {
+        ++k;
+        Entity owner = make(w, "owner", sp.at);
+        w.add<Sprite>(owner).size = {4, 4};
+        Transform& t = *w.get<Transform>(owner);
+        t.rotation.z = sp.roll;
+        t.scale.y = sp.flipY;
+        CharacterAppearance& c = w.add<CharacterAppearance>(owner);
+        c.rt->dressed = true;
+        c.rt->layers.resize(3);
+        for (int rank : {2, 0, 1}) {  // created back to front is NOT the rank
+            Entity layer = make(w, "layer", {0, 0, 0});
+            Sprite& s = w.add<Sprite>(layer);
+            s.size = {float(10 * k + rank + 1), 8};
+            w.set_parent(layer, owner);
+            c.rt->layers[std::size_t(rank)].entity = layer;
+        }
+    }
+    Rig rig(g);
+    Run run;
+    gather_all(w, rig, {ortho(cam, {0, 0}, 200, 90)}, true, run);
+    QuadList& list = run.frames[0].world;
+    REQUIRE(list.items.size() == 18);  // the owners' own Sprites are not drawn
+    std::vector<Vertex2D> out;
+    std::vector<QuadBatch> batches;
+    list.flatten(out, batches);  // sorts list.items in place
+    std::vector<int> order;      // the widths, in drawing order
+    for (const QuadItem& it : list.items) {
+        float lo = 1e9f, hi = -1e9f;
+        for (std::uint32_t v = 0; v < 4; ++v) {
+            lo = std::min(lo, list.raw[it.firstVert + v].x);
+            hi = std::max(hi, list.raw[it.firstVert + v].x);
+        }
+        order.push_back(int(std::lround(hi - lo)));
+    }
+    std::vector<int> runs;  // the character of each run of the order
+    for (int width : order)
+        if (runs.empty() || runs.back() != width / 10) runs.push_back(width / 10);
+    CHECK(runs.size() == 6);  // one run per character: nobody interleaves
+    for (std::size_t i = 0; i + 1 < order.size(); ++i)
+        if (order[i] / 10 == order[i + 1] / 10) CHECK(order[i] < order[i + 1]);  // back to front within a character
 }

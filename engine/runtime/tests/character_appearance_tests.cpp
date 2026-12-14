@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -110,6 +111,19 @@ void step(World& w, CharacterAppearanceCache* cache = nullptr, float dt = 0.1f) 
     w.flush();
 }
 
+// A file that changed on disk: its time moves `seconds` into the future (a file system with a coarse clock would not tell two writes apart).
+void bump(const KitProject& p, const char* rel, int seconds) {
+    std::error_code ec;
+    stdfs::last_write_time(p.dir / rel, stdfs::file_time_type::clock::now() + std::chrono::seconds(seconds), ec);
+    REQUIRE_FALSE(ec);
+}
+
+// One pass that also looks at the files (what the engine does once per frame).
+void look(World& w, CharacterAppearanceCache* cache = nullptr) {
+    update_character_appearance(w, cache, true);
+    w.flush();
+}
+
 Entity layer(const World& w, Entity root, const std::string& slot) {
     for (Entity c : w.children(root))
         if (w.info(c).name == slot) return c;
@@ -125,7 +139,12 @@ std::vector<std::string> layer_names(const World& w, Entity root) {
 struct FakeHost final : CharacterTextureHost {
     std::vector<Image> made;
     std::vector<std::string> destroyed;
-    std::string create_texture(const Image& image, std::string*) override {
+    bool fail = false;  // the renderer refuses the next textures
+    std::string create_texture(const Image& image, std::string* error) override {
+        if (fail) {
+            if (error) *error = "the fake renderer refuses the texture.";
+            return {};
+        }
         made.push_back(image);
         return "runtime:" + std::to_string(made.size());
     }
@@ -134,7 +153,8 @@ struct FakeHost final : CharacterTextureHost {
 
 }  // namespace
 
-TEST_CASE("character appearance: one child sprite per visible slot, behind to front, named after the slot, never saved") {
+TEST_CASE(
+    "character appearance: one child sprite per visible slot, behind to front, named after the slot, never saved") {
     KitProject p;
     World w;
     const Entity hero = make_hero(w, "hero", Json::parse(R"({"hair":"hair_short","hat":"","cape":"cloak"})"));
@@ -143,12 +163,13 @@ TEST_CASE("character appearance: one child sprite per visible slot, behind to fr
     CHECK(layer_names(w, hero) == std::vector<std::string>{"cape", "body", "hair"});
     const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(hero)->rt;
     REQUIRE(rt.layers.size() == 3);
+    CHECK(rt.layers[0].slot ==
+          "cape");  // rt.layers is the order of the slots, back to front: what the renderer sorts by
     CHECK(rt.dressed);
-    float lastY = 1.0f;
     for (const CharacterLayerState& l : rt.layers) {
         const Transform* t = w.get<Transform>(l.entity);
-        CHECK(t->position.y < lastY);  // each layer is a little lower in y: the renderer draws a lower y on top
-        lastY = t->position.y;
+        CHECK(t->position ==
+              Vec3{0, 0, 0});  // every layer sits on the owner: the renderer orders them by the slot's rank
         CHECK(w.info(l.entity).streamedProxy);
         CHECK(w.get<Sprite>(l.entity)->texture == l.sheet);
     }
@@ -218,7 +239,8 @@ TEST_CASE("character appearance: the same seed makes the same character, with no
     for (std::size_t i = 0; i < ra.layers.size(); ++i) CHECK(ra.layers[i].item == expect.layers[i].item);
 }
 
-TEST_CASE("character appearance: every layer follows the frame of the animator, also after an item changes in the middle of a clip") {
+TEST_CASE("character appearance: every layer follows the frame of the animator, also after an item changes in the "
+          "middle of a clip") {
     KitProject p;
     World w;
     const Entity hero = make_hero(w, "hero", Json::parse(R"({"hair":"hair_long"})"));
@@ -244,7 +266,8 @@ TEST_CASE("character appearance: every layer follows the frame of the animator, 
     // A clip the game switches to is followed too: the idle clip has one frame.
     REQUIRE(sprite_animator_play(w, hero, "idle").ok());
     step(w);
-    for (const char* slot : {"body", "hair", "cape"}) CHECK(w.get<Sprite>(layer(w, hero, slot))->region.x == doctest::Approx(0.0f));
+    for (const char* slot : {"body", "hair", "cape"})
+        CHECK(w.get<Sprite>(layer(w, hero, slot))->region.x == doctest::Approx(0.0f));
 }
 
 TEST_CASE("character appearance: a ramp recolours the picture pixel by pixel, once, shared by every entity") {
@@ -262,7 +285,10 @@ TEST_CASE("character appearance: a ramp recolours the picture pixel by pixel, on
         const Image& img = host.made[0];
         REQUIRE(img.width == 8);
         // Black pixels take the first colour of the ramp, white ones the last; the transparent pixel and every alpha stay.
-        auto px = [&](int x, int y) { return std::array<int, 4>{img.rgba[(y * 8 + x) * 4], img.rgba[(y * 8 + x) * 4 + 1], img.rgba[(y * 8 + x) * 4 + 2], img.rgba[(y * 8 + x) * 4 + 3]}; };
+        auto px = [&](int x, int y) {
+            return std::array<int, 4>{img.rgba[(y * 8 + x) * 4], img.rgba[(y * 8 + x) * 4 + 1],
+                                      img.rgba[(y * 8 + x) * 4 + 2], img.rgba[(y * 8 + x) * 4 + 3]};
+        };
         CHECK(px(1, 0) == std::array<int, 4>{0x10, 0x20, 0x30, 255});
         CHECK(px(6, 1) == std::array<int, 4>{0xa0, 0xb0, 0xc0, 255});
         CHECK(px(0, 0)[3] == 0);
@@ -286,7 +312,8 @@ TEST_CASE("character appearance: a ramp recolours the picture pixel by pixel, on
 TEST_CASE("character appearance: without a renderer the layers exist and show the pictures as drawn") {
     KitProject p;
     World w;
-    const Entity hero = make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+    const Entity hero =
+        make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
     step(w, nullptr);
     REQUIRE_FALSE(layer(w, hero, "hair").is_null());
     CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "hair_short.png");
@@ -340,10 +367,11 @@ TEST_CASE("character appearance: problems leave the entity drawing its own sprit
 TEST_CASE("character appearance: the running engine dresses the entity on the fixed step and in the settle pass") {
     KitProject p;
     const stdfs::path& dir = p.dir;
-    REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
-                           R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+    REQUIRE(
+        fs::write_text((dir / "factoria.json").generic_string(),
+                       R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
                                "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
-                .ok());
+            .ok());
     REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(),
                            R"({"format":"factoria.scene/1","entities":[
       {"id":"cam","components":{"Camera":{}}},
@@ -369,4 +397,122 @@ TEST_CASE("character appearance: the running engine dresses the entity on the fi
     CHECK(hair->region.x == doctest::Approx(float(anim->frame) * 2.0f));
     CHECK(save_scene(w).dump().find("hero_hair") == std::string::npos);
     e.shutdown();
+}
+
+TEST_CASE(
+    "character appearance: a kit that changes on disk is read again, and an item whose sheet changed is rebuilt") {
+    KitProject p;
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    const Entity hero =
+        make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+    step(w, &cache);
+    REQUIRE(host.made.size() == 1);
+    const Entity hair = layer(w, hero, "hair");
+    // Nobody touched the files: looking at them again rebuilds nothing.
+    look(w, &cache);
+    CHECK(host.made.size() == 1);
+    CHECK(layer(w, hero, "hair") == hair);
+    // The same item id and the same ramp name, with other colours: the layer is recoloured with the new ones.
+    std::string kit = kKit;
+    kit.replace(kit.find("#102030"), 7, "#ff0000");
+    REQUIRE(fs::write_text("hero.kit.json", kit).ok());
+    bump(p, "hero.kit.json", 10);
+    look(w, &cache);
+    REQUIRE(host.made.size() == 2);
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:2");
+    CHECK(host.made[1].rgba[1 * 4] == 0xff);  // the first colour of the ramp is now red
+    // The item names another sheet: its layer shows that picture, with no change of the item id or the ramp.
+    kit = kKit;
+    kit.replace(kit.find("hair_short.png"), 14, "cloak.png");
+    REQUIRE(fs::write_text("hero.kit.json", kit).ok());
+    bump(p, "hero.kit.json", 20);
+    look(w, &cache);
+    CHECK(layer(w, hero, "hair") == hair);
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture != "runtime:2");
+    CHECK(w.get<CharacterAppearance>(hero)->rt->layers[1].sheet == "cloak.png");
+    // No ramp on that layer: the sheet as drawn.
+    w.get<CharacterAppearance>(hero)->ramps = Json::object();
+    step(w, &cache);
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "cloak.png");
+}
+
+TEST_CASE("character appearance: a recoloured picture that changes on disk is recoloured again") {
+    KitProject p;
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    const Entity hero =
+        make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+    step(w, &cache);
+    REQUIRE(host.made.size() == 1);
+    CHECK(host.made[0].rgba[1 * 4] == 0x10);
+    // The artist saves a lighter hair: every pixel is white.
+    Image white;
+    white.width = 8;
+    white.height = 2;
+    white.rgba.assign(8 * 2 * 4, 255);
+    const auto png = encode_png(white);
+    REQUIRE(fs::write_bytes("hair_short.png", png.data(), png.size()).ok());
+    bump(p, "hair_short.png", 10);
+    step(w, &cache);  // the fixed step does not look at files
+    CHECK(host.made.size() == 1);
+    look(w, &cache);
+    REQUIRE(host.made.size() == 2);
+    CHECK(host.made[1].rgba[1 * 4] == 0xa0);  // white takes the last colour of the ramp
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:2");
+}
+
+TEST_CASE("character appearance: a recolour that failed is tried again when the picture changes, and said again if it "
+          "fails again") {
+    KitProject p;
+    World w;
+    FakeHost host;
+    host.fail = true;
+    CharacterAppearanceCache cache(&host);
+    const Entity hero =
+        make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+    step(w, &cache);
+    const CharacterAppearanceRuntime& rt = *w.get<CharacterAppearance>(hero)->rt;
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "hair_short.png");  // the picture as drawn
+    CHECK(rt.warned.size() == 1);
+    // The file did not change: no retry, no second message.
+    for (int i = 0; i < 3; ++i) look(w, &cache);
+    CHECK(rt.warned.size() == 1);
+    CHECK(host.made.empty());
+    // The file changes and the renderer refuses again: the message is said again (it names another state of the file).
+    bump(p, "hair_short.png", 10);
+    look(w, &cache);
+    CHECK(rt.warned.size() == 2);
+    // The file changes once more and now it works.
+    host.fail = false;
+    bump(p, "hair_short.png", 20);
+    look(w, &cache);
+    REQUIRE(host.made.size() == 1);
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:1");
+}
+
+TEST_CASE("character appearance: the textures nobody wears go oldest first past the cap, the ones worn never") {
+    KitProject p;
+    World w;
+    FakeHost host;
+    CharacterAppearanceCache cache(&host);
+    // 70 different ramp colours of the same picture: 70 textures, one worn at a time by one character.
+    const Entity hero =
+        make_hero(w, "hero", Json::parse(R"({"hair":"hair_short"})"), Json::parse(R"({"hair":"brown"})"));
+    for (int i = 0; i < 70; ++i) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%02x0000", i);
+        std::string kit = kKit;
+        kit.replace(kit.find("#102030"), 7, hex);
+        REQUIRE(fs::write_text("hero.kit.json", kit).ok());
+        bump(p, "hero.kit.json", 10 + i);
+        look(w, &cache);
+    }
+    CHECK(host.made.size() == 70);
+    CHECK(cache.entries() == CharacterAppearanceCache::kMaxCached);  // the 64 most recent, the worn one among them
+    CHECK(host.destroyed.size() == 6);
+    CHECK(host.destroyed[0] == "runtime:1");  // the oldest went first
+    CHECK(w.get<Sprite>(layer(w, hero, "hair"))->texture == "runtime:70");
 }

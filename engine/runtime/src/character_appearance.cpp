@@ -34,11 +34,26 @@ CharacterAppearanceCache::~CharacterAppearanceCache() {
 struct CharacterAppearanceSystem {
     // The largest side of a run-time texture (Renderer::create_runtime_texture refuses more): checked before the pixels are made.
     static constexpr int kMaxSide = 4096;
-    // Layers of one character are ordered by a tiny offset of their local y (the renderer sorts equal layers by y, lower y on top).
-    static constexpr float kRankStep = 0.01f;
 
-    static void warn_once(World& world, CharacterAppearanceRuntime& rt, Entity e, const std::string& message) {
-        if (rt.warned.insert(message).second)
+    // The (time, size) of a file, looked at once per pass: a hundred characters of one kit stat its files once, not a hundred times.
+    struct FileStamp {
+        std::int64_t mtime = 0;
+        std::string text;  // "mtime:size"
+    };
+    using StampMemo = std::unordered_map<std::string, FileStamp>;
+    static const FileStamp& stamp_of(StampMemo& memo, const std::string& path) {
+        auto it = memo.find(path);
+        if (it != memo.end()) return it->second;
+        FileStamp s;
+        s.mtime = fs::modified_time(path);
+        s.text = std::to_string(s.mtime) + ":" + std::to_string(fs::file_size(path));
+        return memo.emplace(path, std::move(s)).first->second;
+    }
+
+    // `again`: a text that, when it changes, says the message again (the stamp of the file that failed).
+    static void warn_once(World& world, CharacterAppearanceRuntime& rt, Entity e, const std::string& message,
+                          const std::string& again = std::string()) {
+        if (rt.warned.insert(again.empty() ? message : message + "\n" + again).second)
             FA_WARN("scene", "entity '{}': CharacterAppearance: {}", world.id_of(e), message);
     }
 
@@ -48,7 +63,8 @@ struct CharacterAppearanceSystem {
 
     static void clear_layers(World& world, CharacterAppearanceRuntime& rt) {
         for (const CharacterLayerState& l : rt.layers)
-            if (!l.entity.is_null() && world.alive(l.entity) && !world.pending_destroy(l.entity)) world.destroy(l.entity);
+            if (!l.entity.is_null() && world.alive(l.entity) && !world.pending_destroy(l.entity))
+                world.destroy(l.entity);
         rt.layers.clear();
         rt.dressed = false;
         rt.built = false;
@@ -70,8 +86,8 @@ struct CharacterAppearanceSystem {
             }
             Image img = std::move(*loaded);
             if (img.empty() || img.width > kMaxSide || img.height > kMaxSide) {
-                why = std::format("the picture '{}' is {}x{} pixels and a recoloured picture can be at most {}x{}.", sheet,
-                                  img.width, img.height, kMaxSide, kMaxSide);
+                why = std::format("the picture '{}' is {}x{} pixels and a recoloured picture can be at most {}x{}.",
+                                  sheet, img.width, img.height, kMaxSide, kMaxSide);
                 return false;
             }
             // Pixel art has few colours: each distinct one is converted once.
@@ -99,7 +115,8 @@ struct CharacterAppearanceSystem {
                 return false;
             }
             ++cache.recolors_;
-            it = cache.entries_.emplace(key, CharacterAppearanceCache::Entry{std::move(id), img.width, img.height, 0}).first;
+            it = cache.entries_.emplace(key, CharacterAppearanceCache::Entry{std::move(id), img.width, img.height, 0})
+                     .first;
         }
         it->second.lastUse = cache.pass_;
         out.texture = it->second.texture;
@@ -111,24 +128,28 @@ struct CharacterAppearanceSystem {
     }
 
     // Gives `l` the texture of its item: the recoloured one when it has a ramp, else the sheet.
-    static void build_texture(World& world, CharacterAppearanceCache* cache, CharacterAppearanceRuntime& rt, Entity owner,
-                              const KitItem& item, const std::string& rampName, CharacterLayerState& l) {
+    static void build_texture(World& world, CharacterAppearanceCache* cache, CharacterAppearanceRuntime& rt,
+                              Entity owner, const KitItem& item, const std::string& rampName, CharacterLayerState& l) {
         l.sheet = item.sheet;
         l.texture = item.sheet;
         l.recolorKey.clear();
         l.sizeKnown = false;
         l.sheetMtime = -1;
+        l.recolorWanted = false;
         if (rampName.empty() || !cache) return;
         const KitRamp* ramp = nullptr;
         for (const KitRamp& r : item.ramps)
             if (r.name == rampName) ramp = &r;
         if (!ramp) return;  // kit_resolve has already said so
         l.sheetMtime = fs::modified_time(item.sheet);
+        l.recolorWanted = true;  // also after a failure: the file is looked at again when it changes
         std::string why;
         if (!recolor(world, *cache, item.sheet, *ramp, l.sheetMtime, l, why) && !why.empty())
             warn_once(world, rt, owner,
-                      std::format("cannot recolour '{}' of item '{}' with ramp '{}': {} The layer shows the picture as drawn.",
-                                  item.sheet, item.id, rampName, why));
+                      std::format(
+                          "cannot recolour '{}' of item '{}' with ramp '{}': {} The layer shows the picture as drawn.",
+                          item.sheet, item.id, rampName, why),
+                      std::to_string(l.sheetMtime));  // said again when the file changes and fails again
     }
 
     // The frame of the owner's animator on every layer.
@@ -137,10 +158,11 @@ struct CharacterAppearanceSystem {
         if (!rs) return;
         const SpriteAnimator* anim = world.get<SpriteAnimator>(owner);
         SpriteAnimPlan plan;
-        if (anim) plan = resolve_sprite_animator(*anim, rs->texture, rs->texture.empty() ? nullptr : assets::sheet(rs->texture));
+        if (anim)
+            plan =
+                resolve_sprite_animator(*anim, rs->texture, rs->texture.empty() ? nullptr : assets::sheet(rs->texture));
         const Vec2 pivot = anim ? sprite_effective_pivot(*rs, *anim, plan) : rs->pivot;
-        for (std::size_t i = 0; i < rt.layers.size(); ++i) {
-            CharacterLayerState& l = rt.layers[i];
+        for (CharacterLayerState& l : rt.layers) {
             if (!layer_alive(world, l)) continue;
             Sprite* s = world.get<Sprite>(l.entity);
             if (!s) continue;
@@ -164,10 +186,23 @@ struct CharacterAppearanceSystem {
             s->safeArea = rs->safeArea;
             s->lit = rs->lit;
             s->lightLayers = rs->lightLayers;
+            // The look of the owner's sprite goes to every layer. NOT copied: the pictures laid out like the BASE sheet (normalMap,
+            // heightMap, emissiveMap), which do not fit the sheet of an item; normalFrom "sprite" makes the normals from each layer's own picture.
+            s->material = rs->material;
+            s->materialParams = rs->materialParams;
+            s->emissive = rs->emissive;
+            s->emissiveIntensity = rs->emissiveIntensity;
+            s->rimColor = rs->rimColor;
+            s->rimIntensity = rs->rimIntensity;
+            s->rimWidth = rs->rimWidth;
+            s->normalFrom = rs->normalFrom;
+            s->normalStrength = rs->normalStrength;
+            // Every layer sits on the owner (local 0). Their order is not in their position: the renderer draws the layers of one
+            // character as a block, by the slot's rank (scene2d.cpp, dressed_layer_block), so rotation, a negative scale or another
+            // character at the same y never change it.
             if (Transform* t = world.get<Transform>(l.entity)) {
-                // Later layers are in front: equal Sprite.layer sorts by y, and a lower y draws on top.
-                const float y = -kRankStep * float(i);
-                if (t->position.x != 0.0f || t->position.y != y || t->position.z != 0.0f) t->position = Vec3{0, y, 0};
+                if (t->position.x != 0.0f || t->position.y != 0.0f || t->position.z != 0.0f)
+                    t->position = Vec3{0, 0, 0};
             }
         }
     }
@@ -187,7 +222,10 @@ struct CharacterAppearanceSystem {
                 l = std::move(*old);
                 old->entity = kNullEntity;  // handed over: clear_unused below must not destroy it
             }
-            if (!reuse || l.item != d.item || l.ramp != d.ramp) build_texture(world, cache, rt, owner, *item, d.ramp, l);
+            // A changed item or ramp, a sheet that the kit now names differently (hot reload), or a kit file that was reloaded (its ramp
+            // colours may have changed under the same names).
+            if (!reuse || l.item != d.item || l.ramp != d.ramp || l.sheet != item->sheet || rt.kitReloaded)
+                build_texture(world, cache, rt, owner, *item, d.ramp, l);
             l.slot = d.slot;
             l.item = d.item;
             l.ramp = d.ramp;
@@ -204,18 +242,20 @@ struct CharacterAppearanceSystem {
             if (!gone.entity.is_null() && world.alive(gone.entity) && !world.pending_destroy(gone.entity))
                 world.destroy(gone.entity);
         rt.layers = std::move(next);
+        rt.kitReloaded = false;
         rt.dressed = !rt.layers.empty();
     }
 
     // The kit of `c`: the loaded one, or null (said once). `changed` is set when the layers must be resolved again.
-    static void load(World& world, const CharacterAppearance& c, CharacterAppearanceRuntime& rt, Entity e, bool checkFiles,
-                     bool& changed) {
+    static void load(World& world, const CharacterAppearance& c, CharacterAppearanceRuntime& rt, Entity e,
+                     bool checkFiles, StampMemo& memo, bool& changed) {
         const bool first = !rt.kitTried || rt.kitPath != c.kit;
         if (!first && !checkFiles) return;  // the kit is looked at again once per frame (checkFiles), not in every step
         if (first) {
             rt.kitTried = true;
             rt.kitPath = c.kit;
             rt.failedStamp.clear();
+            rt.kitStamp.clear();
             if (rt.kit) changed = true;
             rt.kit.reset();
         }
@@ -225,8 +265,9 @@ struct CharacterAppearanceSystem {
                       "animation/ANIMATION_KITS.md).");
             return;
         }
-        const std::string stamp = std::to_string(fs::modified_time(c.kit)) + ":" + std::to_string(fs::file_size(c.kit));
-        if (!rt.failedStamp.empty() && rt.failedStamp == stamp) return;  // the same broken file: said already
+        const std::string& stamp = stamp_of(memo, c.kit).text;
+        // The file is the one that was loaded (or the one that failed, said already): nothing to read, load_kit is not called.
+        if (!first && (stamp == rt.kitStamp || stamp == rt.failedStamp)) return;
         std::vector<KitIssue> issues;
         auto loaded = load_kit(c.kit, &issues);
         if (!loaded) {
@@ -237,57 +278,63 @@ struct CharacterAppearanceSystem {
             return;  // an earlier good kit (rt.kit) keeps dressing the character
         }
         rt.failedStamp.clear();
+        rt.kitStamp = stamp;
         if ((*loaded)->mode == KitMode::Rig) {
             warn_once(world, rt, e,
-                      std::format("the kit \"{}\" is a rig kit (mode \"rig\"): dressing rigs comes in a later step of M106.4, "
-                                  "so nothing is dressed. Use a kit of mode \"frames\" for now.",
-                                  c.kit));
+                      std::format(
+                          "the kit \"{}\" is a rig kit (mode \"rig\"): dressing rigs comes in a later step of M106.4, "
+                          "so nothing is dressed. Use a kit of mode \"frames\" for now.",
+                          c.kit));
             if (rt.kit) changed = true;
             rt.kit.reset();
             return;
         }
         if (rt.kit != *loaded) {
+            if (rt.kit) rt.kitReloaded = true;
             rt.kit = *loaded;
             changed = true;
         }
     }
 
     static void update_entity(World& world, CharacterAppearanceCache* cache, Entity e, CharacterAppearance& c,
-                              CharacterAppearanceRuntime& rt, bool checkFiles) {
+                              CharacterAppearanceRuntime& rt, bool checkFiles, StampMemo& memo) {
         bool changed = !rt.built;
-        load(world, c, rt, e, checkFiles, changed);
+        load(world, c, rt, e, checkFiles, memo, changed);
         if (!rt.kit) {
             if (rt.dressed || !rt.layers.empty()) clear_layers(world, rt);
             return;
         }
         const Sprite* rs = world.get<Sprite>(e);
         if (!rs) {
-            warn_once(world, rt, e,
-                      std::format("the entity has no Sprite, so it has no animator to follow and nothing is dressed. Add a Sprite "
-                                  "whose texture is the kit's base sheet (\"{}\") and, to play clips, a SpriteAnimator.",
-                                  rt.kit->sheet));
+            warn_once(
+                world, rt, e,
+                std::format(
+                    "the entity has no Sprite, so it has no animator to follow and nothing is dressed. Add a Sprite "
+                    "whose texture is the kit's base sheet (\"{}\") and, to play clips, a SpriteAnimator.",
+                    rt.kit->sheet));
             if (!rt.layers.empty()) clear_layers(world, rt);
             return;
         }
         if (fs::normalize(rs->texture) != fs::normalize(rt.kit->sheet))
-            warn_once(world, rt, e,
-                      std::format("Sprite.texture is \"{}\" but the kit's base sheet is \"{}\": the clips and the grid of the layers "
-                                  "come from the sheet of Sprite.texture, so set it to the kit's sheet.",
-                                  rs->texture, rt.kit->sheet));
-        const std::string itemsKey = c.items.dump(), rampsKey = c.ramps.dump();
-        if (itemsKey != rt.itemsKey || rampsKey != rt.rampsKey || c.seed != rt.seed) {
-            rt.itemsKey = itemsKey;
-            rt.rampsKey = rampsKey;
+            warn_once(
+                world, rt, e,
+                std::format(
+                    "Sprite.texture is \"{}\" but the kit's base sheet is \"{}\": the clips and the grid of the layers "
+                    "come from the sheet of Sprite.texture, so set it to the kit's sheet.",
+                    rs->texture, rt.kit->sheet));
+        if (c.items != rt.itemsKey || c.ramps != rt.rampsKey || c.seed != rt.seed) {
+            rt.itemsKey = c.items;
+            rt.rampsKey = c.ramps;
             rt.seed = c.seed;
             changed = true;
         }
         // A layer entity that was destroyed by someone else (a script) is made again.
         for (const CharacterLayerState& l : rt.layers)
             if (!layer_alive(world, l)) changed = true;
-        // A picture that was recoloured and has changed on disk is recoloured again.
+        // A picture that was recoloured, or that failed to be (recolorWanted), and has changed on disk is recoloured again.
         if (checkFiles && cache)
             for (CharacterLayerState& l : rt.layers)
-                if (!l.recolorKey.empty() && fs::modified_time(l.sheet) != l.sheetMtime) {
+                if (l.recolorWanted && stamp_of(memo, l.sheet).mtime != l.sheetMtime) {
                     l.item.clear();  // the layer is built again below
                     changed = true;
                 }
@@ -306,6 +353,7 @@ struct CharacterAppearanceSystem {
     static void run(World& world, CharacterAppearanceCache* cache, bool checkFiles) {
         CharacterAppearanceStore& store = character_appearance_store(world);
         if (cache) ++cache->pass_;
+        StampMemo memo;  // the files looked at in this pass
         // A state only the store holds belongs to a component that was removed (or whose entity went): its layers go.
         for (std::size_t i = 0; i < store.all.size();) {
             if (store.all[i].use_count() > 1) {
@@ -329,25 +377,29 @@ struct CharacterAppearanceSystem {
                 continue;
             }
             if (!world.active_in_hierarchy(e)) continue;  // the layers are its children: they are off with it
-            update_entity(world, cache, e, *c, rt, checkFiles);
+            update_entity(world, cache, e, *c, rt, checkFiles, memo);
         }
         if (!cache) return;
-        // The textures a layer shows stay; the others go when there are more than kMaxCached.
+        // The textures a layer shows stay. Past kMaxCached the others go, the least recently used first.
         for (const auto& rtp : store.all)
             for (const CharacterLayerState& l : rtp->layers)
                 if (!l.recolorKey.empty()) {
                     auto it = cache->entries_.find(l.recolorKey);
                     if (it != cache->entries_.end()) it->second.lastUse = cache->pass_;
                 }
-        if (cache->entries_.size() > CharacterAppearanceCache::kMaxCached)
-            for (auto it = cache->entries_.begin(); it != cache->entries_.end();) {
-                if (it->second.lastUse == cache->pass_) {
-                    ++it;
-                    continue;
-                }
+        if (cache->entries_.size() > CharacterAppearanceCache::kMaxCached) {
+            std::vector<std::pair<std::uint64_t, std::string>>
+                idle;  // (last pass that used it, key): a total order, no clock
+            for (const auto& [key, entry] : cache->entries_)
+                if (entry.lastUse != cache->pass_) idle.emplace_back(entry.lastUse, key);
+            std::sort(idle.begin(), idle.end());
+            for (const auto& [use, key] : idle) {
+                if (cache->entries_.size() <= CharacterAppearanceCache::kMaxCached) break;
+                auto it = cache->entries_.find(key);
                 if (cache->host_) cache->host_->destroy_texture(it->second.texture);
-                it = cache->entries_.erase(it);
+                cache->entries_.erase(it);
             }
+        }
     }
 };
 

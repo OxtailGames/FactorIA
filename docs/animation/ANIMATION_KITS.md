@@ -130,20 +130,33 @@ highest. The entity's own `Sprite` is only the driver of the animator: while it 
   lands, verifies it).
 - **Recolour.** A layer with a ramp is recoloured on the CPU, pixel by pixel, with the same `kit_ramp_color` that `kit.compose`
   uses. The result is a texture made once per (picture, ramp, file time) and shared by every entity that wears that item with
-  that ramp; textures nobody uses any more are freed (the engine keeps at most 64 unused ones). A picture wider or taller than 4096 pixels is
-  not recoloured (it is drawn as it is, with a message). With no renderer (headless runs, tests) the layers and their order
+  that ramp. The engine keeps up to 64 such textures; past that, the ones no layer shows are freed, the least recently used first
+  (a texture a layer shows is never freed). A picture wider or taller than 4096 pixels is not recoloured (it is drawn as it is, with a
+  message). A recolour is made in the frame that needs it, on the main thread: a scene that dresses many characters with new
+  ramps in one frame pays all of those decodes there, so dress the crowd while loading (or spread it over a few frames). With no renderer (headless runs, tests) the layers and their order
   exist, only the recoloured texture is missing: the layer shows the picture as drawn.
 - **The layers are the engine's, not the project's.** They are children of the entity that scripts can see and move, but they are
   never saved, never in a scene diff or a prefab, and the editor does not show them in the hierarchy or let you pick them. Do not
-  add components to them: they are rebuilt. A layer is a little lower in y than the one behind it (`0.01` per slot) so that
-  the renderer's y sorting keeps the order of the slots. A `Tint` or `Flash` on the entity or an ancestor reaches every layer;
-  `SpriteFx` on the entity's own `Sprite` does not (it is not drawn): put the effect on the layers or use `Tint`/`Flash`.
+  add components to them: they are rebuilt. Every layer sits at the owner's position (local 0); the renderer draws the layers
+  of one character as a block, from the slot with the lowest `order` to the highest, at the place the owner has in the y sort
+  (`Sprite.layer`, then `position.y`): two characters never interleave their layers, and rotating or mirroring the entity does
+  not change the order. A layer's entity id is `<owner id>_<slot>`; when a layer is made again (an item taken off and put on) the id
+  may carry a suffix (`hero_hair_2`) because the earlier one is still being removed: find a layer by its name (the slot), not by its id.
+  A `Tint` or `Flash` on the entity or an ancestor reaches every layer; `SpriteFx` on the entity's own `Sprite` does not (it is not
+  drawn): put the effect on the layers or use `Tint`/`Flash`.
+- **What the layers copy from the entity's `Sprite`.** The frame (region, pivot), `size`, `color`, `flipX`, `flipY`, `layer`, `space`,
+  `pixelArt`, `blend`, `anchor`, `safeArea`, `lit`, `lightLayers`, and the look: `material`, `materialParams`, `emissive`,
+  `emissiveIntensity`, `rimColor`, `rimIntensity`, `rimWidth`, `normalFrom` and `normalStrength`. Not copied: `normalMap`,
+  `heightMap` and `emissiveMap`, pictures laid out like the BASE sheet that do not fit the sheet of an item (with `normalFrom:
+  "sprite"` each layer's own picture makes its normals).
 - **Problems are said once.** A kit that does not load, an item or ramp the kit does not have and a rig kit are logged once per
   entity, with the file, what is wrong and a "did you mean". A kit that does not load leaves the entity drawing its own
   `Sprite`; a wrong entry of `items` is ignored and the rest of the character is dressed. A kit of mode `rig` logs that dressing
   rigs comes in a later step and does nothing.
-- **Reload.** The kit file and the recoloured pictures are checked for changes once per frame (hot reload): edit the file and the
-  character is rebuilt.
+- **Reload.** The kit file and the recoloured pictures are checked for changes once per frame (hot reload), each file once per frame
+  however many characters wear it: edit the file and the character is rebuilt (an item that now names another sheet, or a ramp with
+  other colours, gets its layer made again). A picture that could not be recoloured is tried again when its file changes, and the
+  message is said again if it fails again.
 
 ## Commands (in development)
 
