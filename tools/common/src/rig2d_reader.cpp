@@ -181,6 +181,8 @@ Result<Rig2D> read_rig2d(const std::string& projectDir, const std::string& prefa
     Rig2D rig;
     rig.prefab = *norm;
     rig.rootName = root.contains("name") && root["name"].is_string() ? root["name"].get<std::string>() : std::string();
+    rig.puppetEyeOpen = root.contains("components") && root["components"].is_object() &&
+                        root["components"].contains("Puppet2D") && root["components"]["Puppet2D"].is_object();
     Walker w(*norm, rig);
     w.walk(root, "", -1, -1, 0);
     if (!w.error.empty()) return make_error(w.error, "Fix the prefab (or run rig2d.create again).");

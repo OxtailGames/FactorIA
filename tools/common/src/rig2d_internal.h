@@ -107,6 +107,7 @@ struct Rig2D {
     std::string prefab;                // project-relative path as given
     std::string rootName;              // the prefab root entity's name
     std::string templateId;            // the template used
+    bool puppetEyeOpen = false;        // the prefab root has a Puppet2D (its `eyeOpen` field is what blink keys)
     bool templateDetected = false;     // true when it was found from the bone names
     std::vector<Rig2DBoneInfo> bones;  // parents first
     std::vector<Rig2DIkChain> ik;
