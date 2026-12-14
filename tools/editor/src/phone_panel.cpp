@@ -163,15 +163,23 @@ void Editor::draw_phone_window() {
         if (st.state == "failed" && !st.hint.empty()) ImGui::TextUnformatted(st.hint.c_str());
         // A long list of warnings must not push the address and the buttons off the window: three lines, the rest folded.
         constexpr size_t kShownWarnings = 3;
+        ImGui::PushStyleColor(ImGuiCol_Text, kStatusWarn);
         for (size_t i = 0; i < st.warnings.size() && i < kShownWarnings; ++i)
-            ImGui::TextColored(kStatusWarn, "%s", st.warnings[i].c_str());
+            ImGui::TextWrapped("%s", st.warnings[i].c_str());
         if (st.warnings.size() > kShownWarnings) {
-            ImGui::TextColored(kStatusWarn, "... and %zu more warnings", st.warnings.size() - kShownWarnings);
+            ImGui::TextUnformatted("... and more warnings");
+            at_track("phone:warnings_folded");
             std::string all;
             for (size_t i = kShownWarnings; i < st.warnings.size(); ++i)
                 all += (all.empty() ? "" : "\n") + st.warnings[i];
-            ImGui::SetItemTooltip("%s", all.c_str());
+            if (ImGui::BeginItemTooltip()) {
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+                ImGui::TextUnformatted(all.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
         }
+        ImGui::PopStyleColor();
         ImGui::Spacing();
 
         if (st.lanUrls.size() > 1) {

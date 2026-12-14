@@ -61,33 +61,46 @@ struct AssetLicense {
     std::string ncGuess;  // "CC-BY-NC-ND-3.0": the id the words describe
 };
 
-// The words of `text` that name a restriction. "NC", "NonCommercial" and "non-commercial" forbid a sold game; "ND" and
-// "NoDerivs"/"NoDerivatives" and "SA"/"ShareAlike" are the other Creative Commons conditions. Only words count, so
-// "Financial" or "Sand" mean nothing.
+// The words of `text` that name a restriction. "NC", "NonCommercial" and "non-commercial" forbid a sold game in any text;
+// "ND"/"NoDerivs"/"NoDerivatives" and "SA"/"ShareAlike" are the other Creative Commons conditions, and the short forms
+// "ND" and "SA" count only in a text that says "by" or "cc" ("CC BY-SA 2.0"; a "Foo SA" is a company). Only words count, so
+// "Financial" or "Sand" mean nothing. A '.' stays in a word only between digits ("3.0"), so "non-commercial." is a word.
 void read_license_words(AssetLicense& a, const std::string& text) {
     std::vector<std::string> words;
     std::string cur;
-    for (char c : text) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.')
-            cur += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (std::size_t k = 0; k < text.size(); ++k) {
+        const unsigned char c = static_cast<unsigned char>(text[k]);
+        const bool digitDot = c == '.' && !cur.empty() && std::isdigit(static_cast<unsigned char>(cur.back())) &&
+                              k + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[k + 1]));
+        if (std::isalnum(c) || digitDot)
+            cur += static_cast<char>(std::tolower(c));
         else if (!cur.empty())
             words.push_back(std::move(cur)), cur.clear();
     }
     if (!cur.empty()) words.push_back(std::move(cur));
+    bool cc = false, by = false;
     std::string version;
     for (std::size_t i = 0; i < words.size(); ++i) {
         const std::string& w = words[i];
-        if (w == "nc" || w == "noncommercial" || (w == "non" && i + 1 < words.size() && words[i + 1] == "commercial"))
+        const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
+        if (w == "cc" || (w == "creative" && next == "commons")) cc = true;
+        if (w == "by" || w == "cc") by = true;
+    }
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
+        if (w == "nc" || w == "noncommercial" || (w == "non" && next == "commercial"))
             a.nc = true;
-        else if (w == "nd" || w == "noderivs" || w == "noderivatives")
+        else if (w == "noderivs" || w == "noderivatives" ||
+                 (w == "no" && (next == "derivs" || next == "derivatives")) || (w == "nd" && by))
             a.nd = true;
-        else if (w == "sa" || w == "sharealike")
+        else if (w == "sharealike" || (w == "share" && next == "alike") || (w == "sa" && by))
             a.sa = true;
         else if (!w.empty() && std::isdigit(static_cast<unsigned char>(w[0])) && version.empty())
             version = w;
     }
-    if (!a.nc) return;
-    a.ncGuess = std::string("CC-BY-NC") + (a.nd ? "-ND" : "") + (a.sa ? "-SA" : "") +
+    if ((!a.nc && !a.nd && !a.sa) || !cc) return;  // no Creative Commons wording: no id to guess
+    a.ncGuess = std::string("CC-BY") + (a.nc ? "-NC" : "") + (a.nd ? "-ND" : "") + (a.sa ? "-SA" : "") +
                 (version.empty() ? std::string() : "-" + version);
 }
 
@@ -113,10 +126,14 @@ std::vector<AssetLicense> assets_of(const Json& manifest, const std::vector<std:
             if (!a.licenseId.empty()) {
                 a.info = license_info(a.licenseId);
                 a.idInvalid = !a.info.has_value();
-                if (a.idInvalid) read_license_words(a, a.licenseId);
+                if (a.idInvalid)
+                    read_license_words(a, a.licenseId);
+                else
+                    read_license_words(a, a.licenseText);  // "MIT" with a text that says non-commercial
             } else if (auto g = guess_license_id(a.licenseText)) {
                 a.guessed = *g;
                 a.info = license_info(*g);
+                read_license_words(a, a.licenseText);  // "MIT (non-commercial use only)" starts with an id
             } else {
                 read_license_words(a, a.licenseText);
             }
@@ -212,24 +229,30 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
             continue;
         }
         // A licence the table does not know whose words forbid a sold game (or limit it): said as the known ones are.
-        auto by_words = [&](const std::string& shown) {
-            if (!a.nc && !a.nd && !a.sa) return;
-            const std::string what = "'" + shown + "' reads as " + a.ncGuess + " (guessed from its words)";
-            if (a.nc && commercial)
+        // `onlyNc`: the licence is a known one, whose own flags the table already reports; only words that forbid a sold
+        // game and that the table does not know are added.
+        auto by_words = [&](const std::string& shown, bool onlyNc) {
+            if (!a.nc && (onlyNc || (!a.nd && !a.sa))) return;
+            const std::string what =
+                "'" + shown + "' reads as " +
+                (a.ncGuess.empty() ? std::string(a.nc ? "non-commercial" : "restricted") : a.ncGuess) +
+                " (guessed from its words)";
+            const Json guessFix = a.ncGuess.empty() ? Json() : fix_of(a, a.ncGuess);
+            if (a.nc && commercial && !(a.info && !a.info->allowsCommercial))
                 add("error", "forbidsUse", base + (a.licenseId.empty() ? "/license" : "/licenseId"),
                     what + ", which does not allow a game that is sold: replace the asset, get a commercial licence "
                            "and record it (LicenseRef-Proprietary), or call the game non-commercial",
                     fix_of(a, "LicenseRef-Proprietary"));
+            if (onlyNc) return;
             if (a.sa)
                 add("warning", "shareAlike", base + "/license",
-                    what + " is share-alike: ask a lawyer before you sell the game, or pick another asset",
-                    fix_of(a, a.ncGuess));
+                    what + " is share-alike: ask a lawyer before you sell the game, or pick another asset", guessFix);
             if (a.nd)
                 add("warning", "noDerivatives", base + "/license",
-                    what + " allows the asset only as it is: check what the game does with it", fix_of(a, a.ncGuess));
+                    what + " allows the asset only as it is: check what the game does with it", guessFix);
         };
         if (a.idInvalid) {
-            by_words(a.licenseId);
+            by_words(a.licenseId, false);
             auto r = validate_license_id(a.licenseId);
             add("warning", "unknownLicense", base + "/licenseId",
                 r.ok() ? "unknown licence id '" + a.licenseId + "'" : r.error().message + " " + r.error().hint,
@@ -238,7 +261,7 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
         }
         if (a.licenseId.empty() && a.guessed.empty()) {
             // Terms of an asset a provider made or one made by hand ("OpenAI terms: ...") are the game's own business.
-            by_words(a.licenseText);
+            by_words(a.licenseText, false);
             const std::string origin = text_of(*a.provenance, "origin");
             if (origin != "generated" && origin != "original")
                 add("warning", "unknownLicense", base + "/license",
@@ -253,6 +276,7 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
                 fix_of(a, a.guessed));
         }
         if (!a.info) continue;
+        by_words(a.licenseText.empty() ? a.licenseId : a.licenseText, true);
         const LicenseInfo& l = *a.info;
         if (commercial && !l.allowsCommercial)
             add("error", "forbidsUse", base + (a.licenseId.empty() ? "/license" : "/licenseId"),

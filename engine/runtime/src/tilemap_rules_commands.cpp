@@ -165,7 +165,11 @@ void register_tilemap_rules_commands(Engine&, Engine::Impl& I) {
             auto run = apply_entity_tile_rules(I.world, e, *rules, hasRect ? &region : nullptr, true);
             if (!run.ok()) throw_error(run.error());
             Json outputs = Json::array();
-            for (const TileRulesOutcome& o : run->outputs) outputs.push_back(output_json(I.world, o));
+            for (const TileRulesOutcome& o : run->outputs) {
+                outputs.push_back(output_json(I.world, o));
+                // The layer an output wrote changed in place: an edit (scene.diff since, expectedRevision).
+                if (!o.changes.empty()) I.world.bump_revision(o.entity);
+            }
             const TileRegion& r = run->region;
             return Json::object({{"id", I.world.id_of(e)},
                                  {"region", Json::object({{"col", r.empty() ? 0 : r.col0},

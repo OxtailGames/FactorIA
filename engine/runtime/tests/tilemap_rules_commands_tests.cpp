@@ -496,3 +496,19 @@ TEST_CASE("the hook: a target that appears or is renamed makes the rules that wr
     CHECK(rt.update(world) == 1);
     CHECK(tilemap_tile_at(tm2, tilemap_size(tm2), 1, 1) == 5);
 }
+
+TEST_CASE("tilemap.apply_rules moves the revision of the layers it changed, and of none when nothing changed") {
+    Session s;
+    World& w = s.engine.world();
+    const Entity map = w.find("map"), decor = w.find("decor");
+    const std::uint64_t m0 = w.entity_revision(map), d0 = w.entity_revision(decor);
+    REQUIRE(s.call("tilemap.apply_rules", R"({"id":"map"})").ok);
+    CHECK(w.entity_revision(map) != m0);
+    CHECK(w.entity_revision(decor) != d0);
+    const std::uint64_t m1 = w.entity_revision(map), d1 = w.entity_revision(decor);
+    auto again = s.call("tilemap.apply_rules", R"({"id":"map"})");
+    REQUIRE(again.ok);
+    CHECK(again.result["changed"] == 0);
+    CHECK(w.entity_revision(map) == m1);
+    CHECK(w.entity_revision(decor) == d1);
+}

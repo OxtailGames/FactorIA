@@ -127,7 +127,11 @@ per asset, with its path, the JSON pointer into `assets.json` and the `assets.se
 | `shareAlike`, `noDerivatives`: what the licence asks of the game, to read before you sell it | warning |
 
 `"error"` stops the export before anything is written when there is an error finding, with the list, the fix and how to
-switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. Warnings are never
+switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. An `assets.json` that
+does not parse is reported, never read as empty (that would check nothing): an export with `"error"` stops (in practice the
+export's own project check names the file and line first), `"warn"` reports it, and `project.credits` and
+`assets.check_licenses` fail with the file, the line and how to fix it. Play on phone (`project.serve_web`) skips the
+licence check: it is a test build. Warnings are never
 errors, in any mode, with one line per kind in the export report. A project whose `assets.json` holds no provenance record
 at all (a game made before licences were recorded) is not checked by the export, so upgrading never stops or fills the
 report of an old game; once one asset has a record, every asset of the game without one is reported. Only an asset whose

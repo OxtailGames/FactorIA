@@ -51,7 +51,8 @@ using tooling_detail::write_file;
 
 inline Error err(std::string message, std::string hint = {}) { return Error{std::move(message), std::move(hint)}; }
 
-inline std::string generic(const stdfs::path& p) { return p.generic_string(); }
+// UTF-8 with forward slashes (generic_string() is the ANSI code page on Windows and mangles accents: assets.json keys are UTF-8).
+inline std::string generic(const stdfs::path& p) { return fs::path_to_utf8(p); }
 
 // ---- project -----------------------------------------------------------------------------------------
 

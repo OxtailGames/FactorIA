@@ -666,3 +666,22 @@ TEST_CASE("terrain.create: a heightmap over the World's import limits is refused
     CHECK(p.ok("terrain.create",
                R"({"name":"copy","heightmap":"assets/terrain/ground.height.png","size":[10,10]})")["imported"] == true);
 }
+
+TEST_CASE("terrain brushes: the entity revision moves only for an edit that happened") {
+    Project p;
+    p.make("g");
+    World& w = p.e.world();
+    const Entity g = w.find("g");
+    std::uint64_t r = w.entity_revision(g);
+    p.ok("terrain.sculpt", R"({"entity":"g","center":[5000,5000],"radius":3,"amount":9})");  // outside the terrain
+    CHECK(w.entity_revision(g) == r);
+    CHECK(contains(p.refused("terrain.undo", R"({"entity":"g"})"), "undo"));  // nothing to undo
+    CHECK(w.entity_revision(g) == r);
+    p.ok("terrain.save", R"({"entity":"g"})");
+    CHECK(w.entity_revision(g) == r);  // saving reads
+    p.ok("terrain.sculpt", R"({"entity":"g","center":[0,0],"radius":12,"amount":9})");
+    CHECK(w.entity_revision(g) != r);
+    r = w.entity_revision(g);
+    p.ok("terrain.undo", R"({"entity":"g"})");
+    CHECK(w.entity_revision(g) != r);
+}

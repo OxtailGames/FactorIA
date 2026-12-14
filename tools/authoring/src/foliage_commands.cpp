@@ -484,7 +484,10 @@ void prune_histories(const Engine::Impl& I, Histories& H) {
 // The commands write the instances in place: a result that is not a dry run is an edit (scene.diff since,
 // expectedRevision). A call that threw never gets here, so a refused one does not bump.
 Json with_edit(Engine::Impl& I, const Json& a, Json res) {
-    if (res.is_object() && !res.value("dryRun", false)) I.world.bump_revision(need_entity(I.world, a, "entity"));
+    if (!res.is_object()) return res;
+    const bool wrote = !res.value("dryRun", false) && !res.contains("__unchanged");
+    res.erase("__unchanged");  // set by unchanged(): the call wrote nothing
+    if (wrote) I.world.bump_revision(need_entity(I.world, a, "entity"));
     return res;
 }
 
@@ -913,6 +916,7 @@ private:
 
 // The result of a call that changed nothing.
 Json unchanged(const Session& ses, Json res) {
+    res["__unchanged"] = true;  // with_edit takes it out again: nothing was written, so no revision moves
     add_history_fields(res, *ses.h);
     if (!ses.resetNote.empty()) res["historyReset"] = ses.resetNote;
     return res;
