@@ -47,7 +47,7 @@ and makes a review sheet of them (`candidate: true`, each labelled with its seed
 `seed + 2`... Show the sheet (`$image` of the answer) to the person and ask for ONE number, then
 `assets.pick {"slot": "assets/sprites/slime.png", "n": 3}` keeps that variant as `out`, with a recipe that draws the same picture, and moves the
 others to `.factoria/assets/candidates/<sheet>/`. (`dropDir` is fixed; it is not an argument.) Until then the variants are files under
-assets/: pick before exporting. Variants have no undo, and with `overwrite: true` the candidates of an earlier run are deleted without undo. `assets.regenerate` leaves a pending variant alone (its recipe draws the slot): pick first, then regenerate the slot. If a write fails part way, the variants already written are deleted and the error says so (or names the ones that could not be deleted).
+assets/: pick before exporting. Variants have no undo. With `overwrite: true` the candidate files of the same names (`slime.candidate-1.png`...) are overwritten by the new variants, with no undo; nothing is deleted before the write, and the variants already written are deleted only when a write fails. `assets.regenerate` leaves a pending variant alone (its recipe draws the slot): pick first, then regenerate the slot. If a write fails part way, the variants already written are deleted and the error says so (or names the ones that could not be deleted).
 
 ## Undo
 
@@ -59,7 +59,7 @@ base64, or `null` to delete a file that did not exist) and the previous provenan
 
 `kind: "creature_parts"` draws a creature as separate parts for a 2D rig. `out` is a FOLDER under assets/, and it gets one PNG per
 bone of the template in `params.template` (`humanoid_side`, `humanoid_front`, `quadruped`, `bird` or `chain`; `rig2d.templates` lists
-the bones), named after the bone (`head.png`, `leg_upper.png`...), so `rig2d.create` takes each one without a mapping. Each part is a
+the bones), named after the bone, side included (`head.png`, `leg_upper_l.png`, `leg_upper_r.png`...), so `rig2d.create` takes each one without a mapping. Each part is a
 tapered capsule drawn at rest, a little longer than its bone, so it overlaps the neighbours and no joint shows a hole; the pictures
 carry no pivot, so `rig2d.create` finds each joint in the overlap (`jointFrom` of the answer). Limbs, tails, wings, hair, capes and ears
 take the second colour, the far limbs of a side view are darker, and the head has its eye or eyes (`eyes`). `size` (32 to 128) is the
@@ -78,10 +78,12 @@ The chain to a creature that walks, which the answer's `nextSteps` spells out wi
 
 The command makes ONE creature per call: `count` and `seeds` are refused (call once per seed with a different `out`), and it does not run
 `rig2d.create` or `anim2d.generate` itself. The recipe holds the folder, so `assets.regenerate` of ANY one of the pictures draws the whole
-set again with the same bytes (the recipe's `files_written` is every picture of the folder). If one of the files already exists, the
+set again with the same bytes (the recipe names the folder, and the files of the set follow from its template). If one of the files already exists, the
 call fails unless `overwrite: true` is given; then the answer's `undo` is a `sprite.restore {files: [{path, png, provenance}, ...]}`
 that puts every file back (or deletes the ones that did not exist). If a write fails part way, the files already written are put back
-before the error. Each file that is replaced must be at most 4 MiB.
+before the error (the error names any file it could not put back). Each file that is replaced must be at most 4 MiB. When the
+undo of a NEW set deletes its files, the folder goes too if nothing else is in it. If `sprite.restore` with `files` fails on one
+file, the error names the files it had already put back.
 
 ## Adding a kind
 

@@ -330,6 +330,8 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
     if (command == "sprite.generate")
         return {{"kind", "seed", "params", "out", "scale", "author", "generatorVersion"},
                 {"seeds", "count", "overwrite"}};
+    // `as` "prefab" is judged by files_written (it writes the prefab and pictures a picture cannot name)
+    if (command == "kit.compose") return {{"kit", "out", "as", "items", "ramps", "random", "seed", "overwrite"}, {}};
     if (command == "assets.draw_icon") return {{"background", "layers", "path", "foreground"}, {}};
     if (command == "image.bake") return {{"path", "onlyIfNeeded"}, {}};
     // `prefab` writes one more file, which files_written lists (so a picture cannot make it replace a file that exists)
@@ -348,9 +350,9 @@ namespace {
 
 // The keys of a maker's arguments that name a project file, at any depth (a text layer's font, a logo's image).
 bool is_path_key(const std::string& key) {
-    static const char* const keys[] = {"path",    "source", "prefab", "scene",  "keyArt", "foreground",
-                                       "folder",  "out",    "table",  "atlas",  "image",  "font",
-                                       "palette", "ramp",   "model",  "tilemap"};
+    static const char* const keys[] = {"path",    "source", "prefab", "scene",   "keyArt", "foreground",
+                                       "folder",  "out",    "table",  "atlas",   "image",  "font",
+                                       "palette", "ramp",   "model",  "tilemap", "kit"};
     return std::find_if(std::begin(keys), std::end(keys), [&](const char* k) { return key == k; }) != std::end(keys);
 }
 
@@ -418,6 +420,16 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
         }
         return {
             {"/args/out", checked_assets_png(need("out"), "sprite.generate", "picture", "assets/sprites/slime.png")}};
+    }
+    if (command == "kit.compose") {
+        if (str("as") == "prefab")
+            throw CommandError(
+                "invalid_argument",
+                "kit.compose with as \"prefab\" writes a prefab and pictures next to it that a picture "
+                "cannot name",
+                "Run assets.regenerate on the prefab file (assets.json holds its recipe), or kit.compose "
+                "by hand");
+        return {{"/args/out", checked_assets_png(need("out"), "kit.compose", "picture", "assets/hero_red.png")}};
     }
     if (command == "assets.rasterize_svg")
         return {{"/args/path",

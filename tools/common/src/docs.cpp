@@ -213,7 +213,7 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-review", "Checking and choosing assets: sheets, candidates, art checks, the icon and store capsules.",
          aud({kGameAi, kUser})},
         {"assets-sprites",
-         "sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, with variants to choose from.",
+         "sprite.generate: creatures, fish, ships, plants, faces and creature_parts (a 2D rig's parts) from a seed.",
          aud({kGameAi, kUser})},
         {"assets-import", "Import settings, importing files and the asset checks.", aud({kGameAi, kUser})},
         {"assets-import-limits", "The size limits every importer checks before it allocates, and how to raise them.",
