@@ -34,8 +34,9 @@ Every fixed step the system (in the engine loop, next to the timeline) does this
 Setting `time` from a script or the editor moves the clock there; no event is sent for the hours it skips.
 
 `SceneSettings.skyStars` (0..1), `skyMoonDirection` and `skyMoonPhase` (0..1) can also be written by hand for a night that
-never changes. The physical sky does not draw the moon or the stars yet: today they are data for scripts and for the
-renderer of a later release.
+never changes. The physical sky (`skyModel: "physical"`) draws them: a moon disc of `skyMoonSize` degrees lit by `skyMoonPhase` with its
+terminator towards the sun, and procedural stars that turn with the clock (docs/rendering/RENDERING_LIGHTING.md, "The night sky"). The
+gradient sky draws neither. The light of the night is the moon's own `Light`.
 
 ### The built-in day (no `cycle`)
 
@@ -98,5 +99,5 @@ At most 30 days of events are sent by one step.
 
 ## Not here yet
 
-The editor's time panel, the JSON schema and project checks for `*.daycycle.json`, the moon and stars in the sky, weather
+The editor's time panel, the JSON schema and project checks for `*.daycycle.json`, weather
 and wind.

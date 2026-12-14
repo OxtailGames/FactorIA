@@ -8,6 +8,7 @@
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/time_of_day.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "sprite_fx.h"
@@ -99,7 +100,7 @@ struct SkyDraw {
     bool linear = false;
     // The physical sky (SceneSettings.skyModel): the engine's own program for it, with its state; `slot` is the table it reads
     // (0 the picture's, 1 the environment's).
-    bool physical = false, sunDisc = false;
+    bool physical = false, sunDisc = false, nightSky = false;  // nightSky: the moon and the stars (the picture only)
     int slot = 0;
     PhysicalSkyState phys;
     // An HDRI (SceneSettings.environmentMap, renderer_hdri.h) instead of any of the above: its own program draws it.
@@ -624,7 +625,7 @@ void draw_sky(Renderer::Impl& im, const SkyDraw& d, const float* invViewProj, co
     }
     if (d.physical) {
         const float cam[3] = {camPos.x, camPos.y, camPos.z};
-        im.physSky.draw(gpu, d.slot, d.phys, d.sunDisc, invViewProj, cam, format);
+        im.physSky.draw(gpu, d.slot, d.phys, d.sunDisc, d.nightSky, invViewProj, cam, format);
         return;
     }
     gpu::CommandList& list = gpu.commands();
@@ -3379,6 +3380,34 @@ static_assert(
     kMaterialEnvView == VIEW_mesh_fa_probe_atlas && kMaterialEnvSampler == SMP_mesh_fa_env_smp,
     "the probe atlas slots of mesh_common.glsl and render_internal.h (and tools/common/shaders.h) must agree");
 
+// The night of the physical sky for this frame (physical_sky.h, SkyNight): the moon and the stars from the settings, then how the sky
+// turns. With a TimeOfDay (the first one that is active, as the system that drives the world takes it) the stars turn about the pole
+// of its latitude and north with its clock, and the moon's lit side faces the real sun of its hour (the sun Light may be the one that
+// gives no light at night, or not the sun of the frame at all). Without one the stars stand still and the moon is lit from the sun
+// of the frame (the directional light the sky follows); where that is the moon itself the disc is lit from above.
+static void fill_sky_night(PhysicalSkyState& st, const World& world, const SceneSettings& ss) {
+    st.night = sky_night(ss);
+    for (int i = 0; i < 3; ++i) st.night.litFrom[i] = st.sunDir[i];
+    const TypeInfo* type = World::type_of_or_null<TimeOfDay>();
+    if (!type || world.count(type) == 0) return;
+    for (Entity e : world.entities_with(type)) {
+        const TimeOfDay* tod = world.get<TimeOfDay>(e);
+        if (!tod || !world.active_in_hierarchy(e) || world.pending_destroy(e)) continue;
+        sky_star_frame(double(tod->latitude), double(tod->north), double(tod->time), double(tod->dayOfYear),
+                       st.night.starAxis, &st.night.starAngle);
+        SkyInput in;
+        in.hour = double(tod->time);
+        in.latitude = double(tod->latitude);
+        in.dayOfYear = double(tod->dayOfYear);
+        in.northDeg = double(tod->north);
+        const Vec3 sun = evaluate_sky_bodies(in).sunDir;
+        st.night.litFrom[0] = sun.x;
+        st.night.litFrom[1] = sun.y;
+        st.night.litFrom[2] = sun.z;
+        return;
+    }
+}
+
 // The sky environment (renderer_env.h) of a job: with SceneSettings.skyMaterial, the meshes light and reflect the sky
 // that is seen, baked into two cubes. Reads: ctx.ss, ctx.lights, ctx.fuScene.fa_time (all set), the job's frame.
 // Writes: ctx.envActive (the meshes of this job sample the cubes), ctx.envBake (this job declares the "sky-env" pass,
@@ -3443,6 +3472,7 @@ void Renderer::Impl::plan_env(DrawContext& ctx) {
             st.linear = fr.linear;
             const double t = ctx.world.time();
             st.time = std::isfinite(t) && t > 0.0 ? std::min(t, 1.0e9) : 0.0;
+            fill_sky_night(st, ctx.world, ctx.ss);
             ctx.physMain = st;
             ctx.physMainOn = fr.cam.perspective && fr.cam.clear && !fr.cam.noSky && !ctx.hdriMain;
         }
@@ -3458,6 +3488,7 @@ void Renderer::Impl::plan_env(DrawContext& ctx) {
         st.linear = fr.linear;
         const double t = ctx.world.time();
         st.time = std::isfinite(t) && t > 0.0 ? std::min(t, 1.0e9) : 0.0;
+        fill_sky_night(st, ctx.world, ctx.ss);
         ctx.physMain = st;
         ctx.physMainOn = fr.cam.perspective && fr.cam.clear && !fr.cam.noSky;
         const PhysicalSkyState q = sky_quantised(st);
@@ -5846,6 +5877,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             } else if (lighting3d_on() && ctx.physMainOn) {
                 sky.physical = true;
                 sky.sunDisc = ctx.physSunOn;  // no directional light: the gradient of the air, without a disc
+                sky.nightSky = true;          // the moon and the stars are the sky's own: a light is not needed
                 sky.slot = 0;
                 sky.phys = ctx.physMain;
             } else {

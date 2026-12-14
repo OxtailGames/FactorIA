@@ -287,9 +287,30 @@ clock (2 s steps, only for drifting clouds) changed, or while a sequence is runn
 count of frames and quantised state, never time or the speed of the machine. The sun disc is left out of the environment bake (the
 light is the sun there: it would count twice).
 
+**Night sky (M109).** `SceneSettings.skyMoonDirection`, `skyMoonPhase` (the lit fraction: 0 new, 1 full), `skyMoonSize` (degrees) and
+`skyStars` are packed by `sky_night` (finite, clamped, a bad direction is "below the horizon") into `PhysicalSkyState::night`, and
+`sky_shader_params(st, sunDisc, nightSky)` writes them into `q[8..11]` of the block (`q[12]` now; `SkyShaderParams::v[12][4]`, the same size
+checked by a `static_assert` in `PhysicalSky::draw`; the HLSL, Metal, WGSL, SPIR-V and GLSL headers are regenerated and every dialect has
+`float4 q[12]`). Only the main picture passes `nightSky = true`; the environment bake does not, because the moon's light is a Light of the
+scene and the stars' light is negligible: no night number is in `sky_env_static_key` or `sky_env_key` (a test asserts it), so a moon that
+moves or a star field that fades never costs a bake. A state with the moon below the horizon (its centre lower than the radius plus 0.01) and
+`stars` 0 turns the shader's night branch off and the frame is the one of before. `fill_sky_night` (`renderer_draw.cpp`, called by `plan_env`
+for both sky models) adds what the settings cannot say: with a `TimeOfDay` it gives the real sun direction (`evaluate_sky_bodies` at the
+component's hour, for the moon's terminator) and the star frame `sky_star_frame` (pole axis from `latitude` and `north`, angle `15 deg * (hour - 12)
++ 360 deg * (dayOfYear - 80) / 365.25`, so a fixed star keeps its place relative to the sun's daily motion: a test brings the sun of two hours of
+one day into this frame and finds the same point); without one the axis is up and the angle 0. The first active `TimeOfDay` in the world is used.
+`sky_shader_params` turns the sun disc off when the sun of the frame is the moon's Light (dot > cos 2 deg, phase above 0.002).
+
+In `sky_physical.glsl` the night terms are added after the sun's colour is applied (`rgb += night * air * (1 - cloud) * exposure`), not multiplied
+by it: the first shadow-casting directional light is `lights[0]` even at night, with colour 0 (the sun that cast the day's shadows), so the sun's colour
+cannot be a factor of the moon. The moon is a disc with a smoothstep terminator, a value-noise mare and an earthshine floor; the stars are two layers of
+cube-face cells (24 and 64 per face, one cell looked at per pixel, a hashed position, size and brightness, a radius grown to 0.7 of a pixel, with the brightness scaled down by the growth,
+so a star smaller than a pixel is dimmer, not gone, and does not flicker); the pixel angle comes from `dFdx`/`dFdy` taken at the top of `main`, before any branch. Everything is a function of the direction, the
+state and nothing else: two frames are bit-identical. Known limit: `ctx.haveShadowCaster` is false when `lights[0]`'s colour is 0, so a moon `Light` casts
+shadows only when it is the first shadow-casting directional light.
+
 Not done here: clouds that cast per-point shadows on the ground (the sun light is tinted by the average of the cloud layer), the aerial
-perspective of the atmosphere on the meshes (fog is the fog), an observer that moves up through the air, a physical night sky (stars,
-moon). The tests are `engine/render/tests/physical_sky_tests.cpp` (the CPU half, the tables built when they should be, the amortisation,
+perspective of the atmosphere on the meshes (fog is the fog), an observer that moves up through the air. The tests are `engine/render/tests/physical_sky_tests.cpp` (the CPU half, the tables built when they should be, the amortisation,
 four goldens: noon, sunset, overcast, a metal sphere).
 
 ## The environment from an HDRI (M73-P3a-2)

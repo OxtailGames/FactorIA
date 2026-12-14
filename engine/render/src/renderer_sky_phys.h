@@ -43,7 +43,8 @@ public:
 
     // Draws the sky of `slot` as a full-screen triangle into the open pass (the picture of the main camera, or a face of the
     // environment: `format` is then the format of the pass's colour image, `invViewProj` the face's matrix and `camPos` 0).
-    void draw(Gpu& gpu, int slot, const PhysicalSkyState& st, bool sunDisc, const float* invViewProj,
+    // `nightSky`: the moon and the stars (the picture draws them, the environment's bake does not: see SkyNight).
+    void draw(Gpu& gpu, int slot, const PhysicalSkyState& st, bool sunDisc, bool nightSky, const float* invViewProj,
               const float camPos[3], const TargetFormat* format);
 
     // The image the picture's sky view is drawn into: what the frame graph's resource for it imports.

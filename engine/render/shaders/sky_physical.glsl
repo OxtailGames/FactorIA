@@ -29,9 +29,12 @@
 
 @block sky_core
 layout(binding=1) uniform sky_params {
-    vec4 q[8];      // sky_shader_params(): q0 sun dir (xyz), q1 sun colour * exposure (rgb) and the linear flag, q2 ground albedo,
+    vec4 q[12];     // sky_shader_params(): q0 sun dir (xyz), q1 sun colour * exposure (rgb) and the linear flag, q2 ground albedo,
                     // q3 clouds (threshold, optical thickness, altitude km, on), q4 cloud offset in cells (xy), sun disc flag (w),
-                    // q5 Rayleigh (rgb) + Mie scattering, q6 Mie absorption, Mie g, sun radius in radians, q7 ozone (rgb)
+                    // q5 Rayleigh (rgb) + Mie scattering, q6 Mie absorption, Mie g, sun radius in radians, q7 ozone (rgb),
+                    // q8 moon direction (xyz) and radius in radians, q9 direction to the sun that lights the moon (xyz, 0 = unknown)
+                    // and the lit fraction of the disc, q10 the celestial pole (xyz) and the sidereal angle in radians,
+                    // q11 star brightness (0 = none), exposure, moon on (1/0)
 };
 const float PI = 3.14159265;
 const float R_G = 6360.0;           // kSkyPlanetKm
@@ -51,6 +54,8 @@ const float SV_W = 128.0;           // kSkyViewW / H
 const float SV_H = 128.0;
 const float CLOUD_CELL = 1.5;       // kSkyCloudCellKm
 const float DISC_GAIN = 40.0;       // kSkySunDiscGain: the disc is this many times the colour of the light
+const float MOON_GAIN = 1.5;        // the moon's lit disc, in the scene's units (before the exposure): it does not follow the sun's light
+const float STAR_GAIN = 2.5;        // the brightest stars' peak
 const float EXTINCTION_FLOOR = 1.0e-7;
 
 vec3 sky_sun_dir() { return q[0].xyz; }
@@ -351,8 +356,113 @@ float cloud_tau(vec3 d) {
     return mask * q[3].y * smoothstep(0.02, 0.2, d.y);
 }
 
+// ---- the night: the moon and the stars (radiance in the scene's units, independent of the sun's light) ----------------------------
+uint star_hash(uvec3 v) {
+    uint h = v.x * 374761393u + v.y * 668265263u + v.z * 2246822519u + 3266489917u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+// A number in 0..1 of the hash `h`, one per `k`.
+float star_rand(uint h, uint k) {
+    uint x = h ^ (k * 2246822519u);
+    x = (x ^ (x >> 15)) * 2246822519u;
+    x = (x ^ (x >> 13)) * 3266489917u;
+    x = x ^ (x >> 16);
+    return float(x & 16777215u) / 16777216.0;
+}
+// The direction of the point (uv, -1..1) of a face of the cube (0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z).
+vec3 star_cube_dir(int face, vec2 uv) {
+    float sgn = (face % 2 == 0) ? 1.0 : -1.0;
+    int ax = face / 2;
+    if (ax == 0) return vec3(sgn, uv.x, uv.y);
+    if (ax == 1) return vec3(uv.x, sgn, uv.y);
+    return vec3(uv.x, uv.y, sgn);
+}
+// One layer of the star field: the celestial sphere is a cube of 6 faces of n x n cells; a cell holds one star (or none) at a hashed
+// place of its middle, so a star never crosses its cell and a pixel reads one cell: no loop. `c` is the direction in the celestial
+// frame, `px` the angle of a pixel, `seed` tells the layers apart.
+vec3 star_layer(vec3 c, float n, float keep, float seed, float px) {
+    vec3 a = abs(c);
+    int face;
+    vec2 uv;
+    if (a.x >= a.y && a.x >= a.z) {
+        face = c.x > 0.0 ? 0 : 1;
+        uv = c.yz / a.x;
+    } else if (a.y >= a.z) {
+        face = c.y > 0.0 ? 2 : 3;
+        uv = c.xz / a.y;
+    } else {
+        face = c.z > 0.0 ? 4 : 5;
+        uv = c.xy / a.z;
+    }
+    vec2 cell = clamp(floor((uv * 0.5 + 0.5) * n), vec2(0.0), vec2(n - 1.0));
+    uint h = star_hash(uvec3(uvec2(cell), uint(face) + uint(seed) * 8u));
+    if (star_rand(h, 1u) > keep) return vec3(0.0);
+    vec2 pos = vec2(0.15) + 0.7 * vec2(star_rand(h, 2u), star_rand(h, 3u));
+    vec3 s = normalize(star_cube_dir(face, ((cell + pos) / n) * 2.0 - 1.0));
+    float b = star_rand(h, 4u);
+    b = b * b * b;  // a few bright stars among many faint ones
+    // The star's own radius, grown to a pixel's (a star smaller than a pixel is dimmer, not smaller), and never past its cell.
+    float r0 = 0.0004 + 0.0005 * b;
+    float r = clamp(max(r0, 0.7 * px), 1.0e-5, 0.09 / n);
+    float ang = length(cross(c, s));
+    float k = ang / r;
+    float amp = (0.12 + 0.88 * b) * min(1.0, r0 / r) * exp(-2.0 * k * k);
+    vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.82, 1.0), star_rand(h, 5u));
+    return mix(vec3(1.0), tint, 0.6) * amp;
+}
+vec3 star_field(vec3 d, float px) {
+    // The sky's frame to the stars' frame: R(axis, angle) d (Rodrigues).
+    vec3 ax = q[10].xyz;
+    float ca = cos(q[10].w);
+    float sa = sin(q[10].w);
+    vec3 c = d * ca + cross(ax, d) * sa + ax * (dot(ax, d) * (1.0 - ca));
+    vec3 sum = star_layer(c, 24.0, 0.38, 1.0, px) * 1.0 + star_layer(c, 64.0, 0.13, 2.0, px) * 0.6;
+    return sum * STAR_GAIN * q[11].x;
+}
+// The moon: its disc lit by the phase with the terminator towards the sun, and a soft halo. `coverage` is how much of the sky the disc
+// hides (0..1: the stars behind it go out).
+vec3 moon_light(vec3 d, float px, out float coverage) {
+    coverage = 0.0;
+    vec3 m = q[8].xyz;
+    float cd = dot(d, m);
+    if (cd <= 0.0) return vec3(0.0);
+    vec3 o = d - m * cd;
+    float rad = q[8].w;
+    float rho = length(o) / rad;
+    if (rho > 30.0) return vec3(0.0);
+    float f = q[9].w;
+    // The halo: a glow that falls off over a few moon radii, stronger the fuller the moon.
+    vec3 res = vec3(0.75, 0.85, 1.0) * (0.05 * (0.15 + 0.85 * f) * exp(-0.2 * rho) * (1.0 - smoothstep(18.0, 30.0, rho)));
+    float w = clamp(px / rad, 0.03, 0.5);
+    if (rho < 1.0 + w) {
+        // The disc's frame: B towards the sun that lights it (up when that is unknown or behind the moon), C across.
+        vec3 bt = q[9].xyz - m * dot(q[9].xyz, m);
+        if (length(bt) < 1.0e-3) bt = vec3(0.0, 1.0, 0.0) - m * m.y;
+        if (length(bt) < 1.0e-3) bt = vec3(1.0, 0.0, 0.0) - m * m.x;
+        vec3 bb = normalize(bt);
+        vec3 cc = cross(m, bb);
+        float x = dot(o, bb) / rad;
+        float y = dot(o, cc) / rad;
+        float z = sqrt(max(1.0 - rho * rho, 0.0));
+        float cp = 2.0 * f - 1.0;                    // the cosine of the phase angle: 1 full, -1 new
+        float sp = sqrt(max(1.0 - cp * cp, 0.0));
+        float nl = x * sp + z * cp;                  // the surface's cosine to the light
+        float lit = smoothstep(-0.02, 0.06, nl);
+        float n = 0.6 * value_noise(vec2(x, y) * 3.2 + vec2(7.0, 3.0)) + 0.4 * value_noise(vec2(x, y) * 8.0 + vec2(1.0, 9.0));
+        float surf = mix(0.6, 1.0, smoothstep(0.35, 0.65, n)) * mix(0.8, 1.0, z);
+        vec3 light = surf * (lit * vec3(1.0, 0.97, 0.9) + 0.015 * vec3(0.6, 0.7, 1.0));  // the dark side shows the earth's light
+        float edge = 1.0 - smoothstep(1.0 - w, 1.0 + w, rho);
+        res += light * (MOON_GAIN * edge);
+        coverage = edge;
+    }
+    return res;
+}
+
 void main() {
     vec3 d = normalize(ray_dir);
+    // The angle of a pixel (before any branch: a derivative needs every pixel of a quad to be here).
+    float px = 0.5 * (length(dFdx(d)) + length(dFdy(d)));
     vec3 sun = sky_sun_dir();
     float e = asin(clamp(d.y, -1.0, 1.0));
     vec2 sxz = sun.xz;
@@ -377,6 +487,7 @@ void main() {
     // The clouds: the layer hides the sky behind it by its thickness and adds its own light, the sun through the air up there
     // (a silver edge towards the sun) and the sky's light.
     float tau = cloud_tau(d);
+    float cloud = 0.0;  // how much of the sky the clouds hide here: the moon and the stars go behind them
     if (tau > 0.0) {
         float c = dot(d, sun);
         vec3 st = sun_trans(q[3].z, sun.y);
@@ -384,8 +495,19 @@ void main() {
         vec3 amb = sky_view(0.0, 0.5 * PI) * 1.5;
         float a = 1.0 - exp(-tau);
         sky = sky * (1.0 - a) + (lit + amb) * a;
+        cloud = a;
     }
     vec3 rgb = sky * q[1].xyz * PI;
+    // The night: what the air takes out of the light of a body at this height (it reddens and dims near the horizon, and hides what is
+    // under it), and the clouds, as for the sun. Added after the sun's light is applied: they do not depend on it.
+    if (q[11].x > 0.0 || q[11].z > 0.5) {
+        vec3 air = sun_trans(OBS_H, d.y);
+        vec3 night = vec3(0.0);
+        float hidden = 0.0;
+        if (q[11].z > 0.5) night += moon_light(d, px, hidden);
+        if (q[11].x > 0.0) night += star_field(d, px) * (1.0 - hidden);
+        rgb += night * air * ((1.0 - cloud) * q[11].y);
+    }
     if (q[1].w < 0.5) rgb = fa_linear_to_srgb(rgb);
     frag_color = vec4(rgb, 1.0);
 }
