@@ -383,7 +383,9 @@ without redrawing everything. The recipe, in order:
 4. **Clips with commands.** `anim.create_clip` then `anim.set_keys`, one track per part and field; first and last key equal for a
    loop. Hook it up: `scene.set_component {id: "hero", component: "Animator", fields: {clips: {walk: "anim/hero_walk.anim.json"}}}`.
 5. **Look, then check.** `anim.filmstrip {entity: "hero", clip: "walk", frames: 8, onionSkin: true}` draws the whole motion in one
-   picture; judge the arc of the limbs and any jump between poses. `anim.check {entity: "hero"}` lists what is wrong in words
+   picture; judge the arc of the limbs and any jump between poses. `anim.exposure {entity: "hero", clip: "walk"}` is one still of the whole motion (ghost poses, joint trails coloured by time, foot
+   contacts and how far a planted foot slid) and returns the numbers: `pops` (a joint that jumps between samples), `limits` (a bone past
+   its angle limits) and, for a 3D clip, `feet`. `anim.check {entity: "hero"}` lists what is wrong in words
    (`loop_jump`, `unknown_part`, `leaves_view`, `ik_out_of_reach`, `no_change`). Fix with `anim.set_keys`, `anim.move_keys`,
    `anim.set_interp`; every command returns an `undo`. `factoria validate` repeats the file and part checks.
 

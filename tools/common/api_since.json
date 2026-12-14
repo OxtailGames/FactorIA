@@ -1482,6 +1482,7 @@
     "anim.add_track": "0.7.0",
     "anim.check": "0.7.0",
     "anim.create_clip": "0.7.0",
+    "anim.exposure": "unreleased",
     "anim.filmstrip": "0.7.0",
     "anim.list": "0.7.0",
     "anim.move_event": "0.7.0",
