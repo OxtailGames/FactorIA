@@ -1068,7 +1068,16 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("windLean", &SpriteFx::windLean,
                "Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the "
                "sway; it stays while reduceMotion is on.")
-        .range(-64, 64);
+        .range(-64, 64)
+        .field("sceneWind", &SpriteFx::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, x and y, with its gusts) adds to the wind sway, 0..4. 1 "
+               "(default) = 0.5 texture pixels of lean towards the wind (+x with a wind blowing right) and 0.25 "
+               "pixels of sway for every m/s of wind at the entity, on top of windLean and windStrength (the sum is "
+               "at most 64 pixels). The sprite and tilemap of the entity only: a UI widget or a Text does not read "
+               "the scene wind. Under reduceMotion the lean stays (of the steady wind, without gusts) and the sway "
+               "is off. 0 = ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "
+               "\"Wind\".")
+        .range(0, 4);
 
     r.add<Tint>(
          "Tint",
@@ -2318,6 +2327,15 @@ static void register_core_and_2d(TypeRegistry& r) {
         .range(0.001f, 100000)
         .field("noiseSpeed", &ParticleEmitter::noiseSpeed,
                "Turbulence: how fast the field changes, in eddies per second (0 = frozen field). Default 0.5.")
+        .field("sceneWind", &ParticleEmitter::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, with its gusts) pushes the particles, 0..10. The wind "
+               "acts through `drag`: the velocity moves towards the wind's, by the same share the drag takes each "
+               "step, so a particle with drag 2 follows the wind within a second or so and one with drag 0 ignores "
+               "it. 1 (default) = the wind as set; 0 = this emitter ignores it. worldSpace emitters only (a local "
+               "space one moves with its emitter), not screen-space emitters; a 2D emitter reads x and y of the wind "
+               "and counts 1 m/s as 100 units a second. With no wind in the scene nothing changes. "
+               "docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
         .field("inheritVelocity", &ParticleEmitter::inheritVelocity,
                "Fraction of the emitter's own velocity (how fast its position moves) added to every new particle, so a "
                "moving "
@@ -5777,6 +5795,25 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                      "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
                      "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
                      "docs/rendering/RENDERING_LIGHTMAPS.md.")
+        .field("wind", &SceneSettings::wind,
+               "The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per "
+               "second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it "
+               "moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of "
+               "gravity2D to gravity3D). The things that move in it each have a multiplier of their own, "
+               "`sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a "
+               "SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the "
+               "horizontal wind. Water2D does not read it. docs/OUTDOORS.md, \"Wind\".")
+        .field("windGust", &SceneSettings::windGust,
+               "How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to "
+               "place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that "
+               "travels along the wind (a gust crosses a field instead of everything swaying together), driven by "
+               "the game clock and the position only, never the wall clock or a random number, so a replay gusts the "
+               "same. The clouds drift by the steady wind (the gusts would make them jump). Needs `wind` above 0.")
+        .range(0, 1)
+        .field("windGustFrequency", &SceneSettings::windGustFrequency,
+               "How often gusts pass a point, per second, 0..10 (default 0.25 = one every four seconds). A gust "
+               "travels along the wind at 30 metres times this per second. Only used with windGust above 0.")
+        .range(0, 10)
         .enum_field("fogMode", &SceneSettings::fogMode, {"exp2", "linear"},
                     "How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared "
                     "by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a "

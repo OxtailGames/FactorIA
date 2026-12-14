@@ -1,6 +1,7 @@
 // M75-P6a: the CPU side of the Foliage drawing (src/foliage_chunks.h): the chunks, the stable thinning of `density`, the steps of the
 // distance fade, the wind's sway and the matrix of an instance. No GPU: these run where `ctest -LE gpu` does.
 #include <doctest.h>
+#include <limits>
 
 #include <algorithm>
 #include <cmath>
@@ -199,6 +200,47 @@ TEST_CASE("foliage wind: the sway stays within the strength, swings at the frequ
     CHECK(az == bz);
     foliage_sway(0.4f, 0.5f, 1.0f, 30.0f, 20.0f, bx, bz);
     CHECK((ax != bx || az != bz));  // another position, another phase
+}
+
+TEST_CASE(
+    "foliage scene wind: no wind is no lean, the lean follows the wind direction, grows with its speed and is capped") {
+    float dx = 1, dz = 1;
+    foliage_wind_sway(0.0f, 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, dx, dz);
+    CHECK(dx == 0.0f);
+    CHECK(dz == 0.0f);
+    foliage_wind_sway(std::numeric_limits<float>::quiet_NaN(), 4.0f, 0.5f, 1.0f, 2.0f, 3.0f, dx, dz);
+    CHECK(dx == 0.0f);
+    CHECK(dz == 0.0f);
+
+    // a wind along +X leans along +X only, by about 0.04 m per m/s (a flutter of a third on top, never against the wind)
+    float slow = 0.0f, fast = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        const float t = float(i) * 0.07f;
+        foliage_wind_sway(4.0f, 0.0f, 0.5f, t, 1.0f, -2.0f, dx, dz);
+        CHECK(dx > 0.0f);
+        CHECK(dz == 0.0f);
+        CHECK(dx <= 4.0f * kFoliageWindLeanPerMetre * (1.0f + kFoliageWindFlutter) + 1e-5f);
+        slow = std::max(slow, dx);
+        foliage_wind_sway(12.0f, 0.0f, 0.5f, t, 1.0f, -2.0f, dx, dz);
+        fast = std::max(fast, dx);
+    }
+    CHECK(slow > 4.0f * kFoliageWindLeanPerMetre * 0.6f);
+    CHECK(fast > slow * 2.5f);
+    foliage_wind_sway(0.0f, -6.0f, 0.5f, 1.0f, 1.0f, -2.0f, dx, dz);
+    CHECK(dx == 0.0f);
+    CHECK(dz < 0.0f);
+    // a hurricane leans no further than the cap
+    foliage_wind_sway(900.0f, 0.0f, 0.5f, 1.0f, 1.0f, -2.0f, dx, dz);
+    CHECK(dx <= kFoliageWindLeanMax * (1.0f + kFoliageWindFlutter) + 1e-4f);
+    CHECK(foliage_wind_reach(0.0f) == 0.0f);
+    CHECK(foliage_wind_reach(900.0f) >= kFoliageWindLeanMax);
+    CHECK(foliage_wind_reach(10.0f) >= 10.0f * kFoliageWindLeanPerMetre * (1.0f + kFoliageWindFlutter) - 1e-5f);
+    // the same inputs, the same lean
+    float ax, az, bx, bz;
+    foliage_wind_sway(5.0f, 2.0f, 0.5f, 1.3f, 8.0f, 9.0f, ax, az);
+    foliage_wind_sway(5.0f, 2.0f, 0.5f, 1.3f, 8.0f, 9.0f, bx, bz);
+    CHECK(ax == bx);
+    CHECK(az == bz);
 }
 
 TEST_CASE("foliage matrix: position, scale and yaw of an upright instance, and the lean of its up axis") {

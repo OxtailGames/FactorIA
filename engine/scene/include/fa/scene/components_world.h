@@ -128,6 +128,7 @@ struct Foliage {
     float density = 1.0f;   // 0..1: the share of the instances that are drawn (the rest are thinned out evenly)
     float windStrength = 0.0f;   // metres the top of an instance sways; 0 = no wind
     float windFrequency = 0.5f;  // swings per second
+    float sceneWind = 1.0f;      // how much the scene's wind (SceneSettings.wind) bends the instances; 0 = ignores it
     float lodDistance = 40.0f;   // metres beyond which an instance uses the next LOD of its mesh
     float fadeStart = 80.0f;     // metres where instances start to fade out
     float fadeEnd = 100.0f;      // metres beyond which instances are not drawn; above fadeStart

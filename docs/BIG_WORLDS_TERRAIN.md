@@ -277,6 +277,9 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   `windStrength` metres, with a phase that depends on the instance position, at `windFrequency` swings per second of the world
   time (so it pauses with the game and a replay sways the same). It is done on the CPU when the instance is handed to the draw, so
   it costs time per visible instance: it is meant for the near instances, and the fade removes the far ones.
+- `sceneWind` (0..4, default 1) scales what the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") adds to that sway: a lean
+  along the wind of about 0.04 m per m/s (at most 3 m) with a flutter of a third on top, read at each instance's own place. 0 ignores the scene
+  wind; with no scene wind nothing changes.
 - `castShadows` puts the instances (with the wind and the fade) in the shadow maps; false (default) leaves them out.
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera with shadow passes

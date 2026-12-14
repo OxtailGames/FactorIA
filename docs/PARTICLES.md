@@ -40,6 +40,10 @@ of them in use (0 = all). A particle shows frame `floor(t * frames)`, so the ani
 - `startRotation` `[min, max]` degrees and `spin` `[min, max]` degrees per second; `alignToVelocity` turns the particle's +x axis
   to where it flies (streaks, arrows) on top of that. Rotation is visible on a `texture`; the soft round dot looks the same turned.
 - `drag` slows particles down: the velocity is divided by `1 + drag * dt` every step (about `e^-drag` per second).
+- `sceneWind` (0..10, default 1) lets the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") push the particles through
+  `drag`: the speed that `drag` takes away is given back towards the wind's velocity, so a particle with no `drag` is not moved by
+  it and a draggy one (smoke, dust, leaves) ends up drifting with the wind. Only for `worldSpace` emitters; 0 ignores the wind. In 2D
+  the wind is in world units (100 per m/s). The editor's effect preview shows the effect in still air.
 - `noiseStrength` is turbulence: an acceleration (world units per second squared) from a smooth random field. `noiseScale` is
   the size of one eddy and `noiseSpeed` how fast the field drifts. The field is the same on every platform and for the same `seed`.
 - `inheritVelocity` adds that fraction of a moving emitter's velocity to every particle it emits (a torch carried by a running

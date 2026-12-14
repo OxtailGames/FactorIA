@@ -71,6 +71,32 @@ TEST_CASE("spring bones 2d: no gravity and a still root leave the animated pose 
     CHECK_FALSE(t.sb().status["active"].get<bool>());
 }
 
+TEST_CASE("spring bones 2d: the scene wind pushes the tail, a calm scene or sceneWind 0 leaves it as it was") {
+    Tail calm;
+    calm.sb().gravity = {0, 0};
+    calm.sb().stiffness = 0.2f;
+    calm.run(240);
+    Tail off;
+    off.sb().gravity = {0, 0};
+    off.sb().stiffness = 0.2f;
+    off.w.settings().wind = {0.0f, -10.0f, 0.0f};
+    off.sb().sceneWind = 0.0f;
+    off.run(240);
+    CHECK(off.tip().x == calm.tip().x);
+    CHECK(off.tip().y == calm.tip().y);
+
+    Tail windy;
+    windy.sb().gravity = {0, 0};
+    windy.sb().stiffness = 0.2f;
+    windy.w.settings().wind = {0.0f, -10.0f, 0.0f};  // blows down (the 2D scene reads x and y)
+    windy.run(240);
+    CHECK(windy.tip().y < calm.tip().y - 2.0f);
+    for (Entity b : windy.bones) {
+        const BoneSegment seg = bone_world_segment(windy.w, b);
+        CHECK(length(seg.tip - seg.origin) == doctest::Approx(20.0f).epsilon(1e-3));
+    }
+}
+
 TEST_CASE("spring bones 2d: the chain lags behind a moving root and swings on") {
     Tail t;
     t.sb().gravity = {0, 0};

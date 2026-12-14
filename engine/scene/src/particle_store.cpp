@@ -9,6 +9,7 @@
 #include "fa/core/log.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/tilemap.h"
+#include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -50,6 +51,7 @@ ParticleEnv make_env(World& world, Entity e, const ParticleEmitter& em, Particle
     env.emitter = world.world_matrix(e);
     env.is3D = em.is3D;
     env.screen = particle_screen_space(em);
+    env.wind = scene_wind_field(world.settings(), world.time());
     // The sim asks for the map of every group whose collision is "tilemap": the emitter's and its sub-emitters'.
     env.findTilemap = [&world](const ParticleEmitter& c, Mat4& matrix) { return find_tilemap(world, c, matrix); };
     if (em.shape == ParticleShape::Mesh && !em.shapeMesh.empty()) {

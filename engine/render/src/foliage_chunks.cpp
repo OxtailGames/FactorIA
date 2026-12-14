@@ -119,4 +119,24 @@ void foliage_sway(float strength, float frequency, float time, float x, float z,
     dz = strength * s * 0.447f;
 }
 
+void foliage_wind_sway(float windX, float windZ, float frequency, float time, float x, float z, float& dx, float& dz) {
+    dx = dz = 0.0f;
+    float speed = std::sqrt(windX * windX + windZ * windZ);
+    if (!(speed > 0.0f) || !std::isfinite(speed)) return;
+    const float lean = std::min(speed * kFoliageWindLeanPerMetre, kFoliageWindLeanMax);
+    const float ux = windX / speed, uz = windZ / speed;
+    constexpr float kTwoPi = 6.2831853f;
+    const float phase = 0.21f * x + 0.17f * z;
+    const float w = kTwoPi * frequency * time;
+    const float s = 0.75f * std::sin(w + phase) + 0.25f * std::sin(2.7f * w + 2.3f * phase + 1.0f);  // -1..1
+    const float along = lean * (1.0f + kFoliageWindFlutter * s);  // the lean never points against the wind
+    dx = ux * along;
+    dz = uz * along;
+}
+
+float foliage_wind_reach(float speed) {
+    if (!(speed > 0.0f) || !std::isfinite(speed)) return 0.0f;
+    return std::min(speed * kFoliageWindLeanPerMetre, kFoliageWindLeanMax) * (1.0f + kFoliageWindFlutter);
+}
+
 }  // namespace fa::render

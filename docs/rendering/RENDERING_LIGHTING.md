@@ -150,7 +150,8 @@ mirror under a blue sky with a few clouds shows both, and a sun that sets turns 
   with `lighting: "studio"` or an orthographic camera shows no sky, as before. The sky is a function of the viewing direction only, like
   a skybox: the observer is 10 m above a flat ground, wherever the camera stands, and the clouds are a layer at `cloudAltitude` above that.
 - **Clouds** are a procedural layer (a noise of five octaves), covering the sky by `cloudCoverage`, thick by `cloudDensity`, drifting
-  along `cloudWind` with the **game clock** (`world.time()`, never the wall clock: a replay or a fixed step shows the same sky, and a
+  along `cloudWind` plus the horizontal scene wind (`SceneSettings.wind`, x and z, docs/OUTDOORS.md "Wind"; the steady part, not the gusts)
+  with the **game clock** (`world.time()`, never the wall clock: a replay or a fixed step shows the same sky, and a
   paused game freezes the clouds).
 - **When the lighting is rebuilt.** The picture itself follows the sun and the clock every frame. The baked environment is rebuilt in one
   frame the first time, when the air, the sun's colour, the exposure or the clouds' shape change, and when the sun moved more than a
