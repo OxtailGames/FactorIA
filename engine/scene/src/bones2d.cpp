@@ -138,6 +138,20 @@ float bone_clamp_angle(const Bone2D& bone, float z) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------ skin --
+Entity find_bone2d(const World& w, Entity owner, const std::string& want) {
+    Entity found = kNullEntity;
+    std::vector<std::string> seg = split(want, '/');
+    if (!seg.empty()) {
+        for (Entity a = owner; !a.is_null() && found.is_null(); a = w.parent(a))
+            found = seg.size() == 1 ? find_bone_named(w, a, want) : find_bone_path(w, a, seg, 0);
+    }
+    if (found.is_null()) {
+        const Entity byId = w.find_by_id(want);
+        if (has_bone(w, byId)) found = byId;
+    }
+    return found;
+}
+
 SkinBones skin_resolve_bones(const World& w, Entity owner, const SpriteSkin& skin) {
     SkinBones out;
     if (!skin.bones.is_array()) {
@@ -164,16 +178,7 @@ SkinBones skin_resolve_bones(const World& w, Entity owner, const SpriteSkin& ski
             continue;
         }
         const std::string& want = j.get_ref<const std::string&>();
-        Entity found = kNullEntity;
-        std::vector<std::string> seg = split(want, '/');
-        if (!seg.empty()) {
-            for (Entity a = owner; !a.is_null() && found.is_null(); a = w.parent(a))
-                found = seg.size() == 1 ? find_bone_named(w, a, want) : find_bone_path(w, a, seg, 0);
-        }
-        if (found.is_null()) {
-            const Entity byId = w.find_by_id(want);
-            if (has_bone(w, byId)) found = byId;
-        }
+        Entity found = find_bone2d(w, owner, want);
         if (found.is_null()) {
             if (!candidatesBuilt) {
                 candidatesBuilt = true;

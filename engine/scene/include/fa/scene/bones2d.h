@@ -72,6 +72,9 @@ struct SkinBones {
     std::vector<Entity> entities;
     std::vector<std::string> problems;
 };
+// The Bone2D entity a bone reference names, as SpriteSkin.bones and Puppet2D.deformations write it: a name (any depth under
+// `owner` or one of its parents) or a path of names ("hip/spine"), or an id anywhere. kNullEntity when none matches.
+Entity find_bone2d(const World& w, Entity owner, const std::string& want);
 SkinBones skin_resolve_bones(const World& w, Entity owner, const SpriteSkin& skin);
 
 // The bind pose of a skin as matrices (bone in the sprite's local space); empty when `bindPose` does not hold exactly six finite
