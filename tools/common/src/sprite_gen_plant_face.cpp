@@ -106,8 +106,7 @@ SpriteMade make_plant(const SpriteInput& in) {
         };
         for (int dy = -radius; dy <= radius; ++dy)
             for (int dx = -radius; dx <= radius; ++dx)
-                if (std::abs(dx) + std::abs(dy) <= std::max(1, radius + (radius > 0 ? 0 : 0)))
-                    paint(t.x + dx, t.y + dy, colour, true);
+                if (std::abs(dx) + std::abs(dy) <= std::max(1, radius)) paint(t.x + dx, t.y + dy, colour, true);
         if (bloomHere) paint(t.x, t.y, ex.gold, false);
     }
     std::vector<std::uint8_t> skip(m.grid.v.size(), 0);
