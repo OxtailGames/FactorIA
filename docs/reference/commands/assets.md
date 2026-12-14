@@ -955,7 +955,7 @@ A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source (docs/ASSETS.md,
 | `path` | string | yes | Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project). |
 | `origin` | string ["generated","imported","original"] | yes | generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game. |
 | `ai` | boolean | no | Whether AI made the content. Default: true for origin generated, false otherwise. |
-| `kind` | string ["image","sound","music","voice","model3d","anim3d"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. |
+| `kind` | string ["image","sound","music","voice","model3d","anim3d","anim2d"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself. |
 | `provider` | string | no | Tool or provider that made it ("openai", "suno", "Aseprite"...). |
 | `model` | string | no | Model that made it, for AI-made assets. |
 | `prompt` | string | no | The prompt it was made from, for AI-made assets. |
@@ -3606,6 +3606,88 @@ A rig document (`*.rig.json`, docs/RIGGING.md) fits a skeleton template to a mod
 |---|---|---|---|
 | `name` | string | no | The template: humanoid, quadruped, bird, tail, chain or generic. Leave out for the catalog. |
 | `options` | object | no | The template's options (rig.templates {} lists them), to see the bones they give. |
+
+## `rig2d.create` (modifies state)
+
+Since 0.62.0.
+
+Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains.
+
+Capabilities: read, writeProject
+
+Takes the parts of a character, from `parts` ([{name, image, x, y, pivot, bone}]) or from `image` (a layered image document, e.g. an imported PSD, or a folder of PNGs), and writes `out`, a prefab: a Bone2D tree named as the `template` names its bones, a Sprite per part with its pivot at the joint, SpriteSkin on the parts that bend, IK2D on the legs with their targets (`ik`) and SpringBones2D on tails, ears and hair (`springs`). A part is matched to a bone by the words in its name, or by `bone`. A part that matches no bone is listed in `unmatched`; a required bone with no part is an error that says what to add. An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs`, `puppet` ({params, deformations}: the Puppet2D parameters and how many deformations were written) and `undo`. By default a Puppet2D with the template's face and head deformations is added to the root; pass `puppet:false` for none. Details and example: docs/animation/ANIMATION_2D.md, "Bones and IK".
+
+With no `template` the one most parts fit is used (on a tie the first of the catalog, never humanoid_front, and a warning says so). A folder of PNGs or a list of parts with no x and y is laid out where the template puts each bone. The joint of a bone is its part's `pivot`, else the centre of where the visible pixels of the part overlap the parent's (not when that is 60% or more of the part), else the template's place scaled into the figure's box. The prefab root sits at the bottom centre of the figure and world units are pixels divided by `pixelsPerUnit` (default 100). A folder's layers follow the template: far-side limbs, tail and cape, body, near-side limbs, head. Part fields: `bone` names the bone when the name does not, `pivot` the joint, `layer` the draw order; `skin`, `pixelArt` and `name` are the options. Each bone has a child `<bone>_art` with the Sprite, so the picture stays upright while the bone points along the template's rest angle; Bone2D limits are the template's, around the rest angle. Hand IK is not added. Optional bones with no part are skipped (`skippedBones`). A recipe is recorded in assets.json (assets.regenerate remakes it); `undo` is a rig2d.restore call. `overwrite` replaces the whole prefab. Example: {"template":"humanoid_side","image":"assets/hero.image.json","out":"prefabs/hero.prefab.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | The prefab to write, project-relative, ending in .prefab.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the part names fit best. |
+| `image` | string | no | A layered image document (*.image.json, e.g. from assets.import of a PSD): each layer is a part. Give this or `parts`. Path the command reads. |
+| `parts` | array | no | The parts, when there is no layered document. Give this or `image`. |
+| `name` | string | no | The prefab root's name (default: the file's name). |
+| `pixelsPerUnit` | number | no | World units are pixels divided by this (default 100). |
+| `ik` | boolean | no | Add IK2D on the legs with foot target entities. Default true. |
+| `springs` | boolean | no | Add SpringBones2D on hair, cape, tail and ear chains. Default true. |
+| `puppet` | boolean | no | Add a Puppet2D on the root with the template's default deformations (headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a front view the head leans the way it slides. Default true. |
+| `skin` | boolean | no | Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend. Default true. |
+| `pixelArt` | boolean | no | Draw the parts with nearest-neighbour filtering (pixel art). Default false. |
+| `overwrite` | boolean | no | Replace a prefab that is already there (the whole file: entities added to it by hand are not kept). Default false. |
+
+## `rig2d.restore` (modifies state)
+
+Since 0.62.0.
+
+Put a prefab back to the document it had (the undo of rig2d.create), or delete it.
+
+Capabilities: read, writeProject
+
+Writes `prefab` (a whole prefab document) to `path`, or deletes the file when `prefab` is null, and sets the prefab's provenance in assets.json to `provenance` (null removes it). rig2d.create returns the exact call as `undo`; the answer of this command carries the call that goes forward again. Example: {"path":"prefabs/hero.prefab.json","prefab":null,"provenance":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The prefab, project-relative, ending in .prefab.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `prefab` | any | yes | The whole prefab document to write, or null to delete the file. |
+| `provenance` | any | no | The assets.json provenance record to put back, or null for none. |
+
+## `rig2d.split` (modifies state)
+
+Since 0.62.0.
+
+Cut one flat picture of a character into parts at the joints you mark, extend each part under its child so a bent joint shows no hole, and build the rig from them.
+
+Capabilities: read, writeProject
+
+For a character drawn as one picture (a generated image, a sketch): `joints` is [{name, x, y}] in pixels, the bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided between the bones along the joints; each part is cut to its own PNG, and each parent part is carried under its child (its edge colours continue past the whole cut, `extend` pixels deep, by default half the cut's width; the parent is drawn behind the child) so rotating the joint shows no gap. A pixel goes to the nearest bone segment, so a limb drawn over the body may lose pixels to it near the joint: put each joint on its own limb. The part pictures are written before the rig is built and stay if the build fails. Then it builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`); like it, the root gets a Puppet2D by default (the answer's `puppet` is {params, deformations}; `puppet:false` adds none). The answer lists the parts, how many pixels each extension filled, the joints that fall outside the figure and the warnings. Example: {"image":"assets/hero.png","template":"humanoid_front","joints":[{"name":"arm_upper_l","x":210,"y":96}],"out":"prefabs/hero.prefab.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The flat picture (PNG), project-relative. Path the command reads. |
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the joint names fit best. |
+| `joints` | array | yes | Where the joints are. |
+| `out` | string | yes | The prefab to write, project-relative, ending in .prefab.json; the part PNGs go next to it in a folder named like it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `extend` | integer | no | How deep, in pixels, each parent part is carried under its child across the cut (default: half the cut's width, at least 4% of the figure's height, at most 128 when automatic; an explicit value goes up to 64). Less than half the width leaves the cut's outer corners open. |
+| `ik` | boolean | no | Add IK2D on the legs with foot target entities. Default true. |
+| `springs` | boolean | no | Add SpringBones2D on hair, cape, tail and ear chains. Default true. |
+| `puppet` | boolean | no | Add a Puppet2D on the root with the template's default deformations (headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a front view the head leans the way it slides. Default true. |
+| `skin` | boolean | no | Add a SpriteSkin to the parts that bend. Default true. |
+| `name` | string | no | The prefab root's name (default: the file's stem). |
+| `pixelArt` | boolean | no | The picture is pixel art: no smoothing. Default false. |
+| `overwrite` | boolean | no | Replace files that are already there. Default false. |
+
+## `rig2d.templates`
+
+Since 0.62.0.
+
+List the 2D rig templates (humanoid_side, humanoid_front, quadruped, bird, chain); with `template`, the bones, the words in a part name that mean each one, the angle limits and the IK chains.
+
+Capabilities: read
+
+rig2d.create builds a Bone2D tree from named parts by fitting one of these templates, and anim2d.generate reads the template back from the bone names. Every bone is named by its role (`hips`, `spine`, `chest`, `neck`, `head`, `arm_upper_l`, `arm_lower_l`, `hand_l`, `leg_upper_r`, `leg_lower_r`, `foot_r`, `tail_1`, `wing_l`...; `_l` is the character's left): the name IS the role. With no argument this returns the catalog: id, what it is for, which way it faces, its bones and its IK targets. With `template` it returns each bone with its parent, side, rest joint (x from the left and y from the top as fractions of the figure box), length (fraction of the height), rest angle (degrees, y up), minAngle and maxAngle, the `partWords` (compact lowercase words that mean the bone when they are in a part or layer name: "upperarm", "bicep", "forearm"), whether it is `spring` (hair, cape, tail, ears: SpringBones2D) or `optional` (a figure may lack it), and the IK2D chains with their target entity, bend and kind (foot or hand). Example: {"template":"humanoid_side"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
 ## `sfx.bake` (modifies state)
 
