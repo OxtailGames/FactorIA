@@ -133,6 +133,12 @@ const std::vector<Writer>& project_writers() {
                                                  {{"name", "chain_2"}, {"x", 8}, {"y", 8}}})},
                          {"out", p + ".prefab.json"}};
          }},
+        // `out` is judged before the parts are read
+        {"rig2d.create", "out",
+         [](const std::string& p) {
+             return Json{{"out", p}, {"parts", Json::array({Json{{"name", "head"}, {"image", "assets/head.png"}}})}};
+         }},
+        {"rig2d.restore", "path", [](const std::string& p) { return Json{{"path", p}, {"prefab", nullptr}}; }},
     };
     return list;
 }
@@ -337,7 +343,7 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "anim3d.set_keys",
                              "anim3d.generate",
                              "anim2d.generate",
-                             "rig2d.create",
+                             "rig2d.restore",
                              "anim3d.clean",
                              "vfx.edit",
                              "music.edit",

@@ -1,0 +1,475 @@
+// build_rig2d (rig2d_internal.h): the part builder behind rig2d.create and rig2d.split. From named parts (a picture and a rectangle
+// in the figure each) it writes one prefab: a root entity, one entity per bone of the template in a Bone2D tree named by role,
+// an `<bone>_art` child that carries the part's Sprite (so the picture stays upright while the bone points along its rest
+// angle), IK2D on the template's chains with their target entities and SpringBones2D on the spring chains.
+//
+// Units: figure pixels (y down) become world units by `pixelsPerUnit`; the prefab's root sits at the bottom centre of the
+// figure. A bone's rest angle is the template's, unless its tip continues into another bone of the figure: then the bone
+// points at that child's joint and the child sits exactly at (length, 0), the rule spring chains need. Everything written is
+// rounded to 4 decimals and ordered by the template, so the same call writes the same bytes.
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <map>
+#include <set>
+
+#include "assets_internal.h"
+#include "fa/core/strings.h"
+#include "fa/scene/serialize.h"
+#include "image_edit.h"
+#include "rig2d_build.h"
+#include "rig2d_internal.h"
+#include "sheet_checks.h"
+#include "util.h"
+
+namespace fa::assets_detail {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+double round4(double v) {
+    const double r = std::round(v * 1e4) / 1e4;
+    return r == 0 ? 0.0 : r;  // no "-0"
+}
+double round2(double v) {
+    const double r = std::round(v * 1e2) / 1e2;
+    return r == 0 ? 0.0 : r;
+}
+double norm180(double a) {
+    while (a > 180.0) a -= 360.0;
+    while (a <= -180.0) a += 360.0;
+    return a;
+}
+
+struct Pt {
+    double x = 0, y = 0;
+};
+struct IRect {
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // x1, y1 exclusive
+    bool empty() const { return x1 <= x0 || y1 <= y0; }
+    double area() const { return empty() ? 0.0 : (x1 - x0) * (y1 - y0); }
+};
+IRect intersect(const IRect& a, const IRect& b) {
+    return {std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1)};
+}
+
+// One bone of the figure while it is built; indices are the template's.
+struct Node {
+    const Rig2DBoneDef* def = nullptr;
+    int part = -1;  // index in the parts, -1 = no part (an optional bone that is skipped)
+    Pt joint;       // figure pixels
+    std::string jointFrom;
+    Pt world;                  // world units from the root, y up
+    double angle = 0;          // world direction at rest, degrees
+    double length = 0;         // world units
+    double localRotation = 0;  // Transform.rotation.z
+    Pt local;                  // Transform.position in the parent entity
+    int entParent = -1;        // the nearest present ancestor
+    int mainChild = -1;        // the present child whose joint is at this bone's tip
+    std::vector<int> kids;     // present children, main child first
+    IRect ink;                 // the part's visible pixels in the figure
+    IRect rect;                // the part's whole picture in the figure
+};
+
+std::string names_of(const std::vector<std::string>& v, std::size_t max = 12) {
+    std::string out;
+    for (std::size_t i = 0; i < v.size() && i < max; ++i) out += (i ? ", " : "") + v[i];
+    if (v.size() > max) out += std::format(", ... ({} more)", v.size() - max);
+    return out;
+}
+
+std::vector<std::string> nearest_names(const std::string& name, const std::vector<std::string>& candidates,
+                                       std::size_t count) {
+    std::vector<std::pair<std::size_t, std::string>> scored;
+    for (const std::string& c : candidates) scored.emplace_back(edit_distance(name, c), c);
+    std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < scored.size() && i < count; ++i) out.push_back(scored[i].second);
+    return out;
+}
+
+Json arr3(double x, double y, double z) { return Json::array({round4(x), round4(y), round4(z)}); }
+
+Json build_impl(const std::string& projectDir, const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& partsIn,
+                const Rig2DBuildOptions& options) {
+    const char* cmd = "rig2d.create";
+    // ---- the file it writes, judged before any work
+    auto norm = fs::normalize_checked(options.out);
+    if (!norm.ok() || norm->empty() || !ends_with(to_lower(*norm), ".prefab.json"))
+        arg_error(cmd, "/out", std::format("'{}' is not a project path ending in .prefab.json.", options.out),
+                  "Use a project-relative path such as \"prefabs/hero.prefab.json\".");
+    const std::string prefabRel = *norm;
+    const stdfs::path prefabAbs = project_write_file(projectDir, prefabRel);
+    if (!options.overwrite) {
+        std::error_code ec;
+        if (stdfs::exists(prefabAbs, ec))
+            fail("exists", std::format("'{}' already exists.", prefabRel),
+                 "Pass overwrite: true to replace it (entities you added to it by hand are not kept), or choose "
+                 "another `out`.");
+    }
+    if (partsIn.empty())
+        fail("invalid_argument", "rig2d.create has no parts to build a rig from.",
+             "Give `parts` ([{name, image, x, y}]) or `image` (a layered image document, e.g. an imported PSD).");
+    if (!(options.pixelsPerUnit >= 1 && options.pixelsPerUnit <= 10000))
+        arg_error(cmd, "/pixelsPerUnit", "must be from 1 to 10000.", "World units are pixels divided by this: 100.");
+
+    // ---- the parts: pictures and rectangles
+    const ImportLimits limits = project_import_limits_or_default(projectDir);
+    std::vector<Rig2DPart> parts = partsIn;
+    std::vector<IRect> rects(parts.size()), inks(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        Rig2DPart& p = parts[i];
+        const std::string ptr = std::format("/parts/{}", i);
+        auto n = fs::normalize_checked(p.image);
+        if (!n.ok() || n->empty())
+            arg_error(cmd, ptr + "/image", std::format("'{}' is not a path inside the project.", p.image),
+                      "Use a project-relative PNG such as \"assets/hero/arm.png\".");
+        p.image = *n;
+        auto img = imgedit::read_project_picture(projectDir, p.image, limits);
+        if (!img.ok()) arg_error(cmd, ptr + "/image", img.error().message, img.error().hint);
+        p.width = img->width;
+        p.height = img->height;
+        rects[i] = {double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)};
+        const InkBox box = ink_box(*img);
+        inks[i] = box.empty ? rects[i]
+                            : IRect{double(p.x + box.x0), double(p.y + box.y0), double(p.x + box.x1 + 1),
+                                    double(p.y + box.y1 + 1)};
+    }
+
+    // ---- which bone each part is
+    std::vector<std::string> boneNames;
+    for (const Rig2DBoneDef& b : tmpl.bones) boneNames.push_back(b.name);
+    std::vector<Node> nodes(tmpl.bones.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i) nodes[i].def = &tmpl.bones[i];
+    Json unmatched = Json::array();
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const Rig2DPart& p = parts[i];
+        int bone = -1;
+        std::string why;
+        if (!p.bone.empty()) {
+            bone = tmpl.index(p.bone);
+            if (bone < 0)
+                arg_error(cmd, std::format("/parts/{}/bone", i),
+                          std::format("'{}' is not a bone of the '{}' template.", p.bone, tmpl.id),
+                          did_you_mean(p.bone, boneNames));
+        } else if (const Rig2DBoneDef* d = match_part_to_bone(tmpl, p.name)) {
+            bone = tmpl.index(d->name);
+        } else {
+            why = std::format("no bone of '{}' has a word of its name", tmpl.id);
+        }
+        if (bone >= 0 && nodes[std::size_t(bone)].part >= 0) {
+            why = std::format("'{}' is already the part '{}'", tmpl.bones[std::size_t(bone)].name,
+                              parts[std::size_t(nodes[std::size_t(bone)].part)].name);
+            bone = -1;
+        }
+        if (bone >= 0) {
+            nodes[std::size_t(bone)].part = int(i);
+            nodes[std::size_t(bone)].rect = rects[i];
+            nodes[std::size_t(bone)].ink = inks[i];
+        } else {
+            Json u = Json::object({{"name", p.name}, {"image", p.image}, {"reason", why}});
+            u["nearestBones"] = Json(nearest_names(p.name, boneNames, 3));
+            unmatched.push_back(std::move(u));
+        }
+    }
+
+    // ---- a bone the template needs and no part is
+    std::vector<std::string> missing;
+    for (const Node& n : nodes)
+        if (n.part < 0 && !n.def->optional) missing.push_back(n.def->name);
+    if (!missing.empty()) {
+        std::vector<std::string> partNames;
+        for (const Rig2DPart& p : parts) partNames.push_back(p.name);
+        std::string hint;
+        for (std::size_t i = 0; i < missing.size() && i < 4; ++i) {
+            const Rig2DBoneDef& d = tmpl.bones[std::size_t(tmpl.index(missing[i]))];
+            hint += std::format("'{}' is a part named with one of: {}. ", d.name, names_of(d.words, 6));
+            const std::string near = closest_match(d.name, partNames);
+            if (!near.empty())
+                hint += std::format("Did you mean the part '{}'? Give it `bone: \"{}\"`. ", near, d.name);
+        }
+        if (unmatched.size() > 0) {
+            std::vector<std::string> un;
+            for (const Json& u : unmatched) un.push_back(u.value("name", std::string()));
+            hint += std::format("Parts that matched no bone: {}. ", names_of(un));
+        }
+        hint += "Add the missing parts, or choose another template (rig2d.templates lists them).";
+        fail("invalid_argument",
+             std::format(
+                 "rig2d.create: the '{}' template needs a part for {} bone(s) that none of the {} part(s) is: {}.",
+                 tmpl.id, missing.size(), parts.size(), names_of(missing)),
+             hint);
+    }
+
+    // ---- the figure box (pixels) and the world frame
+    IRect box;
+    if (options.figureWidth > 0 && options.figureHeight > 0) {
+        box = {0, 0, double(options.figureWidth), double(options.figureHeight)};
+    } else {
+        bool first = true;
+        for (const Node& n : nodes) {
+            if (n.part < 0) continue;
+            box = first ? n.ink
+                        : IRect{std::min(box.x0, n.ink.x0), std::min(box.y0, n.ink.y0), std::max(box.x1, n.ink.x1),
+                                std::max(box.y1, n.ink.y1)};
+            first = false;
+        }
+    }
+    const double bw = std::max(1.0, box.x1 - box.x0), bh = std::max(1.0, box.y1 - box.y0);
+    const double ppu = options.pixelsPerUnit;
+    const double cx = (box.x0 + box.x1) / 2, bottom = box.y1;
+    const double heightWorld = bh / ppu;
+    auto to_world = [&](Pt px) { return Pt{(px.x - cx) / ppu, (bottom - px.y) / ppu}; };
+
+    // ---- hierarchy: nearest present ancestor, and the child at the tip
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        Node& n = nodes[i];
+        if (n.part < 0) continue;
+        for (std::string a = n.def->parent; !a.empty();) {
+            const int ai = tmpl.index(a);
+            if (ai < 0) break;
+            if (nodes[std::size_t(ai)].part >= 0) {
+                n.entParent = ai;
+                break;
+            }
+            a = tmpl.bones[std::size_t(ai)].parent;
+        }
+        if (n.entParent >= 0) nodes[std::size_t(n.entParent)].kids.push_back(int(i));
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        Node& n = nodes[i];
+        if (n.part < 0) continue;
+        const Rig2DBoneDef& d = *n.def;
+        const double rad = d.angle * kPi / 180.0;
+        const double tipX = d.x + d.length * std::cos(rad) / tmpl.aspect, tipY = d.y - d.length * std::sin(rad);
+        for (int k : n.kids) {
+            const Rig2DBoneDef& c = *nodes[std::size_t(k)].def;
+            if (c.parent != d.name) continue;  // only a direct child continues a bone
+            if (std::hypot((c.x - tipX) * tmpl.aspect, c.y - tipY) < 0.015) {
+                n.mainChild = k;
+                break;
+            }
+        }
+        if (n.mainChild >= 0) {
+            auto& kids = n.kids;
+            kids.erase(std::find(kids.begin(), kids.end(), n.mainChild));
+            kids.insert(kids.begin(), n.mainChild);
+        }
+    }
+
+    // ---- joints (pixels): the pivot given, else where the part overlaps its parent's, else the template's place
+    int fromTemplate = 0;
+    for (Node& n : nodes) {
+        if (n.part < 0) continue;
+        const Rig2DPart& p = parts[std::size_t(n.part)];
+        if (p.pivot) {
+            n.joint = {p.pivot->first, p.pivot->second};
+            n.jointFrom = "pivot";
+            continue;
+        }
+        if (n.entParent >= 0) {
+            const IRect o = intersect(n.ink, nodes[std::size_t(n.entParent)].ink);
+            // an overlap that is most of the part says nothing about where it hinges (a hand drawn over its arm)
+            if (!o.empty() && o.area() < 0.6 * n.ink.area()) {
+                n.joint = {(o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2};
+                n.jointFrom = "overlap";
+                continue;
+            }
+        }
+        const Pt t{box.x0 + n.def->x * bw, box.y0 + n.def->y * bh};
+        n.joint = {std::clamp(t.x, n.ink.x0, n.ink.x1), std::clamp(t.y, n.ink.y0, n.ink.y1)};
+        n.jointFrom = "template";
+        ++fromTemplate;
+    }
+    for (Node& n : nodes)
+        if (n.part >= 0) n.world = to_world(n.joint);
+
+    // ---- angles, lengths and local transforms, parents first (the template lists parents before children)
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        Node& n = nodes[i];
+        if (n.part < 0) continue;
+        n.angle = n.def->angle;
+        n.length = n.def->length * heightWorld;
+        if (n.mainChild >= 0) {
+            const Node& c = nodes[std::size_t(n.mainChild)];
+            const double dx = c.world.x - n.world.x, dy = c.world.y - n.world.y;
+            const double len = std::hypot(dx, dy);
+            if (len > 1e-6) {
+                n.angle = std::atan2(dy, dx) * 180.0 / kPi;
+                n.length = len;
+            }
+        }
+        n.angle = round4(norm180(n.angle));
+        n.length = round4(n.length);
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        Node& n = nodes[i];
+        if (n.part < 0) continue;
+        if (n.entParent < 0) {
+            n.localRotation = n.angle;
+            n.local = n.world;
+        } else {
+            const Node& p = nodes[std::size_t(n.entParent)];
+            n.localRotation = norm180(n.angle - p.angle);
+            if (p.mainChild == int(i)) {
+                n.local = {p.length, 0};
+            } else {
+                const double rad = -p.angle * kPi / 180.0, cs = std::cos(rad), sn = std::sin(rad);
+                const double dx = n.world.x - p.world.x, dy = n.world.y - p.world.y;
+                n.local = {cs * dx - sn * dy, sn * dx + cs * dy};
+            }
+        }
+        n.localRotation = round4(n.localRotation);
+    }
+
+    // ---- entities
+    std::set<std::string> skinned;
+    std::vector<std::string> springRoots, ikTargets;
+    const double gravity = -round2(6.0 * heightWorld);  // a figure's height in about half a second
+    std::function<Json(int)> build_bone = [&](int idx) -> Json {
+        const Node& n = nodes[std::size_t(idx)];
+        const Rig2DPart& p = parts[std::size_t(n.part)];
+        Json comps = Json::object();
+        comps["Transform"] =
+            Json::object({{"position", arr3(n.local.x, n.local.y, 0)}, {"rotation", arr3(0, 0, n.localRotation)}});
+        Json bone = Json::object({{"length", n.length}});
+        const double lo = n.localRotation + n.def->minAngle, hi = n.localRotation + n.def->maxAngle;
+        if (hi - lo < 360.0) {
+            const double shift = norm180((lo + hi) / 2) - (lo + hi) / 2;
+            bone["minAngle"] = round4(lo + shift);
+            bone["maxAngle"] = round4(hi + shift);
+        }
+        comps["Bone2D"] = bone;
+        if (options.ik)
+            for (const Rig2DIkDef& d : tmpl.ik)
+                if (d.byDefault && d.bone == n.def->name) {
+                    Json ik = Json::object({{"target", d.target}, {"chainLength", d.chainLength}});
+                    ik["bend"] = d.bendNegative ? "negative" : "positive";
+                    comps["IK2D"] = std::move(ik);
+                    ikTargets.push_back(d.target);
+                }
+        if (options.springs && n.def->spring) {
+            const bool chainStart = n.entParent < 0 || !nodes[std::size_t(n.entParent)].def->spring;
+            if (chainStart) {
+                comps["SpringBones2D"] = Json::object({{"gravity", Json::array({0, gravity})}});
+                springRoots.push_back(n.def->name);
+            }
+        }
+        Json kids = Json::array();
+        for (int k : n.kids) kids.push_back(build_bone(k));
+        // the picture, upright in the world at rest
+        Json art = Json::object({{"name", n.def->name + "_art"}});
+        Json ac = Json::object();
+        ac["Transform"] = Json::object({{"position", arr3(0, 0, 0)}, {"rotation", arr3(0, 0, round4(-n.angle))}});
+        const double rx = n.rect.x0, ry = n.rect.y0;
+        Json sprite = Json::object(
+            {{"texture", p.image},
+             {"size", Json::array({round4(p.width / ppu), round4(p.height / ppu)})},
+             {"pivot", Json::array({round4((n.joint.x - rx) / p.width), round4(1.0 - (n.joint.y - ry) / p.height)})},
+             {"layer", p.layer},
+             {"pixelArt", options.pixelArt}});
+        ac["Sprite"] = std::move(sprite);
+        if (options.skin && n.mainChild >= 0) {
+            Json names = Json::array({n.def->name, nodes[std::size_t(n.mainChild)].def->name});
+            if (const int g = nodes[std::size_t(n.mainChild)].mainChild; g >= 0)
+                names.push_back(nodes[std::size_t(g)].def->name);
+            ac["SpriteSkin"] = Json::object({{"bones", names}, {"outline", true}});
+            skinned.insert(p.name);
+        }
+        art["components"] = std::move(ac);
+        kids.push_back(std::move(art));
+        Json e = Json::object({{"name", n.def->name}, {"components", comps}});
+        e["children"] = std::move(kids);
+        return e;
+    };
+
+    std::string rootName = options.name;
+    if (rootName.empty()) {
+        // cut the UTF-8 text itself: a path round trip through std::string is code-page dependent on Windows
+        const std::size_t slash = prefabRel.rfind('/');
+        rootName = prefabRel.substr(slash == std::string::npos ? 0 : slash + 1);
+        rootName = rootName.substr(0, rootName.size() - std::string(".prefab.json").size());
+    }
+    Json rootKids = Json::array();
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].part >= 0 && nodes[i].entParent < 0) rootKids.push_back(build_bone(int(i)));
+    for (const std::string& t : ikTargets) {
+        for (const Rig2DIkDef& d : tmpl.ik) {
+            if (d.target != t) continue;
+            const Node& n = nodes[std::size_t(tmpl.index(d.bone))];
+            const double rad = n.angle * kPi / 180.0;
+            const Pt tip{n.world.x + n.length * std::cos(rad), n.world.y + n.length * std::sin(rad)};
+            rootKids.push_back(Json::object(
+                {{"name", t},
+                 {"components", Json::object({{"Transform", Json::object({{"position", arr3(tip.x, tip.y, 0)}})}})}}));
+        }
+    }
+    Json root =
+        Json::object({{"name", rootName},
+                      {"components", Json::object({{"Transform", Json::object({{"position", arr3(0, 0, 0)}})}})},
+                      {"children", rootKids}});
+    Json prefab = Json::object({{"format", "factoria.prefab/1"}, {"entity", root}});
+    std::string err;
+    if (!tooling_detail::write_file(prefabAbs, dump_scene_json(prefab), &err))
+        fail("failed", std::format("Cannot write '{}': {}", prefabRel, err), "Check that the folder is writable.");
+
+    // ---- the answer
+    Json bones = Json::array(), skipped = Json::array(), partList = Json::array();
+    for (const Node& n : nodes) {
+        if (n.part < 0) {
+            skipped.push_back(n.def->name);
+            continue;
+        }
+        const Rig2DPart& p = parts[std::size_t(n.part)];
+        Json b = Json::object({{"name", n.def->name},
+                               {"part", p.name},
+                               {"joint", Json::array({round2(n.joint.x), round2(n.joint.y)})},
+                               {"jointFrom", n.jointFrom},
+                               {"length", n.length},
+                               {"rotation", n.localRotation}});
+        b["parent"] = n.entParent >= 0 ? Json(nodes[std::size_t(n.entParent)].def->name) : Json(nullptr);
+        b["skinned"] = skinned.count(p.name) > 0;
+        bones.push_back(std::move(b));
+        partList.push_back(Json::object({{"name", p.name}, {"bone", n.def->name}, {"image", p.image}}));
+    }
+    Json result = Json::object({{"prefab", prefabRel}, {"template", tmpl.id}, {"root", rootName}});
+    result["bones"] = std::move(bones);
+    result["parts"] = std::move(partList);
+    result["unmatched"] = std::move(unmatched);
+    result["skippedBones"] = std::move(skipped);
+    result["ik"] = Json(ikTargets);
+    result["springs"] = Json(springRoots);
+    result["figure"] = Json::object(
+        {{"box", Json::array({round2(box.x0), round2(box.y0), round2(bw), round2(bh)})}, {"pixelsPerUnit", ppu}});
+    Json warnings = Json::array();
+    if (result["unmatched"].size() > 0)
+        warnings.push_back(
+            std::format("{} part(s) matched no bone and are not in the rig: see `unmatched` (name the part "
+                        "with the words rig2d.templates lists, or give it `bone`).",
+                        result["unmatched"].size()));
+    if (fromTemplate > 0)
+        warnings.push_back(std::format("{} joint(s) were placed where the template puts them, not where parts overlap "
+                                       "(`jointFrom: \"template\"` in `bones`): give a `pivot` to place them exactly.",
+                                       fromTemplate));
+    if (!warnings.empty()) result["warnings"] = std::move(warnings);
+    result["nextSteps"] = Json::array(
+        {"Rotate a bone with Transform.rotation.z (anim.pose and anim.filmstrip show a pose), or make a clip with "
+         "anim2d.generate {\"rig\":\"" +
+             prefabRel + "\",\"kind\":\"walk\"}.",
+         "Each part's picture is on the child entity named <bone>_art; the bones are the entities with a Bone2D."});
+    return result;
+}
+
+}  // namespace
+
+Result<Json> build_rig2d(const std::string& projectDir, const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& parts,
+                         const Rig2DBuildOptions& options) {
+    try {
+        return build_impl(projectDir, tmpl, parts, options);
+    } catch (const CommandError& e) {
+        return make_error(e.what(), e.hint);
+    }
+}
+
+}  // namespace fa::assets_detail

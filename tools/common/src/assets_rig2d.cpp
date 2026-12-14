@@ -1,24 +1,17 @@
-// rig2d.templates, rig2d.create and rig2d.split (docs/animation/ANIMATION_2D.md): 2D rigs from named parts. The
-// templates are data (rig2d_templates.cpp), the reader is rig2d_reader.cpp. rig2d.templates is real; build_rig2d, rig2d.create and
-// rig2d.split are STUBS from the scaffold (M106 P0): their arguments are final, their handlers say they are not implemented yet.
+// rig2d.templates, rig2d.create, rig2d.restore and rig2d.split (docs/animation/ANIMATION_2D.md): 2D rigs from named parts. The
+// templates are data (rig2d_templates.cpp), the reader is rig2d_reader.cpp, the part builder rig2d_build.cpp and the handlers of
+// create and restore rig2d_create.cpp. rig2d.split is a STUB from the scaffold (M106 P0): its arguments are final, its handler
+// says it is not implemented yet.
 #include <format>
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
+#include "rig2d_build.h"
 #include "rig2d_internal.h"
 
 namespace fa::assets_detail {
 
 Json rig2d_split(const std::string& projectDir, const Json& args);  // assets_rig2d_split.cpp
-
-Result<Json> build_rig2d(const std::string& projectDir, const Rig2DTemplate& tmpl, const std::vector<Rig2DPart>& parts,
-                         const Rig2DBuildOptions& options) {
-    (void)projectDir;
-    (void)parts;
-    (void)options;
-    return make_error(std::format("building a '{}' rig from parts is not built yet", tmpl.id),
-                      "rig2d.create and rig2d.split land with the part builder of M106.");
-}
 
 namespace {
 
@@ -35,6 +28,7 @@ Json number(const char* what, double lo, double hi) {
 Json integer(const char* what, long lo, long hi) {
     return Json::object({{"type", "integer"}, {"minimum", lo}, {"maximum", hi}, {"description", what}});
 }
+Json json_types_nullable_object() { return Json::array({"object", "null"}); }
 Json boolean(const char* what, bool def) {
     return Json::object({{"type", "boolean"}, {"default", def}, {"description", what}});
 }
@@ -125,23 +119,33 @@ Json part_schema() {
           obj({{"name",
                 str("The part's name; its words pick the bone (\"upper arm L\", \"leg_lower_r\", \"hair back\").")},
                {"image", str("The part's PNG, project-relative.")},
-               {"x", Json::object({{"type", "integer"},
-                                   {"description", "Where its top-left corner sits in the figure, in pixels (default: "
-                                                   "from the layer, or packed)."}})},
-               {"y", Json::object({{"type", "integer"}, {"description", "The same, downwards."}})},
+               {"bone", str("The template's bone name this part is (\"arm_upper_l\"), when its name does not say.")},
+               {"x",
+                Json::object({{"type", "integer"},
+                              {"description", "Whole pixels: where its top-left corner sits in the figure (y down). "
+                                              "Every part has x and y, or none does: then the template lays "
+                                              "them out."}})},
+               {"y", Json::object({{"type", "integer"}, {"description", "Whole pixels, the same, downwards."}})},
                {"pivot",
                 Json::object(
                     {{"type", "array"},
                      {"items", Json::object({{"type", "number"}})},
+                     {"minItems", 2},
+                     {"maxItems", 2},
                      {"description",
-                      "[x, y] of the joint in figure pixels, when the overlap with its parent does not say."}})},
-               {"layer", Json::object({{"type", "integer"}, {"description", "Draw order, higher in front."}})}})}});
+                      "[x, y] of the joint in figure pixels. It wins over the overlap with the parent part, which wins "
+                      "over the template's place."}})},
+               {"layer",
+                Json::object(
+                    {{"type", "integer"},
+                     {"description",
+                      "Draw order, higher in front (default: the part's place in the list; a folder is ordered by the "
+                      "template: far-side limbs, tail and cape, body, near-side limbs, head)."}})}})}});
 }
 
 }  // namespace
 
 void register_rig2d_commands(CommandRegistry& registry, const std::string& projectDir) {
-    (void)projectDir;
     {
         CommandInfo info;
         info.name = "rig2d.templates";
@@ -186,25 +190,34 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
             "Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a "
             "Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains.";
         info.description =
-            "Takes the parts of a character, from `parts` ([{name, image, x, y, pivot}]) or from `image` (a layered "
-            "image "
-            "document, e.g. an imported PSD, whose layers are the parts), matches each part to a bone of the "
-            "`template` by "
-            "the words in its name (rig2d.templates lists them; the error names the parts that matched nothing, with a "
-            "\"did you mean\"), puts each joint where the part overlaps its parent (or at the `pivot` you give), and "
-            "writes "
-            "`out`, a prefab: one entity per bone named as the template names it (so anim2d.generate finds the roles "
-            "again), "
-            "a Sprite on each part with its pivot at the joint, a SpriteSkin with an outline mesh and automatic "
-            "weights on "
-            "the parts that bend, IK2D on the legs with foot target entities (`ik`), and SpringBones2D on hair, cape "
-            "and tail "
-            "chains (`springs`). The rest pose is the picture as drawn; the answer lists the bones, the parts, the "
-            "parts that "
-            "found no bone, the warnings and what to do next. A recipe is recorded in assets.json (assets.regenerate "
-            "remakes "
-            "it). Example: {\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\",\"out\":\"prefabs/hero."
-            "prefab.json\"}. NOT IMPLEMENTED YET: it fails until the part builder lands.";
+            "Takes the parts of a character, from `parts` ([{name, image, x, y, pivot, bone}]) or from `image` (a "
+            "layered "
+            "image document, e.g. an imported PSD, or a folder of PNGs), and writes `out`, a prefab: a Bone2D tree "
+            "named "
+            "as the `template` names its bones, a Sprite per part with its pivot at the joint, SpriteSkin on the parts "
+            "that bend, IK2D on the legs with their targets (`ik`) and SpringBones2D on tails, ears and hair "
+            "(`springs`). A part is matched to a bone by the words in its name, or by `bone`. A part that matches no "
+            "bone is listed in `unmatched`; a required bone with no part is an error that says what to add. "
+            "An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs` and `undo`. "
+            "Details and example: docs/animation/ANIMATION_2D.md, \"Bones and IK\"." FA_COMMAND_DETAILS
+            "With no `template` the one most parts fit is used (on a tie the first of the catalog, never "
+            "humanoid_front, "
+            "and a warning says so). A folder of PNGs or a list of parts with no x and y "
+            "is laid out where the template puts each bone. The joint of a bone is its part's `pivot`, else the centre "
+            "of where the visible pixels of the part overlap the parent's (not when that is 60% or more of the part), "
+            "else "
+            "the template's place scaled into the figure's box. The prefab root sits at the bottom centre of the "
+            "figure "
+            "and world units are pixels divided by `pixelsPerUnit` (default 100). A folder's layers follow the "
+            "template: "
+            "far-side limbs, tail and cape, body, near-side limbs, head. Part fields: `bone` names the bone when the "
+            "name does not, `pivot` the joint, `layer` the draw order; `skin`, `pixelArt` and `name` are the options. "
+            "Each bone has a child `<bone>_art` with the Sprite, so the picture stays upright while the bone points "
+            "along the template's rest angle; Bone2D limits are the template's, around the rest angle. Hand IK is "
+            "not added. Optional bones with no part are skipped (`skippedBones`). A recipe is recorded in assets.json "
+            "(assets.regenerate remakes it); `undo` is a rig2d.restore call. `overwrite` replaces the whole prefab. "
+            "Example: {\"template\":\"humanoid_side\",\"image\":\"assets/hero.image.json\","
+            "\"out\":\"prefabs/hero.prefab.json\"}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"out"})},
@@ -220,14 +233,42 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
                                            {"description",
                                             "The parts, when there is no layered document. Give this or `image`."}})},
                    {"name", str("The prefab root's name (default: the file's name).")},
-                   {"pixelsPerUnit", number("World units are pixels divided by this.", 1, 10000)},
+                   {"pixelsPerUnit", number("World units are pixels divided by this (default 100).", 1, 10000)},
                    {"ik", boolean("Add IK2D on the legs with foot target entities.", true)},
                    {"springs", boolean("Add SpringBones2D on hair, cape, tail and ear chains.", true)},
                    {"skin",
                     boolean("Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend.", true)},
-                   {"overwrite",
-                    boolean("Replace a prefab that is already there (its extra entities are kept).", false)}})}});
-        registry.add(info, [](const Json&) -> Json { return not_implemented("rig2d.create"); });
+                   {"pixelArt", boolean("Draw the parts with nearest-neighbour filtering (pixel art).", false)},
+                   {"overwrite", boolean("Replace a prefab that is already there (the whole file: entities added "
+                                         "to it by hand are not kept).",
+                                         false)}})}});
+        registry.add(info, [projectDir](const Json& args) { return rig2d_create_command(projectDir, args); });
+    }
+    {
+        CommandInfo info;
+        info.name = "rig2d.restore";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Put a prefab back to the document it had (the undo of rig2d.create), or delete it.";
+        info.description =
+            "Writes `prefab` (a whole prefab document) to `path`, or deletes the file when `prefab` is null, and sets "
+            "the prefab's provenance in assets.json to `provenance` (null removes it). rig2d.create returns the exact "
+            "call as `undo`; the answer of this command carries the call that goes forward again. Example: "
+            "{\"path\":\"prefabs/hero.prefab.json\",\"prefab\":null,\"provenance\":null}";
+        info.inputSchema = Json::object(
+            {{"type", "object"},
+             {"required", Json::array({"path", "prefab"})},
+             {"additionalProperties", false},
+             {"properties",
+              obj({{"path", path_property("write", "The prefab, project-relative, ending in .prefab.json.")},
+                   {"prefab",
+                    Json::object({{"type", json_types_nullable_object()},
+                                  {"description", "The whole prefab document to write, or null to delete the file."}})},
+                   {"provenance",
+                    Json::object(
+                        {{"type", json_types_nullable_object()},
+                         {"description", "The assets.json provenance record to put back, or null for none."}})}})}});
+        registry.add(info, [projectDir](const Json& args) { return rig2d_restore_command(projectDir, args); });
     }
     {
         CommandInfo info;
@@ -289,9 +330,10 @@ void register_rig2d_commands(CommandRegistry& registry, const std::string& proje
         registry.add(info, [projectDir](const Json& a) -> Json { return rig2d_split(projectDir, a); });
     }
     using namespace capability_sets;
-    declare_command_capabilities(
-        registry,
-        {{"rig2d.templates", reads()}, {"rig2d.create", writes_project()}, {"rig2d.split", writes_project()}});
+    declare_command_capabilities(registry, {{"rig2d.templates", reads()},
+                                            {"rig2d.create", writes_project()},
+                                            {"rig2d.restore", writes_project()},
+                                            {"rig2d.split", writes_project()}});
 }
 
 }  // namespace fa::assets_detail
