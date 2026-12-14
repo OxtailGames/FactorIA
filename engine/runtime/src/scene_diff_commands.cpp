@@ -31,9 +31,12 @@ Json parse_schema(const char* text) {
 std::string escape_pointer(const std::string& key) {
     std::string out;
     for (char c : key) {
-        if (c == '~') out += "~0";
-        else if (c == '/') out += "~1";
-        else out += c;
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
     }
     return out;
 }
@@ -65,9 +68,12 @@ void diff_json(const Json& a, const Json& b, const std::string& pointer, ChangeS
         for (const std::string& k : keys) {
             const std::string p = pointer + "/" + escape_pointer(k);
             const bool inA = a.contains(k), inB = b.contains(k);
-            if (inA && inB) diff_json(a.at(k), b.at(k), p, sink);
-            else if (inA) sink.add("remove", p, &a.at(k), nullptr);
-            else sink.add("add", p, nullptr, &b.at(k));
+            if (inA && inB)
+                diff_json(a.at(k), b.at(k), p, sink);
+            else if (inA)
+                sink.add("remove", p, &a.at(k), nullptr);
+            else
+                sink.add("add", p, nullptr, &b.at(k));
         }
         return;
     }
@@ -75,18 +81,19 @@ void diff_json(const Json& a, const Json& b, const std::string& pointer, ChangeS
         const std::size_t n = std::max(a.size(), b.size());
         for (std::size_t i = 0; i < n; ++i) {
             const std::string p = pointer + "/" + std::to_string(i);
-            if (i < a.size() && i < b.size()) diff_json(a[i], b[i], p, sink);
-            else if (i < a.size()) sink.add("remove", p, &a[i], nullptr);
-            else sink.add("add", p, nullptr, &b[i]);
+            if (i < a.size() && i < b.size())
+                diff_json(a[i], b[i], p, sink);
+            else if (i < a.size())
+                sink.add("remove", p, &a[i], nullptr);
+            else
+                sink.add("add", p, nullptr, &b[i]);
         }
         return;
     }
     if (a != b) sink.add("replace", pointer, &a, &b);
 }
 
-Json entity_ref(const SceneDiffEntity& e) {
-    return Json::object({{"id", e.id}, {"name", e.name}, {"path", e.path}});
-}
+Json entity_ref(const SceneDiffEntity& e) { return Json::object({{"id", e.id}, {"name", e.name}, {"path", e.path}}); }
 
 std::string entity_path(const World& world, Entity e) {
     std::vector<std::string> parts;
@@ -132,7 +139,8 @@ std::size_t read_cap(const Json& a, const char* key, std::size_t def, std::size_
 }
 
 // Loads a scene file into a scratch world (the running world is not touched).
-void load_into_scratch(World& scratch, const std::string& pointer, const std::string& path) {
+// Returns the load warnings.
+Json load_into_scratch(World& scratch, const std::string& pointer, const std::string& path) {
     if (!fs::exists(path)) {
         auto scenes = fs::list("scenes", true, ".json");
         throw CommandError("not_found",
@@ -141,8 +149,21 @@ void load_into_scratch(World& scratch, const std::string& pointer, const std::st
     }
     LoadReport report = load_scene_file(scratch, path);
     if (!report.ok())
-        throw CommandError("invalid_argument", pointer + ": scene file '" + path + "' did not load:\n" + report.summary(),
+        throw CommandError("invalid_argument",
+                           pointer + ": scene file '" + path + "' did not load:\n" + report.summary(),
                            "Fix the errors above (scene.load on the file shows them too), then compare again.");
+    Json warnings = Json::array();
+    for (const LoadMessage& m : report.messages) warnings.push_back(m.to_string());
+    return warnings;
+}
+
+// An entity a file does not hold: one a script spawned at runtime, or a streamed cell with what it loaded and its proxy.
+bool outside_files(const World& world, Entity e) {
+    for (Entity p = e; p; p = world.parent(p)) {
+        const EntityInfo& inf = world.info(p);
+        if (inf.scriptSpawned || inf.streamedCell || inf.streamedProxy) return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -165,7 +186,7 @@ SceneDiffEntity scene_diff_snapshot_entity(const World& world, Entity e) {
 SceneDiffSnapshot scene_diff_snapshot_world(const World& world, bool skipSpawned) {
     SceneDiffSnapshot out;
     for (Entity e : world.entities()) {
-        if (skipSpawned && world.info(e).scriptSpawned) continue;
+        if (skipSpawned && outside_files(world, e)) continue;
         SceneDiffEntity s = scene_diff_snapshot_entity(world, e);
         std::string id = s.id;
         out.emplace(std::move(id), std::move(s));
@@ -177,7 +198,7 @@ Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot
                         const std::set<std::string>& unchanged, const SceneDiffLimits& limits) {
     Json added = Json::array(), removed = Json::array(), changed = Json::array();
     std::size_t nAdded = 0, nRemoved = 0, nChanged = 0, nChanges = 0, listedChanges = 0;
-    std::size_t same = unchanged.size();
+    std::size_t same = 0;
     for (const auto& [id, b] : before) {
         auto it = after.find(id);
         if (it == after.end()) {
@@ -196,8 +217,9 @@ Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot
         ChangeSink sink;
         sink.total = &nChanges;
         sink.listed = &listedChanges;
-        sink.cap = changed.size() < limits.maxEntities ? limits.maxChanges : 0;  // only a listed entity lists its changes
-        std::size_t totalBefore = nChanges;
+        sink.cap =
+            changed.size() < limits.maxEntities ? limits.maxChanges : 0;  // only a listed entity lists its changes
+        const std::size_t totalBefore = nChanges;
         Json componentsAdded = Json::array(), componentsRemoved = Json::array();
         std::set<std::string> keys;
         for (auto k = b.json.begin(); k != b.json.end(); ++k) keys.insert(k.key());
@@ -212,9 +234,12 @@ Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot
                 for (auto c = cb.begin(); c != cb.end(); ++c) names.insert(c.key());
                 for (auto c = ca.begin(); c != ca.end(); ++c) names.insert(c.key());
                 for (const std::string& n : names) {
-                    if (!cb.contains(n)) componentsAdded.push_back(n);
-                    else if (!ca.contains(n)) componentsRemoved.push_back(n);
-                    else diff_json(cb.at(n), ca.at(n), "/components/" + escape_pointer(n), sink);
+                    if (!cb.contains(n))
+                        componentsAdded.push_back(n);
+                    else if (!ca.contains(n))
+                        componentsRemoved.push_back(n);
+                    else
+                        diff_json(cb.at(n), ca.at(n), "/components/" + escape_pointer(n), sink);
                 }
             } else if (inB && inA) {
                 diff_json(b.json.at(k), a.json.at(k), "/" + escape_pointer(k), sink);
@@ -233,14 +258,20 @@ Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot
             Json c = entity_ref(a);
             if (!componentsAdded.empty()) c["componentsAdded"] = componentsAdded;
             if (!componentsRemoved.empty()) c["componentsRemoved"] = componentsRemoved;
+            const std::size_t mine = nChanges - totalBefore;
+            if (mine > sink.list.size()) c["changesOmitted"] = mine - sink.list.size();
             c["changes"] = std::move(sink.list);
             changed.push_back(std::move(c));
         }
     }
     Json out = Json::object();
     out["identical"] = nAdded == 0 && nRemoved == 0 && nChanged == 0;
-    out["counts"] = Json::object(
-        {{"added", nAdded}, {"removed", nRemoved}, {"changed", nChanged}, {"changes", nChanges}, {"unchanged", same}});
+    out["counts"] = Json::object({{"added", nAdded},
+                                  {"removed", nRemoved},
+                                  {"changed", nChanged},
+                                  {"changes", nChanges},
+                                  {"unchanged", same},
+                                  {"notRead", unchanged.size()}});
     out["added"] = std::move(added);
     out["removed"] = std::move(removed);
     out["changed"] = std::move(changed);
@@ -292,16 +323,36 @@ Json scene_run_with_diff(World& world, const Json& args, bool withSubtree, const
     Json result = run();
 
     SceneDiffSnapshot after;
+    bool pending = false;
     for (std::size_t i = 0; i < touched.size(); ++i) {
         // A destroy that waits for the end of the frame leaves the entity in place: no change yet.
-        if (world.alive(touched[i])) after.emplace(keys[i], scene_diff_snapshot_entity(world, touched[i]));
+        if (!world.alive(touched[i])) continue;
+        bool pendingNow = false;
+        for (Entity p = touched[i]; p && !pendingNow; p = world.parent(p)) pendingNow = world.pending_destroy(p);
+        if (pendingNow) {
+            pending = true;  // seen as removed: the frame ends with it gone
+            continue;
+        }
+        after.emplace(keys[i], scene_diff_snapshot_entity(world, touched[i]));
     }
     for (Entity e : world.entities()) {
         const std::string& id = world.id_of(e);
         if (idsBefore.count(id) || std::find(touched.begin(), touched.end(), e) != touched.end()) continue;
         after.emplace(id, scene_diff_snapshot_entity(world, e));
     }
-    if (result.is_object()) result["diff"] = scene_diff_compare(before, after, {}, SceneDiffLimits{});
+    if (result.is_object()) {
+        Json d = scene_diff_compare(before, after, {}, SceneDiffLimits{});
+        if (pending) {
+            d["pending"] = true;
+            d["note"] =
+                "The destroy runs at the end of this frame: the entities below `removed` are still in the world "
+                "now and are listed as removed because they will be gone.";
+        }
+        if (args.contains("component") && args["component"].is_string() &&
+            to_lower(args["component"].get<std::string>()) == "scenesettings")
+            d["note"] = "The scene's settings (SceneSettings) are not compared: this diff covers entities only.";
+        result["diff"] = std::move(d);
+    }
     return result;
 }
 
@@ -318,9 +369,12 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
          "scene.diff {\"mark\":\"before\"}, then scene.diff {\"since\":\"before\"}" FA_COMMAND_DETAILS
          "Marks live in memory in the engine, at most 8 (a new one beyond that drops the oldest; the same name "
          "replaces itself) and are gone when the engine stops. An entity whose edit revision did not move since the "
-         "mark is not read, so movement that physics, animation or a script's field assignment writes every frame is "
-         "not listed (see `revision` of scene.get_entity); edits through commands, the editor, undo or "
-         "script components that patch are. Each entity is compared as scene.get_entity shows it, defaults included, "
+         "mark is not read (`counts.notRead`, and a `note` says so): `identical` then means no edit moved a revision. "
+         "Not seen: what physics, animation and script field assignments write every frame, and any code that writes "
+         "component memory without calling bump_revision; the tilemap, terrain and foliage commands do bump it. "
+         "`full` true reads every entity and sees all of it. Edits through commands, the editor and undo are seen. "
+         "Each mark holds a full JSON copy of the scene (8 at most): on a big scene that is memory. Each entity is "
+         "compared as scene.get_entity shows it, defaults included, "
          "without runtime-only values; `parent` is a field of the entity. Comparing a file with the running scene "
          "leaves out the entities scripts spawned at runtime. The scene's own settings are not compared. The scene "
          "editing commands (scene.spawn, destroy, set_parent, set_component, remove_component) take `diff: true` and "
@@ -330,6 +384,7 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
                "since":{"type":"string","description":"Compare the running scene with the mark of this name."},
                "a":{"type":"string","description":"Scene file (project-relative, e.g. scenes/main.scene.json). Alone: compared with the running scene; with `b`: the 'before' file."},
                "b":{"type":"string","description":"Second scene file, the 'after' side. Needs `a`."},
+               "full":{"type":"boolean","default":false,"description":"With `since`: read every entity, not only those whose edit revision moved. Slower; use it when something that writes memory directly (see the details) may have changed the scene."},
                "limit":{"type":"integer","default":100,"minimum":1,"description":"Most entities listed in each of added, removed and changed (the rest are counted in `omitted`)."},
                "maxChanges":{"type":"integer","default":200,"minimum":1,"description":"Most field changes listed over all changed entities (the rest are counted in `omitted`)."}},
                "additionalProperties":false})"),
@@ -337,20 +392,27 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
         [&I, store](const Json& a) {
             const bool hasMark = has(a, "mark"), hasSince = has(a, "since"), hasA = has(a, "a"), hasB = has(a, "b");
             if (hasMark && (hasSince || hasA || hasB))
-                bad_arg("/mark: cannot be combined with " + std::string(hasSince ? "/since" : hasA ? "/a" : "/b") + ".",
+                bad_arg("/mark: cannot be combined with " +
+                            std::string(hasSince ? "/since"
+                                        : hasA   ? "/a"
+                                                 : "/b") +
+                            ".",
                         "Take the mark alone ({\"mark\":\"name\"}), then compare with {\"since\":\"name\"}.");
             if (hasSince && (hasA || hasB))
-                bad_arg(std::string("/since and ") + (hasA ? "/a" : "/b") + " are both set: pick one baseline.",
-                        "Use {\"since\":\"name\"} for a mark, or {\"a\":\"file\"} (and {\"b\":\"file\"}) for scene files.");
+                bad_arg(
+                    std::string("/since and ") + (hasA ? "/a" : "/b") + " are both set: pick one baseline.",
+                    "Use {\"since\":\"name\"} for a mark, or {\"a\":\"file\"} (and {\"b\":\"file\"}) for scene files.");
             if (hasB && !hasA)
-                bad_arg("/b: needs /a.", "Pass {\"a\":\"scenes/old.scene.json\",\"b\":\"scenes/new.scene.json\"}, or only /a.");
+                bad_arg("/b: needs /a.",
+                        "Pass {\"a\":\"scenes/old.scene.json\",\"b\":\"scenes/new.scene.json\"}, or only /a.");
             if (!hasMark && !hasSince && !hasA)
                 bad_arg("Nothing to compare: pass `mark`, `since` or `a`.",
                         "scene.diff {\"mark\":\"before\"} now, edit, then scene.diff {\"since\":\"before\"}; or "
                         "scene.diff {\"a\":\"scenes/old.scene.json\",\"b\":\"scenes/new.scene.json\"}.");
             for (const char* k : {"mark", "since", "a", "b"})
                 if (has(a, k) && (!a[k].is_string() || a[k].get<std::string>().empty()))
-                    bad_arg(std::string("/") + k + ": must be a non-empty string.", "Example: \"" + std::string(k) + "\": \"before\".");
+                    bad_arg(std::string("/") + k + ": must be a non-empty string.",
+                            "Example: \"" + std::string(k) + "\": \"before\".");
             SceneDiffLimits lim;
             lim.maxEntities = read_cap(a, "limit", lim.maxEntities, 10000);
             lim.maxChanges = read_cap(a, "maxChanges", lim.maxChanges, 10000);
@@ -358,7 +420,8 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
             if (hasMark) {
                 const std::string name = a["mark"].get<std::string>();
                 if (name.size() > kMaxMarkName)
-                    bad_arg("/mark: longer than " + std::to_string(kMaxMarkName) + " characters.", "Use a short name like \"before\".");
+                    bad_arg("/mark: longer than " + std::to_string(kMaxMarkName) + " characters.",
+                            "Use a short name like \"before\".");
                 store->marks.remove_if([&](const Mark& m) { return m.name == name; });
                 std::string dropped;
                 if (store->marks.size() >= kMaxMarks) {
@@ -377,19 +440,24 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
 
             if (hasSince) {
                 const std::string name = a["since"].get<std::string>();
-                auto it = std::find_if(store->marks.begin(), store->marks.end(), [&](const Mark& m) { return m.name == name; });
+                auto it = std::find_if(store->marks.begin(), store->marks.end(),
+                                       [&](const Mark& m) { return m.name == name; });
                 if (it == store->marks.end()) {
                     const auto names = store->names();
-                    throw CommandError("not_found",
-                                       "/since: no mark named '" + name + "'. " + (names.empty() ? std::string("No mark is held.") : did_you_mean(name, names)),
-                                       "Take one first with scene.diff {\"mark\":\"" + name + "\"}; marks are kept in memory (at most 8) and are gone when the engine stops.");
+                    throw CommandError(
+                        "not_found",
+                        "/since: no mark named '" + name + "'. " +
+                            (names.empty() ? std::string("No mark is held.") : did_you_mean(name, names)),
+                        "Take one first with scene.diff {\"mark\":\"" + name +
+                            "\"}; marks are kept in memory (at most 8) and are gone when the engine stops.");
                 }
+                const bool full = a.contains("full") && a["full"].is_boolean() && a["full"].get<bool>();
                 SceneDiffSnapshot after;
                 std::set<std::string> unchanged;
                 for (Entity e : I.world.entities()) {
                     const std::string& id = I.world.id_of(e);
                     auto b = it->snapshot.find(id);
-                    if (b != it->snapshot.end() && b->second.revision == I.world.entity_revision(e)) {
+                    if (!full && b != it->snapshot.end() && b->second.revision == I.world.entity_revision(e)) {
                         unchanged.insert(id);
                         continue;
                     }
@@ -400,25 +468,37 @@ void register_scene_diff_commands(Engine& /*engine*/, Engine::Impl& I) {
                     if (!unchanged.count(id)) before.emplace(id, s);
                 Json out = scene_diff_compare(before, after, unchanged, lim);
                 out["since"] = name;
+                if (!unchanged.empty())
+                    out["note"] =
+                        "`identical` and the lists only cover entities an edit touched: " +
+                        std::to_string(unchanged.size()) +
+                        " entities whose edit revision did not move were not read (`counts.notRead`). Physics, "
+                        "animation, script field writes and anything that writes memory directly do not move it; "
+                        "pass full:true to compare every entity.";
                 return out;
             }
 
             const std::string pathA = a["a"].get<std::string>();
             World scratchA;
-            load_into_scratch(scratchA, "/a", pathA);
+            Json warningsA = load_into_scratch(scratchA, "/a", pathA), warningsB = Json::array();
             SceneDiffSnapshot before = scene_diff_snapshot_world(scratchA, false);
             Json out;
             if (hasB) {
                 const std::string pathB = a["b"].get<std::string>();
                 World scratchB;
-                load_into_scratch(scratchB, "/b", pathB);
+                warningsB = load_into_scratch(scratchB, "/b", pathB);
                 out = scene_diff_compare(before, scene_diff_snapshot_world(scratchB, false), {}, lim);
                 out["b"] = pathB;
             } else {
                 out = scene_diff_compare(before, scene_diff_snapshot_world(I.world, true), {}, lim);
                 out["b"] = "running scene";
+                out["note"] =
+                    "The running scene's entities that scripts spawned at runtime and the streamed cells (with "
+                    "their proxies) are left out: a scene file does not hold them.";
             }
             out["a"] = pathA;
+            if (!warningsA.empty()) out["warningsA"] = warningsA;
+            if (!warningsB.empty()) out["warningsB"] = warningsB;
             return out;
         });
     I.commands.declare_capabilities("scene.diff", capability_sets::reads());

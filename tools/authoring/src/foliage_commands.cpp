@@ -109,6 +109,7 @@ Field open_field(Engine::Impl& I, const Json& a) {
                            "Add it: scene.set_component {\"id\":\"" + f.id +
                                "\",\"component\":\"Foliage\"}. Then foliage.scatter fills it.");
     f.meshes = mesh_names(f.foliage->meshes);
+    I.world.bump_revision(f.entity);  // the commands write the instances in place: that is an edit (scene.diff since)
     return f;
 }
 

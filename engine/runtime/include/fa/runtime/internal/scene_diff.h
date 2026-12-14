@@ -31,8 +31,8 @@ SceneDiffEntity scene_diff_snapshot_entity(const World& world, Entity e);
 SceneDiffSnapshot scene_diff_snapshot_world(const World& world, bool skipSpawned);
 // Compares two snapshots. `unchanged` holds ids known to be the same on both sides that are in neither map. The result is
 // {identical, counts:{added,removed,changed,changes}, added:[], removed:[], changed:[], truncated?, omitted?}.
-Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot& after, const std::set<std::string>& unchanged,
-                        const SceneDiffLimits& limits);
+Json scene_diff_compare(const SceneDiffSnapshot& before, const SceneDiffSnapshot& after,
+                        const std::set<std::string>& unchanged, const SceneDiffLimits& limits);
 
 // Runs `run` (an editing command's handler). When `args` carries `diff: true` the entities the call names (`id`, `parent`, and
 // with `withSubtree` the whole subtree of `id`) are read first, the entities the call created are found afterwards, and the
