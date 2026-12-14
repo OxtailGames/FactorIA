@@ -16,6 +16,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Light2D](components/2d.md#light2d): A light for lit 2D visuals: sprites, shapes and tilemaps with `lit` true. _Since 0.2.0._
 - [Parallax](components/2d.md#parallax): Shifts the drawing of this entity's world-space visuals (Sprite, Shape2D, Text, Tilemap) with the camera so far layers slide slower than near ones. _Since 0.2.0._
 - [ParticleEmitter](components/2d.md#particleemitter): Emits short-lived particles (smoke, sparks, explosions, fire, trails).
+- [Puppet2D](components/2d.md#puppet2d): A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed deformations of its Bone2D tree. _Since 0.62.0._
 - [ShadowCaster2D](components/2d.md#shadowcaster2d): Makes this entity block the light of Light2D entities with castShadows, like a solid tile of a Tilemap with occludesLight does, but for a sprite, a moving character, a prop or any shape. _Since 0.34.0._
 - [Shape2D](components/2d.md#shape2d): Untextured 2D primitive for prototypes, UI panels and debug visuals.
 - [SpringBones2D](components/2d.md#springbones2d): Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. _Since 0.48.0._
@@ -164,6 +165,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim.set_event`](commands/anim.md#animset_event-modifies-state): Rename an event of a clip, or replace its data or its game feel actions. _Since 0.7.0._
 - [`anim.set_interp`](commands/anim.md#animset_interp-modifies-state): Set how selected keys reach the next key: interp or easing, and bezier tangents. _Since 0.7.0._
 - [`anim.set_keys`](commands/anim.md#animset_keys-modifies-state): Add or replace keys of one track of a clip, creating the track if it is missing. _Since 0.7.0._
+- [`anim2d.generate`](commands/anim.md#anim2dgenerate-modifies-state): Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the proportions of a rig2d.create rig, the feet planted by IK2D. _Since 0.62.0._
+- [`anim2d.generators`](commands/anim.md#anim2dgenerators): List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the parameters of each: type, range, default and what it does. _Since 0.62.0._
 - [`anim3d.add_event`](commands/anim.md#anim3dadd_event-modifies-state): Add an event to a 3D clip: a game event and/or game feel actions the Animator runs when the clip passes its time. _Since 0.16.0._
 - [`anim3d.clean`](commands/anim.md#anim3dclean-modifies-state): Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip. _Since 0.48.0._
 - [`anim3d.create`](commands/anim.md#anim3dcreate-modifies-state): Write a new, empty 3D bone clip (*.anim.json, format factoria.anim3d/1) for a skinned rig; add tracks with anim3d.set_keys. _Since 0.16.0._
@@ -371,6 +374,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`rig.info`](commands/assets.md#riginfo): Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed. _Since 0.16.0._
 - [`rig.remove_chain`](commands/assets.md#rigremove_chain-modifies-state): Remove a chain that rig.add_chain added to a rig document, fit and bake again. _Since 0.48.0._
 - [`rig.templates`](commands/assets.md#rigtemplates): List the skeleton templates (humanoid, quadruped, bird, tail, chain, generic) with their options and the words in part names they recognise; with `name`, the bones of one. _Since 0.16.0._
+- [`rig2d.create`](commands/assets.md#rig2dcreate-modifies-state): Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains. _Since 0.62.0._
+- [`rig2d.restore`](commands/assets.md#rig2drestore-modifies-state): Put a prefab back to the document it had (the undo of rig2d.create), or delete it. _Since 0.62.0._
+- [`rig2d.split`](commands/assets.md#rig2dsplit-modifies-state): Cut one flat picture of a character into parts at the joints you mark, extend each part under its child so a bent joint shows no hole, and build the rig from them. _Since 0.62.0._
+- [`rig2d.templates`](commands/assets.md#rig2dtemplates): List the 2D rig templates (humanoid_side, humanoid_front, quadruped, bird, chain); with `template`, the bones, the words in a part name that mean each one, the angle limits and the IK chains. _Since 0.62.0._
 - [`sfx.bake`](commands/assets.md#sfxbake-modifies-state): Render every sound patch of the project whose WAV is missing or out of date. _Since 0.16.0._
 - [`sfx.edit`](commands/assets.md#sfxedit-modifies-state): Change one field of a sound patch by JSON pointer (set, remove, add to an array, move inside an array); the result must still be a valid patch. _Since 0.16.0._
 - [`sfx.family`](commands/assets.md#sfxfamily-modifies-state): Make a consistent set of interface sounds (click, hover, confirm, cancel, error, open, close, notify) from one base patch. _Since 0.16.0._

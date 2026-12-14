@@ -78,3 +78,11 @@ TEST_CASE("ai_content_disclosure: the files without a provenance record are list
     CHECK(clean.find("Every art, sound and model file under assets/ has a provenance record.") != std::string::npos);
     CHECK(clean.find("## Terms recorded") == std::string::npos);
 }
+
+TEST_CASE("ai_content_disclosure: a 2D animation clip with ai true is its own category, not Audio") {
+    const Json manifest = Json::parse(R"({"format":"factoria.assets/1","assets":{
+        "anim/walk.anim.json": {"provenance": {"origin": "original", "ai": true, "kind": "anim2d", "provider": "x", "date": "2026-10-01"}}}})");
+    const std::string md = ai_content_disclosure(manifest, {"anim/walk.anim.json"});
+    CHECK(md.find("| 2D animation | 1 | x |") != std::string::npos);
+    CHECK(md.find("| Audio (sound effect, music or voice not recorded) | 1") == std::string::npos);
+}

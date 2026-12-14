@@ -17,6 +17,7 @@
 #include "editor_internal.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/puppet2d.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -143,6 +144,8 @@ void Editor::anim_pose() {
         anim_.boneRest.clear();
         std::vector<Entity> bones;
         collect_bones(w, owner, bones);
+        for (Entity b : puppet2d_bones(w, owner))  // a puppet of the character may deform a bone outside its subtree
+            if (std::find(bones.begin(), bones.end(), b) == bones.end()) bones.push_back(b);
         const TypeInfo* tt = TypeRegistry::global().find("Transform");
         for (Entity b : bones)
             if (const Transform* t = w.get<Transform>(b); t && tt)
@@ -416,6 +419,8 @@ void Editor::anim_update_onion(Renderer& r) {
     for (const auto& [t, side] : times) {
         (void)animator_sample(w, owner, u.clipName, float(t));
         bind_pending_skins(w);
+        update_puppets2d(w, 1.0f / 60.0f,
+                         owner);  // the order of the engine step: clips, puppets, IK (this character's)
         update_ik2d(w);
         OnionPose pose;
         pose.t = t;

@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,7 @@
 #include "fa/runtime/project.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/components.h"
+#include "fa/scene/puppet2d.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -687,4 +689,202 @@ TEST_CASE("anim.exposure reports a Bone2D driven past its angle limits") {
     CHECK(hit["joint"] == "body/arm");
     CHECK(hit["t"].get<double>() == doctest::Approx(0.5));
     CHECK(hit["by"].get<double>() == doctest::Approx(30.0));
+}
+
+TEST_CASE("anim.* edits keep the `generated` record of a clip") {
+    TempProject p("generated");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    const Json gen = Json::parse(R"({"kind":"walk","params":{"speed":1.5},"rig":"prefabs/hero.prefab.json"})");
+    Json doc = read_file_json(p, kWalk);
+    doc["generated"] = gen;
+    {
+        std::ofstream out(p.dir / kWalk, std::ios::binary);
+        out << doc.dump(2);
+    }
+    auto at =
+        c.call("anim.add_track", Json{{"path", kWalk}, {"track", track("body", "rotation.z")}, {"entity", "hero"}});
+    REQUIRE_MESSAGE(at.ok, at.error.dump());
+    auto ev = c.call("anim.add_event", Json{{"path", kWalk}, {"t", 0.5}, {"name", "footstep"}});
+    REQUIRE_MESSAGE(ev.ok, ev.error.dump());
+    Json after = read_file_json(p, kWalk);
+    CHECK(after["tracks"].size() == 1);
+    CHECK(after["generated"] == gen);  // an edit does not mark or drop it (3D clips behave the same)
+    CHECK(c.call("anim.restore", at.result["undo"]["args"]).ok);
+    CHECK(read_file_json(p, kWalk)["generated"] == gen);
+}
+
+TEST_CASE("anim.* edits of a generated clip: no assets.json is made, a recipe's notes are kept, a record without a "
+          "recipe is left alone") {
+    TempProject p("generated_manifest");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    Json doc = read_file_json(p, kWalk);
+    doc["generated"] = Json::parse(R"({"kind":"walk","params":{"speed":1.5},"rig":"prefabs/hero.prefab.json"})");
+    {
+        std::ofstream out(p.dir / kWalk, std::ios::binary);
+        out << doc.dump(2);
+    }
+    // no assets.json: a hand edit has no recipe to remove and must not create the file
+    auto first = c.call("anim.add_event", Json{{"path", kWalk}, {"t", 0.25}, {"name", "a"}});
+    REQUIRE_MESSAGE(first.ok, first.error.dump());
+    CHECK_FALSE(file_exists(p, "assets.json"));
+
+    // a record without a recipe: the manifest is not rewritten (the text stays byte for byte)
+    const std::string plain =
+        R"({"format":"factoria.assets/1",   "assets":{"anim/walk.anim.json":{"provenance":{"origin":"original","date":"2026-01-01"}}}})";
+    {
+        std::ofstream out(p.dir / "assets.json", std::ios::binary);
+        out << plain;
+    }
+    auto second = c.call("anim.add_event", Json{{"path", kWalk}, {"t", 0.5}, {"name", "b"}});
+    REQUIRE_MESSAGE(second.ok, second.error.dump());
+    std::ifstream in(p.dir / "assets.json", std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) == plain);
+    in.close();
+
+    // a recipe: it goes, the notes that were there stay and the new one follows
+    const Json withRecipe = Json::parse(
+        R"({"format":"factoria.assets/1","assets":{"anim/walk.anim.json":{"provenance":{"origin":"generated","date":"2026-01-01","notes":"Made for the test.","recipe":{"command":"anim2d.generate","args":{}}}}}})");
+    {
+        std::ofstream out(p.dir / "assets.json", std::ios::binary);
+        out << withRecipe.dump(2);
+    }
+    auto third = c.call("anim.add_event", Json{{"path", kWalk}, {"t", 0.75}, {"name", "c"}});
+    REQUIRE_MESSAGE(third.ok, third.error.dump());
+    const Json pv = read_file_json(p, "assets.json")["assets"]["anim/walk.anim.json"]["provenance"];
+    CHECK_FALSE(pv.contains("recipe"));
+    const std::string notes = pv["notes"].get<std::string>();
+    CHECK(notes.rfind("Made for the test. ", 0) == 0);
+    CHECK(notes.find("Edited by hand") != std::string::npos);
+    // the undo puts the recipe (and the old notes) back
+    CHECK(c.call("anim.restore", third.result["undo"]["args"]).ok);
+    const Json back = read_file_json(p, "assets.json")["assets"]["anim/walk.anim.json"]["provenance"];
+    CHECK(back.contains("recipe"));
+    CHECK(back["notes"] == "Made for the test.");
+}
+
+TEST_CASE("anim.restore that deletes a clip and cannot update assets.json says the clip is already deleted") {
+    TempProject p("restore_bad_manifest");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    {
+        std::ofstream out(p.dir / "assets.json", std::ios::binary);
+        out << "{ this is not json";
+    }
+    auto r = c.call("anim.restore", Json{{"path", kWalk}, {"clip", nullptr}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error.dump().find("was deleted") != std::string::npos);
+    CHECK_FALSE(file_exists(p, kWalk));
+}
+
+namespace {
+
+// Position, rotation and scale of an entity, to compare exactly.
+std::array<float, 7> transform_of(Engine& e, const char* id) {
+    const Transform* t = e.world().get<Transform>(e.world().find_by_id(id));
+    return {t->position.x, t->position.y, t->rotation.z, t->scale.x, t->scale.y, t->scale.z, t->position.z};
+}
+
+}  // namespace
+
+TEST_CASE(
+    "anim.pose and anim.check run the puppets of the character between the clip and the IK, and put the bones back") {
+    TempProject p("puppet");
+    const char* scene = R"({
+      "format": "factoria.scene/1",
+      "entities": [
+        { "id": "stage", "name": "stage", "children": [
+          { "id": "hero", "name": "hero", "components": {
+              "Animator": { "clips": { "walk": "anim/walk.anim.json" } },
+              "Puppet2D": { "headTurn": 0, "deformations": [
+                  { "param": "headTurn", "bone": "head", "at": [ {"value": 0}, {"value": 1, "position": [4, 0], "scale": [2, 1]} ] },
+                  { "param": "headTurn", "bone": "base", "at": [ {"value": 0}, {"value": 1, "position": [0, 8]} ] } ] } },
+            "children": [
+              { "id": "hip", "name": "hip", "components": { "Bone2D": { "length": 10 } }, "children": [
+                { "id": "head", "name": "head", "components": { "Transform": { "position": [0, 10, 0] }, "Bone2D": { "length": 10 } } } ] },
+              { "id": "base", "name": "base", "components": { "Bone2D": { "length": 1 } }, "children": [
+                { "id": "upper", "name": "upper", "components": { "Bone2D": { "length": 10 } }, "children": [
+                  { "id": "lower", "name": "lower", "components": { "Transform": { "position": [10, 0, 0] },
+                      "Bone2D": { "length": 10 }, "IK2D": { "target": "tgt" } } } ] } ] },
+              { "id": "holder", "name": "holder", "components": {
+                  "Puppet2D": { "headTurn": 0, "deformations": [
+                    { "param": "headTurn", "bone": "sbone", "at": [ {"value": 0}, {"value": 1, "position": [0, 3], "scale": [1.5, 1]} ] } ] } } } ] },
+          { "id": "sbone", "name": "sbone", "components": { "Bone2D": { "length": 5 } } },
+          { "id": "tgt", "name": "tgt", "components": { "Transform": { "position": [15, 2, 0] } } } ] },
+        { "id": "other", "name": "other", "components": {
+            "Puppet2D": { "headTurn": 1, "deformations": [
+              { "param": "headTurn", "bone": "ohead", "at": [ {"value": 0}, {"value": 1, "position": [7, 0], "scale": [3, 1]} ] } ] } },
+          "children": [ { "id": "ohead", "name": "ohead", "components": { "Bone2D": { "length": 5 } } } ] }
+      ]
+    })";
+    std::ofstream(p.dir / "scenes/main.scene.json", std::ios::binary) << scene;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("anim.create_clip", Json{{"path", kWalk}, {"duration", 1.0}}).ok);
+    REQUIRE(c.call("anim.set_keys", Json{{"path", kWalk},
+                                         {"track", track("hip/head", "scale.x")},
+                                         {"keys", Json::array({key(0, 3), key(1, 3)})}})
+                .ok);
+    const std::vector<const char*> ids = {"hip", "head", "base", "upper", "lower", "sbone", "ohead"};
+    std::vector<std::array<float, 7>> rest;
+    for (const char* id : ids) rest.push_back(transform_of(e, id));
+    World& w = e.world();
+    auto set_turn = [&](const char* id, float v) { w.get<Puppet2D>(w.find_by_id(id))->headTurn = v; };
+    set_turn("hero", 1);
+    set_turn("holder", 1);
+
+    // anim.check poses the clip with the puppets on and puts every Transform back, scale included, to the exact value; the
+    // puppet of another character is not run
+    auto chk = c.call("anim.check", Json{{"entity", "hero"}});
+    REQUIRE_MESSAGE(chk.ok, chk.error.dump());
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        INFO(ids[i]);
+        CHECK(transform_of(e, ids[i]) == rest[i]);
+    }
+
+    // anim.pose without the puppets' offsets, then with: the clip first (scale 3), then the puppet (x2), then the IK
+    set_turn("hero", 0);
+    set_turn("holder", 0);
+    REQUIRE(c.call("anim.pose", Json{{"entity", "hero"}, {"clip", "walk"}, {"t", 0.5}}).ok);
+    const auto head0 = transform_of(e, "head");
+    const auto lower0 = transform_of(e, "lower");
+    const auto upper0 = transform_of(e, "upper");
+    CHECK(head0[3] == doctest::Approx(3.0f));
+    set_turn("hero", 1);
+    set_turn("holder", 1);
+    REQUIRE(c.call("anim.pose", Json{{"entity", "hero"}, {"clip", "walk"}, {"t", 0.5}}).ok);
+    CHECK(transform_of(e, "head")[3] == doctest::Approx(6.0f));
+    CHECK(transform_of(e, "head")[0] == doctest::Approx(4.0f));
+    CHECK(transform_of(e, "base")[1] == doctest::Approx(8.0f));
+    CHECK(transform_of(e, "sbone")[1] ==
+          doctest::Approx(3.0f));  // a bone outside the subtree, deformed by a puppet inside it
+    const auto lower1 = transform_of(e, "lower");
+    const auto upper1 = transform_of(e, "upper");
+    // the IK ran after the puppet: the chain moved with its deformed base
+    CHECK((std::fabs(lower1[2] - lower0[2]) + std::fabs(upper1[2] - upper0[2])) > 1.0f);
+    // posing again does not pile the offsets up
+    REQUIRE(c.call("anim.pose", Json{{"entity", "hero"}, {"clip", "walk"}, {"t", 0.5}}).ok);
+    CHECK(transform_of(e, "head")[3] == doctest::Approx(6.0f));
+    CHECK(transform_of(e, "sbone")[3] == doctest::Approx(1.5f));
+    // the puppet of the other character kept its rest pose: nothing posed it
+    CHECK(transform_of(e, "ohead") == rest[6]);
+
+    // anim.check on the posed rig: the bone a puppet deforms outside the subtree keeps the posed value it had
+    // (the Animator samples its clip again afterwards, so the clip's own fields are the clip's, not the puppet's)
+    const auto posedSbone = transform_of(e, "sbone");
+    REQUIRE(c.call("anim.check", Json{{"entity", "hero"}}).ok);
+    CHECK(transform_of(e, "sbone") == posedSbone);
+    CHECK(transform_of(e, "ohead") == rest[6]);
 }

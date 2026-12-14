@@ -10,12 +10,14 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/bones2d.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/components.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
 
@@ -384,6 +386,95 @@ void check_spring_bones(const std::string& file, const World& world, const Json&
         }
         for (const SpringIssue& i : spring_bones_check(sb->chains, sb->colliders, skeleton.get()))
             report.errors.push_back({file, base + i.pointer, "SpringBones on " + who + ": " + i.message, i.hint});
+    }
+}
+
+namespace {
+struct JsonNode {
+    std::string pointer;
+    const Json* node = nullptr;
+};
+void collect_nodes(const Json& entity, const std::string& pointer, std::map<std::string, JsonNode>& out) {
+    if (!entity.is_object()) return;
+    if (entity.contains("id") && entity["id"].is_string())
+        out.emplace(entity["id"].get<std::string>(), JsonNode{pointer, &entity});
+    if (entity.contains("children") && entity["children"].is_array()) {
+        int i = 0;
+        for (const Json& c : entity["children"]) collect_nodes(c, pointer + "/children/" + std::to_string(i++), out);
+    }
+}
+}  // namespace
+
+void check_puppet2d(const std::string& file, const World& world, const Json& source, ValidationReport& report) {
+    std::map<std::string, JsonNode> nodes;
+    if (source.is_object()) {
+        if (source.contains("entities") && source["entities"].is_array()) {
+            int i = 0;
+            for (const Json& e : source["entities"]) collect_nodes(e, "/entities/" + std::to_string(i++), nodes);
+        }
+        if (source.contains("entity")) collect_nodes(source["entity"], "/entity", nodes);
+    }
+    // The JSON of this file's own Puppet2D of `e`, or null when the component comes from a prefab (the prefab file reports it,
+    // at a pointer that exists there) or the file does not write its `deformations`.
+    auto own_table = [&](Entity e) -> const JsonNode* {
+        auto at = nodes.find(world.id_of(e));
+        if (at == nodes.end() || !at->second.node->contains("components")) return nullptr;
+        const Json& comps = (*at->second.node)["components"];
+        if (!comps.is_object() || !comps.contains("Puppet2D") || !comps["Puppet2D"].is_object() ||
+            !comps["Puppet2D"].contains("deformations"))
+            return nullptr;
+        return &at->second;
+    };
+    const std::string kind = "/components/Puppet2D";
+    std::map<u64, std::map<u64, std::size_t>> byBone;  // Entity::bits()  // bone -> owner -> first entry that names it
+    for (Entity e : world.entities_with(TypeRegistry::global().of<Puppet2D>())) {
+        const Puppet2D* pd = world.get<Puppet2D>(e);
+        if (!pd) continue;
+        const JsonNode* own = own_table(e);
+        if (own) {
+            for (const std::string& problem : puppet2d_problems(world, e)) {
+                // the message holds the entry's pointer ("...: /deformations/1/bone 'x' ..."): the issue points at it
+                std::string tail;
+                const std::size_t at = problem.find(": /deformations");
+                // the pointer ends at a space ("/bone 'x' ...") or a colon ("/bone: IK2D turns it")
+                if (at != std::string::npos)
+                    tail = problem.substr(at + 2, problem.find_first_of(" :", at + 2) - (at + 2));
+                if (tail.empty()) tail = "/deformations";
+                report.warnings.push_back({file, own->pointer + kind + tail, problem,
+                                           "The engine leaves that entry out and applies the rest. Fix the table with "
+                                           "scene.set_component (docs_read {\"name\":\"animation\"}, \"Puppet2D\")."});
+            }
+        }
+        if (!pd->deformations.is_array()) continue;
+        for (std::size_t i = 0; i < pd->deformations.size(); ++i) {
+            const Json& d = pd->deformations[i];
+            if (!d.is_object() || !d.contains("bone") || !d["bone"].is_string()) continue;
+            const Entity bone = find_bone2d(world, e, d["bone"].get<std::string>());
+            if (!bone.is_null()) byBone[bone.bits()].emplace(e.bits(), i);
+        }
+    }
+    // Two Puppet2D that deform the same bone: the engine skips the later one's entry (puppet2d_problems only sees it once the
+    // game has stepped), so it is reported here, at the first owner that writes its table in this file.
+    for (const auto& [boneBits, owners] : byBone) {
+        const Entity bone = Entity::from_bits(boneBits);
+        if (owners.size() < 2) continue;
+        std::string names;
+        for (const auto& [ownerBits, entry] : owners) {
+            (void)entry;
+            names += (names.empty() ? "'" : " and '") + world.id_of(Entity::from_bits(ownerBits)) + "'";
+        }
+        for (const auto& [ownerBits, entry] : owners) {
+            const Entity owner = Entity::from_bits(ownerBits);
+            const JsonNode* own = own_table(owner);
+            if (!own) continue;
+            report.warnings.push_back({file, own->pointer + kind + "/deformations/" + std::to_string(entry) + "/bone",
+                                       "Puppet2D on '" + world.id_of(owner) + "': the bone '" + world.id_of(bone) +
+                                           "' is also deformed by another Puppet2D (" + names +
+                                           "), so only one of them can move it.",
+                                       "Deform each bone from one Puppet2D: remove the entry from one table, or deform "
+                                       "the parent of the bone."});
+            break;
+        }
     }
 }
 

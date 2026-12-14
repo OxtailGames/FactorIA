@@ -1877,6 +1877,7 @@ void Editor::step_history(bool forward) {
     static const Special kSpecials[] = {
         {"$clip", &Editor::anim_apply_clip_undo},     // anim_panel.cpp
         {"$clip3d", &Editor::anim3d_apply_undo},      // anim3d_panel.cpp
+        {"$rig2d", &Editor::rig2d_apply_undo},        // bone_autorig.cpp
         {"$image", &Editor::image_apply_undo},        // image_panel.cpp
         {"$vector", &Editor::vector_apply_undo},      // vector_panel.cpp
         {"$sound", &Editor::sound_apply_undo},        // sound_panel.cpp

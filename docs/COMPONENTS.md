@@ -2010,6 +2010,24 @@ Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and I
 | `colliders` | json | `[]` | Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). |
 | `status` | json | `{}` | Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Runtime-only (not saved). |
 
+### Puppet2D
+
+Since 0.62.0.
+
+A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed deformations of its Bone2D tree. Put it on the root entity of the bones. The parameters are plain numbers: an animation clip animates Puppet2D.headTurn like any field and a script sets entity.puppet2D.mouthOpen = 0.8. `deformations` says what each parameter does: for a bone, keys of the parameter value with the offsets the bone gets there. Every fixed step, after the clips and before IK2D, the offsets of all parameters are added on top of the bone's animated local transform (they never pile up from step to step; a deactivated puppet, or one whose component is removed, gives the bones their pose back). A bone that IK2D rotates, that a SpringBones2D swings or that another Puppet2D deforms cannot be deformed (those write the bone after the puppet): deform its parent instead. Deterministic.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `headTurn` | float | `0.0` | -1 = the head looks to the left (away from the viewer's right), 0 = straight ahead, 1 = looks to the right. Values outside -1..1 extrapolate to the end keys. |
+| `headTilt` | float | `0.0` | -1 = the head tilts to the left, 0 = upright, 1 = tilts to the right (roll, keyed by the rotation of the head bone). |
+| `eyeOpen` | float | `1.0` | 0 = the eyes are closed, 1 = fully open (the default). Animate it 1, 0, 1 for a blink. |
+| `browRaise` | float | `0.0` | -1 = brows lowered (frown), 0 = neutral, 1 = brows raised. |
+| `mouthOpen` | float | `0.0` | 0 = the mouth is closed, 1 = fully open (the jaw drop of a vowel such as 'a'). |
+| `mouthSmile` | float | `0.0` | -1 = the corners of the mouth go down (sad), 0 = neutral, 1 = a full smile. |
+| `breath` | float | `0.0` | 0 = the chest at rest (breathed out), 1 = fully breathed in. Animate it in a loop for an idle breath. |
+| `lean` | float | `0.0` | -1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right). |
+| `deformations` | json | `[]` | What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. |
+
 ## Scene
 
 ### SceneSettings
@@ -2721,12 +2739,13 @@ Put a clip file back to a whole document, or delete it: the undo and redo of the
 
 Capabilities: read, writeProject
 
-Every editing command returns `undo` = {command: "anim.restore", args: {path, clip}}; calling it writes `clip` (the whole previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of anim.create_clip). Its own result carries the `undo` that goes forward again (redo). Example: anim.restore {"path":"anim/hero_walk.anim.json","clip":null}
+Every editing command returns `undo` = {command: "anim.restore", args: {path, clip}}; calling it writes `clip` (the whole previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of anim.create_clip). Its own result carries the `undo` that goes forward again (redo). `provenance` (an undo of anim2d.generate or of an edit of a generated clip carries it) puts the clip's assets.json record back, or removes it when null; deleting a clip removes its record. Example: anim.restore {"path":"anim/hero_walk.anim.json","clip":null}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The clip file (.anim.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `clip` | any | yes | The whole clip document to write, or null to delete the file. |
+| `provenance` | any | no | The assets.json provenance record the clip has afterwards (what an undo returned): an object with origin and date, or null for none. Leave it out to keep the record. |
 
 ### `anim.set_clip` (modifies state)
 
@@ -2798,6 +2817,35 @@ Capabilities: read, writeProject
 | `entity` | string | no | Entity that plays the clip (id or name): the track's part and component are checked against it. |
 | `extendDuration` | boolean | no | Raise the clip's duration when a key is later than it. Default false. |
 | `track` | object | yes |  |
+
+### `anim2d.generate` (modifies state)
+
+Since 0.62.0.
+
+Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the proportions of a rig2d.create rig, the feet planted by IK2D.
+
+Capabilities: read, writeProject
+
+Reads the rig prefab (`rig`), finds its template from the bone names (or takes `template`), and writes `out` (*.anim.json) with tracks on the bones' Transform and on the IK2D target entities, so a walk's stride, a jump's height and an attack's reach follow the figure's size. `kind` is one of anim2d.generators; `params` changes its parameters (the same call with the same params writes the same bytes). The clip carries `generated` {kind, params (resolved with the defaults), rig, template}, and the call records a recipe in assets.json, so assets.regenerate remakes it after the rig changes. A rig that lacks a bone the kind needs fails and writes nothing; the error names the bone. The answer lists the tracks, the Animator snippet that plays the clip, and the undo (anim.restore). Example: {"rig":"prefabs/hero.prefab.json","kind":"walk","out":"anim/hero_walk.anim.json","params":{"duration":0.7}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The rig prefab, project-relative, written by rig2d.create (bones named as its template does). Path the command reads. |
+| `kind` | string | yes | What to make: idle, breath, blink, walk, run, jump, attack, hit or death. |
+| `out` | string | yes | Where to write the clip, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `params` | object | no | The kind's parameters (anim2d.generators lists them); the others take their default. |
+| `template` | string | no | The rig template, when the bone names do not tell: humanoid_side, humanoid_front, quadruped, bird or chain (rig2d.templates). |
+| `overwrite` | boolean | no | Replace a clip that is already there. Default false. |
+
+### `anim2d.generators`
+
+Since 0.62.0.
+
+List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the parameters of each: type, range, default and what it does.
+
+Capabilities: read
+
+anim2d.generate makes a 2D clip (`*.anim.json`) for a rig built by rig2d.create from the rig's own proportions: a walk strides as far as the legs are long, the feet planted by IK2D. This returns, for each kind, what it is, whether it loops, its default length and its `params` (name, type, min and max or the allowed values, default, what it does). Pass any of them in anim2d.generate's `params`; the ones you leave out take the default, and the clip records the resolved set in `generated`. Takes no arguments. Example: {}
 
 ### `anim3d.add_event` (modifies state)
 
@@ -4151,7 +4199,7 @@ A PNG, WAV, Ogg Vorbis, glTF or GLB that carries its own source (docs/ASSETS.md,
 | `path` | string | yes | Project-relative path of an existing file under assets/ (or a 3D clip, *.anim.json, anywhere in the project). |
 | `origin` | string ["generated","imported","original"] | yes | generated: made by an asset provider. imported: brought in from a file made elsewhere. original: made by hand for this game. |
 | `ai` | boolean | no | Whether AI made the content. Default: true for origin generated, false otherwise. |
-| `kind` | string ["image","sound","music","voice","model3d","anim3d"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. |
+| `kind` | string ["image","sound","music","voice","model3d","anim3d","anim2d"] | no | What the asset is, so the disclosure can tell sound effects, music and voice apart. anim3d: a 3D bone clip (*.anim.json), which the anim3d commands record themselves. anim2d: a 2D rig clip, which anim2d.generate records itself. |
 | `provider` | string | no | Tool or provider that made it ("openai", "suno", "Aseprite"...). |
 | `model` | string | no | Model that made it, for AI-made assets. |
 | `prompt` | string | no | The prompt it was made from, for AI-made assets. |
@@ -10924,6 +10972,88 @@ A rig document (`*.rig.json`, docs/RIGGING.md) fits a skeleton template to a mod
 |---|---|---|---|
 | `name` | string | no | The template: humanoid, quadruped, bird, tail, chain or generic. Leave out for the catalog. |
 | `options` | object | no | The template's options (rig.templates {} lists them), to see the bones they give. |
+
+### `rig2d.create` (modifies state)
+
+Since 0.62.0.
+
+Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains.
+
+Capabilities: read, writeProject
+
+Takes the parts of a character, from `parts` ([{name, image, x, y, pivot, bone}]) or from `image` (a layered image document, e.g. an imported PSD, or a folder of PNGs), and writes `out`, a prefab: a Bone2D tree named as the `template` names its bones, a Sprite per part with its pivot at the joint, SpriteSkin on the parts that bend, IK2D on the legs with their targets (`ik`) and SpringBones2D on tails, ears and hair (`springs`). A part is matched to a bone by the words in its name, or by `bone`. A part that matches no bone is listed in `unmatched`; a required bone with no part is an error that says what to add. An existing `out` needs `overwrite`. Returns the bones, `unmatched`, `ik`, `springs`, `puppet` ({params, deformations}: the Puppet2D parameters and how many deformations were written) and `undo`. By default a Puppet2D with the template's face and head deformations is added to the root; pass `puppet:false` for none. Details and example: docs/animation/ANIMATION_2D.md, "Bones and IK".
+
+With no `template` the one most parts fit is used (on a tie the first of the catalog, never humanoid_front, and a warning says so). A folder of PNGs or a list of parts with no x and y is laid out where the template puts each bone. The joint of a bone is its part's `pivot`, else the centre of where the visible pixels of the part overlap the parent's (not when that is 60% or more of the part), else the template's place scaled into the figure's box. The prefab root sits at the bottom centre of the figure and world units are pixels divided by `pixelsPerUnit` (default 100). A folder's layers follow the template: far-side limbs, tail and cape, body, near-side limbs, head. Part fields: `bone` names the bone when the name does not, `pivot` the joint, `layer` the draw order; `skin`, `pixelArt` and `name` are the options. Each bone has a child `<bone>_art` with the Sprite, so the picture stays upright while the bone points along the template's rest angle; Bone2D limits are the template's, around the rest angle. Hand IK is not added. Optional bones with no part are skipped (`skippedBones`). A recipe is recorded in assets.json (assets.regenerate remakes it); `undo` is a rig2d.restore call. `overwrite` replaces the whole prefab. Example: {"template":"humanoid_side","image":"assets/hero.image.json","out":"prefabs/hero.prefab.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | The prefab to write, project-relative, ending in .prefab.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the part names fit best. |
+| `image` | string | no | A layered image document (*.image.json, e.g. from assets.import of a PSD): each layer is a part. Give this or `parts`. Path the command reads. |
+| `parts` | array | no | The parts, when there is no layered document. Give this or `image`. |
+| `name` | string | no | The prefab root's name (default: the file's name). |
+| `pixelsPerUnit` | number | no | World units are pixels divided by this (default 100). |
+| `ik` | boolean | no | Add IK2D on the legs with foot target entities. Default true. |
+| `springs` | boolean | no | Add SpringBones2D on hair, cape, tail and ear chains. Default true. |
+| `puppet` | boolean | no | Add a Puppet2D on the root with the template's default deformations (headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a front view the head leans the way it slides. Default true. |
+| `skin` | boolean | no | Add a SpriteSkin (outline mesh, automatic weights) to the parts that bend. Default true. |
+| `pixelArt` | boolean | no | Draw the parts with nearest-neighbour filtering (pixel art). Default false. |
+| `overwrite` | boolean | no | Replace a prefab that is already there (the whole file: entities added to it by hand are not kept). Default false. |
+
+### `rig2d.restore` (modifies state)
+
+Since 0.62.0.
+
+Put a prefab back to the document it had (the undo of rig2d.create), or delete it.
+
+Capabilities: read, writeProject
+
+Writes `prefab` (a whole prefab document) to `path`, or deletes the file when `prefab` is null, and sets the prefab's provenance in assets.json to `provenance` (null removes it). rig2d.create returns the exact call as `undo`; the answer of this command carries the call that goes forward again. Example: {"path":"prefabs/hero.prefab.json","prefab":null,"provenance":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The prefab, project-relative, ending in .prefab.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `prefab` | any | yes | The whole prefab document to write, or null to delete the file. |
+| `provenance` | any | no | The assets.json provenance record to put back, or null for none. |
+
+### `rig2d.split` (modifies state)
+
+Since 0.62.0.
+
+Cut one flat picture of a character into parts at the joints you mark, extend each part under its child so a bent joint shows no hole, and build the rig from them.
+
+Capabilities: read, writeProject
+
+For a character drawn as one picture (a generated image, a sketch): `joints` is [{name, x, y}] in pixels, the bone names of the `template` (rig2d.templates) and where each joint is. The opaque pixels are divided between the bones along the joints; each part is cut to its own PNG, and each parent part is carried under its child (its edge colours continue past the whole cut, `extend` pixels deep, by default half the cut's width; the parent is drawn behind the child) so rotating the joint shows no gap. A pixel goes to the nearest bone segment, so a limb drawn over the body may lose pixels to it near the joint: put each joint on its own limb. The part pictures are written before the rig is built and stay if the build fails. Then it builds the rig like rig2d.create (`out`, `ik`, `springs`, `skin`); like it, the root gets a Puppet2D by default (the answer's `puppet` is {params, deformations}; `puppet:false` adds none). The answer lists the parts, how many pixels each extension filled, the joints that fall outside the figure and the warnings. Example: {"image":"assets/hero.png","template":"humanoid_front","joints":[{"name":"arm_upper_l","x":210,"y":96}],"out":"prefabs/hero.prefab.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The flat picture (PNG), project-relative. Path the command reads. |
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain; leave out to pick the one the joint names fit best. |
+| `joints` | array | yes | Where the joints are. |
+| `out` | string | yes | The prefab to write, project-relative, ending in .prefab.json; the part PNGs go next to it in a folder named like it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `extend` | integer | no | How deep, in pixels, each parent part is carried under its child across the cut (default: half the cut's width, at least 4% of the figure's height, at most 128 when automatic; an explicit value goes up to 64). Less than half the width leaves the cut's outer corners open. |
+| `ik` | boolean | no | Add IK2D on the legs with foot target entities. Default true. |
+| `springs` | boolean | no | Add SpringBones2D on hair, cape, tail and ear chains. Default true. |
+| `puppet` | boolean | no | Add a Puppet2D on the root with the template's default deformations (headTurn, headTilt, breath, lean, and face parameters for bones the rig has). headTurn -1 moves the head and the face parts toward +x (the viewer's right), +1 toward -x; in a front view the head leans the way it slides. Default true. |
+| `skin` | boolean | no | Add a SpriteSkin to the parts that bend. Default true. |
+| `name` | string | no | The prefab root's name (default: the file's stem). |
+| `pixelArt` | boolean | no | The picture is pixel art: no smoothing. Default false. |
+| `overwrite` | boolean | no | Replace files that are already there. Default false. |
+
+### `rig2d.templates`
+
+Since 0.62.0.
+
+List the 2D rig templates (humanoid_side, humanoid_front, quadruped, bird, chain); with `template`, the bones, the words in a part name that mean each one, the angle limits and the IK chains.
+
+Capabilities: read
+
+rig2d.create builds a Bone2D tree from named parts by fitting one of these templates, and anim2d.generate reads the template back from the bone names. Every bone is named by its role (`hips`, `spine`, `chest`, `neck`, `head`, `arm_upper_l`, `arm_lower_l`, `hand_l`, `leg_upper_r`, `leg_lower_r`, `foot_r`, `tail_1`, `wing_l`...; `_l` is the character's left): the name IS the role. With no argument this returns the catalog: id, what it is for, which way it faces, its bones and its IK targets. With `template` it returns each bone with its parent, side, rest joint (x from the left and y from the top as fractions of the figure box), length (fraction of the height), rest angle (degrees, y up), minAngle and maxAngle, the `partWords` (compact lowercase words that mean the bone when they are in a part or layer name: "upperarm", "bicep", "forearm"), whether it is `spring` (hair, cape, tail, ears: SpringBones2D) or `optional` (a figure may lack it), and the IK2D chains with their target entity, bend and kind (foot or hand). Example: {"template":"humanoid_side"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
 ## scene
 
@@ -28595,6 +28725,59 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed deformations of its Bone2D tree. Put it on the root entity of the bones. The parameters are plain numbers: an animation clip animates Puppet2D.headTurn like any field and a script sets entity.puppet2D.mouthOpen = 0.8. `deformations` says what each parameter does: for a bone, keys of the parameter value with the offsets the bone gets there. Every fixed step, after the clips and before IK2D, the offsets of all parameters are added on top of the bone's animated local transform (they never pile up from step to step; a deactivated puppet, or one whose component is removed, gives the bones their pose back). A bone that IK2D rotates, that a SpringBones2D swings or that another Puppet2D deforms cannot be deformed (those write the bone after the puppet): deform its parent instead. Deterministic.
+   * 
+   * Category: 2D
+   * @since 0.62.0
+   */
+  export interface Puppet2DComponent {
+    /**
+     * -1 = the head looks to the left (away from the viewer's right), 0 = straight ahead, 1 = looks to the right. Values outside -1..1 extrapolate to the end keys.
+     * @since 0.62.0
+     */
+    headTurn: number;
+    /**
+     * -1 = the head tilts to the left, 0 = upright, 1 = tilts to the right (roll, keyed by the rotation of the head bone).
+     * @since 0.62.0
+     */
+    headTilt: number;
+    /**
+     * 0 = the eyes are closed, 1 = fully open (the default). Animate it 1, 0, 1 for a blink.
+     * @since 0.62.0
+     */
+    eyeOpen: number;
+    /**
+     * -1 = brows lowered (frown), 0 = neutral, 1 = brows raised.
+     * @since 0.62.0
+     */
+    browRaise: number;
+    /**
+     * 0 = the mouth is closed, 1 = fully open (the jaw drop of a vowel such as 'a').
+     * @since 0.62.0
+     */
+    mouthOpen: number;
+    /**
+     * -1 = the corners of the mouth go down (sad), 0 = neutral, 1 = a full smile.
+     * @since 0.62.0
+     */
+    mouthSmile: number;
+    /**
+     * 0 = the chest at rest (breathed out), 1 = fully breathed in. Animate it in a loop for an idle breath.
+     * @since 0.62.0
+     */
+    breath: number;
+    /**
+     * -1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right).
+     * @since 0.62.0
+     */
+    lean: number;
+    /**
+     * What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.62.0
+     */
+    deformations: any;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -28943,6 +29126,7 @@ declare module "factoria" {
     ScatterRule: ScatterRuleComponent;
     SpringBones: SpringBonesComponent;
     SpringBones2D: SpringBones2DComponent;
+    Puppet2D: Puppet2DComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -29023,6 +29207,7 @@ declare module "factoria" {
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
+    Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

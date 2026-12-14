@@ -352,7 +352,9 @@ On a red disc (`#cc3333`) lit from the upper left: `orb-shadow` is `#a70000` alo
 `vector.to_rig` makes an illustrated character animate with no other step: every named group of the SVG is a **part**, drawn alone,
 trimmed and packed into one atlas, with a **joint** (the pivot it turns about) and a prefab that has one entity per part, in the
 hierarchy of the drawing, with a `Sprite` (region, size, pivot, layer) and a `Bone2D`. Rotating a part (`Transform.rotation.z`, in a clip)
-turns it and everything under it about its joint. Write the SVG with this in mind:
+turns it and everything under it about its joint. (A character drawn as pictures instead of an SVG is rigged by `rig2d.create`
+and `rig2d.split`, and `anim2d.generate` makes its walk, jump and attack clips from the rig: docs_read {"name":"animation"},
+"Rigging from parts" and "Generating clips".) Write the SVG with this in mind:
 
 ```svg
 <svg viewBox="0 0 200 300" width="200" height="300">

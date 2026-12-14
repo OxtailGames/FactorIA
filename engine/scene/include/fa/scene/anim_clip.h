@@ -69,6 +69,8 @@ struct ClipAsset {
     float duration = 0.0f;    // seconds; no key or event is later
     bool loop = true;         // the default of the Animator: a state's `loop` overrides it
     std::string doc;
+    Json generated =
+        Json();  // what anim2d.generate made it from, kept verbatim and never read at runtime; null if hand-made
     std::vector<ClipTrack> tracks;
     std::vector<ClipEvent> events;                   // ascending in t
     std::vector<std::string> paths;                  // the distinct track paths, in order of first use

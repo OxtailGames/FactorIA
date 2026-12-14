@@ -340,9 +340,12 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
                         true);  // a snapshot: the solve below turns the bones too, which a command step would not undo
                     if (!res.ok)
                         bone_.error = "Could not move the target: " + err;
-                    else
-                        update_ik2d(
-                            w);  // the editor does not tick the engine: solve the chains now so the bones follow
+                    else {
+                        // the editor does not tick the engine: solve the IK now so the bones follow. The puppets are not
+                        // run: this drag edits the rig's own pose, which the scene saves, and a puppet's offset is not
+                        // part of it (it would be written into the bones' Transform and kept by a save).
+                        update_ik2d(w);
+                    }
                 }
             }
             return true;
@@ -459,6 +462,8 @@ void Editor::draw_bone_tools_panel() {
     }
     if (!primary_is_ortho()) {
         ImGui::TextWrapped("The bone tools draw in the 2D view. This scene's main camera is not orthographic.");
+        draw_bone_autorig();  // rig2d.create writes a prefab and needs no camera
+        if (!bone_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", bone_.error.c_str());
         ImGui::End();
         return;
     }
@@ -642,6 +647,7 @@ void Editor::draw_bone_tools_panel() {
             ImGui::TextWrapped("Drag the diamonds in the viewport. The bones turn to follow; the pose stays in the "
                                "bones' rotation until you change it.");
     }
+    draw_bone_autorig();
     if (!b.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", b.error.c_str());
     ImGui::End();
 }

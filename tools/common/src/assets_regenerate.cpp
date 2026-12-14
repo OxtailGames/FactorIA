@@ -16,7 +16,7 @@ namespace {
 
 constexpr const char* kCommand = "assets.regenerate";
 // The anim commands that make a file from a recipe; the other writing anim3d.* commands (set_keys, restore, ik3d.key...) are hand edits.
-constexpr const char* kAnimRecipeCommands[] = {"anim3d.generate", "anim3d.retarget", "anim3d.clean"};
+constexpr const char* kAnimRecipeCommands[] = {"anim3d.generate", "anim3d.retarget", "anim3d.clean", "anim2d.generate"};
 
 // True for a command regenerate may run again from a recipe: a writing assets.* maker (not regenerate itself) or one of kAnimRecipeCommands.
 bool is_recipe_command(const CommandInfo& info) {
@@ -387,11 +387,11 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
             std::vector<std::string> names;
             for (const CommandInfo* c : registry.list())
                 if (is_recipe_command(*c)) names.push_back(c->name);
-            const std::string message = info
-                                            ? "'" + g.command +
-                                                  "' is not an asset maker, and regenerate only runs those (the "
-                                                  "assets.* makers, anim3d.generate, anim3d.retarget and anim3d.clean)."
-                                            : "the recipe names the command '" + g.command + "', which does not exist.";
+            const std::string message =
+                info ? "'" + g.command +
+                           "' is not an asset maker, and regenerate only runs those (the "
+                           "assets.* makers, anim3d.generate, anim3d.retarget, anim3d.clean and anim2d.generate)."
+                     : "the recipe names the command '" + g.command + "', which does not exist.";
             const std::string hint =
                 info ? "Edit provenance.recipe in assets.json, or make the asset again with its own command."
                      : (names.empty() ? std::string() : did_you_mean(g.command, names));

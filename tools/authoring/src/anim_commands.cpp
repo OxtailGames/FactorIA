@@ -13,6 +13,7 @@
 #include <format>
 
 #include "authoring_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim_clip.h"
@@ -76,7 +77,8 @@ Json read_doc(const std::string& path) {
 }
 
 // The document in the order the files are written: format, doc, duration, loop, tracks, events; each track path, component,
-// field, keys; keys sorted by t as t, value, interp, in, out. Anything unknown stays (at the end) for the loader to refuse.
+// field, keys; keys sorted by t as t, value, interp, in, out. `generated` (written by anim2d.generate) stays unchanged, last;
+// anything else unknown stays (at the end) for the loader to refuse.
 Json canonical(const Json& in) {
     auto copy_known = [](const Json& src, std::initializer_list<const char*> order) {
         Json out = Json::object();
@@ -148,25 +150,78 @@ void check_doc(const std::string& path, const Json& doc) {
                        Json::object({{"issues", issues_json(issues)}}));
 }
 
-Json undo_of(const std::string& path, const Json& before) {
-    return Json::object({{"command", "anim.restore"}, {"args", Json::object({{"path", path}, {"clip", before}})}});
+// `provenance` (when given) is the record the clip had in assets.json (null = none): the undo puts it back too.
+Json undo_of(const std::string& path, const Json& before, const Json* provenance = nullptr) {
+    Json args = Json::object({{"path", path}, {"clip", before}});
+    if (provenance) args["provenance"] = *provenance;
+    return Json::object({{"command", "anim.restore"}, {"args", args}});
+}
+
+// Sets (an object) or removes (null) the assets.json `provenance` of `path`; returns what it was (null = none). `done` says what
+// already happened to the clip file ("written", "deleted") when the manifest cannot be updated, so the error does not hide it.
+Json swap_provenance(const std::string& path, const Json& next, const char* done = nullptr) {
+    Json previous = nullptr;
+    if (!next.is_object() && !fs::exists("assets.json")) return previous;  // no manifest, no record to remove
+    auto r = assets::update_entry(path, [&](Json& e) {
+        if (e.contains("provenance") && e["provenance"].is_object()) previous = e["provenance"];
+        if (next.is_object())
+            e["provenance"] = next;
+        else
+            e.erase("provenance");
+    });
+    if (!r.ok())
+        throw CommandError("failed",
+                           done ? "'" + path + "' was " + done +
+                                      ", but assets.json was not updated: " + r.error().message
+                                : "assets.json was not updated for '" + path + "': " + r.error().message,
+                           r.error().hint);
+    return previous;
+}
+
+// A hand edit of a generated clip (anim2d.generate writes `generated`) ends its recipe, so assets.regenerate does not overwrite
+// the edit. Returns the provenance the clip had (for the undo), or null when nothing changed.
+Json drop_recipe_of_generated(const std::string& path, const Json& before) {
+    if (!before.is_object() || !before.contains("generated")) return nullptr;
+    // no manifest, or no recipe in the record: nothing to remove, and the file is not touched (update_entry always writes it)
+    if (!fs::exists("assets.json")) return nullptr;
+    const Json now = assets::entry(path);
+    if (!now.contains("provenance") || !now["provenance"].is_object() || !now["provenance"].contains("recipe"))
+        return nullptr;
+    Json previous = nullptr;
+    auto r = assets::update_entry(path, [&](Json& e) {
+        if (!e.contains("provenance") || !e["provenance"].is_object() || !e["provenance"].contains("recipe")) return;
+        previous = e["provenance"];
+        Json& pv = e["provenance"];
+        pv.erase("recipe");
+        const std::string note = "Edited by hand after anim2d.generate; assets.regenerate no longer remakes it.";
+        pv["notes"] = pv.contains("notes") && pv["notes"].is_string() && !pv["notes"].get<std::string>().empty()
+                          ? pv["notes"].get<std::string>() + " " + note
+                          : note;
+    });
+    if (!r.ok())
+        throw CommandError("failed",
+                           "'" + path + "' was written, but assets.json was not updated: " + r.error().message,
+                           r.error().hint);
+    return previous;
 }
 
 // Canonical order, validation, write; the result every editing command returns (plus `extra`).
-Json commit(const std::string& path, const Json& edited, const Json& before, Json extra = Json::object()) {
+Json commit(const std::string& path, const Json& edited, const Json& before, Json extra = Json::object(),
+            bool dropRecipe = true) {
     const Json doc = canonical(edited);
     check_doc(path, doc);
     if (auto w = fs::write_text(path, dump_json(doc, JsonFormat{})); !w.ok())
         throw CommandError("failed", path + ": " + w.error().message,
                            w.error().hint.empty() ? "Check that the folder is writable." : w.error().hint);
     clear_anim_clip_cache();
+    const Json droppedProvenance = dropRecipe ? drop_recipe_of_generated(path, before) : Json(nullptr);
     Json out = Json::object({{"path", path},
                              {"duration", doc["duration"]},
                              {"loop", doc.value("loop", true)},
                              {"tracks", doc["tracks"].size()},
                              {"events", doc.contains("events") ? doc["events"].size() : 0}});
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = *it;
-    out["undo"] = undo_of(path, before);
+    out["undo"] = undo_of(path, before, droppedProvenance.is_null() ? nullptr : &droppedProvenance);
     return out;
 }
 
@@ -1039,44 +1094,68 @@ void register_anim_commands(Engine& engine, Engine::Impl& I) {
             return commit(path, doc, before);
         });
 
-    I.commands.add({"anim.restore",
-                    "Put a clip file back to a whole document, or delete it: the undo and redo of the anim.* edits.",
-                    "Every editing command returns `undo` = {command: \"anim.restore\", args: {path, clip}}; calling "
-                    "it writes `clip` (the whole "
-                    "previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of "
-                    "anim.create_clip). Its own "
-                    "result carries the `undo` that goes forward again (redo). Example: anim.restore "
-                    "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null}",
-                    parse_schema(R"({"type":"object","required":["path","clip"],"properties":{
+    I.commands.add(
+        {"anim.restore",
+         "Put a clip file back to a whole document, or delete it: the undo and redo of the anim.* edits.",
+         "Every editing command returns `undo` = {command: \"anim.restore\", args: {path, clip}}; calling "
+         "it writes `clip` (the whole "
+         "previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of "
+         "anim.create_clip). Its own "
+         "result carries the `undo` that goes forward again (redo). `provenance` (an undo of anim2d.generate or of an "
+         "edit of a generated clip carries it) puts the clip's assets.json record back, or removes it when null; "
+         "deleting a clip "
+         "removes its record. Example: anim.restore "
+         "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null}",
+         parse_schema(R"({"type":"object","required":["path","clip"],"properties":{
                "path":{"type":"string","x-fa-path":"write","description":"The clip file (.anim.json), inside the project (absolute paths need writeAnywhere)."},
-               "clip":{"type":["object","null"],"description":"The whole clip document to write, or null to delete the file."}}})"),
-                    false, "anim"},
-                   [](const Json& a) {
-                       const std::string path = need_clip_path(a, "anim.restore");
-                       if (!a.contains("clip"))
-                           throw CommandError("invalid_argument", "Missing `clip`.",
-                                              "Pass the document to write, or null to delete the file.");
-                       Json before = nullptr;
-                       if (fs::exists(path)) {
-                           auto text = fs::read_text(path);
-                           auto parsed = text.ok() ? parse_json(*text, path) : Result<Json>(text.error());
-                           before = parsed.ok() ? *parsed : Json(nullptr);
-                       }
-                       if (a["clip"].is_null()) {
-                           if (!fs::exists(path))
-                               throw CommandError("not_found",
-                                                  "'" + path + "' does not exist, so there is nothing to delete.",
-                                                  "Nothing to undo here.");
-                           std::error_code ec;
-                           fs::remove_file(fs::resolve(path), ec);
-                           if (ec)
-                               throw CommandError("failed", path + ": " + ec.message(),
-                                                  "Check that the file is not open elsewhere.");
-                           clear_anim_clip_cache();
-                           return Json::object({{"path", path}, {"deleted", true}, {"undo", undo_of(path, before)}});
-                       }
-                       return commit(path, a["clip"], before);
-                   });
+               "clip":{"type":["object","null"],"description":"The whole clip document to write, or null to delete the file."},
+               "provenance":{"type":["object","null"],"description":"The assets.json provenance record the clip has afterwards (what an undo returned): an object with origin and date, or null for none. Leave it out to keep the record."}}})"),
+         false, "anim"},
+        [](const Json& a) {
+            const std::string path = need_clip_path(a, "anim.restore");
+            if (!a.contains("clip"))
+                throw CommandError("invalid_argument", "Missing `clip`.",
+                                   "Pass the document to write, or null to delete the file.");
+            const bool hasProv = a.contains("provenance");
+            if (hasProv && !a["provenance"].is_null()) {
+                const Json& pv = a["provenance"];
+                const std::string origin = pv.is_object() && pv.contains("origin") && pv["origin"].is_string()
+                                               ? pv["origin"].get<std::string>()
+                                               : std::string();
+                if (!pv.is_object() || (origin != "generated" && origin != "imported" && origin != "original") ||
+                    !pv.contains("date") || !pv["date"].is_string())
+                    throw CommandError("invalid_argument",
+                                       "`provenance` is " + describe_json_value(pv) +
+                                           ", not null or an object with `origin` and `date`.",
+                                       "Pass the `provenance` the undo returned, or leave it out.");
+            }
+            Json before = nullptr;
+            if (fs::exists(path)) {
+                auto text = fs::read_text(path);
+                auto parsed = text.ok() ? parse_json(*text, path) : Result<Json>(text.error());
+                before = parsed.ok() ? *parsed : Json(nullptr);
+            }
+            if (a["clip"].is_null()) {
+                if (!fs::exists(path))
+                    throw CommandError("not_found", "'" + path + "' does not exist, so there is nothing to delete.",
+                                       "Nothing to undo here.");
+                std::error_code ec;
+                fs::remove_file(fs::resolve(path), ec);
+                if (ec)
+                    throw CommandError("failed", path + ": " + ec.message(),
+                                       "Check that the file is not open elsewhere.");
+                clear_anim_clip_cache();
+                // the record goes with the file (a record of a missing clip would keep a recipe assets.regenerate runs)
+                const Json previous = swap_provenance(path, nullptr, "deleted");
+                return Json::object({{"path", path}, {"deleted", true}, {"undo", undo_of(path, before, &previous)}});
+            }
+            Json out = commit(path, a["clip"], before, Json::object(), !hasProv);
+            if (hasProv) {
+                const Json previous = swap_provenance(path, a["provenance"], "written");
+                out["undo"]["args"]["provenance"] = previous;
+            }
+            return out;
+        });
 
     register_anim_view_commands(engine, I);
 

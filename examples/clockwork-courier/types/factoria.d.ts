@@ -14321,6 +14321,59 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed deformations of its Bone2D tree. Put it on the root entity of the bones. The parameters are plain numbers: an animation clip animates Puppet2D.headTurn like any field and a script sets entity.puppet2D.mouthOpen = 0.8. `deformations` says what each parameter does: for a bone, keys of the parameter value with the offsets the bone gets there. Every fixed step, after the clips and before IK2D, the offsets of all parameters are added on top of the bone's animated local transform (they never pile up from step to step; a deactivated puppet, or one whose component is removed, gives the bones their pose back). A bone that IK2D rotates, that a SpringBones2D swings or that another Puppet2D deforms cannot be deformed (those write the bone after the puppet): deform its parent instead. Deterministic.
+   * 
+   * Category: 2D
+   * @since 0.62.0
+   */
+  export interface Puppet2DComponent {
+    /**
+     * -1 = the head looks to the left (away from the viewer's right), 0 = straight ahead, 1 = looks to the right. Values outside -1..1 extrapolate to the end keys.
+     * @since 0.62.0
+     */
+    headTurn: number;
+    /**
+     * -1 = the head tilts to the left, 0 = upright, 1 = tilts to the right (roll, keyed by the rotation of the head bone).
+     * @since 0.62.0
+     */
+    headTilt: number;
+    /**
+     * 0 = the eyes are closed, 1 = fully open (the default). Animate it 1, 0, 1 for a blink.
+     * @since 0.62.0
+     */
+    eyeOpen: number;
+    /**
+     * -1 = brows lowered (frown), 0 = neutral, 1 = brows raised.
+     * @since 0.62.0
+     */
+    browRaise: number;
+    /**
+     * 0 = the mouth is closed, 1 = fully open (the jaw drop of a vowel such as 'a').
+     * @since 0.62.0
+     */
+    mouthOpen: number;
+    /**
+     * -1 = the corners of the mouth go down (sad), 0 = neutral, 1 = a full smile.
+     * @since 0.62.0
+     */
+    mouthSmile: number;
+    /**
+     * 0 = the chest at rest (breathed out), 1 = fully breathed in. Animate it in a loop for an idle breath.
+     * @since 0.62.0
+     */
+    breath: number;
+    /**
+     * -1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right).
+     * @since 0.62.0
+     */
+    lean: number;
+    /**
+     * What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.62.0
+     */
+    deformations: any;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -14669,6 +14722,7 @@ declare module "factoria" {
     ScatterRule: ScatterRuleComponent;
     SpringBones: SpringBonesComponent;
     SpringBones2D: SpringBones2DComponent;
+    Puppet2D: Puppet2DComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -14749,6 +14803,7 @@ declare module "factoria" {
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
+    Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

@@ -42,6 +42,9 @@ A hit spark, a pickup glint or a fire is drawn as code and judged in a loop (dra
 `glow-and-effects` skill and docs_read {"name":"effects"}.
 A character that moves is built in parts (child Sprites with pivots at the joints, bones where a limb bends, IK for feet) and
 animated with the anim.* commands, then judged with anim_filmstrip and anim_check: docs_read {"name":"ai-guide","heading":"9.25.2"}.
+A character that already exists as pictures (named parts, a layered PSD or one flat picture) is rigged in one call, `rig2d.create` or
+`rig2d.split` (pass `template` for a figure lying down or a standing quadruped), and given its idle, walk, jump, attack and other
+clips by `anim2d.generate`, with a `Puppet2D` for head turns and breath: docs_read {"name":"ai-guide","heading":"9.25.4"}.
 
 The review loop, for every picture or set you make: make it, see it (assets_contact_sheet at its on-screen size over the game's
 backgrounds, assets_preview_in_scene in a real scene), check it (assets_check_art: numbers, a verdict and a fixing hint per rule,

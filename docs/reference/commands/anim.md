@@ -247,12 +247,13 @@ Put a clip file back to a whole document, or delete it: the undo and redo of the
 
 Capabilities: read, writeProject
 
-Every editing command returns `undo` = {command: "anim.restore", args: {path, clip}}; calling it writes `clip` (the whole previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of anim.create_clip). Its own result carries the `undo` that goes forward again (redo). Example: anim.restore {"path":"anim/hero_walk.anim.json","clip":null}
+Every editing command returns `undo` = {command: "anim.restore", args: {path, clip}}; calling it writes `clip` (the whole previous document, checked like any clip) or, when `clip` is null, deletes the file (the undo of anim.create_clip). Its own result carries the `undo` that goes forward again (redo). `provenance` (an undo of anim2d.generate or of an edit of a generated clip carries it) puts the clip's assets.json record back, or removes it when null; deleting a clip removes its record. Example: anim.restore {"path":"anim/hero_walk.anim.json","clip":null}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The clip file (.anim.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `clip` | any | yes | The whole clip document to write, or null to delete the file. |
+| `provenance` | any | no | The assets.json provenance record the clip has afterwards (what an undo returned): an object with origin and date, or null for none. Leave it out to keep the record. |
 
 ## `anim.set_clip` (modifies state)
 
@@ -324,6 +325,35 @@ Capabilities: read, writeProject
 | `entity` | string | no | Entity that plays the clip (id or name): the track's part and component are checked against it. |
 | `extendDuration` | boolean | no | Raise the clip's duration when a key is later than it. Default false. |
 | `track` | object | yes |  |
+
+## `anim2d.generate` (modifies state)
+
+Since 0.62.0.
+
+Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the proportions of a rig2d.create rig, the feet planted by IK2D.
+
+Capabilities: read, writeProject
+
+Reads the rig prefab (`rig`), finds its template from the bone names (or takes `template`), and writes `out` (*.anim.json) with tracks on the bones' Transform and on the IK2D target entities, so a walk's stride, a jump's height and an attack's reach follow the figure's size. `kind` is one of anim2d.generators; `params` changes its parameters (the same call with the same params writes the same bytes). The clip carries `generated` {kind, params (resolved with the defaults), rig, template}, and the call records a recipe in assets.json, so assets.regenerate remakes it after the rig changes. A rig that lacks a bone the kind needs fails and writes nothing; the error names the bone. The answer lists the tracks, the Animator snippet that plays the clip, and the undo (anim.restore). Example: {"rig":"prefabs/hero.prefab.json","kind":"walk","out":"anim/hero_walk.anim.json","params":{"duration":0.7}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The rig prefab, project-relative, written by rig2d.create (bones named as its template does). Path the command reads. |
+| `kind` | string | yes | What to make: idle, breath, blink, walk, run, jump, attack, hit or death. |
+| `out` | string | yes | Where to write the clip, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `params` | object | no | The kind's parameters (anim2d.generators lists them); the others take their default. |
+| `template` | string | no | The rig template, when the bone names do not tell: humanoid_side, humanoid_front, quadruped, bird or chain (rig2d.templates). |
+| `overwrite` | boolean | no | Replace a clip that is already there. Default false. |
+
+## `anim2d.generators`
+
+Since 0.62.0.
+
+List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the parameters of each: type, range, default and what it does.
+
+Capabilities: read
+
+anim2d.generate makes a 2D clip (`*.anim.json`) for a rig built by rig2d.create from the rig's own proportions: a walk strides as far as the legs are long, the feet planted by IK2D. This returns, for each kind, what it is, whether it loops, its default length and its `params` (name, type, min and max or the allowed values, default, what it does). Pass any of them in anim2d.generate's `params`; the ones you leave out take the default, and the clip records the resolved set in `generated`. Takes no arguments. Example: {}
 
 ## `anim3d.add_event` (modifies state)
 

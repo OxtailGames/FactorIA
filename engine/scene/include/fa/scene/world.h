@@ -70,6 +70,7 @@ struct WorldEvents {
 class ComponentPool;  // defined in src/component_pool.h
 class ParticleStore;  // scene/particle_store.h
 class TerrainStore;   // scene/terrain.h
+class Puppet2DStore;  // scene/puppet2d.h
 
 class World {
 public:
@@ -508,6 +509,9 @@ public:
     }
 
 private:
+    // update_puppets2d (puppet2d.h) keeps the runtime state of every Puppet2D in puppets2d_; clear() empties it.
+    friend Puppet2DStore& puppet2d_store(World& w);
+    friend const Puppet2DStore& puppet2d_store(const World& w);
     struct Impl;
     // add<T>() of a type the profile did not register: stops with a message that says what to do.
     [[noreturn]] static void add_unregistered();
@@ -538,6 +542,7 @@ private:
     int vfxLive_ = 0;
     MeshStore meshes_;
     std::unique_ptr<ParticleStore> particles_;
+    std::unique_ptr<Puppet2DStore> puppets2d_;
     std::unique_ptr<TerrainStore> terrain_;
     std::set<std::string> warnedSpriteClips_;
     DVec3 origin_;

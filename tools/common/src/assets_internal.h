@@ -192,6 +192,14 @@ void register_anim3d_commands(
 void register_anim3d_extra_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // more anim3d.* commands (assets_anim3d_extra.cpp, docs/ANIMATION.md)
+void register_rig2d_commands(
+    CommandRegistry& registry,
+    const std::string&
+        projectDir);  // rig2d.templates, rig2d.create, rig2d.split (assets_rig2d.cpp, docs/animation/ANIMATION_2D.md)
+void register_anim2d_commands(
+    CommandRegistry& registry,
+    const std::string&
+        projectDir);  // anim2d.generators, anim2d.generate (assets_anim2d.cpp, docs/animation/ANIMATION_2D.md)
 void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,

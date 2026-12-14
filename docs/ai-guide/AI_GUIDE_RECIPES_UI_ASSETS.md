@@ -411,6 +411,28 @@ without redrawing everything. The recipe, in order:
 
 Full reference: `docs_read {"name":"animation"}`, sections "2D clips", "Commands for clips" and "Bones and IK".
 
+### 9.25.4 Rig and animate a drawn character
+
+When the character already exists as pictures (separate parts, a layered PSD or ONE flat picture), do not place parts by hand:
+
+1. **Rig it.** Parts named after the body (`head`, `upper arm L`, `thigh R`...): `rig2d.create {parts: [{name, image, x, y}], out:
+   "prefabs/hero.prefab.json"}`, or `image` (a layered `.image.json` or a folder of PNGs). One flat picture: `rig2d.split {image, joints:
+   [{name, x, y}], out}`, with one joint per bone of the template on its own limb. `rig2d.templates` lists the templates
+   (`humanoid_side`, `humanoid_front`, `quadruped`, `bird`, `chain`) and the words each bone answers to. The template is guessed from the
+   names alone: pass `template` for a figure lying down or a standing quadruped, and read `unmatched` and `warnings` in the answer.
+   The prefab comes with IK on the feet, springs on hair and cape, a skin and a `Puppet2D`; `rig2d.restore` is the undo.
+2. **Generate clips.** `anim2d.generators` lists the kinds; `anim2d.generate {rig: "prefabs/hero.prefab.json", kind: "walk", out:
+   "anim/hero_walk.anim.json"}` for `idle`, `breath`, `blink`, `walk`, `run`, `jump`, `attack`, `hit` and `death`. The clip records
+   how it was made, so `assets.regenerate` remakes it when the rig changes; editing its keys by hand drops that record.
+3. **Play them.** Put an `Animator` on the prefab's root with `clips: {walk: "anim/hero_walk.anim.json", ...}` (or a state machine over
+   them, 9.25) and look: `anim.filmstrip` and `anim.check` as in 9.25.2.
+4. **Face and body on top.** The `Puppet2D` on the root turns `headTurn`, `headTilt`, `eyeOpen`, `browRaise`, `mouthOpen`, `mouthSmile`,
+   `breath` and `lean` into bone offsets after the clips and before IK. Set them from a script or a clip track
+   (`{"path": "", "component": "Puppet2D", "field": "headTurn"}`). Bones that IK2D or spring bones move are skipped (`factoria
+   validate` warns); there are no `puppet2d.*` commands, edit the component.
+
+Reference: `docs_read {"name":"animation"}`, "Rigging from parts", "Rigging from one picture", "Puppet2D" and "Generating clips".
+
 ### 9.25.3 Hair
 
 1. `model.create` the character with a head node that has an `id` (`head`), `rig.create {path, model, template: "humanoid"}`.
