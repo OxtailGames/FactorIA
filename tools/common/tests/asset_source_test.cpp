@@ -151,11 +151,13 @@ TEST_CASE("asset source: merge keeps what assets.json says and adds what only th
     CHECK(merged["caption"] == "from the file");
     CHECK_FALSE(merged.contains("factoria"));
 
-    const Json withRecipe = parse(R"({"factoria":"assetSource/1","provenance":{"origin":"original"},"recipe":{"command":"c","args":{}}})");
+    const Json withRecipe =
+        parse(R"({"factoria":"assetSource/1","provenance":{"origin":"original"},"recipe":{"command":"c","args":{}}})");
     CHECK(merge_embedded_into_provenance(Json(), withRecipe)["recipe"]["command"] == "c");
-    CHECK(merge_embedded_into_provenance(parse(R"({"recipe":{"command":"mine","args":{}}})"), withRecipe)["recipe"]
-              ["command"] == "mine");
-    CHECK(merge_embedded_into_provenance(existing, parse(R"({"licenseId":"MIT"})"))["licenseId"] == "MIT");  // bare provenance
+    CHECK(merge_embedded_into_provenance(parse(R"({"recipe":{"command":"mine","args":{}}})"),
+                                         withRecipe)["recipe"]["command"] == "mine");
+    CHECK(merge_embedded_into_provenance(existing, parse(R"({"licenseId":"MIT"})"))["licenseId"] ==
+          "MIT");  // bare provenance
 }
 
 TEST_CASE("asset source: a PNG carries the source, keeps its recipe chunk, and strips back to the original bytes") {
@@ -168,7 +170,8 @@ TEST_CASE("asset source: a PNG carries the source, keeps its recipe chunk, and s
     REQUIRE(none.ok());
     CHECK_FALSE(none->has_value());
 
-    const Json src = embedded_source_of(parse(R"({"origin":"generated","ai":true,"date":"2026-12-01","licenseId":"CC0-1.0",
+    const Json src =
+        embedded_source_of(parse(R"({"origin":"generated","ai":true,"date":"2026-12-01","licenseId":"CC0-1.0",
                                                   "caption":"Ünïcode caption"})"));
     REQUIRE(write_png_source(png, src).ok());
     CHECK(png != before);

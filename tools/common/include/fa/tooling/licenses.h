@@ -16,8 +16,8 @@ namespace fa {
 
 // What a licence asks of a game that ships an asset under it. This is a summary to catch mistakes, not legal advice.
 struct LicenseInfo {
-    std::string id;    // "CC-BY-4.0", or "LicenseRef-Proprietary"
-    std::string name;  // "Creative Commons Attribution 4.0 International"
+    std::string id;     // "CC-BY-4.0", or "LicenseRef-Proprietary"
+    std::string name;   // "Creative Commons Attribution 4.0 International"
     bool known = true;  // false for LicenseRef-*: a licence of the game's own, whose terms the engine cannot know
     bool needsAttribution = false;  // the credits must name the author (and the licence)
     bool allowsCommercial = true;   // a game that is sold may ship it (false: CC-BY-NC-*)

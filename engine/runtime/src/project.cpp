@@ -2623,6 +2623,17 @@ constexpr const char* kSchemaText =
           "default": true,
           "description": "Release builds of the desktop platforms (factoria export --release for windows, macos, linux): compile the scripts (.js) to QuickJS bytecode inside the game pack instead of shipping their source. Default true. The compiled scripts only run on the FactorIA version that wrote them (a game that meets another version says so and asks for a new export), leave out the source text, and by default (export.scriptDebugInfo) their file names and line tables too. false ships the scripts as plain source in the pack. A script with a syntax error is shipped as source with a warning. Without --release, and on Android and iOS, the setting changes nothing. See docs/EXPORTING.md, \"Release build\"."
         },
+        "keepAssetSource": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether an export keeps the source info an asset file carries inside itself (who made it, its licence and attribution, the recipe that made it again: a PNG's \"factoria.source\" text chunk). false (the default) strips it from the files the export ships, so the shipped game does not tell where its art came from; true keeps it. The project's own files and assets.json are never changed, and the shipped assets.json never carries provenance either way. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
+        "licenseCheck": {
+          "type": "string",
+          "enum": ["error", "warn", "off"],
+          "default": "error",
+          "description": "What an export does when an asset has no licence recorded (provenance.license or provenance.licenseId in assets.json) or its licence does not allow the export (for example a non-commercial licence, CC-BY-NC-4.0, in a game that is sold). \"error\" (the default) stops the export and lists the assets; \"warn\" lists them in the export's warnings and goes on; \"off\" does not check. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
         "scriptDebugInfo": {
           "type": "boolean",
           "default": false,

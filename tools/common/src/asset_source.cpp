@@ -38,9 +38,10 @@ Result<void> check_source(const Json& j) {
                      "This reader knows \"assetSource/1\" only; a newer one needs a newer engine."};
     auto p = j.find("provenance");
     if (p == j.end() || !p->is_object())
-        return Error{"embedded source#/provenance: expected an object" +
-                         (p == j.end() ? std::string(" (missing)") : ", got " + describe_json_value(*p)),
-                     "Write the assets.json provenance record there: {\"origin\": \"imported\", \"date\": \"2026-12-01\"}."};
+        return Error{
+            "embedded source#/provenance: expected an object" +
+                (p == j.end() ? std::string(" (missing)") : ", got " + describe_json_value(*p)),
+            "Write the assets.json provenance record there: {\"origin\": \"imported\", \"date\": \"2026-12-01\"}."};
     if (auto r = validate_provenance_extras(*p, "embedded source#/provenance"); !r) return r.error();
     if (auto rc = j.find("recipe"); rc != j.end() && !rc->is_object())
         return Error{"embedded source#/recipe: expected an object, got " + describe_json_value(*rc),
@@ -107,7 +108,9 @@ Json embedded_source_of(const Json& provenance, const Json* recipe) {
 
 Result<Json> parse_embedded_source(std::string_view text) {
     auto j = parse_json(text, "embedded source");
-    if (!j) return Error{j.error().message, "An embedded source is JSON: {\"factoria\": \"assetSource/1\", \"provenance\": {...}}."};
+    if (!j)
+        return Error{j.error().message,
+                     "An embedded source is JSON: {\"factoria\": \"assetSource/1\", \"provenance\": {...}}."};
     if (auto r = check_source(*j); !r) return r.error();
     return *j;
 }

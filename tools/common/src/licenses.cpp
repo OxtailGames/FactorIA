@@ -9,6 +9,8 @@ namespace fa {
 namespace {
 
 //                    id                 name                                           known attrib commercial shareAlike noDerivs
+// OFL-1.1 shareAlike=false: only a modified font must stay under the OFL, bundling one in a game does not. GPL and LGPL are
+// shareAlike: a game that links GPL code is itself under the GPL.
 const std::vector<LicenseInfo>& table() {
     static const std::vector<LicenseInfo> t = {
         {"CC0-1.0", "Creative Commons Zero 1.0 Universal (public domain dedication)", true, false, true, false, false},
@@ -16,7 +18,8 @@ const std::vector<LicenseInfo>& table() {
         {"CC-BY-4.0", "Creative Commons Attribution 4.0 International", true, true, true, false, false},
         {"CC-BY-SA-3.0", "Creative Commons Attribution-ShareAlike 3.0", true, true, true, true, false},
         {"CC-BY-SA-4.0", "Creative Commons Attribution-ShareAlike 4.0 International", true, true, true, true, false},
-        {"CC-BY-NC-4.0", "Creative Commons Attribution-NonCommercial 4.0 International", true, true, false, false, false},
+        {"CC-BY-NC-4.0", "Creative Commons Attribution-NonCommercial 4.0 International", true, true, false, false,
+         false},
         {"CC-BY-NC-SA-4.0", "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International", true, true,
          false, true, false},
         {"CC-BY-ND-4.0", "Creative Commons Attribution-NoDerivatives 4.0 International", true, true, true, false, true},
@@ -52,7 +55,8 @@ bool is_license_ref(std::string_view id) {
     constexpr std::string_view prefix = "LicenseRef-";
     if (id.size() <= prefix.size() || id.substr(0, prefix.size()) != prefix) return false;
     for (char c : id.substr(prefix.size())) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
         if (!ok) return false;
     }
     return true;
@@ -77,7 +81,8 @@ Result<void> validate_license_id(std::string_view id, const std::string& pointer
     std::string message = pointer + ": '" + std::string(id) + "' is not an SPDX licence id the engine knows";
     std::string hint;
     if (id.substr(0, 11) == "LicenseRef-")
-        hint = "A LicenseRef- id is followed by letters, digits, '.' or '-' (LicenseRef-Proprietary, LicenseRef-MyStudio-Pack).";
+        hint = "A LicenseRef- id is followed by letters, digits, '.' or '-' (LicenseRef-Proprietary, "
+               "LicenseRef-MyStudio-Pack).";
     else
         hint = did_you_mean(id, ids) +
                " For a licence that is not in the list write LicenseRef-<name> (LicenseRef-Proprietary for a purchased "
@@ -86,7 +91,8 @@ Result<void> validate_license_id(std::string_view id, const std::string& pointer
 }
 
 Result<void> validate_provenance_extras(const Json& provenance, const std::string& pointer) {
-    if (!provenance.is_object()) return Error{pointer + ": expected an object", "Write a provenance record as {\"origin\": ...}."};
+    if (!provenance.is_object())
+        return Error{pointer + ": expected an object", "Write a provenance record as {\"origin\": ...}."};
     for (const char* key : {"licenseId", "caption", "attribution"}) {
         auto it = provenance.find(key);
         if (it == provenance.end() || it->is_null()) continue;

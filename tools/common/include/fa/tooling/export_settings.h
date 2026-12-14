@@ -268,7 +268,7 @@ struct ProjectExportSettings {
     bool keepAssetSource = false;
     // export.licenseCheck: what an export does when an asset has no licence recorded or its licence forbids the export
     // (a non-commercial licence in a game that is sold...): "error" (the default) stops the export, "warn" reports it and
-    // goes on, "off" does not check. Read it with license_check_mode(); the check itself lands in the same version.
+    // goes on, "off" does not check. The valid values are license_check_modes(); the check itself lands in the same version.
     std::string licenseCheck = "error";
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
     std::vector<SecretScanAllow>

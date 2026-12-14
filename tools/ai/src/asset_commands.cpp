@@ -1585,7 +1585,16 @@ Json set_provenance(const Ctx&, const Json& args) {
                             "author", "source", "notes"}) {
         if (const std::string v = str(args, key); !v.empty()) p[key] = v;
     }
-    if (auto v = validate_provenance_extras(p, "provenance"); !v)
+    for (const char* key : {"licenseId", "attribution", "caption"}) {
+        auto it = args.find(key);
+        if (it == args.end() || it->is_null()) continue;
+        if (!it->is_string() || it->get<std::string>().empty())
+            throw CommandError(
+                "invalid_argument",
+                std::format("argument '{}' must be a non-empty string, got {}", key, describe_json_value(*it)),
+                std::format("Write {} as text, or leave the argument out.", key));
+    }
+    if (auto v = validate_provenance_extras(p, "argument"); !v)
         throw CommandError("invalid_argument", v.error().message, v.error().hint);
     if (const std::optional<i64> seed = seed_arg(args)) p["seed"] = *seed;
     if (std::vector<std::string> refs = string_list(args, "references"); !refs.empty()) p["references"] = refs;
