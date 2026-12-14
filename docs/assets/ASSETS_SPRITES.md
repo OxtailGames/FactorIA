@@ -82,7 +82,7 @@ set again with the same bytes (the recipe names the folder, and the files of the
 call fails unless `overwrite: true` is given; then the answer's `undo` is a `sprite.restore {files: [{path, png, provenance}, ...]}`
 that puts every file back (or deletes the ones that did not exist). If a write fails part way, the files already written are put back
 before the error (the error names any file it could not put back). Each file that is replaced must be at most 4 MiB. When the
-undo of a NEW set deletes its files, the folder goes too if nothing else is in it. If `sprite.restore` with `files` fails on one
+undo of a NEW set deletes its files, the folder goes too if nothing else is in it. In general, `sprite.restore` with `files` removes the folder of every file it deletes when that leaves the folder empty (never `assets/` itself), whether the call is an undo or not; a set that fails part way does the same while it puts its files back. If `sprite.restore` with `files` fails on one
 file, the error names the files it had already put back.
 
 ## Adding a kind

@@ -170,7 +170,7 @@ of them renders the group once (docs/MUSIC.md, "Rendering a song for a game").
 
 The recipe also travels inside the picture. The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet` with `out`,
 `assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`,
-`assets.draw_capsules`, `assets.bake_directions`, `image.bake`, `image.tileset.extract` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
+`assets.draw_capsules`, `assets.bake_directions`, `image.bake`, `image.tileset.extract`, `sprite.generate`, `kit.compose` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
 `iTXt` text chunk with the key `factoria.recipe`, right after the PNG header, so a sheet copied to another project (or whose
 `assets.json` entry was lost) still says how it was made. The pixels do not change and every PNG reader
 ignores the chunk, but the bytes do: the chunk holds the recipe, which holds the `path` the picture was made at, so the same
@@ -316,7 +316,7 @@ and the direction sheets), the sound makers (`assets.synth_sound`, `assets.gener
 `sfx.render`, `music.render`, `audio.bake`), `model.bake` and `rig.bake` (the baked `.glb`; the LOD files, prefabs and texture
 layers a bake also writes are not marked) and the picture makers (`assets.generate_texture`, `assets.rasterize_svg`,
 `assets.draw_icon`, `assets.draw_capsules`, `assets.pack_atlas`, `assets.bake_sheet`, `assets.bake_directions`,
-`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `vector.to_rig`). Writing the source is
+`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `sprite.generate`, `kit.compose`, `vector.to_rig`). Writing the source is
 best effort, and it says when it fails: a file the format code cannot take (an Ogg Opus file, a damaged one) stays as the
 maker wrote it, `assets.json` has the record, and the command's result has a `warnings` entry, `"<path> does not carry its
 source: <why>; assets.json has the record."`. The embedded `provenance` has no `date`, `recipe` or `extras` (the date stays in

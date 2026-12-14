@@ -17,6 +17,7 @@
 #include "editor_internal.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "ui_backend.h"
 
@@ -412,7 +413,11 @@ void Editor::anim_update_onion(Renderer& r) {
     }
     std::vector<Entity> sprites;
     std::function<void(Entity)> collect = [&](Entity e) {
-        if (w.has<Sprite>(e) && w.active_in_hierarchy(e)) sprites.push_back(e);
+        // A frames kit's layers (transient children of the CharacterAppearance owner) show the live frame of its SpriteAnimator,
+        // which the onion's sampling does not step: no ghost of them. A rig kit's layers hang from the bones and move with the
+        // pose, so they are ghosted; the rig art they cover is not.
+        if (w.info(e).streamedProxy && w.has<CharacterAppearance>(w.parent(e))) return;
+        if (w.has<Sprite>(e) && w.active_in_hierarchy(e) && !character_rig_hidden(w, e)) sprites.push_back(e);
         for (Entity c : w.children(e)) collect(c);
     };
     collect(owner);

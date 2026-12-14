@@ -142,6 +142,12 @@ void Editor::draw_dressup_panel() {
     const bool editing = play_ == PlayState::Edit;
     const Entity e = selected();
     const std::string id = selected_id();
+    // Another entity (dressed or not): what the last action said was about the one before.
+    if (d.entity != id) {
+        d.message.clear();
+        d.messageBad = false;
+        d.entity = id;
+    }
     const CharacterAppearance* found =
         e.is_null() ? nullptr : static_cast<const World&>(world()).get<CharacterAppearance>(e);
     if (e.is_null()) {

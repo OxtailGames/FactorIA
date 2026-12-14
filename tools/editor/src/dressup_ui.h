@@ -19,9 +19,9 @@ struct DressupUi {
     bool viewValid = false;
     std::string viewKey;          // the entity and the component values `view` is for
     std::uint64_t viewFrame = 0;  // the editor frame it was made on (the kit file is looked at again every few frames)
-    std::string entity;           // the entity `view` is of
-    std::string newKit;           // Dress this entity: the kit file typed or picked
-    int bakeAs = 0;               // 0 = sheet, 1 = prefab
+    std::string entity;  // the entity the window showed last (`view` is of it when it has a CharacterAppearance)
+    std::string newKit;  // Dress this entity: the kit file typed or picked
+    int bakeAs = 0;      // 0 = sheet, 1 = prefab
     std::string bakeOut;
     bool bakeOutEdited = false;  // the user typed `bakeOut`: it is not made from the entity and the kit any more
     bool bakeOverwrite = false;

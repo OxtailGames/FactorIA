@@ -321,3 +321,35 @@ TEST_CASE("dressup: Bake calls kit.compose and keeps the undo it answers with, o
 
     CHECK_FALSE(dressup_bake(DressupCaller{}, args).ok);
 }
+
+TEST_CASE("dressup: a prefab Bake keeps the undo with a list of files, as kit.compose answers") {
+    Json seenArgs;
+    const DressupCaller prefab = [&](const std::string&, const Json& args) {
+        seenArgs = args;
+        CommandResult r;
+        r.ok = true;
+        r.result = Json::object(
+            {{"out", "prefabs/hero.prefab.json"},
+             {"undo",
+              Json::object(
+                  {{"command", "kit.restore"},
+                   {"args", Json::object({{"files", Json::array({Json::object({{"path", "prefabs/hero.png"},
+                                                                               {"data", nullptr},
+                                                                               {"entry", nullptr}}),
+                                                                 Json::object({{"path", "prefabs/hero.prefab.json"},
+                                                                               {"data", nullptr},
+                                                                               {"entry", nullptr}})})}})}})}});
+        return r;
+    };
+    const Json args = Json::object({{"kit", "k.kit.json"}, {"out", "prefabs/hero.prefab.json"}, {"as", "prefab"}});
+    const DressupBake b = dressup_bake(prefab, args);
+    REQUIRE(b.ok);
+    CHECK(seenArgs == args);
+    CHECK(b.out == "prefabs/hero.prefab.json");
+    CHECK(b.undo["command"] == "kit.restore");
+    REQUIRE(b.undo["args"]["files"].is_array());
+    CHECK(b.undo["args"]["files"].size() == 2);
+    CHECK(b.undo["args"]["files"][1]["path"] == "prefabs/hero.prefab.json");
+    CHECK_FALSE(b.undo["args"].contains("path"));
+    CHECK(b.note.find("prefab") != std::string::npos);
+}
