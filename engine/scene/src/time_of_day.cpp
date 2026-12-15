@@ -13,6 +13,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
+#include "fa/scene/weather.h"
 
 namespace fa {
 
@@ -505,6 +506,8 @@ void outdoor_from_json(const Json& j, OutdoorState& st) {
 
 void update_time_of_day(World& world, float dt) {
     const TypeInfo* type = &World::type_of<TimeOfDay>();
+    // The weather wrote on top of last step's values: put them back first, so what this system reads is its own output (or an edit).
+    weather_undo_frame(world);
     if (world.count(type) == 0) return;
     TimeOfDay* driver = nullptr;
     Entity driverEntity = kNullEntity;

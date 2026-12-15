@@ -163,6 +163,7 @@ Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) o
 | `windStrength` | float | `0.0` | Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a row of plants sways as a wave. The x is the entity's origin in world units for a sprite or tilemap, the widget's rectangle in UI units for a UI widget (its label included), and the matrix of a Text component (pixel-snapped, except under a perspective camera). Whatever moves in x at v of those units a second adds 0.02 * v sways a second to windSpeed. 0 and windLean 0 = off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all (only windLean stays). Range -64.0..64.0. |
 | `windSpeed` | float | `0.7` | Wind sway: sways per second. Stands still while reduceMotion is on (the sway is off, only windLean stays). Range 0.0..20.0. |
 | `windLean` | float | `0.0` | Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the sway; it stays while reduceMotion is on. Range -64.0..64.0. |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, x and y, with its gusts) adds to the wind sway, 0..4. 1 (default) = 0.5 texture pixels of lean towards the wind (+x with a wind blowing right) and 0.25 pixels of sway for every m/s of wind at the entity, on top of windLean and windStrength (the sum is at most 64 pixels). The sprite and tilemap of the entity only: a UI widget or a Text does not read the scene wind. Under reduceMotion the lean stays (of the steady wind, without gusts) and the sway is off. 0 = ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. (not released yet, on main after 0.63.0) |
 
 ### Tint
 
@@ -507,6 +508,7 @@ Emits short-lived particles (smoke, sparks, explosions, fire, trails). Particles
 | `noiseStrength` | float | `0.0` | Turbulence: acceleration (world units/s^2) from a smooth random field that depends on where the particle is, so neighbours drift together (smoke, embers). Seeded: the same seed gives the same wind on every platform. 0 (default) = off. (since 0.17.0) |
 | `noiseScale` | float | `64.0` | Turbulence: the size of one eddy, in world units. Larger = broader, lazier swirls. Default 64. Range 0.001..100000.0. (since 0.17.0) |
 | `noiseSpeed` | float | `0.5` | Turbulence: how fast the field changes, in eddies per second (0 = frozen field). Default 0.5. (since 0.17.0) |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, with its gusts) pushes the particles, 0..10. The wind acts through `drag`: the velocity moves towards the wind's, by the same share the drag takes each step, so a particle with drag 2 follows the wind within a second or so and one with drag 0 ignores it. 1 (default) = the wind as set; 0 = this emitter ignores it. worldSpace emitters only (a local space one moves with its emitter), not screen-space emitters; a 2D emitter reads x and y of the wind and counts 1 m/s as 100 units a second. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..10.0. (not released yet, on main after 0.63.0) |
 | `inheritVelocity` | float | `0.0` | Fraction of the emitter's own velocity (how fast its position moves) added to every new particle, so a moving emitter throws what it emits forward (1 = the particle starts as fast as the emitter). worldSpace emitters only; a teleport counts as one very fast frame. Default 0. (since 0.17.0) |
 | `shape` | enum: point \| circle \| box \| cone \| edge \| mesh | `"point"` | Where particles are born, relative to the entity's Transform (rotation and scale apply). point (default): at the position. circle: a disc of radius shapeSize.x (a sphere when is3D). box: a rectangle shapeSize.x * shapeSize.y (a box with .z when is3D). cone: a base of radius shapeSize.x across the emission direction, which spreads by `spread` (see shapeDirection). edge: a line of length shapeSize.x along local x. mesh (3D): the surface of the mesh named by shapeMesh, chosen by area; the emitter's Transform places and scales the mesh. (since 0.17.0) |
 | `shapeSize` | vec3 | `[32.0,32.0,32.0]` | Size of the emission shape in world units: circle radius = x; box = [width, height, depth] (depth only when is3D); edge length = x; cone base radius = x. Default [32, 32, 32]. (since 0.17.0) |
@@ -1796,7 +1798,7 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `temporalAAVarianceGamma` | float | `1.0` | Only used when temporalAAEnabled. 0.5..2: how far the history colour may differ from the colours around the pixel before it is clipped to them. Lower removes ghosts and flickers more, higher keeps more detail. Range 0.5..2.0. (since 0.36.0) |
 | `temporalAAReactiveScale` | float | `1.0` | Only used when temporalAAEnabled. 0..4: how strongly things that change too fast to follow (particles, fast objects, flashes) shorten the history there; 0 ignores them, 1 is the default. Range 0.0..4.0. (since 0.36.0) |
 | `temporalAAMipBias` | float | `-0.5` | Only used when temporalAAEnabled, and by the temporal upscaler (render.upscaler "temporal" or "metalfx") for a camera whose stack has the effect on; without it the upscaler uses -0.5. -2..0: the texture detail asked of the scene's materials (meshes, terrain, impostors, custom 3D shaders that read fa_mip_bias; never sprites, UI or text) while the frames are accumulated. The textures are read at a mip level shifted by log2(render size / output size) + this value, never above 0: the accumulation of jittered frames gives back the detail a smaller picture would otherwise blur away. With the temporal antialiasing alone (render scale 1) the shift is this value. 0 turns the bias off at scale 1 and keeps the shift of the resolution ratio when upscaling; -2 is the sharpest, with more shimmer for the history to resolve. No temporal pass, no bias: the picture is the same as without the field. Range -2.0..0.0. (since 0.36.0) |
-| `depthOfFieldEnabled` | bool | `false` | Switches the depth of field on: opaque 3D meshes away from the focus distance are blurred, those in front of it and those behind it each by their own largest blur. It reads the depth prepass, so it needs opaque meshes in view (a frame without any is drawn without it); where no mesh was drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies. It runs before the bloom and the final pass, and the HUD is not blurred. |
+| `depthOfFieldEnabled` | bool | `false` | Switches the depth of field on: opaque 3D meshes away from the focus distance are blurred, those in front of it and those behind it each by their own largest blur. It reads the depth prepass, so it needs opaque meshes in view (a frame without any is drawn without it); where no mesh was drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies (this is the "depth" depthOfFieldMode; "tiltShift" reads no depth). It runs before the bloom and the final pass, and the HUD is not blurred. |
 | `depthOfFieldFocusDistance` | float | `10.0` | Only used when depthOfFieldEnabled. World units from the camera that are in focus (ignored while depthOfFieldTarget is set). Range 0.01..100000.0. |
 | `depthOfFieldTarget` | entity |  | Only used when depthOfFieldEnabled. Autofocus: the focus follows the view depth of this entity (its distance along the camera's axis), moving by depthOfFieldFocusSpeed. Empty, a destroyed entity or one behind the camera = use depthOfFieldFocusDistance. |
 | `depthOfFieldFocusSpeed` | float | `5.0` | Only used with an autofocus target. How fast the focus moves to it, per second: each frame covers 1 - exp(-speed * dt) of the way (engine clock, the same on every machine); higher is quicker, 0 stays where it is. Range 0.0..100.0. |
@@ -1804,6 +1806,11 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `depthOfFieldNearBlur` | float | `6.0` | Only used when depthOfFieldEnabled. The largest blur, in design pixels (times the render scale), in front of the focus (0..32). It spreads past the silhouette of the near object. Range 0.0..32.0. |
 | `depthOfFieldFarBlur` | float | `8.0` | Only used when depthOfFieldEnabled. The largest blur, in design pixels (times the render scale), behind the focus (0..32). A sharper object never takes colour from a blurred one behind it. Range 0.0..32.0. |
 | `depthOfFieldBokeh` | bool | `true` | Only used when depthOfFieldEnabled. true: a disc-shaped blur where bright points become discs (more expensive). false: a smooth blur. |
+| `depthOfFieldMode` | enum: depth \| tiltShift | `"depth"` | Only used when depthOfFieldEnabled. depth (default): the blur comes from the distance of what is drawn from the focus (the fields above). tiltShift: the blur comes from where a pixel is on the screen, the distance from a band of the picture (the miniature or diorama look); it reads no depth, so it works on 2D scenes, on a frame with no 3D mesh and where the depth prepass is not drawn. The band is depthOfFieldTiltCenter, depthOfFieldTiltBand and depthOfFieldTiltAngle, the blur past it grows over depthOfFieldTiltFalloff to depthOfFieldFarBlur. The focus fields (distance, range, target, speed) and depthOfFieldNearBlur are not used in this mode. (not released yet, on main after 0.63.0) |
+| `depthOfFieldTiltCenter` | float | `0.5` | Only used when depthOfFieldMode is tiltShift. Where the middle of the sharp band is on the screen, as a share of the screen height (0 = the top edge, 0.5 = the middle, 1 = the bottom edge). With an angle the band turns around this point (the middle of the screen's width at this height). Range 0.0..1.0. (not released yet, on main after 0.63.0) |
+| `depthOfFieldTiltBand` | float | `0.15` | Only used when depthOfFieldMode is tiltShift. Half the height of the band that stays fully sharp, as a share of the screen height (0.15 = a band of 30% of the screen). 0 leaves only the line at the centre sharp. Range 0.0..1.0. (not released yet, on main after 0.63.0) |
+| `depthOfFieldTiltAngle` | float | `0.0` | Only used when depthOfFieldMode is tiltShift. The rotation of the band in degrees, clockwise on the screen: 0 = a horizontal band, 90 = a vertical one (-180..180). Distances are measured in screen heights, so the band keeps its shape on every aspect ratio. Range -180.0..180.0. (not released yet, on main after 0.63.0) |
+| `depthOfFieldTiltFalloff` | float | `0.35` | Only used when depthOfFieldMode is tiltShift. How far past the sharp band, in screen heights, the blur grows from none to depthOfFieldFarBlur (smooth ramp). Small = an abrupt edge, large = a gentle gradient (0.01..2). Range 0.01..2.0. (not released yet, on main after 0.63.0) |
 | `motionBlurEnabled` | bool | `false` | Switches the motion blur on: the picture smears along the way things moved since the frame before. With motionBlurMode "object" (the default) every moving object blurs along its own motion, read from the velocity image the depth prepass writes (meshes, skinned meshes and the other things that write one), and a fast object blurs over a sharp background without the background smearing into it; where no object wrote a velocity (the sky, static scenery of a moving camera) the camera's own motion from the depth is used. With "camera" only the camera's motion blurs (objects that move on their own are not). There is no blur on the first frame or after the camera did not draw the frame before (a cut); a camera that jumps to another place in one frame blurs up to the longest streak. It runs after the temporal antialiasing and before the bloom and the final pass. |
 | `motionBlurIntensity` | float | `0.5` | Only used when motionBlurEnabled. 0..1: the fraction of the frame the shutter stays open (1 = the whole movement). Range 0.0..1.0. |
 | `motionBlurSamples` | int | `8` | Only used when motionBlurEnabled. 4..32 taps along the movement; more is smoother and costs more. A graphics preset caps it. In mode "camera" a streak is at most 8% of the picture's larger side. Range 4..32. |
@@ -1952,6 +1959,7 @@ Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU insta
 | `density` | float | `1.0` | 0..1: the share of the instances that are drawn, thinned out in a fixed pseudo-random order by instance index (a quality setting: lowering it only removes instances and raising it brings the same ones back, so nothing flickers). Default 1. Range 0.0..1.0. |
 | `windStrength` | float | `0.0` | Metres the top of an instance sways in the wind, 0..10; the base stays put (the mesh is sheared in its height, so a flat mesh sways its top edge). The phase depends on the instance position. 0 (default) = no wind. Range 0.0..10.0. |
 | `windFrequency` | float | `0.5` | Swings per second of the wind sway, 0..20. Default 0.5. Range 0.0..20.0. |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, with its gusts) bends the instances, 0..4. 1 (default) = the top of an instance leans 0.04 m for every m/s of wind at its place (at most 3 m), along the wind's horizontal direction, and flutters by a third of that at windFrequency swings per second; it adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. (not released yet, on main after 0.63.0) |
 | `lodDistance` | float | `40.0` | Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40. Range 0.1..100000.0. |
 | `fadeStart` | float | `80.0` | Metres from the camera where instances start to fade out (a dithered fade in 8 steps), 0..100000. Default 80. Range 0.0..100000.0. |
 | `fadeEnd` | float | `100.0` | Metres from the camera beyond which instances are not drawn at all; above fadeStart. 0..100000. Default 100. Range 0.0..100000.0. |
@@ -1988,6 +1996,7 @@ Secondary motion for the skinned model of the Animator on the same entity (docs/
 | `stiffness` | float | `0.5` | 0 to 1. How hard a chain returns to the pose the animation gives it: 0 hangs loose, 1 is rigid. A chain of `chains` can set its own. Range 0.0..1.0. |
 | `damping` | float | `0.2` | 0 to 1. The share of its speed a bone loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. A chain of `chains` can set its own. Range 0.0..1.0. |
 | `gravity` | vec3 | `[0.0,-9.8,0.0]` | World acceleration of the chains, units per second squared. The default is the pull of the earth (0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not sag. A chain of `chains` can set its own. |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, with its gusts) pulls the chains: 1 (default) = the wind pulls a chain with 0.6 m/s^2 for every m/s of wind (10 m/s = 6 m/s^2, a little over half the weight of the chain's gravity), read at the entity's position and the game clock. 0 = the chains ignore the wind, 2 = twice as hard (at most 10). A chain in the wind never goes to sleep. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..10.0. (not released yet, on main after 0.63.0) |
 | `chains` | json | `[]` | Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. |
 | `colliders` | json | `[]` | Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). |
 | `status` | json | `[]` | Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned model or the skeleton marks no chain. Read-only. Runtime-only (not saved). |
@@ -2007,6 +2016,7 @@ Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and I
 | `stiffness` | float | `0.5` | 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid. Range 0.0..1.0. |
 | `damping` | float | `0.2` | 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. Range 0.0..1.0. |
 | `gravity` | vec2 | `[0.0,-980.0]` | World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag. |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, x and y, with its gusts) pulls the chain: 1 (default) = 0.6 per second of the wind in world units (the scene counts 1 m/s of wind as 100 units a second, so a wind of 10 pulls the chain with 600 units/s^2, against the 980 of gravity), read at the first bone and the game clock. 0 = the chain ignores the wind, 2 = twice as hard (at most 10). With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..10.0. (not released yet, on main after 0.63.0) |
 | `colliders` | json | `[]` | Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). |
 | `status` | json | `{}` | Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Runtime-only (not saved). |
 
@@ -2043,6 +2053,58 @@ Dresses this entity from a character kit (a *.kit.json: slots such as body, hair
 | `enabled` | bool | `true` | false = the layers are removed and the entity's own Sprite draws again; the component stays. |
 
 ## Scene
+
+### TimeOfDay
+
+Not released yet (on main after 0.63.0).
+
+The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight, fogColor, skyStars, skyMoonDirection and skyMoonPhase; a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `time` | float | `12.0` | The hour of the day, 0..24 (6.5 is half past six in the morning, 12 noon, 0 midnight). Saved with the scene, so a saved game resumes the same hour. A script or the editor that sets it moves the clock there without sending the events of the hours it skips. Default 12. Range 0.0..24.0. |
+| `dayLength` | float | `600.0` | Real seconds of game time (the game clock: it pauses with time.scale 0) one 24-hour day takes, 0..86400. 0 means time stands still (the sky still follows `time`, which you can set). 600 (default) is a ten-minute day. When the clock passes 24 `dayOfYear` goes up by one. Range 0.0..86400.0. |
+| `latitude` | float | `40.0` | Degrees north of the equator, -90..90 (negative = south). It sets how high the sun climbs and how long the days are: at 0 the sun rises straight up and every day is 12 hours; near 66 the summer sun hardly sets. Default 40. Range -90.0..90.0. |
+| `dayOfYear` | int | `80` | The day of the year, 1..365: it sets the season (the sun's declination: 172 is the northern summer, 355 the northern winter, 80 and 266 the equinoxes) and the phase of the moon (day 1 is a new moon, every 29.53 days again). It goes up by one each day the clock passes 24 and wraps from 365 to 1. Default 80. Range 1..365. |
+| `north` | float | `0.0` | The world heading of north, degrees about the +Y axis: 0 (default) means north is -Z and east is +X. Turn it to put the sunrise where your level needs it. |
+| `sun` | entity |  | The entity whose directional Light is the sun: its Transform rotation is aimed along the sun's rays and its Light colour and intensity follow the day (the intensity you set on the Light is its value at full day). Empty = no sun entity is driven (the sky settings still are). An entity without a directional Light is ignored with a warning. Give it no rotated parent. |
+| `moon` | entity |  | The entity whose directional Light is the moon, driven like `sun` (the intensity you set on its Light is its value at a full moon; it is 0 by day, below the horizon and at a new moon). Empty = none. |
+| `cycle` | asset (daycycle) | `""` | Project path of a *.daycycle.json, e.g. "assets/cycles/forest.daycycle.json": curves over the hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, skyExposure, cloudCoverage, skyStars) that replace the built-in day, and named events. Empty (default) = the built-in day. A file that is missing or has errors is logged and the built-in day is used. See docs/OUTDOORS.md. |
+| `outdoorBase` | json | `{}` | INTERNAL, written by the system every step, never by hand: the value the author chose for each field the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a saved game that is loaded keeps the authored base (without it the night values written before the save would become the base and the sun would stay dark). Leave it as it is. |
+
+### Weather
+
+Not released yet (on main after 0.63.0).
+
+The weather of the scene (docs/OUTDOORS.md, "Weather"): blends weather STATES (the built-in clear, cloudy, rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. Every step it moves the blend, then writes SceneSettings.cloudCoverage, cloudDensity, fogDensity (adds), fogColor, wind, windGust and skyExposure, and dims the Light of the sun and the moon and the ambient light, starting from the values the TimeOfDay left (a field no TimeOfDay drives keeps what you authored). It also publishes what falls and how wet the world is (fa::weather_output): precipitation and its kind, wetness, snow cover, puddles and the lightning flash, which the particles, the ambience and the surface shaders read. The state is chosen by hand (set `state` from a script), by a `schedule` of hours, or seeded at random. Give a Weather a `shape` to make a region (a rainy valley) that blends over the global one at the camera like a post volume. It sends the game events weather.changed, weather.settled and weather.lightning. Everything follows the game clock: the same seed and steps give the same weather. Disabling it or removing it gives the authored values back.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false: this Weather drives nothing and the values it wrote are given back (its blend is kept). |
+| `state` | string | `"clear"` | The state the weather is in or moving to: a built-in name ("clear", "cloudy", "rain", "storm", "snow", "fog", "sandstorm") or the project path of a *.weather.json. Write it from a script (entity.get("Weather").state = "storm") to change the weather: it blends over `transition` seconds. The system writes the target here, so reading it tells what the weather is heading to; a name that is not a state is refused with a warning and the weather stays. Default "clear". |
+| `transition` | float | `10.0` | Seconds of game time a change of state takes to blend (smooth in and out). 0 = at once. A change during a blend starts from the blend as it is. Default 10. Range 0.0..3600.0. |
+| `mode` | enum: manual \| schedule \| seeded | `"manual"` | Who chooses the state. manual: only `state` (a script). schedule: `schedule` gives a state per hour of the day (the TimeOfDay's clock, or this Weather's own day of `dayLength` seconds without one). seeded: states picked at random from `pool` with `seed`, each kept between minDuration and maxDuration seconds; the same seed and steps give the same sequence. Writing `state` from a script works in every mode (the schedule or the pool takes over again at its next change). |
+| `schedule` | json | `[]` | mode schedule: JSON array of {"hour": 0..24, "state": name or path}, e.g. [{"hour": 6, "state": "clear"}, {"hour": 15, "state": "rain"}]. The entry in force is the last one at or before the hour (before the first one of the day, the last one of the day before). At most 256 entries; entries that are not valid are skipped. |
+| `seed` | int | `1` | The seed of the random streams (the seeded picks and the lightning). Same seed, same weather. Default 1. |
+| `pool` | json | `[]` | mode seeded: JSON array of {"state": name or path, "weight": number >= 0 (default 1)}, e.g. [{"state": "clear", "weight": 3}, {"state": "rain", "weight": 1}]. At most 64 entries. A pool with no weight above 0 leaves the weather as it is, with a warning. |
+| `minDuration` | float | `120.0` | mode seeded: the shortest time in seconds of game time a picked state is kept. Default 120. Range 0.0..86400.0. |
+| `maxDuration` | float | `600.0` | mode seeded: the longest time in seconds a picked state is kept (below minDuration counts as minDuration). Default 600. Range 0.0..86400.0. |
+| `dayLength` | float | `600.0` | Seconds of game time one 24-hour day of the schedule takes WHEN THERE IS NO TimeOfDay (with one, its clock is used). Default 600. Range 1.0..86400.0. |
+| `shape` | enum: global \| box \| circle \| sphere | `"global"` | Where this weather applies, taken at the active camera (the primary camera of the lowest depth; the world origin when there is none). global: everywhere, the base. box, circle, sphere: a region that blends over the weights below it, like a PostProcess volume (box: size is the full width, height and depth; circle and sphere: size.x is the radius; turned and scaled with the entity; a 2D camera is tested in x and y). |
+| `size` | vec3 | `[10.0,10.0,10.0]` | Box: full width, height and depth; circle and sphere: x is the radius. World units. |
+| `blendDistance` | float | `0.0` | World units outside the shape over which the strength fades from 1 to 0; 0 = a hard edge. Range 0.0..100000.0. |
+| `priority` | int | `0` | Weathers are applied in ascending priority (equal ones by entity id) and the last one wins where it has full strength. The global one of the lowest priority is the base. |
+| `weight` | float | `1.0` | 0..1: how strongly this Weather applies, multiplied with its region strength. 0 turns it off without losing its state. Range 0.0..1.0. |
+| `wetnessRise` | float | `0.1` | How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from dry to wet). Default 0.1. Range 0.0..10.0. |
+| `wetnessFall` | float | `0.01` | How fast wetness dries after the rain stops, per second (0.01: a hundred seconds). Default 0.01. Range 0.0..10.0. |
+| `snowRise` | float | `0.02` | How fast snow cover builds toward the state's target, per second (0.02: fifty seconds). Default 0.02. Range 0.0..10.0. |
+| `snowFall` | float | `0.004` | How fast snow melts when the state has less of it, per second (0.004: four minutes). Default 0.004. Range 0.0..10.0. |
+| `puddleRise` | float | `0.05` | How fast puddles fill toward the state's target, per second. Default 0.05. Range 0.0..10.0. |
+| `puddleFall` | float | `0.005` | How fast puddles dry, per second. Default 0.005. Range 0.0..10.0. |
+| `sun` | entity |  | The entity whose Light the weather dims as the sun. Empty (default) = the TimeOfDay's `sun`. |
+| `moon` | entity |  | The entity whose Light the weather dims as the moon. Empty (default) = the TimeOfDay's `moon`. |
+| `weatherState` | json | `{}` | INTERNAL, written by the system every step, never by hand: the blend, the wetness, snow and puddle levels, the random streams and the timers. It is saved with the scene so a saved game continues the same weather. Leave it as it is. |
+| `outdoorBase` | json | `{}` | INTERNAL, written by the system on the first Weather of the world, never by hand: the value the author chose for each field the weather drives and the value it wrote last, as raw float bits. Saved with the scene so a loaded game keeps the authored values. Leave it as it is. |
 
 ### SceneSettings
 
@@ -2085,6 +2147,9 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `cloudDensity` | float | `0.6` | Physical sky: how thick and dark the clouds are, 0..1: 0.2 thin white wisps, 0.6 (default) cumulus, 1 heavy grey clouds with dark bellies. Only used with skyModel physical. Range 0.0..1.0. (since 0.33.0) |
 | `cloudAltitude` | float | `2500.0` | Physical sky: height of the cloud layer above the camera ground in metres, 300..12000 (default 2500). Higher clouds look smaller and finer. The layer follows the viewing direction, not the camera position (like a skybox). Only used with skyModel physical. Range 300.0..12000.0. (since 0.33.0) |
 | `cloudWind` | vec2 | `[8.0,3.0]` | Physical sky: metres per second [x, z] the clouds drift along the world axes (beyond 1000 it is clamped). The drift follows the game clock (never the wall clock), so a replay shows the same sky. [0, 0] stands still. Only used with skyModel physical. (since 0.33.0) |
+| `skyMoonDirection` | vec3 | `[0.0,-1.0,0.0]` | The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] puts the moon below the horizon. The sky does not draw the moon yet (a later milestone package); today it is data for scripts. (not released yet, on main after 0.63.0) |
+| `skyMoonPhase` | float | `0.5` | How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The sky does not draw the moon yet. Range 0.0..1.0. (not released yet, on main after 0.63.0) |
+| `skyStars` | float | `0.0` | Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. The sky does not draw the stars yet. Range 0.0..1.0. (not released yet, on main after 0.63.0) |
 | `volumetricFog` | bool | `false` | Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface behind each pixel (or volumetricDistance, in the sky). Lights with volumetric above 0 and the ambient light are scattered by it, and the shadows of the sun and of the point and spot lights cut shafts into it. Its colour is fogColor. While it is on, the scene's fogDensity and the PostProcess fog are off for the cameras that draw it (they would fog twice). Off (default) = nothing changes. An orthographic or studio camera, a camera that draws no depth prepass, or a GPU without RGBA16F render targets draws no volumetric fog and keeps its analytic one (render.supports {"feature": "volumetricFog"}); a scene with no light and no ambient is a black medium. docs/rendering/RENDERING_DECALS_FOG.md, "Volumetric fog and light shafts". (since 0.33.0) |
 | `volumetricDensity` | float | `0.02` | Volumetric fog: how thick the medium is, as extinction per metre at the height base: the light reaching the camera through a distance d is cut by exp(-density * d). 0.02 (default) = clear air with shafts, 0.1 = a dense mist, 1 = you see a few metres. 0..10. Only used with volumetricFog. Range 0.0..10.0. (since 0.33.0) |
 | `volumetricHeightBase` | float | `0.0` | Volumetric fog: the world y (metres) below which the density is the full volumetricDensity; above it the density fades with volumetricHeightFalloff. Only used with volumetricFog. Range -10000.0..10000.0. (since 0.33.0) |
@@ -2095,6 +2160,9 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `volumetricQuality` | enum: low \| medium \| high | `"medium"` | Volumetric fog quality, the size of the fog image and the samples per pixel: low = a quarter of the picture's size (a 16th of its pixels), 16 steps, at most 4 shaft lights, for mobile and the web; medium (default) = half the size, 32 steps, 8 shaft lights: desktop and a good phone; high = half the size, 48 steps, 16 shaft lights. The cost grows with the steps and the lights, never with the number of lights in the scene. Only used with volumetricFog. (since 0.33.0) |
 | `occlusionMode` | enum: cpu \| gpu \| auto | `"cpu"` | Which occlusion culling the 3D cameras use (docs/BIG_WORLDS_LOD.md, "Occlusion"): cpu (default) = the Occluder entities are rasterised on the CPU into a small depth buffer and the meshes behind them are left out of the picture; gpu = the opaque meshes of the last frame (their depth and normal prepass) are reduced to a hierarchical depth image by a compute shader, read back without waiting, and every mesh is tested against it, so the Occluders are not needed and a mesh hides what is behind it. The depth is one frame old (a mesh that comes out from behind another can show one frame late, a camera cut draws everything for a frame) and the camera draws the prepass every frame: it costs one more pass over the opaque meshes, so use it for scenes with thousands of meshes behind buildings and hills. A camera culled this way does not use the Occluders. Where the backend has no compute shaders (GLES3, WebGL2, macOS OpenGL; render.supports occlusionGpu says no) gpu falls back to cpu with one warning and auto to cpu silently. Perspective cameras only (an orthographic one keeps the cpu culling); a camera that draws into a CameraView, a render target or a capture is not culled by the pyramid (the Occluders cull it), and a reflection probe's or realtime GI capture never is. Shadows are never culled by it. (since 0.35.0) |
 | `lightmaps` | asset (any) | `""` | The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, next to its .hdr pages) that says, per entity, which rectangle of which page lights it. The renderer loads it with the scene and reloads it when a file changes; an entity listed in it (and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient light, and lights with mode baked stop lighting it. "" (default) = no lightmap. A missing or invalid manifest is reported (render.assets) and the scene is drawn without it. docs/rendering/RENDERING_LIGHTMAPS.md. (since 0.33.0) |
+| `wind` | vec3 | `[0.0,0.0,0.0]` | The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it. docs/OUTDOORS.md, "Wind". (not released yet, on main after 0.63.0) |
+| `windGust` | float | `0.0` | How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that travels along the wind (a gust crosses a field instead of everything swaying together), driven by the game clock and the position only, never the wall clock or a random number, so a replay gusts the same. The clouds drift by the steady wind (the gusts would make them jump). Needs `wind` above 0. Range 0.0..1.0. (not released yet, on main after 0.63.0) |
+| `windGustFrequency` | float | `0.25` | How often gusts pass a point, per second, 0..10 (default 0.25 = one every four seconds). A gust travels along the wind at 30 metres times this per second. Only used with windGust above 0. Range 0.0..10.0. (not released yet, on main after 0.63.0) |
 | `fogMode` | enum: exp2 \| linear | `"exp2"` | How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d). (since 0.46.0) |
 | `fogStart` | float | `0.0` | Linear fog (fogMode linear): the distance from the camera in metres where the fog starts, 0..100000. Ignored with fogMode exp2. Range 0.0..100000.0. (since 0.46.0) |
 | `fogEnd` | float | `100.0` | Linear fog (fogMode linear): the distance in metres where the fog is complete, 0..100000. A value not above fogStart switches the linear fog off. Ignored with fogMode exp2. Range 0.0..100000.0. (since 0.46.0) |
@@ -22209,6 +22277,11 @@ declare module "factoria" {
      * @since 0.60.0
      */
     windLean: number;
+    /**
+     * How much the scene's wind (SceneSettings.wind, x and y, with its gusts) adds to the wind sway, 0..4. 1 (default) = 0.5 texture pixels of lean towards the wind (+x with a wind blowing right) and 0.25 pixels of sway for every m/s of wind at the entity, on top of windLean and windStrength (the sum is at most 64 pixels). The sprite and tilemap of the entity only: a UI widget or a Text does not read the scene wind. Under reduceMotion the lean stays (of the steady wind, without gusts) and the sway is off. 0 = ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
   }
   /**
    * Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. Put it on the root of a group to fade it out (color [1, 1, 1, 0.5]), turn it red (a damage flash), or darken a whole room, without touching each visual. The tints of an entity and all its ancestors multiply together, so nested groups compose; alpha is multiplied too (a 0.5 inside a 0.5 shows at 0.25), and a visual whose resulting opacity is 0 is not drawn. It multiplies the colours the visual already has (Sprite.color, Shape2D.color and color2 and every gradient stop, Text.color, Tilemap.color, a particle's own colour over its life, Panel.color) and does not affect 3D MeshRenderer, lights, the debug draw or the camera. Entities without a Tint ancestor cost nothing extra: the renderer only walks the parents when at least one Tint exists in the scene.
@@ -23328,6 +23401,11 @@ declare module "factoria" {
      * @since 0.17.0
      */
     noiseSpeed: number;
+    /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts) pushes the particles, 0..10. The wind acts through `drag`: the velocity moves towards the wind's, by the same share the drag takes each step, so a particle with drag 2 follows the wind within a second or so and one with drag 0 ignores it. 1 (default) = the wind as set; 0 = this emitter ignores it. worldSpace emitters only (a local space one moves with its emitter), not screen-space emitters; a 2D emitter reads x and y of the wind and counts 1 m/s as 100 units a second. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
     /**
      * Fraction of the emitter's own velocity (how fast its position moves) added to every new particle, so a moving emitter throws what it emits forward (1 = the particle starts as fast as the emitter). worldSpace emitters only; a teleport counts as one very fast frame. Default 0.
      * @since 0.17.0
@@ -28224,7 +28302,7 @@ declare module "factoria" {
      */
     temporalAAMipBias: number;
     /**
-     * Switches the depth of field on: opaque 3D meshes away from the focus distance are blurred, those in front of it and those behind it each by their own largest blur. It reads the depth prepass, so it needs opaque meshes in view (a frame without any is drawn without it); where no mesh was drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies. It runs before the bloom and the final pass, and the HUD is not blurred.
+     * Switches the depth of field on: opaque 3D meshes away from the focus distance are blurred, those in front of it and those behind it each by their own largest blur. It reads the depth prepass, so it needs opaque meshes in view (a frame without any is drawn without it); where no mesh was drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies (this is the "depth" depthOfFieldMode; "tiltShift" reads no depth). It runs before the bloom and the final pass, and the HUD is not blurred.
      * @since 0.31.0
      */
     depthOfFieldEnabled: boolean;
@@ -28264,6 +28342,31 @@ declare module "factoria" {
      * @since 0.31.0
      */
     depthOfFieldBokeh: boolean;
+    /**
+     * Only used when depthOfFieldEnabled. depth (default): the blur comes from the distance of what is drawn from the focus (the fields above). tiltShift: the blur comes from where a pixel is on the screen, the distance from a band of the picture (the miniature or diorama look); it reads no depth, so it works on 2D scenes, on a frame with no 3D mesh and where the depth prepass is not drawn. The band is depthOfFieldTiltCenter, depthOfFieldTiltBand and depthOfFieldTiltAngle, the blur past it grows over depthOfFieldTiltFalloff to depthOfFieldFarBlur. The focus fields (distance, range, target, speed) and depthOfFieldNearBlur are not used in this mode.
+     * @since unreleased
+     */
+    depthOfFieldMode: "depth" | "tiltShift";
+    /**
+     * Only used when depthOfFieldMode is tiltShift. Where the middle of the sharp band is on the screen, as a share of the screen height (0 = the top edge, 0.5 = the middle, 1 = the bottom edge). With an angle the band turns around this point (the middle of the screen's width at this height).
+     * @since unreleased
+     */
+    depthOfFieldTiltCenter: number;
+    /**
+     * Only used when depthOfFieldMode is tiltShift. Half the height of the band that stays fully sharp, as a share of the screen height (0.15 = a band of 30% of the screen). 0 leaves only the line at the centre sharp.
+     * @since unreleased
+     */
+    depthOfFieldTiltBand: number;
+    /**
+     * Only used when depthOfFieldMode is tiltShift. The rotation of the band in degrees, clockwise on the screen: 0 = a horizontal band, 90 = a vertical one (-180..180). Distances are measured in screen heights, so the band keeps its shape on every aspect ratio.
+     * @since unreleased
+     */
+    depthOfFieldTiltAngle: number;
+    /**
+     * Only used when depthOfFieldMode is tiltShift. How far past the sharp band, in screen heights, the blur grows from none to depthOfFieldFarBlur (smooth ramp). Small = an abrupt edge, large = a gentle gradient (0.01..2).
+     * @since unreleased
+     */
+    depthOfFieldTiltFalloff: number;
     /**
      * Switches the motion blur on: the picture smears along the way things moved since the frame before. With motionBlurMode "object" (the default) every moving object blurs along its own motion, read from the velocity image the depth prepass writes (meshes, skinned meshes and the other things that write one), and a fast object blurs over a sharp background without the background smearing into it; where no object wrote a velocity (the sky, static scenery of a moving camera) the camera's own motion from the depth is used. With "camera" only the camera's motion blurs (objects that move on their own are not). There is no blur on the first frame or after the camera did not draw the frame before (a cut); a camera that jumps to another place in one frame blurs up to the longest streak. It runs after the temporal antialiasing and before the bloom and the final pass.
      * @since 0.31.0
@@ -28688,6 +28791,11 @@ declare module "factoria" {
      */
     windFrequency: number;
     /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts) bends the instances, 0..4. 1 (default) = the top of an instance leans 0.04 m for every m/s of wind at its place (at most 3 m), along the wind's horizontal direction, and flutters by a third of that at windFrequency swings per second; it adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
+    /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
      */
@@ -28799,6 +28907,11 @@ declare module "factoria" {
     get gravity(): Vec3;
     set gravity(value: Vec3Like);
     /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts) pulls the chains: 1 (default) = the wind pulls a chain with 0.6 m/s^2 for every m/s of wind (10 m/s = 6 m/s^2, a little over half the weight of the chain's gravity), read at the entity's position and the game clock. 0 = the chains ignore the wind, 2 = twice as hard (at most 10). A chain in the wind never goes to sleep. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
+    /**
      * Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. Returns a plain-object COPY; assign a new value to write.
      * @since 0.48.0
      */
@@ -28847,6 +28960,11 @@ declare module "factoria" {
      */
     get gravity(): Vec2;
     set gravity(value: Vec2Like);
+    /**
+     * How much the scene's wind (SceneSettings.wind, x and y, with its gusts) pulls the chain: 1 (default) = 0.6 per second of the wind in world units (the scene counts 1 m/s of wind as 100 units a second, so a wind of 10 pulls the chain with 600 units/s^2, against the 980 of gravity), read at the first bone and the game clock. 0 = the chain ignores the wind, 2 = twice as hard (at most 10). With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
     /**
      * Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). Returns a plain-object COPY; assign a new value to write.
      * @since 0.48.0
@@ -28943,6 +29061,197 @@ declare module "factoria" {
      * @since 0.63.0
      */
     enabled: boolean;
+  }
+  /**
+   * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight, fogColor, skyStars, skyMoonDirection and skyMoonPhase; a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
+   * 
+   * Category: Scene
+   * @since unreleased
+   */
+  export interface TimeOfDayComponent {
+    /**
+     * The hour of the day, 0..24 (6.5 is half past six in the morning, 12 noon, 0 midnight). Saved with the scene, so a saved game resumes the same hour. A script or the editor that sets it moves the clock there without sending the events of the hours it skips. Default 12.
+     * @since unreleased
+     */
+    time: number;
+    /**
+     * Real seconds of game time (the game clock: it pauses with time.scale 0) one 24-hour day takes, 0..86400. 0 means time stands still (the sky still follows `time`, which you can set). 600 (default) is a ten-minute day. When the clock passes 24 `dayOfYear` goes up by one.
+     * @since unreleased
+     */
+    dayLength: number;
+    /**
+     * Degrees north of the equator, -90..90 (negative = south). It sets how high the sun climbs and how long the days are: at 0 the sun rises straight up and every day is 12 hours; near 66 the summer sun hardly sets. Default 40.
+     * @since unreleased
+     */
+    latitude: number;
+    /**
+     * The day of the year, 1..365: it sets the season (the sun's declination: 172 is the northern summer, 355 the northern winter, 80 and 266 the equinoxes) and the phase of the moon (day 1 is a new moon, every 29.53 days again). It goes up by one each day the clock passes 24 and wraps from 365 to 1. Default 80.
+     * @since unreleased
+     */
+    dayOfYear: number;
+    /**
+     * The world heading of north, degrees about the +Y axis: 0 (default) means north is -Z and east is +X. Turn it to put the sunrise where your level needs it.
+     * @since unreleased
+     */
+    north: number;
+    /**
+     * The entity whose directional Light is the sun: its Transform rotation is aimed along the sun's rays and its Light colour and intensity follow the day (the intensity you set on the Light is its value at full day). Empty = no sun entity is driven (the sky settings still are). An entity without a directional Light is ignored with a warning. Give it no rotated parent.
+     * @since unreleased
+     */
+    get sun(): Entity | null;
+    set sun(value: EntityLike);
+    /**
+     * The entity whose directional Light is the moon, driven like `sun` (the intensity you set on its Light is its value at a full moon; it is 0 by day, below the horizon and at a new moon). Empty = none.
+     * @since unreleased
+     */
+    get moon(): Entity | null;
+    set moon(value: EntityLike);
+    /**
+     * Project path of a *.daycycle.json, e.g. "assets/cycles/forest.daycycle.json": curves over the hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, skyExposure, cloudCoverage, skyStars) that replace the built-in day, and named events. Empty (default) = the built-in day. A file that is missing or has errors is logged and the built-in day is used. See docs/OUTDOORS.md. (asset path: daycycle)
+     * @since unreleased
+     */
+    cycle: string;
+    /**
+     * INTERNAL, written by the system every step, never by hand: the value the author chose for each field the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a saved game that is loaded keeps the authored base (without it the night values written before the save would become the base and the sun would stay dark). Leave it as it is. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    outdoorBase: any;
+  }
+  /**
+   * The weather of the scene (docs/OUTDOORS.md, "Weather"): blends weather STATES (the built-in clear, cloudy, rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. Every step it moves the blend, then writes SceneSettings.cloudCoverage, cloudDensity, fogDensity (adds), fogColor, wind, windGust and skyExposure, and dims the Light of the sun and the moon and the ambient light, starting from the values the TimeOfDay left (a field no TimeOfDay drives keeps what you authored). It also publishes what falls and how wet the world is (fa::weather_output): precipitation and its kind, wetness, snow cover, puddles and the lightning flash, which the particles, the ambience and the surface shaders read. The state is chosen by hand (set `state` from a script), by a `schedule` of hours, or seeded at random. Give a Weather a `shape` to make a region (a rainy valley) that blends over the global one at the camera like a post volume. It sends the game events weather.changed, weather.settled and weather.lightning. Everything follows the game clock: the same seed and steps give the same weather. Disabling it or removing it gives the authored values back.
+   * 
+   * Category: Scene
+   * @since unreleased
+   */
+  export interface WeatherComponent {
+    /**
+     * false: this Weather drives nothing and the values it wrote are given back (its blend is kept).
+     * @since unreleased
+     */
+    enabled: boolean;
+    /**
+     * The state the weather is in or moving to: a built-in name ("clear", "cloudy", "rain", "storm", "snow", "fog", "sandstorm") or the project path of a *.weather.json. Write it from a script (entity.get("Weather").state = "storm") to change the weather: it blends over `transition` seconds. The system writes the target here, so reading it tells what the weather is heading to; a name that is not a state is refused with a warning and the weather stays. Default "clear".
+     * @since unreleased
+     */
+    state: string;
+    /**
+     * Seconds of game time a change of state takes to blend (smooth in and out). 0 = at once. A change during a blend starts from the blend as it is. Default 10.
+     * @since unreleased
+     */
+    transition: number;
+    /**
+     * Who chooses the state. manual: only `state` (a script). schedule: `schedule` gives a state per hour of the day (the TimeOfDay's clock, or this Weather's own day of `dayLength` seconds without one). seeded: states picked at random from `pool` with `seed`, each kept between minDuration and maxDuration seconds; the same seed and steps give the same sequence. Writing `state` from a script works in every mode (the schedule or the pool takes over again at its next change).
+     * @since unreleased
+     */
+    mode: "manual" | "schedule" | "seeded";
+    /**
+     * mode schedule: JSON array of {"hour": 0..24, "state": name or path}, e.g. [{"hour": 6, "state": "clear"}, {"hour": 15, "state": "rain"}]. The entry in force is the last one at or before the hour (before the first one of the day, the last one of the day before). At most 256 entries; entries that are not valid are skipped. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    schedule: any;
+    /**
+     * The seed of the random streams (the seeded picks and the lightning). Same seed, same weather. Default 1.
+     * @since unreleased
+     */
+    seed: number;
+    /**
+     * mode seeded: JSON array of {"state": name or path, "weight": number >= 0 (default 1)}, e.g. [{"state": "clear", "weight": 3}, {"state": "rain", "weight": 1}]. At most 64 entries. A pool with no weight above 0 leaves the weather as it is, with a warning. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    pool: any;
+    /**
+     * mode seeded: the shortest time in seconds of game time a picked state is kept. Default 120.
+     * @since unreleased
+     */
+    minDuration: number;
+    /**
+     * mode seeded: the longest time in seconds a picked state is kept (below minDuration counts as minDuration). Default 600.
+     * @since unreleased
+     */
+    maxDuration: number;
+    /**
+     * Seconds of game time one 24-hour day of the schedule takes WHEN THERE IS NO TimeOfDay (with one, its clock is used). Default 600.
+     * @since unreleased
+     */
+    dayLength: number;
+    /**
+     * Where this weather applies, taken at the active camera (the primary camera of the lowest depth; the world origin when there is none). global: everywhere, the base. box, circle, sphere: a region that blends over the weights below it, like a PostProcess volume (box: size is the full width, height and depth; circle and sphere: size.x is the radius; turned and scaled with the entity; a 2D camera is tested in x and y).
+     * @since unreleased
+     */
+    shape: "global" | "box" | "circle" | "sphere";
+    /**
+     * Box: full width, height and depth; circle and sphere: x is the radius. World units.
+     * @since unreleased
+     */
+    get size(): Vec3;
+    set size(value: Vec3Like);
+    /**
+     * World units outside the shape over which the strength fades from 1 to 0; 0 = a hard edge.
+     * @since unreleased
+     */
+    blendDistance: number;
+    /**
+     * Weathers are applied in ascending priority (equal ones by entity id) and the last one wins where it has full strength. The global one of the lowest priority is the base.
+     * @since unreleased
+     */
+    priority: number;
+    /**
+     * 0..1: how strongly this Weather applies, multiplied with its region strength. 0 turns it off without losing its state.
+     * @since unreleased
+     */
+    weight: number;
+    /**
+     * How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from dry to wet). Default 0.1.
+     * @since unreleased
+     */
+    wetnessRise: number;
+    /**
+     * How fast wetness dries after the rain stops, per second (0.01: a hundred seconds). Default 0.01.
+     * @since unreleased
+     */
+    wetnessFall: number;
+    /**
+     * How fast snow cover builds toward the state's target, per second (0.02: fifty seconds). Default 0.02.
+     * @since unreleased
+     */
+    snowRise: number;
+    /**
+     * How fast snow melts when the state has less of it, per second (0.004: four minutes). Default 0.004.
+     * @since unreleased
+     */
+    snowFall: number;
+    /**
+     * How fast puddles fill toward the state's target, per second. Default 0.05.
+     * @since unreleased
+     */
+    puddleRise: number;
+    /**
+     * How fast puddles dry, per second. Default 0.005.
+     * @since unreleased
+     */
+    puddleFall: number;
+    /**
+     * The entity whose Light the weather dims as the sun. Empty (default) = the TimeOfDay's `sun`.
+     * @since unreleased
+     */
+    get sun(): Entity | null;
+    set sun(value: EntityLike);
+    /**
+     * The entity whose Light the weather dims as the moon. Empty (default) = the TimeOfDay's `moon`.
+     * @since unreleased
+     */
+    get moon(): Entity | null;
+    set moon(value: EntityLike);
+    /**
+     * INTERNAL, written by the system every step, never by hand: the blend, the wetness, snow and puddle levels, the random streams and the timers. It is saved with the scene so a saved game continues the same weather. Leave it as it is. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    weatherState: any;
+    /**
+     * INTERNAL, written by the system on the first Weather of the world, never by hand: the value the author chose for each field the weather drives and the value it wrote last, as raw float bits. Saved with the scene so a loaded game keeps the authored values. Leave it as it is. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    outdoorBase: any;
   }
   /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
@@ -29125,6 +29434,22 @@ declare module "factoria" {
     get cloudWind(): Vec2;
     set cloudWind(value: Vec2Like);
     /**
+     * The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] puts the moon below the horizon. The sky does not draw the moon yet (a later milestone package); today it is data for scripts.
+     * @since unreleased
+     */
+    get skyMoonDirection(): Vec3;
+    set skyMoonDirection(value: Vec3Like);
+    /**
+     * How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The sky does not draw the moon yet.
+     * @since unreleased
+     */
+    skyMoonPhase: number;
+    /**
+     * Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. The sky does not draw the stars yet.
+     * @since unreleased
+     */
+    skyStars: number;
+    /**
      * Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface behind each pixel (or volumetricDistance, in the sky). Lights with volumetric above 0 and the ambient light are scattered by it, and the shadows of the sun and of the point and spot lights cut shafts into it. Its colour is fogColor. While it is on, the scene's fogDensity and the PostProcess fog are off for the cameras that draw it (they would fog twice). Off (default) = nothing changes. An orthographic or studio camera, a camera that draws no depth prepass, or a GPU without RGBA16F render targets draws no volumetric fog and keeps its analytic one (render.supports {"feature": "volumetricFog"}); a scene with no light and no ambient is a black medium. docs/rendering/RENDERING_DECALS_FOG.md, "Volumetric fog and light shafts".
      * @since 0.33.0
      */
@@ -29174,6 +29499,22 @@ declare module "factoria" {
      * @since 0.33.0
      */
     lightmaps: string;
+    /**
+     * The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    get wind(): Vec3;
+    set wind(value: Vec3Like);
+    /**
+     * How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that travels along the wind (a gust crosses a field instead of everything swaying together), driven by the game clock and the position only, never the wall clock or a random number, so a replay gusts the same. The clouds drift by the steady wind (the gusts would make them jump). Needs `wind` above 0.
+     * @since unreleased
+     */
+    windGust: number;
+    /**
+     * How often gusts pass a point, per second, 0..10 (default 0.25 = one every four seconds). A gust travels along the wind at 30 metres times this per second. Only used with windGust above 0.
+     * @since unreleased
+     */
+    windGustFrequency: number;
     /**
      * How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d).
      * @since 0.46.0
@@ -29295,6 +29636,8 @@ declare module "factoria" {
     SpringBones2D: SpringBones2DComponent;
     Puppet2D: Puppet2DComponent;
     CharacterAppearance: CharacterAppearanceComponent;
+    TimeOfDay: TimeOfDayComponent;
+    Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -29303,7 +29646,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
-    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number };
+    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
     Interpolation: { mode?: "inherit" | "on" | "off" };
@@ -29319,7 +29662,7 @@ declare module "factoria" {
     Shape2D: { shape?: "rectangle" | "circle" | "line" | "triangle" | "diamond" | "polygon" | "star"; size?: Vec2Like; color?: ColorLike; filled?: boolean; thickness?: number; layer?: number; space?: "world" | "screen"; pivot?: Vec2Like; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; sides?: number; points?: number; innerRadius?: number; lit?: boolean; lightLayers?: number; cornerRadius?: number; softness?: number; gradient?: "none" | "linear" | "radial"; color2?: ColorLike; gradientAngle?: number; gradientStops?: any; gradientEase?: "linear" | "smoothstep" | "quadIn" | "quadOut" | "quadInOut" | "cubicIn" | "cubicOut" | "cubicInOut" | "quartIn" | "quartOut" | "quartInOut" | "quintIn" | "quintOut" | "quintInOut" | "sineIn" | "sineOut" | "sineInOut" | "expoIn" | "expoOut" | "expoInOut" | "circIn" | "circOut" | "circInOut"; material?: string; materialParams?: any };
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; revealSpeed?: number; revealBy?: "character" | "word" | "line"; revealStyle?: "none" | "fade" | "pop" | "slideUp" | "slideDown"; revealGlyphDuration?: number; revealPause?: number; revealPauseChars?: string; revealCharEvents?: boolean; revealElapsed?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
-    ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
+    ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
@@ -29363,7 +29706,7 @@ declare module "factoria" {
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };
-    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
+    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; depthOfFieldMode?: "depth" | "tiltShift"; depthOfFieldTiltCenter?: number; depthOfFieldTiltBand?: number; depthOfFieldTiltAngle?: number; depthOfFieldTiltFalloff?: number; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
     LodGroup: { mode?: "distance" | "screenSize"; thresholds?: Float32Array; crossFade?: number; hlodProxy?: string; hlodThreshold?: number };
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
@@ -29371,13 +29714,15 @@ declare module "factoria" {
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
-    SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
-    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
+    SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
+    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };
     Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
     CharacterAppearance: { kit?: string; items?: any; ramps?: any; seed?: number; enabled?: boolean };
-    SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
+    TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; cycle?: string; outdoorBase?: any };
+    Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
+    SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).

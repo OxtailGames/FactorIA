@@ -13,6 +13,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/scene/weather.h"
 
 namespace fa {
 
@@ -5524,6 +5525,116 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a "
                "saved game that is loaded keeps the authored base (without it the night values written before the "
                "save would become the base and the sun would stay dark). Leave it as it is.");
+
+    r.add<Weather>(
+         "Weather",
+         "The weather of the scene (docs/OUTDOORS.md, \"Weather\"): blends weather STATES (the built-in clear, cloudy, "
+         "rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. Every step it "
+         "moves the blend, then writes SceneSettings.cloudCoverage, cloudDensity, fogDensity (adds), fogColor, wind, "
+         "windGust and skyExposure, and dims the Light of the sun and the moon and the ambient light, starting from "
+         "the "
+         "values the TimeOfDay left (a field no TimeOfDay drives keeps what you authored). It also publishes what "
+         "falls and how wet the world is (fa::weather_output): precipitation and its kind, wetness, snow cover, "
+         "puddles and the lightning flash, which the particles, the ambience and the surface shaders read. The state "
+         "is chosen by hand (set `state` from a script), by a `schedule` of hours, or seeded at random. Give a Weather "
+         "a `shape` to make a region (a rainy valley) that blends over the global one at the camera like a post "
+         "volume. It sends the game events weather.changed, weather.settled and weather.lightning. Everything follows "
+         "the game clock: the same seed and steps give the same weather. Disabling it or removing it gives the "
+         "authored values back.",
+         "Scene")
+        .field("enabled", &Weather::enabled,
+               "false: this Weather drives nothing and the values it wrote are given back (its blend is kept).")
+        .field(
+            "state", &Weather::state,
+            "The state the weather is in or moving to: a built-in name (\"clear\", \"cloudy\", \"rain\", \"storm\", "
+            "\"snow\", \"fog\", \"sandstorm\") or the project path of a *.weather.json. Write it from a script "
+            "(entity.get(\"Weather\").state = \"storm\") to change the weather: it blends over `transition` seconds. "
+            "The system writes the target here, so reading it tells what the weather is heading to; a name that is "
+            "not a state is refused with a warning and the weather stays. Default \"clear\".")
+        .field("transition", &Weather::transition,
+               "Seconds of game time a change of state takes to blend (smooth in and out). 0 = at once. A change "
+               "during a blend starts from the blend as it is. Default 10.")
+        .range(0, 3600)
+        .enum_field(
+            "mode", &Weather::mode, {"manual", "schedule", "seeded"},
+            "Who chooses the state. manual: only `state` (a script). schedule: `schedule` gives a state per hour "
+            "of the day (the TimeOfDay's clock, or this Weather's own day of `dayLength` seconds without one). "
+            "seeded: states picked at random from `pool` with `seed`, each kept between minDuration and "
+            "maxDuration seconds; the same seed and steps give the same sequence. Writing `state` from a script "
+            "works in every mode (the schedule or the pool takes over again at its next change).")
+        .field(
+            "schedule", &Weather::schedule,
+            "mode schedule: JSON array of {\"hour\": 0..24, \"state\": name or path}, e.g. [{\"hour\": 6, \"state\": "
+            "\"clear\"}, {\"hour\": 15, \"state\": \"rain\"}]. The entry in force is the last one at or before the "
+            "hour (before the first one of the day, the last one of the day before). At most 256 entries; "
+            "entries that are not valid are skipped.")
+        .field(
+            "seed", &Weather::seed,
+            "The seed of the random streams (the seeded picks and the lightning). Same seed, same weather. Default 1.")
+        .field("pool", &Weather::pool,
+               "mode seeded: JSON array of {\"state\": name or path, \"weight\": number >= 0 (default 1)}, e.g. "
+               "[{\"state\": \"clear\", \"weight\": 3}, {\"state\": \"rain\", \"weight\": 1}]. At most 64 entries. "
+               "A pool with no weight above 0 leaves the weather as it is, with a warning.")
+        .field("minDuration", &Weather::minDuration,
+               "mode seeded: the shortest time in seconds of game time a picked state is kept. Default 120.")
+        .range(0, 86400)
+        .field("maxDuration", &Weather::maxDuration,
+               "mode seeded: the longest time in seconds a picked state is kept (below minDuration counts as "
+               "minDuration). Default 600.")
+        .range(0, 86400)
+        .field("dayLength", &Weather::dayLength,
+               "Seconds of game time one 24-hour day of the schedule takes WHEN THERE IS NO TimeOfDay (with one, its "
+               "clock is used). Default 600.")
+        .range(1, 86400)
+        .enum_field(
+            "shape", &Weather::shape, {"global", "box", "circle", "sphere"},
+            "Where this weather applies, taken at the active camera (the primary camera of the lowest depth; the "
+            "world origin when there is none). global: everywhere, the base. box, circle, sphere: a region "
+            "that blends over the weights below it, like a PostProcess volume (box: size is the full width, "
+            "height and depth; circle and sphere: size.x is the radius; turned and scaled with the entity; a "
+            "2D camera is tested in x and y).")
+        .field("size", &Weather::size,
+               "Box: full width, height and depth; circle and sphere: x is the radius. World units.")
+        .field("blendDistance", &Weather::blendDistance,
+               "World units outside the shape over which the strength fades from 1 to 0; 0 = a hard edge.")
+        .range(0, 100000)
+        .field("priority", &Weather::priority,
+               "Weathers are applied in ascending priority (equal ones by entity id) and the last one wins where it "
+               "has full strength. The global one of the lowest priority is the base.")
+        .field("weight", &Weather::weight,
+               "0..1: how strongly this Weather applies, multiplied with its region strength. 0 turns it off without "
+               "losing its state.")
+        .range(0, 1)
+        .field("wetnessRise", &Weather::wetnessRise,
+               "How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from "
+               "dry to wet). Default 0.1.")
+        .range(0, 10)
+        .field("wetnessFall", &Weather::wetnessFall,
+               "How fast wetness dries after the rain stops, per second (0.01: a hundred seconds). Default 0.01.")
+        .range(0, 10)
+        .field("snowRise", &Weather::snowRise,
+               "How fast snow cover builds toward the state's target, per second (0.02: fifty seconds). Default 0.02.")
+        .range(0, 10)
+        .field("snowFall", &Weather::snowFall,
+               "How fast snow melts when the state has less of it, per second (0.004: four minutes). Default 0.004.")
+        .range(0, 10)
+        .field("puddleRise", &Weather::puddleRise,
+               "How fast puddles fill toward the state's target, per second. Default 0.05.")
+        .range(0, 10)
+        .field("puddleFall", &Weather::puddleFall, "How fast puddles dry, per second. Default 0.005.")
+        .range(0, 10)
+        .field("sun", &Weather::sun,
+               "The entity whose Light the weather dims as the sun. Empty (default) = the TimeOfDay's `sun`.")
+        .field("moon", &Weather::moon,
+               "The entity whose Light the weather dims as the moon. Empty (default) = the TimeOfDay's `moon`.")
+        .field("weatherState", &Weather::weatherState,
+               "INTERNAL, written by the system every step, never by hand: the blend, the wetness, snow and puddle "
+               "levels, the random streams and the timers. It is saved with the scene so a saved game continues the "
+               "same weather. Leave it as it is.")
+        .field("outdoorBase", &Weather::outdoorBase,
+               "INTERNAL, written by the system on the first Weather of the world, never by hand: the value the author "
+               "chose for each field the weather drives and the value it wrote last, as raw float bits. Saved with the "
+               "scene so a loaded game keeps the authored values. Leave it as it is.");
 
     r.add<SceneSettings>("SceneSettings",
                          "Scene-wide settings stored under \"settings\" in the scene file: lighting, fog, gravity and "

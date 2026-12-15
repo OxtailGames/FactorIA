@@ -84,6 +84,8 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 ### [Scene](components/scene.md)
 
 - [SceneSettings](components/scene.md#scenesettings): Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
+- [TimeOfDay](components/scene.md#timeofday): The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). _Not released yet._
+- [Weather](components/scene.md#weather): The weather of the scene (docs/OUTDOORS.md, "Weather"): blends weather STATES (the built-in clear, cloudy, rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. _Not released yet._
 
 ### [Scripting](components/scripting.md)
 
