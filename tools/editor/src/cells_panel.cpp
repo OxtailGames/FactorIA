@@ -112,6 +112,7 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     }
     fx_preview_stop();
     timeline_unpose();  // the cell files take the entities' own values, not a timeline preview's
+    tod_unpose();       // nor a Time of day preview's
     const CellSaveReport rep = cells_.save(world(), only, i, j);
     cellsUi_.rowsKey = INT64_MIN;
     if (!rep.ok) {

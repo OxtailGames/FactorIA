@@ -184,6 +184,8 @@ void gather_water_fx(World& world, Frame& f) {
             const float speed = finite_clamp(w.waveSpeed, -100.0f, 100.0f, 0.0f);
             const float reflection = finite_clamp(w.reflection, 0.0f, 1.0f, 0.5f);
             const float refraction = finite_clamp(w.refraction, 0.0f, 256.0f, 4.0f);
+            // The tint of the water is multiplied by the Tint components above it and by SceneSettings.tint2D (white = nothing).
+            const Color waterTint = w.tint * inherited_tint(world, f, e);
             // The surface moves up to `amplitude` above the top edge: the quad reaches that far (the fragment shader cuts the water at the
             // moving surface), plus a unit for the antialiased edge.
             const float rise = amplitude + 1.0f;
@@ -199,7 +201,7 @@ void gather_water_fx(World& world, Frame& f) {
                 Json p = Json::object();
                 if (mat && mat->ok) {
                     const float size[2] = {a.width, a.height};
-                    const Color tint = w.tint;
+                    const Color tint = waterTint;
                     const float tintv[4] = {tint.r, tint.g, tint.b, tint.a};
                     add_param(*mat, p, "size", size, 2);
                     add_param(*mat, p, "tint", tintv, 4);
@@ -231,11 +233,11 @@ void gather_water_fx(World& world, Frame& f) {
                 fx.up[1] = a.up.y;
                 fx.size[0] = a.width;
                 fx.size[1] = a.height;
-                const Color tint = to_scene(w.tint, f.linear);
+                const Color tint = to_scene(waterTint, f.linear);
                 fx.tint[0] = tint.r;
                 fx.tint[1] = tint.g;
                 fx.tint[2] = tint.b;
-                fx.tint[3] = finite_clamp(w.tint.a, 0.0f, 1.0f, 0.5f);
+                fx.tint[3] = finite_clamp(waterTint.a, 0.0f, 1.0f, 0.5f);
                 fx.reflection = reflection;
                 fx.refraction = refraction;
                 fx.amplitude = amplitude;

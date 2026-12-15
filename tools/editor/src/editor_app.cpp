@@ -669,6 +669,7 @@ bool Editor::boot(const std::string& dirIn) {
     if (engine_) {
         fx_preview_stop();  // an Inspector preview of the old project goes quiet before its world goes
         timeline_close();   // a preview of the old project puts its values back and goes quiet before the world goes
+        tod_close();        // (so does the Time of day preview)
         anim_unpose();      // (the Animation panel's pose too: both remember entities and fields of the old world)
         for (auto& [path, t] : textures_) {
             (void)path;
@@ -936,6 +937,70 @@ void Editor::install_command_overrides() {
             cells_.reload(world());
             return Json::object(
                 {{"ok", ok}, {"scene", scenePath_}, {"messages", err.empty() ? Json::array() : Json::array({err})}});
+        });
+    }
+
+    // The Time of day preview of the Scene settings panel (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
+    // file or the undo stack, so both commands are read-only.
+    {
+        CommandInfo info;
+        info.name = "editor.timeofday.preview";
+        info.category = "editor";
+        info.readOnly = true;
+        info.summary = "Preview the scene at an hour of its day in the editor, without changing the scene.";
+        info.description =
+            "Poses the sun, the moon, the sky, the ambient light, the fog and the 2D tint of the editor's viewport at "
+            "`time` "
+            "(hours 0..24, 6.5 = half past six in the morning), by running the scene's TimeOfDay. The scene file, its "
+            "dirty mark and "
+            "the undo stack are not touched, and no hour event is sent to scripts: the authored values come back with "
+            "editor.timeofday.stop, before a save, a scene edit or Play. Opens the Scene settings panel. Needs the "
+            "editor in edit "
+            "mode and a TimeOfDay in the scene. Example: editor.timeofday.preview {\"time\": 21.5}.";
+        info.inputSchema = Json::parse(R"({"type":"object","required":["time"],"properties":{
+            "time":{"type":"number","minimum":0,"maximum":24,"description":"The hour of the day to show, 0..24."}}})");
+        reg.add(info, [this](const Json& a) -> Json {
+            if (!a.contains("time") || !a["time"].is_number() || !std::isfinite(a["time"].get<double>()) ||
+                a["time"].get<double>() < 0.0 || a["time"].get<double>() > 24.0)
+                throw CommandError("invalid_argument", "/time must be a number from 0 to 24 (the hour of the day).",
+                                   "Pass {\"time\": 6.5} for half past six in the morning.");
+            std::string err;
+            if (!engine_)
+                throw CommandError("unavailable", "The editor has no project open, so there is no scene to preview.",
+                                   "Open a project first.");
+            if (!tod_preview(a["time"].get<double>(), &err))
+                throw CommandError("failed", err.empty() ? "The day could not be previewed." : err,
+                                   play_ != PlayState::Edit
+                                       ? "Stop the game first: the preview works in edit mode only."
+                                       : "Add a TimeOfDay component to an entity of the scene first.");
+            showSceneSettings_ = true;
+            const TimeOfDay* tod = world().get<TimeOfDay>(todPreview_.entity());
+            Json out = Json::object({{"ok", true}, {"time", std::round(todPreview_.hour() * 1000.0) / 1000.0}});
+            if (tod)
+                if (const Transform* sun = world().get<Transform>(tod->sun))
+                    out["sunRotation"] = Json::array({std::round(double(sun->rotation.x) * 100.0) / 100.0,
+                                                      std::round(double(sun->rotation.y) * 100.0) / 100.0,
+                                                      std::round(double(sun->rotation.z) * 100.0) / 100.0});
+            out["scene"] = "unchanged";
+            return out;
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "editor.timeofday.stop";
+        info.category = "editor";
+        info.readOnly = true;
+        info.summary = "End the Time of day preview and put the scene's own values back.";
+        info.description =
+            "Ends editor.timeofday.preview: the sun, the moon, the sky, the ambient light, the fog and the 2D tint go "
+            "back to what "
+            "the scene holds, and a running \"play the day\" stops. Does nothing when there is no preview. Example: "
+            "editor.timeofday.stop {}.";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{}})");
+        reg.add(info, [this](const Json&) -> Json {
+            const bool was = todUi_.active || todPreview_.posed();
+            tod_close();
+            return Json::object({{"ok", true}, {"wasPreviewing", was}});
         });
     }
 }
@@ -1308,6 +1373,7 @@ void Editor::on_frame(double dt) {
 Json Editor::snapshot_state() {
     fx_preview_stop();  // a Text reveal preview wrote revealElapsed into the world: the snapshot holds the scene's own value
     timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
+    tod_unpose();       // the same for the Time of day preview
     timeline_.dirtyPose = true;
     Json s = snapshot_scene(world());
     if (cells_.loaded_count() > 0 && !cells_.suspended()) s["$cells"] = cells_.capture(world());
@@ -1496,6 +1562,7 @@ bool Editor::save_scene_now() {
     }
     fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
+    tod_unpose();       // nor a Time of day preview
     timeline_.dirtyPose = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
     // cell now, so the choices below see what the save will find (as play() does).
@@ -1569,6 +1636,7 @@ void Editor::play() {
     if (play_ == PlayState::Edit) {
         fx_preview_stop();
         timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
+        tod_close();        // the game runs its own clock: the Time of day preview ends
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
         engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
@@ -1601,6 +1669,7 @@ void Editor::step_once() {
     if (play_ == PlayState::Edit) {
         fx_preview_stop();
         timeline_unpose();
+        tod_close();
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
         engine_->begin_load_trace();
@@ -1909,6 +1978,7 @@ void Editor::step_history(bool forward) {
         fx_preview_stop();
         timeline_unpose();
         timeline_.dirtyPose = true;
+        tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
@@ -2194,7 +2264,10 @@ void Editor::build_ui() {
             sound_.player->stop();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
-        if (showSceneSettings_) draw_scene_settings_panel();
+        if (showSceneSettings_)
+            draw_scene_settings_panel();
+        else if (todUi_.active || todPreview_.posed())
+            tod_close();  // the panel was closed: the authored values come back
         if (showGraphics_)
             draw_graphics_settings_panel();
         else

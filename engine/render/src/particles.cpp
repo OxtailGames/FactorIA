@@ -167,7 +167,7 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
             anchor = Vec3{a.x, a.y, 0.0f};
         }
 
-        const Color tint = inherited_tint(world, f, e);
+        const Color tint = inherited_tint(world, f, e, !screen);
         const float depth = f.cam.perspective && !screen ? length(m.translation() - f.cam.position) : 0.0f;
         // The sim's space -> where it is drawn (the +Y up simulation of a screen emitter is flipped onto the y-down screen).
         auto to_draw = [&](Vec3 q) {

@@ -26,8 +26,10 @@ const std::vector<GroupSpec>& group_specs() {
          "distances where it starts and is complete.",
          {"fogColor", "fogMode", "fogDensity", "fogStart", "fogEnd"}},
         {"Lighting",
-         "The light every lit visual gets before any light entity adds to it.",
-         {"ambientLight", "lightScale"}},
+         "The light every lit visual gets before any light entity adds to it, and the colour that multiplies every "
+         "world-space 2D "
+         "visual (a TimeOfDay drives both by the hour).",
+         {"ambientLight", "tint2D", "lightScale"}},
         {"Physics", "Gravity of the 2D and the 3D simulation.", {"gravity2D", "gravity3D"}},
         {"Music", "The looped background music of the scene.", {"music", "musicVolume"}},
         {"Output",

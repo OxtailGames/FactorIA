@@ -134,6 +134,8 @@ TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycl
     v.ambientLight = mix(mul_rgb(base.ambientLight, 0.18f, 0.2f, 0.35f), base.ambientLight, day);
     v.fogColor = mix(mul_rgb(base.fogColor, 0.12f, 0.14f, 0.22f), base.fogColor, day);
     v.skyStars = v.sky.stars;
+    // The 2D scene tint: the authored tint by day, a dim blue one at night (2D visuals are not lit by the sun).
+    v.tint2D = mix(mul_rgb(base.tint2D, 0.42f, 0.5f, 0.78f), base.tint2D, day);
 
     if (cycle) {
         if (!cycle->sunIntensity.empty()) v.sunIntensity = cycle->sunIntensity.eval(hour);
@@ -142,6 +144,7 @@ TimeOfDayValues evaluate_time_of_day(const SkyInput& in, const DayCycleDoc* cycl
         if (!cycle->moonColor.empty()) v.moonColor = cycle->moonColor.eval(hour);
         if (!cycle->ambientLight.empty()) v.ambientLight = cycle->ambientLight.eval(hour);
         if (!cycle->fogColor.empty()) v.fogColor = cycle->fogColor.eval(hour);
+        if (!cycle->tint2D.empty()) v.tint2D = cycle->tint2D.eval(hour);
         if (!cycle->skyStars.empty()) v.skyStars = cycle->skyStars.eval(hour);
         if (!cycle->fogDensity.empty()) v.fogDensity = cycle->fogDensity.eval(hour);
         if (!cycle->skyExposure.empty()) v.skyExposure = cycle->skyExposure.eval(hour);
@@ -183,7 +186,7 @@ std::vector<TimeOfDayEvent> time_of_day_events_between(double fromHour, double t
 const std::vector<std::string>& daycycle_curve_names() {
     static const std::vector<std::string> names = {"sunIntensity",  "sunColor", "moonIntensity", "moonColor",
                                                    "ambientLight",  "fogColor", "fogDensity",    "skyExposure",
-                                                   "cloudCoverage", "skyStars"};
+                                                   "cloudCoverage", "skyStars", "tint2D"};
     return names;
 }
 
@@ -258,6 +261,8 @@ Result<std::shared_ptr<const DayCycleDoc>> parse_daycycle(const Json& json, std:
                 err = colour(doc->ambientLight);
             else if (name == "fogColor")
                 err = colour(doc->fogColor);
+            else if (name == "tint2D")
+                err = colour(doc->tint2D);
             else if (name == "fogDensity")
                 err = scalar(doc->fogDensity);
             else if (name == "skyExposure")
@@ -377,10 +382,12 @@ enum Field {
     SkyExposure,
     CloudCoverage,
     SkyStars,
+    Tint2D,
     kFields
 };
-const char* const kFieldNames[kFields] = {"sunColor", "sunIntensity", "moonColor",   "moonIntensity", "ambientLight",
-                                          "fogColor", "fogDensity",   "skyExposure", "cloudCoverage", "skyStars"};
+const char* const kFieldNames[kFields] = {"sunColor",      "sunIntensity", "moonColor",  "moonIntensity",
+                                          "ambientLight",  "fogColor",     "fogDensity", "skyExposure",
+                                          "cloudCoverage", "skyStars",     "tint2D"};
 
 int read_field(Field f, const Targets& t, float out[4]) {
     auto col = [&](const Color& c) {
@@ -405,6 +412,7 @@ int read_field(Field f, const Targets& t, float out[4]) {
         case SkyExposure: return one(t.ss->skyExposure);
         case CloudCoverage: return one(t.ss->cloudCoverage);
         case SkyStars: return one(t.ss->skyStars);
+        case Tint2D: return col(t.ss->tint2D);
         default: return 0;
     }
 }
@@ -421,6 +429,7 @@ void write_field(Field f, Targets& t, const float v[4]) {
         case SkyExposure: t.ss->skyExposure = v[0]; break;
         case CloudCoverage: t.ss->cloudCoverage = v[0]; break;
         case SkyStars: t.ss->skyStars = v[0]; break;
+        case Tint2D: col(t.ss->tint2D); break;
         default: break;
     }
 }
@@ -626,6 +635,7 @@ void update_time_of_day(World& world, float dt) {
     }
     base.ambientLight = Color{baseVal[Ambient][0], baseVal[Ambient][1], baseVal[Ambient][2], baseVal[Ambient][3]};
     base.fogColor = Color{baseVal[FogColor][0], baseVal[FogColor][1], baseVal[FogColor][2], baseVal[FogColor][3]};
+    base.tint2D = Color{baseVal[Tint2D][0], baseVal[Tint2D][1], baseVal[Tint2D][2], baseVal[Tint2D][3]};
 
     SkyInput in;
     in.hour = rt.hour;
@@ -658,6 +668,7 @@ void update_time_of_day(World& world, float dt) {
     put_colour(Ambient, v.ambientLight);
     put_colour(FogColor, v.fogColor);
     put_scalar(SkyStars, v.skyStars);
+    if (tod.tint2D) put_colour(Tint2D, v.tint2D);
     if (v.fogDensity) put_scalar(FogDensity, *v.fogDensity);
     if (v.skyExposure) put_scalar(SkyExposure, *v.skyExposure);
     if (v.cloudCoverage) put_scalar(CloudCoverage, *v.cloudCoverage);
@@ -671,8 +682,9 @@ void update_time_of_day(World& world, float dt) {
                                   v.fogDensity.has_value(),
                                   v.skyExposure.has_value(),
                                   v.cloudCoverage.has_value(),
-                                  true};
-    for (int i = FogDensity; i <= CloudCoverage; ++i) {
+                                  true,
+                                  tod.tint2D};
+    for (int i = FogDensity; i < kFields; ++i) {
         auto it = rt.outdoor.slots.find(kFieldNames[i]);
         if (drives[i] || it == rt.outdoor.slots.end() || !it->second.driven) continue;
         float now[4];
