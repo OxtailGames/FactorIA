@@ -22,7 +22,7 @@
 // length (2.5 cm per 1000 m) on a span that turns a full circle in its 256 pieces. Beyond the cap (a span that turns more than
 // 5 radians, which is 0.8 of a circle, in under 250 m, or one whose bend is much tighter than the rest of it) the error grows with
 // the square of the turn per piece: split such a span with a point. A curve has at most kSplineMaxPoints points, so at most
-// 1024 * 256 table entries (about 19 MB) plus the box tree of spline_nearest (about 2 MB).
+// 1024 * 256 table entries (about 19 MB) plus the box tree of spline_nearest (about 2 MB); with the points, the spans and the spare room of the vectors the curve takes about 23 MB.
 //
 // The frame (SplineSample::up and ::right). Rotation-minimising: the frame at the start is the reference `up` made perpendicular to
 // the tangent, and it is carried along the curve by the double reflection method (the one model_sweep uses), so it never flips on a
@@ -167,7 +167,7 @@ struct SplineBox {
 };
 
 // A spline ready to be queried: the spans, the arc-length table and the box tree. Built by build_spline_curve. Cheap to move, NOT cheap
-// to copy or to build (a table entry of 72 bytes per ~0.25 m of curve: a curve of the maximum size is about 21 MB), so keep it in a
+// to copy or to build (a table entry of 72 bytes per ~0.25 m of curve: a curve of the maximum size is about 23 MB), so keep it in a
 // cache, hand it around by reference and rebuild it when the entity's revision changes.
 struct SplineCurve {
     std::size_t pointCount = 0;  // points used (at most kSplineMaxPoints)

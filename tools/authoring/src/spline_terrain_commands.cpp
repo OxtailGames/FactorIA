@@ -519,9 +519,9 @@ Json do_remove(Engine::Impl& I, const Json& a) {
         std::vector<std::string> names;
         if (auto h = heights_of(I, terrain); h && h->splines)
             for (const TerrainSplineEntry& e : h->splines->entries) names.push_back(e.splineId);
-        const std::string memory = "Spline modifiers live in memory only: loading the scene again or reloading the "
-                                   "terrain's heights drops them, and "
-                                   "the ground saved on disk is then the new original (there is nothing to restore).";
+        const std::string memory = "Spline modifiers live in memory and follow their spline by id when the scene is "
+                                   "loaded again; only reading the terrain's heightmap from disk again drops them, and "
+                                   "the ground saved there is then the new original (there is nothing to restore).";
         bad("/spline", "Spline '" + splineId + "' has no modifier on terrain '" + terrainId + "'",
             names.empty()
                 ? "The terrain has no spline modifiers: terrain.apply_spline adds one. " + memory
@@ -574,7 +574,7 @@ void register_spline_terrain_commands(Engine& engine, Engine::Impl& I) {
          "maps are created like terrain.paint does). `clearFoliage` removes the instances of the foliage files (every "
          "Foliage entity with an "
          "instances file, or the ids of `foliage`) that stand inside the flat band; terrain.remove_spline, or applying "
-         "again, puts them back. "
+         "again, puts them back. Details: docs.read BIG_WORLDS_TERRAIN, \"Terrain under a spline\"." FA_COMMAND_DETAILS
          "The terrain keeps the original samples under every modifier in memory, so editing the Spline "
          "(scene.set_component, the editor's "
          "gizmos), moving it or moving the terrain re-applies the modifier on the next frame (also while the editor is "
@@ -625,7 +625,10 @@ void register_spline_terrain_commands(Engine& engine, Engine::Impl& I) {
                     "apply again, in order; every other sample, "
                     "such as a later sculpt outside its band, stays), and the foliage instances it "
                     "cleared are put back in their files. Result: {terrain, spline, restoredSamples, rect, "
-                    "foliageRestored, modifiers, saved?, unsaved}. "
+                    "foliageRestored, modifiers, saved?, unsaved}. A sculpt or paint stroke made inside the band "
+                    "is replaced by the restored ground (and by the next re-apply of any modifier there). "
+                    "The modifiers are in memory: they follow their spline by id when the scene is loaded again, and "
+                    "only reading the terrain's heightmap from disk again drops them. "
                     "Example: terrain.remove_spline {\"spline\":\"road\"}",
                     parse_schema(R"({"type":"object","properties":{
            "spline":{"type":"string","description":"Entity id of the Spline whose modifier to remove."},

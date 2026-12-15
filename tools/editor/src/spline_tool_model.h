@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -24,6 +25,14 @@ constexpr std::size_t kSplineToolMinPoints = 2;
 // True when every entry of `points` is a usable point (an object with a position): entry i is then point i of the parsed list, which is
 // what the tool relies on. A list with a broken entry is left to the Inspector.
 bool spline_points_editable(const Json& points, float defaultWidth);
+
+// The picked point index belongs to one spline entity (`owner`, its id): for any other entity (`id`) it is dropped (-1) and the owner
+// becomes `id`, so the index of one spline is never applied to another. The same entity keeps its pick.
+void spline_select_owner(int& selected, std::string& owner, const std::string& id);
+
+// What the panel and the viewport say about a Spline whose `points` the tool cannot edit (spline_points_editable is false). The tool is
+// still on for that entity, so the transform gizmos stay off: the text says how to get them back (P, or W / E / R / Q, as spline_tool_keys does).
+std::string spline_not_editable_text();
 
 // The handles of point `i` as the curve draws them, as offsets from the point in the entity's local space. A smooth or corner point has
 // handles too (the ones its mode computes); dragging one turns the point into a bezier point with exactly these handles first. An open
@@ -72,8 +81,8 @@ SplineScreen spline_screen_layout(const SplineCurve& curve, const SplinePolyline
 enum class SplineHitKind { None, Point, TangentIn, TangentOut, Curve };
 struct SplineHit {
     SplineHitKind kind = SplineHitKind::None;
-    int index = -1;         // Point, TangentIn, TangentOut: the point; Curve: the polyline piece
-    float t = 0.0f;         // Curve: where on that piece, 0..1
+    int index = -1;  // Point, TangentIn, TangentOut: the point; Curve: the polyline piece
+    float t = 0.0f;  // Curve: where on that piece, 0..1
     float distancePx = 0.0f;
     double distance = 0.0;  // Curve: metres along the curve of the hit
     explicit operator bool() const { return kind != SplineHitKind::None; }
@@ -81,8 +90,8 @@ struct SplineHit {
 // What is under `mouse` within `tolPx`: the nearest point or tangent handle (a point wins a tie), else the nearest piece of the curve.
 SplineHit spline_hit(const SplineScreen& s, Vec2 mouse, float tolPx);
 // The same for the curve alone, from a polyline already in panel pixels (the viewport's picking of a spline entity).
-SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok, const std::vector<double>& distance,
-                           bool closed, double length, Vec2 mouse, float tolPx);
+SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok,
+                           const std::vector<double>& distance, bool closed, double length, Vec2 mouse, float tolPx);
 
 // ---------------------------------------------------------------------------------------------------------------- drag
 // Where a dragged handle goes, in WORLD space. `axisDir` zero: it slides on a plane (the mouse's point on it now, `planeNow`, minus

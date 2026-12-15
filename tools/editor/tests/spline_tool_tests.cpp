@@ -1,6 +1,8 @@
 // The spline tool's maths (spline_tool_model.h): hit priority, the drag, the edits of Spline.points (tangent handles, mode, insert that
 // keeps the shape, remove, append). No window, renderer or ImGui: the projection is built here from the engine's own Mat4.
+#include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "doctest.h"
 #include "spline_tool_model.h"
@@ -15,8 +17,8 @@ ProjectFn ortho(float zoom = 10.0f) {
 }
 
 SplineCurve curve_of(const Json& points, bool closed = false, bool twoD = false) {
-    return build_spline_curve(spline_points_from_json(points, 4.0f), closed, twoD ? SplineSpace::Space2D : SplineSpace::Space3D,
-                              Vec3{0, 1, 0});
+    return build_spline_curve(spline_points_from_json(points, 4.0f), closed,
+                              twoD ? SplineSpace::Space2D : SplineSpace::Space3D, Vec3{0, 1, 0});
 }
 
 Json pt(float x, float y, float z, const char* mode = nullptr) {
@@ -53,7 +55,8 @@ TEST_CASE("spline tool: a list with an entry that has no position is not editabl
     CHECK_FALSE(spline_points_editable(Json::object(), 4.0f));
 }
 
-TEST_CASE("spline tool: the effective handles of an open curve have no arriving handle at the start nor leaving one at the end") {
+TEST_CASE("spline tool: the effective handles of an open curve have no arriving handle at the start nor leaving one at "
+          "the end") {
     const SplineCurve c = curve_of(line_points());
     const SplineHandles first = spline_effective_handles(c, 0), mid = spline_effective_handles(c, 1),
                         last = spline_effective_handles(c, 3);
@@ -70,7 +73,8 @@ TEST_CASE("spline tool: the effective handles of an open curve have no arriving 
     CHECK(spline_effective_handles(closed, 3).hasOut);
 }
 
-TEST_CASE("spline tool: a point wins over the curve under it, a tangent handle over the curve, and a miss hits nothing") {
+TEST_CASE(
+    "spline tool: a point wins over the curve under it, a tangent handle over the curve, and a miss hits nothing") {
     Json p = line_points();
     p[1]["mode"] = "bezier";
     p[1]["tangentIn"] = Json::array({-3, 0, 0});
@@ -113,7 +117,8 @@ TEST_CASE("spline tool: a piece with an end behind the camera is neither drawn n
     CHECK(spline_hit(s, ortho()(Vec3{5, 0, 0}), 5.0f).kind == SplineHitKind::Curve);
 }
 
-TEST_CASE("spline tool: dragging on a plane moves by the mouse's travel, along an axis by the screen distance, and 2D keeps z") {
+TEST_CASE("spline tool: dragging on a plane moves by the mouse's travel, along an axis by the screen distance, and 2D "
+          "keeps z") {
     const ProjectFn project = ortho();
     Vec3 w = spline_drag_world(project, Vec3{1, 2, 3}, Vec3{1, 2, 3}, Vec3{4, 6, 3}, Vec3{}, Vec2{}, Vec2{}, false);
     CHECK(near_v(w, Vec3{4, 6, 3}));
@@ -133,11 +138,13 @@ TEST_CASE("spline tool: set_position writes the position and nothing else, and 2
     CHECK(np[1]["roll"] == 12);
     CHECK(np[1]["mode"] == "corner");
     CHECK(p[1]["position"] == Json::array({10, 0, 0}));  // the input is never changed
-    const Json flat = spline_set_position(Json::array({Json{{"position", Json::array({0, 0})}}}), 0, Vec3{1, 2, 9}, true);
+    const Json flat =
+        spline_set_position(Json::array({Json{{"position", Json::array({0, 0})}}}), 0, Vec3{1, 2, 9}, true);
     CHECK(flat[0]["position"].size() == 2);
 }
 
-TEST_CASE("spline tool: dragging a tangent makes the point bezier and mirrors the other handle; Alt breaks the symmetry") {
+TEST_CASE(
+    "spline tool: dragging a tangent makes the point bezier and mirrors the other handle; Alt breaks the symmetry") {
     const Json p = line_points();
     const SplineCurve c = curve_of(p);
     const SplineHandles start = spline_effective_handles(c, 1);
@@ -211,6 +218,50 @@ TEST_CASE("spline tool: inserting on a bezier span splits it exactly") {
     }
 }
 
+TEST_CASE(
+    "spline tool: inserting next to a corner splits the span exactly, so the corner neighbour becomes a bezier point") {
+    Json p = line_points();
+    p[1]["mode"] = "corner";  // corner next to smooth points: the span between 1 and 2 is a curve, not a straight line
+    const SplineCurve c = curve_of(p);
+    int idx = -1;
+    const Json np = spline_insert_at(p, c, c.spans[1].dist0 + c.spans[1].length * 0.5, false, &idx);
+    REQUIRE(np.size() == 5);
+    CHECK(idx == 2);
+    CHECK(np[2]["mode"] == "bezier");
+    // a corner cannot hold the handle the split gives it, so keeping its mode would change the curve: it becomes bezier (a bezier point
+    // keeps a sharp turn when its two handles do not line up, and the written handle on its far side is the one it drew before)
+    CHECK(np[1]["mode"] == "bezier");
+    CHECK(np[3]["mode"] == "bezier");
+    CHECK(max_gap(c, curve_of(np)) < 0.05);
+}
+
+TEST_CASE("spline tool: the picked point belongs to one spline entity") {
+    int selected = 3;
+    std::string owner;
+    spline_select_owner(selected, owner, "a");
+    CHECK(selected == -1);  // nobody owned it: a stale index is dropped
+    CHECK(owner == "a");
+    selected = 2;
+    spline_select_owner(selected, owner, "a");
+    CHECK(selected == 2);  // the same entity keeps its pick
+    spline_select_owner(selected, owner, "b");
+    CHECK(selected == -1);  // another entity does not inherit the index
+    CHECK(owner == "b");
+    selected = 1;
+    spline_select_owner(selected, owner, "a");
+    CHECK(selected == -1);  // and going back does not bring it back
+}
+
+TEST_CASE("spline tool: the warning for a spline the tool cannot edit says how the gizmos come back") {
+    const std::string t = spline_not_editable_text();
+    CHECK(t.find("Inspector") != std::string::npos);
+    CHECK(t.find(std::to_string(kSplineMaxPoints)) != std::string::npos);
+    CHECK(t.find("transform gizmos stay off") != std::string::npos);
+    CHECK(t.find("press P") !=
+          std::string::npos);  // what Editor::spline_tool_keys does: P turns the viewport editing off
+    CHECK(t.find("W / E / R / Q") != std::string::npos);
+}
+
 TEST_CASE("spline tool: inserting on a smooth curve puts the point on the curve") {
     const Json p = line_points();
     const SplineCurve c = curve_of(p);
@@ -223,7 +274,8 @@ TEST_CASE("spline tool: inserting on a smooth curve puts the point on the curve"
     CHECK(max_gap(c, curve_of(np)) < 0.6);  // the neighbouring spans refit a little
 }
 
-TEST_CASE("spline tool: the last span of a closed curve appends its point at the end; roll is kept, a width only when a neighbour has one") {
+TEST_CASE("spline tool: the last span of a closed curve appends its point at the end; roll is kept, a width only when "
+          "a neighbour has one") {
     Json p = line_points();
     p[3]["roll"] = 20;
     p[3]["width"] = 8;

@@ -120,7 +120,8 @@ void visit_band(const Geometry& g, const Lattice& l, const TerrainSplineBand& ba
             for (int ic = 0; ic < 2; ++ic)
                 for (int ir = 0; ir < 2; ++ir) {
                     const auto p = world_at(ic ? c1 : bc, ir ? r1 : br);
-                    radius = std::max(radius, std::hypot(p.first - mid.first, p.second - mid.second));
+                    radius = std::max(radius, std::sqrt((p.first - mid.first) * (p.first - mid.first) +
+                                                        (p.second - mid.second) * (p.second - mid.second)));
                 }
             radius += 1e-3;  // float rounding of the corners
             if (band.query(mid.first, mid.second).distance - radius >= reach) continue;
@@ -244,15 +245,36 @@ void bits_clear_rect(Bits& b, int side, const TerrainRect& rect) {
 }
 
 // The masks follow the size of their planes (a plane of another size has no history of ours: nothing was touched there).
+// A splat plane of another size also has its kept originals dropped: they are tiles of the old lattice (another shape at the edges, other
+// texels), and the next capture takes the ones the re-apply needs from the plane as it is now.
 void ensure_masks(const TerrainHeights& h, TerrainSplineState& st) {
     auto fit = [](Bits& b, int& side, int want) {
-        if (side == want) return;
+        if (side == want) return false;
         side = want;
         b.assign((std::size_t(want) * std::size_t(want) + 63) / 64, 0);
+        return true;
     };
     fit(st.touchedH, st.touchedHSide, h.samples);
     const int splatSide = h.splat[0].valid() ? h.splat[0].size : (h.splat[1].valid() ? h.splat[1].size : 0);
-    fit(st.touchedS, st.touchedSSide, splatSide);
+    if (!fit(st.touchedS, st.touchedSSide, splatSide)) return;
+    std::size_t dropped = 0;
+    for (auto it = st.pristine.begin(); it != st.pristine.end();) {
+        if (it->second.plane == TerrainPlane::Heights) {
+            ++it;
+            continue;
+        }
+        st.pristineBytes -= std::min<std::uint64_t>(st.pristineBytes, it->second.before.size());
+        it = st.pristine.erase(it);
+        ++dropped;
+    }
+    if (dropped > 0)
+        FA_WARN("terrain",
+                "the splat map of a terrain with spline modifiers changed size (now {0} x {0}): the {1} kept original "
+                "tiles of the old "
+                "size were dropped; the painted layer is applied again where a modifier changes, and "
+                "terrain.apply_spline restores it "
+                "everywhere",
+                splatSide, dropped);
 }
 
 // The pristine value of one sample becomes the current one (a sample that no modifier had written yet, about to be written).
@@ -778,9 +800,9 @@ Result<TerrainSplineReport> terrain_spline_remove(World& world, Entity terrain, 
     TerrainSplineEntry* old = h.splines ? find_entry(*h.splines, spline) : nullptr;
     if (!old)
         return make_error("The spline has no modifier on this terrain.",
-                          "terrain.apply_spline adds one. Modifiers live in memory: reloading the scene or the "
-                          "terrain's heights drops them, and the "
-                          "saved ground is then the new original.");
+                          "terrain.apply_spline adds one. Modifiers live in memory and follow their spline by "
+                          "id when the scene is loaded again; only reading the terrain's heightmap from disk again "
+                          "drops them, and the ground saved there is then the new original.");
     TerrainSplineState& st = *h.splines;
     TerrainSplineReport rep;
     rep.heights = old->heights;
@@ -797,6 +819,37 @@ Result<TerrainSplineReport> terrain_spline_remove(World& world, Entity terrain, 
     world.bump_revision(terrain);
     return rep;
 }
+
+namespace {
+
+// A digest of what a refresh is about to apply: the modifiers, the bytes kept, the terrain's matrix and size, and for every changed
+// spline its id, revision and matrix (and which modifiers are gone). The same digest means the same plan, so the same refusal.
+std::uint64_t refusal_key(const World& world, const TerrainSplineState& st, const Mat4& terrainMatrix,
+                          const TerrainHeights& h, const std::vector<Entity>& gone, const std::vector<Entity>& stale) {
+    std::uint64_t k = 1469598103934665603ull;  // FNV-1a
+    auto mix = [&k](const void* data, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < n; ++i) k = (k ^ b[i]) * 1099511628211ull;
+    };
+    auto mix_u64 = [&mix](std::uint64_t v) { mix(&v, sizeof(v)); };
+    mix_u64(st.entries.size());
+    mix_u64(st.pristineBytes);
+    mix_u64(std::uint64_t(h.samples));
+    mix(terrainMatrix.m, sizeof(terrainMatrix.m));
+    for (const TerrainSplineEntry& e : st.entries) mix_u64(e.spline.bits());
+    mix_u64(gone.size());
+    for (Entity s : gone) mix_u64(s.bits());
+    mix_u64(stale.size());
+    for (Entity s : stale) {
+        mix_u64(s.bits());
+        mix_u64(world.entity_revision(s));
+        const Mat4 m = world.world_matrix(s);
+        mix(m.m, sizeof(m.m));
+    }
+    return k;
+}
+
+}  // namespace
 
 int terrain_splines_refresh(World& world) {
     int written = 0;
@@ -819,6 +872,9 @@ int terrain_splines_refresh(World& world) {
             }
         }
         if (gone.empty() && stale.empty()) continue;
+        // The budget refused this very change before: nothing it looked at moved, so planning again would only refuse again.
+        const std::uint64_t key = refusal_key(world, st, terrainMatrix, *h, gone, stale);
+        if (st.refused && st.refusedKey == key) continue;
         auto g = make_geometry(world, terrain, *world.get<Terrain3D>(terrain), *h);
         if (!g.ok()) continue;
         // Plan first, change after: the new rectangles of the stale modifiers and the area they and the vanished ones cover.
@@ -841,16 +897,21 @@ int terrain_splines_refresh(World& world) {
             join_rect(regionS, ns);
             fresh.emplace_back(nh, ns);
         }
-        // A refusal (the 256 MB budget) changes nothing, so the modifiers stay stale and the next call tries again; it is said once.
+        // A refusal (the 256 MB budget) changes nothing, so the modifiers stay stale; it is said once, and tried again only when the
+        // splines, the matrices, the modifiers or the bytes kept are not what the refusal saw.
         auto budget = check_budget(*h, st, regionH, regionS);
         if (!budget.ok()) {
             if (st.problem != budget.error().message)
                 FA_WARN("terrain", "spline modifiers of '{}' not applied: {}", world.id_of(terrain),
                         budget.error().message);
             st.problem = budget.error().message;
+            st.refused = true;
+            st.refusedKey = key;
+            ++st.refusals;
             continue;
         }
         st.problem.clear();
+        st.refused = false;
         for (Entity s : gone)
             st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(),
                                             [&](const TerrainSplineEntry& x) { return x.spline == s; }),

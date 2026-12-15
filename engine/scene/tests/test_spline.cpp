@@ -732,3 +732,23 @@ TEST_CASE(
     std::printf("spline golden hash: 0x%016llx\n", static_cast<unsigned long long>(h));
     CHECK(h == 0x5a425f36a204f78aull);
 }
+
+TEST_CASE("spline: the biggest curve (1024 points of 64 m) takes about 23 MB, the figure the docs give") {
+    std::vector<SplinePoint> pts;
+    for (int i = 0; i < kSplineMaxPoints; ++i) {
+        SplinePoint p;
+        p.position = {float(i) * 64.0f, 0.0f, 0.0f};
+        p.mode = SplineMode::Corner;
+        pts.push_back(p);
+    }
+    const SplineCurve c = build_spline_curve(pts, false, SplineSpace::Space3D, Vec3{0, 1, 0});
+    REQUIRE(c.pointCount == std::size_t(kSplineMaxPoints));
+    // the same sum as SplineRuntime::curve_bytes (a vector's capacity, which is its size here: the table is resized once)
+    const std::size_t bytes = sizeof(SplineCurve) + c.points.capacity() * sizeof(SplinePoint) +
+                              c.spans.capacity() * sizeof(SplineSpan) + c.table.capacity() * sizeof(SplineTableEntry) +
+                              c.boxes.capacity() * sizeof(SplineBox);
+    MESSAGE("table ", c.table.size(), " entries, boxes ", c.boxes.size(), ", total ", bytes, " bytes");
+    CHECK(c.table.size() <= std::size_t(kSplineMaxPoints) * 256 + 1);
+    CHECK(bytes > 22000000u);
+    CHECK(bytes < 24000000u);
+}

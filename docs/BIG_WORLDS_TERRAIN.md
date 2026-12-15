@@ -226,7 +226,8 @@ again, and the heightfield collider follows (a ray or a falling body meets the n
 its flat band and its falloff, are put back, by `terrain.remove_spline`, by an edit of the spline (a gizmo drag included)
 and by re-applying an overlapping spline: a `terrain.sculpt` or `terrain.paint` stroke made anywhere else stays, even
 inside the rectangle the spline covers (the box of the curve grown by half the width and the falloff). A stroke inside a
-band is replaced the next time that band is applied. The foliage is not re-cleared by an edit: run `terrain.apply_spline`
+band (the flat band and its falloff) is lost: the next re-apply of that band, an edit of the spline, a re-apply of an overlapping
+spline or `terrain.remove_spline` writes the modifier's ground over it. Sculpt and paint outside the bands, or take the modifier off first. The foliage is not re-cleared by an edit: run `terrain.apply_spline`
 again, which puts back what the last call removed and clears the new band.
 
 A spline that moves every frame (a `SplineFollower` on it, an animated transform or a script that edits its points) makes
@@ -234,10 +235,12 @@ its modifier apply again every frame: the cost is that of the band's samples, so
 modifier off while it moves.
 
 A modifier names its spline by id as well as by entity, so it survives a scene that is loaded again while the terrain
-keeps its heights in memory: when the entity comes back with the same id the modifier follows it, and when no entity has
-that id any more the terrain is restored. The curve's height is cut to the terrain's range (`Terrain.heightOffset` up
+keeps its heights in memory (a scene reload, Play and Stop, an editor undo): when the entity comes back with the same id the
+modifier follows it, and when no entity has that id any more the terrain is restored. Only reading the terrain's heightmap from
+disk again drops the modifiers. If the splat map of a terrain with modifiers changes size, the kept original texels of the old
+size are dropped (a warning says so) and the painted layer is applied again where a modifier changes. The curve's height is cut to the terrain's range (`Terrain.heightOffset` up
 to `heightOffset + heightScale`): the result's `clamped` counts the samples cut and `warnings` says so. A re-apply that
-would pass the 256 MB of kept original samples changes nothing, is logged once and is tried again on every frame.
+would pass the 256 MB of kept original samples changes nothing and is logged once. It is tried again only when something it looked at changes: the spline or a matrix moves again, a modifier is added or removed (`terrain.remove_spline` frees kept samples), not on every frame.
 
 Limits:
 

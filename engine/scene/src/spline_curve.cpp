@@ -247,20 +247,20 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
     }
 
     // the tangents: the derivative, or where it vanishes the chord next to the entry, or the entry before
-    std::vector<V> tan(total);
+    std::vector<V> tangents(total);
     std::vector<char> has(total, 0);
     for (std::size_t k = 0; k < total; ++k) {
         const SplineTableEntry& en = c.table[k];
         V d = bezier_derivative(c.spans[en.span], en.t);
         if (c.twoD) d.z = 0.0;
         if (length_of(d) > kTinyLength) {
-            tan[k] = d / length_of(d);
+            tangents[k] = d / length_of(d);
             has[k] = 1;
         } else {
             V ch = k + 1 < total ? to_v(c.table[k + 1].pos) - to_v(en.pos) : V{};
             if (length_of(ch) <= kTinyLength && k > 0) ch = to_v(en.pos) - to_v(c.table[k - 1].pos);
             if (length_of(ch) > kTinyLength) {
-                tan[k] = ch / length_of(ch);
+                tangents[k] = ch / length_of(ch);
                 has[k] = 1;
             }
         }
@@ -272,10 +272,10 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
                 firstSet = k;
                 break;
             }
-        const V start = firstSet < total ? tan[firstSet] : V{1.0, 0.0, 0.0};
+        const V start = firstSet < total ? tangents[firstSet] : V{1.0, 0.0, 0.0};
         for (std::size_t k = 0; k < total; ++k) {
-            if (!has[k]) tan[k] = k > 0 ? tan[k - 1] : start;
-            if (k < firstSet) tan[k] = start;
+            if (!has[k]) tangents[k] = k > 0 ? tangents[k - 1] : start;
+            if (k < firstSet) tangents[k] = start;
         }
     }
 
@@ -284,20 +284,21 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
     if (!c.twoD) {
         V ref = to_v(upIn);
         ref = unit_or(ref, V{0.0, 1.0, 0.0});
-        up[0] = start_up(tan[0], ref);
+        up[0] = start_up(tangents[0], ref);
         for (std::size_t k = 0; k + 1 < total; ++k)
-            up[k + 1] = carry_frame(to_v(c.table[k].pos), tan[k], up[k], to_v(c.table[k + 1].pos), tan[k + 1]);
+            up[k + 1] =
+                carry_frame(to_v(c.table[k].pos), tangents[k], up[k], to_v(c.table[k + 1].pos), tangents[k + 1]);
         if (c.closed && c.length > kTinyLength) {
             // the frame came back turned by phi about the tangent: spread -phi over the arc length so the ends meet
-            const V t0 = tan[0];
+            const V t0 = tangents[0];
             const V nEnd = unit_or(up[total - 1] - t0 * dot(up[total - 1], t0), up[0]);
             const double phi = det::f64::atan2(dot(cross(nEnd, up[0]), t0), dot(nEnd, up[0]));
             for (std::size_t k = 0; k < total; ++k)
-                up[k] = rotate_about(up[k], tan[k], phi * (c.table[k].dist / c.length));
+                up[k] = rotate_about(up[k], tangents[k], phi * (c.table[k].dist / c.length));
         }
     }
     for (std::size_t k = 0; k < total; ++k) {
-        c.table[k].tangent = to_vec3(tan[k]);
+        c.table[k].tangent = to_vec3(tangents[k]);
         c.table[k].up = to_vec3(up[k]);
     }
     build_boxes(c);

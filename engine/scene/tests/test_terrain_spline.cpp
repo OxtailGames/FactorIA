@@ -640,3 +640,84 @@ TEST_CASE("terrain spline: a re-apply the budget refuses changes nothing and is 
     CHECK(s.h->data == before);
     CHECK(s.h->splines->entries.size() == 1);
 }
+
+TEST_CASE("terrain spline: a refusal by the budget is not planned again until something it saw changes") {
+    Scene s(Vec3{0, 0, 0}, 257);
+    Entity road = s.spline("road", kRoadX);
+    Entity other = s.spline("other", kRoadZ);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, other, flatten()).ok());
+    const std::vector<std::uint16_t> shaped = s.h->data;
+    TerrainSplineState& st = *s.h->splines;
+    const std::uint64_t bytes = st.pristineBytes;
+
+    st.pristineBytes = kTerrainSplineMaxPristineBytes;  // the budget is used up
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-20,4,-100],"mode":"corner"},{"position":[20,4,-100],"mode":"corner"}])");
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(st.refusals == 1);
+    for (int frame = 0; frame < 5; ++frame) CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(st.refusals == 1);  // the same spline revision, matrices and bytes: not planned again
+    CHECK(s.h->data == shaped);
+
+    // the spline changes again: that is something new, so it is tried (and refused) once more
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-20,4,-90],"mode":"corner"},{"position":[20,4,-90],"mode":"corner"}])");
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(st.refusals == 2);
+    CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(st.refusals == 2);
+
+    // a spline that moves with its transform is a change too
+    s.world.get<Transform>(road)->position.x = 3.0f;
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(st.refusals == 3);
+
+    // a modifier removed is a change: it frees kept samples, so the stale one goes through
+    st.pristineBytes = bytes;
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, other).ok());
+    CHECK(terrain_splines_refresh(s.world) == 1);
+    CHECK(st.problem.empty());
+    CHECK_FALSE(st.refused);
+}
+
+TEST_CASE("terrain spline: a splat map that changes size drops the kept originals of the old lattice") {
+    Scene s(Vec3{0, 0, 0}, 97, true);  // splat 96 x 96: tile 1 of the old lattice is 32 texels wide
+    Entity road = s.spline("road", kRoadX);
+    TerrainSplineParams p = flatten();
+    p.paintLayer = 1;
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, road, p).ok());
+    TerrainSplineState& st = *s.h->splines;
+    REQUIRE(st.touchedSSide == 96);
+
+    // the map is replaced by one of 128 x 128 texels, all layer 0
+    TerrainSplat& m = s.h->splat[0];
+    m.size = 128;
+    m.rgba.assign(std::size_t(128) * 128 * 4, 0);
+    for (std::size_t i = 0; i < m.rgba.size(); i += 4) m.rgba[i] = 255;
+    const std::vector<std::uint8_t> fresh = m.rgba;
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-30,4,0],"mode":"corner"},{"position":[30,4,0],"mode":"corner"}])");
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 1);
+    CHECK(st.touchedSSide == 128);
+    std::uint64_t bytes = 0;
+    for (const auto& [key, patch] : st.pristine) {
+        bytes += patch.before.size();
+        const int side = patch.plane == TerrainPlane::Heights ? s.h->samples : 128;
+        CHECK(patch.w ==
+              std::min(kTerrainSplineTile, side - patch.x0));  // the tile shape of the lattice it is a part of
+        CHECK(patch.h == std::min(kTerrainSplineTile, side - patch.y0));
+        CHECK(patch.before.size() ==
+              std::size_t(patch.w) * std::size_t(patch.h) * (patch.plane == TerrainPlane::Heights ? 2u : 4u));
+    }
+    CHECK(st.pristineBytes == bytes);  // the bytes counted are the bytes kept
+
+    // taking the modifier off puts back the new map's own originals, not texels of the old one
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, road).ok());
+    CHECK(s.h->splat[0].rgba == fresh);
+    CHECK(s.h->data == s.original);
+}

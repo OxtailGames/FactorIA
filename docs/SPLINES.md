@@ -3,7 +3,8 @@
 A `Spline` is a smooth curve through points. It is the base of roads, rivers, fences, rails and paths, and a
 `SplineFollower` moves an entity along one: a train on a loop, a moving platform, a patrolling guard, a camera on a rail.
 The maths lives in `fa/scene/spline.h`; everything is deterministic (no clock, no random numbers), so the same points
-give the same bits on every platform and a replay stays in sync.
+give the same bits on every platform and a replay stays in sync. The meshes built along a spline (roads, fences, cables,
+repeated pieces) are in [modeling/MODELING_SPLINES.md](modeling/MODELING_SPLINES.md).
 
 ## The `Spline` component
 
@@ -61,6 +62,19 @@ the travel direction, `up` is +Z and roll does not apply.
 Lengths are sums of small chords in double precision: within 0.3 mm on a 100 m span of radius 50 m, and about 2.5e-5 of the
 length on a span that turns a full circle. Keep a span that bends sharply short by adding a point.
 
+### Editing in the editor
+
+With a spline selected, the Inspector's "Edit points in the viewport" box (or P with the pointer over the viewport) lets you
+drag its points and tangent handles in the scene view; the transform gizmos stay off while it is on (untick it, or press P,
+W, E, R or Q, to move the whole entity). A Spline whose `points` has an entry with no usable position, or more than 1024
+entries, is not edited there: fix it in the Inspector. Ctrl+click on the curve inserts a point. Between two corners the new
+point is a corner, and between two smooth points it is a smooth point on the curve (its neighbours refit, by a few
+millimetres at most). In every other case (a corner next to a smooth point, or a bezier point on either side) keeping the
+neighbour's mode would bend the curve, so the span is split exactly instead: the new point and both neighbours become
+**bezier** points, with handles written so that the shape does not change. A neighbour that was a corner or smooth keeps
+the handle of its far side as it was drawn, but it is no longer a corner or smooth point: press M on it to change its
+mode back. The full list of inputs is in [editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md).
+
 ## `SplineFollower`
 
 Add a `SplineFollower` to the entity that moves, and set `spline` to the id of the entity that has the `Spline`:
@@ -80,7 +94,7 @@ How it runs. Every fixed step, before physics, `distance` grows by `speed * dire
 then the entity is put at the place, the spline entity's own Transform included (a spline on a moving parent carries its
 followers). The first step a follower runs (a new entity, or any follower after a scene load, a reload or a hot reload) it
 takes `startDistance` and is written there with its Transform, a teleport. `distance` and `direction` are not saved in a
-scene file, so a follower never keeps its place across a load: it starts again from `startDistance`. A follower whose `spline` is missing logs one warning and does nothing. The engine keeps the built curve of every spline in use (up to 64 curves and 256 MB of tables; a curve of 1024 points is about 21 MB; the ones idle for 10 s or asked for longest ago go first, and one used in the last two steps never does, so more splines in use than that are all kept). A
+scene file, so a follower never keeps its place across a load: it starts again from `startDistance`. A follower whose `spline` is missing logs one warning and does nothing. The engine keeps the built curve of every spline in use (up to 64 curves and 256 MB of tables; a curve of 1024 points is about 23 MB; the ones idle for 10 s or asked for longest ago go first, and one used in the last two steps never does, so more splines in use than that are all kept). A
 spline whose points change (revision) is followed on the new curve from the same `distance`.
 
 A follower with a kinematic `RigidBody3D` (or `RigidBody2D`) is moved through the body's `velocity` and `angularVelocity`

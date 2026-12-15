@@ -1,9 +1,15 @@
 // The mesh-along-a-spline kernels (model_spline.h): extrusion, repetition, cables and collision pieces.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
+#include "fa/core/log.h"
 #include "fa/scene/model_spline.h"
 
 using namespace fa;
@@ -579,4 +585,293 @@ TEST_CASE("spline_extrude: the rings depend on the curve and the sampling, never
     CHECK(ma->uvs.size() == ma->vertex_count() * 2);
     CHECK(ma->uvs[(ma->vertex_count() - 1) * 2 + 1] == doctest::Approx(float(rings.back())).epsilon(1e-5));
     CHECK(mb->uvs[1] == doctest::Approx(0.0f));
+}
+
+// ---- kernel options that had no test of their own ----------------------------------------------------------------------------------------
+
+namespace {
+
+// strip_piece turned so that its direction of travel is `axis`, its up the next axis and its side the one after (the order the
+// kernel reads them): the same strip, so every kernel result must be the same bytes as for the Z one.
+MeshData strip_along(SplineAxis axis, float len, int segs) {
+    MeshData m = strip_piece(len, segs);
+    const std::size_t ia = std::size_t(axis), iu = (ia + 2) % 3, is = (ia + 1) % 3;
+    auto turn = [&](std::vector<float>& a, std::size_t stride) {
+        for (std::size_t v = 0; v < a.size() / stride; ++v) {
+            float* q = &a[v * stride];
+            const float side = q[0], up = q[1], along = q[2];
+            q[ia] = along;
+            q[iu] = up;
+            q[is] = side;
+        }
+    };
+    turn(m.positions, 3);
+    turn(m.normals, 3);
+    turn(m.tangents, 4);
+    return m;
+}
+
+// The warnings of category "spline" logged while it lives.
+struct SplineWarnings {
+    std::shared_ptr<std::pair<std::mutex, std::vector<std::string>>> lines =
+        std::make_shared<std::pair<std::mutex, std::vector<std::string>>>();
+    int sink = 0;
+    SplineWarnings() {
+        auto l = lines;
+        sink = add_log_sink([l](const LogEntry& e) {
+            if (e.level != LogLevel::Warn || e.category != "spline") return;
+            std::lock_guard<std::mutex> lk(l->first);
+            l->second.push_back(e.message);
+        });
+    }
+    ~SplineWarnings() { remove_log_sink(sink); }
+    std::size_t count() const {
+        std::lock_guard<std::mutex> lk(lines->first);
+        return lines->second.size();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("spline_repeat: a piece long in X or in Y gives the bytes of the same piece long in Z") {
+    const SplineCurve c = circle(20.0f, 16);
+    const MeshData z = strip_piece(2.0f, 8);
+    for (SplineRepeatMode mode : {SplineRepeatMode::Bend, SplineRepeatMode::Place})
+        for (SplineAxis axis : {SplineAxis::X, SplineAxis::Y}) {
+            SplineRepeatOptions o;
+            o.mode = mode;
+            o.spacing = mode == SplineRepeatMode::Place ? 3.0f : 0.0f;
+            auto reference = spline_repeat(c, z, o);
+            o.axis = axis;
+            auto turned = spline_repeat(c, strip_along(axis, 2.0f, 8), o);
+            REQUIRE(reference.ok());
+            REQUIRE(turned.ok());
+            CHECK(same_bytes(*reference, *turned));
+            check_sane(*turned);
+            for (std::size_t v = 0; v < turned->vertex_count(); ++v) CHECK(vnrm(*turned, v).y > 0.99f);
+        }
+    // a flat piece has no length along Y
+    SplineRepeatOptions y;
+    y.axis = SplineAxis::Y;
+    CHECK(!spline_repeat(c, z, y).ok());  // the strip lies flat: no length along Y
+}
+
+TEST_CASE("spline_repeat: a NaN in any axis of the piece is an error, never a NaN in the mesh") {
+    const SplineCurve c = circle(20.0f, 16);
+    for (SplineAxis axis : {SplineAxis::X, SplineAxis::Y, SplineAxis::Z})
+        for (std::size_t comp = 0; comp < 3; ++comp) {
+            MeshData piece = strip_along(axis, 2.0f, 4);
+            piece.positions[7 * 3 + comp] = std::nanf("");
+            SplineRepeatOptions o;
+            o.axis = axis;
+            auto r = spline_repeat(c, piece, o);
+            INFO("axis " << int(axis) << " component " << comp);
+            REQUIRE(!r.ok());
+            CHECK(!r.error().hint.empty());
+        }
+    MeshData inf = strip_piece(2.0f, 4);
+    inf.positions[4] = INFINITY;
+    CHECK(!spline_repeat(c, inf, SplineRepeatOptions{}).ok());
+}
+
+TEST_CASE("spline_extrude: hardPoints and creaseDeg decide which corners have two normals") {
+    // a straight run of 3 rings (step 5 on 10 m): count the vertices of one ring
+    auto ring_vertices = [](const SplineExtrudeOptions& o) {
+        auto r = spline_extrude(straight(), o);
+        REQUIRE(r.ok());
+        CHECK(r->vertex_count() % 3 == 0);
+        return r->vertex_count() / 3;
+    };
+    SplineExtrudeOptions o = square();
+    o.creaseDeg = 180.0f;  // no corner turns by more than that: all smooth
+    CHECK(ring_vertices(o) == 5);
+    o.hardPoints = {2};
+    CHECK(ring_vertices(o) == 6);
+    o.hardPoints = {1, 2, 3};
+    CHECK(ring_vertices(o) == 8);
+    o.hardPoints = {0};  // the seam of a closed profile is one vertex either way
+    CHECK(ring_vertices(o) == 5);
+    o.hardPoints = {7, -1};  // out of range: ignored
+    CHECK(ring_vertices(o) == 5);
+    o.hardPoints.clear();
+    o.creaseDeg = 0.0f;  // every turn is hard
+    CHECK(ring_vertices(o) == 8);
+    o.creaseDeg = 91.0f;  // the corners of a square turn by 90 degrees: smooth
+    CHECK(ring_vertices(o) == 5);
+    o.creaseDeg = 89.0f;
+    CHECK(ring_vertices(o) == 8);
+    // smooth corner = one diagonal normal, hard corner = a normal along each wall
+    o.creaseDeg = 180.0f;
+    auto smooth = spline_extrude(straight(), o);
+    REQUIRE(smooth.ok());
+    check_sane(*smooth);
+    CHECK(std::fabs(vnrm(*smooth, 1).x) < 1e-4f);
+    CHECK(std::fabs(vnrm(*smooth, 1).y) == doctest::Approx(0.7071f).epsilon(1e-3));
+    CHECK(std::fabs(vnrm(*smooth, 1).z) == doctest::Approx(0.7071f).epsilon(1e-3));
+    o.creaseDeg = 0.0f;
+    auto hard = spline_extrude(straight(), o);
+    REQUIRE(hard.ok());
+    check_sane(*hard);
+    for (std::size_t v = 0; v < hard->vertex_count(); ++v) {
+        const Vec3 n = vnrm(*hard, v);
+        CHECK(std::max(std::fabs(n.y), std::fabs(n.z)) == doctest::Approx(1.0f).epsilon(1e-4));
+    }
+    // an open profile: the corner between two edges follows the same rule, its ends need no entry
+    SplineExtrudeOptions open = ribbon();
+    open.profile = {{-1.0f, 0.0f}, {0.0f, 0.5f}, {1.0f, 0.0f}};
+    open.creaseDeg = 180.0f;
+    CHECK(ring_vertices(open) == 3);
+    open.hardPoints = {1, 0, 2};
+    CHECK(ring_vertices(open) == 4);
+}
+
+TEST_CASE("spline_extrude: useWidth scales x only, by width / referenceWidth, and referenceWidth must be positive") {
+    const SplineCurve c =
+        curve_of({pt(0, 0, 0, SplineMode::Corner, 0, 8.0f), pt(10, 0, 0, SplineMode::Corner, 0, 8.0f)});
+    SplineExtrudeOptions o = ribbon();
+    o.profile = {{-1.0f, 0.0f}, {1.0f, 0.5f}};
+    auto plain = spline_extrude(c, o);
+    REQUIRE(plain.ok());
+    o.useWidth = true;
+    o.referenceWidth = 4.0f;
+    auto wide = spline_extrude(c, o);
+    REQUIRE(wide.ok());
+    o.referenceWidth = 8.0f;
+    auto same = spline_extrude(c, o);
+    REQUIRE(same.ok());
+    CHECK(same_bytes(*plain, *same));  // width 8 / reference 8 = 1
+    // the profile x doubled: the distance across the ring, with y (up) kept
+    auto across = [](const MeshData& m) { return length(vpos(m, 1) - vpos(m, 0)); };
+    CHECK(across(*wide) == doctest::Approx(std::sqrt(4.0f * 4.0f + 0.25f)).epsilon(1e-3));
+    CHECK(across(*plain) == doctest::Approx(std::sqrt(2.0f * 2.0f + 0.25f)).epsilon(1e-3));
+    o.referenceWidth = 0.0f;
+    CHECK(!spline_extrude(c, o).ok());
+    o.useWidth = false;  // an unused reference is not checked
+    CHECK(spline_extrude(c, o).ok());
+}
+
+TEST_CASE("spline_extrude: flipFaces turns every triangle and normal of a closed solid, caps included") {
+    SplineExtrudeOptions o = square();
+    o.caps = true;
+    auto a = spline_extrude(straight(), o);
+    o.flipFaces = true;
+    auto b = spline_extrude(straight(), o);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    check_sane(*a);
+    check_sane(*b);
+    CHECK(a->vertex_count() == b->vertex_count());
+    CHECK(a->triangle_count() == b->triangle_count());
+    CHECK(signed_volume(*a) == doctest::Approx(10.0).epsilon(1e-3));
+    CHECK(signed_volume(*b) == doctest::Approx(-10.0).epsilon(1e-3));
+    for (std::size_t v = 0; v < a->vertex_count(); ++v) {
+        CHECK(length(vpos(*a, v) - vpos(*b, v)) < 1e-6f);
+        CHECK(length(vnrm(*a, v) + vnrm(*b, v)) < 1e-4f);
+    }
+}
+
+TEST_CASE("spline_cable: the hang on a slanted chord is dropped along gravity, so its lowest point is off the middle") {
+    const Vec3 a{0, 0, 0}, b{10, 5, 0};
+    const Vec3 down{0, -1, 0};
+    for (SplineCableShape shape : {SplineCableShape::Catenary, SplineCableShape::Parabola}) {
+        // the anchors are exact, the middle hangs `sag` below the chord's middle
+        CHECK(length(spline_cable_point(a, b, 4.0f, shape, down, 0.0f) - a) < 1e-5f);
+        CHECK(length(spline_cable_point(a, b, 4.0f, shape, down, 1.0f) - b) < 1e-5f);
+        CHECK(length(spline_cable_point(a, b, 4.0f, shape, down, 0.5f) - Vec3{5.0f, 2.5f - 4.0f, 0.0f}) < 1e-4f);
+        // symmetric about the middle of the chord, measured along gravity
+        for (float s : {0.1f, 0.25f, 0.4f}) {
+            const Vec3 p = spline_cable_point(a, b, 4.0f, shape, down, s) - (a + (b - a) * s);
+            const Vec3 q = spline_cable_point(a, b, 4.0f, shape, down, 1.0f - s) - (a + (b - a) * (1.0f - s));
+            CHECK(length(p - q) < 1e-4f);
+            CHECK(p.y < 0.0f);
+            CHECK(std::fabs(p.x) < 1e-5f);
+        }
+        // the lowest point in world Y is where the chord's rise balances the drop: before the middle
+        float bestS = 0.0f, bestY = 1e9f;
+        for (int i = 0; i <= 1000; ++i) {
+            const float s = float(i) / 1000.0f;
+            const float y = spline_cable_point(a, b, 4.0f, shape, down, s).y;
+            if (y < bestY) bestY = y, bestS = s;
+        }
+        CHECK(bestS > 0.2f);
+        CHECK(bestS < 0.45f);
+        CHECK(bestY < spline_cable_point(a, b, 4.0f, shape, down, 0.5f).y - 0.1f);
+    }
+    // a parabola drops 4 s (1 - s) of the sag; a catenary of the same sag is slacker near the anchors
+    const float quarterPara =
+        (spline_cable_point(a, b, 4.0f, SplineCableShape::Parabola, down, 0.25f) - (a + (b - a) * 0.25f)).y;
+    const float quarterCat =
+        (spline_cable_point(a, b, 4.0f, SplineCableShape::Catenary, down, 0.25f) - (a + (b - a) * 0.25f)).y;
+    CHECK(quarterPara == doctest::Approx(-3.0f).epsilon(1e-4));
+    CHECK(quarterCat > -4.0f);
+    CHECK(quarterCat < -2.0f);
+    CHECK(std::fabs(quarterCat - quarterPara) > 0.05f);
+    // a slanted gravity drops along it: the offset from the chord is the gravity's direction, `sag` long, at the middle
+    const Vec3 g = normalize(Vec3{1.0f, -1.0f, 0.0f});
+    const Vec3 mid = spline_cable_point({0, 0, 0}, {10, 0, 0}, 2.0f, SplineCableShape::Catenary, g, 0.5f);
+    CHECK(length(mid - (Vec3{5, 0, 0} + g * 2.0f)) < 1e-4f);
+    // a zero gravity falls back to -Y, a negative sag to no sag
+    CHECK(length(spline_cable_point(a, b, 4.0f, SplineCableShape::Catenary, {0, 0, 0}, 0.5f) -
+                 spline_cable_point(a, b, 4.0f, SplineCableShape::Catenary, down, 0.5f)) < 1e-6f);
+    CHECK(length(spline_cable_point(a, b, -1.0f, SplineCableShape::Catenary, down, 0.5f) - Vec3{5.0f, 2.5f, 0.0f}) <
+          1e-5f);
+    // the mesh of a slanted cable: finite, and its lowest vertex is below the lower anchor by less than the sag
+    const SplineCurve slanted = curve_of({pt(0, 0, 0), pt(10, 5, 0)});
+    SplineCableOptions co;
+    co.sag = 4.0f;
+    co.radius = 0.05f;
+    co.segments = 40;
+    auto mesh = spline_cable(slanted, co);
+    REQUIRE(mesh.ok());
+    check_sane(*mesh);
+    float minY = 1e9f;
+    for (std::size_t v = 0; v < mesh->vertex_count(); ++v) minY = std::min(minY, vpos(*mesh, v).y);
+    CHECK(minY < -0.5f);
+    CHECK(minY > -4.0f);
+}
+
+TEST_CASE(
+    "spline_extrude: a cap that the outline does not enclose exactly warns, a concave one that is whole does not") {
+    auto capped = [](const std::vector<Vec2>& profile) {
+        SplineExtrudeOptions o = square();
+        o.profile = profile;
+        o.caps = true;
+        return o;
+    };
+    // an L (concave), a profile with a point in the middle of a straight edge, and a comb (many reflex corners): all filled whole
+    const std::vector<std::vector<Vec2>> whole = {{{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}},
+                                                  {{0, 0}, {1, 0}, {2, 0}, {2, 2}, {0, 2}},
+                                                  {{0, 0},
+                                                   {6, 0},
+                                                   {6, 3},
+                                                   {5, 3},
+                                                   {5, 1},
+                                                   {4, 1},
+                                                   {4, 3},
+                                                   {3, 3},
+                                                   {3, 1},
+                                                   {2, 1},
+                                                   {2, 3},
+                                                   {1, 3},
+                                                   {1, 1},
+                                                   {0, 1}}};
+    for (const auto& profile : whole) {
+        SplineWarnings w;
+        auto r = spline_extrude(straight(), capped(profile));
+        REQUIRE(r.ok());
+        check_sane(*r, false);
+        CHECK(w.count() == 0);
+    }
+    // a bow tie crosses itself: the caps cannot match the outline. The mesh is still built (finite), and the log says why
+    SplineWarnings w;
+    auto bow = spline_extrude(straight(), capped({{0, 0}, {2, 2}, {2, 0}, {0, 2}}));
+    REQUIRE(bow.ok());
+    check_sane(*bow, false);
+    CHECK(w.count() == 1);
+    // without caps the profile is not triangulated: no warning
+    SplineExtrudeOptions nocaps = capped({{0, 0}, {2, 2}, {2, 0}, {0, 2}});
+    nocaps.caps = false;
+    auto rr = spline_extrude(straight(), nocaps);
+    REQUIRE(rr.ok());
+    CHECK(w.count() == 1);
 }
