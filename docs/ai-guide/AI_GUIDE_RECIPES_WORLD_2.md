@@ -181,7 +181,7 @@ Use a `Terrain` for ground wider than a few hundred metres, where a mesh of the 
 - **Cost.** `game.render_stats` has `terrainTiles` and `terrainTriangles` (2048 per tile). A 4097 x 4097 map holds 33.5 MB of GPU texture, 33.5 MB for the CPU copy and 67 MB for the collider, 16.8 MB for a holes mask, up to 128 MB for two splat maps of 4096 x 4096, and a sculpt or a paint stroke sends only the rectangle it changed. The layer pictures are decoded off the main thread: a terrain with new layers is grey for a few frames. A GPU whose largest texture is below the map's side draws nothing and says so once (`render.supports {"feature":"terrain"}` is true on every backend; its `limits` give `maxTextureSize`, `maxArrayLayers` and `maxArrayTextureSize`). `lodQuality` trades distance for tiles: 0.5 draws a coarser terrain, 2 a finer one.
 - Full reference: `docs.read big-worlds`, section "Terrain".
 
-### 9.21.3 A lake, a river and an ocean
+#### 9.21.3 A lake, a river and an ocean
 
 One call each, all undoable and all safe to repeat (a second call updates the same water). The surface is a deterministic wave model, so `water.sample` and a `Buoyancy` agree with what is drawn.
 
