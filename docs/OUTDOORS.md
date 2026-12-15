@@ -634,7 +634,8 @@ flow.z, level)`, then two `vec4` per wave) and `engine/render/shaders/water_wave
 into the scene's Terrain with `terrain.apply_spline`; the surface is at the height of the curve. `water.add_lake
 {"position":[40,-12],"size":[60,40],"level":3.5}` makes a plane lake (it does not dig) and `water.add_ocean
 {"windSpeed":14}` the scene's one ocean. Calling a command again updates the same water (the same spline, the same ocean,
-the lake `id`). Each result has an `undo` line: `scene.destroy` the water, `terrain.remove_spline` the bed.
+the lake `id`), and what you leave out keeps its value. Each result has `undo`: command lines to run in order (destroy a new
+water and its bed modifier; put an updated one's old fields back).
 
 ## Not here yet
 

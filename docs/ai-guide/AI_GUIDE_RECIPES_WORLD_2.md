@@ -181,11 +181,11 @@ Use a `Terrain` for ground wider than a few hundred metres, where a mesh of the 
 - **Cost.** `game.render_stats` has `terrainTiles` and `terrainTriangles` (2048 per tile). A 4097 x 4097 map holds 33.5 MB of GPU texture, 33.5 MB for the CPU copy and 67 MB for the collider, 16.8 MB for a holes mask, up to 128 MB for two splat maps of 4096 x 4096, and a sculpt or a paint stroke sends only the rectangle it changed. The layer pictures are decoded off the main thread: a terrain with new layers is grey for a few frames. A GPU whose largest texture is below the map's side draws nothing and says so once (`render.supports {"feature":"terrain"}` is true on every backend; its `limits` give `maxTextureSize`, `maxArrayLayers` and `maxArrayTextureSize`). `lodQuality` trades distance for tiles: 0.5 draws a coarser terrain, 2 a finer one.
 - Full reference: `docs.read big-worlds`, section "Terrain".
 
-### 9.21.3 A lake, a river and an ocean
+#### 9.21.3 A lake, a river and an ocean
 
 One call each, all undoable and all safe to repeat (a second call updates the same water). The surface is a deterministic wave model, so `water.sample` and a `Buoyancy` agree with what is drawn.
 
 - `water.add_lake {"position":[40,-12],"size":[60,40],"level":3.5}`: a rectangle of water at a height. It does not dig: shape the ground so the basin holds it (`terrain.sculpt`).
-- `water.add_river {"spline":"river","depth":2,"falloff":8,"flowSpeed":1.5}`: needs an entity with a `Spline` (an unknown id or an entity without one is refused with the ids that have one). It adds the `Water` along the curve and carves the bed into the scene's Terrain. Draw the curve at the water level, just under the banks; `width`, `layer` (a Terrain layer painted along the bed) and `carve: false` (water only) are options.
+- `water.add_river {"spline":"river","depth":2,"falloff":8,"flowSpeed":1.5}`: needs an entity with a `Spline` (an unknown id or an entity without one is refused with the ids that have one). It adds the `Water` along the curve and carves the bed into the scene's Terrain. Draw the curve at the water level, just under the banks; `width`, `layer` (a Terrain layer painted along the bed) `carve: false` (water only) and `save: true` (write the terrain files) are options; a repeat call keeps the width, depth and falloff you leave out.
 - `water.add_ocean {"level":0,"windSpeed":14,"swellHeight":1.5}`: the scene's only sea (infinite). Land is what stands above `level`.
-- Check with `water.sample {"position":[x,y,z]}`: `covered`, `height`, `depth` and the current. Take it away with `scene.destroy` on the water (and `terrain.remove_spline` for the bed).
+- Check with `water.sample {"position":[x,y,z]}`: `covered`, `height`, `depth` and the current. To undo a call, run the command lines of its `undo` result in order.

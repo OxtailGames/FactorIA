@@ -170,9 +170,13 @@ foliage and paints a layer along the band, and `terrain.remove_spline` gives the
 the same code as `terrain.apply_spline` with `mode: "carve"` (so it stays a modifier that follows the spline). The water
 surface is at the height of the curve: draw the curve just under the banks. The bed is `depth` metres below it, `falloff`
 metres of bank blend into the ground, `layer` paints a Terrain layer along the bed, `width` overrides the spline's width
-and `carve: false` makes only the water. Calling it again on the same spline updates the river and the carve instead of
-adding a second one. `water.sample` over the curve answers `covered` with the current; `scene.destroy` the water and
-`terrain.remove_spline` take it away. See docs.read `outdoors`, "Water".
+and `carve: false` makes only the water; `save: true` writes the terrain files. `width` is 0.01 to 100 times the spline's
+width (a wrong one is refused at `/width` with the range in metres). Calling it again on the same spline updates the river
+and the carve instead of adding a second one, and what you leave out keeps its value: the width (`Water.widthScale` times
+`Spline.width`), the depth and the falloff of the bed. `water.sample` over the curve answers `covered` with the current.
+The result's `undo` is a list of command lines to run in order: for a new river `scene.destroy` and
+`terrain.remove_spline`; for an update the old Water fields and the old bed come back (a bed the spline had before the
+call is restored, never removed). See docs.read `outdoors`, "Water".
 
 ## A street of buildings
 
