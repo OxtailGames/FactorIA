@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace fa {
 
@@ -2076,6 +2077,11 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
         fr.weather2[1] = wo.kind == PrecipitationKind::Snow ? wo.precipitation : 0.0f;
         fr.weather2[2] = wo.wind.x;
         fr.weather2[3] = wo.wind.z;
+        // The roof map, only while the look has something to show (the copy is 4 KB): the shader keeps it off under a roof.
+        fr.coverActive = false;
+        if (wo.wetness > 0.0f || wo.snowCover > 0.0f || wo.puddles > 0.0f)
+            fr.coverActive =
+                weather_store(std::as_const(world)).precip.cover.export_window(fr.cover, fr.coverOx, fr.coverOz);
     }
     fr.clock = fxClock >= 0.0
                    ? fxClock

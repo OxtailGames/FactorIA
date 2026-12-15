@@ -69,7 +69,8 @@ void PrecipitationCover::record(int ix, int iz, float roofY) {
 CoverState PrecipitationCover::state_at(Vec3 p, float* roofY) const {
     if (!active_ || !std::isfinite(p.x) || !std::isfinite(p.z)) return CoverState::Unknown;
     const float fx = std::floor(p.x / kPrecipCellSize), fz = std::floor(p.z / kPrecipCellSize);
-    if (!(fx >= float(ox_) && fx < float(ox_ + kPrecipGridSide) && fz >= float(oz_) && fz < float(oz_ + kPrecipGridSide)))
+    if (!(fx >= float(ox_) && fx < float(ox_ + kPrecipGridSide) && fz >= float(oz_) &&
+          fz < float(oz_ + kPrecipGridSide)))
         return CoverState::Unknown;
     const int ix = int(fx), iz = int(fz);
     const Cell& c = cells_[std::size_t(slot_of(ix, iz))];
@@ -83,6 +84,20 @@ bool PrecipitationCover::covered_at(Vec3 p) const {
     return state_at(p, &roof) == CoverState::Covered && p.y < roof;
 }
 
+// The height exported for a cell that is not covered: below every point, so no point is under it.
+static constexpr float kOpenRoof = -1.0e30f;
+
+bool PrecipitationCover::export_window(float out[kPrecipGridSide * kPrecipGridSide], int& ox, int& oz) const {
+    if (!active_) return false;
+    for (std::size_t i = 0; i < cells_.size(); ++i) out[i] = kOpenRoof;
+    for (const Cell& c : cells_)
+        if (c.state == CoverState::Covered && std::isfinite(c.roof) && in_window(c.ix, c.iz))
+            out[std::size_t(slot_of(c.ix, c.iz))] = c.roof;
+    ox = ox_;
+    oz = oz_;
+    return true;
+}
+
 int PrecipitationCover::known_cells() const {
     int n = 0;
     for (const Cell& c : cells_)
@@ -93,7 +108,8 @@ int PrecipitationCover::known_cells() const {
 // ------------------------------------------------------------------------------------------------------------- the emitter --
 namespace {
 
-constexpr float kViewMetres = 14.0f;  // a 2D view is as tall as this many metres of the 3D look: the look scales by height / this
+constexpr float kViewMetres =
+    14.0f;  // a 2D view is as tall as this many metres of the 3D look: the look scales by height / this
 
 int kind_index(PrecipitationKind k) {
     switch (k) {
@@ -128,7 +144,7 @@ ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
     const float lenScale = is3D ? 1.0f : u;
     const float sizeScale = is3D ? 1.0f : u * 2.5f;  // a 2D drop is a few pixels, not a few centimetres of a metre view
     switch (kind) {
-        case 0:  // rain: falls at about 10 m/s (gravity over drag), thin and bluish
+        case 0:                                // rain: falls at about 10 m/s (gravity over drag), thin and bluish
             em.lifetime = is3D ? 1.6f : 1.9f;  // a 2D drop crosses the whole view
             em.gravity = Vec3{0, -30.0f * lenScale, 0};
             em.drag = 3.0f;
@@ -227,8 +243,9 @@ void update_precipitation(World& world, Vec2 design) {
     WeatherStore& store = weather_store(world);
     PrecipitationState& ps = store.precip;
     const WeatherOutput& o = store.output;
-    const Weather* base =
-        o.active && !store.base.is_null() && world.alive(store.base) ? std::as_const(world).get<Weather>(store.base) : nullptr;
+    const Weather* base = o.active && !store.base.is_null() && world.alive(store.base)
+                              ? std::as_const(world).get<Weather>(store.base)
+                              : nullptr;
     const bool on = base && base->precipitationParticles && World::type_of_or_null<ParticleEmitter>() != nullptr;
     const int kind = kind_index(o.kind);
     const bool falls = on && o.precipitation > 0.0f && kind >= 0;
@@ -282,8 +299,8 @@ void update_precipitation(World& world, Vec2 design) {
         ps.key.clear();
     }
     const PrecipitationState::Look* prefab = prefab_look(ps, *base, kind);
-    const std::string key = std::format("{}|{}|{}|{}", kind_key(kind), is3D ? "3d" : "2d", prefab ? prefab->path : std::string(),
-                                        std::lround(double(height) * 4.0));
+    const std::string key = std::format("{}|{}|{}|{}", kind_key(kind), is3D ? "3d" : "2d",
+                                        prefab ? prefab->path : std::string(), std::lround(double(height) * 4.0));
     ParticleEmitter* em = world.get<ParticleEmitter>(ps.emitter);
     if (key != ps.key) {
         if (prefab) {

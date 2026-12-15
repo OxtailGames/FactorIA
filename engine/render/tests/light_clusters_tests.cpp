@@ -521,3 +521,41 @@ TEST_CASE(
         CHECK(c.usedTexels == a.usedTexels);
     }
 }
+
+TEST_CASE("clusters: the weather look's roof map comes after the GI records, four cells to a texel") {
+    const View v = make_view(640, 360, false);
+    LightData sun;
+    sun.pos = {0.0f, 1.0f, 0.0f, 0.0f};
+    sun.color = {1.0f, 1.0f, 1.0f, 0.0f};
+    sun.rank = 0;
+    const std::vector<LightData> table{sun};
+    std::vector<float> gi(static_cast<std::size_t>(kGiRecordFloats));
+    for (std::size_t i = 0; i < gi.size(); ++i) gi[i] = float(i) + 0.5f;
+    std::vector<float> cover(static_cast<std::size_t>(kCoverCells));
+    for (std::size_t i = 0; i < cover.size(); ++i) cover[i] = float(i) * 0.25f + 1.0f;
+    // Without a map nothing is reserved.
+    LightTexture none, withGi;
+    pack_light_texture(table, 1, v.cam, nullptr, none);
+    pack_light_texture(table, 1, v.cam, nullptr, withGi, nullptr, nullptr, gi.data(), 1);
+    CHECK(none.coverBase == -1);
+    CHECK(withGi.coverBase == -1);
+    // The map alone follows the lights; with GI records it follows them.
+    LightTexture map, both;
+    pack_light_texture(table, 1, v.cam, nullptr, map, nullptr, nullptr, nullptr, 0, cover.data());
+    pack_light_texture(table, 1, v.cam, nullptr, both, nullptr, nullptr, gi.data(), 1, cover.data());
+    REQUIRE(map.coverBase >= 0);
+    CHECK(std::size_t(map.coverBase) == none.usedTexels);
+    CHECK(map.usedTexels == none.usedTexels + std::size_t(kCoverTexels));
+    REQUIRE(both.coverBase >= 0);
+    CHECK(std::size_t(both.coverBase) == withGi.usedTexels);
+    CHECK(both.giBase == withGi.giBase);
+    CHECK(both.usedTexels == withGi.usedTexels + std::size_t(kCoverTexels));
+    // Slot s is component s & 3 of texel s >> 2 of the region, as the shader reads it.
+    for (const LightTexture* t : {&map, &both})
+        for (std::size_t s = 0; s < cover.size(); ++s)
+            CHECK(t->texels[(std::size_t(t->coverBase) + (s >> 2)) * 4 + (s & 3)] == cover[s]);
+    // Everything before the map is what a view without one holds, and the texture holds the used texels.
+    for (std::size_t i = 0; i < withGi.usedTexels * 4; ++i) CHECK(both.texels[i] == withGi.texels[i]);
+    CHECK(std::size_t(both.width) * std::size_t(both.height) >= both.usedTexels);
+    CHECK(both.height == 1);  // a few lights and the map still fit one row of 1024 texels
+}

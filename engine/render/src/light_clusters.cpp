@@ -251,7 +251,7 @@ int light_texture_rows(std::size_t texels) {
 
 void pack_light_texture(const std::vector<LightData>& lights, int directional, const ClusterCamera& camera,
                         const ClusterLists* lists, LightTexture& out, const std::vector<LocalShadowRecord>* shadows,
-                        const DecalPack* decals, const float* gi, int giCount) {
+                        const DecalPack* decals, const float* gi, int giCount, const float* cover) {
     if (!lists) decals = nullptr;
     if (!gi || giCount <= 0) giCount = 0;  // the decals are found through the clusters
     if (decals && (decals->records.empty() || decals->lists.first.size() != lists->first.size())) decals = nullptr;
@@ -280,6 +280,12 @@ void pack_light_texture(const std::vector<LightData>& lights, int directional, c
     if (giCount > 0) {
         out.giBase = static_cast<long long>(out.usedTexels);
         out.usedTexels += std::size_t(giCount) * 4;
+    }
+    // The weather look's roof map after the GI records.
+    out.coverBase = -1;
+    if (cover) {
+        out.coverBase = static_cast<long long>(out.usedTexels);
+        out.usedTexels += std::size_t(kCoverTexels);
     }
     out.height = light_texture_rows(std::max<std::size_t>(out.usedTexels, 1));
     out.texels.assign(std::size_t(out.width) * std::size_t(out.height) * 4, 0.0f);
@@ -315,6 +321,10 @@ void pack_light_texture(const std::vector<LightData>& lights, int directional, c
     if (giCount > 0) {
         float* r = t + std::size_t(out.giBase) * 4;
         for (std::size_t i = 0; i < std::size_t(giCount) * std::size_t(kGiRecordFloats); ++i) r[i] = gi[i];
+    }
+    if (cover) {
+        float* r = t + std::size_t(out.coverBase) * 4;
+        for (std::size_t i = 0; i < std::size_t(kCoverCells); ++i) r[i] = cover[i];
     }
     out.uniforms = ClusterUniforms{};
     out.uniforms.info[2] = float(directional);

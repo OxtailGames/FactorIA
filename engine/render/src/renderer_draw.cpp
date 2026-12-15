@@ -3118,8 +3118,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The records of the ready realtime GI grids (renderer_gi.cpp): packed after everything else, so a frame without one is unchanged.
     const GiSystem& gis = probes.gi;
     const int giCount = int(gis.records.size() / std::size_t(kGiRecordFloats));
-    if ((lights.empty() && ctx.decals.empty() && giCount == 0) || (ctx.opaque.empty() && ctx.blended.empty()) ||
-        ctx.camPx.w < 1 || ctx.camPx.h < 1)
+    // The roof map of the weather look rides in the same texture (fa_weather3), so a frame with one goes on even with no light.
+    const bool haveCover = fr.coverActive;
+    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover) ||
+        (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
     while (directional < int(lights.size()) && lights[std::size_t(directional)].rank < 2) ++directional;
@@ -3236,7 +3238,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     LightTexture tex;
     pack_light_texture(lights, directional, cam, clustered ? &lists : nullptr, tex,
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
-                       giCount > 0 ? gis.records.data() : nullptr, giCount);
+                       giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
     ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
@@ -3248,6 +3250,12 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
         fu.fa_gi[0] = float(tex.giBase);
         fu.fa_gi[1] = float(giCount);
         fu.fa_gi[2] = fr.giCapture ? 1.0f : 0.0f;
+    }
+    if (tex.coverBase >= 0) {
+        // The roof map (mesh_common.glsl fa_shelter): the first texel of the region and the window's lowest cell.
+        fu.fa_weather3[0] = float(tex.coverBase);
+        fu.fa_weather3[1] = float(fr.coverOx);
+        fu.fa_weather3[2] = float(fr.coverOz);
     }
     const ClusterUniforms& u = tex.uniforms;
     for (int c = 0; c < 4; ++c) {
@@ -3326,6 +3334,8 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // The lights of the view: the light table and the clusters in the data texture (light_clusters.h); fa_counts.x is how many of the
     // first lights the full-shader API fa_light_count() hands over.
     fuScene.fa_counts[0] = float(std::min<std::size_t>(lights.size(), 32));
+    fuScene.fa_weather3[0] =
+        -1.0f;  // no roof map: the weather look is not kept off under a roof (upload_lights sets it, 3D lighting only)
     if (lighting3d_on())
         upload_lights(ctx);
     else

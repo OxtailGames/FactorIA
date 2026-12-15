@@ -650,6 +650,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
+    vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w = 0
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -873,6 +874,42 @@ vec2 fa_ripples(vec2 xz, float rain) {
     return d / max(r, 1.0e-4) * (sin(ring * 70.0) * fade);
 }
 
+// The roof map of the weather look (M109, docs/OUTDOORS.md "Roofs: the cover map"): the CPU's PrecipitationCover, a window of 32 x 32 cells of 1 m,
+// is in the light data texture from the texel fa_weather3.x on (four cells to a texel: ring slot (ix & 31) * 32 + (iz & 31) is component slot & 3 of
+// texel slot >> 2; the height of the roof over the cell, -1e30 = open or unknown). Read with texelFetch straight from the texture (the block that
+// declares fa_light_texel is not part of every program that has this function). 1 when a point at height y is under the roof of cell (ix, iz); a
+// cell outside the window (org = its lowest cell) is open.
+float fa_cover_cell(int ix, int iz, float y, int base, ivec2 org) {
+    if (ix < org.x || ix >= org.x + 32 || iz < org.y || iz >= org.y + 32) { return 0.0; }
+    int slot = (ix & 31) * 32 + (iz & 31);
+    int t = base + (slot >> 2);
+    vec4 v = texelFetch(sampler2D(FA_LIGHT_TEX, FA_LIGHT_SMP), ivec2(t & 1023, t >> 10), 0);
+    int c = slot & 3;
+    float roof = c == 0 ? v.x : (c == 1 ? v.y : (c == 2 ? v.z : v.w));
+    return y < roof - 0.05 ? 1.0 : 0.0;
+}
+
+// How much of the weather look a surface is spared by a roof, 0..1 (1 = under one): the fragment's position pushed 0.3 m along its geometric normal
+// (the inner face of a wall lands in the covered cell, its outer face in the open one, the floor 0.3 m above itself) is under the roof of its cell,
+// the four cells around it blended bilinearly (written out, never a loop: a texelFetch loop made the WARP of Windows lose the device) and the
+// blend sharpened with a smoothstep, so the 1 m cells do not show as steps. 0 without a map (fa_weather3.x < 0).
+float fa_shelter(vec3 geo_n) {
+    if (fa_weather3.x < 0.0) { return 0.0; }
+    vec3 p = fa_world_pos + normalize(geo_n) * 0.3;
+    vec2 q = p.xz - 0.5;
+    vec2 b = floor(q);
+    vec2 f = q - b;
+    int ix = int(b.x);
+    int iz = int(b.y);
+    int base = int(fa_weather3.x);
+    ivec2 org = ivec2(int(fa_weather3.y), int(fa_weather3.z));
+    float s00 = fa_cover_cell(ix, iz, p.y, base, org);
+    float s10 = fa_cover_cell(ix + 1, iz, p.y, base, org);
+    float s01 = fa_cover_cell(ix, iz + 1, p.y, base, org);
+    float s11 = fa_cover_cell(ix + 1, iz + 1, p.y, base, org);
+    return smoothstep(0.25, 0.75, mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y));
+}
+
 // The look of the weather on a lit surface (M109, docs/OUTDOORS.md "The weather look"): fa_weather.x is the wetness, .y the snow cover and
 // .w the puddles, all already times the draw's weatherResponse (MeshRenderer, Terrain3D), so a draw that opts out never gets here. `geo_n`
 // is the geometric normal (SurfaceInput.world_normal). Runs after surface() and the decals, so it reads the final normal. Snow lies where the
@@ -883,11 +920,17 @@ vec2 fa_ripples(vec2 xz, float rain) {
 // noise of the world x and z, no texture) is the depth: the water stands where the noise is below puddles * 0.5, so the low spots fill first
 // and half the flat ground is under water at 1. Water: albedo down by up to 45 %, no metal, roughness 0.02, the normal flattened toward up
 // and a clear coat of roughness 0.03; while it rains (fa_weather2.x > 0) the normal also gets the ripples (fa_ripples). All of them at 0
-// return at once: the surface is untouched.
+// return at once: the surface is untouched. A surface under a roof (fa_shelter) gets the three times (1 - its shelter): the ripples go with the puddles.
 void fa_apply_weather(inout Surface s, vec3 geo_n) {
     float wet = clamp(fa_weather.x, 0.0, 1.0);
     float snow = clamp(fa_weather.y, 0.0, 1.0);
     float pud = clamp(fa_weather.w, 0.0, 1.0);
+    if (wet <= 0.0 && snow <= 0.0 && pud <= 0.0) { return; }
+    // Under a roof (fa_shelter) none of it falls: the surface keeps what it has.
+    float open_sky = 1.0 - fa_shelter(geo_n);
+    wet *= open_sky;
+    snow *= open_sky;
+    pud *= open_sky;
     if (wet <= 0.0 && snow <= 0.0 && pud <= 0.0) { return; }
     float cover = snow * smoothstep(0.35, 0.75, normalize(s.normal).y);
     float porous = 1.0 - clamp(s.metallic, 0.0, 1.0);

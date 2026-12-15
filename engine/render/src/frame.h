@@ -69,6 +69,12 @@ struct Frame {
     // The rain, the snow and the wind of this frame (fa_weather2): rain rate and snow rate (weather_output().precipitation of that kind, 0..1; 0
     // for the other kind), then the steady wind's x and z in m/s. All 0 without a Weather.
     float weather2[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The roof map of the weather look (PrecipitationCover::export_window; M109): the height of the roof of each covered cell of the 32 x 32 window
+    // by ring slot (-1e30 = open), and the window's lowest cell. Only while `coverActive`: the shaders keep the wet, the snow and the puddles off
+    // under a roof. The render jobs read it from here, never from the World.
+    bool coverActive = false;
+    int coverOx = 0, coverOz = 0;
+    float cover[1024];
     double clock =
         0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and

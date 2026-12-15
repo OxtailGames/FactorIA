@@ -33,11 +33,13 @@ namespace fa {
 
 class World;
 
-inline constexpr int kPrecipGridSide = 32;       // cells along x and z
-inline constexpr float kPrecipCellSize = 1.0f;   // metres
-inline constexpr float kPrecipHeight = 12.0f;    // metres above the camera: the length of a cover ray and where 3D drops are born
-inline constexpr int kPrecipRaysPerStep = 64;    // rays cast in one fixed step
-inline constexpr int kPrecipMaxParticles = 4000; // live drops of the emitter, whatever the look says (the engine's own cap is 10000)
+inline constexpr int kPrecipGridSide = 32;      // cells along x and z
+inline constexpr float kPrecipCellSize = 1.0f;  // metres
+inline constexpr float kPrecipHeight =
+    12.0f;  // metres above the camera: the length of a cover ray and where 3D drops are born
+inline constexpr int kPrecipRaysPerStep = 64;  // rays cast in one fixed step
+inline constexpr int kPrecipMaxParticles =
+    4000;  // live drops of the emitter, whatever the look says (the engine's own cap is 10000)
 
 // What the cover map knows about one point.
 enum class CoverState : std::uint8_t { Unknown, Open, Covered };
@@ -64,6 +66,12 @@ public:
     // True when `p` is in a covered cell and below its roof. False for unknown cells.
     bool covered_at(Vec3 p) const;
 
+    // The renderer's copy of the map (the weather look stays off under a roof): out[slot] is the roof's height of the cell that lives in ring slot
+    // `slot` ((ix mod 32) * 32 + (iz mod 32), what the shader computes from a world position) when that cell is Covered and inside the window,
+    // else -1e30 (open, unknown or not in the window: no point is below it). `ox` and `oz` are the lowest cell of the window. Returns false, and leaves the outputs alone,
+    // while not active().
+    bool export_window(float out[kPrecipGridSide * kPrecipGridSide], int& ox, int& oz) const;
+
     // Tests: how many cells hold a measurement of the window now.
     int known_cells() const;
 
@@ -74,7 +82,9 @@ private:
         CoverState state = CoverState::Unknown;
     };
     static int slot_of(int ix, int iz);
-    bool in_window(int ix, int iz) const { return ix >= ox_ && ix < ox_ + kPrecipGridSide && iz >= oz_ && iz < oz_ + kPrecipGridSide; }
+    bool in_window(int ix, int iz) const {
+        return ix >= ox_ && ix < ox_ + kPrecipGridSide && iz >= oz_ && iz < oz_ + kPrecipGridSide;
+    }
 
     std::array<Cell, std::size_t(kPrecipGridSide) * std::size_t(kPrecipGridSide)> cells_{};
     bool active_ = false;
@@ -88,8 +98,8 @@ private:
 struct PrecipitationState {
     PrecipitationCover cover;
     Entity emitter = kNullEntity;
-    std::string key;           // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
-    float fullRate = 0.0f;     // particles per second at precipitation 1
+    std::string key;  // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
+    float fullRate = 0.0f;  // particles per second at precipitation 1
     // The prefab looks read so far, by kind (0 none/rain, 1 snow, 2 dust): the path they were read from and what was read.
     struct Look {
         std::string path;
