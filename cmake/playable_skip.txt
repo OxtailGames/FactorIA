@@ -445,6 +445,8 @@ case: render.probe_refresh: an on-demand probe captures again when asked, and th
 case: render.pick: lists what draws a pixel, topmost first
 # spline_follower_tests.cpp: 1 of 17 cases
 case: spline follower: a kinematic body is driven by velocity (not teleported) and carries what stands on it
+# spline_junction_tests.cpp: the playable profile has no 3D meshes or 3D physics
+file: spline_junction_tests.cpp
 # spline_mesh_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: spline_mesh_tests.cpp
 # timeline_commands_tests.cpp: 2 of 15 cases

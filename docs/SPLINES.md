@@ -133,6 +133,18 @@ distances stay in the spline's own metres.
 
 Errors name the entity that has no Spline, with the entities that do.
 
+### `spline.connect`
+
+Changes the scene (the rest of this list does not): `spline.connect {splines, point?, maxMove?, cornerRadius?, id?}` moves one end of each of
+2 to 6 splines to one point and adds an entity with a `SplineJunction` that names them; the engine then builds the surface and cuts the roads back
+(docs/modeling/MODELING_SPLINES.md, "Junctions"). `splines` is a list of ids or names, or of `{"spline", "end": "start" | "end" | "auto"}`;
+`auto` (default) takes the end nearest to `point`. Without `point` every end must be named and the point is their mean. An end that is farther
+than `maxMove` metres (default 20) from the point is refused, as is a closed spline, one without points, the same end twice, and an end that
+already meets another junction; each error says which entry (a JSON pointer), why and what to do, and a wrong name gets "did you mean". Nothing is
+changed when a call is refused. Result: `{junction, point, arms: [{spline, end, moved}]}`. Example:
+`spline.connect {"splines":[{"spline":"north","end":"end"},"east","west"],"point":[0,0,0]}`. A cable's sag and a collider for every N metres
+are options of `SplineMesh` (`cableShape`, `sag`, `collider: "segments"`).
+
 A spline can also shape the terrain: `terrain.apply_spline` flattens it for a road or carves a river bed, clears the
 foliage and paints a layer along the band, and `terrain.remove_spline` gives the ground back
 ([Terrain under a spline](BIG_WORLDS_TERRAIN.md#terrain-under-a-spline)).

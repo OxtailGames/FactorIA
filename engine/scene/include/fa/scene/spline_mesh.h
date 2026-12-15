@@ -20,11 +20,13 @@ namespace fa {
 
 enum class SplineMeshKind : std::int32_t { Extrude, Repeat, Cable };
 enum class SplineMeshRepeatMode : std::int32_t { Bend, Place };
-enum class SplineMeshCollider : std::int32_t { None, Mesh, Pieces };
+enum class SplineMeshCollider : std::int32_t { None, Mesh, Pieces, Segments };
 enum class SplineMeshWidth : std::int32_t { Auto, On, Off };
 
 inline constexpr int kSplineMeshMaxPieces =
     64;  // SplineMesh collider "pieces": at most this many convex pieces per component
+inline constexpr int kSplineMeshMaxSegments =
+    128;  // collider "segments": at most this many mesh colliders per component
 
 struct SplineMesh {
     bool enabled = true;
