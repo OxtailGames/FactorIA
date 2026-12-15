@@ -143,9 +143,16 @@ an entity name that is not in the scene suggests the closest one.
   `color` and `castShadows` of the `SplineMesh` (and `lods` and `lodMode` when `lods` was asked). It keeps its `Spline`. The scene is
   written last: when the bake fails nothing in the scene changes. A second run finds the entity already drawing the model and changes
   nothing (`alreadyReplaced`). A `SplineMesh` whose `spline` names another entity is not replaced (the mesh is in the space of that
-  entity), and a prefab instance is not edited (bake the entity in the prefab).
+  entity), and a prefab instance is not edited (bake the entity in the prefab). An entity that already has a `MeshRenderer` of another mesh
+  is refused (`existing_mesh_renderer`) before anything is written, and a road that a `SplineJunction` trims is refused too
+  (`junction_trim`, with the pointer of the arm): the junction would stop trimming the baked model, so bake without `replace` or remove
+  the junction first.
+- Junctions: without `replace`, a road end that an enabled `SplineJunction` of the same scene file trims is baked trimmed, exactly as the
+  live mesh (`rangeStart` and `rangeEnd` of the node carry the trim). A junction inside a prefab instance is not seen.
 - `collider`: `"mesh"` (with `replace`) adds a static `RigidBody3D` and a `Collider3D` with shape `mesh` on the baked `.glb`; one the entity
-  already has is kept. Convex `pieces` colliders are not baked: fit one to the model with `model.game_ready`.
+  already has is kept. Without `collider`, a `SplineMesh` whose collider was `mesh` or `segments` gets `mesh` (the result has a note), and
+  one whose collider is lost (`pieces`, or `"none"` asked) gets a warning; a body that is not static gets a warning too, since a mesh
+  collider only works on a static body. Convex `pieces` colliders are not baked: fit one to the model with `model.game_ready`.
 - `dryRun`: checks the document, builds it and returns the vertex and triangle counts; nothing is written, not the document, the `.glb` or
   the scene. `overwrite` replaces an existing document and `.glb`.
 
