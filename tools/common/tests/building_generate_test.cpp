@@ -124,7 +124,8 @@ TEST_CASE("building.generate: a footprint that crosses itself is refused with it
     CHECK(has(r.error.dump(), "/nodes/0/windowHeight"));
 }
 
-TEST_CASE("building.generate: a footprint with a roof other than flat on an L gets a warning, parts take their materials") {
+TEST_CASE(
+    "building.generate: a footprint with a roof other than flat on an L gets a warning, parts take their materials") {
     BuildingProject p;
     Json l = kHouse;
     l["footprint"] = {{0, 0}, {8, 0}, {8, 4}, {4, 4}, {4, 8}, {0, 8}};
@@ -165,4 +166,31 @@ TEST_CASE("building.generate: model.variants draws other buildings from the knob
         CHECK((roof == "flat" || roof == "gabled" || roof == "shed"));
     }
     CHECK(seen.size() == r["variants"].size());
+}
+
+TEST_CASE(
+    "building.generate: knob ranges follow the operation, so any value it accepts is written and variants stay valid") {
+    BuildingProject p;
+    Json tall = kHouse;
+    tall["floors"] = 20;
+    tall["floorHeight"] = 7.5;
+    tall["roofPitch"] = 70;
+    tall["seed"] = 123456;
+    tall["windowSpacing"] = 8;
+    p.ok("building.generate", tall);
+
+    Json wide = kHouse;
+    wide["path"] = "assets/models/wide.model.json";
+    wide["windowWidth"] = 1.5;
+    wide["windowSpacing"] = 1.8;
+    wide["footprint"] = {{0, 0}, {14, 0}, {14, 8}, {0, 8}};
+    p.ok("building.generate", wide);
+
+    for (const char* path : {"assets/models/house.model.json", "assets/models/wide.model.json"}) {
+        for (const char* knob : {"floorHeight", "windowSpacing"}) {
+            const Json r = p.ok("model.variants",
+                                {{"path", path}, {"count", 24}, {"seed", 11}, {"dryRun", true}, {"vary", {knob}}});
+            CHECK(r["variants"].size() >= 2);
+        }
+    }
 }

@@ -256,7 +256,8 @@ TEST_CASE("building: the knobs of the shape change the output") {
     CHECK(build(p).windows < thick.windows);
 }
 
-TEST_CASE("building: a clockwise footprint gives the same building, and `door` counts the edges as the points were written") {
+TEST_CASE(
+    "building: a clockwise footprint gives the same building, and `door` counts the edges as the points were written") {
     ModelBuildingParams ccw = rect_params();
     ccw.roof = BuildingRoof::Flat;
     ccw.door = 1;  // the wall from (8, 0) to (8, 6)
@@ -301,7 +302,8 @@ TEST_CASE("building: floor slabs add closed solids inside, and uvs are in metres
         const std::uint32_t a = r.mesh.indices[t * 3], b = r.mesh.indices[t * 3 + 1];
         const Vec3 pa = r.mesh.positions[a], pb = r.mesh.positions[b];
         if (std::fabs(pa.y - pb.y) < 1e-4f && std::fabs(pa.x - pb.x) > 0.5f) {
-            CHECK(std::fabs(r.mesh.uvs[a].x - r.mesh.uvs[b].x) == doctest::Approx(std::fabs(pa.x - pb.x)).epsilon(0.001));
+            CHECK(std::fabs(r.mesh.uvs[a].x - r.mesh.uvs[b].x) ==
+                  doctest::Approx(std::fabs(pa.x - pb.x)).epsilon(0.001));
             break;
         }
     }
@@ -327,9 +329,11 @@ TEST_CASE("building: the footprint and the sizes are checked, each with the fix"
 
     CHECK(model_building_footprint_problem({{0, 0}, {1, 0}}).message.find("3 to 64") != std::string::npos);
     CHECK_FALSE(model_building_footprint_problem({{0, 0}, {1, 0}, {2, 0}}).message.empty());
-    CHECK(model_building_footprint_problem({{0, 0}, {1, 0}, {1, 0}, {0, 1}}).message.find("same place") != std::string::npos);
+    CHECK(model_building_footprint_problem({{0, 0}, {1, 0}, {1, 0}, {0, 1}}).message.find("same place") !=
+          std::string::npos);
     CHECK(model_building_footprint_problem({{0, 0}, {4, 0}, {4, 4}, {0, 4}}).message.empty());
-    CHECK(model_building_footprint_problem({{0, 0}, {4, 0}, {2, 0}, {2, 4}}).message.find("overlap") != std::string::npos);
+    CHECK(model_building_footprint_problem({{0, 0}, {4, 0}, {2, 0}, {2, 4}}).message.find("overlap") !=
+          std::string::npos);
 
     p = rect_params(1.0f, 6);
     p.wallThickness = 0.6f;

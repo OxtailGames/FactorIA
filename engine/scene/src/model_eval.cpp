@@ -267,7 +267,16 @@ bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMe
     q.floorHeight = f(p, "floorHeight");
     q.wallThickness = f(p, "wallThickness");
     const std::string roof = p["roof"].get<std::string>();
-    q.roof = roof == "flat" ? BuildingRoof::Flat : roof == "shed" ? BuildingRoof::Shed : BuildingRoof::Gabled;
+    if (roof == "flat")
+        q.roof = BuildingRoof::Flat;
+    else if (roof == "shed")
+        q.roof = BuildingRoof::Shed;
+    else if (roof == "gabled")
+        q.roof = BuildingRoof::Gabled;
+    else {
+        fail(eval, n, "unknown roof '" + roof + "'", "Use \"flat\", \"gabled\" or \"shed\".");
+        return false;
+    }
     q.roofPitch = f(p, "roofPitch");
     q.roofOverhang = f(p, "roofOverhang");
     q.parapet = f(p, "parapet");

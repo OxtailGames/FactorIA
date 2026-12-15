@@ -6,7 +6,8 @@
 // and neighbouring walls share their corner vertices; the first and last band of a face (against the ground, the roof, the floor and the
 // ceiling) are zig-zag strips from the two corners to the grid line, so the polygons that close the shell need only the corners. Panes, the
 // door leaf, sills, upper floor slabs and a sloped roof are separate closed solids that touch the body. A new roof kind is a function next
-// to `build_gabled` that takes the Frame of the rectangle (or of any footprint a later kind supports) and fills the Out.
+// to `roof_gabled` / `roof_shed` / `roof_flat` that takes the RectFrame of the rectangle (or of any footprint a later kind supports) and
+// fills the Out; `model_building` picks it by `BuildingRoof`.
 //
 // Deterministic: + - * / and sqrt on floats, fa::det::sin_cos for the pitch, an integer hash of (seed, wall, storey, window) for the
 // blind windows, and nothing else.
@@ -21,9 +22,9 @@ namespace fa {
 
 namespace {
 
-constexpr float kSlab = 0.2f;        // the ground slab and the ceiling slab, metres
-constexpr float kFloorSlab = 0.15f;  // an optional upper floor slab
-constexpr float kDoorStep = 0.05f;   // the door's threshold above the floor of the ground storey
+constexpr float kSlab = 0.2f;          // the ground slab and the ceiling slab, metres
+constexpr float kFloorSlab = 0.15f;    // an optional upper floor slab
+constexpr float kDoorStep = 0.05f;     // the door's threshold above the floor of the ground storey
 constexpr float kWindowMargin = 0.3f;  // wall left between a window or the door and the corner of its wall
 constexpr float kMerge = 1e-5f;        // grid lines closer than this are one line
 
@@ -58,7 +59,8 @@ std::string simple_problem(const std::vector<Vec2>& p) {
     for (std::size_t i = 0; i < n; ++i) {
         const Vec2 prev = p[(i + n - 1) % n], cur = p[i], next = p[(i + 1) % n];
         if (orient(prev, cur, next) == 0 &&
-            (double(prev.x) - cur.x) * (double(next.x) - cur.x) + (double(prev.y) - cur.y) * (double(next.y) - cur.y) > 0)
+            (double(prev.x) - cur.x) * (double(next.x) - cur.x) + (double(prev.y) - cur.y) * (double(next.y) - cur.y) >
+                0)
             return std::format("point {} doubles back along the edge before it (edges {} and {} overlap)", i,
                                (i + n - 1) % n, i);
     }
@@ -110,7 +112,9 @@ struct Out {
     void strip(BuildingSlot slot, const Chain& A, const Chain& B, Vec3 hint, const Proj* pr = nullptr) {
         std::size_t i = 0, j = 0;
         while (i + 1 < A.size() || j + 1 < B.size()) {
-            const bool advanceA = i + 1 >= A.size() ? false : j + 1 >= B.size() ? true : A[i + 1].first <= B[j + 1].first;
+            const bool advanceA = i + 1 >= A.size()   ? false
+                                  : j + 1 >= B.size() ? true
+                                                      : A[i + 1].first <= B[j + 1].first;
             if (advanceA) {
                 tri(slot, A[i].second, A[i + 1].second, B[j].second, hint, pr);
                 ++i;
@@ -125,7 +129,8 @@ struct Out {
         std::vector<Vec2> flat;
         for (const Vec3& p : pts) flat.push_back({p.x, p.z});
         const auto idx = triangulate_polygon(flat, {});
-        for (std::size_t k = 0; k + 2 < idx.size(); k += 3) tri(slot, pts[idx[k]], pts[idx[k + 1]], pts[idx[k + 2]], hint, pr);
+        for (std::size_t k = 0; k + 2 < idx.size(); k += 3)
+            tri(slot, pts[idx[k]], pts[idx[k + 1]], pts[idx[k + 2]], hint, pr);
     }
 };
 
@@ -267,10 +272,80 @@ void emit_panel(Out& o, const Panel& pn, const std::vector<float>& xs, const std
 
 // Roof kinds: each builds a closed solid on the walls' top (y = H) over the rectangle `fr`.
 struct RectFrame {
-    Vec3 C;        // centre, y = 0
-    Vec3 u, w;     // unit axes: u along the long side, w across (w = the outward normal of the first long edge)
-    float a, b;    // side lengths along u and w
+    Vec3 C;      // centre, y = 0
+    Vec3 u, w;   // unit axes: u along the long side, w across (w = the outward normal of the first long edge)
+    float a, b;  // side lengths along u and w
 };
+
+// The roof kinds. A sloped one is a wedge on the walls' top (y = H); `flush` (no overhang) leaves out its foot and the walls' top cap so the
+// shell stays closed.
+void roof_flat(Out& o, const Ring& ring, const std::vector<Vec3>& Q, const std::vector<float>& sa,
+               const std::vector<float>& sb, const std::vector<Vec3>& qH, const std::vector<Vec3>& atH, float H,
+               float parapet) {
+    const Vec3 up(0, 1, 0);
+    const std::size_t n = Q.size();
+    if (parapet > 0) {
+        for (std::size_t e = 0; e < n; ++e) {
+            const std::size_t e1 = (e + 1) % n;
+            const Vec3 t0(0, H + parapet, 0);
+            Chain A = {{0, ring.P[e] + t0}, {ring.L[e], ring.P[e1] + t0}};
+            Chain B = {{sa[e], Q[e] + t0}, {sb[e], Q[e1] + t0}};
+            o.strip(BuildingSlot::Trim, A, B, up);
+            o.quad(BuildingSlot::Wall, qH[e], qH[e1], Q[e1] + t0, Q[e] + t0, ring.nrm[e] * -1.0f);
+        }
+        o.cap(BuildingSlot::Roof, qH, up);
+    } else {
+        o.cap(BuildingSlot::Roof, atH, up);
+    }
+}
+
+void roof_gabled(Out& o, const RectFrame& rf, float H, float overhang, float pitch, const std::vector<Vec3>& atH) {
+    const Vec3 up(0, 1, 0);
+    const float oh = std::max(overhang, 0.0f);
+    const bool flush = oh < 1e-6f;
+    const float A = 0.5f * rf.a + oh, B = 0.5f * rf.b + oh;
+    float sp, cp;
+    det::sin_cos(radians(std::clamp(pitch, 1.0f, 75.0f)), sp, cp);
+    const Vec3 C = rf.C + Vec3(0, H, 0);
+    const float h = B * (sp / cp);
+    const Vec3 E1 = C + rf.u * A + rf.w * B, E2 = C - rf.u * A + rf.w * B, E3 = C - rf.u * A - rf.w * B,
+               E4 = C + rf.u * A - rf.w * B;
+    const Vec3 R1 = C + rf.u * A + Vec3(0, h, 0), R2 = C - rf.u * A + Vec3(0, h, 0);
+    const Vec3 nP = rf.w * sp + up * cp, nM = rf.w * -sp + up * cp;
+    const Proj prP{rf.u, normalize(rf.w * cp - up * sp)};  // v grows down the slope
+    const Proj prM{rf.u, normalize(rf.w * -cp - up * sp)};
+    o.quad(BuildingSlot::Roof, E1, E2, R2, R1, nP, &prP);
+    o.quad(BuildingSlot::Roof, E3, E4, R1, R2, nM, &prM);
+    o.tri(BuildingSlot::Roof, E1, E4, R1, rf.u);
+    o.tri(BuildingSlot::Roof, E2, E3, R2, rf.u * -1.0f);
+    if (!flush) {
+        o.quad(BuildingSlot::Roof, E1, E2, E3, E4, up * -1.0f);
+        o.cap(BuildingSlot::Wall, atH, up);
+    }
+}
+
+void roof_shed(Out& o, const RectFrame& rf, float H, float overhang, float pitch, const std::vector<Vec3>& atH) {
+    const Vec3 up(0, 1, 0);
+    const float oh = std::max(overhang, 0.0f);
+    const bool flush = oh < 1e-6f;
+    const float A = 0.5f * rf.a + oh, B = 0.5f * rf.b + oh;
+    float sp, cp;
+    det::sin_cos(radians(std::clamp(pitch, 1.0f, 75.0f)), sp, cp);
+    const Vec3 C = rf.C + Vec3(0, H, 0);
+    const float rise = 2.0f * B * (sp / cp);
+    const Vec3 L1 = C + rf.u * A + rf.w * B, L2 = C - rf.u * A + rf.w * B;
+    const Vec3 B1 = C + rf.u * A - rf.w * B, B2 = C - rf.u * A - rf.w * B;
+    const Vec3 Hh1 = B1 + Vec3(0, rise, 0), Hh2 = B2 + Vec3(0, rise, 0);
+    const Proj prS{rf.u, normalize(rf.w * cp - up * sp)};
+    o.quad(BuildingSlot::Roof, L1, L2, Hh2, Hh1, rf.w * sp + up * cp, &prS);
+    o.quad(BuildingSlot::Roof, B1, B2, Hh2, Hh1, rf.w * -1.0f);
+    o.tri(BuildingSlot::Roof, L1, B1, Hh1, rf.u);
+    o.tri(BuildingSlot::Roof, L2, B2, Hh2, rf.u * -1.0f);
+    if (!flush) {
+        o.quad(BuildingSlot::Roof, L1, L2, B2, B1, up * -1.0f);
+        o.cap(BuildingSlot::Wall, atH, up);
+    }
+}
 
 }  // namespace
 
@@ -278,17 +353,19 @@ struct RectFrame {
 
 Error model_building_footprint_problem(const std::vector<Vec2>& fp) {
     if (fp.size() < 3 || fp.size() > std::size_t(kBuildingMaxFootprint))
-        return make_error(std::format("a footprint needs 3 to {} points, it has {}", kBuildingMaxFootprint, fp.size()),
-                          "Give the corners of the building in order round it, [x, z] in metres, e.g. [[0,0],[8,0],[8,6],[0,6]].");
+        return make_error(
+            std::format("a footprint needs 3 to {} points, it has {}", kBuildingMaxFootprint, fp.size()),
+            "Give the corners of the building in order round it, [x, z] in metres, e.g. [[0,0],[8,0],[8,6],[0,6]].");
     for (std::size_t i = 0; i < fp.size(); ++i)
         if (length(fp[(i + 1) % fp.size()] - fp[i]) < 1e-3f)
             return make_error(std::format("footprint points {} and {} are in the same place", i, (i + 1) % fp.size()),
                               "Remove the repeated point.");
     const std::string why = simple_problem(fp);
     if (!why.empty())
-        return make_error("the footprint is not a simple outline: " + why,
-                          "No edge may cross or touch another. Put the points in order round the building (clockwise or "
-                          "anticlockwise, both work), without visiting a place twice.");
+        return make_error(
+            "the footprint is not a simple outline: " + why,
+            "No edge may cross or touch another. Put the points in order round the building (clockwise or "
+            "anticlockwise, both work), without visiting a place twice.");
     if (std::fabs(area_of(fp)) < 1e-3)
         return make_error("the footprint has no area (its points are on a line)",
                           "Give at least three corners that are not in a straight line.");
@@ -308,19 +385,20 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
     const bool reversed = area_of(pts) < 0;
     if (reversed) std::reverse(pts.begin(), pts.end());
     std::vector<int> orig(n);  // the edge numbering of the document, for `door`
-    for (std::size_t e = 0; e < n; ++e)
-        orig[e] = reversed ? int((n + n - 2 - e) % n) : int(e);
+    for (std::size_t e = 0; e < n; ++e) orig[e] = reversed ? int((n + n - 2 - e) % n) : int(e);
     std::vector<Vec3> corners;
     for (const Vec2& q : pts) corners.push_back({q.x, 0, q.y});
     Ring ring;
-    if (!make_ring(corners, ring)) return make_error("a footprint edge is shorter than 0.1 mm", "Remove the repeated point.");
+    if (!make_ring(corners, ring))
+        return make_error("a footprint edge is shorter than 0.1 mm", "Remove the repeated point.");
     std::vector<Vec3> Q;
     if (!inset_ring(ring, t, Q))
-        return make_error(std::format("wallThickness {} m is too large for this footprint: the inside outline turns over or crosses "
-                                      "itself",
-                                      t),
-                          "Lower `wallThickness` (the shortest wall or the narrowest part of the footprint must stay wider than "
-                          "twice the thickness), or draw a bigger footprint.");
+        return make_error(
+            std::format("wallThickness {} m is too large for this footprint: the inside outline turns over or crosses "
+                        "itself",
+                        t),
+            "Lower `wallThickness` (the shortest wall or the narrowest part of the footprint must stay wider than "
+            "twice the thickness), or draw a bigger footprint.");
     std::vector<float> sa(n), sb(n);
     for (std::size_t i = 0; i < n; ++i) {
         sa[i] = dot(Q[i] - ring.P[i], ring.d[i]);
@@ -339,10 +417,10 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
     BuildingRoof roofKind = p.roof;
     if (wantSloped && !rect) {
         roofKind = BuildingRoof::Flat;
-        res.warnings.push_back(std::format(
-            "the footprint has {} corners or angles that are not square, and a {} roof is built only on a rectangle: the roof is flat "
-            "(with a parapet of {} m). Use a rectangle, or roof \"flat\".",
-            n, p.roof == BuildingRoof::Gabled ? "gabled" : "shed", p.parapet));
+        res.warnings.push_back(std::format("the footprint has {} corners or angles that are not square, and a {} roof "
+                                           "is built only on a rectangle: the roof is flat "
+                                           "(with a parapet of {} m). Use a rectangle, or roof \"flat\".",
+                                           n, p.roof == BuildingRoof::Gabled ? "gabled" : "shed", p.parapet));
     }
     res.roof = roofKind;
     const bool sloped = roofKind != BuildingRoof::Flat;
@@ -366,9 +444,10 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         for (std::size_t e = 0; e < n; ++e)
             if (orig[e] == p.door) doorEdge = int(e);
         if (doorEdge < 0)
-            return make_error(std::format("door {} is not an edge of the footprint (it has {} edges, 0 to {})", p.door, n, n - 1),
-                              "`door` is the number of the footprint point where the wall starts: edge k runs from point k to "
-                              "point k+1. Use -1 for no door.");
+            return make_error(
+                std::format("door {} is not an edge of the footprint (it has {} edges, 0 to {})", p.door, n, n - 1),
+                "`door` is the number of the footprint point where the wall starts: edge k runs from point k to "
+                "point k+1. Use -1 for no door.");
     }
     std::vector<float> rowSet = {0, floorY, yc, Htop};
     float doorC = 0;
@@ -378,10 +457,12 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         const bool hasDoor = int(e) == doorEdge;
         if (hasDoor) {
             if (hi - lo < p.doorWidth)
-                return make_error(std::format("the wall with the door (edge {}) leaves {:.2f} m for it between its corners, the door is "
-                                              "{} m wide",
-                                              p.door, std::max(hi - lo, 0.0f), p.doorWidth),
-                                  "Lower `doorWidth`, pick a longer wall with `door`, or lower `wallThickness`.");
+                return make_error(
+                    std::format(
+                        "the wall with the door (edge {}) leaves {:.2f} m for it between its corners, the door is "
+                        "{} m wide",
+                        p.door, std::max(hi - lo, 0.0f), p.doorWidth),
+                    "Lower `doorWidth`, pick a longer wall with `door`, or lower `wallThickness`.");
             doorC = 0.5f * (lo + hi);
             const float yb = floorY + kDoorStep;
             holes[e].push_back({doorC - 0.5f * p.doorWidth, doorC + 0.5f * p.doorWidth, yb, yb + p.doorHeight});
@@ -391,15 +472,16 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         }
         const float span = hi - lo;
         if (p.windowWidth <= 0 || span < p.windowWidth) continue;
-        const int cnt = int(std::floor((span - p.windowWidth) / p.windowSpacing + 1e-4f)) + 1;
+        const int cnt = int(std::floor((span - p.windowWidth) / std::max(p.windowSpacing, 0.2f) + 1e-4f)) + 1;
         const float mid = 0.5f * (lo + hi);
         for (int k = 0; k < floors; ++k) {
             const float base = k == 0 ? floorY : float(k) * fh;
             const float yb = base + p.sillHeight, yt = yb + p.windowHeight;
             for (int w = 0; w < cnt; ++w) {
-                const float c = mid + (float(w) - 0.5f * float(cnt - 1)) * p.windowSpacing;
+                const float c = mid + (float(w) - 0.5f * float(cnt - 1)) * std::max(p.windowSpacing, 0.2f);
                 const float x0 = c - 0.5f * p.windowWidth, x1 = c + 0.5f * p.windowWidth;
-                if (hasDoor && k == 0 && x1 > doorC - 0.5f * p.doorWidth - 0.2f && x0 < doorC + 0.5f * p.doorWidth + 0.2f)
+                if (hasDoor && k == 0 && x1 > doorC - 0.5f * p.doorWidth - 0.2f &&
+                    x0 < doorC + 0.5f * p.doorWidth + 0.2f)
                     continue;
                 if (++windowCount > kBuildingMaxWindows)
                     return make_error(std::format("the building would have more than {} windows", kBuildingMaxWindows),
@@ -418,8 +500,9 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         }
     }
     if (p.windowWidth > 0 && windowCount == 0)
-        res.warnings.push_back("no wall is long enough for a window (each needs windowWidth plus 0.6 m of wall): the walls are plain; "
-                               "lower windowWidth or draw a bigger footprint");
+        res.warnings.push_back(
+            "no wall is long enough for a window (each needs windowWidth plus 0.6 m of wall): the walls are plain; "
+            "lower windowWidth or draw a bigger footprint");
     const std::vector<float> rows = merged(rowSet, 0.0f, Htop);
     std::vector<float> innerRows;
     for (float y : rows)
@@ -449,7 +532,8 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
                 if (y >= h.y0 - kMerge && y <= h.y1 + kMerge) sy.push_back(y);
             const float hx0 = sx.front(), hx1 = sx.back(), hy0 = sy.front(), hy1 = sy.back();  // the grid's own values
             auto reveal = [&](float xa, float ya, float xb, float yb, Vec3 hint) {
-                o.quad(BuildingSlot::Wall, outer.pos(xa, ya), outer.pos(xb, yb), inner.pos(xb, yb), inner.pos(xa, ya), hint);
+                o.quad(BuildingSlot::Wall, outer.pos(xa, ya), outer.pos(xb, yb), inner.pos(xb, yb), inner.pos(xa, ya),
+                       hint);
             };
             for (std::size_t k = 0; k + 1 < sx.size(); ++k) {
                 reveal(sx[k], hy0, sx[k + 1], hy0, up);
@@ -464,15 +548,15 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         const float pane = std::min(0.03f, t * 0.4f), leaf = std::min(0.06f, t * 0.5f);
         for (const Window& w : windows[e]) {
             if (!w.blind)
-                wall_box(o, BuildingSlot::Window, ring.P[e], ring.d[e], ring.nrm[e], w.x0 + 0.01f, w.x1 - 0.01f, w.yb + 0.01f,
-                         w.yt - 0.01f, -0.5f * t - 0.5f * pane, -0.5f * t + 0.5f * pane);
-            wall_box(o, BuildingSlot::Trim, ring.P[e], ring.d[e], ring.nrm[e], w.x0 - 0.08f, w.x1 + 0.08f, w.yb - 0.06f, w.yb,
-                     0.0f, 0.1f);
+                wall_box(o, BuildingSlot::Window, ring.P[e], ring.d[e], ring.nrm[e], w.x0 + 0.01f, w.x1 - 0.01f,
+                         w.yb + 0.01f, w.yt - 0.01f, -0.5f * t - 0.5f * pane, -0.5f * t + 0.5f * pane);
+            wall_box(o, BuildingSlot::Trim, ring.P[e], ring.d[e], ring.nrm[e], w.x0 - 0.08f, w.x1 + 0.08f, w.yb - 0.06f,
+                     w.yb, 0.0f, 0.1f);
         }
         if (int(e) == doorEdge) {
             const Hole& dh = holes[e].front();
-            wall_box(o, BuildingSlot::Door, ring.P[e], ring.d[e], ring.nrm[e], dh.x0 + 0.01f, dh.x1 - 0.01f, dh.y0, dh.y1 - 0.01f,
-                     -0.5f * t - 0.5f * leaf, -0.5f * t + 0.5f * leaf);
+            wall_box(o, BuildingSlot::Door, ring.P[e], ring.d[e], ring.nrm[e], dh.x0 + 0.01f, dh.x1 - 0.01f, dh.y0,
+                     dh.y1 - 0.01f, -0.5f * t - 0.5f * leaf, -0.5f * t + 0.5f * leaf);
         }
     }
 
@@ -489,60 +573,10 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
     o.cap(BuildingSlot::Wall, atFloor, up);
     o.cap(BuildingSlot::Wall, atCeil, up * -1.0f);
 
-    if (!sloped) {
-        if (p.parapet > 0) {
-            for (std::size_t e = 0; e < n; ++e) {
-                const std::size_t e1 = (e + 1) % n;
-                const Vec3 t0(0, Htop, 0);
-                Chain A = {{0, ring.P[e] + t0}, {ring.L[e], ring.P[e1] + t0}};
-                Chain B = {{sa[e], Q[e] + t0}, {sb[e], Q[e1] + t0}};
-                o.strip(BuildingSlot::Trim, A, B, up);
-                o.quad(BuildingSlot::Wall, qH[e], qH[e1], Q[e1] + t0, Q[e] + t0, ring.nrm[e] * -1.0f);
-            }
-            o.cap(BuildingSlot::Roof, qH, up);
-        } else {
-            o.cap(BuildingSlot::Roof, atH, up);
-        }
-    } else {
-        const float o_ = std::max(p.roofOverhang, 0.0f);
-        const bool flush = o_ < 1e-6f;  // the roof's foot is the walls' top: neither face is built, so the shell stays closed
-        const float A = 0.5f * rf.a + o_, B = 0.5f * rf.b + o_;
-        const Vec3 Hy(0, H, 0);
-        float sp, cp;
-        det::sin_cos(radians(std::clamp(p.roofPitch, 1.0f, 75.0f)), sp, cp);
-        const float tp = sp / cp;
-        const Vec3 C = rf.C + Hy;
-        if (roofKind == BuildingRoof::Gabled) {
-            const float h = B * tp;
-            const Vec3 E1 = C + rf.u * A + rf.w * B, E2 = C - rf.u * A + rf.w * B, E3 = C - rf.u * A - rf.w * B,
-                       E4 = C + rf.u * A - rf.w * B;
-            const Vec3 R1 = C + rf.u * A + Vec3(0, h, 0), R2 = C - rf.u * A + Vec3(0, h, 0);
-            const Vec3 nP = rf.w * sp + up * cp, nM = rf.w * -sp + up * cp;
-            const Proj prP{rf.u, normalize(rf.w * cp - up * sp)};   // v grows down the slope
-            const Proj prM{rf.u, normalize(rf.w * -cp - up * sp)};
-            o.quad(BuildingSlot::Roof, E1, E2, R2, R1, nP, &prP);
-            o.quad(BuildingSlot::Roof, E3, E4, R1, R2, nM, &prM);
-            o.tri(BuildingSlot::Roof, E1, E4, R1, rf.u);
-            o.tri(BuildingSlot::Roof, E2, E3, R2, rf.u * -1.0f);
-            if (!flush) {
-                o.quad(BuildingSlot::Roof, E1, E2, E3, E4, up * -1.0f);
-                o.cap(BuildingSlot::Wall, atH, up);
-            }
-        } else {
-            const float rise = 2.0f * B * tp;
-            const Vec3 L1 = C + rf.u * A + rf.w * B, L2 = C - rf.u * A + rf.w * B;
-            const Vec3 B1 = C + rf.u * A - rf.w * B, B2 = C - rf.u * A - rf.w * B;
-            const Vec3 Hh1 = B1 + Vec3(0, rise, 0), Hh2 = B2 + Vec3(0, rise, 0);
-            const Proj prS{rf.u, normalize(rf.w * cp - up * sp)};
-            o.quad(BuildingSlot::Roof, L1, L2, Hh2, Hh1, rf.w * sp + up * cp, &prS);
-            o.quad(BuildingSlot::Roof, B1, B2, Hh2, Hh1, rf.w * -1.0f);
-            o.tri(BuildingSlot::Roof, L1, B1, Hh1, rf.u);
-            o.tri(BuildingSlot::Roof, L2, B2, Hh2, rf.u * -1.0f);
-            if (!flush) {
-                o.quad(BuildingSlot::Roof, L1, L2, B2, B1, up * -1.0f);
-                o.cap(BuildingSlot::Wall, atH, up);
-            }
-        }
+    switch (roofKind) {
+        case BuildingRoof::Flat: roof_flat(o, ring, Q, sa, sb, qH, atH, H, p.parapet); break;
+        case BuildingRoof::Gabled: roof_gabled(o, rf, H, p.roofOverhang, p.roofPitch, atH); break;
+        case BuildingRoof::Shed: roof_shed(o, rf, H, p.roofOverhang, p.roofPitch, atH); break;
     }
 
     // ---- floor slabs (separate closed solids a hand's breadth inside the walls) ----

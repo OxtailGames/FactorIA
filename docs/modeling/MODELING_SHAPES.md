@@ -86,8 +86,7 @@ you (below).
   floorHeight` high. `floorSlabs: true` adds a 15 cm slab at every upper floor as a separate closed solid.
 - Windows: `windowWidth` (0 for none), `windowHeight`, `sillHeight` above the floor of their storey, `windowSpacing` between centres
   (at least `windowWidth` + 0.2). On every wall the windows form one group centred on it, with 0.3 m of wall left at each corner; a
-  wall too short for one has none. The window must fit under the ceiling with 0.25 m to spare: `/windowHeight` says by how much it
-  does not. A window has a sill (part `trim`). `blindChance` (0 to 1) turns that share of the windows into plain wall with only the
+  wall too short for one has none. The window must fit under the ceiling with 0.25 m to spare: `/windowHeight` gives the window's top and the room there is. A window has a sill (part `trim`). `blindChance` (0 to 1) turns that share of the windows into plain wall with only the
   sill; `seed` picks which ones, from a hash of the seed, the wall and the window, so the same document gives the same building.
 - `door`: the footprint edge with the door on the ground floor (default 0; -1 for none), `doorWidth`, `doorHeight` (it starts on a
   5 cm threshold). It is centred on the wall; a window that would touch it is left out. A wall too short for the door is an error.
@@ -98,8 +97,8 @@ you (below).
   - `shed`: one slope of `roofPitch` that falls towards the first of the longest walls and rises `2 * (short side / 2 + roofOverhang)
     * tan(roofPitch)` across the building.
   - Gabled and shed roofs need a rectangle: four square corners, turned any way. Any other footprint (an L, a polygon with more
-    corners) gets a flat roof and a warning in the model's `warnings` that says so. Another kind of roof is one more function in
-    `engine/scene/src/model_building.cpp`, which builds each roof from the footprint's frame and shares the wall code.
+    corners) gets a flat roof and a warning in the model's `warnings` that says so. Another kind of roof is one more function (`roof_flat`, `roof_gabled`, `roof_shed` are the three now) in
+    `engine/scene/src/model_building.cpp`, chosen by `BuildingRoof`.
 - Parts and material slots: `wall`, `roof`, `window` (the recessed pane), `door` and `trim`. When the node has a `part`, the slots
   are named `<part>_wall` and so on. `material` and `color` on the node apply to all of them; `wallMaterial`, `roofMaterial`,
   `windowMaterial`, `doorMaterial` and `trimMaterial` (keys of `materials`) override one slot.
