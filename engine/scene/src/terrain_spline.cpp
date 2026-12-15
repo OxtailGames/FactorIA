@@ -822,9 +822,9 @@ Result<TerrainSplineReport> terrain_spline_remove(World& world, Entity terrain, 
 
 namespace {
 
-// A digest of what a refresh is about to apply: the modifiers, the bytes kept, the terrain's matrix and size, and for every changed
+// A digest of what a refresh is about to apply: the modifiers, the bytes kept, the terrain's matrix, size and revision, and for every changed
 // spline its id, revision and matrix (and which modifiers are gone). The same digest means the same plan, so the same refusal.
-std::uint64_t refusal_key(const World& world, const TerrainSplineState& st, const Mat4& terrainMatrix,
+std::uint64_t refusal_key(const World& world, Entity terrain, const TerrainSplineState& st, const Mat4& terrainMatrix,
                           const TerrainHeights& h, const std::vector<Entity>& gone, const std::vector<Entity>& stale) {
     std::uint64_t k = 1469598103934665603ull;  // FNV-1a
     auto mix = [&k](const void* data, std::size_t n) {
@@ -836,6 +836,7 @@ std::uint64_t refusal_key(const World& world, const TerrainSplineState& st, cons
     mix_u64(st.pristineBytes);
     mix_u64(std::uint64_t(h.samples));
     mix(terrainMatrix.m, sizeof(terrainMatrix.m));
+    mix_u64(world.entity_revision(terrain));  // its size, height scale or splat changed
     for (const TerrainSplineEntry& e : st.entries) mix_u64(e.spline.bits());
     mix_u64(gone.size());
     for (Entity s : gone) mix_u64(s.bits());
@@ -873,7 +874,7 @@ int terrain_splines_refresh(World& world) {
         }
         if (gone.empty() && stale.empty()) continue;
         // The budget refused this very change before: nothing it looked at moved, so planning again would only refuse again.
-        const std::uint64_t key = refusal_key(world, st, terrainMatrix, *h, gone, stale);
+        const std::uint64_t key = refusal_key(world, terrain, st, terrainMatrix, *h, gone, stale);
         if (st.refused && st.refusedKey == key) continue;
         auto g = make_geometry(world, terrain, *world.get<Terrain3D>(terrain), *h);
         if (!g.ok()) continue;
