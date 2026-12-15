@@ -26,11 +26,12 @@ struct PostParamsBlock {
     // x = 1 on OpenGL (render targets are bottom-up), y = 1 in a linear scene, z = 1 when the history holds the frame
     // before
     float a[4];
-    float rc[4];    // the rectangle of the source image the pass reads, as fractions: xy corner, zw size
-    float size[4];  // xy = the camera's rectangle in pixels, zw = 1 / that
-    float time[4];  // x = seconds of game time
+    float rc[4];       // the rectangle of the source image the pass reads, as fractions: xy corner, zw size
+    float size[4];     // xy = the camera's rectangle in pixels, zw = 1 / that
+    float time[4];     // x = seconds of game time
+    float weather[4];  // wetness, snow cover, lightning flash, puddles (Frame::weather)
 };
-static_assert(sizeof(PostParamsBlock) == 64, "fa_post_params is four vec4");
+static_assert(sizeof(PostParamsBlock) == 80, "fa_post_params is five vec4");
 
 // What a pass draws with, copied out of the plan (the closures of the passes own it).
 struct PassData {
@@ -324,7 +325,7 @@ std::shared_ptr<CustomPost::HistorySlot> CustomPost::plan_history(const CustomHi
 int CustomPost::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, SceneFx& copier,
                            const CustomPostPlan& plan, std::uint32_t slots, const PostRect& rectIn, int picW, int picH,
                            ResourceId game, gpu::View srcTex, const BloomTarget& dst, gpu::PixelFormat fmt,
-                           const PrepassRef& prepass, bool linear, float time, int* drawCalls,
+                           const PrepassRef& prepass, bool linear, float time, const float* weather, int* drawCalls,
                            std::vector<std::string>& fallbacks, const std::string& job) {
     if (!plan.any_in_mask(slots)) return 0;
     device_ = &gpu.device();
@@ -534,6 +535,7 @@ int CustomPost::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gp
         u.size[2] = 1.0f / float(rect.w);
         u.size[3] = 1.0f / float(rect.h);
         u.time[0] = time;
+        if (weather) std::memcpy(u.weather, weather, sizeof(u.weather));
         const bool first = k == 0;
         const bool direct =
             k == n - 1 && n > 1 && !hs;  // draws into the picture; the others into an image (copied back after)

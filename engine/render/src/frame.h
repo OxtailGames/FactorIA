@@ -63,6 +63,9 @@ struct Frame {
     float dt = 0;
     float time =
         0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
+    // weather_output(world) of this frame (M109): wetness, snowCover, lightningFlash, puddles, 0..1 each; what fa_weather holds in the shaders (all 0
+    // without a Weather).
+    float weather[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     double clock =
         0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and

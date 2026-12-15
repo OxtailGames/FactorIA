@@ -12,6 +12,7 @@
 #include "streamline_runtime.h"
 #include "fa/core/features.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
 
 #include <cmath>
@@ -2065,6 +2066,13 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
+    {
+        const WeatherOutput& wo = weather_output(world);
+        fr.weather[0] = wo.wetness;
+        fr.weather[1] = wo.snowCover;
+        fr.weather[2] = wo.lightningFlash;
+        fr.weather[3] = wo.puddles;
+    }
     fr.clock = fxClock >= 0.0
                    ? fxClock
                    : world.time();  // Renderer::set_fx_clock: the editor's edit view moves SpriteFx on its own clock

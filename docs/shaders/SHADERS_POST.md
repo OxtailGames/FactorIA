@@ -39,6 +39,7 @@ and these helpers (every engine name starts with `fa_`, so a param may take any 
 | `fa_history_valid` | a `bool` value (not a function): true when `fa_history(uv)` returns last frame's output, false on the first frame and after a reset |
 | `vec3 fa_scene_rgb(vec3 c)` | an sRGB colour you picked (a `color` param) in the colour space of the picture |
 | `fa_time` | `vec4`, `x` = seconds of game time (the engine clock, never the wall clock) |
+| `fa_weather` | `vec4` with the `Weather` of the scene: `x` wetness, `y` snow cover, `z` lightning flash, `w` puddles, each 0..1 (all 0 with no `Weather`); the meaning is in "Engine values" of [Shaders](../SHADERS.md). A pass can add a lens drip while `x` is high or a white flash on `z` |
 
 What the picture holds depends on the position:
 

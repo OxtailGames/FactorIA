@@ -117,7 +117,8 @@ struct Terrain3D {
         holes;  // greyscale PNG that cuts holes (surface, shadow, collider) where its pixel is 128 or more ("" = none)
     float lodQuality = 1.0f;  // multiplier of the mesh density and of the distances at which the terrain coarsens
     bool castShadows = true;
-    bool collision = true;  // an automatic Heightfield3D collider on this entity (static, holes included)
+    bool collision = true;         // an automatic Heightfield3D collider on this entity (static, holes included)
+    float weatherResponse = 1.0f;  // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
 };
 
 // GPU-instanced vegetation or rocks: many copies of a few meshes read from a data file. M75.6.

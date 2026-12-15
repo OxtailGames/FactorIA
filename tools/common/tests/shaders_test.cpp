@@ -2157,6 +2157,53 @@ TEST_CASE(
     CHECK(bad->errors[0].hint.find("fragment stage only") != std::string::npos);
 }
 
+TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), in surface() and in vertex()") {
+    SetupContext context;
+    if (!real_tool(context)) return;
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.dialects = {"hlsl5", "glsl430", "glsl300es"};
+    options.useCache = false;
+    Project p;
+    p.write("materials/w.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/w.surface.glsl","textures":{}})");
+    // wetness, snow cover, the flash and the puddles: every channel is a float of the engine's values
+    p.write("shaders/w.surface.glsl",
+            "void vertex(inout VertexData v) {\n    v.world_pos.y -= fa_weather.y * 0.1;\n}\n"
+            "void surface(in SurfaceInput i, inout Surface s) {\n"
+            "    s.albedo = mix(s.albedo, vec3(1.0), fa_weather.y);\n    s.roughness = 1.0 - fa_weather.x * 0.5;\n"
+            "    s.emission += vec3(fa_weather.z * fa_weather.w);\n}\n");
+    auto ok = compile_material(p.str(), "materials/w.material.json", options);
+    REQUIRE(ok.ok());
+    const std::string meshWhy = ok->errors.empty() ? std::string() : ok->errors[0].to_string();
+    INFO(meshWhy);
+    CHECK(ok->ok);
+    p.add_sprite();
+    p.write("shaders/dissolve2d.fragment.glsl",
+            "void vertex(inout QuadVertex v) {\n    v.color.a *= 1.0 - fa_weather.z;\n}\n" +
+                std::string(kSpriteSnippet));
+    auto sprite = compile_material(p.str(), "materials/dissolve2d.material.json", options);
+    REQUIRE(sprite.ok());
+    const std::string spriteWhy = sprite->errors.empty() ? std::string() : sprite->errors[0].to_string();
+    INFO(spriteWhy);
+    CHECK(sprite->ok);
+    p.add_sky();
+    p.write("shaders/stars.sky.glsl", "void sky(in SkyInput i, inout SkySurface s) {\n    s.color *= 1.0 + fa_weather.z;\n}\n");
+    auto sky = compile_material(p.str(), "materials/stars.material.json", options);
+    REQUIRE(sky.ok());
+    const std::string skyWhy = sky->errors.empty() ? std::string() : sky->errors[0].to_string();
+    INFO(skyWhy);
+    CHECK(sky->ok);
+    // the typo is caught with the engine's name offered
+    p.write("shaders/w.surface.glsl",
+            "void surface(in SurfaceInput i, inout Surface s) {\n    s.roughness = fa_wether.x;\n}\n");
+    auto bad = compile_material(p.str(), "materials/w.material.json", options);
+    REQUIRE(bad.ok());
+    REQUIRE_FALSE(bad->ok);
+    REQUIRE_FALSE(bad->errors.empty());
+    CHECK(bad->errors[0].hint.find("did you mean fa_weather?") != std::string::npos);
+}
+
 TEST_CASE("compile: hints for the frequent mistakes") {
     Project p;
     FakeShdc shdc;

@@ -206,6 +206,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;  // see mesh_common.glsl (a full shader does not read it)
     vec4 fa_layers_e;  // the hair shading (M82), see mesh_common.glsl (a full shader does not read it)
     vec4 fa_layers_f;
+    vec4 fa_weather;  // the weather, see mesh_common.glsl
 };
 
 // The texture LOD bias of the frame (M76-P4b): negative while the temporal upscaler or the temporal antialiasing accumulates jittered
