@@ -386,3 +386,28 @@ TEST_CASE("weather look: the ripples move while it rains and the water is still 
     rain.w.advance_clock(0.37);
     CHECK(g.render(rain.w).rgba == offA.rgba);
 }
+
+TEST_CASE("weather look: the rings do not jump when the rain changes, late in the game") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Two rains almost the same (0.99 and 1.0) at a game time of 300 s. The speed of a ring must not depend on the rain: if it did, the phase
+    // would differ by 0.5 * 0.01 * 300 = 1.5 cycles and every ring would be somewhere else. Only the 0.7% of the cells that gain a drop differ.
+    Look a(write_state(g, "wl_ripple_099.weather.json", 1.0f, 0.0f, 0.99f).c_str());
+    Look b(write_state(g, "wl_ripple_100.weather.json", 1.0f, 0.0f, 1.0f).c_str());
+    make_pond(a);
+    make_pond(b);
+    a.run(40);
+    b.run(40);
+    REQUIRE(weather_output(a.w).precipitation == doctest::Approx(0.99f).epsilon(0.001));
+    REQUIRE(weather_output(b.w).precipitation == doctest::Approx(1.0f).epsilon(0.001));
+    a.w.advance_clock(300.0);
+    b.w.advance_clock(300.0);
+    const Image ia = g.render(a.w), ib = g.render(b.w);
+    // The rings are really there: a half second later the picture is another one.
+    a.w.advance_clock(0.5);
+    const float moved = differing(ia, g.render(a.w));
+    const float apart = differing(ia, ib);
+    INFO("rain 0.99 against 1.0: " << apart << " of the pixels differ; the same rain half a second later: " << moved);
+    CHECK(moved > 0.02f);
+    CHECK(apart < 0.01f);
+}

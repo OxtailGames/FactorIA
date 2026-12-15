@@ -853,19 +853,23 @@ float fa_vnoise(vec2 p) {
     return mix(mix(fa_hash21(i), fa_hash21(i + vec2(1.0, 0.0)), f.x), mix(fa_hash21(i + vec2(0.0, 1.0)), fa_hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
-// The rain ripples on the water of a puddle (M109): a grid of 0.33 m cells, each with one drop whose ring grows from the drop's place (at most
-// 0.15 m off the cell's middle) and fades out before it reaches the cell's edge; the drop starts again every 1 to 2 seconds from a phase of its
-// own. The result is the slope the rings give the water, in x and z: 0 where no ring runs. The fraction of the cells that have a drop grows with
-// the rain rate (0.3 in a drizzle, all of them in a downpour).
+// The rain ripples on the water of a puddle (M109): a grid of 0.33 m cells, each with one drop whose ring grows from the drop's place (up to
+// 0.15 of a cell, 5 cm, off the cell's middle) to a radius of 0.35 of a cell (12 cm) over 4/3 of a second, then the drop starts again; each cell
+// has a phase of its own. The ring is clipped by the cell, so its slope is faded to 0 over the last 0.15 of a cell before the edge (a ring that
+// reaches the edge does not end in a straight line). The speed of the rings does not depend on the rain: the rain rate only decides how many cells
+// have a drop (0.3 of them in a drizzle, all in a downpour), so a changing rain never jumps the phase. The result is the slope the rings give
+// the water, in x and z: 0 where no ring runs.
 vec2 fa_ripples(vec2 xz, float rain) {
     vec2 uv = xz * 3.0;
     vec2 cell = floor(uv);
     if (fa_hash21(cell + 71.0) > 0.3 + 0.7 * rain) { return vec2(0.0); }
-    vec2 d = fract(uv) - 0.5 - (vec2(fa_hash21(cell + 3.0), fa_hash21(cell + 29.0)) - 0.5) * 0.3;
-    float t = fract(fa_time.x * (0.5 + 0.5 * rain) + fa_hash21(cell + 17.0));
+    vec2 f = fract(uv) - 0.5;
+    vec2 d = f - (vec2(fa_hash21(cell + 3.0), fa_hash21(cell + 29.0)) - 0.5) * 0.3;
+    float t = fract(fa_time.x * 0.75 + fa_hash21(cell + 17.0));
     float r = length(d);
     float ring = r - t * 0.35;
-    float fade = (1.0 - t) * smoothstep(0.14, 0.0, abs(ring));
+    float edge = smoothstep(0.0, 0.15, 0.5 - max(abs(f.x), abs(f.y)));
+    float fade = (1.0 - t) * (1.0 - smoothstep(0.0, 0.14, abs(ring))) * edge;
     return d / max(r, 1.0e-4) * (sin(ring * 70.0) * fade);
 }
 
