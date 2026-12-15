@@ -31,7 +31,9 @@ SplineCurve circle(float r, int n = 12) {
     return curve_of(v, true);
 }
 
-Vec3 vpos(const MeshData& m, std::size_t i) { return {m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]}; }
+Vec3 vpos(const MeshData& m, std::size_t i) {
+    return {m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]};
+}
 Vec3 vnrm(const MeshData& m, std::size_t i) { return {m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]}; }
 
 bool same_bytes(const MeshData& a, const MeshData& b) {
@@ -185,8 +187,8 @@ TEST_CASE("spline_extrude: a circle closes without a gap and v keeps counting") 
 }
 
 TEST_CASE("spline_extrude: adaptive sampling is finer where the curve bends") {
-    const SplineCurve c = curve_of({pt(0, 0, 0, SplineMode::Smooth), pt(30, 0, 0, SplineMode::Smooth), pt(30, 0, 30, SplineMode::Smooth),
-                                    pt(60, 0, 30, SplineMode::Smooth)});
+    const SplineCurve c = curve_of({pt(0, 0, 0, SplineMode::Smooth), pt(30, 0, 0, SplineMode::Smooth),
+                                    pt(30, 0, 30, SplineMode::Smooth), pt(60, 0, 30, SplineMode::Smooth)});
     SplineExtrudeOptions o = ribbon();
     o.sampling = SplineSampling::Adaptive;
     o.maxStep = 5.0f;
@@ -211,20 +213,22 @@ TEST_CASE("spline_extrude: adaptive sampling is finer where the curve bends") {
 }
 
 TEST_CASE("spline_extrude: width scales the profile, roll turns it, range cuts it") {
-    const SplineCurve c = curve_of({pt(0, 0, 0, SplineMode::Corner, 0, 2.0f), pt(10, 0, 0, SplineMode::Corner, 0, 6.0f)});
+    const SplineCurve c =
+        curve_of({pt(0, 0, 0, SplineMode::Corner, 0, 2.0f), pt(10, 0, 0, SplineMode::Corner, 0, 6.0f)});
     SplineExtrudeOptions o = ribbon(1.0f);
     o.useWidth = true;
     auto r = spline_extrude(c, o);
     REQUIRE(r.ok());
-    CHECK(length(vpos(*r, 0) - vpos(*r, 1)) == doctest::Approx(1.0f).epsilon(1e-3));   // width 2 / 4
-    CHECK(length(vpos(*r, 4) - vpos(*r, 5)) == doctest::Approx(3.0f).epsilon(1e-3));   // width 6 / 4
+    CHECK(length(vpos(*r, 0) - vpos(*r, 1)) == doctest::Approx(1.0f).epsilon(1e-3));  // width 2 / 4
+    CHECK(length(vpos(*r, 4) - vpos(*r, 5)) == doctest::Approx(3.0f).epsilon(1e-3));  // width 6 / 4
     // roll 90: a fin that stood up now stands to the right (+Z)
     SplineExtrudeOptions fin;
     fin.profile = {{0.0f, 0.0f}, {0.0f, 1.0f}};
     fin.sampling = SplineSampling::Fixed;
     fin.step = 10.0f;
     auto flat = spline_extrude(curve_of({pt(0, 0, 0), pt(10, 0, 0)}), fin);
-    auto rolled = spline_extrude(curve_of({pt(0, 0, 0, SplineMode::Corner, 90), pt(10, 0, 0, SplineMode::Corner, 90)}), fin);
+    auto rolled =
+        spline_extrude(curve_of({pt(0, 0, 0, SplineMode::Corner, 90), pt(10, 0, 0, SplineMode::Corner, 90)}), fin);
     REQUIRE(flat.ok());
     REQUIRE(rolled.ok());
     CHECK(length(vpos(*flat, 1) - Vec3{0, 1, 0}) < 1e-3f);
@@ -256,7 +260,8 @@ TEST_CASE("spline_extrude: degenerate input never gives NaN") {
     // width 0 collapses the profile, still finite
     SplineExtrudeOptions o = ribbon();
     o.useWidth = true;
-    auto r = spline_extrude(curve_of({pt(0, 0, 0, SplineMode::Corner, 0, 0.0f), pt(10, 0, 0, SplineMode::Corner, 0, 0.0f)}), o);
+    auto r = spline_extrude(
+        curve_of({pt(0, 0, 0, SplineMode::Corner, 0, 0.0f), pt(10, 0, 0, SplineMode::Corner, 0, 0.0f)}), o);
     REQUIRE(r.ok());
     check_sane(*r, false);
     // a vertical curve and a tiny range
@@ -354,7 +359,8 @@ TEST_CASE("spline_repeat: place copies rigidly, jitter is deterministic by seed"
     check_sane(*r);
     for (std::size_t i = 0; i < r->vertex_count() / pv; ++i)
         for (std::size_t v = 1; v < pv; ++v)
-            CHECK(length(vpos(*r, i * pv + v) - vpos(*r, i * pv)) == doctest::Approx(length(vpos(piece, v) - vpos(piece, 0))).epsilon(1e-3));
+            CHECK(length(vpos(*r, i * pv + v) - vpos(*r, i * pv)) ==
+                  doctest::Approx(length(vpos(piece, v) - vpos(piece, 0))).epsilon(1e-3));
     o.jitterSide = 0.3f;
     o.jitterYawDeg = 25.0f;
     o.jitterScale = 0.2f;
@@ -385,7 +391,8 @@ TEST_CASE("spline_cable: the lowest point is the sag below the chord") {
         CHECK(mid.y == doctest::Approx(-1.0f).epsilon(1e-4));
         CHECK(mid.x == doctest::Approx(5.0f));
         CHECK(length(spline_cable_point({0, 0, 0}, {10, 0, 0}, 1.0f, shape, {0, -1, 0}, 0.0f)) < 1e-6f);
-        CHECK(length(spline_cable_point({0, 0, 0}, {10, 0, 0}, 1.0f, shape, {0, -1, 0}, 1.0f) - Vec3{10, 0, 0}) < 1e-5f);
+        CHECK(length(spline_cable_point({0, 0, 0}, {10, 0, 0}, 1.0f, shape, {0, -1, 0}, 1.0f) - Vec3{10, 0, 0}) <
+              1e-5f);
     }
     // the catenary is flatter near the anchors than the parabola's chord line is deep at a quarter
     SplineCableOptions o;

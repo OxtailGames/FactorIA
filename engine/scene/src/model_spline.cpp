@@ -26,7 +26,8 @@ Vec3 unit_or(Vec3 v, Vec3 fallback) {
 
 // splitmix64 over (seed, instance, channel): a number in [-1, 1], the same on every machine.
 float jitter_unit(std::uint32_t seed, std::uint64_t index, std::uint32_t channel) {
-    std::uint64_t z = (std::uint64_t(seed) << 32) ^ (index * 0x9E3779B97F4A7C15ull) ^ (std::uint64_t(channel) * 0xD1B54A32D192ED03ull);
+    std::uint64_t z = (std::uint64_t(seed) << 32) ^ (index * 0x9E3779B97F4A7C15ull) ^
+                      (std::uint64_t(channel) * 0xD1B54A32D192ED03ull);
     z += 0x9E3779B97F4A7C15ull;
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
@@ -35,8 +36,8 @@ float jitter_unit(std::uint32_t seed, std::uint64_t index, std::uint32_t channel
 }
 
 Result<MeshData> finish(std::vector<float>&& positions, std::vector<float>&& normals, std::vector<float>&& uvs,
-                        std::vector<float>&& tangents, std::vector<float>&& colors, std::vector<std::uint32_t>&& indices,
-                        std::vector<MeshSubmesh>&& submeshes) {
+                        std::vector<float>&& tangents, std::vector<float>&& colors,
+                        std::vector<std::uint32_t>&& indices, std::vector<MeshSubmesh>&& submeshes) {
     MeshInput in;
     in.positions = std::move(positions);
     in.normals = std::move(normals);
@@ -92,11 +93,13 @@ Vec2 edge_dir(Vec2 a, Vec2 b) {
 
 Result<Profile> prepare_profile(const SplineExtrudeOptions& o) {
     if (o.profile.size() > kSplineExtrudeMaxProfile)
-        return make_error(std::format("the profile has {} points, more than the {} allowed", o.profile.size(), kSplineExtrudeMaxProfile),
+        return make_error(std::format("the profile has {} points, more than the {} allowed", o.profile.size(),
+                                      kSplineExtrudeMaxProfile),
                           "Use a simpler cross-section.");
     for (std::size_t i = 0; i < o.profile.size(); ++i)
         if (!finite(o.profile[i].x) || !finite(o.profile[i].y))
-            return make_error(std::format("profile point {} is NaN or infinite", i), "Give every profile point two finite numbers in metres.");
+            return make_error(std::format("profile point {} is NaN or infinite", i),
+                              "Give every profile point two finite numbers in metres.");
     Profile pr;
     pr.closed = o.closedProfile;
     std::vector<int> orig;
@@ -111,8 +114,8 @@ Result<Profile> prepare_profile(const SplineExtrudeOptions& o) {
     }
     const std::size_t minPts = pr.closed ? 3 : 2;
     if (pr.pts.size() < minPts)
-        return make_error(std::format("the profile has {} distinct points; a {} profile needs at least {}", pr.pts.size(),
-                                      pr.closed ? "closed" : "open", minPts),
+        return make_error(std::format("the profile has {} distinct points; a {} profile needs at least {}",
+                                      pr.pts.size(), pr.closed ? "closed" : "open", minPts),
                           "Give `profile` more points that are apart, e.g. [[-2,0],[2,0]] for a flat road.");
     if (pr.closed) {
         double area = 0;
@@ -174,8 +177,8 @@ Result<Profile> prepare_profile(const SplineExtrudeOptions& o) {
 }
 
 // The distances of the rings. Fails (empty optional is not used: `tooMany` set) when more than `maxRings` would be needed.
-std::vector<double> ring_distances(const SplineCurve& curve, const SplineExtrudeOptions& o, double d0, double d1, std::size_t maxRings,
-                                   bool& tooMany) {
+std::vector<double> ring_distances(const SplineCurve& curve, const SplineExtrudeOptions& o, double d0, double d1,
+                                   std::size_t maxRings, bool& tooMany) {
     std::vector<double> out;
     tooMany = false;
     const double span = d1 - d0;
@@ -217,22 +220,27 @@ std::vector<double> ring_distances(const SplineCurve& curve, const SplineExtrude
 Result<void> check_extrude_options(const SplineCurve& curve, const SplineExtrudeOptions& o) {
     if (curve.table.empty() || !(curve.length > 0.0)) return no_length_error();
     if (o.caps && !o.closedProfile)
-        return make_error("caps need a closed profile: `caps` is true but `closedProfile` is false",
-                          "Set closedProfile to true (the profile is then a solid outline), or turn caps off for a ribbon.");
+        return make_error(
+            "caps need a closed profile: `caps` is true but `closedProfile` is false",
+            "Set closedProfile to true (the profile is then a solid outline), or turn caps off for a ribbon.");
     if (o.sampling == SplineSampling::Fixed) {
         if (!(o.step > 0.0f) || !finite(o.step))
-            return make_error(std::format("`step` is {}, it must be a positive number of metres", o.step), "Use e.g. 1.");
+            return make_error(std::format("`step` is {}, it must be a positive number of metres", o.step),
+                              "Use e.g. 1.");
     } else {
         if (!(o.maxStep > 0.0f) || !finite(o.maxStep))
-            return make_error(std::format("`maxStep` is {}, it must be a positive number of metres", o.maxStep), "Use e.g. 2.");
+            return make_error(std::format("`maxStep` is {}, it must be a positive number of metres", o.maxStep),
+                              "Use e.g. 2.");
         if (!(o.maxAngleDeg > 0.0f) || !finite(o.maxAngleDeg))
-            return make_error(std::format("`maxAngleDeg` is {}, it must be a positive angle in degrees", o.maxAngleDeg), "Use e.g. 10.");
+            return make_error(std::format("`maxAngleDeg` is {}, it must be a positive angle in degrees", o.maxAngleDeg),
+                              "Use e.g. 10.");
     }
     if (!finite(o.uScale) || !finite(o.vScale) || !finite(o.referenceWidth) || !finite(o.creaseDeg))
         return make_error("uScale, vScale, referenceWidth or creaseDeg is NaN or infinite", "Give finite numbers.");
     if (o.useWidth && !(o.referenceWidth > 0.0f))
-        return make_error(std::format("`referenceWidth` is {}, it must be positive when useWidth is true", o.referenceWidth),
-                          "Use the Spline's own `width` (4 by default).");
+        return make_error(
+            std::format("`referenceWidth` is {}, it must be positive when useWidth is true", o.referenceWidth),
+            "Use the Spline's own `width` (4 by default).");
     return {};
 }
 
@@ -254,8 +262,9 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
     const Profile& pr = *prof;
     double d0 = 0, d1 = 0;
     if (!resolve_range(curve, o.rangeStart, o.rangeEnd, d0, d1))
-        return make_error(std::format("the range [{}, {}] has no length on a curve of {} m", o.rangeStart, o.rangeEnd, curve.length),
-                          "Use rangeStart < rangeEnd inside [0, length], or rangeEnd < 0 for \"to the end\".");
+        return make_error(
+            std::format("the range [{}, {}] has no length on a curve of {} m", o.rangeStart, o.rangeEnd, curve.length),
+            "Use rangeStart < rangeEnd inside [0, length], or rangeEnd < 0 for \"to the end\".");
     const bool fullLoop = curve.closed && d0 <= 1e-9 && d1 >= curve.length - 1e-9;
     const bool caps = o.caps && !fullLoop;
     const std::size_t V = pr.verts.size();
@@ -264,9 +273,11 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
     bool tooMany = false;
     const std::vector<double> dist = ring_distances(curve, o, d0, d1, maxRings, tooMany);
     if (tooMany)
-        return make_error(std::format("the extrusion would need more than {} rings ({} vertices per ring, limit {} vertices)", maxRings, V,
-                                      kMaxProceduralVertices),
-                          "Raise `maxStep` / `step` or `maxAngleDeg`, extrude a shorter `range`, or use a profile with fewer points.");
+        return make_error(
+            std::format("the extrusion would need more than {} rings ({} vertices per ring, limit {} vertices)",
+                        maxRings, V, kMaxProceduralVertices),
+            "Raise `maxStep` / `step` or `maxAngleDeg`, extrude a shorter `range`, or use a profile with fewer "
+            "points.");
     const std::size_t R = dist.size();
     if (R < 2) return no_length_error();
 
@@ -304,9 +315,12 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
     for (std::size_t j = 0; j + 1 < R; ++j)
         for (std::size_t k = 0; k < pr.edges; ++k) {
             const std::uint32_t p = std::uint32_t(j * V + pr.outV[k]), q = std::uint32_t(j * V + pr.inV[k + 1]);
-            const std::uint32_t pn = std::uint32_t((j + 1) * V + pr.outV[k]), qn = std::uint32_t((j + 1) * V + pr.inV[k + 1]);
-            if (!reverse) idx.insert(idx.end(), {p, pn, q, q, pn, qn});
-            else idx.insert(idx.end(), {p, q, pn, q, qn, pn});
+            const std::uint32_t pn = std::uint32_t((j + 1) * V + pr.outV[k]),
+                                qn = std::uint32_t((j + 1) * V + pr.inV[k + 1]);
+            if (!reverse)
+                idx.insert(idx.end(), {p, pn, q, q, pn, qn});
+            else
+                idx.insert(idx.end(), {p, q, pn, q, qn, pn});
         }
     if (caps) {
         const std::vector<std::uint32_t> tri = triangulate_polygon(pr.pts, {});
@@ -329,7 +343,8 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
         }
     }
     if (idx.size() > kMaxProceduralIndices)
-        return make_error(std::format("the extrusion would have {} indices, more than the {} a mesh may have", idx.size(), kMaxProceduralIndices),
+        return make_error(std::format("the extrusion would have {} indices, more than the {} a mesh may have",
+                                      idx.size(), kMaxProceduralIndices),
                           "Raise `maxStep` / `step`, extrude a shorter `range` or use fewer profile points.");
     return finish(std::move(pos), std::move(nrm), std::move(uv), {}, {}, std::move(idx), {});
 }
@@ -338,7 +353,7 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
 
 namespace {
 struct Instance {
-    double at = 0.0;  // Bend: where the piece starts; Place: where its centre is
+    double at = 0.0;     // Bend: where the piece starts; Place: where its centre is
     float scale = 1.0f;  // Bend: along the axis
 };
 }  // namespace
@@ -348,19 +363,23 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
     const std::size_t pv = piece.vertex_count();
     if (pv == 0 || piece.indices.size() < 3 || piece.normals.size() != pv * 3 || piece.uvs.size() != pv * 2 ||
         piece.tangents.size() != pv * 4)
-        return make_error("the piece has no triangles, or its arrays are incomplete",
-                          "Give a mesh with positions, normals, uvs and tangents (a model document's mesh, a MeshStore mesh).");
+        return make_error(
+            "the piece has no triangles, or its arrays are incomplete",
+            "Give a mesh with positions, normals, uvs and tangents (a model document's mesh, a MeshStore mesh).");
     if (!(o.spacing >= 0.0f) || !finite(o.spacing))
-        return make_error(std::format("`spacing` is {}, it must be 0 or more metres", o.spacing), "Use 0 for pieces end to end.");
+        return make_error(std::format("`spacing` is {}, it must be 0 or more metres", o.spacing),
+                          "Use 0 for pieces end to end.");
     if (!finite(o.jitterSide) || !finite(o.jitterUp) || !finite(o.jitterYawDeg) || !finite(o.jitterScale))
         return make_error("a jitter value is NaN or infinite", "Give finite numbers.");
     if (o.mode == SplineRepeatMode::Bend && (o.jitterYawDeg != 0.0f || o.jitterScale != 0.0f))
-        return make_error("jitterYawDeg and jitterScale need mode \"place\": a piece that is bent along the curve has no spot to turn or scale about",
+        return make_error("jitterYawDeg and jitterScale need mode \"place\": a piece that is bent along the curve has "
+                          "no spot to turn or scale about",
                           "Use jitterSide / jitterUp with bend, or switch mode to place.");
     double d0 = 0, d1 = 0;
     if (!resolve_range(curve, o.rangeStart, o.rangeEnd, d0, d1))
-        return make_error(std::format("the range [{}, {}] has no length on a curve of {} m", o.rangeStart, o.rangeEnd, curve.length),
-                          "Use rangeStart < rangeEnd inside [0, length], or rangeEnd < 0 for \"to the end\".");
+        return make_error(
+            std::format("the range [{}, {}] has no length on a curve of {} m", o.rangeStart, o.rangeEnd, curve.length),
+            "Use rangeStart < rangeEnd inside [0, length], or rangeEnd < 0 for \"to the end\".");
     const int ia = int(o.axis), iu = (ia + 2) % 3, is = (ia + 1) % 3;
     float amin = piece.positions[std::size_t(ia)], amax = amin;
     for (std::size_t v = 0; v < pv; ++v) {
@@ -371,7 +390,11 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
     }
     const double pl = double(amax) - double(amin);
     if (!(pl > 1e-6))
-        return make_error(std::format("the piece has no length along its {} axis ({} m)", ia == 0 ? "X" : ia == 1 ? "Y" : "Z", pl),
+        return make_error(std::format("the piece has no length along its {} axis ({} m)",
+                                      ia == 0   ? "X"
+                                      : ia == 1 ? "Y"
+                                                : "Z",
+                                      pl),
                           "Choose the `axis` the piece is long in, or give a piece with some extent.");
     const double L = d1 - d0, sp = o.spacing;
     const bool periodic = curve.closed && d0 <= 1e-9 && d1 >= curve.length - 1e-9;
@@ -397,9 +420,10 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
         if (o.centered) offset = (L - used) * 0.5;
     }
     if (count > double(kSplineRepeatMaxInstances) || count * double(pv) > double(kMaxProceduralVertices))
-        return make_error(std::format("{} pieces of {} vertices would be more than the {} vertices a mesh may have (or {} pieces)", count, pv,
-                                      kMaxProceduralVertices, kSplineRepeatMaxInstances),
-                          "Use a longer piece, a shorter range, a bigger `spacing`, or a piece with fewer vertices.");
+        return make_error(
+            std::format("{} pieces of {} vertices would be more than the {} vertices a mesh may have (or {} pieces)",
+                        count, pv, kMaxProceduralVertices, kSplineRepeatMaxInstances),
+            "Use a longer piece, a shorter range, a bigger `spacing`, or a piece with fewer vertices.");
     const std::size_t N = std::size_t(count);
     for (std::size_t i = 0; i < N; ++i) {
         Instance in;
@@ -428,10 +452,11 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
     }
     std::size_t perInstanceIdx = 0;
     for (const Run& r : runs) perInstanceIdx += r.count;
-    if (perInstanceIdx == 0) return make_error("the piece has no triangles in its submeshes", "Give a piece with triangles.");
+    if (perInstanceIdx == 0)
+        return make_error("the piece has no triangles in its submeshes", "Give a piece with triangles.");
     if (std::uint64_t(perInstanceIdx) * N > kMaxProceduralIndices)
-        return make_error(std::format("{} pieces of {} indices would be more than the {} indices a mesh may have", N, perInstanceIdx,
-                                      kMaxProceduralIndices),
+        return make_error(std::format("{} pieces of {} indices would be more than the {} indices a mesh may have", N,
+                                      perInstanceIdx, kMaxProceduralIndices),
                           "Use a shorter range, a bigger `spacing` or a piece with fewer triangles.");
 
     std::vector<float> P, Nn, U, T, C;
@@ -478,7 +503,8 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
                 push3(P, F.position + F.right * (r2 + jr) + F.up * (up + ju) + F.tangent * a2);
                 auto vec = [&](const float* q) {
                     const float qr = -q[is], qa = q[ia];
-                    return unit_or(F.right * (qr * yawC + qa * yawS) + F.up * q[iu] + F.tangent * (-qr * yawS + qa * yawC), F.up);
+                    return unit_or(
+                        F.right * (qr * yawC + qa * yawS) + F.up * q[iu] + F.tangent * (-qr * yawS + qa * yawC), F.up);
                 };
                 push3(Nn, vec(n));
                 push3(T, vec(t));
@@ -498,7 +524,8 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
         for (std::size_t i = 0; i < N; ++i)
             for (std::size_t k = 0; k < r.count; ++k) {
                 const std::uint32_t src = piece.indices[r.start + k];
-                if (src >= pv) return make_error("the piece has an index outside its vertices", "Fix the piece's mesh.");
+                if (src >= pv)
+                    return make_error("the piece has an index outside its vertices", "Fix the piece's mesh.");
                 idx.push_back(src + std::uint32_t(i * pv));
             }
         if (r.sub >= 0) {
@@ -508,7 +535,8 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
             subs.push_back(std::move(sm));
         }
     }
-    return finish(std::move(P), std::move(Nn), std::move(U), std::move(T), std::move(C), std::move(idx), std::move(subs));
+    return finish(std::move(P), std::move(Nn), std::move(U), std::move(T), std::move(C), std::move(idx),
+                  std::move(subs));
 }
 
 // ---- cable ---------------------------------------------------------------------------------------------------------------------------
@@ -523,8 +551,10 @@ double catenary_k(double sag, double chord) {
     if ((det::f64::cosh(hi) - 1.0) / hi <= r) return hi;
     for (int i = 0; i < 80; ++i) {
         const double mid = 0.5 * (lo + hi);
-        if ((det::f64::cosh(mid) - 1.0) / mid < r) lo = mid;
-        else hi = mid;
+        if ((det::f64::cosh(mid) - 1.0) / mid < r)
+            lo = mid;
+        else
+            hi = mid;
     }
     return 0.5 * (lo + hi);
 }
@@ -553,21 +583,26 @@ Vec3 spline_cable_point(Vec3 a, Vec3 b, float sag, SplineCableShape shape, Vec3 
 Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions& o) {
     if (curve.table.empty() || curve.spans.empty() || !(curve.length > 0.0)) return no_length_error();
     if (!(o.radius > 0.0f) || !finite(o.radius))
-        return make_error(std::format("`radius` is {}, it must be a positive number of metres", o.radius), "Use e.g. 0.02.");
+        return make_error(std::format("`radius` is {}, it must be a positive number of metres", o.radius),
+                          "Use e.g. 0.02.");
     if (o.sides < 3 || o.sides > 64)
-        return make_error(std::format("`sides` is {}, it must be 3 to 64", o.sides), "Use 6 for a thin cable, 12 for a thick one.");
+        return make_error(std::format("`sides` is {}, it must be 3 to 64", o.sides),
+                          "Use 6 for a thin cable, 12 for a thick one.");
     if (o.segments < 1 || o.segments > 256)
-        return make_error(std::format("`segments` is {}, it must be 1 to 256", o.segments), "Use 12 for a smooth hang.");
-    if (!finite(o.sag) || o.sag < 0.0f || !finite(o.everyMetres) || !finite3(o.gravity) || !finite(o.uScale) || !finite(o.vScale))
+        return make_error(std::format("`segments` is {}, it must be 1 to 256", o.segments),
+                          "Use 12 for a smooth hang.");
+    if (!finite(o.sag) || o.sag < 0.0f || !finite(o.everyMetres) || !finite3(o.gravity) || !finite(o.uScale) ||
+        !finite(o.vScale))
         return make_error("`sag` must be 0 or more, and every number must be finite", "Use sag 0 for a taut cable.");
     std::vector<Vec3> anchors;
     if (o.everyMetres > 0.0f) {
         const double n = std::ceil(curve.length / double(o.everyMetres));
         if (n > double(kSplineCableMaxCables))
-            return make_error(std::format("`everyMetres` {} would make {} cables on a curve of {} m (limit {})", o.everyMetres, n, curve.length,
-                                          kSplineCableMaxCables),
+            return make_error(std::format("`everyMetres` {} would make {} cables on a curve of {} m (limit {})",
+                                          o.everyMetres, n, curve.length, kSplineCableMaxCables),
                               "Raise `everyMetres`.");
-        for (double d = 0.0; d < curve.length - 1e-6; d += double(o.everyMetres)) anchors.push_back(spline_sample(curve, d).position);
+        for (double d = 0.0; d < curve.length - 1e-6; d += double(o.everyMetres))
+            anchors.push_back(spline_sample(curve, d).position);
         anchors.push_back(spline_sample(curve, curve.length).position);
     } else {
         for (const SplineSpan& sp : curve.spans) anchors.push_back(spline_sample(curve, sp.dist0).position);
@@ -575,12 +610,13 @@ Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions
     }
     const std::size_t cables = anchors.size() - 1;
     if (cables > std::size_t(kSplineCableMaxCables))
-        return make_error(std::format("{} cables, the limit is {}", cables, kSplineCableMaxCables), "Use fewer points or raise `everyMetres`.");
+        return make_error(std::format("{} cables, the limit is {}", cables, kSplineCableMaxCables),
+                          "Use fewer points or raise `everyMetres`.");
     const std::size_t ringV = std::size_t(o.sides) + 1, rings = std::size_t(o.segments) + 1;
     const std::size_t perCable = ringV * rings + (o.endCaps ? 2 * (std::size_t(o.sides) + 1) : 0);
     if (perCable * cables > kMaxProceduralVertices)
-        return make_error(std::format("{} cables of {} vertices would be more than the {} vertices a mesh may have", cables, perCable,
-                                      kMaxProceduralVertices),
+        return make_error(std::format("{} cables of {} vertices would be more than the {} vertices a mesh may have",
+                                      cables, perCable, kMaxProceduralVertices),
                           "Lower `sides` or `segments`, or use fewer cables.");
     const Vec3 g = unit_or(o.gravity, Vec3{0.0f, -1.0f, 0.0f});
     std::vector<float> pos, nrm, uv;
@@ -593,11 +629,13 @@ Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions
         const double sag = o.sagIsRatio ? double(o.sag) * chord : double(o.sag);
         const double k = catenary_k(sag, chord);
         std::vector<Vec3> pts;
-        for (std::size_t j = 0; j < rings; ++j) pts.push_back(cable_at(a, b, sag, o.shape, k, g, float(double(j) / double(rings - 1))));
+        for (std::size_t j = 0; j < rings; ++j)
+            pts.push_back(cable_at(a, b, sag, o.shape, k, g, float(double(j) / double(rings - 1))));
         std::vector<float> arc(rings, 0.0f);
         for (std::size_t j = 1; j < rings; ++j) arc[j] = arc[j - 1] + length(pts[j] - pts[j - 1]);
         std::vector<Vec3> tan(rings), nor(rings), bin(rings);
-        for (std::size_t j = 0; j < rings; ++j) tan[j] = unit_or(pts[std::min(j + 1, rings - 1)] - pts[j == 0 ? 0 : j - 1], Vec3{1, 0, 0});
+        for (std::size_t j = 0; j < rings; ++j)
+            tan[j] = unit_or(pts[std::min(j + 1, rings - 1)] - pts[j == 0 ? 0 : j - 1], Vec3{1, 0, 0});
         Vec3 ref = cross(tan[0], g);
         if (length(ref) < 1e-3f) ref = std::fabs(tan[0].x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
         Vec3 nn = unit_or(cross(unit_or(ref, Vec3{0, 0, 1}), tan[0]), Vec3{0, 1, 0});
@@ -640,14 +678,18 @@ Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions
                     uv.push_back(det::sin(ang) * o.radius);
                 }
                 for (int i = 0; i < o.sides; ++i) {
-                    const std::uint32_t p = cbase + 1 + std::uint32_t(i), q = cbase + 1 + std::uint32_t((i + 1) % o.sides);
-                    if (end == 1) idx.insert(idx.end(), {cbase, p, q});
-                    else idx.insert(idx.end(), {cbase, q, p});
+                    const std::uint32_t p = cbase + 1 + std::uint32_t(i),
+                                        q = cbase + 1 + std::uint32_t((i + 1) % o.sides);
+                    if (end == 1)
+                        idx.insert(idx.end(), {cbase, p, q});
+                    else
+                        idx.insert(idx.end(), {cbase, q, p});
                 }
             }
     }
     if (idx.empty())
-        return make_error("every cable has zero length (all the anchors are in the same place)", "Move the spline's points apart.");
+        return make_error("every cable has zero length (all the anchors are in the same place)",
+                          "Move the spline's points apart.");
     return finish(std::move(pos), std::move(nrm), std::move(uv), {}, {}, std::move(idx), {});
 }
 
@@ -698,7 +740,8 @@ Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCu
                                                                   const SplineCollisionOptions& o) {
     if (curve.table.empty() || !(curve.length > 0.0)) return no_length_error();
     if (!(o.maxLength > 0.0) || !std::isfinite(o.maxLength))
-        return make_error(std::format("`maxLength` is {}, it must be a positive number of metres", o.maxLength), "Use e.g. 4.");
+        return make_error(std::format("`maxLength` is {}, it must be a positive number of metres", o.maxLength),
+                          "Use e.g. 4.");
     if (mesh.indices.size() < 3 || mesh.positions.size() < 9)
         return make_error("the mesh has no triangles", "Make the road, fence or wall mesh first.");
     std::map<long long, std::vector<std::uint32_t>> buckets;  // piece number -> vertices
@@ -706,7 +749,8 @@ Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCu
         Vec3 c{0, 0, 0};
         for (int k = 0; k < 3; ++k) {
             const std::uint32_t v = mesh.indices[t + std::size_t(k)];
-            if (v >= mesh.vertex_count()) return make_error("the mesh has an index outside its vertices", "Fix the mesh.");
+            if (v >= mesh.vertex_count())
+                return make_error("the mesh has an index outside its vertices", "Fix the mesh.");
             c = c + Vec3{mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]} * (1.0f / 3.0f);
         }
         const double d = spline_nearest(curve, c).distance;
@@ -726,7 +770,8 @@ Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCu
         std::sort(vs.begin(), vs.end());
         vs.erase(std::unique(vs.begin(), vs.end()), vs.end());
         std::vector<Vec3> pts;
-        for (std::uint32_t v : vs) pts.push_back({mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]});
+        for (std::uint32_t v : vs)
+            pts.push_back({mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]});
         SplineCollisionPiece p;
         p.start = o.startDistance + double(num) * o.maxLength;
         p.end = std::min(p.start + o.maxLength, curve.length);

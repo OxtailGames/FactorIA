@@ -43,9 +43,9 @@ struct SplineExtrudeOptions {
     float creaseDeg = 50.0f;
 
     SplineSampling sampling = SplineSampling::Adaptive;
-    float maxStep = 2.0f;        // Adaptive: the longest gap between rings, metres (> 0)
-    float maxAngleDeg = 10.0f;   // Adaptive: the most the tangent may turn between two rings, degrees (> 0)
-    float step = 1.0f;           // Fixed: the gap between rings, metres (> 0)
+    float maxStep = 2.0f;       // Adaptive: the longest gap between rings, metres (> 0)
+    float maxAngleDeg = 10.0f;  // Adaptive: the most the tangent may turn between two rings, degrees (> 0)
+    float step = 1.0f;          // Fixed: the gap between rings, metres (> 0)
 
     // Profile x is multiplied by (the spline's width at the ring) / referenceWidth when `useWidth` (the spline component's `width` is the
     // usual reference). A width of 0 collapses the profile to x = 0 there. The y of the profile is never scaled.
@@ -81,12 +81,12 @@ std::vector<double> spline_extrude_distances(const SplineCurve& curve, const Spl
 // ---- spline_repeat: a model piece tiled along the curve --------------------------------------------------------------------------------
 
 enum class SplineRepeatMode : std::int32_t {
-    Bend,   // every vertex is moved by the frame of the curve at its own distance: rails and walls that follow the bends. A piece needs
-            // vertices along its length to bend (a 2-vertex-long box stays straight between its ends).
+    Bend,  // every vertex is moved by the frame of the curve at its own distance: rails and walls that follow the bends. A piece needs
+           // vertices along its length to bend (a 2-vertex-long box stays straight between its ends).
     Place,  // rigid copies, each one placed at one spot (its centre along the axis) with the frame there: posts, lamps
 };
 enum class SplineRepeatFit : std::int32_t {
-    Stretch,   // whole pieces fill the range exactly: Bend scales each piece along the axis, Place spreads the spots evenly
+    Stretch,  // whole pieces fill the range exactly: Bend scales each piece along the axis, Place spreads the spots evenly
     KeepSize,  // pieces keep their size: Bend puts them end to end from the start of the range (the rest is a gap at the end, or at both
                // ends with `centered`); Place uses the pitch pieceLength + spacing
 };
@@ -99,8 +99,8 @@ struct SplineRepeatOptions {
     SplineAxis axis = SplineAxis::Z;
     SplineRepeatMode mode = SplineRepeatMode::Bend;
     SplineRepeatFit fit = SplineRepeatFit::Stretch;
-    float spacing = 0.0f;  // metres between pieces (>= 0)
-    bool centered = false;  // KeepSize: split the leftover length between the two ends
+    float spacing = 0.0f;     // metres between pieces (>= 0)
+    bool centered = false;    // KeepSize: split the leftover length between the two ends
     double rangeStart = 0.0;  // metres along the curve; rangeEnd < 0 = the length
     double rangeEnd = -1.0;
     // Per-instance variation from `seed` (an integer hash of seed and instance index; the same seed gives the same bytes). Offsets are in
@@ -136,12 +136,12 @@ struct SplineCableOptions {
     float sag = 0.5f;
     bool sagIsRatio = false;
     Vec3 gravity{0.0f, -1.0f, 0.0f};  // direction of the drop in the spline's local space (normalised; zero = -Y)
-    float radius = 0.02f;  // tube radius, metres (> 0)
-    int sides = 6;         // 3..64
-    int segments = 12;     // pieces per cable, 1..256
+    float radius = 0.02f;             // tube radius, metres (> 0)
+    int sides = 6;                    // 3..64
+    int segments = 12;                // pieces per cable, 1..256
     bool endCaps = false;
-    float uScale = 1.0f;   // u around the tube = (angle fraction) * (circumference in metres) * uScale
-    float vScale = 1.0f;   // v = length along the cable * vScale
+    float uScale = 1.0f;  // u around the tube = (angle fraction) * (circumference in metres) * uScale
+    float vScale = 1.0f;  // v = length along the cable * vScale
 };
 inline constexpr int kSplineCableMaxCables = 4096;
 
@@ -161,7 +161,8 @@ struct SplineCollisionOptions {
     double maxLength = 4.0;  // metres of curve one piece covers (> 0)
     SplineCollisionShape shape = SplineCollisionShape::Hull;
     int maxHullVertices = 64;  // 4..kGameReadyMaxHullVertices
-    double startDistance = 0.0;  // the distance of the mesh's first ring along the curve: pieces are cut at startDistance + k * maxLength
+    double startDistance =
+        0.0;  // the distance of the mesh's first ring along the curve: pieces are cut at startDistance + k * maxLength
 };
 struct SplineCollisionPiece {
     ModelHull hull;
