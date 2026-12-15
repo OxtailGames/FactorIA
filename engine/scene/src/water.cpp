@@ -358,15 +358,20 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
              "(docs/OUTDOORS.md, "
              "\"Water\"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same "
              "numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is "
-             "at a point; the look fields are data for the water renderer. Several Water may overlap: a point "
+             "at a point. The renderer draws the plane, mesh and spline shapes (docs/rendering/RENDERING_3D_WATER.md); "
+             "the "
+             "ocean, and what the water does to what is under it, are not drawn yet. Several Water may overlap: a "
+             "point "
              "belongs to the lowest surface above it, else to the highest below it.",
              "3D")
-            .enum_field("shape", &Water::shape, {"plane", "mesh", "spline", "ocean"},
-                        "What the water covers. `plane`: a rectangle `size` around the entity (its yaw and scale turn "
-                        "and stretch it; the level is its y). `mesh`: the model `mesh` (covered like a plane of the "
-                        "model's bounds, at the entity's height). `spline`: a river along the Spline of the entity "
-                        "`spline`, as wide as the curve times `widthScale`, at the height of the curve, flowing along "
-                        "it. `ocean`: everywhere. Default plane.")
+            .enum_field(
+                "shape", &Water::shape, {"plane", "mesh", "spline", "ocean"},
+                "What the water covers. `plane`: a rectangle `size` around the entity (its yaw and scale turn "
+                "and stretch it; the level is its y). `mesh`: the model `mesh` (covered like a plane of the "
+                "model's bounds, at the entity's height; the renderer draws the model's own triangles, flattened "
+                "to that height). `spline`: a river along the Spline of the entity "
+                "`spline`, as wide as the curve times `widthScale`, at the height of the curve, flowing along "
+                "it. `ocean`: everywhere. Default plane.")
             .field("size", &Water::size,
                    "[x, z] metres of a `plane` (and of a `mesh` whose bounds are unknown), centred on the entity, "
                    "before its scale; each above 0 and at most 100000. Default [100, 100].")
@@ -435,9 +440,10 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
             .field("swellLength", &Water::swellLength,
                    "Ocean: distance between two crests of the swell, in metres, 5..1000. Default 150.")
             .range(5, 1000)
-            .field("whitecaps", &Water::whitecaps,
-                   "Ocean: 0..1, how readily the crests of the sea break into foam (for the water renderer). "
-                   "Default 0.5.")
+            .field(
+                "whitecaps", &Water::whitecaps,
+                "Ocean: 0..1, how readily the crests of the sea break into foam (nothing reads it until the ocean is "
+                "drawn). Default 0.5.")
             .range(0, 1)
             .field("oceanWaveCount", &Water::oceanWaveCount,
                    "Ocean: how many waves the CPU and the vertex shader sum, 4..32, the swell's included: they sample "
@@ -445,42 +451,46 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "water.sample and every floating point. Default 16.")
             .range(4, 32)
             .field("shallowColor", &Water::shallowColor,
-                   "Look: the colour of the water over a shallow bottom or a thin layer (for the water "
-                   "renderer). Default a turquoise.")
+                   "Look: the colour of the water seen from above (the surface looking down: it mixes into "
+                   "`deepColor` as the view turns towards the horizon). Default a turquoise.")
             .field("deepColor", &Water::deepColor,
-                   "Look: the colour the water tends to in deep water (for the water renderer). Default a dark "
-                   "blue.")
+                   "Look: the colour of the surface seen at a grazing angle (it mixes with `shallowColor` by "
+                   "the angle of the view). Default a dark blue.")
             .field("absorption", &Water::absorption,
                    "Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first). "
-                   "Default [0.4, 0.08, 0.04].")
+                   "Not drawn yet (the surface does not look at the depth). Default [0.4, 0.08, 0.04].")
             .field("clarity", &Water::clarity,
-                   "Look: metres a diver sees through the water before it is murky, 0.05..1000. Default 8.")
+                   "Look: metres a diver sees through the water before it is murky, 0.05..1000. Not drawn yet. "
+                   "Default 8.")
             .range(0.05f, 1000)
-            .field("foamColor", &Water::foamColor, "Look: the colour of the foam. Default white.")
+            .field("foamColor", &Water::foamColor, "Look: the colour of the foam the crests carry. Default white.")
             .field("shoreFoamWidth", &Water::shoreFoamWidth,
-                   "Look: metres of foam where the water meets the shore, 0..20. 0 = none. Default 0.6.")
+                   "Look: metres of foam where the water meets the shore, 0..20. 0 = none. Not drawn yet (the "
+                   "surface does not know the shore). Default 0.6.")
             .range(0, 20)
             .field("foamAmount", &Water::foamAmount, "Look: 0..1, how much foam the crests carry. Default 0.5.")
             .range(0, 1)
             .field("refraction", &Water::refraction,
-                   "Look: 0..1, how much what is under the water is bent by the surface. Default 0.6.")
+                   "Look: 0..1, how much what is under the water is bent by the surface. Not drawn yet. Default 0.6.")
             .range(0, 1)
             .field("reflection", &Water::reflection,
-                   "Look: 0..1, how much of the sky and the scene the surface mirrors (at grazing angles most of "
-                   "it). Default 1.")
+                   "Look: 0..1, the strength of the mirror: the sky, the reflection probes and the sun's glint "
+                   "(at grazing angles most of it); 0 = no specular reflection. Screen-space reflections of the scene "
+                   "are not drawn yet. Default 1.")
             .range(0, 1)
             .field("caustics", &Water::caustics,
-                   "Look: 0..1, the strength of the light patterns the waves throw on the bottom. Default 0.5.")
+                   "Look: 0..1, the strength of the light patterns the waves throw on the bottom. Not drawn yet. "
+                   "Default 0.5.")
             .range(0, 1)
             .field("underwaterColor", &Water::underwaterColor,
-                   "Look: the colour of the fog a camera under the surface sees. Default a blue green.")
+                   "Look: the colour of the fog a camera under the surface sees. Not drawn yet. Default a blue "
+                   "green.")
             .field("underwaterFogDensity", &Water::underwaterFogDensity,
-                   "Look: how thick that fog is, per metre, 0..5. Default 0.08.")
+                   "Look: how thick that fog is, per metre, 0..5. Not drawn yet. Default 0.08.")
             .range(0, 5)
             .field("ripples", &Water::ripples,
-                   "true (default): the water takes ripples from bodies that touch it (water renderer and physics: not "
-                   "in the "
-                   "engine yet). false = none.")
+                   "true (default): the water is to take ripples from bodies that touch it (nothing draws them "
+                   "yet). false = none.")
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
             .field("receiveShadows", &Water::receiveShadows,

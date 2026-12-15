@@ -773,6 +773,7 @@ void Renderer::shutdown() {
         im.sssFx.release();
         im.ramps.destroy();
         im.terrains.destroy();
+        im.waters.destroy();
         im.impostors.destroy();
         im.clipMaterial.destroy();
         im.foliage.destroy();

@@ -41,6 +41,7 @@
 #include "renderer_clip.h"
 #include "renderer_impostor.h"
 #include "renderer_terrain.h"
+#include "renderer_water.h"
 #include "renderer_probes.h"
 #include "renderer_ssr.h"
 #include "renderer_xmit.h"
@@ -192,6 +193,7 @@ struct Renderer::Impl {
     ImpostorRenderer impostors;  // the impostor atlases, card and program (renderer_impostor.h)
     ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
+    WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)
     FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
     GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
     double fxClock = -1.0;       // Renderer::set_fx_clock

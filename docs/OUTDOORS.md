@@ -590,9 +590,10 @@ the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay
 river along a `Spline` (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y); a plane
 is `size` metres around the entity, turned by its yaw and stretched by its scale (pitch and roll are ignored: water is
 level). `Buoyancy` (category 3D, needs 3D physics) marks what floats; the system that floats it is not in the engine yet,
-it is data. The code is `fa/scene/water.h`; it has no renderer and no physics in it.
+it is data. The wave model is `fa/scene/water.h` (no renderer and no physics in it); the surface is drawn by the mesh
+pipeline ([3D water](rendering/RENDERING_3D_WATER.md)).
 
-Everything that reads the water (`water.sample` now, the water renderer and the buoyancy system to come) uses one wave
+Everything that reads the water (`water.sample`, the water renderer, the buoyancy system to come) uses one wave
 model, so a boat will float on the waves the player sees. The surface is a sum of
 Gerstner waves: up to 32, each with a direction, wavelength, amplitude, steepness and phase. A wave moves a point sideways
 as well as up, so crests are pointed and troughs flat; `choppiness` (0..1) is how much, and 1 is the edge where a crest
@@ -616,7 +617,8 @@ side have the same waves), do not travel with a river's current, and repeat exac
   host that can (the renderer) tells `WaterCache::meshBounds` the bounds; without them the water covers `size`.
 - **Look** (`shallowColor`, `deepColor`, `absorption`, `clarity`, `foamColor`, `shoreFoamWidth`, `foamAmount`, `refraction`,
   `reflection`, `caustics`, `underwaterColor`, `underwaterFogDensity`, `ripples`, `castShadows`, `receiveShadows`,
-  `whitecaps`) is data for the water renderer. Nothing draws a `Water` yet.
+  `whitecaps`) is data. The renderer reads `shallowColor`, `deepColor`, `foamColor`, `foamAmount`, `reflection`, `castShadows`
+  and `receiveShadows`; the rest waits for the later water passes (3D water page, "Not drawn yet").
 
 `water.sample {"position": [x, y, z]}` (read-only) answers `{covered, height, depth, normal, flow, water}` at the engine
 clock: `height` is the world y of the surface (waves included), `depth` is `height - y` (positive = under water), `flow`
@@ -627,12 +629,12 @@ wins (the water it is in), else the highest below it. Nothing covers it: `covere
 The same waves run on the GPU: `pack_water_waves` writes the set as a fixed array of `vec4` (header `(count, flow.x,
 flow.z, level)`, then two `vec4` per wave) and `engine/render/shaders/water_waves.glsl` evaluates the same sum from it
 (a test keeps both in step). Everything is `fa::det` maths and integer random numbers, so a replay is bit-identical.
+The 3D water page says what the renderer draws (plane, mesh and spline shapes) and what it does not yet.
 
 ## Not here yet
 
-The water renderer (surface, refraction, reflections, caustics, the underwater look, shore foam), the ocean's detail
-and level of detail, the system that floats a `Buoyancy` body and the ripples, and the river tools of the editor: `Water`
-and `Buoyancy` are the data and the wave model, `water.sample` the query.
+The ocean's renderer, what the water does to what is under it (refraction, caustics, the underwater look, shore foam), the
+system that floats a `Buoyancy` body and the ripples, and the river tools of the editor.
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them) and
 the editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not
