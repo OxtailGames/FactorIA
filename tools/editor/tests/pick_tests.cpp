@@ -282,3 +282,49 @@ TEST_CASE("pick bounds: an entity with several visuals is hit on any of them, th
     CHECK(layer == 7);
     CHECK_FALSE(pick_hit(w, e, b, Vec2{-15, 15}, kDesign));
 }
+
+// M109: in a perspective view a Sprite with a Billboard is picked and outlined by the quad the renderer draws for the camera.
+TEST_CASE("pick billboard: the quad follows the camera, the ray hits it on both sides and past its edge misses") {
+    World w;
+    Entity cam = w.create("cam", "cam");
+    w.get<Transform>(cam)->position = {0, 2, 10};
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    Entity e = w.create("hero", "hero");
+    w.get<Transform>(e)->position = {1, 0, 0};
+    Sprite& s = w.add<Sprite>(e);
+    s.size = {2, 3};
+    s.pivot = {0.5f, 0};
+    w.add<Billboard>(e).mode = BillboardMode::Cylindrical;
+
+    VisualMeasure measure;
+    std::array<Vec3, 4> q;
+    REQUIRE(billboard_quad(w, e, measure, billboard_view_of(w, cam), q));
+    // A camera looking along -Z: the quad stands in the XY plane, 2 wide (x 0..2) and 3 tall from the feet.
+    CHECK(q[0].x == doctest::Approx(0.0f));
+    CHECK(q[1].x == doctest::Approx(2.0f));
+    CHECK(q[0].y == doctest::Approx(0.0f));
+    CHECK(q[2].y == doctest::Approx(3.0f));
+    CHECK(q[0].z == doctest::Approx(0.0f));
+
+    float t = 0;
+    CHECK(ray_hits_quad({1, 1.5f, 10}, {0, 0, -1}, q, t));
+    CHECK(t == doctest::Approx(10.0f));
+    CHECK(ray_hits_quad({1, 1.5f, -10}, {0, 0, 1}, q, t));  // the back of the quad
+    CHECK_FALSE(ray_hits_quad({2.5f, 1.5f, 10}, {0, 0, -1}, q, t));
+    CHECK_FALSE(ray_hits_quad({1, 1.5f, 10}, {0, 0, 1}, q, t));  // pointing away: behind the ray
+
+    // From the side the quad turns to face the camera: a camera on +X looking along -X sees it in the ZY plane.
+    w.get<Transform>(cam)->position = {11, 2, 0};
+    w.get<Transform>(cam)->rotation = {0, 90, 0};
+    REQUIRE(billboard_quad(w, e, measure, billboard_view_of(w, cam), q));
+    CHECK(std::fabs(q[0].x - q[1].x) < 1e-4f);
+    CHECK(std::fabs(q[0].z - q[1].z) == doctest::Approx(2.0f));
+    CHECK(ray_hits_quad({11, 1.5f, 0}, {-1, 0, 0}, q, t));
+
+    // Not drawn as a billboard: a screen-space sprite, and an entity with no Billboard.
+    w.get<Sprite>(e)->space = RenderSpace::Screen;
+    CHECK_FALSE(billboard_quad(w, e, measure, billboard_view_of(w, cam), q));
+    Entity plain = w.create("plain", "plain");
+    w.add<Sprite>(plain).size = {1, 1};
+    CHECK_FALSE(billboard_quad(w, plain, measure, billboard_view_of(w, cam), q));
+}

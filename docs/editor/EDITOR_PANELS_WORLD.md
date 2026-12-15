@@ -232,3 +232,7 @@ sokol-shdc, unless `FA_REQUIRE_SHDC=1`), checks that a sky material is not drawn
 compiling again, that **Set as default** writes the file as one undo step (and Undo and Redo write it back and forth) and that **Compare** draws the saved version beside the current one,
 checks that a link the checker refuses gives its sentence, saves (the material and the snippet exist), edits the snippet by hand and checks
 that Save asks, that Cancel changes nothing and that Overwrite writes it, then undoes and redoes every step. The model (`graph_model.*`) has its own unit tests (`graph_tests.cpp`).
+
+## Billboards in the viewport
+
+In a perspective view a `Sprite` with a `Billboard` ([sprites in 3D](../rendering/RENDERING_BILLBOARDS.md)) is the quad the renderer draws for the game's camera: a click, a marquee and the selection outline use that quad (turned toward the camera as its `mode` says, sized by `Sprite.size` or by the picture and `pixelsPerUnit`, from its pivot), not the 2D box of the sprite. Click the picture's rectangle; the quad's alpha is not tested, so the transparent corners are clickable too. The outline is the quad's four corners with a dot at the entity's origin. An entity that has a `MeshRenderer` as well is picked by either, and the nearer hit wins. With a 2D (orthographic) camera nothing changes: the sprite is picked by its 2D footprint.

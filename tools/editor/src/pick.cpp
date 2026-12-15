@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "editor_internal.h"
+#include "fa/scene/sprite_animator.h"
 #include "fa/scene/ui_rect.h"
 
 namespace fa::editor {
@@ -41,6 +42,66 @@ Vec2 to_scene(const Mat4& m, const VisualFootprint& part, Vec2 local) {
 }
 
 }  // namespace
+
+BillboardView billboard_view_of(const World& w, Entity camera) {
+    BillboardView v;
+    if (camera.is_null()) return v;
+    const Mat4 m = w.world_matrix(camera);
+    v.position = m.transform_point(Vec3{0, 0, 0});
+    const Vec3 right = m.transform_dir(Vec3{1, 0, 0}), up = m.transform_dir(Vec3{0, 1, 0});
+    if (length(right) > 1e-6f) v.right = normalize(right);
+    if (length(up) > 1e-6f) v.up = normalize(up);
+    return v;
+}
+
+// The size, pivot and region the renderer gives the quad (RenderScene::add_billboards), from the same components.
+bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, const BillboardView& view,
+                    std::array<Vec3, 4>& corners) {
+    const Billboard* b = w.get<Billboard>(e);
+    const Sprite* s = w.get<Sprite>(e);
+    if (!b || !s || s->space != RenderSpace::World || !(s->color.a > 0.0f)) return false;
+    Vec2 tex{0, 0};
+    if (!s->texture.empty()) tex = measure.textureSize ? measure.textureSize(s->texture) : Vec2{32, 32};
+    Rect region = s->region;
+    Vec2 pivot = s->pivot;
+    if (const SpriteAnimator* anim = w.get<SpriteAnimator>(e)) {
+        const SpriteAnimPlan plan = sprite_animator_plan(*anim, s->texture);
+        if (tex.x > 0.0f) region = sprite_frame_rect(plan, anim->frame, int(tex.x), int(tex.y));
+        pivot = sprite_effective_pivot(*s, *anim, plan);
+    }
+    const float regionW = region.w > 0.0f ? region.w : (tex.x > 0.0f ? tex.x : 1.0f);
+    const float regionH = region.h > 0.0f ? region.h : (tex.y > 0.0f ? tex.y : 1.0f);
+    const Vec2 size = billboard_base_size(s->size, regionW, regionH, b->pixelsPerUnit);
+    if (!(size.x > 0.0f) || !(size.y > 0.0f) || !std::isfinite(size.x) || !std::isfinite(size.y)) return false;
+    const Mat4 m = billboard_model(b->mode, w.world_matrix(e), size, pivot, view);
+    corners = {m.transform_point(Vec3{0, 0, 0}), m.transform_point(Vec3{1, 0, 0}), m.transform_point(Vec3{1, 1, 0}),
+               m.transform_point(Vec3{0, 1, 0})};
+    return true;
+}
+
+bool ray_hits_quad(Vec3 o, Vec3 d, const std::array<Vec3, 4>& q, float& t) {
+    // Moller-Trumbore on the two triangles, both sides.
+    static const int tri[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    for (const auto& i : tri) {
+        const Vec3 e1 = q[size_t(i[1])] - q[size_t(i[0])], e2 = q[size_t(i[2])] - q[size_t(i[0])];
+        const Vec3 p = cross(d, e2);
+        const float det = dot(e1, p);
+        if (std::fabs(det) < 1e-12f) continue;
+        const float inv = 1.0f / det;
+        const Vec3 tv = o - q[size_t(i[0])];
+        const float u = dot(tv, p) * inv;
+        if (u < 0.0f || u > 1.0f) continue;
+        const Vec3 qv = cross(tv, e1);
+        const float v = dot(d, qv) * inv;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        const float dist = dot(e2, qv) * inv;
+        if (dist > 0.0f) {
+            t = dist;
+            return true;
+        }
+    }
+    return false;
+}
 
 PickBounds pick_bounds(const World& w, Entity e, const VisualMeasure& measure) {
     PickBounds b;

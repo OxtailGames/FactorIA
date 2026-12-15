@@ -280,6 +280,7 @@ Available templates:
 - `3d-empty`: an empty 3D scene with only a perspective camera.
 - `retro-2d`: a 2D project with a console-like look: a 320x240 picture in whole pixels, a 16-colour palette and pixel-art sprites; a CRT screen is one line away (its README explains each setting).
 - `retro-3d`: a 3D project with the look of an early 3D console: a 320x240 picture, vertex snapping, affine textures, nearest filtering, 15-bit colour and linear fog.
+- `diorama`: a 3D scene seen from above at an angle with a narrow lens, tilt-shift blur, a sun with shadows that moves through the day and 2D sprites standing in it as billboards that cast shadows (its README explains each piece).
 
 `factoria templates` lists the available templates with their descriptions.
 
@@ -523,7 +524,7 @@ Keys and fixed values (`category`, `severity`) are in English, as in the example
 | Engine: scenes, JavaScript scripts, 2D and 3D rendering, physics (including one-way platforms and tilemaps), particles and screenshots | Works on Linux, Windows (Direct3D 11) and macOS (Metal). Text draws Latin, Greek, Cyrillic, Hebrew and Arabic with the built-in font, shaped and right to left where needed; other scripts need a font the game ships (`docs/TEXT.md`). Games can be translated into several languages (`docs/LOCALIZATION.md`). Audio has not been tested in the documentation environment |
 | `factoria` CLI: `new`, `templates`, `run`, `screenshot`, `test`, `validate`, `call`, `session`, `commands`, `api`, `mcp`, `ai`, `feedback`, `docs`, `export`, `setup` | Works on Linux, Windows and macOS |
 | `factoria editor` (visual editor) | Included in the desktop builds (`docs/EDITOR.md`). Needs a display. The ctest entries `editor_autotest_*` drive it end to end on Linux (under `xvfb-run`) and macOS |
-| Project templates (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d` | Works |
+| Project templates (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`, `diorama` | Works |
 | MCP server for Claude Code and Codex (`factoria mcp`) | Works |
 | Built-in AI with an API key (`factoria ai`) | `doctor`, `providers` and `config` work. `ai run` needs an API key or an installed CLI (Claude Code or Codex) |
 | Exporting games (`factoria export`) | Linux tested (`--platform linux`); CI exports an Android game and builds its APK. Windows, macOS, Android and iOS: see `docs/EXPORTING.md` and `docs/MOBILE.md`. `--platform web` writes a browser build and the zip itch.io takes as an HTML5 game (`docs/EXPORTING.md`, "Web"); CI exports a template for the web and runs it in headless Chrome (Firefox, Safari and phone browsers untested) |

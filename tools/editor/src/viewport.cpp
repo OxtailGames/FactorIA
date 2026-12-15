@@ -138,11 +138,22 @@ Entity Editor::pick_at(Vec2 design) {
     if (!primary_is_ortho()) {
         Vec3 o, d;
         r->screen_ray(design, o, d);
+        const VisualMeasure measure = visual_measure();
+        const BillboardView view = billboard_view_of(w, r->camera_at(design));
         Entity best = kNullEntity;
         float bestT = 1e30f;
         for (Entity e : all) {
-            if (!w.active_in_hierarchy(e) || !w.has<MeshRenderer>(e) || !mask.draws(w, e) || w.info(e).streamedProxy)
-                continue;
+            if (!w.active_in_hierarchy(e) || !mask.draws(w, e) || w.info(e).streamedProxy) continue;
+            // A Sprite with a Billboard is the quad the renderer draws for this camera (an entity with a MeshRenderer too is both).
+            if (w.has<Billboard>(e)) {
+                std::array<Vec3, 4> quad;
+                float tq;
+                if (billboard_quad(w, e, measure, view, quad) && ray_hits_quad(o, d, quad, tq) && tq < bestT) {
+                    bestT = tq;
+                    best = e;
+                }
+            }
+            if (!w.has<MeshRenderer>(e)) continue;
             Mat4 inv = w.world_matrix(e).inverse();
             Vec3 lo_ = inv.transform_point(o), ld = inv.transform_dir(d);
             float t;
@@ -223,7 +234,19 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         if (!w.active_in_hierarchy(e) || w.info(e).streamedProxy)
             continue;  // an HLOD proxy is the streamer's, never picked
         std::vector<Vec2> pts;
-        if (w.has<MeshRenderer>(e) && !ortho) {
+        std::array<Vec3, 4> bbQuad;
+        if (!ortho && !w.has<MeshRenderer>(e) && w.has<Billboard>(e) &&
+            billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad)) {
+            if (!mask.draws(w, e)) continue;
+            bool behind = false;
+            for (const Vec3& corner : bbQuad) {
+                if (dot(corner - eye, forward) <= 1e-3f)
+                    behind = true;
+                else
+                    pts.push_back(r->world_to_screen(corner, cam));
+            }
+            if (behind) continue;
+        } else if (w.has<MeshRenderer>(e) && !ortho) {
             if (!mask.draws(w, e)) continue;
             Vec3 lo, hi;
             mesh_local_box(e, lo, hi);
@@ -503,6 +526,18 @@ void Editor::draw_viewport() {
             static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : edges) dl->AddLine(c8[ed[0]], c8[ed[1]], col, 2.0f);
+        } else if (std::array<Vec3, 4> bbQuad;
+                   !primary_is_ortho() && w.has<Billboard>(sel) &&
+                   billboard_quad(w, sel, visual_measure(),
+                                  billboard_view_of(w, r->camera_at(Vec2{tw * 0.5f, th * 0.5f})), bbQuad)) {
+            // A billboard sprite is outlined by the quad the renderer draws for the camera, and its origin by a dot.
+            ImVec2 p[4];
+            for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->world_to_screen(bbQuad[i]));
+            dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
+            for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
+            const ImVec2 o = to_vp(r->world_to_screen(w.world_position(sel)));
+            dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
+            dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
         } else {
             // The engine's own footprint of the entity's visuals: one oriented box per visual (rotation and scale included),
             // and for a diamond also its tips. Screen-space (HUD) entities are outlined in design pixels.
