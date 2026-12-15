@@ -7,7 +7,8 @@
 A `SplineMesh` component turns a `Spline` into geometry that lives in the scene: a road, a path, a rail, a wall, a fence, a pipe, a row of
 posts, a hanging cable. The mesh is made when the scene runs (in the game and in the editor) and again whenever the spline or the component
 is edited, so moving a point in the editor moves the road with its collider. The scene file keeps the spline and the settings, not the
-vertices.
+vertices. `SplineMesh` is a 3D mesh component: a player built without 3D meshes (the playable profile) refuses a scene that names it, and without 3D
+physics a `collider` is ignored and only the mesh is made.
 
 ```json
 {"id": "road", "components": {
@@ -86,9 +87,10 @@ the `SplineMesh` really differs from the last build: moving the entity or editin
 change does no work. A C++ caller that writes a `Spline` through a reference calls `World::bump_revision` as for any edit.
 
 The same mesh id is updated (its version grows), so nothing that holds the id breaks and physics keeps its bodies. A build that fails (a
-spline with no length, a `piece` that cannot be read, too many vertices) keeps the last good mesh, logs the message once and tries again at
-the next edit. A `piece` file that changed on disk is read again at the next rebuild; a change of the file alone does not start one, so touch
-a field.
+spline with no length, a `piece` that cannot be read, too many vertices) keeps the last good mesh, logs the message once and is not run again
+until the entity or the spline is edited. The one exception: when `piece` is a `"mesh:N"` that is not in the store yet (a script makes it
+after the scene loaded), the build is tried again as soon as that mesh exists. A `piece` file that changed on disk is read again at the next
+rebuild; a change of the file alone does not start one, so touch a field.
 
 **In the editor.** While you drag a point the render mesh follows every change; the colliders are rebuilt at most about five times a second
 (every 12 frames, counted in frames, not read from a clock) and once more as soon as the edits stop. In the game the colliders are made with

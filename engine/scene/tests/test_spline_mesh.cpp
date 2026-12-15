@@ -24,6 +24,7 @@ bool has(const std::string& text, const char* needle) { return text.find(needle)
 }  // namespace
 
 TEST_CASE("SplineMesh: reflected with a doc string on every field, and the doc names its page") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no SplineMesh (it draws a 3D mesh)
     ensure_builtin_components();
     const TypeInfo* t = TypeRegistry::global().find("SplineMesh");
     REQUIRE(t != nullptr);
@@ -182,6 +183,7 @@ TEST_CASE("SplineMesh: range, sampling and collider values are checked") {
 }
 
 TEST_CASE("SplineMesh: saves and loads unchanged, and a bad one in a scene file gets a pointer") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no SplineMesh (it draws a 3D mesh)
     ensure_builtin_components();
     World w;
     const Json scene = Json::parse(R"({"format":"factoria.scene/1","entities":[
