@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/core/math.h"
+#include "fa/scene/precipitation.h"
 #include "local_shadows.h"
 #include "mesh_batch.h"
 
@@ -37,6 +38,10 @@ inline constexpr int kLightTexels = 4;           // texels of one light in the t
 inline constexpr int kCoverCells =
     32 * 32;  // the cells of the weather look's roof map (PrecipitationCover), four to a texel
 inline constexpr int kCoverTexels = kCoverCells / 4;
+// The shader's ring slot (ix & 31) * 32 + (iz & 31) (mesh_common.glsl fa_cover_cell) and Frame::cover are this map's side squared.
+static_assert(kCoverCells == kPrecipGridSide * kPrecipGridSide,
+              "the roof map is kPrecipGridSide cells a side, 32 in the shader");
+static_assert(kPrecipGridSide == 32, "mesh_common.glsl fa_cover_cell wraps the cells with & 31 and 32");
 inline constexpr int kLightTexelsExt = 8;  // ... in a view where a light has an area, a cookie or an IES profile
 
 // The camera of a view as the clusters need it. `viewProj` is the matrix the vertex stage multiplies with (so the tile of a fragment

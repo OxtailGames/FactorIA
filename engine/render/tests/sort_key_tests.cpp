@@ -451,6 +451,9 @@ TEST_CASE(
         [](MeshRenderer& r) { r.hairSecondaryColor = Color{1.0f, 1.0f, 0.5f, 1.0f}; },
         [](MeshRenderer& r) { r.hairWrap = 0.8f; },
         [](MeshRenderer& r) { r.hairFlowMap = true; },
+        // M109: the wet, snowy and puddled look of the mesh (fa_weather is scaled per draw).
+        [](MeshRenderer& r) { r.weatherResponse = 0.5f; },
+        [](MeshRenderer& r) { r.weatherResponse = 0.0f; },
     };
     for (Setter set : setters) {
         for (bool keyed : {false, true}) {

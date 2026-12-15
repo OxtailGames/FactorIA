@@ -80,6 +80,8 @@ public:
 
     // Tests: how many cells hold a measurement of the window now.
     int known_cells() const;
+    // The World::rebase_count() the map was last moved at (begin()): a map whose count differs from the world's holds cells of the old origin.
+    std::uint64_t rebase_count() const { return rebase_; }
 
     // ---- the ground (M109 P9c) ----
     // Like record(ix, iz, roofY), and `groundY` is the height of the ground of the cell (the first static collider the down ray hit, or

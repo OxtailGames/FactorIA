@@ -2,7 +2,9 @@
 // of the lit mesh shader and the terrain, which darken and shine a wet porous surface, whiten the faces that look up under snow and
 // brighten the ambient light and the sky in a flash (shaders/mesh_common.glsl fa_apply_weather, fa_flash_gain; docs/OUTDOORS.md,
 // "The weather look"). Every check compares two pictures of the same world, so the sun, the ambient light and the camera cancel out.
-// The tolerances hold on llvmpipe and WARP as well as on a real GPU (a difference of 0.15 or more where the look is on, 0.02 where it is not).
+// The tolerances hold on llvmpipe and WARP as well as on a real GPU (a difference of 0.15 or more where the look is on, 0.02 where it is not;
+// two pictures that must be the same are compared with same_picture, 2 steps of an 8-bit channel at most, never byte for byte, unless they are
+// two draws of the very same frame).
 #include "test_util.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/core/image_float.h"
 #include "fa/scene/precipitation.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/time_of_day.h"
@@ -103,7 +106,9 @@ std::string write_state(Gfx& g, const char* name, float puddles, float snow, flo
 }
 
 // A flat ground 60 m across under a grazing camera (15 to 55 degrees below the horizon, so the water reflects the sky), instead of the sphere.
-void make_pond(Look& s) {
+// `camY` and `pitch` move the camera: the rings of the ripples are 3 cm apart, so they show (fa_ripples) from a camera that is a metre or less
+// above the water, and the tests of the ripples look from there.
+void make_pond(Look& s, float camY = 3.0f, float pitch = -35.0f) {
     s.w.destroy(s.ball);
     Entity ground = make(s.w, "ground", {0, 0, -10});
     auto& m = s.w.add<MeshRenderer>(ground);
@@ -112,8 +117,8 @@ void make_pond(Look& s) {
     m.roughness = 0.7f;
     s.w.get<Transform>(ground)->scale = {60, 1, 60};
     s.ball = ground;
-    s.w.get<Transform>(s.cam)->position = Vec3{0, 3, 0};
-    s.w.get<Transform>(s.cam)->rotation = Vec3{-35, 0, 0};
+    s.w.get<Transform>(s.cam)->position = Vec3{0, camY, 0};
+    s.w.get<Transform>(s.cam)->rotation = Vec3{pitch, 0, 0};
 }
 
 // How many pixels of `b` are darker than the same pixel of `a` by more than `by`, how many are brighter by more than `by`, and how many are within
@@ -137,6 +142,17 @@ Change change(const Image& a, const Image& b, float by = 0.04f) {
     return c;
 }
 
+// The largest difference of any channel of any pixel, 0..1.
+float max_diff(const Image& a, const Image& b) {
+    if (a.width != b.width || a.height != b.height || a.rgba.size() != b.rgba.size()) return 1.0f;
+    int worst = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i) worst = std::max(worst, std::abs(int(a.rgba[i]) - int(b.rgba[i])));
+    return float(worst) / 255.0f;
+}
+
+// "The same picture": a GPU may round a value that two paths of the shader compute differently, by a step of the 8-bit channel or two.
+bool same_picture(const Image& a, const Image& b) { return max_diff(a, b) <= 2.0f / 255.0f; }
+
 // The share of the pixels whose luminance differs by more than 0.01.
 float differing(const Image& a, const Image& b) {
     int n = 0;
@@ -158,6 +174,25 @@ void fill_cover(World& w, Vec3 camera, Under under, float roofY) {
         c.record(ix, iz, under(ix, iz) ? roofY : std::nanf(""));
     }
     REQUIRE(c.known_cells() == kPrecipGridSide * kPrecipGridSide);
+}
+
+// The share of the pixels of the rows [y0, y1) whose luminance differs by more than 0.01.
+float differing_rows(const Image& a, const Image& b, int y0, int y1) {
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < a.width; ++x)
+            if (std::fabs(luma(a.pixel(x, y)) - luma(b.pixel(x, y))) > 0.01f) ++n;
+    return float(n) / float(a.width * (y1 - y0));
+}
+
+// Steps the world until the lightning flash is at 0.5 or more (a storm strikes about six times a minute); the flash it reached.
+float wait_for_flash(Look& s) {
+    float flash = 0.0f;
+    for (int i = 0; i < 6000 && flash < 0.5f; ++i) {  // up to 200 seconds
+        s.run(1, 0.05f);
+        flash = weather_output(s.w).lightningFlash;
+    }
+    return flash;
 }
 
 // The share of the pixels of the columns [x0, x1) whose luminance differs by more than 0.01.
@@ -225,10 +260,10 @@ TEST_CASE("weather look: a mesh with no Weather, or one in a clear sky, is drawn
     REQUIRE(weather_output(clear.w).snowCover == 0.0f);
     REQUIRE(weather_output(clear.w).lightningFlash == 0.0f);
     const Image sky = g.render(clear.w);
-    CHECK(base.rgba == sky.rgba);  // byte for byte
+    CHECK(same_picture(base, sky));
     // weatherResponse is a value of the draw only while the weather has something to show.
     clear.mesh().weatherResponse = 0.25f;
-    CHECK(g.render(clear.w).rgba == base.rgba);
+    CHECK(same_picture(g.render(clear.w), base));
 }
 
 TEST_CASE("weather look: a lightning flash brightens the ambient light and the sky, and only while it lasts") {
@@ -236,26 +271,85 @@ TEST_CASE("weather look: a lightning flash brightens the ambient light and the s
     REQUIRE(g.ok);
     Look s("storm");
     s.run(2, 0.1f);
-    float flash = 0.0f;
-    for (int i = 0; i < 6000 && flash < 0.5f; ++i) {  // up to 200 seconds: a storm strikes about six times a minute
-        s.run(1, 0.05f);
-        flash = weather_output(s.w).lightningFlash;
-    }
+    const float flash = wait_for_flash(s);
     REQUIRE(flash >= 0.5f);
+    // The same flash, drawn with the mesh's weatherResponse 1 and 0: the flash lights the ambient side of every mesh, wet look or not.
     const Image lit = g.render(s.w);
+    s.mesh().weatherResponse = 0.0f;
+    const Image lit0 = g.render(s.w);
+    REQUIRE(weather_output(s.w).lightningFlash == doctest::Approx(flash));  // drawing does not step the weather
     s.run(1, 0.3f);  // the flash is over after a quarter of a second
     REQUIRE(weather_output(s.w).lightningFlash == 0.0f);
+    const Image dark0 = g.render(s.w);
+    s.mesh().weatherResponse = 1.0f;
     const Image dark = g.render(s.w);
     // The sphere's lit side keeps the sun; the sky behind it and the ambient side get 1 + 3 * flash times their light.
     const float skyLit = luma(lit.pixel(8, 8)), skyDark = luma(dark.pixel(8, 8));
     const float shadeLit = luma(lit.pixel(160, 90 + 24)), shadeDark = luma(dark.pixel(160, 90 + 24));
-    INFO("flash " << flash << ": sky " << skyDark << " -> " << skyLit << ", shade " << shadeDark << " -> " << shadeLit);
+    const float shadeLit0 = luma(lit0.pixel(160, 90 + 24)), shadeDark0 = luma(dark0.pixel(160, 90 + 24));
+    INFO("flash " << flash << ": sky " << skyDark << " -> " << skyLit << ", shade " << shadeDark << " -> " << shadeLit
+                  << "; with weatherResponse 0: shade " << shadeDark0 << " -> " << shadeLit0);
     CHECK(skyLit > skyDark * 1.5f);
     CHECK(shadeLit > shadeDark * 1.5f);
-    // The flash is not scaled by the mesh's weatherResponse (it lights every mesh through the ambient light).
-    s.run(1, 0.0f);
-    s.mesh().weatherResponse = 0.0f;
-    CHECK(luma(g.render(s.w).pixel(160, 90 + 24)) == doctest::Approx(shadeDark).epsilon(0.05));
+    // The flash is not scaled by the mesh's weatherResponse: with 0 the same flash still lights the ambient side (a scaled
+    // flash would leave the two pictures equal), though less than on the wet surface of the response 1, and the sky is the same picture.
+    CHECK(shadeLit0 > shadeDark0 * 1.1f);
+    CHECK(luma(lit0.pixel(8, 8)) == doctest::Approx(skyLit).epsilon(0.02));
+}
+
+TEST_CASE("weather look: the flash brightens an HDRI sky too (the picture's gain), and only while it lasts") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("environmentMap")) {
+        MESSAGE("environmentMap is not supported on this GPU: not run");
+        return;
+    }
+    // A dim, even sky: a bright one would be clipped by the picture's range before the flash showed.
+    ImageF hdr = ImageF::create(16, 8, 3).value();
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 16; ++x) {
+            float* p = hdr.at(x, y);
+            p[0] = p[1] = p[2] = 0.01f;
+        }
+    const std::vector<std::uint8_t> bytes = encode_hdr(hdr);
+    const std::string file = fs::path_to_utf8(g.projectDir / "assets" / "wl_flash.hdr");
+    REQUIRE(fs::write_bytes(file, bytes.data(), bytes.size()).ok());
+    Look s("storm");
+    s.w.settings().environmentMap = "assets/wl_flash.hdr";
+    s.run(2, 0.1f);
+    const float flash = wait_for_flash(s);
+    REQUIRE(flash >= 0.5f);
+    const Image lit = g.render(s.w);
+    s.run(1, 0.3f);
+    REQUIRE(weather_output(s.w).lightningFlash == 0.0f);
+    const Image dark = g.render(s.w);
+    const float skyLit = luma(lit.pixel(8, 8)), skyDark = luma(dark.pixel(8, 8));
+    INFO("flash " << flash << ": the HDRI sky " << skyDark << " -> " << skyLit);
+    CHECK(skyDark > 0.02f);  // the picture is drawn at all
+    CHECK(skyLit > skyDark * 1.3f);
+}
+
+TEST_CASE("weather look: the flash brightens a physical sky too (the exposure), and only while it lasts") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("physicalSky")) {
+        MESSAGE("physicalSky is not supported on this GPU: not run");
+        return;
+    }
+    Look s("storm");
+    s.w.settings().skyModel = SkyModel::Physical;
+    s.w.settings().skyExposure = 0.1f;  // dim: the flash must not be clipped by the picture's range
+    s.run(2, 0.1f);
+    const float flash = wait_for_flash(s);
+    REQUIRE(flash >= 0.5f);
+    const Image lit = g.render(s.w);
+    s.run(1, 0.3f);
+    REQUIRE(weather_output(s.w).lightningFlash == 0.0f);
+    const Image dark = g.render(s.w);
+    const float skyLit = luma(lit.pixel(8, 8)), skyDark = luma(dark.pixel(8, 8));
+    INFO("flash " << flash << ": the physical sky " << skyDark << " -> " << skyLit);
+    CHECK(skyDark > 0.02f);
+    CHECK(skyLit > skyDark * 1.3f);
 }
 
 TEST_CASE("weather look: the terrain gets the snow, and its weatherResponse turns it off") {
@@ -341,7 +435,7 @@ TEST_CASE(
     s.w.settings().skyColor = none.w.settings().skyColor;
     s.w.settings().horizonColor = none.w.settings().horizonColor;
     ground.weatherResponse = 0.0f;
-    CHECK(g.render(none.w).rgba == g.render(s.w).rgba);
+    CHECK(same_picture(g.render(none.w), g.render(s.w)));
 }
 
 TEST_CASE("weather look: a wall gets no puddles") {
@@ -361,7 +455,7 @@ TEST_CASE("weather look: a wall gets no puddles") {
     const Image off = g.render(s.w);
     s.w.get<MeshRenderer>(wall)->weatherResponse = 1.0f;
     const Image on = g.render(s.w);
-    CHECK(on.rgba == off.rgba);
+    CHECK(same_picture(on, off));
 }
 
 TEST_CASE("weather look: snow covers the puddles") {
@@ -386,8 +480,8 @@ TEST_CASE("weather look: the ripples move while it rains and the water is still 
     REQUIRE(g.ok);
     Look rain(write_state(g, "wl_ripple_rain.weather.json", 1.0f, 0.0f, 1.0f).c_str());
     Look calm(write_state(g, "wl_ripple_calm.weather.json", 1.0f, 0.0f, 0.0f).c_str());
-    make_pond(rain);
-    make_pond(calm);
+    make_pond(rain, 0.5f, -45.0f);  // close to the water: the rings are 3 cm apart (they fade out from afar)
+    make_pond(calm, 0.5f, -45.0f);
     rain.run(40);
     calm.run(40);
     REQUIRE(weather_output(rain.w).puddles > 0.95f);
@@ -401,14 +495,14 @@ TEST_CASE("weather look: the ripples move while it rains and the water is still 
     const Image calmB = g.render(calm.w);
     INFO("rain: " << differing(rainA, rainB) << " of the pixels moved; calm: " << differing(calmA, calmB));
     CHECK(differing(rainA, rainB) > 0.02f);
-    CHECK(calmA.rgba == calmB.rgba);
+    CHECK(same_picture(calmA, calmB));
     // The same frame again is the same picture (the ripples are a function of the clock only).
     CHECK(g.render(rain.w).rgba == rainB.rgba);
     // weatherResponse 0 removes the ripples with the puddles.
     rain.w.get<MeshRenderer>(rain.ball)->weatherResponse = 0.0f;
     const Image offA = g.render(rain.w);
     rain.w.advance_clock(0.37);
-    CHECK(g.render(rain.w).rgba == offA.rgba);
+    CHECK(same_picture(g.render(rain.w), offA));
 }
 
 TEST_CASE("weather look: the rings do not jump when the rain changes, late in the game") {
@@ -418,8 +512,8 @@ TEST_CASE("weather look: the rings do not jump when the rain changes, late in th
     // would differ by 0.5 * 0.01 * 300 = 1.5 cycles and every ring would be somewhere else. Only the 0.7% of the cells that gain a drop differ.
     Look a(write_state(g, "wl_ripple_099.weather.json", 1.0f, 0.0f, 0.99f).c_str());
     Look b(write_state(g, "wl_ripple_100.weather.json", 1.0f, 0.0f, 1.0f).c_str());
-    make_pond(a);
-    make_pond(b);
+    make_pond(a, 0.5f, -45.0f);
+    make_pond(b, 0.5f, -45.0f);
     a.run(40);
     b.run(40);
     REQUIRE(weather_output(a.w).precipitation == doctest::Approx(0.99f).epsilon(0.001));
@@ -465,9 +559,9 @@ TEST_CASE("weather look: a roof keeps the puddles off the ground under it and on
     CHECK(differing_in(dry, half, 205, 320) > 0.05f);
     // The map with nothing covered, and the map dropped, are the pond as it is.
     fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return false; }, 2.0f);
-    CHECK(g.render(s.w).rgba == open.rgba);
+    CHECK(same_picture(g.render(s.w), open));
     weather_store(s.w).precip.cover.deactivate();
-    CHECK(g.render(s.w).rgba == open.rgba);
+    CHECK(same_picture(g.render(s.w), open));
     // A map that is there while the weather has nothing to show changes nothing either.
     Look none(write_state(g, "wl_shelter_dry.weather.json", 0.0f, 0.0f, 0.8f).c_str());
     make_pond(none);
@@ -476,7 +570,7 @@ TEST_CASE("weather look: a roof keeps the puddles off the ground under it and on
     none.w.settings().horizonColor = Color{3, 3, 3, 1};
     const Image plain = g.render(none.w);
     fill_cover(none.w, Vec3{0, 3, 0}, [](int ix, int) { return ix < 0; }, 2.0f);
-    CHECK(g.render(none.w).rgba == plain.rgba);
+    CHECK(same_picture(g.render(none.w), plain));
 }
 
 TEST_CASE("weather look: ground above the roof of its cell is not sheltered") {
@@ -490,7 +584,7 @@ TEST_CASE("weather look: ground above the roof of its cell is not sheltered") {
     const Image open = g.render(s.w);
     // A roof at 0.2 m: the ground (y = 0, tested 0.3 m up along its normal) is above it. Every cell is covered and nothing is spared.
     fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return true; }, 0.2f);
-    CHECK(g.render(s.w).rgba == open.rgba);
+    CHECK(same_picture(g.render(s.w), open));
     // The same cells with the roof 2 m up shelter all of it: the ground is what the dry one is.
     fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return true; }, 2.0f);
     const Image under = g.render(s.w);
@@ -554,11 +648,90 @@ TEST_CASE("weather look: the roof map is a window of 32 cells: it follows its or
     CHECK(differing_in(open, centred, 0, 115) > 0.05f);  // the covered half is spared
     // The window moves 8 cells right (x in [-8, 24)): the cells wrap around the ring and the left half is covered the same.
     fill_cover(s.w, Vec3{8, 3, 0}, left, 2.0f);
-    CHECK(g.render(s.w).rgba == centred.rgba);
+    CHECK(same_picture(g.render(s.w), centred));
     // ... and 13 cells left (x in [-29, 3)), the other way round.
     fill_cover(s.w, Vec3{-13, 3, 0}, left, 2.0f);
-    CHECK(g.render(s.w).rgba == centred.rgba);
+    CHECK(same_picture(g.render(s.w), centred));
     // A window that does not hold the pond (x in [24, 56)) spares nothing: the same cells as the first time are not there.
     fill_cover(s.w, Vec3{40, 3, 0}, left, 2.0f);
-    CHECK(g.render(s.w).rgba == open.rgba);
+    CHECK(same_picture(g.render(s.w), open));
+}
+
+TEST_CASE("weather look: the ripples fade out where a ring is under two pixels: far away and at a grazing angle") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look rain(write_state(g, "wl_fade_rain.weather.json", 1.0f, 0.0f, 1.0f).c_str());
+    Look calm(write_state(g, "wl_fade_calm.weather.json", 1.0f, 0.0f, 0.0f).c_str());
+    // 0.5 m above the water, looking 20 degrees below the horizon: the top of the picture is the horizon, the bottom 40 degrees below it.
+    make_pond(rain, 0.5f, -20.0f);
+    make_pond(calm, 0.5f, -20.0f);
+    rain.run(40);
+    calm.run(40);
+    rain.w.advance_clock(0.37);
+    calm.w.advance_clock(0.37);
+    for (Look* l : {&rain, &calm}) {
+        l->w.settings().skyColor = Color{3, 3, 3, 1};
+        l->w.settings().horizonColor = Color{3, 3, 3, 1};
+    }
+    const Image a = g.render(rain.w), b = g.render(calm.w);
+    const float farRows = differing_rows(a, b, 0, 90), nearRows = differing_rows(a, b, 150, 180);
+    INFO("the rings change " << farRows << " of the far half's pixels and " << nearRows << " of the near strip's");
+    CHECK(farRows == 0.0f);    // a pixel there covers more than 3 cm: no ring is drawn
+    CHECK(nearRows > 0.004f);  // the water just below the camera has them
+}
+
+TEST_CASE("weather look: puddles and ripples stay where they are when the world origin is rebased") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_rebase_pond.weather.json", 1.0f, 0.0f, 1.0f).c_str());
+    make_pond(s, 0.5f, -45.0f);  // close, so the rings are in the picture too
+    s.run(40);
+    s.w.settings().skyColor = Color{3, 3, 3, 1};
+    s.w.settings().horizonColor = Color{3, 3, 3, 1};
+    MeshRenderer& ground = *s.w.get<MeshRenderer>(s.ball);
+    ground.weatherResponse = 0.0f;
+    const Image dry = g.render(s.w);
+    ground.weatherResponse = 1.0f;
+    const Image before = g.render(s.w);
+    REQUIRE(differing(dry, before) > 0.1f);  // puddles are there
+    // The camera and the ground are roots: a rebase moves them and the origin by the same amounts, and the picture is the same one. The two
+    // offsets are no multiple of the pattern's period (1280 m), and the second brings the origin back through a negative one.
+    s.w.rebase(Vec3{384, 0, -640});
+    REQUIRE(s.w.rebase_count() == 1);
+    const Image after = g.render(s.w);
+    INFO("after a rebase of (384, 0, -640): " << differing(before, after) << " of the pixels differ, at most "
+                                              << max_diff(before, after));
+    CHECK(differing(before, after) < 0.002f);
+    s.w.rebase(Vec3{-1024, 0, 256});
+    const Image again = g.render(s.w);
+    INFO("after a second rebase: " << differing(before, again) << " of the pixels differ");
+    CHECK(differing(before, again) < 0.002f);
+    // Back at the origin (0, 0, 0): the local positions are the first ones again.
+    s.w.rebase(Vec3{640, 0, 384});
+    REQUIRE(s.w.origin().x == 0.0);
+    REQUIRE(s.w.origin().z == 0.0);
+    CHECK(differing(before, g.render(s.w)) < 0.002f);
+}
+
+TEST_CASE("weather look: the frame after a rebase does not use the roof map of the old origin") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_rebase_cover.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    make_pond(s);
+    s.run(40);
+    s.w.settings().skyColor = Color{3, 3, 3, 1};
+    s.w.settings().horizonColor = Color{3, 3, 3, 1};
+    const Image open = g.render(s.w);
+    fill_cover(s.w, Vec3{0, 3, 0}, [](int ix, int) { return ix < 0; }, 2.0f);
+    const Image half = g.render(s.w);
+    REQUIRE(differing(open, half) > 0.05f);  // the map spares the left half
+    // A rebase of 2 m: the map is still in the world and its cells are still under the pond, but they are the cells of the old origin until the
+    // runtime moves the window again (PrecipitationCover::begin), and the picture must not use them.
+    s.w.rebase(Vec3{2, 0, 0});
+    REQUIRE(weather_store(s.w).precip.cover.rebase_count() != s.w.rebase_count());
+    CHECK(same_picture(g.render(s.w), open));
+    // The map made again for the new origin (its cells are now 2 m to the left in local coordinates) is the same picture as before the rebase.
+    fill_cover(s.w, Vec3{-2, 3, 0}, [](int ix, int) { return ix < -2; }, 2.0f);
+    REQUIRE(weather_store(s.w).precip.cover.rebase_count() == s.w.rebase_count());
+    CHECK(differing(half, g.render(s.w)) < 0.002f);
 }
