@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.64](chang
 
 ## Unreleased
 
+- Water in 3D (M109): a `Water` component (a lake or pond, a model's footprint, a river along a `Spline`, or the open sea) and a `Buoyancy` component (data for what floats). The surface is a sum of deterministic Gerstner waves, the same on every machine and on the GPU: a lake from a seed, an ocean from the wind and fetch (JONSWAP) plus a swell, reading the scene wind and Weather when `windSpeed` is negative. `water.sample` answers the height, depth, normal and current of the water at a world point. The water renderer, the buoyancy forces and the river tools come in later packages; see docs/OUTDOORS.md, "Water".
+
 ## 0.65.0
 
 Splines, roads and buildings (M110): a `Spline` component (smooth, Bezier or corner points, roll, width, 2D or 3D) with a `SplineFollower` that moves things along it, a live `SplineMesh` (a profile swept along the curve, pieces repeated along it, or a cable) with road junctions and segment colliders, terrain flattened or carved under a spline, a spline tool in the editor, `spline.bake_mesh` to ship a live mesh as a model with LODs, and buildings from a footprint (openings, floors, flat, gabled, shed or hipped roofs) placed in lots along a street with `building.street`.

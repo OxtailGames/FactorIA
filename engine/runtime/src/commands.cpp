@@ -838,9 +838,11 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
-    register_dialogue_commands(engine, I);           // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
-    register_data_commands(engine, I);               // data.list, data.get, data.query; fills Impl::dataFilesChanged
-    register_vfx_commands(engine, I);                // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
+    if (feature_on(fs, Feature::Mesh3D))
+        register_water_commands(engine, I);  // water.sample (Water is a Mesh3D component)
+    register_dialogue_commands(engine, I);   // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
+    register_data_commands(engine, I);       // data.list, data.get, data.query; fills Impl::dataFilesChanged
+    register_vfx_commands(engine, I);        // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
     if (feature_on(fs, Feature::PlatformServices))
