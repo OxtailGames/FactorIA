@@ -43,6 +43,14 @@ struct SkyBuilds {
 };
 
 // One slot of the 2D GI field (gi2d.h) as the last frame left it.
+// What the decal atlas holds (renderer_decals.cpp): how many times it was built, the paths it was asked for, and the
+// "keeps no CPU copy" warnings given (once per texture).
+struct DecalAtlasProbe {
+    std::uint64_t builds = 0;
+    std::vector<std::string> known;
+    int noCopyWarnings = 0;
+};
+
 struct Gi2dFieldInfo {
     bool exists = false, ready = false;
     int width = 0, height = 0, passes = 0, emitters = 0, occluders = 0;
@@ -303,6 +311,7 @@ struct RendererTestAccess {
     static void inject_gpu_frame_ms(Renderer& r, double ms);
     static render::SkyBuilds sky_builds(Renderer& r);
     static std::uint64_t decal_atlas_bytes(Renderer& r);
+    static render::DecalAtlasProbe decal_atlas_probe(Renderer& r);
     static bool read_probe_atlas(Renderer& r, int x, int y, int w, int h, std::vector<float>& out, std::string* error);
     static bool probe_tile(Renderer& r, std::uint64_t id, render::ProbeTile& out);
     static void probe_force_rgba8(bool force);
@@ -327,6 +336,7 @@ inline ShadowRowsStats renderer_shadow_rows_stats(Renderer& r) { return Renderer
 inline SkyBuilds renderer_sky_builds(Renderer& r) { return RendererTestAccess::sky_builds(r); }
 // The bytes of the decal atlas alone (texture_bytes() adds them to the textures and the ramps).
 inline std::uint64_t renderer_decal_atlas_bytes(Renderer& r) { return RendererTestAccess::decal_atlas_bytes(r); }
+inline DecalAtlasProbe renderer_decal_atlas_probe(Renderer& r) { return RendererTestAccess::decal_atlas_probe(r); }
 // The images the post passes that read their own output of the frame before (fa_history) hold now.
 inline int renderer_post_history_images(Renderer& r) { return RendererTestAccess::post_history_images(r); }
 // The pixel format (sg_pixel_format as an int) of the images the final pass goes through when display-referred custom

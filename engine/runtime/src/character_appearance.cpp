@@ -26,6 +26,14 @@ std::string RendererTextureHost::create_texture(const Image& image, std::string*
     return renderer_->create_runtime_texture(image, error);
 }
 
+std::string RendererTextureHost::create_decal_texture(const Image& image, std::string* error) {
+    if (!renderer_) {
+        if (error) *error = "there is no renderer";
+        return {};
+    }
+    return renderer_->create_runtime_texture(image, error, true);  // the decal atlas reads the pixels on the CPU
+}
+
 void RendererTextureHost::destroy_texture(const std::string& id) {
     if (renderer_) renderer_->destroy_runtime_texture(id);
 }

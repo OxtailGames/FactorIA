@@ -8,6 +8,7 @@
 
 #include "color_space.h"
 #include "renderer_impl.h"
+#include "renderer_test_access.h"
 
 namespace fa {
 
@@ -56,33 +57,51 @@ bool Renderer::Impl::ensure_decal_atlas(const std::vector<std::string>& pathsIn,
     if (sameBuild) {
         std::set<std::string> merged = a.known;
         merged.insert(pathsIn.begin(), pathsIn.end());
+        // A run-time texture destroyed since the last build no longer holds a slot (unless a decal still names it now).
+        for (auto it = merged.begin(); it != merged.end();)
+            if (Assets::is_runtime_id(*it) && !assets->has_runtime_texture(*it) && !wanted.count(*it))
+                it = merged.erase(it);
+            else
+                ++it;
         if (merged.size() <= render::kMaxDecalTextures) wanted = std::move(merged);
     }
     while (wanted.size() > render::kMaxDecalTextures) wanted.erase(std::prev(wanted.end()));
     const std::vector<std::string> list(wanted.begin(), wanted.end());
     // A run-time texture (Renderer::create_runtime_texture) is read from the CPU copy the assets keep; every other path is a project file.
     render::DecalSource source = render::project_decal_source(assets->import_limits());
-    source.size = [base = source.size, this](const std::string& p) -> Result<ImageSize> {
-        if (!Assets::is_runtime_id(p)) return base(p);
-        const Image* img = assets->runtime_image(p);
-        if (!img) return make_error("the run-time texture does not exist (destroyed?)");
-        return ImageSize{img->width, img->height};
+    // One that keeps no CPU copy (made without keepCpuCopy) cannot be read: the decal is left out, with a message that says how to fix it.
+    auto runtime_pixels = [this](const std::string& p) -> Result<const Image*> {
+        if (const Image* img = assets->runtime_image(p)) return img;
+        if (!assets->has_runtime_texture(p)) return make_error("the run-time texture does not exist (destroyed?)");
+        return make_error(
+            "the run-time texture keeps no copy of its pixels on the CPU, and the decal atlas is built there. Hint: "
+            "make it with Renderer::create_runtime_texture(image, &error, keepCpuCopy = true) (the engine does this "
+            "for Footprints); a texture made by a script or by CharacterAppearance cannot be a decal, use an image "
+            "file of the project");
     };
-    source.load = [base = source.load, this](const std::string& p) -> Result<Image> {
+    source.size = [base = source.size, runtime_pixels](const std::string& p) -> Result<ImageSize> {
         if (!Assets::is_runtime_id(p)) return base(p);
-        const Image* img = assets->runtime_image(p);
-        if (!img) return make_error("the run-time texture does not exist (destroyed?)");
-        return *img;
+        auto img = runtime_pixels(p);
+        if (!img.ok()) return img.error();
+        return ImageSize{(*img)->width, (*img)->height};
+    };
+    source.load = [base = source.load, runtime_pixels](const std::string& p) -> Result<Image> {
+        if (!Assets::is_runtime_id(p)) return base(p);
+        auto img = runtime_pixels(p);
+        if (!img.ok()) return img.error();
+        return **img;
     };
     render::DecalAtlasImage built = render::build_decal_atlas(list, source, decal_max_side(gpu.device()));
     // What went wrong, once for each text.
     for (const std::string& why : built.failed)
-        if (warnedDecalTextures.insert(why).second)
+        if (warnedDecalTextures.insert(why).second) {
+            if (why.find("keeps no copy of its pixels") != std::string::npos) ++warnedDecalNoCopy;
             FA_WARN("render",
                     "Decal texture not used: {}. The decal is drawn without it (the albedo missing: not at all). Hint: "
                     "check the path in "
                     "Decal.albedo / Decal.normal.",
                     why);
+        }
     if (!built.layout.dropped.empty() && !warnedDecalAtlas) {
         warnedDecalAtlas = true;
         std::string names;
@@ -142,6 +161,7 @@ bool Renderer::Impl::ensure_decal_atlas(const std::vector<std::string>& pathsIn,
     a.colorMode = mode;
     a.built = true;
     a.bytes = bytes;
+    ++a.builds;
     return a.view.id != 0;
 }
 
@@ -208,4 +228,15 @@ void Renderer::Impl::make_decal_records(const std::vector<DecalItem>& items, boo
     }
 }
 
+}  // namespace fa
+
+namespace fa {
+render::DecalAtlasProbe RendererTestAccess::decal_atlas_probe(Renderer& r) {
+    render::DecalAtlasProbe out;
+    if (!r.impl_) return out;
+    out.builds = r.impl_->decalAtlas.builds;
+    out.known.assign(r.impl_->decalAtlas.known.begin(), r.impl_->decalAtlas.known.end());
+    out.noCopyWarnings = r.impl_->warnedDecalNoCopy;
+    return out;
+}
 }  // namespace fa

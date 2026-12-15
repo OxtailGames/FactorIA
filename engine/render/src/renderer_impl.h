@@ -958,10 +958,12 @@ struct Renderer::Impl {
         int colorMode = 0;
         bool built = false;
         std::uint64_t bytes = 0;
+        std::uint64_t builds = 0;  // how many times the atlas was made (tests)
     };
     DecalAtlasState decalAtlas;
     std::vector<std::pair<gpu::Image, gpu::View>> decalRetired;
     bool warnedDecalAtlas = false, warnedDecalCap = false, warnedDecalClipped = false, warnedDecalPaths = false;
+    int warnedDecalNoCopy = 0;                  // how many of those said "no CPU copy" (tests)
     std::set<std::string> warnedDecalTextures;  // the textures reported as unreadable or left out (once each)
     // Makes sure the atlas holds `paths` (every texture of every Decal of the world); false when decals cannot be drawn with textures.
     bool ensure_decal_atlas(const std::vector<std::string>& paths, bool linear);

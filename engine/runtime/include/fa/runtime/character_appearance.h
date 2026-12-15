@@ -32,6 +32,11 @@ public:
     // The id to put in Sprite.texture, or "" (and *error) when it cannot be made.
     virtual std::string create_texture(const Image& image, std::string* error) = 0;
     virtual void destroy_texture(const std::string& id) = 0;
+    // Like create_texture, for a picture a Decal shows (Footprints): the host keeps whatever the decal atlas needs to read it (the
+    // renderer keeps a CPU copy). The default is create_texture.
+    virtual std::string create_decal_texture(const Image& image, std::string* error) {
+        return create_texture(image, error);
+    }
 };
 
 // The host that makes the textures in `renderer` (read at call time: no renderer, no texture).
@@ -39,6 +44,7 @@ class RendererTextureHost final : public CharacterTextureHost {
 public:
     explicit RendererTextureHost(const std::unique_ptr<Renderer>& renderer) : renderer_(renderer) {}
     std::string create_texture(const Image& image, std::string* error) override;
+    std::string create_decal_texture(const Image& image, std::string* error) override;
     void destroy_texture(const std::string& id) override;
 
 private:

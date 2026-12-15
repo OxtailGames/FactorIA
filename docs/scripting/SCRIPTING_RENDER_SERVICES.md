@@ -22,7 +22,9 @@ and `Button.icon` (docs.components).
 - A run with `graphics` off has no renderer: the texture is a flat colour of the size asked and `texture.placeholder` is
   `true`. Check it before you store the picture if a flat square would mislead the player.
 - `texture.id` (`"runtime:3"`) goes where an asset path goes: `entity.get("Sprite").texture = tex.id`, `Panel.texture`,
-  `Button.icon`. A Sprite with no `size` takes the texture's pixel size. A `Panel` samples it without smoothing.
+  `Button.icon`. A Sprite with no `size` takes the texture's pixel size. A `Panel` samples it without smoothing. It is not a
+  `Decal` texture: the decal atlas is built from pixels the engine keeps on the CPU, and a script's texture keeps none (the
+  decal is not drawn and the engine warns once). Put an image file of the project in `Decal.albedo`.
 - `texture.toPNG()` returns the picture as a PNG file Base64-encoded, a string, because `storage` keeps JSON only:
   `storage.set("slot1.pic", tex.toPNG())`. `render.textureFromPNG(text)` makes a texture of it again (a `data:image/png;base64,`
   URL works too). Both are synchronous: there is no Promise and no scene change to wait for. A Base64 string is about a third
