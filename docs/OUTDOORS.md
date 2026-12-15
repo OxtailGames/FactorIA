@@ -610,6 +610,9 @@ side have the same waves, and a floating-origin rebase does not move them), do n
   the scene wind (`SceneSettings.wind`, which Weather drives) times `sceneWind`, so the sea rises with a storm; a calm scene
   gives a flat sea. The wavelengths and phases do not depend on the wind, so a changing wind changes heights smoothly.
   `swellHeight`, `swellDirection` and `swellLength` add long regular waves that ignore the wind (2 of the waves).
+  The renderer draws it from under the camera to the camera's far plane, dense near and coarse far, with the short waves fading
+  with the distance, whitecaps (`whitecaps` times what the wind asks: none under 3 m/s, a white sea in a storm) and a horizon that
+  melts into the sky (docs/rendering/RENDERING_3D_WATER.md, "The ocean").
 - **Rivers** follow the `Spline` of the entity `spline`: the water covers a strip as wide as the curve times `widthScale`,
   at the height of the curve, and flows along it at `flowSpeed` m/s (negative = against it). A `plane` or `mesh` flows along
   `waveDirection` at `flowSpeed`; the ocean has no current.
@@ -642,8 +645,8 @@ water and its bed modifier; put an updated one's old fields back).
 
 ## Not here yet
 
-The ocean's renderer, what the water does to what is under it (refraction, caustics, the underwater look, shore foam),
-the ripples and the river tools of the editor.
+What the water does to what is under it (refraction, caustics, the underwater look, shore foam), the ripples and the river
+tools of the editor.
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them) and
 the editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not

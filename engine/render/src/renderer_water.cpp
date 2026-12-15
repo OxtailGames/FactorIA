@@ -11,6 +11,7 @@
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 #include "color_space.h"
+#include "ocean_lod.h"
 #include "render_scene.h"
 #include "shader_cache.h"
 #include "gpu/sokol_shaders.h"
@@ -133,6 +134,31 @@ void unit_grid(std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx) {
     for (int z = 0; z < kWaterChunkCells; ++z)
         for (int x = 0; x < kWaterChunkCells; ++x) {
             const std::uint32_t a = std::uint32_t(z * n + x), b = a + 1, c = a + n, d = c + 1;
+            idx.insert(idx.end(), {a, c, d, a, d, b});
+        }
+}
+
+// The (cells + 1) x (cells + 1) vertices of the ocean's patch on [0, 1] x [0, 1] (y = 0, normal up, tangent +x: the shader reads the width of the node
+// from its length), each cell cut from its low corner to its high one, as ocean_lod.h's morph expects.
+void unit_patch(int cells, std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx) {
+    const int n = cells + 1;
+    v.reserve(std::size_t(n) * std::size_t(n));
+    for (int z = 0; z < n; ++z)
+        for (int x = 0; x < n; ++x) {
+            MeshVertex m{};
+            m.px = float(x) / float(cells);
+            m.pz = float(z) / float(cells);
+            m.ny = 1.0f;
+            m.u = m.px;
+            m.v = m.pz;
+            m.tx = 1.0f;
+            m.tw = 1.0f;
+            v.push_back(m);
+        }
+    idx.reserve(std::size_t(cells) * std::size_t(cells) * 6);
+    for (int z = 0; z < cells; ++z)
+        for (int x = 0; x < cells; ++x) {
+            const std::uint32_t a = std::uint32_t(z * n + x), b = a + 1, c = a + std::uint32_t(n), d = c + 1;
             idx.insert(idx.end(), {a, c, d, a, d, b});
         }
 }
@@ -278,6 +304,9 @@ void WaterRenderer::destroy() {
     retired_.clear();
     if (grid_) free_mesh(*grid_);
     grid_.reset();
+    for (auto& [cells, p] : patches_)
+        if (p) free_mesh(*p);
+    patches_.clear();
     material_.reset();
     if (device_)
         for (gpu::Shader& s : shaders_) {
@@ -298,6 +327,7 @@ std::size_t WaterRenderer::bytes() const {
                 std::size_t(p.vertexCount) * sizeof(MeshVertex) + std::size_t(p.indexCount) * sizeof(std::uint32_t);
     };
     add(grid_.get());
+    for (const auto& [cells, p] : patches_) add(p.get());
     for (const auto& [bits, r] : ribbons_) add(r.mesh.get());
     for (const Retired& r : retired_) add(r.mesh.get());
     return total;
@@ -310,6 +340,19 @@ MeshAsset* WaterRenderer::grid(gpu::Device& device) {
     unit_grid(v, idx);
     grid_ = make_mesh(device, v, idx, {0, 0, 0}, {1, 0, 1}, "water-grid", "<water-grid>");
     return grid_.get();
+}
+
+MeshAsset* WaterRenderer::ocean_patch(gpu::Device& device, int cells) {
+    auto it = patches_.find(cells);
+    if (it != patches_.end()) return it->second.get();
+    std::vector<MeshVertex> v;
+    std::vector<std::uint32_t> idx;
+    unit_patch(cells, v, idx);
+    std::unique_ptr<MeshAsset> mesh = make_mesh(device, v, idx, {0, 0, 0}, {1, 0, 1}, "water-ocean-patch",
+                                                std::format("<water-ocean-patch:{}>", cells));
+    if (!mesh) return nullptr;
+    ++oceanPatchBuilds_;
+    return (patches_[cells] = std::move(mesh)).get();
 }
 
 // The in-memory material every surface is drawn with: the water and shadow programs of shaders/water3d.glsl, straight alpha blending and
@@ -458,6 +501,92 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
 }
 
 // -------------------------------------------------------------------------------------------------------------------
+// the ocean
+
+// The items of one ocean: a node of the quadtree around the camera (ocean_lod.h) each, the one patch placed over it. The still level is the
+// entity's y; its x, z, turn and scale play no part (the waves are the world's). The wave pack is the set sorted for the fragment stage, anchored
+// to the camera's whole metre so the phases keep their precision whatever the distance from the origin.
+bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set, float coverage,
+                               float level, float t, MaterialAsset* mat, std::deque<WaterDraw>& draws,
+                               std::vector<MeshItem>& out) {
+    if (!std::isfinite(level) || !std::isfinite(v.camera.x + v.camera.y + v.camera.z)) return false;
+    const int cells = ocean_patch_cells(clamp_detail(v.detail));
+    MeshAsset* patch = ocean_patch(*device_, cells);
+    if (!patch) return false;
+    const WaveMargin margin = wave_margin(set);
+    const Mat4 identity;
+    auto visible = [&](Vec3 lo, Vec3 hi) {
+        if (!v.hasFrustum) return true;
+        lo.x -= margin.horizontal;
+        lo.z -= margin.horizontal;
+        hi.x += margin.horizontal;
+        hi.z += margin.horizontal;
+        return box_in_frustum(v.viewProj, v.z01, lo, hi, identity);
+    };
+    OceanSelection sel;
+    select_ocean_nodes(v.camera, level, finite_or(v.farDistance, 1000.0f), margin.vertical, visible, sel);
+    if (sel.nodes.empty()) return false;
+
+    const double anchorX = std::round(double(v.camera.x)), anchorZ = std::round(double(v.camera.z));
+    const WaterWaveSet sorted = ocean_gpu_set(set);
+    const OceanFoamPlan foam = ocean_foam_plan(sorted, coverage);
+    draws.emplace_back();
+    WaterDraw& d = draws.back();
+    d.mr.castShadows = w.castShadows;
+    d.mr.receiveShadows = w.receiveShadows;
+    d.mr.color = Color{1, 1, 1, 1};
+    d.mr.roughness = 0.1f;
+    d.mr.metallic = 0.0f;
+    pack_water_waves_anchored(sorted, anchorX + v.world->origin().x, anchorZ + v.world->origin().z, &d.params[0][0]);
+    const int row = kWaterPackMaxVec4;
+    d.params[row][0] = t;
+    d.params[row][1] = 2.0f;  // the ocean
+    d.params[row][2] = level;
+    d.params[row][3] = float(water_fragment_waves(v.detail));
+    d.params[row + 1][0] = float(anchorX);
+    d.params[row + 1][1] = float(anchorZ);
+    d.params[row + 1][2] = std::clamp(finite_or(w.reflection, 1.0f), 0.0f, 1.0f);
+    d.params[row + 1][3] = std::clamp(finite_or(w.foamAmount, 0.5f), 0.0f, 1.0f);
+    set_color_row(d.params[row + 2], w.shallowColor, v.linear);
+    set_color_row(d.params[row + 3], w.deepColor, v.linear);
+    set_color_row(d.params[row + 4], w.foamColor, v.linear);
+    d.params[row + 5][0] = v.camera.x;
+    d.params[row + 5][1] = v.camera.y;
+    d.params[row + 5][2] = v.camera.z;
+    d.params[row + 5][3] = float(cells);
+    d.params[row + 6][0] = foam.threshold;
+    d.params[row + 6][1] = foam.width;
+    d.params[row + 6][2] = foam.coverage;
+    d.params[row + 6][3] = foam.variance;
+    d.params[row + 7][0] = std::min(finite_or(v.farDistance, 1000.0f), kOceanMaxDistance);
+    std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, e.bits());
+    for (const auto& r4 : d.params)
+        for (float f : r4) hash = mix_float(hash, f);
+    hash = mix(hash, (w.castShadows ? 1u : 0u) | (w.receiveShadows ? 2u : 0u));
+    d.hash = std::size_t(hash);
+
+    out.reserve(out.size() + sel.nodes.size());
+    for (const OceanNode& n : sel.nodes) {
+        const float size = n.size(), x0 = n.x0(), z0 = n.z0();
+        MeshItem mi;
+        mi.mesh = patch;
+        mi.model = Mat4::translate({x0, level, z0}) * Mat4::scale({size, 1.0f, size});
+        mi.mr = &d.mr;
+        mi.entity = e;
+        mi.material = mat;
+        mi.paramsHash = d.hash;
+        const float mh = margin.horizontal / size;
+        mi.bmin = {-mh, -margin.vertical, -mh};
+        mi.bmax = {1.0f + mh, margin.vertical, 1.0f + mh};
+        mi.water = &d;
+        mi.dist = length(Vec3{x0 + 0.5f * size, level, z0 + 0.5f * size} - v.camera);
+        out.push_back(std::move(mi));
+    }
+    oceanNodes_ += sel.nodes.size();
+    return true;
+}
+
+// -------------------------------------------------------------------------------------------------------------------
 // gather
 
 int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vector<MeshItem>& out) {
@@ -499,12 +628,12 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         WaterDraw* draw = nullptr;
         const Water* water = nullptr;
         WaterWaveSet set;
+        float coverage = 0.0f;  // the ocean's whitecaps (water_whitecap_coverage)
     };
     std::vector<Job> jobs;
     const double time = world.time();
     const WindField wind = scene_wind_field(world.settings(), time);
     world.each<Water>([&](Entity e, Water& w) {
-        if (w.shape == WaterShape::Ocean) return;  // the ocean is drawn to the horizon by its own pass
         if (!entity_active_in_scope(world, v.scopeRoot, e)) return;
         if (v.drawn && !v.drawn(e)) return;
         Job j;
@@ -512,6 +641,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         j.water = &w;
         j.set = water_wave_set(w, wind);
         j.set.level = 0.0f;
+        if (w.shape == WaterShape::Ocean) j.coverage = water_whitecap_coverage(w, wind);
         jobs.push_back(std::move(j));
     });
     if (jobs.empty()) return 0;
@@ -520,11 +650,16 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
     if (!unit) return 0;
     const float t = float(water_wrap_time(time));
     int drawn = 0;
+    oceanNodes_ = 0;
     auto draw_one = [&](Job& j) {
         const Water& w = *j.water;
         const Mat4 m = world.drawn_matrix(j.entity);
         for (float f : m.m)
             if (!std::isfinite(f)) return;
+        if (w.shape == WaterShape::Ocean) {  // everywhere: nodes around the camera, at the level of the entity's y
+            if (draw_ocean(v, j.entity, w, j.set, j.coverage, m.translation().y, t, mat, draws, out)) ++drawn;
+            return;
+        }
         {
             const WaveMargin margin = wave_margin(j.set);
             const float mainWave = finite_or(w.waveLength, 12.0f);

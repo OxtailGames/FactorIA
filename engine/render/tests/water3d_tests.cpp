@@ -199,19 +199,6 @@ TEST_CASE("water3d: a plane of water covers its rectangle and nothing outside; a
     CHECK(diff_from(g.render(w).pixel(160, 90), sky) > 0.15f);
 }
 
-TEST_CASE("water3d: a Water of shape ocean draws nothing yet, and the other shapes beside it still do") {
-    Gfx& g = gfx();
-    REQUIRE(g.ok);
-    World w;
-    add_top_camera(w);
-    const Color sky = g.render(w).pixel(160, 90);
-    Entity sea = make(w, "sea", {0, 0, 0});
-    w.add<Water>(sea).shape = WaterShape::Ocean;
-    CHECK(diff_from(g.render(w).pixel(160, 90), sky) < 0.02f);
-    add_plane(w, 20.0f, {0, 0, 0});
-    CHECK(diff_from(g.render(w).pixel(160, 90), sky) > 0.15f);
-}
-
 TEST_CASE("water3d: a ribbon along a Spline covers the curve, as wide as the curve says times widthScale") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -413,4 +400,156 @@ TEST_CASE("water3d: castShadows lets the surface shade the ground, and the defau
             darkest = std::max(darkest, luminance(off.pixel(x, y)) - luminance(on.pixel(x, y)));
         }
     CHECK(darkest > 0.05f);
+}
+
+// ---- the ocean (M109 W4a) ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A perspective camera `height` metres over the origin looking along -z (the horizon is the middle row of the picture), red sky.
+void add_sea_camera(World& w, float height, float farPlane) {
+    Entity cam = make(w, "cam", {0, height, 0});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60.0f;
+    c.farPlane = farPlane;
+    Entity sun = make(w, "sun", {0, 50, 0});
+    w.get<Transform>(sun)->rotation = {-50, 30, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.5f;
+    l.castShadows = false;
+    w.settings().skyColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().horizonColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().ambientLight = Color{0.4f, 0.4f, 0.4f, 1};
+}
+
+Entity add_sea(World& w, float wind, float whitecaps) {
+    Entity e = make(w, "sea", {0, 0, 0});
+    auto& water = w.add<Water>(e);
+    water.shape = WaterShape::Ocean;
+    water.windSpeed = wind;
+    water.whitecaps = whitecaps;
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("water3d: an ocean covers the picture under a camera that looks down, and a Water that is not active leaves "
+          "the sky") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_top_camera(w);
+    const Color sky = g.render(w).pixel(160, 90);
+    Entity sea = add_sea(w, 10.0f, 0.5f);
+    const Image img = g.render(w);
+    for (int y : {5, 90, 175})
+        for (int x : {5, 160, 315}) CHECK(diff_from(img.pixel(x, y), sky) > 0.15f);
+    CHECK(RendererTestAccess::waters(g.renderer)->ocean_nodes() > 0);
+    // a pond over the sea still draws over it
+    const Color seaColor = mean_color(img, 160, 90, 3);
+    add_plane(w, 20.0f, {0, 1.0f, 0});
+    CHECK(diff_from(mean_color(g.render(w), 160, 90, 3), seaColor) > 0.02f);
+    // the level is the entity's height; where it stands in x and z does not matter
+    w.get<Transform>(sea)->position = {400.0f, -10.0f, -900.0f};
+    CHECK(diff_from(g.render(w).pixel(160, 90), sky) > 0.15f);
+    w.set_active(sea, false);
+    w.get<Transform>(sea)->position = {0, 0, 0};
+    CHECK(diff_from(g.render(w).pixel(5, 5), sky) < 0.02f);
+    CHECK(RendererTestAccess::waters(g.renderer)->ocean_nodes() == 0);
+}
+
+TEST_CASE("water3d: the ocean reaches the horizon and melts into the sky with no hard line") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_sea_camera(w, 3.0f, 3000.0f);
+    const Color sky = g.render(w).pixel(160, 20);
+    add_sea(w, 10.0f, 0.5f);
+    const Image img = g.render(w);
+    // Above the horizon (the picture's middle row) the sky is untouched, under it the water covers every pixel, and the sea
+    // gets its colour of the sky toward the horizon, so the step between the rows next to it is small.
+    for (int y = 5; y < 85; y += 10) CHECK(diff_from(img.pixel(160, y), sky) < 0.02f);
+    float line = 0.0f;
+    for (int x = 20; x < 300; x += 40) {
+        CHECK(diff_from(img.pixel(x, 170), sky) > 0.3f);                                         // near water
+        line = std::max(line, diff_from(mean_color(img, x, 91, 1), mean_color(img, x, 87, 1)));  // across the horizon
+        CHECK(diff_from(img.pixel(x, 91), sky) < 0.35f);  // at the horizon the sea is about the sky's colour
+    }
+    CHECK(line < 0.3f);
+    // the same sea seen with a far plane of 150 m ends there, not before: it is drawn out to what the camera sees (the near rows are the same)
+    World near;
+    add_sea_camera(near, 3.0f, 150.0f);
+    add_sea(near, 10.0f, 0.5f);
+    const Image shortSight = g.render(near);
+    CHECK(diff_from(shortSight.pixel(160, 170), sky) > 0.3f);
+    CHECK(diff_from(shortSight.pixel(160, 91), sky) < 0.35f);
+}
+
+TEST_CASE("water3d: more wind gives more foam, a calm sea gives none, and the same wind gives the same picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto foam_picture = [&](float wind, float whitecaps) {
+        World w;
+        add_top_camera(w);
+        Entity sea = add_sea(w, wind, whitecaps);
+        w.get<Water>(sea)->foamAmount = 1.0f;
+        w.get<Water>(sea)->foamColor = Color{1, 1, 1, 1};
+        w.get<Water>(sea)->deepColor = Color{0.02f, 0.1f, 0.2f, 1};
+        w.get<Water>(sea)->shallowColor = Color{0.02f, 0.1f, 0.2f, 1};
+        return g.render(w);
+    };
+    auto mean_luminance = [](const Image& img) {
+        float sum = 0.0f;
+        int n = 0;
+        for (int y = 20; y < 160; y += 2)
+            for (int x = 20; x < 300; x += 2) {
+                sum += luminance(img.pixel(x, y));
+                ++n;
+            }
+        return sum / float(n);
+    };
+    const float calm = mean_luminance(foam_picture(2.0f, 1.0f));
+    const float calmNoCaps = mean_luminance(foam_picture(2.0f, 0.0f));
+    const float breeze = mean_luminance(foam_picture(9.0f, 1.0f));
+    const float gale = mean_luminance(foam_picture(16.0f, 1.0f));
+    const float storm = mean_luminance(foam_picture(26.0f, 1.0f));
+    const float stormNoCaps = mean_luminance(foam_picture(26.0f, 0.0f));
+    CHECK(calm == doctest::Approx(calmNoCaps).epsilon(0.02));  // under 3 m/s whitecaps changes nothing
+    CHECK(breeze > calm + 0.005f);
+    CHECK(gale > breeze + 0.01f);
+    CHECK(storm > gale + 0.01f);
+    CHECK(storm > stormNoCaps + 0.05f);                        // whitecaps 0 gives no foam even at a gale
+    CHECK(mean_luminance(foam_picture(16.0f, 1.0f)) == gale);  // deterministic
+}
+
+TEST_CASE("water3d: the ocean's patch is built once, and a camera that moves builds nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_sea_camera(w, 3.0f, 2000.0f);
+    add_sea(w, 10.0f, 0.5f);
+    WaterRenderer* waters = RendererTestAccess::waters(g.renderer);
+    REQUIRE(waters != nullptr);
+    const std::uint64_t base = waters->ocean_patch_builds();
+    g.render(w);
+    const std::uint64_t built = waters->ocean_patch_builds();
+    CHECK(built <= base + 1);  // an earlier test of this renderer may have built it already
+    CHECK(built >= 1);
+    CHECK(waters->ocean_nodes() > 4);
+    CHECK(waters->bytes() > 0);
+    const Entity cam = w.entities_with<Camera>().front();
+    std::size_t nodes = 0;
+    for (int i = 1; i <= 6; ++i) {
+        w.get<Transform>(cam)->position = {0.9f * float(i), 3.0f + 0.2f * float(i), -0.7f * float(i)};
+        g.render(w);
+        nodes = std::max(nodes, waters->ocean_nodes());
+    }
+    CHECK(nodes > 4);
+    CHECK(waters->ocean_patch_builds() == built);
+    // far away from where it began, and high up: the same patch
+    w.get<Transform>(cam)->position = {50000.0f, 200.0f, -30000.0f};
+    g.render(w);
+    CHECK(waters->ocean_patch_builds() == built);
 }
