@@ -445,8 +445,10 @@ TEST_CASE(
     run_seconds(s.w, 61);
     CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
     CHECK(warnings->load() == 1);  // reported once, with its pointer...
-    run_seconds(s.w, 250);         // ...and quiet while the broken file stays as it is
+    const int loadsBroken = s.tod->rt.cycleLoads;
+    run_seconds(s.w, 600);  // ...and quiet while the broken file stays as it is, and not read nor parsed again
     CHECK(warnings->load() == 1);
+    CHECK(s.tod->rt.cycleLoads == loadsBroken);
     CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
     // A fix that no longer has the fogDensity and skyExposure curves gives their authored values back.
     REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"skyStars":[[0,0.5],[24,0.5]]}})").ok());
@@ -455,6 +457,31 @@ TEST_CASE(
     CHECK(s.w.settings().skyExposure == doctest::Approx(1.0f));
     CHECK(s.w.settings().skyStars == doctest::Approx(0.5f));
     CHECK(warnings->load() == 1);  // the valid edits warned about nothing
+    remove_log_sink(sink);
+    clear_daycycle_cache();
+}
+
+TEST_CASE("time of day: a cycle file that is gone is read and warned about once over 600 steps") {
+    auto dir = fs::make_temp_dir("fa_daycycle_gone");
+    REQUIRE(dir.ok());
+    const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("gone.daycycle.json"));
+    clear_daycycle_cache();
+    auto warnings = std::make_shared<std::atomic<int>>(0);
+    const int sink = add_log_sink([warnings](const LogEntry& en) {
+        if (en.level == LogLevel::Warn && en.category == "timeOfDay") ++*warnings;
+    });
+    Scene s;
+    s.tod->cycle = file;  // never written: its time and size are -1
+    update_time_of_day(s.w, 0.0f);
+    run_seconds(s.w, 600);
+    CHECK(warnings->load() == 1);
+    CHECK(s.tod->rt.cycleLoads == 1);
+    // The file appears: it is read again within 60 steps.
+    REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"fogDensity":[[0,0.3],[24,0.3]]}})").ok());
+    run_seconds(s.w, 61);
+    CHECK(s.tod->rt.cycleLoads == 2);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.3f));
+    CHECK(warnings->load() == 1);
     remove_log_sink(sink);
     clear_daycycle_cache();
 }

@@ -1,4 +1,5 @@
-// weather.covered (docs/OUTDOORS.md, "Precipitation"): whether a point is under a roof, from the cover map of the weather.
+// weather.covered (docs/OUTDOORS.md, "Precipitation"): whether a point is under a roof, from the cover map of the
+// weather.
 #include <cmath>
 #include <algorithm>
 #include <format>
@@ -83,7 +84,8 @@ void register_weather_commands(Engine& /*engine*/, Engine::Impl& I) {
          "(the last ray found none); null when nothing stops it. "
          "`total` counts every mark of the world (cap 256). Read-only. Example: footprints.list {\"entity\": \"hero\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
-               "entity":{"type":"string","description":"Entity id or name; only its marks. Default: every entity with Footprints."}}})"),
+               "entity":{"type":"string",
+               "description":"Entity id or name; only its marks. Default: every entity with Footprints."}}})"),
          true, "scene"},
         [&I](const Json& a) {
             const World& w = I.world;

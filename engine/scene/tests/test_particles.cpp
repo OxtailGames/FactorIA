@@ -1434,7 +1434,15 @@ TEST_CASE(
     CHECK(s.clock() <= 20.001);
     CHECK(s.clock() > 19.0);
     CHECK(int(s.particles.size()) == 300);  // the cap holds
-    CHECK(kParticlePrewarmSteps * kParticlePrewarmStep >= 20.0f - 1e-3f);
+    // The step count is capped: 1/30 s steps up to 4 s, then prewarm / 120 s steps (a 11 s snow is 120 steps, not 330).
+    CHECK(particle_prewarm_steps(0.0f) == 0);
+    CHECK(particle_prewarm_steps(-3.0f) == 0);
+    CHECK(particle_prewarm_steps(std::nanf("")) == 0);
+    CHECK(particle_prewarm_steps(0.001f) == 1);
+    CHECK(particle_prewarm_steps(1.0f) == 30);
+    CHECK(particle_prewarm_steps(4.0f) == kParticlePrewarmSteps);
+    CHECK(particle_prewarm_steps(11.0f) == kParticlePrewarmSteps);
+    CHECK(particle_prewarm_steps(1.0e9f) == kParticlePrewarmSteps);
     em.prewarm = std::nanf("");  // a NaN is "off"
     ParticleSim n;
     n.seed(2);

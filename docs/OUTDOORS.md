@@ -363,7 +363,7 @@ Fields of `Weather`:
 | Field | Meaning |
 |---|---|
 | `precipitationParticles` | Default `true`. `false` = no emitter and no cover map for this Weather (the weather values, wet ground and sound go on). A scene whose Weathers all have it off does none of this. |
-| `precipitationLooks` | Your own look: `{"rain": "assets/prefabs/rain.prefab.json", "snow": "...", "dust": "..."}`, a prefab whose first `ParticleEmitter` is the look (texture, sizes, colours, lifetime, gravity, drag, noise, rate at precipitation 1). The system keeps the PLACE: it forces world space, the camera-following box, the scene wind, the rate times `precipitation`, `autoDestroy`, and the cap below. Each path is read once; a file that cannot be read warns once and the built-in look is used. A kind with no entry uses the built-in. |
+| `precipitationLooks` | Your own look: `{"rain": "prefabs/rain.prefab.json", "snow": "...", "dust": "..."}`, a prefab whose first `ParticleEmitter` is the look (texture, sizes, colours, lifetime, gravity, drag, noise, rate at precipitation 1). The system keeps the PLACE: it forces world space, the camera-following box, the scene wind, the rate times `precipitation`, `autoDestroy`, and the cap below. Each path is read once; a file that cannot be read, or has no `ParticleEmitter`, warns once and the built-in look is used. A kind with no entry uses the built-in. A key that is not a kind (`hail`, `snw`), a value that is not a path text, or a field that is not an object does nothing and warns once per key (with a "did you mean" among rain, snow and dust). When the kind (or the prefab) changes, a new emitter starts and the drops of the old one fall out with the look they had. |
 
 Limits and costs. The emitter never has more than 4000 live particles (`ParticleEmitter.maxParticles` is clamped to it,
 the engine's own cap is 10000), so a heavy storm costs a fixed amount however long it lasts. A scene that starts raining
@@ -378,23 +378,29 @@ has no splash, streaks or prewarm unless its emitter sets them.
 ### Roofs: the cover map
 
 Rain does not fall under a roof. The engine keeps a CPU cover map for it: a grid of 32 x 32 cells of 1 m (32 x 32 m)
-centred on the active camera. Each cell holds what two rays cast from the cell's centre, at the camera's height, found:
-a ray straight UP, 12 m long, for the underside of a static collider (a roof, or nothing), and a ray straight DOWN, 40 m
-long, for the top of the first static collider (the ground, or nothing). The rays hit `Collider3D`s of bodies that are
-`static` (or have no body) on every layer; triggers, and bodies that move (`dynamic`, `kinematic`) are looked through,
-so the map does not flicker with a crate or the player. A `Terrain` adds its own height at the cell, so a terrain with
-`collision` off, or a hill that rises above the camera, is a ground too. A drop that is in a covered cell, below that
-roof, dies there; a drop that reaches the ground of its cell dies there (and a roof wins when both would stop it).
+centred on the active camera. Each cell holds what two rays cast from the cell's centre, at the camera's height,
+found: a ray straight UP, 12 m long, for the underside of a static collider (a roof, or nothing), and a ray straight
+DOWN, 40 m long, for the top of the first static collider (the ground, or nothing). The rays hit `Collider3D`s of
+bodies that are `static` (or have no body) on every layer; triggers and everything that moves are looked through, so
+the map does not flicker with a crate or the player: a body that is `dynamic` or `kinematic`, a
+`CharacterController3D` (the player's capsule has no body) and a `Collider3D` that is the child of one of those. A
+`Terrain` adds its own height at the cell, so a terrain with `collision` off, or a hill that rises above the camera,
+is a ground too. A drop that is in a covered cell, below that roof, dies there; a drop that reaches the ground of its
+cell dies there (and a roof wins when both would stop it).
 
-The map costs 64 cells a fixed step, each with an up and a down ray: 128 raycasts a step (twice the cost of roofs
-alone). A full refresh of the 1024 cells still takes 16 steps (a quarter of a second at 60 Hz), the work of a step is
-always the same and does not depend on the speed of the machine. It is deterministic: the cells are anchored to the
-world, walked in a fixed order, no random numbers and no clock. When the camera moves a cell the window slides; the
-cells that stay keep their answer, the ones that come in are unknown (and let the drops through) until their rays are
-cast. The first frame of a rain is the same: the prewarmed drops exist before the map has measured anything, so for up
-to those 16 steps the ones under a roof or below the ground are still alive and then disappear. A floating-origin rebase
-empties the map. The map only runs while something wet or falling is in the scene (precipitation, wet ground, snow or
-puddles above 0) with a perspective camera, and its memory is a fixed array of about 20 KB.
+The map costs 64 cells a fixed step, each with an up and a down ray: 128 raycasts a step at least (twice the cost of
+roofs alone). A ray whose first hit is something that moves casts a second one that lists what is along it, nearest
+first, and the first static collider of that list is the answer, so a scene with moving bodies on its rays pays more,
+up to 256 when every ray starts through one. The list holds at most 32 bodies: behind more than 32 moving bodies on
+one ray the roof is not seen. A full refresh of the 1024 cells still takes 16 steps (a quarter of a second at 60 Hz),
+the work of a step is always the same and does not depend on the speed of the machine. It is deterministic: the cells
+are anchored to the world, walked in a fixed order, no random numbers and no clock. When the camera moves a cell the
+window slides; the cells that stay keep their answer, the ones that come in are unknown (and let the drops through)
+until their rays are cast. The first frame of a rain is the same: the prewarmed drops exist before the map has
+measured anything, so for up to those 16 steps the ones under a roof or below the ground are still alive and then
+disappear. A floating-origin rebase empties the map. The map only runs while something wet or falling is in the scene
+(precipitation, wet ground, snow or puddles above 0) with a perspective camera, and its memory is a fixed array of
+about 20 KB.
 
 The same map keeps the weather look of the lit shader (wetness, snow cover, puddles and their ripples; see "The weather
 look") off a surface under a roof.
@@ -413,15 +419,19 @@ the particles use, so what the player sees and what the command says agree. The 
 
 ### 2D
 
-The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`). The precipitation has a 2D
-form: with an orthographic camera the emitter is a 2D emitter in world space: a strip a little wider than the view above
-its top edge, which follows the camera and its zoom, scaled to the view (the drops are bigger, in world units, the
-smaller the pixels per unit are, and a wind of 1 m/s is 100 units a second as in the rest of the 2D engine). Rain and
-snow fall through the whole view, and sand fills it. A 2D scene has NO cover map: top-down and side-on games use the
-same components and "up" is not the same in both, so the roofs of a 2D game are yours: a `precipitationLooks` prefab
-that you place, or `precipitationParticles` off and your own emitter with `sceneWind` on. `weather.covered` answers
-`known: false`. The wet and snowy look below belongs to 3D meshes and the terrain; a 2D sprite or tilemap reads
-`fa_weather` in its own material.
+The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`). The precipitation has a
+2D form: with an orthographic camera the emitter is a 2D emitter in world space: a strip a little wider than the view
+above its top edge, which follows the camera and its zoom, scaled to the view (the drops are bigger, in world units,
+the smaller the pixels per unit are, and a wind of 1 m/s is 100 units a second as in the rest of the 2D engine). Rain
+and snow fall through the whole view, and sand fills it. A 2D scene has NO cover map: top-down and side-on games use
+the same components and "up" is not the same in both, so the roofs of a 2D game are yours: a `precipitationLooks`
+prefab that you place, or `precipitationParticles` off and your own emitter with `sceneWind` on. `weather.covered`
+answers `known: false`. The look is sized to the view when the emitter is built: the drops are as big as the view's
+height in world units says, so a game scaled by its render target (`scaleMode` expand) sees them follow the size of
+the view; a zoom rebuilds the emitter in steps of about a fifth of the view's height, and the drops already in the air
+take the new size and gravity at once (they live a few seconds). A change of kind (rain to snow) is not like that: a
+new emitter starts and the drops of the old one fall out as they were. The wet and snowy look below belongs to 3D
+meshes and the terrain; a 2D sprite or tilemap reads `fa_weather` in its own material.
 
 ### The weather look
 

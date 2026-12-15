@@ -26,7 +26,8 @@ const char* kProject = R"({
 
 // A static ground, its top at y = 0, over x and z in [-40, 40] (a slope next to it, a wall nowhere); a hero standing on it.
 // Weather rises are fast, so the ground is snowy or wet in a step.
-std::string scene3d(const std::string& weather, const std::string& footprints) {
+std::string scene3d(const std::string& weather, const std::string& footprints, const std::string& extra = "",
+                    const std::string& heroChildren = "") {
     return R"({
   "format": "factoria.scene/1",
   "settings": { "gravity3D": [0, 0, 0] },
@@ -37,7 +38,7 @@ std::string scene3d(const std::string& weather, const std::string& footprints) {
     { "id": "ground", "components": { "Transform": { "position": [0, -0.5, 0] }, "RigidBody3D": { "type": "static" },
                                       "Collider3D": { "shape": "box", "size": [80, 1, 80] } } },
     { "id": "hero", "components": { "Transform": { "position": [0, 0, 0] }, "Footprints": )" +
-           footprints + R"( } }
+           footprints + R"( })" + heroChildren + R"( })" + extra + R"(
   ]
 })";
 }
@@ -351,4 +352,26 @@ TEST_CASE("footprints: the built-in pictures and the command's schema") {
     CHECK(info->description.find("Example") != std::string::npos);
     auto bad = e.commands().call("footprints.list", Json{{"entity", "nobody"}});
     CHECK_FALSE(bad.ok);
+}
+
+TEST_CASE("footprints: another character, a child collider of a moving body and the actor's own colliders are not the "
+          "ground") {
+    // Hovering just over the path of the hero (x = 2 and x = 3, z = 0), tops at y = 0.42 and y = 0.5, under the rays' start (y = 0.6):
+    // a second capsule with a CharacterController3D and no body, and a box that is the child of a dynamic body.
+    const std::string extra = R"(,
+    { "id": "other", "components": { "Transform": { "position": [2, 0.2, 0] },
+                                     "CharacterController3D": { "radius": 0.3, "height": 0.6 } } },
+    { "id": "pod", "components": { "Transform": { "position": [3, 0.2, 0] }, "RigidBody3D": { "type": "dynamic", "gravityScale": 0 } },
+      "children": [ { "id": "podShell", "components": { "Transform": {}, "Collider3D": { "shape": "box", "size": [0.8, 0.6, 0.8] } } } ] })";
+    // The actor's own child: a box over its feet that the ground ray starts above (its top is at y = 0.4).
+    const std::string heroChildren = R"(, "children": [ { "id": "heroShell", "components": {
+        "Transform": { "position": [0, 0.3, 0.2] }, "Collider3D": { "shape": "box", "size": [0.2, 0.2, 0.2] } } } ])";
+    Rig r(scene3d("snow", R"({ "stride": 1.0, "spacing": 0.4, "size": 0.3 })", extra, heroChildren));
+    r.walk_to(0.0, 0, 0);
+    r.walk_x(5);
+    Json l = r.list();
+    REQUIRE(l["count"] == 5);
+    const Json& marks = l["entities"][0]["marks"];
+    for (int i = 0; i < 5; ++i)
+        CHECK_MESSAGE(marks[i]["y"].get<double>() == doctest::Approx(0.0).epsilon(0.01), "mark ", i);
 }

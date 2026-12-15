@@ -14,7 +14,7 @@
 //     per event, at most kParticleSubGroups sub-emitters in total, and at most kParticleSubPerStep sub-emitter particles per step.
 //   * a prefab or entity sub-emitter that failed to build is tried again once per kParticleLinkRetry seconds of sim time.
 //   * ParticleEmitter.prewarm runs at most kParticlePrewarmSteps steps, whatever its value (the steps are of kParticlePrewarmStep
-//     seconds or more), once, when the emitter starts.
+//     seconds or more: prewarm / kParticlePrewarmSteps beyond 4 s), all in the one step the emitter starts in.
 //   Whatever does not fit is not spawned.
 #pragma once
 
@@ -52,7 +52,12 @@ inline constexpr double kParticleLinkSync =
 inline constexpr double kParticleLinkRetry =
     1.0;  // seconds of sim time between tries to build a prefab or entity sub-emitter that failed
 inline constexpr float kParticlePrewarmStep = 1.0f / 30.0f;  // seconds: the shortest step of a pre-warm
-inline constexpr int kParticlePrewarmSteps = 600;  // steps: the most a pre-warm runs (20 s of ParticleEmitter.prewarm)
+inline constexpr int kParticlePrewarmSteps =
+    120;  // steps: the most a pre-warm runs (steps of prewarm / 120 s beyond 4 s of it)
+
+// How many steps ParticleEmitter.prewarm runs for: ceil(prewarm * 30), at least 1 and at most kParticlePrewarmSteps; 0 when the
+// pre-warm is off (0, negative or NaN). prewarm is clamped to 0..20 s first.
+int particle_prewarm_steps(float prewarm);
 
 // ParticleEmitter.velocityStretch: how much longer than its size a particle is drawn along its velocity, in world units. `speed` is how
 // fast the particle moves in the picture's plane (world units per second, the speed curve included). 0 when the field is off (0, NaN or

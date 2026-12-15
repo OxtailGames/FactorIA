@@ -215,8 +215,7 @@ std::vector<ParticleProblem> particle_emitter_problems(const ParticleEmitter& em
 
 Result<ParticleEmitter> load_prefab_particle_emitter(const std::string& path) {
     auto text = fs::read_text(path);
-    if (!text)
-        return Error{"sub-emitter prefab '" + path + "' cannot be read: " + text.error().message, text.error().hint};
+    if (!text) return Error{"prefab '" + path + "' cannot be read: " + text.error().message, text.error().hint};
     auto parsed = parse_json(*text, path);
     if (!parsed) return parsed.error();
     const Json& root = *parsed;
@@ -241,7 +240,7 @@ Result<ParticleEmitter> load_prefab_particle_emitter(const std::string& path) {
             for (std::size_t i = e->at("children").size(); i-- > 0;) stack.push_back(&(*e)["children"][i]);
     }
     return Error{path + " has no ParticleEmitter component",
-                 "A sub-emitter prefab is an entity with a ParticleEmitter."};
+                 "A prefab used as a particle look or a sub-emitter is an entity with a ParticleEmitter."};
 }
 
 float particle_stretch(const ParticleEmitter& em, float speed) {
@@ -1115,11 +1114,17 @@ void ParticleSim::move(Particle& p, const ParticleEmitter& c, const ParticleStyl
     }
 }
 
-void ParticleSim::prewarm(const ParticleEmitter& em, const ParticleEnv& env) {
-    const float total = std::isfinite(em.prewarm) ? std::clamp(em.prewarm, 0.0f, 20.0f) : 0.0f;
-    if (!(total > 0.0f)) return;
+int particle_prewarm_steps(float prewarm) {
+    const float total = std::isfinite(prewarm) ? std::clamp(prewarm, 0.0f, 20.0f) : 0.0f;
+    if (!(total > 0.0f)) return 0;
     // Steps of kParticlePrewarmStep seconds or longer, never more than kParticlePrewarmSteps of them: the cost does not depend on the value.
-    const int n = std::clamp(int(std::ceil(total / kParticlePrewarmStep)), 1, kParticlePrewarmSteps);
+    return std::clamp(int(std::ceil(total / kParticlePrewarmStep)), 1, kParticlePrewarmSteps);
+}
+
+void ParticleSim::prewarm(const ParticleEmitter& em, const ParticleEnv& env) {
+    const int n = particle_prewarm_steps(em.prewarm);
+    if (n <= 0) return;
+    const float total = std::clamp(em.prewarm, 0.0f, 20.0f);
     const float h = total / float(n);
     prewarming_ = true;
     for (int i = 0; i < n; ++i) step(em, env, h);

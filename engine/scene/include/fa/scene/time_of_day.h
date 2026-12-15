@@ -167,6 +167,9 @@ struct TimeOfDayRuntime {
     int sinceCycleCheck = 0;
     std::int64_t cycleMtime = -1,
                  cycleSize = -1;  // of the file last read (or that failed to read): a change reads it again
+    bool cycleFailed =
+        false;           // the file at cycleMtime / cycleSize failed to read or parse: only a change reads it again
+    int cycleLoads = 0;  // how many times the system asked load_daycycle for the file (tests read it)
     bool warnedSecond = false, warnedSun = false, warnedMoon = false;
     OutdoorState outdoor;
     std::uint64_t outdoorSig = 0;  // of the slots as last stored in TimeOfDay.outdoorBase

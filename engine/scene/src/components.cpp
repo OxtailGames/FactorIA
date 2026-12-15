@@ -2357,8 +2357,10 @@ static void register_core_and_2d(TypeRegistry& r) {
                "Seconds, 0..20: when the emitter starts (first appears, or `emitting` goes from false to true "
                "while it holds no particle) it is simulated for this long at once, so the first frame already shows "
                "the effect as it looks after that time (a sky already full of rain, a campfire already burning) "
-               "instead of filling over seconds. Deterministic (the emitter's own seed). At most 600 simulated steps "
-               "of at least 1/30 s are run, whatever the value, and the particle cap still applies. The start "
+               "instead of filling over seconds. Deterministic (the emitter's own seed). At most 120 simulated steps "
+               "of at least 1/30 s are run (beyond 4 s the steps get longer), whatever the value, and the particle cap "
+               "still applies. All of it is paid at once, in the step the emitter starts in, and again each time an "
+               "emitter that holds no particle is switched on. The start "
                "burst fires at the beginning of the pre-warm. 0 (default) = off. The pre-warm moves the particles "
                "with the emitter where it stands; a moving emitter is not replayed along its path.")
         .range(0, 20)

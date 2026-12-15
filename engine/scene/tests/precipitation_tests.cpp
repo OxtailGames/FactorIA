@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/precipitation.h"
@@ -514,4 +515,190 @@ TEST_CASE("precipitation: the rain and the snow start with a full sky, the rain 
     REQUIRE(flat.em() != nullptr);
     CHECK(flat.em()->velocityStretch > 0.0f);
     CHECK(flat.em()->subEmitters.empty());  // a 2D scene has no ground to splash on
+}
+
+namespace {
+
+// The warnings of the "weather" category while `fn` runs.
+template <class Fn>
+std::vector<std::string> weather_warnings(Fn&& fn) {
+    std::vector<std::string> out;
+    const int sink = add_log_sink([&out](const LogEntry& e) {
+        if (e.category == "weather" && e.level == LogLevel::Warn) out.push_back(e.message);
+    });
+    fn();
+    remove_log_sink(sink);
+    return out;
+}
+
+bool has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+}  // namespace
+
+TEST_CASE("precipitation: precipitationLooks that does nothing warns once per key, with a did-you-mean") {
+    Scene s(true, "rain");
+    s.weather->precipitationLooks =
+        Json::object({{"hail", "prefabs/h.prefab.json"}, {"snw", "prefabs/s.prefab.json"}, {"rain", 5}});
+    const auto warnings = weather_warnings([&] { s.run(60); });
+    REQUIRE(warnings.size() == 3);  // 60 steps, one warning each
+    int hail = 0, snw = 0, rain = 0;
+    for (const std::string& w : warnings) {
+        if (has(w, "precipitationLooks.hail")) ++hail;
+        if (has(w, "precipitationLooks.snw")) {
+            ++snw;
+            CHECK(has(w, "Did you mean 'snow'"));
+        }
+        if (has(w, "precipitationLooks.rain")) {
+            ++rain;
+            CHECK(has(w, "number"));
+            CHECK(has(w, "prefabs/rain.prefab.json"));
+        }
+    }
+    CHECK(hail == 1);
+    CHECK(snw == 1);
+    CHECK(rain == 1);
+    REQUIRE(s.em() != nullptr);
+    CHECK(s.em()->texture.empty());  // the built-in look went on
+
+    // Not an object: one warning that says so.
+    Scene t(true, "rain");
+    t.weather->precipitationLooks = Json::array({"prefabs/rain.prefab.json"});
+    const auto notObject = weather_warnings([&] { t.run(40); });
+    REQUIRE(notObject.size() == 1);
+    CHECK(has(notObject[0], "must be an object"));
+    CHECK(has(notObject[0], "array"));
+
+    // A prefab that cannot be read says what is wrong with the file, once, and not "sub-emitter".
+    Scene u(true, "rain");
+    u.weather->precipitationLooks = Json::object({{"rain", "prefabs/missing.prefab.json"}});
+    const auto missing = weather_warnings([&] { u.run(40); });
+    REQUIRE(missing.size() == 1);
+    CHECK(has(missing[0], "prefabs/missing.prefab.json"));
+    CHECK(has(missing[0], "cannot be read"));
+    CHECK_FALSE(has(missing[0], "sub-emitter"));
+}
+
+TEST_CASE("precipitation: a new kind starts a new emitter and the drops in the air keep their look") {
+    Scene s(true, "rain");
+    s.run(10);
+    const Entity rain = s.emitter();
+    REQUIRE_FALSE(rain.is_null());
+    const std::size_t rainDrops = s.drops();
+    REQUIRE(rainDrops > 100);
+    const float rainGravity = s.w.get<ParticleEmitter>(rain)->gravity.y;
+    s.weather->state = "snow";
+    s.run(2);
+    const Entity snow = s.emitter();
+    REQUIRE_FALSE(snow.is_null());
+    CHECK(snow != rain);
+    REQUIRE(s.w.alive(rain));
+    CHECK_FALSE(s.w.get<ParticleEmitter>(rain)->emitting);            // it only lets its drops fall out
+    CHECK(s.w.get<ParticleEmitter>(rain)->gravity.y == rainGravity);  // with the gravity they were born with
+    CHECK(s.w.get<ParticleEmitter>(snow)->gravity.y > rainGravity);   // snow falls slower
+    CHECK(s.w.find_by_id("weatherPrecipitation") == snow);
+    s.run(100);  // five seconds: the rain's drops live under two
+    s.w.flush();
+    CHECK_FALSE(s.w.alive(rain));
+    CHECK(s.w.alive(snow));
+    // Several changes in a row do not pile up emitters.
+    s.weather->state = "rain";
+    s.run(1);
+    s.weather->state = "snow";
+    s.run(1);
+    s.weather->state = "rain";
+    s.run(1);
+    s.w.flush();
+    int emitters = 0;
+    s.w.each<ParticleEmitter>([&](Entity, ParticleEmitter&) { ++emitters; });
+    CHECK(emitters <= 2);  // the current one and at most one that is falling out
+}
+
+TEST_CASE("precipitation: a 2D zoom rebuilds the same emitter, in steps, not at every small change") {
+    Scene s(false, "storm");
+    s.run(2);
+    const Entity first = s.emitter();
+    s.w.get<Camera>(s.cam)->orthoSize = 100.0f;
+    s.run(2);
+    const float size0 = s.em()->startSize;
+    CHECK(s.emitter() == first);                 // a zoom keeps the entity
+    s.w.get<Camera>(s.cam)->orthoSize = 101.0f;  // 1% more: below one step, nothing is rebuilt
+    s.run(2);
+    CHECK(s.em()->startSize == size0);
+    s.w.get<Camera>(s.cam)->orthoSize = 200.0f;  // twice as tall: rebuilt, the drops are twice as big
+    s.run(2);
+    CHECK(s.emitter() == first);
+    CHECK(s.em()->startSize == doctest::Approx(2.0f * size0).epsilon(0.05));
+}
+
+TEST_CASE("precipitation: removing the Weather or the camera with a live emitter stops it and breaks nothing") {
+    for (const bool removeCamera : {false, true}) {
+        INFO((removeCamera ? "camera removed" : "Weather removed"));
+        Scene s(true, "storm");
+        s.run(30);
+        const Entity e = s.emitter();
+        REQUIRE_FALSE(e.is_null());
+        REQUIRE(s.drops() > 100);
+        CHECK(s.precip().cover.active());
+        s.w.destroy(removeCamera ? s.cam : s.sky);
+        s.w.flush();
+        s.run(2);
+        CHECK_FALSE(s.precip().cover.active());
+        REQUIRE(s.w.alive(e));
+        CHECK_FALSE(s.w.get<ParticleEmitter>(e)->emitting);
+        s.run(100);  // the drops fall out and autoDestroy removes it
+        s.w.flush();
+        CHECK_FALSE(s.w.alive(e));
+        CHECK(s.drops() == 0);
+        // Back again: a new emitter is made.
+        if (removeCamera) {
+            s.cam = s.w.create("cam2", "cam2");
+            s.w.add<Camera>(s.cam);
+        } else {
+            s.sky = s.w.create("sky2", "sky2");
+            s.weather = &s.w.add<Weather>(s.sky);
+            s.weather->state = "storm";
+            s.weather->transition = 0.0f;
+        }
+        s.run(5);
+        CHECK(s.w.alive(s.emitter()));
+        CHECK(s.w.alive(s.w.find_by_id("weatherPrecipitation")));
+    }
+}
+
+TEST_CASE("precipitation: a scene reload with a live emitter makes one new emitter and a fresh map") {
+    Scene s(true, "storm");
+    s.run(30);
+    REQUIRE_FALSE(s.emitter().is_null());
+    CHECK(s.precip().cover.active());
+    s.w.clear();  // what a scene load does
+    s.cam = s.w.create("cam", "cam");
+    s.w.get<Transform>(s.cam)->position = {0, 2, 0};
+    s.w.add<Camera>(s.cam);
+    s.sky = s.w.create("sky", "sky");
+    s.weather = &s.w.add<Weather>(s.sky);
+    s.weather->state = "storm";
+    s.weather->transition = 0.0f;
+    s.run(5);
+    REQUIRE_FALSE(s.emitter().is_null());
+    CHECK(s.w.alive(s.emitter()));
+    int emitters = 0;
+    s.w.each<ParticleEmitter>([&](Entity, ParticleEmitter&) { ++emitters; });
+    CHECK(emitters == 1);
+    CHECK(s.w.find_by_id("weatherPrecipitation") == s.emitter());
+    CHECK(s.drops() > 0);
+}
+
+TEST_CASE("precipitation: an origin rebase with an active map empties it, and it fills again") {
+    Scene s(true, "storm");
+    s.run(2);
+    cover_all(s.precip().cover, 6.0f);
+    CHECK(s.precip().cover.known_cells() == kPrecipGridSide * kPrecipGridSide);
+    s.w.rebase({1024.0f, 0.0f, 0.0f});
+    s.step();
+    CHECK(s.precip().cover.active());
+    CHECK(s.precip().cover.known_cells() == 0);  // the cells were positions of the old origin
+    cover_all(s.precip().cover, 6.0f);
+    CHECK(s.precip().cover.known_cells() == kPrecipGridSide * kPrecipGridSide);
+    s.step();
+    CHECK(s.precip().cover.known_cells() == kPrecipGridSide * kPrecipGridSide);  // the same origin: kept
 }

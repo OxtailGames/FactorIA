@@ -20,6 +20,9 @@ struct Camera;
 // (this frame's) does not count. `total`, when given, receives how many there were before the cut to 8.
 std::vector<Entity> rendering_cameras(World& w, std::size_t* total = nullptr);
 
+// The first of rendering_cameras() (null without cameras) with no allocation: for what asks every fixed step.
+Entity first_rendering_camera(World& w);
+
 // The viewport of `c` as the renderer clamps it: a finite rectangle inside [0, 1] (the whole screen when it is not usable).
 Rect clamped_camera_viewport(const Camera& c);
 
