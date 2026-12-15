@@ -440,15 +440,15 @@ Which materials respond:
   `Surface`. A transparent mesh is made wet or snowy like an opaque one: set `weatherResponse` to 0 on water and glass.
 - An `unlit` mesh: no, it draws its colour as it is (a custom material of it may read `fa_weather`).
 - A material in `full` mode: no wet or snowy look, it draws everything itself; read `fa_weather` in it. The engine's
-  `fa_ambient_light` and `fa_environment` it may call already carry the flash.
+  `fa_environment` and `fa_sky_reflection` it may call already carry the flash; the `fa_ambient` value does not.
 - Sprites, tilemaps, UI and post-process passes: no change by themselves; they read `fa_weather` (the 2D lit program
   draws no weather look).
 
 A script cannot read `weather_output`; to light something in time with a strike it listens to the game event
-`weather.lightning {strength, state}` (see "Events" below) and drives its own `Light`: set the light's `intensity` to
-`strength` times what you want at that moment and lower it to 0 over `0.25` s from the game clock of the next fixed
-steps, the same envelope as `lightningFlash`. The look needs no script: wetness, snow and the flash are already in the
-engine's own shading.
+`weather.lightning` (payload `{strength, state}`, see "Events" below) and drives its own `Light`: set the light's
+`intensity` to `strength` times what you want at that moment and lower it to 0 over `0.25` s from the game clock of the
+next fixed steps, the same envelope as `lightningFlash`. The look needs no script: wetness, snow and the flash are
+already in the engine's own shading.
 
 ## The 2D day
 
