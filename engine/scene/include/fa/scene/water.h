@@ -128,10 +128,10 @@ struct Water {
     float sceneWind = 1.0f;  // 0..4: times the scene wind where windSpeed or windDirection read it
 };
 
-// What floats: read by the buoyancy system (W3). Data only.
+// What floats: the buoyancy system (fa/runtime/buoyancy.h, docs/WATER_PHYSICS.md) lifts every dynamic RigidBody3D that has one.
 struct Buoyancy {
-    Json points =
-        Json::array();  // [[x, y, z], ...] local offsets of the sample points; [] = the 8 corners of the Collider3D box
+    Json points = Json::
+        array();  // [[x, y, z], ...] local offsets of the sample points; [] = from the Collider3D: the 4 bottom corners of its box (box, capsule, convex, mesh) or the bottom pole (sphere)
     float volume = 0.0f;           // m^3; 0 = from the collider
     float waterDensity = 1000.0f;  // kg/m^3
     float buoyancyScale = 1.0f;

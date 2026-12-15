@@ -61,6 +61,63 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& lim
     return read_gltf_mesh_bytes(*bytes, path, limits);
 }
 
+Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits& limits) {
+    const std::string lower = to_lower(path);
+    if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf"))
+        return make_error(std::format("'{}' is not a .glb or .gltf file", path),
+                          "Give a glTF 2.0 file, e.g. \"assets/models/robot.glb\".");
+    auto bytes = fs::read_bytes(path);
+    if (!bytes)
+        return make_error(std::format("cannot read '{}': {}", path, bytes.error().message),
+                          "Give a project-relative path to a file that exists, e.g. \"assets/models/robot.glb\".");
+    if (auto fit = gltf_check_limits(bytes->data(), bytes->size(), path, limits); !fit) return fit.error();
+    cgltf_options opts{};
+    gltf_use_fs(opts);
+    cgltf_data* data = nullptr;
+    if (cgltf_parse(&opts, bytes->data(), bytes->size(), &data) != cgltf_result_success)
+        return make_error(
+            std::format("cgltf could not parse '{}'", path),
+            "The file must be a valid glTF 2.0 (.gltf or .glb) file; export it again from the tool that made it.");
+    struct Guard {
+        cgltf_data* d;
+        ~Guard() { cgltf_free(d); }
+    } guard{data};
+    Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 hi{-lo.x, -lo.y, -lo.z};
+    bool any = false;
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node& node = data->nodes[ni];
+        if (!node.mesh) continue;
+        float w[16];
+        cgltf_node_transform_world(&node, w);
+        for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
+            const cgltf_primitive& prim = node.mesh->primitives[pi];
+            if (prim.type != cgltf_primitive_type_triangles) continue;
+            const cgltf_accessor* pos = nullptr;
+            for (cgltf_size ai = 0; ai < prim.attributes_count; ++ai)
+                if (prim.attributes[ai].type == cgltf_attribute_type_position) pos = prim.attributes[ai].data;
+            if (!pos || pos->count == 0) continue;
+            if (!pos->has_min || !pos->has_max || pos->type != cgltf_type_vec3)
+                return make_error(std::format("'{}' has a POSITION accessor without min/max", path),
+                                  "Read the whole mesh with read_gltf_mesh instead.");
+            for (int corner = 0; corner < 8; ++corner) {
+                const float x = (corner & 1) ? pos->max[0] : pos->min[0];
+                const float y = (corner & 2) ? pos->max[1] : pos->min[1];
+                const float z = (corner & 4) ? pos->max[2] : pos->min[2];
+                const Vec3 p{w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13],
+                             w[2] * x + w[6] * y + w[10] * z + w[14]};
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+                any = true;
+            }
+        }
+    }
+    if (!any)
+        return make_error(std::format("'{}' has no triangle mesh", path),
+                          "Give a glTF with at least one mesh of triangles.");
+    return GltfBounds{lo, hi};
+}
+
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
                                       const ImportLimits& limits) {
     if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();

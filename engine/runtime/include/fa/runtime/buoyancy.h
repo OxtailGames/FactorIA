@@ -15,8 +15,8 @@
 //     submerged share of the points and kept stable at any step length (the factor never passes kBuoyancyMaxDragStep of the step).
 #pragma once
 
+#include <cstdint>
 #include <map>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -57,8 +57,17 @@ private:
 
     const World* world_ = nullptr;
     WaterCache cache_;
-    std::map<std::string, std::optional<std::pair<Vec3, Vec3>>>
-        bounds_;  // a model's local bounds, read once (a failed read too)
+    // A model's local bounds, read once. A failed read is kept only to warn once and to look again when the file changes.
+    struct Bounds {
+        bool found = false;
+        bool warned = false;
+        Vec3 lo{}, hi{};
+        std::int64_t mtime = 0;     // fs::modified_time when it was read
+        std::uint64_t checked = 0;  // the update() tick of the last look at a failed file
+    };
+    static constexpr std::uint64_t kRetryTicks = 60;  // a failed file is looked at again every this many updates
+    std::map<std::string, Bounds> bounds_;
+    std::uint64_t tick_ = 0;
     std::size_t floating_ = 0;
 };
 

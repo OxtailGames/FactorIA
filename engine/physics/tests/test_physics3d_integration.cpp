@@ -349,3 +349,28 @@ TEST_CASE("physics3d: a force at a point pushes and turns the body, a torque onl
     CHECK(ra->velocity.y == doctest::Approx(vy).epsilon(1e-4));
     CHECK(ra->angularVelocity.z == doctest::Approx(wz).epsilon(1e-4));
 }
+
+TEST_CASE("physics3d: a kinematic or a disabled body ignores a force at a point and a torque") {
+    Sim s;
+    s.world.settings().gravity3D = {0, 0, 0};
+    const Entity k = add_box(s.world, "k", {0, 0, 0}, {1, 1, 1}, true);
+    s.world.get<RigidBody3D>(k)->type = BodyType::Kinematic;
+    const Entity d = add_box(s.world, "d", {10, 0, 0}, {1, 1, 1}, true);
+    const Entity live = add_box(s.world, "live", {20, 0, 0}, {1, 1, 1}, true);
+    s.run(2);
+    s.world.set_active(d, false);  // disabled: inactive in the hierarchy
+    s.run(1);                      // (sync sees it)
+    for (const Entity e : {k, d, live}) {
+        s.physics.apply_force_at_point(s.world, e, {0, 10, 0}, Vec3{0.5f, 0, 0} + pos_of(s.world, e));
+        s.physics.apply_torque(s.world, e, {0, 6, 0});
+    }
+    s.run(3);
+    CHECK(s.world.get<RigidBody3D>(k)->velocity == Vec3{});
+    CHECK(s.world.get<RigidBody3D>(k)->angularVelocity == Vec3{});
+    CHECK(s.world.get<RigidBody3D>(d)->velocity == Vec3{});
+    CHECK(s.world.get<RigidBody3D>(d)->angularVelocity == Vec3{});
+    CHECK(pos_of(s.world, k) == Vec3{0, 0, 0});
+    CHECK(pos_of(s.world, d) == Vec3{10, 0, 0});
+    CHECK(s.world.get<RigidBody3D>(live)->velocity.y > 0.1f);  // the control: the same calls move a dynamic body
+    CHECK(s.world.get<RigidBody3D>(live)->angularVelocity.y > 1.0f);
+}
