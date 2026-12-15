@@ -19,7 +19,7 @@
 // The reflection of the scene (W2b): the fragment shader walks a reflected ray on the screen against the same depth and picks the colour from the same
 // picture (shaders/water_reflect.glsl); plan_water3d gives it the steps of the quality's ssr, and asks for the picture when a surface reflects.
 //
-// Not here: the underwater view and reflections traced with rays.
+// Not here: reflections traced with rays, and the camera under the surface (a screen effect, renderer_underwater.h).
 #pragma once
 
 #include <cstdint>

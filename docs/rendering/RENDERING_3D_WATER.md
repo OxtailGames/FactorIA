@@ -62,7 +62,7 @@ the distance along the view ray from the surface to the opaque mesh behind it. A
 
 These effects need the scene depth (the prepass image) in the blended pass. Where the frame has none the water draws exactly as above ("What it draws"): the plain blended look, with no depth colour,
 refraction, shore foam or caustics, and no copy is asked for. That is the case when the graphics preset's `waterDepth` knob is off (the `low` preset; `medium`, `high` and `ultra` have it on), when the
-studio view draws, in a player built without the 3D post effects, when the frame makes no depth prepass, and for a camera under the surface (the underwater view is not drawn yet). The effects are plain
+studio view draws, in a player built without the 3D post effects, and when the frame makes no depth prepass. (A camera under the surface does not see this surface's look at all: see "The underwater view".) The effects are plain
 fragment maths: GL 3.3, GLES 3, WebGL 2, Direct3D 11 and Metal draw them the same. The water reads the prepass at its own texture slot (the first material one), because the
 blended phase has the opaque picture's atlas at the screen slot. An orthographic camera reads the depth like a perspective one. The pass the depth comes from is the one the contact shadows
 and the screen-space effects share, so a scene already using them pays nothing more for it.
@@ -225,8 +225,39 @@ engine clock, not the `RigidBody3D` velocity, so a body moved by a script counts
   32 m square it sees no ripples). Ripples are drawn on every `Water` with `ripples` on that the camera draws, even one at another height than the water the body touched, at the
   position of the body.
 
+## The underwater view
+
+A perspective 3D camera under a `Water` sees the world through the water: fog of `underwaterColor`, the colours of `absorption` lost with
+the distance, a slight wobble of the picture and the light that dims with the camera's depth. The engine draws it on its own (the game needs no
+`PostProcess`); it is the effect `underwater`, which runs right after the sun shafts and before the exposure, the temporal antialiasing and the bloom,
+on the scene colour, so those see the underwater picture. The HUD and other screen-space items are drawn after it and are never put through it.
+
+- **Which water.** Every frame, for each camera that draws the 3D world, the CPU asks `water_sample_at` (the query of `water.sample` and of the
+  buoyancy) for the surface that covers the camera's point, so the shape (`plane`, `mesh`, river along a `Spline`, `ocean`), its limits and its
+  waves count: a camera 0.8 m under a crest is under the water, and the same height over a trough is not. With several waters the one the camera is
+  in (the lowest surface above it) wins. A camera outside the limits of every water, or with no `Water` in the scene, is not under water.
+- **Under and crossing.** The camera is under when it is deeper than the near plane's reach (the distance from the eye to the farthest corner
+  of the near plane, a little over the `nearPlane`). Within that reach of the surface, on either side, the surface cuts the near plane and the waterline
+  crosses the screen: then each pixel decides whether its view ray starts under the surface at the near plane (the height of the waves at the
+  camera's point is used for the whole surface) and the effect fades in over about one pixel, so the part of the screen above the waterline is untouched.
+  Farther above the surface nothing is drawn.
+- **The look.** Along the part of each view ray that is in the water the picture goes through `exp(-(absorption + underwaterFogDensity) * metres)`
+  per channel and gains `underwaterColor` by the fog's share, `1 - exp(-underwaterFogDensity * metres)`. `underwaterColor` is dimmed by the
+  light that reaches the depth in the middle of the segment, and the picture by the light at the depth of the point seen (the light thins
+  faster in a thicker water, with `0.02 + 0.35 * underwaterFogDensity` per metre). The sky counts as
+  very far. Clear water (`underwaterFogDensity` 0 and `absorption` 0) only wobbles. The wobble is a sum of sines of the screen position and the engine clock (wrapped
+  every 64 s, so it is the same on every machine and every replay), about a quarter of a percent of the picture.
+- **Tuning.** `PostProcess.underwaterEnabled` with `underwaterDistortion` (0..4, default 1) scales the wobble of a camera whose stack says so; 0 holds
+  the picture still. They do not switch the view on or off: the water does.
+- **Cost.** A frame in which no camera is under water draws no pass, makes no image and builds no shader (the only cost is one `water_sample_at`
+  per camera, and none in a scene without a `Water`). A camera in the water adds two passes (`underwater-fx` into a scratch image of the camera's rectangle,
+  `underwater-copy` back: 2 draw calls) and asks for the depth prepass, which the other effects share. The same fragment maths runs on every backend,
+  and cost does not depend on the settings.
+- **What turns it off.** The graphics preset's `waterDepth` knob (off in `low`) also turns the underwater view off: the camera sees the plain
+  picture. So do an orthographic camera (it has no view rays of a perspective camera), the studio view, a player built without the 3D post
+  effects and a GPU that cannot make the prepass.
+
 ## Not drawn yet
 
-The camera under the surface (the look fields `underwaterColor` and `underwaterFogDensity` do nothing in the picture);
-reflections of the scene's meshes traced with rays and the water in ray
+Reflections of the scene's meshes traced with rays and the water in ray
 traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.

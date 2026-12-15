@@ -1302,6 +1302,24 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     plan_water3d(ctx, draws);
     if (ctx.water3d.want) ctx.postPlan.needsDepth = true;
     plan_ocean_fft(ctx);
+    // The underwater view (renderer_underwater.h): a camera that is in a Water (or whose near plane dips through the surface) asks for the prepass
+    // whatever its stack says; the quality that turns the water's depth effects off turns it off too. The heights come from the same query as
+    // water.sample, with the bounds of a Water's model read from the assets.
+    ctx.postPlan.underwater = {};
+    if (draws && postfx3d_on() && !fr.cam.studio && (!qualityOn || quality.waterDepth)) {
+        if (!waterCache.meshBounds)
+            waterCache.meshBounds = [this](const std::string& path, Vec3& lo, Vec3& hi) {
+                if (path.empty() || !assets) return false;
+                const MeshAsset* a = assets->mesh(path);
+                if (!a || a->placeholder || a->parts.empty()) return false;
+                lo = a->bmin;
+                hi = a->bmax;
+                return true;
+            };
+        ctx.postPlan.underwater =
+            make_underwater_plan(world, fr.cam, fr.cam.postStack.get(), fr.linear, true, &waterCache);
+        if (ctx.postPlan.underwater.any()) ctx.postPlan.needsDepth = true;
+    }
     // Ray traced hard shadows (M79-P2a-1) read the prepass too: the camera whose meshes are the ray tracing scene's, with a sun that casts.
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
@@ -1488,6 +1506,9 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 ff.shafts = false;
         }
     }
+    // The underwater view needs the prepass and its shaders: a camera that cannot draw it sees the plain picture.
+    if (ctx.postPlan.underwater.any() && (!ctx.doPrepass || !underwaterFx.ready(gpu)))
+        ctx.postPlan.underwater = UnderwaterPlan{};
     // Reflections, sun shafts, depth of field and motion blur work on the scene colour, so the screen-space items are drawn after them
     // (as they are over the bloom).
     if (plan.last && !plan.view) {
@@ -1496,7 +1517,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             sceneColorFx =
                 sceneColorFx ||
                 ((c->postPlan.ssr.any() || c->postPlan.fogFx.shafts || c->postPlan.sceneFx.any() ||
-                  c->postPlan.vol.on || c->postPlan.sss.on) &&
+                  c->postPlan.underwater.any() || c->postPlan.vol.on || c->postPlan.sss.on) &&
                  c->doPrepass) ||
                 (c->postPlan.sceneFx.dof && c->postPlan.sceneFx.tilt) ||  // the tiltShift blur needs no prepass
                 c->postPlan.taa
@@ -7858,6 +7879,17 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         fogFx.add_passes(graph, transient_targets(), gpu, c->postPlan.fogFx, c->postPlan.rect, physW, physH, game,
                          gameTarget.texView, fogDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name);
+    }
+    // The underwater view of every camera that is in a Water (renderer_underwater.h), over its rectangle of the scene colour, after the sun shafts
+    // and before the temporal antialiasing.
+    for (DrawContext* c : postCams) {
+        if (!postfx3d_on() || !c->postPlan.underwater.any() || !c->postPlan.prepass.valid()) continue;
+        const BloomTarget uwDst =
+            ctx.hudAfterBloom && ctx.msaa
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
+        underwaterFx.add_passes(graph, transient_targets(), gpu, c->postPlan.underwater, c->postPlan.rect, physW, physH,
+                                game, gameTarget.texView, uwDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name);
     }
     // Temporal antialiasing of every camera (renderer_taa.h): the jittered picture resolved with its history, over the camera's rectangle of
     // the scene colour, after the sun shafts (and the custom passes "after:ssr", which are in it) and before the depth of field. The camera's

@@ -58,7 +58,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "grain, lens "
          "distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, "
          "reflections, fog, sun "
-         "shafts, radial blur, temporal antialiasing, colour filter), every one off by default. On the entity of a "
+         "shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default. "
+         "On the entity of a "
          "Camera it is that camera's "
          "own stack. "
          "On any other entity it is a VOLUME: shape \"global\" applies to every camera, \"box\", \"circle\" (2D, x and "
@@ -72,7 +73,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, "
          "vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named "
          "`<effect><Parameter>`. "
-         "The effects run in a fixed order: ssao, ssr, fog, sunShafts, exposure, temporalAA, depthOfField, motionBlur, "
+         "The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, "
+         "motionBlur, "
          "radialBlur, "
          "lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, "
          "outline, "
@@ -694,6 +696,18 @@ void register_postprocess_component(TypeRegistry& r) {
         .range(0, 1)
         .field("sunShaftsColor", &PostProcess::sunShaftsColor,
                "Only used when sunShaftsEnabled. Tint of the rays (rgb).")
+
+        // underwater
+        .field("underwaterEnabled", &PostProcess::underwaterEnabled,
+               "Switches on the tuning of the underwater view for this camera. The view itself needs no switch: the "
+               "engine draws it whenever a perspective 3D camera is under a Water (fog and absorption of that Water's "
+               "underwaterColor, underwaterFogDensity and absorption, light thinning with the depth, a slight wobble "
+               "of the picture), with or without a PostProcess, and draws nothing while no camera is under water. "
+               "With this switch on, underwaterDistortion sets the wobble; off, the wobble is 1.")
+        .field("underwaterDistortion", &PostProcess::underwaterDistortion,
+               "Only used when underwaterEnabled. 0..4: the scale of the wobble of the picture under water (1 = the "
+               "default, 0 = a steady picture). It follows the engine clock, so it is the same on every run.")
+        .range(0, 4)
 
         // radialBlur
         .field("radialBlurEnabled", &PostProcess::radialBlurEnabled,

@@ -746,6 +746,7 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
                                       "ssr",
                                       "fog",
                                       "sunShafts",
+                                      "underwater",
                                       "temporalAA"};
     for (const std::string_view e : kPostEffectOrder) {
         CAPTURE(e);
@@ -753,7 +754,7 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
             CHECK(supported(full, std::string(e).c_str(), &why));
             // A GPU without float targets draws them too: they need nothing of it (the exposure stays manual there). The outline, the depth of field
             // and the motion blur read the depth prepass, so it needs a GPU that can sample the scene's depth: the answer names that, not the plan.
-            if (e == "outline" || e == "motionBlur" || e == "fog") {
+            if (e == "outline" || e == "motionBlur" || e == "fog" || e == "underwater") {
                 CHECK_FALSE(
                     supported(gpu_env(FeatureBackend::Gles3, false, false, false), std::string(e).c_str(), &why));
                 CHECK(why.find("depth") != std::string::npos);
