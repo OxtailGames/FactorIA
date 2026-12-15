@@ -41,6 +41,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/scene/weather.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
@@ -1041,6 +1042,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // entities and the sky settings take the hour. Before the events are dispatched, so timeOfDay.hour, .sunrise and
             // .sunset reach the scripts in this same step.
             update_time_of_day(world, float(fixedDt * scale));
+            // The weather (a Weather component) blends its states over what the time of day wrote.
+            update_weather(world, float(fixedDt * scale));
         }
         // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
         // shows again the line a loaded scene was saved on, before the events are dispatched.

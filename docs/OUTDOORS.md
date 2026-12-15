@@ -2,9 +2,10 @@
 
 A game that happens outside has a sky that changes and air that moves. This page covers a clock of the game day that moves
 the sun and the moon, brings out the stars, and changes the ambient light and the fog by the hour, with events scripts can
-listen to; and one wind for the whole scene. Each section stands alone.
+listen to; one wind for the whole scene; and weather states (rain, storm, snow...) that blend over the time of day. Each section
+stands alone.
 
-The code lives in `fa/scene/time_of_day.h`, `fa/scene/outdoor.h` and `fa/scene/wind.h`. Everything below follows the game clock, never the wall
+The code lives in `fa/scene/time_of_day.h`, `fa/scene/outdoor.h`, `fa/scene/wind.h` and `fa/scene/weather.h`. Everything below follows the game clock, never the wall
 clock: the same time at the same steps gives the same sky on every platform.
 
 ## The `TimeOfDay` component
@@ -146,6 +147,95 @@ bones blow as usual.
 
 Where it is not read: the editor's particle preview and the particle-budget estimate (`vfx.*`) show an effect in still air.
 
+## Weather
+
+A `Weather` component blends weather STATES and turns the blend into cloud cover, fog, wind and dimmed light, and into the values
+rain, wet ground and ambience read (`weather_output`). Every fixed step the order is: the authored values, then `TimeOfDay`, then
+`Weather` on top of what TimeOfDay left. A scene with no `Weather` is not touched at all.
+
+There is no `weather.set` command (there are no TimeOfDay commands either): a script writes the component's `state` field like any other
+component field (`scene.set_component`, or the entity's component in a script), and the next step blends to it.
+
+### The states
+
+A state is a set of targets; every field is optional and an absent one leaves the value alone. The seven built-in states need no file:
+
+| State | Clouds | Fog added | Wind m/s | Sun dimmed | Falls | Wet / snow / puddles | Lightning per minute |
+|---|---|---|---|---|---|---|---|
+| `clear` | 0.10 | 0 | 2 | 0 | | 0 | 0 |
+| `cloudy` | 0.65 | 0 | 4 | 0.25 | | 0 | 0 |
+| `rain` | 0.85 | 0.004 | 5 | 0.5 | rain 0.6 | 0.9 / 0 / 0.6 | 0 |
+| `storm` | 1.0 | 0.008 | 12 | 0.75 | rain 1.0 | 1 / 0 / 1 | 6 |
+| `snow` | 0.8 | 0.006 | 3 | 0.35 | snow 0.6 | 0.2 / 1 / 0 | 0 |
+| `fog` | 0.5 | 0.04 | 1 | 0.3 | | 0.2 / 0 / 0 | 0 |
+| `sandstorm` | 0.5 | 0.03 | 14 | 0.5 | dust 0.8 | 0 | 0 |
+
+Your own state is a `*.weather.json` (`Weather.state` takes its project path; the file is read when the state is first asked for):
+
+```json
+{ "version": 1, "cloudCoverage": 0.9, "cloudDensity": 0.8, "fogDensity": 0.01, "fogColor": [0.5, 0.5, 0.6],
+  "windSpeed": 8, "windGust": 0.4, "sunDim": 0.6, "exposure": -0.2,
+  "precipitation": 0.6, "precipitationKind": "rain", "wetness": 0.9, "snowCover": 0, "puddles": 0.6, "lightning": 3 }
+```
+
+- `cloudCoverage`, `cloudDensity` replace `SceneSettings.cloudCoverage` and `cloudDensity`.
+- `fogDensity` (0..10) is ADDED to the scene's fog density: rain adds a mist, it never thins a fog the scene has. `fogColor` replaces
+  the fog colour (the alpha stays).
+- `wind` ([x, y, z] m/s) replaces `SceneSettings.wind`; `windSpeed` keeps the authored direction and sets the speed (+X when the scene
+  has no wind); `windGust` (0..1) replaces `SceneSettings.windGust`.
+- `sunDim` (0..1) multiplies the sun's and the moon's `Light.intensity` by `1 - sunDim`, and the ambient light by `1 - 0.4 * sunDim`.
+  `exposure` (stops, -4..4) is added to `skyExposure`.
+- `precipitation` (0..1) and `precipitationKind` (`none`, `rain`, `snow`, `dust`; with a precipitation and no kind it is rain) say
+  what falls. `wetness`, `snowCover` and `puddles` (0..1) are TARGETS: the levels move toward them (below), they do not jump.
+- `lightning` is flashes per minute (0..120).
+
+A file with an unknown key, a number out of range or a bad kind is refused with the JSON pointer and a "did you mean". The file is
+checked for edits every 60 steps: a good edit is picked up while the game runs, a broken one keeps the previous document (a warning
+says why). A name that is neither a built-in state nor a readable file is refused when a script asks for it and `state` goes back to the state
+that was current.
+
+### The component
+
+| Field | Meaning |
+|---|---|
+| `enabled` | Off = the scene's authored values come back and no event is sent. |
+| `state` | The state to be in. A script that writes it gets a blend to the new state. Also shows the current state in `schedule` and `seeded` modes. |
+| `transition` | Seconds of a blend (smooth start and end). `0` = at once. A blend interrupted by another starts from where it is, with no jump. |
+| `mode` | `manual` (the `state` field only), `schedule` (by the hour) or `seeded` (random durations from the pool). |
+| `schedule` | `[{"hour": 6, "state": "clear"}, {"hour": 15, "state": "rain"}]`, at most 256 entries. The entry in force is the last one at or before the hour (the last of the day before for the hours before the first). The hour is the `TimeOfDay`'s `time`; with no TimeOfDay it is this component's own clock over `dayLength`. |
+| `pool`, `seed`, `minDuration`, `maxDuration` | Seeded: `[{"state": "clear", "weight": 3}, ...]` (at most 64), each state stays between `minDuration` and `maxDuration` seconds. The same `seed` gives the same sequence on every platform and for any step size; its own random streams never touch `world.rng()`. |
+| `dayLength` | Seconds of a day for the schedule when the scene has no TimeOfDay. |
+| `shape`, `size`, `blendDistance` | Make it regional: `global` (default), `box`, `circle` or `sphere`, as a post-processing volume. The camera inside the shape gets all of it, outside it fades to nothing over `blendDistance`. With no active camera the point is the world origin. |
+| `priority`, `weight` | Regions apply in ascending `priority` over the global weather (ties by entity); `weight` 0..1 scales the strength. |
+| `wetnessRise`, `wetnessFall`, `snowRise`, `snowFall`, `puddleRise`, `puddleFall` | Levels per second: wet ground rises 0.1 a second in rain and dries 0.01 a second after it, snow builds at 0.02 and melts at 0.004, puddles rise at 0.05 and dry at 0.005 (the defaults). |
+| `sun`, `moon` | The Lights to dim. Empty = the ones of the TimeOfDay. |
+
+A scene that starts in a state starts in it (no blend, no events, the levels at its targets).
+
+### What a script reads
+
+`weather_output(world)` (C++, `fa/scene/weather.h`) is a plain struct that is valid after the step: `active`, `state`, `precipitation`,
+`kind`, `wetness`, `snowCover`, `puddles`, `lightningFlash` (0..1, the flash now, it falls to 0 in a quarter of a second),
+`wind`, `cloudCoverage`, `fogDensity` and `sunDim`. Regional Weathers fold into it by the camera's place. It is all zero with no
+Weather.
+
+| Event | When, with the data |
+|---|---|
+| `weather.changed` | a new state starts blending: `{state, previous, transition, region}` |
+| `weather.settled` | the blend reached its state: `{state}` |
+| `weather.lightning` | a flash, about `lightning` times a minute, at random moments of a stream seeded by `seed`: `{strength, state}`. Only while this Weather has strength at the camera. |
+
+The component saves its blend, the surface levels, the timers and the random streams, so a save and load in the middle of a transition
+continues exactly like a run that never stopped. Disabling or removing the component gives the authored values back.
+
+### 2D
+
+The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`); nothing else changes yet. Rain and snow
+that fall in front of the camera, weather the roofs keep off, the ambience and the wet or snowy look of materials are separate
+steps that read `weather_output`.
+
 ## Not here yet
 
-The editor's time panel, the JSON schema and project checks for `*.daycycle.json`, and weather.
+The editor's time panel, the JSON schema and project checks for `*.daycycle.json` and `*.weather.json` (and the editor's
+browser of weather states), the particles that fall with the weather, the roofs that keep them off, the ambience and the wet
+or snowy look of materials.

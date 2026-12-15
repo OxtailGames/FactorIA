@@ -231,8 +231,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Dialogue files (*.dialogue): nodes, lines, choices, conditions, variables, line ids, localization and voice.",
          aud({kGameAi})},
         {"outdoors",
-         "Outdoors: the time of day (TimeOfDay: sun, moon, stars, hour events), *.daycycle.json curves over the "
-         "hours, and the scene wind that moves foliage, sprites, particles, hair and clouds.",
+         "Outdoors: TimeOfDay (sun, moon, hour events), *.daycycle.json, scene wind, and Weather (rain, storm, "
+         "snow...).",
          aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
         {"editor-assistant", "Editor pages: the AI Assistant panel and the Sharing feedback window.",
