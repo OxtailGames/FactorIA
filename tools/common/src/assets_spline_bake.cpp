@@ -7,9 +7,12 @@
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
+#include "fa/runtime/spline_mesh_system.h"
+#include "fa/scene/components.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_spline_op.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 #include "fa/tooling/model_bake.h"
 #include "util.h"
 
@@ -55,6 +58,39 @@ Json* component(Json& entity, const char* type) {
     return c.contains(type) && c[type].is_object() ? &c[type] : nullptr;
 }
 
+// The SplineJunction arms (enabled junctions) that name a spline, with their JSON pointers in the scene file.
+struct JunctionArm {
+    std::string pointer, junction;
+};
+void find_junction_arms(const Json& list, const std::string& pointer, const std::set<std::string>& keys,
+                        std::vector<JunctionArm>& out) {
+    if (!list.is_array()) return;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Json& e = list[i];
+        if (!e.is_object()) continue;
+        const std::string at = pointer + "/" + std::to_string(i);
+        if (e.contains("components") && e["components"].is_object() && e["components"].contains("SplineJunction") &&
+            e["components"]["SplineJunction"].is_object()) {
+            const Json& j = e["components"]["SplineJunction"];
+            const bool enabled = !j.contains("enabled") || !j["enabled"].is_boolean() || j["enabled"].get<bool>();
+            if (enabled && j.contains("arms") && j["arms"].is_array())
+                for (std::size_t k = 0; k < j["arms"].size(); ++k) {
+                    const Json& arm = j["arms"][k];
+                    if (arm.is_object() && arm.contains("spline") && arm["spline"].is_string() &&
+                        keys.count(arm["spline"].get<std::string>()))
+                        out.push_back({at + "/components/SplineJunction/arms/" + std::to_string(k),
+                                       e.value("name", e.value("id", std::string("?")))});
+                }
+        }
+        if (e.contains("children")) find_junction_arms(e["children"], at + "/children", keys, out);
+    }
+}
+
+void add_warning(Json& result, const std::string& text) {
+    if (!result.contains("warnings") || !result["warnings"].is_array()) result["warnings"] = Json::array();
+    result["warnings"].push_back(text);
+}
+
 std::string text_of(const Json& v) { return v.is_string() ? v.get<std::string>() : std::string(); }
 
 Json spline_bake_command(const std::string& projectDir, const Json& a) {
@@ -82,6 +118,7 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                      "', but the values are \"none\" and \"mesh\".",
                  "\"mesh\" adds a static body with a mesh collider of the baked model (it needs `replace`).");
     }
+    const bool colliderGiven = a.contains("collider") && !a["collider"].is_null();
     if (collider != "none" && !replace)
         fail("invalid_argument",
              "/collider asks for a collider on the entity, but without `replace` the entity is not changed.",
@@ -166,13 +203,15 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                  "/entity '" + entityName + "': SplineMesh.spline names '" + splineRef +
                      "', which is not an entity of '" + sceneRel + "'." + did_you_mean(splineRef, names),
                  "Fix SplineMesh.spline in the scene, or leave it empty to use the Spline of the same entity.");
-        splineEntity = other.node;
-        if (replace)
-            fail("invalid_argument",
-                 "/replace: the mesh of '" + entityName + "' is made in the space of the entity '" + splineRef +
-                     "' (its Spline), so a MeshRenderer on '" + entityName + "' would draw it in the wrong place.",
-                 "Bake without `replace` and put the baked model on a child of '" + splineRef +
-                     "', or move the SplineMesh onto the entity with the Spline.");
+        if (other.node != &entity) {  // the same entity named by its other name (id or name) is the entity itself
+            splineEntity = other.node;
+            if (replace)
+                fail("invalid_argument",
+                     "/replace: the mesh of '" + entityName + "' is made in the space of the entity '" + splineRef +
+                         "' (its Spline), so a MeshRenderer on '" + entityName + "' would draw it in the wrong place.",
+                     "Bake without `replace` and put the baked model on a child of '" + splineRef +
+                         "', or move the SplineMesh onto the entity with the Spline.");
+        }
     }
     Json* splineJson = component(*splineEntity, "Spline");
     if (!splineJson)
@@ -192,7 +231,67 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
     node["points"] = splineJson->contains("points") ? (*splineJson)["points"] : Spline{}.points;
     for (const Json* source : {splineJson, meshJson})
         for (auto it = source->begin(); it != source->end(); ++it)
-            if (it.key() != "points" && model_spline_op_has_field(it.key())) node[it.key()] = it.value();
+            if (it.key() != "points" && model_spline_op_has_field(it.key()) &&
+                !(it.key() == "profilePoints" && it.value().is_array() && it.value().empty()))  // [] = "use the preset"
+                node[it.key()] = it.value();
+    // ---- junctions: the live road stops short of every SplineJunction that names its spline (SplineMeshCache::trim_of).
+    {
+        std::set<std::string> keys;
+        for (const char* k : {"id", "name"})
+            if (splineEntity->contains(k) && (*splineEntity)[k].is_string())
+                keys.insert((*splineEntity)[k].get<std::string>());
+        std::vector<JunctionArm> arms;
+        find_junction_arms(scene["entities"], "/entities", keys, arms);
+        if (!arms.empty() && replace)
+            fail("junction_trim",
+                 arms[0].pointer + ": the junction '" + arms[0].junction + "' cuts the road '" + entityName +
+                     "' back by a trim that its own SplineMesh sizes, so replacing the SplineMesh would leave the "
+                     "junction without "
+                     "a mouth (and the baked road whole, over the junction surface).",
+                 "Bake without `replace` (the model is the trimmed road, to place by hand), or remove the junction "
+                 "first "
+                 "(delete its SplineJunction component) and bake again.");
+        if (!arms.empty() && node.value("kind", std::string("extrude")) != "cable") {
+            // The same system as the live scene: load it into a world and read the trim it applied to this SplineMesh.
+            ensure_builtin_components();
+            World world;
+            load_scene(world, scene, sceneRel);
+            SplineMeshCache cache;
+            update_spline_meshes(world, cache, false);
+            const Entity owner = world.find(entityName);
+            const SplineMeshCache::State* st = owner != kNullEntity ? cache.find(owner) : nullptr;
+            const Spline* sp = st ? world.get<Spline>(st->spline) : nullptr;
+            if (st && sp && (st->trimStart > 0.0 || st->trimEnd > 0.0)) {
+                const double len = build_spline_curve(*sp).length;
+                double s0 = node.value("rangeStart", 0.0), s1 = node.value("rangeEnd", -1.0);
+                s0 = std::max(std::clamp(s0, 0.0, len), st->trimStart);
+                s1 = (s1 < 0.0 ? len : std::min(s1, len)) - st->trimEnd;
+                if (!(s1 - s0 > 1e-3))
+                    fail("junction_trim",
+                         arms[0].pointer + ": the junctions cut " + std::to_string(st->trimStart) +
+                             " m from the start and " + std::to_string(st->trimEnd) + " m from the end of the " +
+                             std::to_string(len) + " m spline of '" + entityName + "': nothing is left to bake.",
+                         "Lower cornerRadius of the junction, or make the road longer.");
+                node["rangeStart"] = double(float(s0));  // the document reads floats: write what it will read
+                node["rangeEnd"] = double(float(s1));
+            }
+        }
+    }
+    // The collider of the live SplineMesh: with `replace` it must not be lost without a word.
+    const std::string liveCollider =
+        meshJson->contains("collider") ? text_of((*meshJson)["collider"]) : std::string("none");
+    std::vector<std::string> colliderNotes;
+    if (replace && !colliderGiven && (liveCollider == "mesh" || liveCollider == "segments")) {
+        collider = "mesh";
+        colliderNotes.push_back(
+            "The SplineMesh had collider \"" + liveCollider +
+            "\": the entity gets one static mesh collider of the baked model (collider \"none\" skips it).");
+    } else if (replace && collider != "mesh" && liveCollider != "none" && !liveCollider.empty())
+        colliderNotes.push_back(
+            std::string("The SplineMesh had collider \"") + liveCollider +
+            (liveCollider == "pieces" ? "\" (convex pieces), which cannot be baked" : "\"") +
+            ": the entity has no collider after `replace`. Pass collider \"mesh\" for a static mesh "
+            "collider, or fit one to the model with model.game_ready.");
     Json documentJson = Json::object({{"format", kModelDocFormat},
                                       {"doc", "The SplineMesh of '" + entityName + "' in " + sceneRel +
                                                   ", baked by spline.bake_mesh (local space of its Spline)."},
@@ -213,6 +312,17 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                 Json::object({{"path", rel}, {"issues", list}}));
         }
     }
+    if (replace) {
+        const Json* mr = component(entity, "MeshRenderer");
+        auto doc = parse_model_doc(documentJson, rel);
+        const std::string planned = model_document_output(*doc, rel);
+        if (mr && mr->contains("mesh") && (*mr)["mesh"].is_string() && !(*mr)["mesh"].get<std::string>().empty() &&
+            (*mr)["mesh"].get<std::string>() != planned)
+            fail("existing_mesh_renderer",
+                 "/replace: '" + entityName + "' already has a MeshRenderer that draws '" +
+                     (*mr)["mesh"].get<std::string>() + "', and replace would overwrite it with '" + planned + "'.",
+                 "Remove that MeshRenderer (or its mesh) first, or bake onto an entity that has none.");
+    }
     std::error_code ec;
     if (!overwrite && stdfs::exists(project_file(projectDir, rel), ec))
         fail("exists", "/output '" + rel + "' already exists.",
@@ -232,7 +342,7 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                                {"vertices", built->data.vertex_count()},
                                {"triangles", built->data.triangle_count()},
                                {"written", false}});
-        if (!built->warnings.empty()) result["warnings"] = built->warnings;
+        for (const std::string& w : built->warnings) add_warning(result, w);
     } else {
         Json args = Json::object({{"path", rel},
                                   {"nodes", documentJson["nodes"]},
@@ -249,8 +359,7 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
             result["bake"] = lodResult["bake"];
             if (lodResult.contains("notes")) result["notes"] = lodResult["notes"];
             if (lodResult["levels"].empty())
-                result["warnings"] =
-                    Json::array({"No lower-detail level was made: the mesh has too few triangles (see notes)."});
+                add_warning(result, "No lower-detail level was made: the mesh has too few triangles (see notes).");
             if (lodResult.contains("extras")) result["extras"] = lodResult["extras"];
         }
         if (result.contains("bake") && result["bake"].is_object() &&
@@ -288,12 +397,23 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                     if (pr.contains(k)) renderer[k] = pr[k];
             }
         }
+        if (lods == 0) {  // a chain left by an older bake would point at levels this model no longer has
+            renderer.erase("lods");
+            renderer.erase("lodMode");
+        }
+        for (const std::string& note : colliderNotes) add_warning(result, note);
         components.erase("SplineMesh");
         components["MeshRenderer"] = renderer;
         if (collider == "mesh") {
             if (components.contains("Collider3D"))
-                result["warnings"] = Json::array({"The entity already has a Collider3D: it was kept as it is."});
+                add_warning(result, "The entity already has a Collider3D: it was kept as it is.");
             else {
+                if (components.contains("RigidBody3D") && components["RigidBody3D"].is_object() &&
+                    components["RigidBody3D"].value("type", std::string("dynamic")) != "static")
+                    add_warning(
+                        result,
+                        "The entity's RigidBody3D is not static: a mesh collider only works on a static body. Set its "
+                        "type to \"static\" or use a convex collider.");
                 if (!components.contains("RigidBody3D")) components["RigidBody3D"] = Json::object({{"type", "static"}});
                 components["Collider3D"] = Json::object({{"shape", "mesh"}, {"mesh", output}});
             }
@@ -306,8 +426,8 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
                 throw CommandError(
                     "failed",
                     "The model '" + output + "' was written but the scene '" + sceneRel + "' could not be saved.",
-                    "Check that the scene file is writable, then run spline.bake_mesh again with `replace` (the model "
-                    "is made again).");
+                    "Check that the scene file is writable, then run spline.bake_mesh again with `replace` and "
+                    "`overwrite` (the model is made again; without `overwrite` the run stops at \"exists\").");
             result["replaced"] = true;
         } else {
             result["wouldReplace"] = true;
@@ -350,7 +470,7 @@ void register_spline_bake_commands(CommandRegistry& registry, const std::string&
         "{\"scene\":\"scenes/main.scene.json\",\"entity\":\"road\",\"output\":\"assets/models/"
         "road.model.json\",\"lods\":2,"
         "\"replace\":true}" FA_COMMAND_DETAILS "`entity` is the id or name of the entity with the SplineMesh in the "
-                                               "scene file `scene`; a name that is not there suggests the "
+        "scene file `scene`; a name that is not there suggests the "
         "closest one, and an entity without a SplineMesh or a Spline says which component to add. With `replace` the "
         "entity loses its "
         "SplineMesh and gets a MeshRenderer of the baked model with the material, texture, colour, shadows and LODs; "
@@ -377,8 +497,10 @@ void register_spline_bake_commands(CommandRegistry& registry, const std::string&
          Json::object(
              {{"type", "string"},
               {"enum", Json::array({"none", "mesh"})},
-              {"default", "none"},
-              {"description", "mesh: with `replace`, add a static body with a mesh collider of the baked model."}})},
+
+              {"description",
+               "mesh: with `replace`, add a static body with a mesh collider of the baked model; none: no collider. "
+               "Default with `replace`: mesh when the SplineMesh had a mesh or segments collider, else none."}})},
         {"replace", prop("boolean", "Change the entity in the scene file: remove its SplineMesh, add a MeshRenderer of "
                                     "the baked model. Default false.")},
         {"dryRun", prop("boolean", "Check and measure only; write nothing. Default false.")},

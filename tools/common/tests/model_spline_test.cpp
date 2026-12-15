@@ -10,6 +10,7 @@
 #include "fa/runtime/spline_mesh_system.h"
 #include "fa/scene/components.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/tooling/scaffold.h"
@@ -67,6 +68,10 @@ struct BakeProject {
         return parse_json(read_all(file(rel)), rel).value();
     }
     CommandResult call(const Json& args) const { return reg.call("spline.bake_mesh", args); }
+    void ok_command(const std::string& name, const Json& args) const {
+        CommandResult r = reg.call(name, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+    }
     Json ok(const Json& args) const {
         CommandResult r = call(args);
         REQUIRE_MESSAGE(r.ok, r.error.dump());
@@ -87,30 +92,26 @@ Json bake_args(const Json& extra = Json::object()) {
 
 bool has(const std::string& s, const std::string& needle) { return s.find(needle) != std::string::npos; }
 
-// The mesh the live SplineMesh system makes for `road`.
-MeshData live_mesh(const Json& entity) {
+// The mesh the live SplineMesh system makes for the entity `id` of these entities (the whole scene is loaded, so junctions trim it).
+MeshData live_mesh(const Json& entities, const char* id = "road") {
     ensure_builtin_components();
     World world;
     SplineMeshCache cache;
-    const Entity e = world.create("road", "road");
-    const Json& c = entity["components"];
-    world.add<Spline>(e).points = c["Spline"]["points"];
-    world.get<Spline>(e)->width = c["Spline"].value("width", 1.0f);
-    SplineMesh sm;
-    sm.profile = c["SplineMesh"].value("profile", std::string("road"));
-    if (c["SplineMesh"].contains("kind"))
-        sm.kind = c["SplineMesh"]["kind"] == "cable" ? SplineMeshKind::Cable : sm.kind;
-    if (c["SplineMesh"].contains("radius")) sm.radius = c["SplineMesh"]["radius"];
-    if (c["SplineMesh"].contains("sag")) sm.sag = c["SplineMesh"]["sag"];
-    if (c["SplineMesh"].contains("uScale")) sm.uScale = c["SplineMesh"]["uScale"];
-    world.set(e, std::move(sm));
+    const LoadReport report = load_scene(world, Json{{"format", "factoria.scene/1"}, {"entities", entities}}, "test");
+    REQUIRE_MESSAGE(report.ok(), report.summary());
     update_spline_meshes(world, cache, false);
-    REQUIRE(world.children(e).size() == 1);
-    const MeshRenderer* mr = world.get<MeshRenderer>(world.children(e)[0]);
-    REQUIRE(mr != nullptr);
-    const MeshStore::Entry* entry = world.meshes().find(mr->mesh);
-    REQUIRE(entry != nullptr);
-    return entry->data;
+    const Entity e = world.find(id);
+    REQUIRE(e != kNullEntity);
+    REQUIRE(world.children(e).size() >= 1);
+    for (Entity child : world.children(e)) {
+        const MeshRenderer* mr = world.get<MeshRenderer>(child);
+        if (!mr) continue;
+        const MeshStore::Entry* entry = world.meshes().find(mr->mesh);
+        REQUIRE(entry != nullptr);
+        return entry->data;
+    }
+    FAIL("the entity has no mesh child");
+    return {};
 }
 
 ModelBuild baked_mesh(const BakeProject& p, const std::string& rel) {
@@ -129,27 +130,76 @@ void check_same(const MeshData& a, const MeshData& b) {
     REQUIRE(a.indices.size() == b.indices.size());
     for (std::size_t i = 0; i < a.positions.size(); ++i) CHECK(std::fabs(a.positions[i] - b.positions[i]) < 1e-5f);
     for (std::size_t i = 0; i < a.uvs.size(); ++i) CHECK(std::fabs(a.uvs[i] - b.uvs[i]) < 1e-5f);
+    REQUIRE(a.normals.size() == b.normals.size());
+    for (std::size_t i = 0; i < a.normals.size(); ++i) CHECK(std::fabs(a.normals[i] - b.normals[i]) < 1e-5f);
     CHECK(a.indices == b.indices);
 }
 
 }  // namespace
 
 TEST_CASE("spline.bake_mesh: the baked document is the mesh the live SplineMesh makes, vertex for vertex") {
-    for (const Json& settings : {Json{{"profile", "road"}}, Json{{"profile", "road"}, {"uScale", 0.5}},
-                                 Json{{"kind", "cable"}, {"radius", 0.1}, {"sag", 1.5}}}) {
+    Json closed = road_entity("road", {{"profile", "wall"}});
+    closed["components"]["Spline"]["closed"] = true;
+    Json flat = road_entity("road", {{"profile", "road"}});
+    flat["components"]["Spline"]["space"] = "2d";
+    Json ranged = road_entity("road", {{"profile", "road"}, {"rangeStart", 3.0}, {"rangeEnd", 15.5}});
+    Json repeat =
+        road_entity("road", {{"kind", "repeat"}, {"piece", "assets/models/post.model.json"}, {"spacing", 2.0}});
+    Json cable = road_entity("road", {{"kind", "cable"}, {"radius", 0.1}, {"sag", 1.5}});
+    Json scaled = road_entity("road", {{"profile", "road"}, {"uScale", 0.5}});
+    for (const Json& entity : {road_entity("road"), scaled, cable, closed, flat, ranged, repeat}) {
         BakeProject p;
-        const Json entity = road_entity("road", settings);
+        p.ok_command("model.create", {{"path", "assets/models/post.model.json"},
+                                      {"nodes", Json::array({Json{{"op", "box"}, {"id", "b"}}})},
+                                      {"bake", false}});
+        const stdfs::path savedRoot = fs::project_root();
+        fs::set_project_root(p.dir);
         p.write_scene(Json::array({entity}));
         const Json r = p.ok(bake_args());
         CHECK(r["space"] == "local");
         CHECK(p.exists("assets/models/road.model.json"));
         CHECK(p.exists("assets/models/road.glb"));
-        const MeshData live = live_mesh(entity);
+        const MeshData live = live_mesh(Json::array({entity}));
         const ModelBuild baked = baked_mesh(p, "assets/models/road.model.json");
         check_same(live, baked.data);
         // evaluating the document again gives the same mesh
         check_same(baked.data, baked_mesh(p, "assets/models/road.model.json").data);
+        fs::set_project_root(savedRoot);
     }
+}
+
+TEST_CASE("spline.bake_mesh: a road that meets a junction is baked trimmed like the live one, and replace refuses") {
+    Json other = road_entity("other");
+    other["components"]["Transform"]["position"] = Json::array({20, 0, 0});
+    other["components"]["Spline"]["points"] = Json::array(
+        {Json{{"position", {0, 0, 0}}, {"mode", "corner"}}, Json{{"position", {20, 0, 0}}, {"mode", "corner"}}});
+    Json road = road_entity("road");
+    road["components"]["Spline"]["points"] = Json::array(
+        {Json{{"position", {0, 0, 0}}, {"mode", "corner"}}, Json{{"position", {20, 0, 0}}, {"mode", "corner"}}});
+    road["components"]["Transform"]["position"] = Json::array({0, 0, 0});
+    other["components"]["Spline"]["points"] = Json::array(
+        {Json{{"position", {0, 0, 0}}, {"mode", "corner"}}, Json{{"position", {20, 0, 0}}, {"mode", "corner"}}});
+    other["components"]["Transform"] = {{"position", {20, 0, 0}}};
+    Json junction = {{"id", "junction"},
+                     {"name", "junction"},
+                     {"components",
+                      {{"Transform", {{"position", {20, 0, 0}}}},
+                       {"SplineJunction",
+                        {{"arms", Json::array({Json{{"spline", "road"}, {"end", "end"}},
+                                               Json{{"spline", "other"}, {"end", "start"}}})}}}}}};
+    const Json entities = Json::array({road, other, junction});
+    BakeProject p;
+    p.write_scene(entities);
+    p.ok(bake_args());
+    const MeshData live = live_mesh(entities);
+    const ModelBuild baked = baked_mesh(p, "assets/models/road.model.json");
+    check_same(live, baked.data);
+    // the junction really cut it: the whole 20 m road would reach x = 20
+    CHECK(live.bmax.x < 19.9f);
+    const std::string err = p.error(bake_args({{"replace", true}, {"overwrite", true}}));
+    CHECK(has(err, "junction_trim"));
+    CHECK(has(err, "/entities/2/components/SplineJunction/arms/0"));
+    CHECK(has(err, "junction"));
 }
 
 TEST_CASE("spline.bake_mesh: dryRun measures and writes nothing") {
@@ -249,4 +299,50 @@ TEST_CASE("model document: a spline node checks its points and settings with a J
     const auto bad = check({{"points", kPoints}, {"profile", "raod"}});
     CHECK_FALSE(bad.first);
     CHECK(has(bad.second, "/nodes/0/profile"));
+}
+
+TEST_CASE("spline.bake_mesh: replace keeps the collider of the live component, keeps what the entity has, and refuses "
+          "a renderer of another mesh") {
+    Json e = dense_entity("road", {{"collider", "segments"}});
+    BakeProject p;
+    p.write_scene(Json::array({e}));
+    const std::string before = read_all(p.file("scenes/bake.scene.json"));
+    // dryRun with replace leaves the scene byte for byte
+    const Json dry = p.ok(bake_args({{"replace", true}, {"dryRun", true}}));
+    CHECK(dry["wouldReplace"] == true);
+    CHECK(read_all(p.file("scenes/bake.scene.json")) == before);
+    // the live collider became a mesh collider, with a note
+    const Json r = p.ok(bake_args({{"replace", true}}));
+    CHECK(has(r.dump(), "static mesh collider"));
+    CHECK(p.scene()["entities"][0]["components"]["Collider3D"]["shape"] == "mesh");
+
+    // a collider the entity has is kept, a non-static body is reported
+    Json f = dense_entity("road");
+    f["components"]["RigidBody3D"] = {{"type", "dynamic"}};
+    BakeProject q;
+    q.write_scene(Json::array({f}));
+    const Json rq = q.ok(bake_args({{"replace", true}, {"collider", "mesh"}}));
+    CHECK(has(rq["warnings"].dump(), "not static"));
+
+    // a collider that is dropped is said
+    Json g = dense_entity("road", {{"collider", "pieces"}});
+    BakeProject w;
+    w.write_scene(Json::array({g}));
+    CHECK(has(w.ok(bake_args({{"replace", true}}))["warnings"].dump(), "pieces"));
+
+    // another mesh already on the entity is not overwritten
+    Json h = dense_entity("road");
+    h["components"]["MeshRenderer"] = {{"mesh", "assets/models/other.glb"}};
+    BakeProject m;
+    m.write_scene(Json::array({h}));
+    CHECK(has(m.error(bake_args({{"replace", true}})), "existing_mesh_renderer"));
+    CHECK_FALSE(m.exists("assets/models/road.model.json"));
+
+    // a SplineMesh.spline that names the entity by its other name is the entity itself
+    Json k = dense_entity("road");
+    k["components"]["SplineMesh"]["spline"] = "road";
+    k["id"] = "road-id";
+    BakeProject n;
+    n.write_scene(Json::array({k}));
+    n.ok(bake_args({{"entity", "road-id"}, {"replace", true}}));
 }
