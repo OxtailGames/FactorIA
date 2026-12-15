@@ -28,6 +28,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
 #include "fa/runtime/spline_follower.h"
+#include "fa/runtime/spline_mesh_system.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
@@ -189,6 +190,7 @@ struct Engine::Impl {
     FootprintCache footprints{
         &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
     SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
+    SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer

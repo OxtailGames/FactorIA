@@ -72,10 +72,15 @@ inline constexpr std::size_t kSplineExtrudeMaxProfile = 256;
 
 // The mesh, in the spline's local space, one submesh. Errors teach: a curve with no length, a profile that is too short, NaN, caps with an
 // open profile, a mesh over the vertex limit (it says how many rings and what to raise or lower).
-Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOptions& options);
+// `vertexDistance` (optional) gets, for every vertex of the mesh, the distance along the curve of the ring it is on (a cap vertex has the one
+// of its end ring): what spline_collision_pieces needs to cut the mesh without searching the curve.
+Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOptions& options,
+                                std::vector<double>* vertexDistance = nullptr);
 
 // The distances at which spline_extrude puts its rings (first = range start, last = range end), exposed so tests and callers (for example a
 // road that must place its markings on a ring) see the same sampling. Empty when the curve or range has no length.
+// The rings depend ONLY on the curve and the sampling options (sampling, maxStep, maxAngleDeg, step, range), never on the profile: a road, its
+// kerbs and its sidewalks extruded with the same sampling options have their rings at the same distances, so their edges meet without gaps.
 std::vector<double> spline_extrude_distances(const SplineCurve& curve, const SplineExtrudeOptions& options);
 
 // ---- spline_repeat: a model piece tiled along the curve --------------------------------------------------------------------------------
@@ -117,7 +122,10 @@ inline constexpr std::size_t kSplineRepeatMaxInstances = 100000;
 // The tiled mesh: the piece's positions, normals, tangents (w kept), uvs, colors and submeshes (same order and materials, one run per piece
 // submesh over all instances) for each instance. Errors: an empty or zero-length piece, a range with no length, too many instances or
 // vertices, jitter that does not fit the mode. A range shorter than one piece gives a mesh with no instances, which is an error with a hint.
-Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, const SplineRepeatOptions& options);
+// `vertexDistance` (optional) gets the distance along the curve of every vertex: Bend, the distance the vertex was put at; Place, the one of
+// its instance's spot.
+Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, const SplineRepeatOptions& options,
+                               std::vector<double>* vertexDistance = nullptr);
 
 // ---- spline_cable: cables hanging between points ---------------------------------------------------------------------------------------
 
@@ -173,7 +181,15 @@ inline constexpr std::size_t kSplineCollisionMaxPieces = 4096;
 // Splits a mesh made along `curve` (spline_extrude, spline_repeat) into convex pieces: each triangle goes to the piece of the distance of the
 // curve nearest to its centroid. Long thin meshes then need no concave mesh collider: one convex shape per stretch (every vertex of the mesh is
 // inside, or on, the hull of its piece, up to the hull vertex limit). Pieces with no triangles are skipped; order = along the curve.
+// This form searches the curve once per triangle (slow on a long curve) and picks the WRONG branch where the curve doubles back close to
+// itself (a hairpin); for a mesh the kernels made, use the overload below.
 Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCurve& curve, const MeshData& mesh,
                                                                   const SplineCollisionOptions& options);
+// The same, but each triangle goes to the piece of the mean of the distances of its three vertices (`vertexDistance`, one per vertex of
+// `mesh`, as spline_extrude and spline_repeat give them): no search, and a hairpin is cut by the curve's own distance, not by what is
+// nearby. An error when its size is not the mesh's vertex count.
+Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCurve& curve, const MeshData& mesh,
+                                                                  const SplineCollisionOptions& options,
+                                                                  const std::vector<double>& vertexDistance);
 
 }  // namespace fa

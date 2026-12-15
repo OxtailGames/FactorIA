@@ -19,6 +19,7 @@
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/particles.h"
 #include "fa/scene/spline.h"
+#include "fa/scene/spline_mesh.h"
 #include "fa/scene/tilemap.h"
 #include "serialize_internal.h"
 
@@ -783,6 +784,7 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         if (const Terrain3D* tr = world_.get<Terrain3D>(e)) world_problems("Terrain", terrain_problems(*tr));
         if (const Foliage* fo = world_.get<Foliage>(e)) world_problems("Foliage", foliage_problems(*fo));
         if (const Spline* sp = world_.get<Spline>(e)) world_problems("Spline", spline_problems(*sp));
+        if (const SplineMesh* sm = world_.get<SplineMesh>(e)) world_problems("SplineMesh", spline_mesh_problems(*sm));
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));
         if (const Camera* cam = world_.get<Camera>(e)) {

@@ -490,3 +490,93 @@ TEST_CASE("spline_collision_pieces: convex pieces cover the mesh") {
     CHECK(fp->size() == 2);
     CHECK((*fp)[0].hull.points.size() == 8);
 }
+
+TEST_CASE("spline_collision_pieces: a hairpin is cut by the curve's distance, not by what is nearby") {
+    // Two legs one metre apart joined by a corner turn; a ribbon four metres wide, so each leg's mesh reaches over the other leg's curve.
+    const SplineCurve c = curve_of({pt(0, 0, 0), pt(20, 0, 0), pt(20, 0, 1), pt(0, 0, 1)});
+    SplineExtrudeOptions eo = ribbon(2.0f);
+    eo.step = 1.0f;
+    std::vector<double> dist;
+    auto mesh = spline_extrude(c, eo, &dist);
+    REQUIRE(mesh.ok());
+    REQUIRE(dist.size() == mesh->vertex_count());
+    CHECK(dist.front() == 0.0);
+    CHECK(dist.back() == doctest::Approx(c.length));
+    SplineCollisionOptions o;
+    o.maxLength = 5.0;
+    // wrong-size distances are refused with a message
+    CHECK(!spline_collision_pieces(c, *mesh, o, std::vector<double>(3, 0.0)).ok());
+    auto pieces = spline_collision_pieces(c, *mesh, o, dist);
+    REQUIRE(pieces.ok());
+    REQUIRE(pieces->size() >= 8);
+    int firstLeg = 0;
+    for (const SplineCollisionPiece& p : *pieces) {
+        if (p.end > 15.0) continue;  // the pieces well inside the first leg
+        ++firstLeg;
+        float xmin = 1e9f, xmax = -1e9f, zmin = 1e9f, zmax = -1e9f;
+        for (const Vec3& v : p.hull.points) {
+            xmin = std::min(xmin, v.x);
+            xmax = std::max(xmax, v.x);
+            zmin = std::min(zmin, v.z);
+            zmax = std::max(zmax, v.z);
+        }
+        // only this stretch of the first leg (rings are one metre apart), and the whole width of the ribbon
+        CHECK(xmin >= float(p.start) - 1.01f);
+        CHECK(xmax <= float(p.end) + 1.01f);
+        CHECK(zmin == doctest::Approx(-2.0f).epsilon(0.01));
+        CHECK(zmax == doctest::Approx(2.0f).epsilon(0.01));
+    }
+    CHECK(firstLeg >= 3);
+    // a cap vertex has the distance of its end ring; a mesh with caps still has one distance per vertex
+    SplineExtrudeOptions solid = square();
+    solid.step = 2.0f;
+    solid.caps = true;
+    std::vector<double> d2;
+    auto m2 = spline_extrude(straight(20.0f), solid, &d2);
+    REQUIRE(m2.ok());
+    CHECK(d2.size() == m2->vertex_count());
+    // repeat: Place gives one distance per instance's spot, and the size matches
+    std::vector<double> d3;
+    SplineRepeatOptions ro;
+    ro.mode = SplineRepeatMode::Place;
+    ro.spacing = 2.0f;
+    auto rep = spline_repeat(straight(10.0f), strip_piece(1.0f, 2), ro, &d3);
+    REQUIRE(rep.ok());
+    CHECK(d3.size() == rep->vertex_count());
+    CHECK(d3.front() <= d3.back());
+}
+
+TEST_CASE("spline_extrude: fixed sampling compares the rings (spans + 1) with the limit") {
+    // A ribbon has two vertices per ring, so 524288 rings are the most: 524288 spans make 524289 rings, one too many.
+    SplineExtrudeOptions o = ribbon();
+    o.step = 1.0f;
+    auto r = spline_extrude(straight(524288.0f), o);
+    REQUIRE(!r.ok());
+    CHECK(r.error().message.find("rings") != std::string::npos);
+    CHECK(!r.error().hint.empty());
+}
+
+TEST_CASE("spline_extrude: the rings depend on the curve and the sampling, never on the profile") {
+    const SplineCurve c = curve_of({pt(0, 0, 0, SplineMode::Smooth), pt(30, 0, 0, SplineMode::Smooth),
+                                    pt(30, 0, 30, SplineMode::Smooth), pt(60, 0, 30, SplineMode::Smooth)});
+    SplineExtrudeOptions a = ribbon(2.0f);
+    a.sampling = SplineSampling::Adaptive;
+    a.maxStep = 5.0f;
+    a.maxAngleDeg = 6.0f;
+    SplineExtrudeOptions b = square();
+    b.sampling = SplineSampling::Adaptive;
+    b.maxStep = 5.0f;
+    b.maxAngleDeg = 6.0f;
+    b.useWidth = true;  // even the width does not move them
+    CHECK(spline_extrude_distances(c, a) == spline_extrude_distances(c, b));
+    // the same rings in the mesh: the v of the first vertex of each ring
+    auto ma = spline_extrude(c, a);
+    auto mb = spline_extrude(c, b);
+    REQUIRE(ma.ok());
+    REQUIRE(mb.ok());
+    const std::vector<double> rings = spline_extrude_distances(c, a);
+    CHECK(ma->vertex_count() / 2 == rings.size());
+    CHECK(ma->uvs.size() == ma->vertex_count() * 2);
+    CHECK(ma->uvs[(ma->vertex_count() - 1) * 2 + 1] == doctest::Approx(float(rings.back())).epsilon(1e-5));
+    CHECK(mb->uvs[1] == doctest::Approx(0.0f));
+}
