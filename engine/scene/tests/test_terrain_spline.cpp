@@ -17,7 +17,8 @@ using namespace fa;
 
 namespace {
 
-constexpr float kScale = 20.0f;  // metres of a white sample: one raw step is 0.0003 m, so a rounded sample is within 0.00016 m
+constexpr float kScale =
+    20.0f;  // metres of a white sample: one raw step is 0.0003 m, so a rounded sample is within 0.00016 m
 
 struct Scene {
     World world;
@@ -38,7 +39,9 @@ struct Scene {
         t.heightmap = "memory.height.png";
         h = TerrainHeights::flat(samples, 0);
         for (int r = 0; r < samples; ++r)
-            for (int c = 0; c < samples; ++c) h->data[std::size_t(r) * std::size_t(samples) + std::size_t(c)] = std::uint16_t(15000 + (c * 37 + r * 91) % 3000);
+            for (int c = 0; c < samples; ++c)
+                h->data[std::size_t(r) * std::size_t(samples) + std::size_t(c)] =
+                    std::uint16_t(15000 + (c * 37 + r * 91) % 3000);
         if (withSplat) {
             TerrainSplat& m = h->splat[0];
             m.size = samples - 1;
@@ -50,7 +53,7 @@ struct Scene {
     }
 
     Entity spline(const std::string& id, const char* points, float width = 6.0f) {
-        Entity e = world.create(id);
+        Entity e = world.create(id, id);
         world.add<Transform>(e);
         Spline& s = world.add<Spline>(e);
         s.points = Json::parse(points);
@@ -134,7 +137,8 @@ TEST_CASE("terrain spline: flatten puts the band on the curve and leaves what is
         }
 }
 
-TEST_CASE("terrain spline: the edit is live for the renderer and the collider (dirty rectangle, version, terrain revision)") {
+TEST_CASE(
+    "terrain spline: the edit is live for the renderer and the collider (dirty rectangle, version, terrain revision)") {
     Scene s;
     Entity road = s.spline("road", kRoadX);
     const std::uint64_t version = s.h->version;
@@ -196,7 +200,9 @@ TEST_CASE("terrain spline: remove restores the terrain bit for bit, and so does 
     REQUIRE(terrain_spline_apply(s.world, s.terrain, road, p).ok());
     for (int r = 0; r < 65; ++r)
         for (int c = 0; c < 65; ++c)
-            if (dist_to_road_x(c, r) >= 3.01) CHECK(s.h->data[std::size_t(r) * 65 + std::size_t(c)] == s.original[std::size_t(r) * 65 + std::size_t(c)]);
+            if (dist_to_road_x(c, r) >= 3.01)
+                CHECK(s.h->data[std::size_t(r) * 65 + std::size_t(c)] ==
+                      s.original[std::size_t(r) * 65 + std::size_t(c)]);
     auto gone = terrain_spline_remove(s.world, s.terrain, road);
     REQUIRE(gone.ok());
     CHECK(gone->modifiers == 0);
@@ -240,7 +246,8 @@ TEST_CASE("terrain spline: two splines compose in priority then entity order, wh
     CHECK(s.h->data == alone.h->data);
 }
 
-TEST_CASE("terrain spline: the splat layer is painted along the band with the falloff, and comes back with the terrain") {
+TEST_CASE(
+    "terrain spline: the splat layer is painted along the band with the falloff, and comes back with the terrain") {
     Scene s({0, 0, 0}, 65, true);
     const std::vector<std::uint8_t> splatBefore = s.h->splat[0].rgba;
     Entity road = s.spline("road", kRoadX);
@@ -250,7 +257,9 @@ TEST_CASE("terrain spline: the splat layer is painted along the band with the fa
     REQUIRE(rep.ok());
     CHECK(rep->splatTexels > 0);
     const TerrainSplat& m = s.h->splat[0];
-    auto texel = [&](int c, int r, int ch) { return int(m.rgba[(std::size_t(r) * 64 + std::size_t(c)) * 4 + std::size_t(ch)]); };
+    auto texel = [&](int c, int r, int ch) {
+        return int(m.rgba[(std::size_t(r) * 64 + std::size_t(c)) * 4 + std::size_t(ch)]);
+    };
     // texel (c, r) is at x = c - 31.5, z = r - 31.5: on the road
     CHECK(texel(32, 31, 1) == 255);
     CHECK(texel(32, 31, 0) == 0);
@@ -320,7 +329,8 @@ TEST_CASE("terrain spline: errors that teach") {
     CHECK(short1.error().message.find("fewer than 2") != std::string::npos);
 
     Entity zero = s.spline("zero", kRoadX, 0.0f);
-    s.world.get<Spline>(zero)->points = Json::parse(R"([{"position":[0,0,0],"width":0},{"position":[10,0,0],"width":0}])");
+    s.world.get<Spline>(zero)->points =
+        Json::parse(R"([{"position":[0,0,0],"width":0},{"position":[10,0,0],"width":0}])");
     auto narrow = terrain_spline_apply(s.world, s.terrain, zero, flatten());
     REQUIRE_FALSE(narrow.ok());
     CHECK(narrow.error().message.find("no width") != std::string::npos);
@@ -337,7 +347,8 @@ TEST_CASE("terrain spline: errors that teach") {
     CHECK(terrain_spline_state(s.world, s.terrain) == nullptr);
 }
 
-TEST_CASE("terrain spline: terrain_splines_refresh applies again when the spline changes, and restores when it is gone") {
+TEST_CASE(
+    "terrain spline: terrain_splines_refresh applies again when the spline changes, and restores when it is gone") {
     Scene s;
     Entity road = s.spline("road", kRoadX);
     REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
@@ -345,7 +356,8 @@ TEST_CASE("terrain spline: terrain_splines_refresh applies again when the spline
     const std::vector<std::uint16_t> first = s.h->data;
 
     // the road moves 10 m up: the points change and the entity's revision with them
-    s.world.get<Spline>(road)->points = Json::parse(R"([{"position":[-20,10,0],"mode":"corner"},{"position":[20,10,0],"mode":"corner"}])");
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-20,10,0],"mode":"corner"},{"position":[20,10,0],"mode":"corner"}])");
     s.world.bump_revision(road);
     CHECK(terrain_splines_refresh(s.world) == 1);
     CHECK(std::fabs(s.height_at(32, 32) - 10.0) < 1e-3);
@@ -374,7 +386,8 @@ TEST_CASE("terrain spline: terrain_splines_refresh applies again when the spline
 TEST_CASE("terrain spline: a terrain that is moved is shaped in world metres") {
     Scene s({100.0f, 10.0f, -50.0f});
     // a road in world space along x at y = 14, through the terrain's centre
-    Entity road = s.spline("road", R"([{"position":[80,14,-50],"mode":"corner"},{"position":[120,14,-50],"mode":"corner"}])");
+    Entity road =
+        s.spline("road", R"([{"position":[80,14,-50],"mode":"corner"},{"position":[120,14,-50],"mode":"corner"}])");
     REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
     float y = 0.0f;
     REQUIRE(terrain_height_at(s.world, s.terrain, 100.0f, -50.0f, y));
@@ -452,4 +465,178 @@ TEST_CASE("terrain spline: the foliage inside the flat band is found, and put ba
     REQUIRE(appended.size() == 2 + 3);
     CHECK(appended[1].scale == kept[1].scale);
     CHECK(appended[2].scale == inst[0].scale);
+}
+
+TEST_CASE("terrain spline: a sculpt outside the bands stays, inside the curve's rectangle too") {
+    Scene s;
+    Entity road = s.spline("road", kRoadX);
+    const std::size_t far =
+        std::size_t(42) * 65 +
+        2;  // x = -30, z = 10: inside the rectangle (reach 11 around the curve), 14 m from the curve
+    REQUIRE(dist_to_road_x(2, 42) > 11.0);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
+    s.h->data[far] = std::uint16_t(s.h->data[far] + 500);  // what terrain.sculpt does to a sample
+    s.h->mark_dirty({2, 42, 2, 42});
+    std::vector<std::uint16_t> sculpted = s.original;
+    sculpted[far] = s.h->data[far];
+
+    // a refresh after an edit of the spline (a gizmo drag) keeps it
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-20,9,0],"mode":"corner"},{"position":[20,9,0],"mode":"corner"}])");
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 1);
+    CHECK(s.h->data[far] == sculpted[far]);
+    CHECK(std::fabs(s.height_at(32, 32) - 9.0) < 1e-3);
+
+    // removing it too: every other sample is the original
+    auto rep = terrain_spline_remove(s.world, s.terrain, road);
+    REQUIRE(rep.ok());
+    CHECK(rep->heightSamples > 0);  // the samples it put back
+    CHECK(s.h->data == sculpted);
+
+    // a sample only the second spline writes, sculpted after the first was applied, comes back as it was sculpted, not as it was loaded
+    Entity a = s.spline("a", kRoadX);
+    Entity b = s.spline("b", kRoadZ);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, a, flatten()).ok());
+    const std::size_t end = std::size_t(52) * 65 + 32;  // x = 0, z = 20: the end of b, away from a
+    REQUIRE(dist_to_road_x(32, 52) > 11.0);
+    s.h->data[end] = std::uint16_t(s.h->data[end] + 700);
+    const std::uint16_t sculptedEnd = s.h->data[end];
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, b, flatten()).ok());
+    CHECK(s.h->data[end] != sculptedEnd);
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, b).ok());
+    CHECK(s.h->data[end] == sculptedEnd);
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, a).ok());
+    CHECK(s.h->data[end] == sculptedEnd);
+    CHECK(s.h->data[far] == sculpted[far]);
+}
+
+TEST_CASE("terrain spline: the modifiers survive the scene being loaded again (new entity handles, the same ids)") {
+    Scene s;
+    Entity road = s.spline("road", kRoadX);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
+    const std::vector<std::uint16_t> shaped = s.h->data;
+
+    // The editor's Play: a copy of the terrain's heights (state included), the world cleared and filled with the same entities again.
+    auto kept = s.h->clone();
+    s.world.clear();
+    s.terrain = s.world.create("ground");
+    s.world.add<Transform>(s.terrain);
+    Terrain3D& t = s.world.add<Terrain3D>(s.terrain);
+    t.size = {64.0f, 64.0f};
+    t.heightScale = kScale;
+    t.heightmap = "memory.height.png";
+    s.world.terrain().adopt(s.terrain, t.heightmap, kept);
+    s.h = kept;
+    CHECK(terrain_splines_refresh(s.world) ==
+          1);  // the spline is not there yet: its modifier is gone and the ground comes back
+    CHECK(s.h->data == s.original);
+    CHECK(terrain_spline_state(s.world, s.terrain) == nullptr);
+
+    // The same, but the spline is loaded before the first frame (what a scene load does): the road is still there, bit for bit.
+    Scene again;
+    Entity r2 = again.spline("road", kRoadX);
+    REQUIRE(terrain_spline_apply(again.world, again.terrain, r2, flatten()).ok());
+    auto kept2 = again.h->clone();
+    again.world.clear();
+    again.terrain = again.world.create("ground");
+    again.world.add<Transform>(again.terrain);
+    Terrain3D& t2 = again.world.add<Terrain3D>(again.terrain);
+    t2.size = {64.0f, 64.0f};
+    t2.heightScale = kScale;
+    t2.heightmap = "memory.height.png";
+    again.world.terrain().adopt(again.terrain, t2.heightmap, kept2);
+    again.h = kept2;
+    Entity r3 = again.spline("road", kRoadX);
+    CHECK(r3 != r2);
+    terrain_splines_refresh(again.world);
+    CHECK(again.h->data == shaped);
+    const TerrainSplineState* st = terrain_spline_state(again.world, again.terrain);
+    REQUIRE(st);
+    REQUIRE(st->entries.size() == 1);
+    CHECK(st->entries[0].spline == r3);
+
+    // and it is the modifier of the new entity: editing it applies again, removing it restores the ground
+    again.world.get<Spline>(r3)->points =
+        Json::parse(R"([{"position":[-20,10,0],"mode":"corner"},{"position":[20,10,0],"mode":"corner"}])");
+    again.world.bump_revision(r3);
+    CHECK(terrain_splines_refresh(again.world) == 1);
+    CHECK(std::fabs(again.height_at(32, 32) - 10.0) < 1e-3);
+    REQUIRE(terrain_spline_remove(again.world, again.terrain, r3).ok());
+    CHECK(again.h->data == again.original);
+}
+
+TEST_CASE("terrain spline: the order of two splines of one priority follows their ids, not their handles") {
+    Scene s;
+    Entity z = s.spline("zroad", kRoadZ);  // created first: the smaller handle
+    Entity a = s.spline("aroad", kRoadX);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, z, flatten()).ok());
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, a, flatten()).ok());
+    const TerrainSplineState* st = terrain_spline_state(s.world, s.terrain);
+    REQUIRE(st);
+    CHECK(st->entries[0].splineId == "aroad");
+    CHECK(st->entries[1].splineId == "zroad");
+    CHECK(std::fabs(s.height_at(32, 32) - 7.0) < 1e-3);  // zroad applies last
+}
+
+TEST_CASE("terrain spline: a height outside the terrain's range is counted, not silent") {
+    Scene s;
+    Entity high =
+        s.spline("high", R"([{"position":[-20,30,0],"mode":"corner"},{"position":[20,30,0],"mode":"corner"}])");
+    auto plan = terrain_spline_plan(s.world, s.terrain, high, flatten());
+    REQUIRE(plan.ok());
+    CHECK(plan->clamped == plan->heightSamples);
+    CHECK(plan->clamped > 0);
+    auto rep = terrain_spline_apply(s.world, s.terrain, high, flatten());
+    REQUIRE(rep.ok());
+    CHECK(rep->clamped == rep->heightSamples);
+    CHECK(s.h->data[std::size_t(32) * 65 + 32] == 65535);
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, high).ok());
+    // inside the range nothing is clamped; carving a bed under the range is, carving one above it is not
+    Entity road = s.spline("road", kRoadX);
+    CHECK(terrain_spline_plan(s.world, s.terrain, road, flatten())->clamped == 0);
+    TerrainSplineParams carve = flatten();
+    carve.mode = TerrainSplineMode::Carve;
+    carve.depth = 10.0f;  // 4 - 10 m: under the range
+    CHECK(terrain_spline_plan(s.world, s.terrain, road, carve)->clamped > 0);
+    CHECK(terrain_spline_plan(s.world, s.terrain, high, carve)->clamped == 0);
+}
+
+TEST_CASE("terrain spline: a re-apply the budget refuses changes nothing and is tried again") {
+    Scene s(Vec3{0, 0, 0}, 257);  // 4 x 4 tiles
+    Entity road = s.spline("road", kRoadX);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, road, flatten()).ok());
+    const std::vector<std::uint16_t> shaped = s.h->data;
+    TerrainSplineState& st = *s.h->splines;
+    const std::uint64_t bytes = st.pristineBytes;
+    const std::uint64_t revision = st.entries[0].revision;
+
+    st.pristineBytes = kTerrainSplineMaxPristineBytes;  // the budget is used up
+    s.world.get<Spline>(road)->points =
+        Json::parse(R"([{"position":[-20,4,-100],"mode":"corner"},{"position":[20,4,-100],"mode":"corner"}])");
+    s.world.bump_revision(road);
+    CHECK(terrain_splines_refresh(s.world) == 0);
+    CHECK(s.h->data == shaped);
+    CHECK(st.entries[0].revision == revision);  // still stale
+    CHECK_FALSE(st.problem.empty());
+    CHECK(terrain_splines_refresh(s.world) == 0);
+
+    st.pristineBytes = bytes;
+    CHECK(terrain_splines_refresh(s.world) == 1);
+    CHECK(st.problem.empty());
+    CHECK(s.h->data != shaped);
+    CHECK(std::fabs(s.height_at(128, 28) - 4.0) < 1e-3);  // z = -100
+    REQUIRE(terrain_spline_remove(s.world, s.terrain, road).ok());
+    CHECK(s.h->data == s.original);
+
+    // an apply the budget refuses adds no modifier
+    Entity second = s.spline("second", kRoadZ);
+    REQUIRE(terrain_spline_apply(s.world, s.terrain, second, flatten()).ok());
+    s.h->splines->pristineBytes = kTerrainSplineMaxPristineBytes;
+    Entity third =
+        s.spline("third", R"([{"position":[-20,4,-100],"mode":"corner"},{"position":[20,4,-100],"mode":"corner"}])");
+    const auto before = s.h->data;
+    CHECK_FALSE(terrain_spline_apply(s.world, s.terrain, third, flatten()).ok());
+    CHECK(s.h->data == before);
+    CHECK(s.h->splines->entries.size() == 1);
 }

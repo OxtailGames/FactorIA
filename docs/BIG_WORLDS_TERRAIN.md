@@ -207,8 +207,9 @@ terrain.remove_spline {"spline":"river"}
   instances of the `Foliage` entities (`foliage`: a list of ids, default every one with an instances file) that stand
   inside the flat band (the half-width, not the falloff); the instances are written to their files and kept in memory
   for `terrain.remove_spline`.
-- `priority` orders several splines on one terrain: they are applied by priority, then by entity, whatever the order of
-  the calls, so two roads that cross give the same ground. A road with the higher priority wins the crossing.
+- `priority` orders several splines on one terrain: they are applied by priority, then by the id of the spline entity
+  (alphabetical), whatever the order of the calls, so two roads that cross give the same ground and the same one in
+  every session. The one applied last wins the crossing.
 - `dryRun: true` computes and returns the counts (`changedSamples`, `paintedTexels`, `foliageRemoved`, `rect`, `bounds`)
   and changes nothing: no sample, no file, no map. `save: true` writes the height file, the splat maps and the foliage
   files; otherwise the terrain is `unsaved` as after `terrain.sculpt` and `terrain.save` writes it.
@@ -218,18 +219,33 @@ nearest-point query per block of 8 x 8 samples, so a short road on a 1025-sample
 pristine heights (and splat texels) of the 64 x 64 tiles the splines touched are kept in memory, at most 256 MB; a call
 that would pass it is refused with the numbers.
 
-**It is not a one-way edit.** The terrain keeps what it had before each spline. Editing the spline (a point, the width, its
-transform), changing the terrain's transform or destroying the spline entity makes the next frame restore the touched
-area and apply every modifier on it again, and the heightfield collider follows (the physics body is rebuilt, so a ray or
-a falling body meets the new ground). The foliage is not re-cleared by an edit: run `terrain.apply_spline` again, which
-puts back what the last call removed and clears the new band.
+**It is not a one-way edit.** The terrain keeps what it had before each spline, and which samples a spline wrote. Editing the
+spline (a point, the width, its transform), moving the terrain or destroying the spline entity makes the next frame (also
+a frame of the paused editor) put back what the splines had written in the touched area and apply every modifier on it
+again, and the heightfield collider follows (a ray or a falling body meets the new ground). Only the samples a spline wrote,
+its flat band and its falloff, are put back, by `terrain.remove_spline`, by an edit of the spline (a gizmo drag included)
+and by re-applying an overlapping spline: a `terrain.sculpt` or `terrain.paint` stroke made anywhere else stays, even
+inside the rectangle the spline covers (the box of the curve grown by half the width and the falloff). A stroke inside a
+band is replaced the next time that band is applied. The foliage is not re-cleared by an edit: run `terrain.apply_spline`
+again, which puts back what the last call removed and clears the new band.
+
+A spline that moves every frame (a `SplineFollower` on it, an animated transform or a script that edits its points) makes
+its modifier apply again every frame: the cost is that of the band's samples, so keep such a spline narrow or take its
+modifier off while it moves.
+
+A modifier names its spline by id as well as by entity, so it survives a scene that is loaded again while the terrain
+keeps its heights in memory: when the entity comes back with the same id the modifier follows it, and when no entity has
+that id any more the terrain is restored. The curve's height is cut to the terrain's range (`Terrain.heightOffset` up
+to `heightOffset + heightScale`): the result's `clamped` counts the samples cut and `warnings` says so. A re-apply that
+would pass the 256 MB of kept original samples changes nothing, is logged once and is tried again on every frame.
 
 Limits:
 
-- The modifiers live in the memory of the session. They are not saved with the scene: after a reload the saved heights
-  are the new pristine ones and the road stays as it was written (use `save: true` or `terrain.save`).
-- `terrain.undo` does not know about modifiers; a sculpt stroke under a road is replaced the next time that area is
-  re-applied. Use `terrain.remove_spline` to undo a road.
+- The modifiers live in the memory of the session. They are not saved with the scene: when the terrain's heights are read
+  from the files again (a new session, a reload from disk) the saved samples are the new original ground and the road
+  stays as it was written (use `save: true` or `terrain.save` to write it).
+- `terrain.undo` does not know about modifiers; a sculpt stroke inside a band is replaced the next time that band is
+  applied (its result carries a note when the terrain has modifiers). Use `terrain.remove_spline` to undo a road.
 - Destroying the spline entity restores the terrain but not the foliage; call `terrain.remove_spline` first for that. The
   history of `foliage.*` commands goes stale after a clear (its state differs from the one it recorded).
 - The water surface of a river is not made: the command shapes the bed.

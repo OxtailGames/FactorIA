@@ -45,7 +45,8 @@ struct Project {
         // a bumpy surface so that restoring is not trivially flat
         auto h = heights();
         for (int r = 0; r < 65; ++r)
-            for (int c = 0; c < 65; ++c) h->data[std::size_t(r) * 65 + std::size_t(c)] = std::uint16_t(32768 + (c * 37 + r * 91) % 600);
+            for (int c = 0; c < 65; ++c)
+                h->data[std::size_t(r) * 65 + std::size_t(c)] = std::uint16_t(32768 + (c * 37 + r * 91) % 600);
         h->mark_dirty({0, 0, 64, 64});
         pristine = h->data;
     }
@@ -76,10 +77,11 @@ struct Project {
     // A road: a straight Spline from (-20, y, z) to (20, y, z) of width 6, at the world origin.
     void road(const char* id, double y, double z = 0.0, const char* axis = "x") {
         const std::string a = std::string(axis) == "x" ? "[-20," + std::to_string(y) + "," + std::to_string(z) + "]"
-                                                        : "[" + std::to_string(z) + "," + std::to_string(y) + ",-20]";
+                                                       : "[" + std::to_string(z) + "," + std::to_string(y) + ",-20]";
         const std::string b = std::string(axis) == "x" ? "[20," + std::to_string(y) + "," + std::to_string(z) + "]"
-                                                        : "[" + std::to_string(z) + "," + std::to_string(y) + ",20]";
-        ok("scene.spawn", std::string(R"({"id":")") + id + R"(","components":{"Spline":{"width":6,"points":[{"position":)" + a +
+                                                       : "[" + std::to_string(z) + "," + std::to_string(y) + ",20]";
+        ok("scene.spawn", std::string(R"({"id":")") + id +
+                              R"(","components":{"Spline":{"width":6,"points":[{"position":)" + a +
                               R"(,"mode":"corner"},{"position":)" + b + R"(,"mode":"corner"}]}}})");
     }
     double height(double x, double z) {
@@ -104,7 +106,8 @@ struct Project {
         }
         const std::string file = std::string("assets/foliage/") + id + ".foliage";
         REQUIRE(write_foliage(file, v, 1).ok());
-        ok("scene.spawn", std::string(R"({"id":")") + id + R"(","components":{"Foliage":{"instances":")" + file + R"(","meshes":["cube"]}}})");
+        ok("scene.spawn", std::string(R"({"id":")") + id + R"(","components":{"Foliage":{"instances":")" + file +
+                              R"(","meshes":["cube"]}}})");
     }
     std::vector<FoliageInstance> load(const char* id) {
         const Foliage* f = e.world().get<Foliage>(e.world().find(id));
@@ -125,7 +128,9 @@ TEST_CASE("terrain.apply_spline: a road flattens the ground, the collider follow
     p.ok("game.step", R"({"frames":2})");
     double y = 0;
     REQUIRE(p.ray(0, 0, &y));
-    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(32) * 65 + 32]) / 65535.0 * 20.0 - 10.0).epsilon(1e-2).scale(1.0));
+    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(32) * 65 + 32]) / 65535.0 * 20.0 - 10.0)
+                   .epsilon(1e-2)
+                   .scale(1.0));
 
     Json r = p.ok("terrain.apply_spline", R"({"spline":"road","falloff":8})");
     CHECK(r["terrain"] == "g");
@@ -149,20 +154,25 @@ TEST_CASE("terrain.apply_spline: a road flattens the ground, the collider follow
     REQUIRE(p.ray(10, -2, &y));
     CHECK(y == doctest::Approx(4.0).epsilon(1e-2).scale(1.0));
     REQUIRE(p.ray(0, 28, &y));
-    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(60) * 65 + 32]) / 65535.0 * 20.0 - 10.0).epsilon(1e-2).scale(1.0));
+    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(60) * 65 + 32]) / 65535.0 * 20.0 - 10.0)
+                   .epsilon(1e-2)
+                   .scale(1.0));
 
     Json gone = p.ok("terrain.remove_spline", R"({"spline":"road"})");
     CHECK(gone["modifiers"] == 0);
     CHECK(p.heights()->data == p.pristine);
     p.ok("game.step", R"({"frames":2})");
     REQUIRE(p.ray(0, 0, &y));
-    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(32) * 65 + 32]) / 65535.0 * 20.0 - 10.0).epsilon(1e-2).scale(1.0));
+    CHECK(y == doctest::Approx(double(p.pristine[std::size_t(32) * 65 + 32]) / 65535.0 * 20.0 - 10.0)
+                   .epsilon(1e-2)
+                   .scale(1.0));
 }
 
 TEST_CASE("terrain.apply_spline: a river carves a bed of depth below the curve and never raises the ground") {
     Project p;
     p.road("river", -1.0);  // the bank is at y = -1, the ground at about 0.0
-    Json r = p.ok("terrain.apply_spline", R"({"spline":"river","mode":"carve","depth":2,"falloff":6,"falloffShape":"linear"})");
+    Json r = p.ok("terrain.apply_spline",
+                  R"({"spline":"river","mode":"carve","depth":2,"falloff":6,"falloffShape":"linear"})");
     CHECK(r["mode"] == "carve");
     CHECK(p.height(0.0, 0.0) == doctest::Approx(-3.0).epsilon(1e-3));
     CHECK(p.height(-15.0, 1.0) == doctest::Approx(-3.0).epsilon(1e-3));
@@ -185,9 +195,9 @@ TEST_CASE("terrain.apply_spline: dryRun counts and writes nothing") {
     CHECK(r["foliageRemoved"] == 2);
     CHECK(r.contains("created") == false);
     CHECK(p.heights()->data == p.pristine);
-    CHECK_FALSE(p.heights()->splat[0].valid());                 // no splat map was made
-    CHECK(p.heights()->splines == nullptr);                       // no modifier was kept
-    CHECK(p.load("grass").size() == before.size());               // the foliage file is as it was
+    CHECK_FALSE(p.heights()->splat[0].valid());      // no splat map was made
+    CHECK(p.heights()->splines == nullptr);          // no modifier was kept
+    CHECK(p.load("grass").size() == before.size());  // the foliage file is as it was
     CHECK(p.e.world().get<Terrain3D>(p.e.world().find("g"))->splatMaps.size() == 0);
     CHECK_FALSE(stdfs::exists(p.dir / "assets/terrain/g.splat0.png"));
     // remove has nothing to remove
@@ -197,7 +207,8 @@ TEST_CASE("terrain.apply_spline: dryRun counts and writes nothing") {
 TEST_CASE("terrain.apply_spline: paintLayer makes the splat maps and paints the band; save writes the files") {
     Project p;
     p.road("road", 4.0);
-    Json r = p.ok("terrain.apply_spline", R"({"spline":"road","paintLayer":1,"paintStrength":1,"falloff":6,"save":true})");
+    Json r =
+        p.ok("terrain.apply_spline", R"({"spline":"road","paintLayer":1,"paintStrength":1,"falloff":6,"save":true})");
     CHECK(r["created"].size() == 1);
     CHECK(r["sceneChanged"] == true);
     CHECK(r["paintedTexels"].get<int>() > 100);
@@ -213,7 +224,9 @@ TEST_CASE("terrain.apply_spline: paintLayer makes the splat maps and paints the 
     REQUIRE(h->splat[0].valid());
     const TerrainSplat& m = h->splat[0];
     CHECK(m.size == 64);
-    auto texel = [&](int c, int rr, int ch) { return int(m.rgba[(std::size_t(rr) * 64 + std::size_t(c)) * 4 + std::size_t(ch)]); };
+    auto texel = [&](int c, int rr, int ch) {
+        return int(m.rgba[(std::size_t(rr) * 64 + std::size_t(c)) * 4 + std::size_t(ch)]);
+    };
     CHECK(texel(32, 31, 1) == 255);  // on the road: layer 1
     CHECK(texel(32, 31, 0) == 0);
     CHECK(texel(32, 60, 0) == 255);  // far from it: layer 0
@@ -224,7 +237,8 @@ TEST_CASE("terrain.apply_spline: paintLayer makes the splat maps and paints the 
     CHECK(h->data == p.pristine);
 }
 
-TEST_CASE("terrain.apply_spline: clearFoliage removes the instances inside the flat band, and remove puts them back where they were") {
+TEST_CASE("terrain.apply_spline: clearFoliage removes the instances inside the flat band, and remove puts them back "
+          "where they were") {
     Project p;
     p.road("road", 4.0);
     // 0, 1: on the road; 2: in the falloff; 3: far away; 4: past the road's end but within its width
@@ -239,7 +253,8 @@ TEST_CASE("terrain.apply_spline: clearFoliage removes the instances inside the f
     CHECK(left[1].scale == grass[3].scale);
     CHECK(p.load("other").size() == 2);  // not named: untouched
     // apply again (a wider road): what was cleared is put back first, then the new band clears
-    Json again = p.ok("terrain.apply_spline", R"({"spline":"road","clearFoliage":true,"foliage":["grass"],"width":12})");
+    Json again =
+        p.ok("terrain.apply_spline", R"({"spline":"road","clearFoliage":true,"foliage":["grass"],"width":12})");
     CHECK(again["foliageRestored"] == 3);
     CHECK(again["foliageRemoved"] == 4);  // (0,0,5) is inside the half-width 6 now
     CHECK(p.load("grass").size() == 1);
@@ -286,8 +301,9 @@ TEST_CASE("terrain.apply_spline: the spline's own edits apply again on the next 
     p.road("road", 4.0);
     p.ok("terrain.apply_spline", R"({"spline":"road"})");
     CHECK(p.height(0.0, 0.0) == doctest::Approx(4.0).epsilon(1e-3));
-    p.ok("scene.set_component",
-         R"({"id":"road","component":"Spline","fields":{"points":[{"position":[-20,9,0],"mode":"corner"},{"position":[20,9,0],"mode":"corner"}]}})");
+    p.ok(
+        "scene.set_component",
+        R"({"id":"road","component":"Spline","fields":{"points":[{"position":[-20,9,0],"mode":"corner"},{"position":[20,9,0],"mode":"corner"}]}})");
     p.ok("game.step", R"({"frames":2})");
     CHECK(p.height(0.0, 0.0) == doctest::Approx(9.0).epsilon(1e-3));
     double y = 0;
@@ -325,7 +341,8 @@ TEST_CASE("terrain.apply_spline: errors say which argument is wrong and how to f
     CHECK(contains(p.refused("terrain.apply_spline", R"({"spline":"road","paintLayer":9})"), "paintLayer"));
     CHECK(contains(p.refused("terrain.apply_spline", R"({"spline":"road","paintStrength":2})"), "paintStrength"));
     CHECK(contains(p.refused("terrain.apply_spline", R"({"spline":"road","foliage":["rock"]})"), "/foliage"));
-    const std::string notFoliage = p.refused("terrain.apply_spline", R"({"spline":"road","clearFoliage":true,"foliage":["rock"]})");
+    const std::string notFoliage =
+        p.refused("terrain.apply_spline", R"({"spline":"road","clearFoliage":true,"foliage":["rock"]})");
     CHECK(contains(notFoliage, "/foliage/0"));
     CHECK(contains(notFoliage, "no Foliage"));
     p.ok("scene.spawn", R"({"id":"point","components":{"Spline":{"points":[{"position":[0,0,0]}]}}})");
@@ -347,4 +364,76 @@ TEST_CASE("terrain.apply_spline: errors say which argument is wrong and how to f
     const std::string none = p.refused("terrain.remove_spline", R"({"spline":"road2","terrain":"g"})");
     CHECK(contains(none, "/spline"));
     CHECK(contains(none, "road"));
+}
+
+TEST_CASE(
+    "terrain.remove_spline: a sculpt made outside the band stays, and undo says the modifiers are not in its history") {
+    Project p;
+    p.road("road", 4.0);
+    p.ok("terrain.apply_spline", R"({"spline":"road","falloff":6})");
+    // a bump at x = -28, z = 8: inside the rectangle the modifier covers (its curve's box grown by width / 2 + falloff = 9 m) and beyond
+    // the band at its end (8 m from the road's end at x = -20, farther than the 9 m reach)
+    const auto before = p.heights()->data;
+    Json s = p.ok("terrain.sculpt",
+                  R"({"entity":"g","tool":"raise","center":[-28,8],"radius":2.5,"amount":3,"strength":1})");
+    const auto sculpted = p.heights()->data;
+    CHECK(sculpted != before);
+    Json u = p.ok("terrain.undo", R"({"entity":"g"})");
+    CHECK(contains(u["note"].get<std::string>(), "spline modifiers"));
+    p.ok("terrain.redo", R"({"entity":"g"})");
+    CHECK(p.heights()->data == sculpted);
+    Json r = p.ok("terrain.remove_spline", R"({"spline":"road"})");
+    CHECK(r["restoredSamples"].get<int>() > 300);
+    // the road is gone, the bump is not: exactly the sculpted samples differ from the original
+    int differing = 0;
+    for (std::size_t i = 0; i < p.pristine.size(); ++i) {
+        if (p.heights()->data[i] != p.pristine[i]) {
+            ++differing;
+            CHECK(sculpted[i] != before[i]);  // only samples of the stroke
+        }
+    }
+    CHECK(differing > 5);
+    // no modifier left: no note
+    CHECK(
+        p.ok("terrain.sculpt", R"({"entity":"g","tool":"raise","center":[-28,-8],"radius":2,"amount":1,"strength":1})")
+            .contains("note") == false);
+    CHECK_FALSE(p.ok("terrain.undo", R"({"entity":"g"})").contains("note"));
+}
+
+TEST_CASE("terrain.apply_spline: a curve outside the height range is reported, and a modifier lost to a reload is "
+          "explained") {
+    Project p;
+    p.road("sky", 40.0);  // heightScale 20: the terrain holds 0 .. 20 m
+    Json r = p.ok("terrain.apply_spline", R"({"spline":"sky"})");
+    CHECK(r["clamped"].get<int>() > 300);
+    REQUIRE(r.contains("warnings"));
+    CHECK(contains(r["warnings"][0].get<std::string>(), "height range"));
+    Json dry = p.ok("terrain.apply_spline", R"({"spline":"sky","dryRun":true})");
+    CHECK(dry["clamped"] == r["clamped"]);
+    p.road("fine", 5.0, 10.0);
+    CHECK(p.ok("terrain.apply_spline", R"({"spline":"fine"})")["clamped"] == 0);
+    CHECK_FALSE(p.ok("terrain.apply_spline", R"({"spline":"fine"})").contains("warnings"));
+    // a spline with no modifier: the error says where modifiers live
+    p.ok("terrain.remove_spline", R"({"spline":"sky"})");
+    const std::string none = p.refused("terrain.remove_spline", R"({"spline":"sky"})");
+    CHECK(contains(none, "memory"));
+    CHECK(contains(none, "new original"));
+}
+
+TEST_CASE(
+    "terrain.apply_spline: a paused engine (the editor's edit mode) shows an edit of the spline on its next frame") {
+    Project p;
+    p.road("road", 4.0);
+    p.ok("terrain.apply_spline", R"({"spline":"road"})");
+    CHECK(p.height(0.0, 0.0) == doctest::Approx(4.0).epsilon(1e-3));
+    p.e.set_paused(true);
+    p.ok(
+        "scene.set_component",
+        R"({"id":"road","component":"Spline","fields":{"points":[{"position":[-20,9,0],"mode":"corner"},{"position":[20,9,0],"mode":"corner"}]}})");
+    CHECK(p.height(0.0, 0.0) == doctest::Approx(4.0).epsilon(1e-3));  // not before a frame
+    p.e.frame(0.016);
+    CHECK(p.height(0.0, 0.0) == doctest::Approx(9.0).epsilon(1e-3));
+    p.ok("scene.destroy", R"({"id":"road"})");
+    p.e.frame(0.016);
+    CHECK(p.heights()->data == p.pristine);
 }

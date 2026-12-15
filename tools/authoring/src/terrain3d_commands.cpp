@@ -24,6 +24,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/terrain_spline.h"
 
 namespace fa {
 
@@ -1124,6 +1125,12 @@ Json do_undo_redo(Engine::Impl& I, const Json& a, bool undo) {
     out["unsaved"] = h->any_unsaved();
     out["undoDepth"] = h->undo_depth();
     out["redoDepth"] = h->redo_depth();
+    if (const TerrainSplineState* sp = terrain_spline_state(I.world, e); sp && !sp->entries.empty())
+        out["note"] = std::string(undo ? "terrain.undo" : "terrain.redo") +
+                      " does not know the spline modifiers of this terrain (" + std::to_string(sp->entries.size()) +
+                      "): the samples are as the history had them, and a modifier writes its band again when its "
+                      "spline or the terrain "
+                      "changes or terrain.apply_spline runs again. terrain.remove_spline takes a modifier off.";
     if (a.contains("save") && a["save"].is_boolean() && a["save"].get<bool>()) {
         Json files = Json::array();
         for (const std::string& f : save_files(I, e)) files.push_back(f);
@@ -1333,9 +1340,11 @@ void register_terrain3d_commands(Engine& engine, Engine::Impl& I) {
                  "loaded; a new "
                  "edit clears the redo list. Only the data changes: components set by a command (a Terrain.holes or "
                  "splatMaps path "
-                 "a first edit chose) stay. `save` writes the files afterwards. Result: {undone|redone, undoDepth, "
+                 "a first edit chose) stay. Spline modifiers (terrain.apply_spline) are not in the history: a `note` "
+                 "says so when the "
+                 "terrain has some. `save` writes the files afterwards. Result: {undone|redone, undoDepth, "
                  "redoDepth, "
-                 "unsaved}. Example: " +
+                 "unsaved, note?}. Example: " +
                  std::string(undo ? "terrain.undo" : "terrain.redo") + " {\"entity\":\"ground\"}",
              parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity id of the Terrain."},

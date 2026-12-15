@@ -1928,6 +1928,8 @@ void Engine::frame(double dt) {
         jobs::run_main_thread_tasks();
         I.audio.service();  // the sounds a paused game (or the editor) still plays keep their streams decoded
         I.world.interp().clear_poses();  // a paused game (and the editor's pause / step) shows the real pose
+        terrain_splines_refresh(
+            I.world);  // the editor edits splines and terrains while paused: the ground follows them
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;

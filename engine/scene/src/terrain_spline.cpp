@@ -1,6 +1,6 @@
 // A Spline that flattens or carves a Terrain (fa/scene/terrain_spline.h): the band, the raster of the heights and of the splat layer,
 // the pristine tiles and the re-apply. Deterministic: the same curve and the same terrain give the same samples, whatever the order the
-// modifiers were added in (they apply in ascending priority, then entity order).
+// modifiers were added in (they apply in ascending priority, then by the spline's id).
 #include "fa/scene/terrain_spline.h"
 
 #include <algorithm>
@@ -9,6 +9,7 @@
 #include <format>
 #include <limits>
 
+#include "fa/core/log.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -40,16 +41,20 @@ double lat_coord(const Lattice& l, double size, double i) { return -size * 0.5 +
 Result<Geometry> make_geometry(const World& world, Entity terrain, const Terrain3D& t, const TerrainHeights& h) {
     Geometry g;
     if (!(t.size.x > 0.0f) || !(t.size.y > 0.0f) || !std::isfinite(t.size.x) || !std::isfinite(t.size.y))
-        return make_error("Terrain.size must be above 0 on both sides.", "Set Terrain.size to metres such as [512, 512].");
+        return make_error("Terrain.size must be above 0 on both sides.",
+                          "Set Terrain.size to metres such as [512, 512].");
     if (!(t.heightScale > 0.0f) || !std::isfinite(t.heightScale))
-        return make_error("Terrain.heightScale must be above 0.", "Set Terrain.heightScale to the metres of a white sample.");
+        return make_error("Terrain.heightScale must be above 0.",
+                          "Set Terrain.heightScale to the metres of a white sample.");
     g.m = world.world_matrix(terrain);
     const float* m = g.m.m;
-    const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    const float det =
+        m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
     bool finite = true;
     for (int i = 0; i < 16; ++i) finite = finite && std::isfinite(m[i]);
     if (!finite || !(std::fabs(det) > 1e-12f))
-        return make_error("The transform of the terrain cannot be inverted (a scale of 0 on an axis, or a value that is not a number).",
+        return make_error("The transform of the terrain cannot be inverted (a scale of 0 on an axis, or a value that "
+                          "is not a number).",
                           "Give the terrain entity's Transform a scale above 0 on every axis.");
     g.inv = g.m.inverse();
     g.sizeX = double(t.size.x);
@@ -106,7 +111,8 @@ void visit_band(const Geometry& g, const Lattice& l, const TerrainSplineBand& ba
         for (int bc = rect.c0; bc <= rect.c1; bc += kBlock) {
             const int c1 = std::min(bc + kBlock - 1, rect.c1), r1 = std::min(br + kBlock - 1, rect.r1);
             auto world_at = [&](double c, double r) {
-                const Vec3 p = g.m.transform_point({float(lat_coord(l, g.sizeX, c)), 0.0f, float(lat_coord(l, g.sizeZ, r))});
+                const Vec3 p =
+                    g.m.transform_point({float(lat_coord(l, g.sizeX, c)), 0.0f, float(lat_coord(l, g.sizeZ, r))});
                 return std::pair<double, double>(double(p.x), double(p.z));
             };
             const auto mid = world_at(0.5 * (bc + c1), 0.5 * (br + r1));
@@ -150,7 +156,8 @@ std::vector<std::uint8_t> read_block(TerrainHeights& h, TerrainPlane plane, cons
     std::vector<std::uint8_t> out(w * std::size_t(r.r1 - r.r0 + 1) * e);
     if (!base) return out;
     for (int row = r.r0; row <= r.r1; ++row)
-        std::memcpy(out.data() + std::size_t(row - r.r0) * w * e, base + (std::size_t(row) * std::size_t(side) + std::size_t(r.c0)) * e, w * e);
+        std::memcpy(out.data() + std::size_t(row - r.r0) * w * e,
+                    base + (std::size_t(row) * std::size_t(side) + std::size_t(r.c0)) * e, w * e);
     return out;
 }
 
@@ -180,11 +187,13 @@ void each_tile(int side, const TerrainRect& rect, F&& fn) {
         for (int tx = r.c0 / kTerrainSplineTile; tx <= r.c1 / kTerrainSplineTile; ++tx)
             fn(tx, ty,
                TerrainRect{tx * kTerrainSplineTile, ty * kTerrainSplineTile,
-                           std::min((tx + 1) * kTerrainSplineTile, side) - 1, std::min((ty + 1) * kTerrainSplineTile, side) - 1});
+                           std::min((tx + 1) * kTerrainSplineTile, side) - 1,
+                           std::min((ty + 1) * kTerrainSplineTile, side) - 1});
 }
 
 // The bytes of the tiles `rect` needs that are not kept yet.
-std::uint64_t missing_bytes(TerrainHeights& h, const TerrainSplineState& st, TerrainPlane plane, const TerrainRect& rect) {
+std::uint64_t missing_bytes(TerrainHeights& h, const TerrainSplineState& st, TerrainPlane plane,
+                            const TerrainRect& rect) {
     int side = 0;
     if (!plane_data(h, plane, side)) return 0;
     std::uint64_t n = 0;
@@ -214,22 +223,73 @@ void capture(TerrainHeights& h, TerrainSplineState& st, TerrainPlane plane, cons
     });
 }
 
-// Puts the pristine samples back inside `rect`.
-void restore(TerrainHeights& h, const TerrainSplineState& st, TerrainPlane plane, const TerrainRect& rect) {
+// One bit per sample of a plane (side x side), row-major.
+using Bits = std::vector<std::uint64_t>;
+
+bool bit_test(const Bits& b, int side, int c, int r) {
+    const std::size_t i = std::size_t(r) * std::size_t(side) + std::size_t(c);
+    return (b[i >> 6] >> (i & 63)) & 1u;
+}
+void bit_set(Bits& b, int side, int c, int r) {
+    const std::size_t i = std::size_t(r) * std::size_t(side) + std::size_t(c);
+    b[i >> 6] |= std::uint64_t(1) << (i & 63);
+}
+void bits_clear_rect(Bits& b, int side, const TerrainRect& rect) {
+    const TerrainRect r = intersect(rect, {0, 0, side - 1, side - 1});
+    for (int row = r.r0; row <= r.r1 && !r.empty(); ++row)
+        for (int c = r.c0; c <= r.c1; ++c) {
+            const std::size_t i = std::size_t(row) * std::size_t(side) + std::size_t(c);
+            b[i >> 6] &= ~(std::uint64_t(1) << (i & 63));
+        }
+}
+
+// The masks follow the size of their planes (a plane of another size has no history of ours: nothing was touched there).
+void ensure_masks(const TerrainHeights& h, TerrainSplineState& st) {
+    auto fit = [](Bits& b, int& side, int want) {
+        if (side == want) return;
+        side = want;
+        b.assign((std::size_t(want) * std::size_t(want) + 63) / 64, 0);
+    };
+    fit(st.touchedH, st.touchedHSide, h.samples);
+    const int splatSide = h.splat[0].valid() ? h.splat[0].size : (h.splat[1].valid() ? h.splat[1].size : 0);
+    fit(st.touchedS, st.touchedSSide, splatSide);
+}
+
+// The pristine value of one sample becomes the current one (a sample that no modifier had written yet, about to be written).
+void refresh_pristine(TerrainSplineState& st, TerrainPlane plane, int c, int r, const std::uint8_t* value) {
+    auto it = st.pristine.find(tile_key(plane, c / kTerrainSplineTile, r / kTerrainSplineTile));
+    if (it == st.pristine.end()) return;
+    TerrainPatch& p = it->second;
+    const std::size_t e = elem_of(plane);
+    std::memcpy(p.before.data() + (std::size_t(r - p.y0) * std::size_t(p.w) + std::size_t(c - p.x0)) * e, value, e);
+}
+
+// Puts the pristine samples back inside `rect`, only where `mask` has a bit (the ones a modifier wrote). Returns how many.
+std::uint64_t restore(TerrainHeights& h, const TerrainSplineState& st, TerrainPlane plane, const TerrainRect& rect,
+                      const Bits& mask, int maskSide) {
     int side = 0;
-    if (!plane_data(h, plane, side)) return;
+    if (!plane_data(h, plane, side) || side != maskSide) return 0;
+    std::uint64_t restored = 0;
     each_tile(side, rect, [&](int tx, int ty, const TerrainRect& t) {
         auto it = st.pristine.find(tile_key(plane, tx, ty));
         if (it == st.pristine.end()) return;
         const TerrainPatch& p = it->second;
         const TerrainRect part = intersect(t, rect);
         const std::size_t e = elem_of(plane), rowBytes = std::size_t(part.c1 - part.c0 + 1) * e;
-        std::vector<std::uint8_t> data(rowBytes * std::size_t(part.r1 - part.r0 + 1));
+        std::vector<std::uint8_t> data = read_block(h, plane, part);
+        bool changed = false;
         for (int row = part.r0; row <= part.r1; ++row)
-            std::memcpy(data.data() + std::size_t(row - part.r0) * rowBytes,
-                        p.before.data() + (std::size_t(row - p.y0) * std::size_t(p.w) + std::size_t(part.c0 - p.x0)) * e, rowBytes);
-        write_block(h, plane, part, std::move(data));
+            for (int c = part.c0; c <= part.c1; ++c) {
+                if (!bit_test(mask, maskSide, c, row)) continue;
+                std::memcpy(data.data() + std::size_t(row - part.r0) * rowBytes + std::size_t(c - part.c0) * e,
+                            p.before.data() + (std::size_t(row - p.y0) * std::size_t(p.w) + std::size_t(c - p.x0)) * e,
+                            e);
+                changed = true;
+                if (plane != TerrainPlane::Splat1) ++restored;
+            }
+        if (changed) write_block(h, plane, part, std::move(data));
     });
+    return restored;
 }
 
 // Forgets the tiles no modifier covers any more (their samples are the current ones).
@@ -278,13 +338,22 @@ void quantize_weights(const float* w, int n, std::uint8_t* out) {
     }
 }
 
+// What a write records: the samples a modifier writes enter `st.touched*`, and the pristine value of a sample no modifier had written
+// before (not in `oldH` / `oldS`, the masks as they were before this re-apply) is taken from the terrain as it is.
+struct Touch {
+    TerrainSplineState* st = nullptr;
+    const Bits* oldH = nullptr;
+    const Bits* oldS = nullptr;
+};
+
 // Applies one modifier over `clip` (heights) and `clipSplat` (texels): its own rectangles cut by them. Counts the samples it changes.
-// With `write` false nothing is written (a dry run).
+// With `write` false nothing is written (a dry run). `touch` (writes only) keeps the masks.
 void apply_entry(const Geometry& g, TerrainHeights& h, const TerrainSplineBand& band, const TerrainRect& rectH,
-                 const TerrainRect& rectS, const TerrainRect& clipH, const TerrainRect& clipS, int splatSize, bool write,
-                 std::uint64_t* heightSamples, std::uint64_t* splatTexels) {
+                 const TerrainRect& rectS, const TerrainRect& clipH, const TerrainRect& clipS, int splatSize,
+                 bool write, std::uint64_t* heightSamples, std::uint64_t* splatTexels,
+                 std::uint64_t* clampedSamples = nullptr, const Touch* touch = nullptr) {
     const TerrainSplineParams& p = band.params();
-    const TerrainRect rh = intersect(rectH, clipH);
+    const TerrainRect rh = intersect(intersect(rectH, clipH), {0, 0, h.samples - 1, h.samples - 1});
     if (!rh.empty()) {
         const int w = rh.c1 - rh.c0 + 1;
         std::vector<std::uint16_t> buf;
@@ -295,30 +364,39 @@ void apply_entry(const Geometry& g, TerrainHeights& h, const TerrainSplineBand& 
         }
         const bool carve = p.mode == TerrainSplineMode::Carve;
         const double rawPerMetre = double(kTerrainRawMax) / g.heightScale;
-        std::uint64_t count = 0;
+        std::uint64_t count = 0, clamped = 0;
         visit_band(g, g.heights, band, rh, [&](int c, int r, double x, double z) {
             const TerrainSplineBand::Hit hit = band.query(x, z);
             const double wgt = band.weight(hit.distance, hit.halfWidth);
             if (!(wgt > 0.0)) return;
             ++count;
-            if (!write) return;
             const double worldY = hit.y - (carve ? double(p.depth) : 0.0);
             const double localY = double(g.inv.transform_point({float(x), float(worldY), float(z)}).y);
             const double target = (localY - g.heightOffset) * rawPerMetre;
+            // Carving never raises, so a bed above the range changes nothing and is not a cut.
+            if (target < -0.5 || (!carve && target > double(kTerrainRawMax) + 0.5)) ++clamped;
+            if (!write) return;
             std::uint16_t& cell = buf[std::size_t(r - rh.r0) * std::size_t(w) + std::size_t(c - rh.c0)];
+            if (touch && !bit_test(touch->st->touchedH, touch->st->touchedHSide, c, r)) {
+                bit_set(touch->st->touchedH, touch->st->touchedHSide, c, r);
+                if (!bit_test(*touch->oldH, touch->st->touchedHSide, c, r))
+                    refresh_pristine(*touch->st, TerrainPlane::Heights, c, r,
+                                     reinterpret_cast<const std::uint8_t*>(&cell));
+            }
             const double cur = double(cell);
             const double goal = carve ? std::min(cur, target) : target;
             const double v = wgt >= 1.0 ? goal : cur + (goal - cur) * wgt;
             cell = std::uint16_t(std::clamp(std::floor(v + 0.5), 0.0, double(kTerrainRawMax)));
         });
         if (heightSamples) *heightSamples += count;
+        if (clampedSamples) *clampedSamples += clamped;
         if (write && count > 0) {
             std::vector<std::uint8_t> bytes(buf.size() * 2);
             std::memcpy(bytes.data(), buf.data(), bytes.size());
             write_block(h, TerrainPlane::Heights, rh, std::move(bytes));
         }
     }
-    const TerrainRect rs = intersect(rectS, clipS);
+    const TerrainRect rs = intersect(intersect(rectS, clipS), {0, 0, splatSize - 1, splatSize - 1});
     if (p.paintLayer >= 0 && !rs.empty() && splatSize > 0 && (!write || h.splat[0].valid())) {
         const int layer = p.paintLayer;
         const int maps = (layer >= 4 || h.splat[1].valid()) ? 2 : 1;
@@ -336,6 +414,13 @@ void apply_entry(const Geometry& g, TerrainHeights& h, const TerrainSplineBand& 
             ++count;
             if (!write) return;
             const std::size_t at = (std::size_t(r - rs.r0) * std::size_t(w) + std::size_t(c - rs.c0)) * 4;
+            if (touch && !bit_test(touch->st->touchedS, touch->st->touchedSSide, c, r)) {
+                bit_set(touch->st->touchedS, touch->st->touchedSSide, c, r);
+                if (!bit_test(*touch->oldS, touch->st->touchedSSide, c, r)) {
+                    refresh_pristine(*touch->st, TerrainPlane::Splat0, c, r, buf[0].data() + at);
+                    if (maps == 2) refresh_pristine(*touch->st, TerrainPlane::Splat1, c, r, buf[1].data() + at);
+                }
+            }
             float wt[8] = {};
             float sum = 0.0f;
             for (int k = 0; k < maps; ++k)
@@ -349,7 +434,8 @@ void apply_entry(const Geometry& g, TerrainHeights& h, const TerrainSplineBand& 
                 for (int ch = 0; ch < 4 * maps; ++ch) wt[ch] /= sum;
             }
             const float amount = float(wgt);
-            for (int ch = 0; ch < 4 * maps; ++ch) wt[ch] = (ch == layer) ? wt[ch] + (1.0f - wt[ch]) * amount : wt[ch] * (1.0f - amount);
+            for (int ch = 0; ch < 4 * maps; ++ch)
+                wt[ch] = (ch == layer) ? wt[ch] + (1.0f - wt[ch]) * amount : wt[ch] * (1.0f - amount);
             std::uint8_t bytes[8];
             quantize_weights(wt, 4 * maps, bytes);
             for (int k = 0; k < maps; ++k)
@@ -372,7 +458,8 @@ int splat_size_for(const TerrainHeights& h, const TerrainSplineParams& p) {
     return std::min(h.cells(), 1024);
 }
 
-void entry_rects(const Geometry& g, const TerrainHeights& h, const TerrainSplineBand& band, TerrainRect& rectH, TerrainRect& rectS) {
+void entry_rects(const Geometry& g, const TerrainHeights& h, const TerrainSplineBand& band, TerrainRect& rectH,
+                 TerrainRect& rectS) {
     double minX, minZ, maxX, maxZ;
     band.ground_bounds(minX, minZ, maxX, maxZ);
     rectH = grid_rect(g, g.heights, minX, minZ, maxX, maxZ);
@@ -387,41 +474,72 @@ bool same_matrix(const Mat4& a, const Mat4& b) { return std::memcmp(a.m, b.m, si
 
 // ------------------------------------------------------------------------------------------------ re-applying a region
 
-// Puts the pristine samples back over the regions and applies every modifier that meets them again, in order. The pristine tiles the
-// regions need must have been captured before (rebuild captures them).
-Result<void> rebuild(const World& world, Entity terrain, const Geometry& g, TerrainHeights& h, TerrainSplineState& st, TerrainRect regionH,
-                     TerrainRect regionS, bool captureFirst) {
+// Whether the tiles the regions need fit in the pristine budget. Checked before anything changes, so a refusal leaves the state as it was.
+Result<void> check_budget(TerrainHeights& h, const TerrainSplineState& st, const TerrainRect& regionH,
+                          const TerrainRect& regionS) {
+    std::uint64_t need = 0;
+    need += missing_bytes(h, st, TerrainPlane::Heights, regionH);
+    need += missing_bytes(h, st, TerrainPlane::Splat0, regionS);
+    need += missing_bytes(h, st, TerrainPlane::Splat1, regionS);
+    if (st.pristineBytes + need > kTerrainSplineMaxPristineBytes)
+        return make_error(
+            std::format("The terrain would keep {} MB of original samples under its spline modifiers, more than the {} "
+                        "MB allowed.",
+                        (st.pristineBytes + need) >> 20, kTerrainSplineMaxPristineBytes >> 20),
+            "Use a narrower width or falloff, fewer splines, or remove a modifier (terrain.remove_spline).");
+    return {};
+}
+
+// Puts the pristine samples back where a modifier had written them inside the regions (and nowhere else) and applies every modifier that
+// meets them again, in order. With `captureFirst` the tiles the regions need are kept first (check_budget said they fit). Returns the
+// number of height samples it put back.
+std::uint64_t rebuild(const World& world, const Geometry& g, TerrainHeights& h, TerrainSplineState& st,
+                      const TerrainRect& regionH, const TerrainRect& regionS, bool captureFirst) {
+    ensure_masks(h, st);
     if (captureFirst) {
-        std::uint64_t need = 0;
-        need += missing_bytes(h, st, TerrainPlane::Heights, regionH);
-        need += missing_bytes(h, st, TerrainPlane::Splat0, regionS);
-        need += missing_bytes(h, st, TerrainPlane::Splat1, regionS);
-        if (st.pristineBytes + need > kTerrainSplineMaxPristineBytes)
-            return make_error(std::format("The terrain would keep {} MB of original samples under its spline modifiers, more than the {} MB allowed.",
-                                          (st.pristineBytes + need) >> 20, kTerrainSplineMaxPristineBytes >> 20),
-                              "Use a narrower width or falloff, fewer splines, or remove a modifier (terrain.remove_spline).");
         capture(h, st, TerrainPlane::Heights, regionH);
         capture(h, st, TerrainPlane::Splat0, regionS);
         capture(h, st, TerrainPlane::Splat1, regionS);
     }
-    restore(h, st, TerrainPlane::Heights, regionH);
-    restore(h, st, TerrainPlane::Splat0, regionS);
-    restore(h, st, TerrainPlane::Splat1, regionS);
+    const Bits oldH = st.touchedH, oldS = st.touchedS;  // the masks before this re-apply
+    bits_clear_rect(st.touchedH, st.touchedHSide, regionH);
+    bits_clear_rect(st.touchedS, st.touchedSSide, regionS);
+    const std::uint64_t restored = restore(h, st, TerrainPlane::Heights, regionH, oldH, st.touchedHSide);
+    restore(h, st, TerrainPlane::Splat0, regionS, oldS, st.touchedSSide);
+    restore(h, st, TerrainPlane::Splat1, regionS, oldS, st.touchedSSide);
+    const Touch touch{&st, &oldH, &oldS};
     for (const TerrainSplineEntry& e : st.entries) {
         if (intersect(e.heights, regionH).empty() && intersect(e.splat, regionS).empty()) continue;
         auto band = TerrainSplineBand::make(world, e.spline, e.params);
         if (!band.ok()) continue;  // its spline changed to something unusable since: it has nothing to apply
-        apply_entry(g, h, band.value(), e.heights, e.splat, regionH, regionS, splat_size_for(h, e.params), true, nullptr, nullptr);
+        apply_entry(g, h, band.value(), e.heights, e.splat, regionH, regionS, splat_size_for(h, e.params), true,
+                    nullptr, nullptr, nullptr, &touch);
     }
-    (void)terrain;
-    return {};
+    return restored;
 }
 
 void sort_entries(TerrainSplineState& st) {
-    std::stable_sort(st.entries.begin(), st.entries.end(), [](const TerrainSplineEntry& a, const TerrainSplineEntry& b) {
-        if (a.params.priority != b.params.priority) return a.params.priority < b.params.priority;
-        return a.spline.bits() < b.spline.bits();
-    });
+    std::stable_sort(st.entries.begin(), st.entries.end(),
+                     [](const TerrainSplineEntry& a, const TerrainSplineEntry& b) {
+                         if (a.params.priority != b.params.priority) return a.params.priority < b.params.priority;
+                         if (a.splineId != b.splineId)
+                             return a.splineId < b.splineId;  // the id survives a reload, an entity handle does not
+                         return a.spline.bits() < b.spline.bits();
+                     });
+}
+
+// A modifier (or a foliage record) whose entity is gone but whose id exists again is linked to that entity: the scene was loaded again
+// (Play, Stop, an undo of the editor) and the entities have new handles.
+void relink(const World& world, TerrainSplineState& st) {
+    auto again = [&](Entity& e, const std::string& id, bool needsSpline) {
+        if (id.empty() || (world.alive(e) && (!needsSpline || world.get<Spline>(e)))) return;
+        const Entity f = world.find_by_id(id);
+        if (world.alive(f) && f != e && (!needsSpline || world.get<Spline>(f))) e = f;
+    };
+    for (TerrainSplineEntry& e : st.entries) {
+        again(e.spline, e.splineId, true);
+        for (TerrainSplineFoliage& f : e.foliage) again(f.foliage, f.id, false);
+    }
 }
 
 struct Target {
@@ -450,19 +568,25 @@ Result<Target> open_target(const World& world, Entity terrain) {
 Result<void> check_params(const TerrainSplineParams& p, const Terrain3D& t) {
     auto finite = [](float v) { return std::isfinite(v); };
     if (!finite(p.width) || p.width < 0.0f || p.width > kSplineMaxWidth)
-        return make_error(std::format("width {} is outside 0 .. {}", p.width, kSplineMaxWidth), "Use metres, or 0 for the width of the spline's points.");
+        return make_error(std::format("width {} is outside 0 .. {}", p.width, kSplineMaxWidth),
+                          "Use metres, or 0 for the width of the spline's points.");
     if (!finite(p.falloff) || p.falloff < 0.0f || p.falloff > kTerrainSplineMaxFalloff)
-        return make_error(std::format("falloff {} is outside 0 .. {}", p.falloff, kTerrainSplineMaxFalloff), "Use metres of blend on each side, such as 6.");
+        return make_error(std::format("falloff {} is outside 0 .. {}", p.falloff, kTerrainSplineMaxFalloff),
+                          "Use metres of blend on each side, such as 6.");
     if (!finite(p.depth) || p.depth < 0.0f || p.depth > kTerrainSplineMaxDepth)
-        return make_error(std::format("depth {} is outside 0 .. {}", p.depth, kTerrainSplineMaxDepth), "Use metres below the curve, such as 1.5.");
+        return make_error(std::format("depth {} is outside 0 .. {}", p.depth, kTerrainSplineMaxDepth),
+                          "Use metres below the curve, such as 1.5.");
     if (!finite(p.paintStrength) || p.paintStrength < 0.0f || p.paintStrength > 1.0f)
-        return make_error(std::format("paintStrength {} is outside 0 .. 1", p.paintStrength), "Use 1 for a full layer on the curve.");
+        return make_error(std::format("paintStrength {} is outside 0 .. 1", p.paintStrength),
+                          "Use 1 for a full layer on the curve.");
     if (p.paintLayer < -1 || p.paintLayer >= kTerrainSplatMaps * 4)
-        return make_error(std::format("paintLayer {} is not a layer", p.paintLayer), "Use -1 (none) or a layer index 0 .. 7.");
+        return make_error(std::format("paintLayer {} is not a layer", p.paintLayer),
+                          "Use -1 (none) or a layer index 0 .. 7.");
     const int layerCount = t.layers.is_array() ? int(t.layers.size()) : 0;
     if (p.paintLayer >= 0 && layerCount > 0 && p.paintLayer >= layerCount)
-        return make_error(std::format("Layer {} does not exist: Terrain.layers has {} layer(s)", p.paintLayer, layerCount),
-                          "Add the layer to Terrain.layers first, or paint a layer below " + std::to_string(layerCount) + ".");
+        return make_error(
+            std::format("Layer {} does not exist: Terrain.layers has {} layer(s)", p.paintLayer, layerCount),
+            "Add the layer to Terrain.layers first, or paint a layer below " + std::to_string(layerCount) + ".");
     return {};
 }
 
@@ -476,15 +600,23 @@ TerrainSplineEntry* find_entry(TerrainSplineState& st, Entity spline) {
 
 // ------------------------------------------------------------------------------------------------ the band
 
-Result<TerrainSplineBand> TerrainSplineBand::make(const World& world, Entity spline, const TerrainSplineParams& params) {
+Result<TerrainSplineBand> TerrainSplineBand::make(const World& world, Entity spline,
+                                                  const TerrainSplineParams& params) {
     const Spline* sp = world.get<Spline>(spline);
-    if (!sp) return make_error("The entity has no Spline component.", "Pass the entity that has the Spline (the points of the road or river).");
+    if (!sp)
+        return make_error("The entity has no Spline component.",
+                          "Pass the entity that has the Spline (the points of the road or river).");
     if (sp->space == SplineSpace::Space2D)
-        return make_error("A 2D spline lies in the XY plane and cannot shape a terrain.", "Set Spline.space to \"3d\" (the points' x, y and z are metres east, up and south).");
+        return make_error("A 2D spline lies in the XY plane and cannot shape a terrain.",
+                          "Set Spline.space to \"3d\" (the points' x, y and z are metres east, up and south).");
     const Mat4 m = world.world_matrix(spline);
     std::vector<SplinePoint> pts = spline_points_from_json(sp->points, sp->width);
-    if (pts.size() < 2) return make_error("The spline has fewer than 2 points, so it has no length.", "Give Spline.points at least two points.");
-    auto len = [&](int col) { return std::sqrt(m.at(col, 0) * m.at(col, 0) + m.at(col, 1) * m.at(col, 1) + m.at(col, 2) * m.at(col, 2)); };
+    if (pts.size() < 2)
+        return make_error("The spline has fewer than 2 points, so it has no length.",
+                          "Give Spline.points at least two points.");
+    auto len = [&](int col) {
+        return std::sqrt(m.at(col, 0) * m.at(col, 0) + m.at(col, 1) * m.at(col, 1) + m.at(col, 2) * m.at(col, 2));
+    };
     const float scale = 0.5f * (len(0) + len(2));
     if (!(scale > 1e-6f) || !std::isfinite(scale))
         return make_error("The transform of the Spline's entity has a scale of 0.", "Give it a scale above 0.");
@@ -498,11 +630,13 @@ Result<TerrainSplineBand> TerrainSplineBand::make(const World& world, Entity spl
         p.width *= scale;
         widest = std::max(widest, double(p.width));
         if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z))
-            return make_error("A point of the spline is not a finite number in world space.", "Fix Spline.points or the entity's Transform.");
+            return make_error("A point of the spline is not a finite number in world space.",
+                              "Fix Spline.points or the entity's Transform.");
     }
     b.maxHalf_ = 0.5 * (params.width > 0.0f ? double(params.width) : widest);
     if (!(b.maxHalf_ > 0.0))
-        return make_error("The band has no width: every point has width 0 and the modifier gives none.", "Pass width (metres), or give the spline's points a width.");
+        return make_error("The band has no width: every point has width 0 and the modifier gives none.",
+                          "Pass width (metres), or give the spline's points a width.");
     b.world_ = build_spline_curve(pts, sp->closed, SplineSpace::Space3D, Vec3{0.0f, 1.0f, 0.0f});
     b.ground_ = b.world_;
     for (SplineSpan& s : b.ground_.spans) s.p0[1] = s.c1[1] = s.c2[1] = s.p3[1] = 0.0;
@@ -548,10 +682,13 @@ void TerrainSplineBand::ground_bounds(double& minX, double& minZ, double& maxX, 
 
 const TerrainSplineState* terrain_spline_state(const World& world, Entity terrain) {
     auto h = world.terrain().find(terrain);
-    return h ? h->splines.get() : nullptr;
+    if (!h || !h->splines) return nullptr;
+    relink(world, *h->splines);
+    return h->splines.get();
 }
 
-Result<TerrainSplineReport> terrain_spline_plan(const World& world, Entity terrain, Entity spline, const TerrainSplineParams& params) {
+Result<TerrainSplineReport> terrain_spline_plan(const World& world, Entity terrain, Entity spline,
+                                                const TerrainSplineParams& params) {
     auto tg = open_target(world, terrain);
     if (!tg.ok()) return tg.error();
     auto ok = check_params(params, *tg->t);
@@ -560,32 +697,38 @@ Result<TerrainSplineReport> terrain_spline_plan(const World& world, Entity terra
     if (!band.ok()) return band.error();
     TerrainSplineReport rep;
     entry_rects(tg->g, *tg->heights, band.value(), rep.heights, rep.splat);
-    apply_entry(tg->g, *tg->heights, band.value(), rep.heights, rep.splat, rep.heights, rep.splat, splat_size_for(*tg->heights, params), false,
-                &rep.heightSamples, &rep.splatTexels);
-    const TerrainSplineState* st = tg->heights->splines.get();
+    apply_entry(tg->g, *tg->heights, band.value(), rep.heights, rep.splat, rep.heights, rep.splat,
+                splat_size_for(*tg->heights, params), false, &rep.heightSamples, &rep.splatTexels, &rep.clamped);
+    const TerrainSplineState* st = terrain_spline_state(world, terrain);
     rep.pristineBytes = st ? st->pristineBytes : 0;
     rep.modifiers = st ? int(st->entries.size()) : 0;
     return rep;
 }
 
-Result<TerrainSplineReport> terrain_spline_apply(World& world, Entity terrain, Entity spline, const TerrainSplineParams& params) {
+Result<TerrainSplineReport> terrain_spline_apply(World& world, Entity terrain, Entity spline,
+                                                 const TerrainSplineParams& params) {
     auto tg = open_target(world, terrain);
     if (!tg.ok()) return tg.error();
     TerrainHeights& h = *tg->heights;
     auto ok = check_params(params, *tg->t);
     if (!ok.ok()) return ok.error();
     if (params.paintLayer >= 0 && !h.splat[0].valid())
-        return make_error("The terrain has no splat map to paint a layer on.", "terrain.apply_spline makes the maps; or run terrain.paint once, or leave paintLayer out.");
+        return make_error("The terrain has no splat map to paint a layer on.",
+                          "terrain.apply_spline makes the maps; or run terrain.paint once, or leave paintLayer out.");
     if (params.paintLayer >= 4 && !h.splat[1].valid())
-        return make_error("Layer " + std::to_string(params.paintLayer) + " lives in splat map 1, which the terrain does not have.", "Paint that layer once with terrain.paint (it makes the map), or use a layer below 4.");
+        return make_error("Layer " + std::to_string(params.paintLayer) +
+                              " lives in splat map 1, which the terrain does not have.",
+                          "Paint that layer once with terrain.paint (it makes the map), or use a layer below 4.");
     auto band = TerrainSplineBand::make(world, spline, params);
     if (!band.ok()) return band.error();
-    if (!h.splines) h.splines = std::make_shared<TerrainSplineState>();
-    TerrainSplineState& st = *h.splines;
-    TerrainSplineEntry* old = find_entry(st, spline);
-    if (!old && int(st.entries.size()) >= kTerrainSplineMaxModifiers)
-        return make_error(std::format("The terrain already has {} spline modifiers, the most it takes.", kTerrainSplineMaxModifiers),
-                          "Remove one with terrain.remove_spline.");
+    TerrainSplineState none;
+    if (h.splines) relink(world, *h.splines);
+    const TerrainSplineState& cur = h.splines ? *h.splines : none;
+    const TerrainSplineEntry* oldEntry = h.splines ? find_entry(*h.splines, spline) : nullptr;
+    if (!oldEntry && int(cur.entries.size()) >= kTerrainSplineMaxModifiers)
+        return make_error(
+            std::format("The terrain already has {} spline modifiers, the most it takes.", kTerrainSplineMaxModifiers),
+            "Remove one with terrain.remove_spline.");
     TerrainSplineEntry fresh;
     fresh.spline = spline;
     fresh.splineId = world.id_of(spline);
@@ -595,33 +738,33 @@ Result<TerrainSplineReport> terrain_spline_apply(World& world, Entity terrain, E
     fresh.terrainMatrix = tg->g.m;
     entry_rects(tg->g, h, band.value(), fresh.heights, fresh.splat);
     TerrainRect regionH = fresh.heights, regionS = fresh.splat;
+    if (oldEntry) {
+        join_rect(regionH, oldEntry->heights);
+        join_rect(regionS, oldEntry->splat);
+    }
+    // Everything that can be refused is checked before the first change: a refusal leaves the modifiers and the samples as they were.
+    auto budget = check_budget(h, cur, regionH, regionS);
+    if (!budget.ok()) return budget.error();
+    if (!h.splines) h.splines = std::make_shared<TerrainSplineState>();
+    TerrainSplineState& st = *h.splines;
+    TerrainSplineEntry* old = find_entry(st, spline);
     if (old) {
-        join_rect(regionH, old->heights);
-        join_rect(regionS, old->splat);
         fresh.foliage = std::move(old->foliage);
         *old = std::move(fresh);
     } else {
         st.entries.push_back(std::move(fresh));
     }
+    st.problem.clear();
     sort_entries(st);
-    auto r = rebuild(world, terrain, tg->g, h, st, regionH, regionS, true);
-    if (!r.ok()) {
-        // Nothing was written (the budget is checked before the first write): put the list back as it was.
-        if (!old) {
-            st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(), [&](const TerrainSplineEntry& e) { return e.spline == spline; }),
-                             st.entries.end());
-            if (st.entries.empty()) h.splines.reset();
-        }
-        return r.error();
-    }
+    rebuild(world, tg->g, h, st, regionH, regionS, true);
     trim_pristine(h, st);
     world.bump_revision(terrain);
     TerrainSplineReport rep;
     TerrainSplineEntry* e = find_entry(st, spline);
     rep.heights = e->heights;
     rep.splat = e->splat;
-    apply_entry(tg->g, h, band.value(), e->heights, e->splat, e->heights, e->splat, splat_size_for(h, params), false, &rep.heightSamples,
-                &rep.splatTexels);
+    apply_entry(tg->g, h, band.value(), e->heights, e->splat, e->heights, e->splat, splat_size_for(h, params), false,
+                &rep.heightSamples, &rep.splatTexels, &rep.clamped);
     rep.pristineBytes = st.pristineBytes;
     rep.modifiers = int(st.entries.size());
     return rep;
@@ -631,17 +774,22 @@ Result<TerrainSplineReport> terrain_spline_remove(World& world, Entity terrain, 
     auto tg = open_target(world, terrain);
     if (!tg.ok()) return tg.error();
     TerrainHeights& h = *tg->heights;
+    if (h.splines) relink(world, *h.splines);
     TerrainSplineEntry* old = h.splines ? find_entry(*h.splines, spline) : nullptr;
-    if (!old) return make_error("The spline has no modifier on this terrain.", "terrain.apply_spline adds one.");
+    if (!old)
+        return make_error("The spline has no modifier on this terrain.",
+                          "terrain.apply_spline adds one. Modifiers live in memory: reloading the scene or the "
+                          "terrain's heights drops them, and the "
+                          "saved ground is then the new original.");
     TerrainSplineState& st = *h.splines;
     TerrainSplineReport rep;
     rep.heights = old->heights;
     rep.splat = old->splat;
     const TerrainRect regionH = old->heights, regionS = old->splat;
-    st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(), [&](const TerrainSplineEntry& e) { return e.spline == spline; }),
+    st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(),
+                                    [&](const TerrainSplineEntry& e) { return e.spline == spline; }),
                      st.entries.end());
-    auto r = rebuild(world, terrain, tg->g, h, st, regionH, regionS, false);
-    if (!r.ok()) return r.error();
+    rep.heightSamples = rebuild(world, tg->g, h, st, regionH, regionS, false);
     trim_pristine(h, st);
     rep.pristineBytes = st.pristineBytes;
     rep.modifiers = int(st.entries.size());
@@ -654,15 +802,18 @@ int terrain_splines_refresh(World& world) {
     int written = 0;
     for (Entity terrain : world.terrain().entities()) {
         auto h = world.terrain().find(terrain);
-        if (!h || !h->splines || h->splines->entries.empty() || !world.alive(terrain) || !world.get<Terrain3D>(terrain)) continue;
+        if (!h || !h->splines || h->splines->entries.empty() || !world.alive(terrain) || !world.get<Terrain3D>(terrain))
+            continue;
         TerrainSplineState& st = *h->splines;
+        relink(world, st);
         const Mat4 terrainMatrix = world.world_matrix(terrain);
         std::vector<Entity> gone;
         std::vector<Entity> stale;
         for (const TerrainSplineEntry& e : st.entries) {
             if (!world.alive(e.spline) || !world.get<Spline>(e.spline)) {
                 gone.push_back(e.spline);
-            } else if (world.entity_revision(e.spline) != e.revision || !same_matrix(world.world_matrix(e.spline), e.splineMatrix) ||
+            } else if (world.entity_revision(e.spline) != e.revision ||
+                       !same_matrix(world.world_matrix(e.spline), e.splineMatrix) ||
                        !same_matrix(terrainMatrix, e.terrainMatrix)) {
                 stale.push_back(e.spline);
             }
@@ -670,37 +821,52 @@ int terrain_splines_refresh(World& world) {
         if (gone.empty() && stale.empty()) continue;
         auto g = make_geometry(world, terrain, *world.get<Terrain3D>(terrain), *h);
         if (!g.ok()) continue;
+        // Plan first, change after: the new rectangles of the stale modifiers and the area they and the vanished ones cover.
         TerrainRect regionH, regionS;
+        std::vector<std::pair<TerrainRect, TerrainRect>> fresh;  // per stale modifier: heights, splat
         for (Entity s : gone) {
             const TerrainSplineEntry* e = find_entry(st, s);
             join_rect(regionH, e->heights);
             join_rect(regionS, e->splat);
-            st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(), [&](const TerrainSplineEntry& x) { return x.spline == s; }),
-                             st.entries.end());
         }
         for (Entity s : stale) {
-            TerrainSplineEntry* e = find_entry(st, s);
+            const TerrainSplineEntry* e = find_entry(st, s);
             join_rect(regionH, e->heights);
             join_rect(regionS, e->splat);
-            e->revision = world.entity_revision(s);
-            e->splineMatrix = world.world_matrix(s);
-            e->terrainMatrix = terrainMatrix;
+            TerrainRect nh,
+                ns;  // unusable for now (no points, a zero scale): it applies nothing until the spline is fixed
             auto band = TerrainSplineBand::make(world, s, e->params);
-            if (band.ok()) {
-                entry_rects(g.value(), *h, band.value(), e->heights, e->splat);
-            } else {
-                e->heights = {};  // unusable for now (no points, a zero scale): it applies nothing until the spline is fixed
-                e->splat = {};
-            }
-            join_rect(regionH, e->heights);
-            join_rect(regionS, e->splat);
+            if (band.ok()) entry_rects(g.value(), *h, band.value(), nh, ns);
+            join_rect(regionH, nh);
+            join_rect(regionS, ns);
+            fresh.emplace_back(nh, ns);
         }
-        // A budget error leaves the terrain as it is (the modifiers keep their old look); the next change tries again.
-        if (rebuild(world, terrain, g.value(), *h, st, regionH, regionS, true).ok()) {
-            trim_pristine(*h, st);
-            world.bump_revision(terrain);
-            ++written;
+        // A refusal (the 256 MB budget) changes nothing, so the modifiers stay stale and the next call tries again; it is said once.
+        auto budget = check_budget(*h, st, regionH, regionS);
+        if (!budget.ok()) {
+            if (st.problem != budget.error().message)
+                FA_WARN("terrain", "spline modifiers of '{}' not applied: {}", world.id_of(terrain),
+                        budget.error().message);
+            st.problem = budget.error().message;
+            continue;
         }
+        st.problem.clear();
+        for (Entity s : gone)
+            st.entries.erase(std::remove_if(st.entries.begin(), st.entries.end(),
+                                            [&](const TerrainSplineEntry& x) { return x.spline == s; }),
+                             st.entries.end());
+        for (std::size_t i = 0; i < stale.size(); ++i) {
+            TerrainSplineEntry* e = find_entry(st, stale[i]);
+            e->revision = world.entity_revision(stale[i]);
+            e->splineMatrix = world.world_matrix(stale[i]);
+            e->terrainMatrix = terrainMatrix;
+            e->heights = fresh[i].first;
+            e->splat = fresh[i].second;
+        }
+        rebuild(world, g.value(), *h, st, regionH, regionS, true);
+        trim_pristine(*h, st);
+        world.bump_revision(terrain);
+        ++written;
         if (st.entries.empty()) h->splines.reset();
     }
     return written;
@@ -722,10 +888,12 @@ std::vector<std::uint32_t> terrain_spline_foliage_inside(const TerrainSplineBand
     return out;
 }
 
-std::vector<FoliageInstance> terrain_spline_foliage_restore(const std::vector<FoliageInstance>& current, const TerrainSplineFoliage& removed) {
+std::vector<FoliageInstance> terrain_spline_foliage_restore(const std::vector<FoliageInstance>& current,
+                                                            const TerrainSplineFoliage& removed) {
     std::vector<FoliageInstance> out;
     out.reserve(current.size() + removed.instances.size());
-    if (removed.indices.size() == removed.instances.size() && current.size() + removed.indices.size() == removed.originalCount) {
+    if (removed.indices.size() == removed.instances.size() &&
+        current.size() + removed.indices.size() == removed.originalCount) {
         std::size_t ci = 0, ri = 0;
         for (std::uint32_t o = 0; o < removed.originalCount; ++o) {
             if (ri < removed.indices.size() && removed.indices[ri] == o)
