@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -58,18 +59,24 @@ Vec3 PrecipitationCover::next_origin(int& ix, int& iz) {
 }
 
 void PrecipitationCover::record(int ix, int iz, float roofY) {
+    record(ix, iz, roofY, std::numeric_limits<float>::quiet_NaN());
+}
+
+void PrecipitationCover::record(int ix, int iz, float roofY, float groundY) {
     if (!active_ || !in_window(ix, iz)) return;
     Cell& c = cells_[std::size_t(slot_of(ix, iz))];
     c.ix = ix;
     c.iz = iz;
     c.roof = roofY;
+    c.ground = groundY;
     c.state = std::isnan(roofY) ? CoverState::Open : CoverState::Covered;
 }
 
 CoverState PrecipitationCover::state_at(Vec3 p, float* roofY) const {
     if (!active_ || !std::isfinite(p.x) || !std::isfinite(p.z)) return CoverState::Unknown;
     const float fx = std::floor(p.x / kPrecipCellSize), fz = std::floor(p.z / kPrecipCellSize);
-    if (!(fx >= float(ox_) && fx < float(ox_ + kPrecipGridSide) && fz >= float(oz_) && fz < float(oz_ + kPrecipGridSide)))
+    if (!(fx >= float(ox_) && fx < float(ox_ + kPrecipGridSide) && fz >= float(oz_) &&
+          fz < float(oz_ + kPrecipGridSide)))
         return CoverState::Unknown;
     const int ix = int(fx), iz = int(fz);
     const Cell& c = cells_[std::size_t(slot_of(ix, iz))];
@@ -83,6 +90,43 @@ bool PrecipitationCover::covered_at(Vec3 p) const {
     return state_at(p, &roof) == CoverState::Covered && p.y < roof;
 }
 
+const PrecipitationCover::Cell* PrecipitationCover::known_cell(Vec3 p) const {
+    if (!active_ || !std::isfinite(p.x) || !std::isfinite(p.z)) return nullptr;
+    const float fx = std::floor(p.x / kPrecipCellSize), fz = std::floor(p.z / kPrecipCellSize);
+    if (!(fx >= float(ox_) && fx < float(ox_ + kPrecipGridSide) && fz >= float(oz_) &&
+          fz < float(oz_ + kPrecipGridSide)))
+        return nullptr;
+    const int ix = int(fx), iz = int(fz);
+    const Cell& c = cells_[std::size_t(slot_of(ix, iz))];
+    return c.state == CoverState::Unknown || c.ix != ix || c.iz != iz ? nullptr : &c;
+}
+
+bool PrecipitationCover::ground_at(Vec3 p, float* groundY) const {
+    const Cell* c = known_cell(p);
+    if (!c || !std::isfinite(c->ground)) return false;
+    if (groundY) *groundY = c->ground;
+    return true;
+}
+
+bool PrecipitationCover::below_ground_at(Vec3 p) const {
+    float ground = 0.0f;
+    return ground_at(p, &ground) && p.y <= ground;
+}
+
+bool PrecipitationCover::stops_at(Vec3 p, float* surfaceY) const {
+    const Cell* c = known_cell(p);
+    if (!c) return false;
+    if (c->state == CoverState::Covered && p.y < c->roof) {
+        if (surfaceY) *surfaceY = c->roof;
+        return true;
+    }
+    if (std::isfinite(c->ground) && p.y <= c->ground) {
+        if (surfaceY) *surfaceY = c->ground;
+        return true;
+    }
+    return false;
+}
+
 int PrecipitationCover::known_cells() const {
     int n = 0;
     for (const Cell& c : cells_)
@@ -93,7 +137,8 @@ int PrecipitationCover::known_cells() const {
 // ------------------------------------------------------------------------------------------------------------- the emitter --
 namespace {
 
-constexpr float kViewMetres = 14.0f;  // a 2D view is as tall as this many metres of the 3D look: the look scales by height / this
+constexpr float kViewMetres =
+    14.0f;  // a 2D view is as tall as this many metres of the 3D look: the look scales by height / this
 
 int kind_index(PrecipitationKind k) {
     switch (k) {
@@ -128,14 +173,33 @@ ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
     const float lenScale = is3D ? 1.0f : u;
     const float sizeScale = is3D ? 1.0f : u * 2.5f;  // a 2D drop is a few pixels, not a few centimetres of a metre view
     switch (kind) {
-        case 0:  // rain: falls at about 10 m/s (gravity over drag), thin and bluish
+        case 0:                                // rain: falls at about 10 m/s (gravity over drag), thin and bluish
             em.lifetime = is3D ? 1.6f : 1.9f;  // a 2D drop crosses the whole view
             em.gravity = Vec3{0, -30.0f * lenScale, 0};
             em.drag = 3.0f;
             em.startSize = em.endSize = 0.035f * sizeScale;
             em.sizeVariance = 0.3f;
             em.startColor = em.endColor = Color{0.75f, 0.82f, 0.95f, 0.5f};
+            em.velocityStretch = 0.04f;  // a streak of 0.4 m at 10 m/s: a drop lit for 1/25 s
+            em.prewarm = em.lifetime;    // the first frame of the rain is a full sky
             fullRate = 1800.0f;
+            if (is3D) {
+                // A drop that reaches the ground (or a roof) splashes: a few tiny drops thrown up, from the cover map's "collision".
+                const Json splash = Json{{"is3D", true},
+                                         {"lifetime", 0.3},
+                                         {"lifetimeVariance", 0.3},
+                                         {"speed", 1.6},
+                                         {"speedVariance", 0.5},
+                                         {"spread", 65},
+                                         {"gravity", Json::array({0, -14, 0})},
+                                         {"startSize", 0.035},
+                                         {"endSize", 0.012},
+                                         {"startColor", Json::array({0.85, 0.9, 1.0, 0.55})},
+                                         {"endColor", Json::array({0.85, 0.9, 1.0, 0.0})},
+                                         {"layer", 80},
+                                         {"maxParticles", 1500}};
+                em.subEmitters = Json{{"collision", Json{{"count", 2}, {"chance", 0.7}, {"emitter", splash}}}};
+            }
             break;
         case 1:  // snow: falls at about 1.5 m/s and wanders
             em.lifetime = 11.0f;
@@ -148,6 +212,7 @@ ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
             em.startSize = em.endSize = 0.06f * sizeScale;
             em.sizeVariance = 0.5f;
             em.startColor = em.endColor = Color{1.0f, 1.0f, 1.0f, 0.9f};
+            em.prewarm = em.lifetime;  // no stretch: a flake is a dot
             fullRate = 350.0f;
             break;
         default:  // dust: hardly falls, the wind carries it
@@ -227,8 +292,9 @@ void update_precipitation(World& world, Vec2 design) {
     WeatherStore& store = weather_store(world);
     PrecipitationState& ps = store.precip;
     const WeatherOutput& o = store.output;
-    const Weather* base =
-        o.active && !store.base.is_null() && world.alive(store.base) ? std::as_const(world).get<Weather>(store.base) : nullptr;
+    const Weather* base = o.active && !store.base.is_null() && world.alive(store.base)
+                              ? std::as_const(world).get<Weather>(store.base)
+                              : nullptr;
     const bool on = base && base->precipitationParticles && World::type_of_or_null<ParticleEmitter>() != nullptr;
     const int kind = kind_index(o.kind);
     const bool falls = on && o.precipitation > 0.0f && kind >= 0;
@@ -282,8 +348,8 @@ void update_precipitation(World& world, Vec2 design) {
         ps.key.clear();
     }
     const PrecipitationState::Look* prefab = prefab_look(ps, *base, kind);
-    const std::string key = std::format("{}|{}|{}|{}", kind_key(kind), is3D ? "3d" : "2d", prefab ? prefab->path : std::string(),
-                                        std::lround(double(height) * 4.0));
+    const std::string key = std::format("{}|{}|{}|{}", kind_key(kind), is3D ? "3d" : "2d",
+                                        prefab ? prefab->path : std::string(), std::lround(double(height) * 4.0));
     ParticleEmitter* em = world.get<ParticleEmitter>(ps.emitter);
     if (key != ps.key) {
         if (prefab) {

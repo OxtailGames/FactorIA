@@ -244,6 +244,11 @@ Result<ParticleEmitter> load_prefab_particle_emitter(const std::string& path) {
                  "A sub-emitter prefab is an entity with a ParticleEmitter."};
 }
 
+float particle_stretch(const ParticleEmitter& em, float speed) {
+    if (!(em.velocityStretch > 0.0f) || !(speed > 0.0f) || !std::isfinite(speed)) return 0.0f;
+    return std::min(speed, 1.0e6f) * std::min(em.velocityStretch, 1.0f);
+}
+
 // ---------------------------------------------------------------- the style --
 
 void ParticleStyle::refresh(const ParticleEmitter& em) {
@@ -1110,7 +1115,21 @@ void ParticleSim::move(Particle& p, const ParticleEmitter& c, const ParticleStyl
     }
 }
 
+void ParticleSim::prewarm(const ParticleEmitter& em, const ParticleEnv& env) {
+    const float total = std::isfinite(em.prewarm) ? std::clamp(em.prewarm, 0.0f, 20.0f) : 0.0f;
+    if (!(total > 0.0f)) return;
+    // Steps of kParticlePrewarmStep seconds or longer, never more than kParticlePrewarmSteps of them: the cost does not depend on the value.
+    const int n = std::clamp(int(std::ceil(total / kParticlePrewarmStep)), 1, kParticlePrewarmSteps);
+    const float h = total / float(n);
+    prewarming_ = true;
+    for (int i = 0; i < n; ++i) step(em, env, h);
+    prewarming_ = false;
+}
+
 void ParticleSim::step(const ParticleEmitter& em, const ParticleEnv& env, float dt) {
+    // An emitter that starts (first step, or `emitting` going from false to true with no particle left) with a prewarm runs it first.
+    if (!prewarming_ && em.prewarm > 0.0f && (fresh_ || (em.emitting && !wasEmitting_ && particles.empty())))
+        prewarm(em, env);
     begin(em, env, !(dt > 0.0f));
     subBudget_ = kParticleSubPerStep;
     events_.clear();
@@ -1159,8 +1178,15 @@ void ParticleSim::step(const ParticleEmitter& em, const ParticleEnv& env, float 
             const ParticleEmitter& c = cfg(p.group);
             p.age += dt;
             move(p, c, groups_[p.group].style, dt);
-            if (env.cover && env.cover->covered_at(p.pos))
-                p.age = p.life;  // under a roof: the weather's drops end here
+            // The weather's drops end under a roof and on the ground (the cover map knows both); what they hit is a "collision"
+            // for the sub-emitters (a splash), at the height of the surface, with the normal up.
+            float surfaceY = 0.0f;
+            if (env.cover && env.cover->stops_at(p.pos, &surfaceY)) {
+                p.age = p.life;
+                if (!groups_[p.group].on[2].empty())
+                    events_.push_back(
+                        {2, int(p.group), Vec3{p.pos.x, surfaceY, p.pos.z}, p.vel, Vec3{0.0f, 1.0f, 0.0f}});
+            }
             if (c.trail == ParticleTrail::Particle) record_trail(p, c);
         }
         for (Particle& p : particles) {

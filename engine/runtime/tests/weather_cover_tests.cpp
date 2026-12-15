@@ -88,7 +88,7 @@ TEST_CASE("weather cover: a static roof covers the cells under it and the open a
     // Before the first steps the map has measured nothing.
     CHECK(covered(e, 4, 1, 4)["known"] == false);
 
-    e.step(60);  // a full pass of the 1024 cells is 16 steps of 64 rays
+    e.step(60);  // a full pass of the 1024 cells is 16 steps of 64 cells (an up ray and a down ray each)
     Json under = covered(e, 4.0, 1.0, 4.0);
     CHECK(under["known"] == true);
     CHECK(under["covered"] == true);
@@ -143,5 +143,86 @@ TEST_CASE("weather cover: the errors teach, and a scene with no Weather has no m
     CHECK_FALSE(weather_store(e.world()).precip.cover.active());
     auto bad = e.commands().call("weather.covered", Json{{"x", 1}, {"y", 2}});
     CHECK_FALSE(bad.ok);
+    e.shutdown();
+}
+
+namespace {
+
+// A camera at (0, 2, 0), a static floor whose top is at y = 0 and a crate that moves resting on it at x in [5, 7].
+const char* kFloorScene = R"({
+  "format": "factoria.scene/1",
+  "settings": { "gravity3D": [0, 0, 0] },
+  "entities": [
+    { "id": "cam", "components": { "Transform": { "position": [0, 2, 0] }, "Camera": { "projection": "perspective" } } },
+    { "id": "sky", "components": { "Weather": { "state": "storm", "transition": 0 } } },
+    { "id": "floor", "components": { "Transform": { "position": [0, -0.5, 0] }, "RigidBody3D": { "type": "static" },
+                                     "Collider3D": { "shape": "box", "size": [80, 1, 80] } } },
+    { "id": "crate", "components": { "Transform": { "position": [6, 1, 0] }, "RigidBody3D": { "type": "dynamic", "gravityScale": 0 },
+                                     "Collider3D": { "shape": "box", "size": [2, 1, 2] } } }
+  ]
+})";
+
+// No collider at all: a Terrain with no heightmap is flat at heightOffset, 3 m, which is ABOVE the camera (the ray down could not see it).
+const char* kTerrainScene = R"({
+  "format": "factoria.scene/1",
+  "settings": { "gravity3D": [0, 0, 0] },
+  "entities": [
+    { "id": "cam", "components": { "Transform": { "position": [0, 2, 0] }, "Camera": { "projection": "perspective" } } },
+    { "id": "sky", "components": { "Weather": { "state": "rain", "transition": 0 } } },
+    { "id": "land", "components": { "Transform": {}, "Terrain": { "heightmap": "", "size": [200, 200], "heightScale": 10,
+                                                                    "heightOffset": 3, "collision": false } } }
+  ]
+})";
+
+float lowest_drop(Engine& e, int steps, float window) {
+    World& w = e.world();
+    const Entity em = w.find_by_id("weatherPrecipitation");
+    REQUIRE(w.alive(em));
+    float lowest = 1e9f;
+    for (int i = 0; i < steps; ++i) {
+        e.step(1);
+        for (const Particle& d : w.particles().find(em)->sim.particles)
+            if (d.group == 0 && std::fabs(d.pos.x) < window && std::fabs(d.pos.z) < window)
+                lowest = std::min(lowest, d.pos.y);
+    }
+    return lowest;
+}
+
+}  // namespace
+
+TEST_CASE("weather cover: a ray down finds the static ground, looks through what moves, and the drops die on it") {
+    TempProject p(kFloorScene);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(60);
+    const PrecipitationCover& cover = weather_store(e.world()).precip.cover;
+    float g = -1.0f;
+    CHECK(cover.ground_at({-9.0f, 1.0f, 3.0f}, &g));
+    CHECK(g == doctest::Approx(0.0f).epsilon(0.01));
+    g = -1.0f;
+    CHECK(cover.ground_at({6.0f, 1.0f, 0.0f}, &g));  // under the crate that moves: it is not the ground
+    CHECK(g == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(cover.ground_at({13.5f, 1.0f, -12.5f}));  // a cell near the edge of the window
+    CHECK_FALSE(cover.ground_at({100.0f, 1.0f, 0.0f}));
+    CHECK_FALSE(cover.covered_at({-9.0f, 1.0f, 3.0f}));  // no roof over it
+    // Rain falls down to the floor and no further.
+    const float lowest = lowest_drop(e, 90, 14.0f);
+    CHECK(lowest >= -0.001f);
+    CHECK(lowest < 1.5f);  // drops did fall almost to the floor
+    e.shutdown();
+}
+
+TEST_CASE("weather cover: a Terrain with no collider is a ground too, even above the camera") {
+    TempProject p(kTerrainScene);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(60);
+    const PrecipitationCover& cover = weather_store(e.world()).precip.cover;
+    float g = -1.0f;
+    CHECK(cover.ground_at({-9.0f, 1.0f, 3.0f}, &g));
+    CHECK(g == doctest::Approx(3.0f).epsilon(0.01));
+    CHECK(cover.below_ground_at({-9.0f, 1.0f, 3.0f}));
     e.shutdown();
 }

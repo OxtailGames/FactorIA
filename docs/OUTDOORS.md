@@ -367,31 +367,40 @@ Fields of `Weather`:
 
 Limits and costs. The emitter never has more than 4000 live particles (`ParticleEmitter.maxParticles` is clamped to it,
 the engine's own cap is 10000), so a heavy storm costs a fixed amount however long it lasts. A scene that starts raining
-shows the first drops falling in over about a second (there is no pre-warm). The drops are the particle system's soft
-quads: they are not stretched into streaks, so rain reads best with a texture of your own through `precipitationLooks`.
-The drops do not stop at the ground: they fall below the camera and die with their lifetime.
+starts with a full sky: the built-in rain and snow set `prewarm` to their lifetime, so the first frame already holds the
+drops that have been falling for that long (a fixed number of steps, see `prewarm` in docs/PARTICLES.md; the same drops
+every run). Rain is drawn as streaks: the built-in look sets `velocityStretch` so each drop is as long as it travels in
+0.04 s, with its head on the drop; snow stays a dot. Drops stop where they land: in 3D a drop dies on the ground the
+cover map knows, as it dies under a roof, and the built-in rain throws a short splash (the sub-emitter `collision` of
+the drop) from the spot where it hit. A look of your own through `precipitationLooks` gets the same ground and roofs; it
+has no splash, streaks or prewarm unless its emitter sets them.
 
 ### Roofs: the cover map
 
 Rain does not fall under a roof. The engine keeps a CPU cover map for it: a grid of 32 x 32 cells of 1 m (32 x 32 m)
-centred on the active camera. Each cell holds what a ray cast straight UP from the cell's centre, at the camera's
-height, 12 m long, found: the underside of a static collider (a roof), or nothing. The ray hits `Collider3D`s of bodies
-that are `static` (or have no body) on every layer; triggers, and bodies that move (`dynamic`, `kinematic`) are looked
-through, so the map does not flicker with a crate or the player. A drop that is in a covered cell, below that roof, dies
-there.
+centred on the active camera. Each cell holds what two rays cast from the cell's centre, at the camera's height, found:
+a ray straight UP, 12 m long, for the underside of a static collider (a roof, or nothing), and a ray straight DOWN, 40 m
+long, for the top of the first static collider (the ground, or nothing). The rays hit `Collider3D`s of bodies that are
+`static` (or have no body) on every layer; triggers, and bodies that move (`dynamic`, `kinematic`) are looked through,
+so the map does not flicker with a crate or the player. A `Terrain` adds its own height at the cell, so a terrain with
+`collision` off, or a hill that rises above the camera, is a ground too. A drop that is in a covered cell, below that
+roof, dies there; a drop that reaches the ground of its cell dies there (and a roof wins when both would stop it).
 
-The map costs 64 rays a fixed step: a full refresh of the 1024 cells takes 16 steps (a quarter of a second at 60 Hz),
-the work of a step is always the same and does not depend on the speed of the machine. It is deterministic: the cells
-are anchored to the world, walked in a fixed order, no random numbers and no clock. When the camera moves a cell the
-window slides; the cells that stay keep their answer, the ones that come in are unknown (and let the drops through)
-until their ray is cast. A floating-origin rebase empties the map. The map only runs while something wet or falling is
-in the scene (precipitation, wet ground, snow or puddles above 0) with a perspective camera, and its memory is a fixed
-array of about 20 KB.
+The map costs 64 cells a fixed step, each with an up and a down ray: 128 raycasts a step (twice the cost of roofs
+alone). A full refresh of the 1024 cells still takes 16 steps (a quarter of a second at 60 Hz), the work of a step is
+always the same and does not depend on the speed of the machine. It is deterministic: the cells are anchored to the
+world, walked in a fixed order, no random numbers and no clock. When the camera moves a cell the window slides; the
+cells that stay keep their answer, the ones that come in are unknown (and let the drops through) until their rays are
+cast. The first frame of a rain is the same: the prewarmed drops exist before the map has measured anything, so for up
+to those 16 steps the ones under a roof or below the ground are still alive and then disappear. A floating-origin rebase
+empties the map. The map only runs while something wet or falling is in the scene (precipitation, wet ground, snow or
+puddles above 0) with a perspective camera, and its memory is a fixed array of about 20 KB.
 
 Limits, so you know what it does not do: the rays start at the camera's height, so a roof BELOW the camera (the camera
-on a balcony over a porch) does not count, a roof further than 12 m above it does not count, and the rain falls straight
-down for the cover test even where the wind slants it. Only the 3D physics is asked; a scene with no 3D colliders is all
-open.
+on a balcony over a porch) does not count, a roof further than 12 m above it does not count, and a ground that is a
+collider and is higher than the camera, or more than 40 m below it, is not seen (a `Terrain` is: its height is read, not
+cast); the rain falls straight down for the cover test even where the wind slants it. Only the 3D physics is asked; a
+scene with no 3D colliders is all open (no ground: the drops fall until their lifetime ends).
 
 `weather.covered {x, y, z}` (a command, read-only) asks the map about a world point and answers `{covered, known,
 roofY}`: `known` is false when the map cannot say (no Weather, `precipitationParticles` off, a 2D camera, a point more

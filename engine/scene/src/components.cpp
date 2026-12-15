@@ -2344,6 +2344,24 @@ static void register_core_and_2d(TypeRegistry& r) {
                "emitter throws what it emits forward (1 = the particle starts as fast as the emitter). worldSpace "
                "emitters only; a "
                "teleport counts as one very fast frame. Default 0.")
+        .field("velocityStretch", &ParticleEmitter::velocityStretch,
+               "Seconds, 0..1: stretches each particle along the direction it flies on screen, by its speed times "
+               "this value, keeping its width (rain streaks, fast sparks, shooting stars: 0.02 makes a particle "
+               "flying at 10 units/s 0.2 units longer). The head stays on the particle and the tail trails behind "
+               "it, so a streak that stops at a wall or the ground ends on it. Setting it above 0 also turns the "
+               "particle to face its velocity (alignToVelocity is implied), on top of startRotation and spin. The "
+               "length is the speed on the screen, so a particle flying straight at the camera has no streak. "
+               "Not applied in pixelMode of a 2D emitter. 0 (default) = off.")
+        .range(0, 1)
+        .field("prewarm", &ParticleEmitter::prewarm,
+               "Seconds, 0..20: when the emitter starts (first appears, or `emitting` goes from false to true "
+               "while it holds no particle) it is simulated for this long at once, so the first frame already shows "
+               "the effect as it looks after that time (a sky already full of rain, a campfire already burning) "
+               "instead of filling over seconds. Deterministic (the emitter's own seed). At most 600 simulated steps "
+               "of at least 1/30 s are run, whatever the value, and the particle cap still applies. The start "
+               "burst fires at the beginning of the pre-warm. 0 (default) = off. The pre-warm moves the particles "
+               "with the emitter where it stands; a moving emitter is not replayed along its path.")
+        .range(0, 20)
         // ---- emission shape ----
         .enum_field("shape", &ParticleEmitter::shape, {"point", "circle", "box", "cone", "edge", "mesh"},
                     "Where particles are born, relative to the entity's Transform (rotation and scale apply). point "

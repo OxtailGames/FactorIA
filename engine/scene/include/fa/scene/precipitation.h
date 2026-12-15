@@ -14,8 +14,11 @@
 // ---- The cover map ----
 // A grid of kPrecipGridSide x kPrecipGridSide cells of kPrecipCellSize metres around the 3D camera. A cell is COVERED when a ray cast
 // straight up from the camera's height at the cell's centre hits a static collider within kPrecipHeight metres; the cell then keeps
-// the height of the hit (the roof). The runtime (fa/runtime/weather_cover.h) casts kPrecipRaysPerStep rays a step, walking the whole
-// grid in order, so a full refresh takes kPrecipGridSide^2 / kPrecipRaysPerStep steps (16) and what moved is seen again within that.
+// the height of the hit (the roof). A second ray cast straight DOWN from the same point, kPrecipGroundDepth metres long, finds the GROUND
+// of the cell: the first static collider under the camera's height (a floor, a car's roof), or the Terrain3D height there when it is
+// higher; a drop that reaches the ground dies on it. The runtime (fa/runtime/weather_cover.h) measures kPrecipRaysPerStep cells a step
+// (an up ray and a down ray each, so twice that many raycasts), walking the whole grid in order, so a full refresh takes
+// kPrecipGridSide^2 / kPrecipRaysPerStep steps (16) and what moved is seen again within that.
 // The grid is anchored to the world (a cell is an absolute integer position), so moving the camera only shows the cells that
 // enter the window as unknown until their ray is cast. Nothing here reads a clock or a random number: the same scene and steps give
 // the same map. The map is empty (every query unknown) in a 2D scene: see docs/OUTDOORS.md for why.
@@ -33,11 +36,15 @@ namespace fa {
 
 class World;
 
-inline constexpr int kPrecipGridSide = 32;       // cells along x and z
-inline constexpr float kPrecipCellSize = 1.0f;   // metres
-inline constexpr float kPrecipHeight = 12.0f;    // metres above the camera: the length of a cover ray and where 3D drops are born
-inline constexpr int kPrecipRaysPerStep = 64;    // rays cast in one fixed step
-inline constexpr int kPrecipMaxParticles = 4000; // live drops of the emitter, whatever the look says (the engine's own cap is 10000)
+inline constexpr int kPrecipGridSide = 32;      // cells along x and z
+inline constexpr float kPrecipCellSize = 1.0f;  // metres
+inline constexpr float kPrecipHeight =
+    12.0f;  // metres above the camera: the length of a cover ray and where 3D drops are born
+inline constexpr float kPrecipGroundDepth = 40.0f;  // metres below the camera: the length of a ground ray
+inline constexpr int kPrecipRaysPerStep =
+    64;  // cells measured in one fixed step, each with one ray up and one down (128 raycasts)
+inline constexpr int kPrecipMaxParticles =
+    4000;  // live drops of the emitter, whatever the look says (the engine's own cap is 10000)
 
 // What the cover map knows about one point.
 enum class CoverState : std::uint8_t { Unknown, Open, Covered };
@@ -53,9 +60,10 @@ public:
     void deactivate();
 
     // The cast side (the runtime): the next cell to measure. Returns its centre at the camera's height, and the cell for record().
-    // Call kPrecipRaysPerStep times a step while active().
+    // Call kPrecipRaysPerStep times a step while active(). The ground ray starts at the same point and points down.
     Vec3 next_origin(int& ix, int& iz);
     // The result of the ray of cell (ix, iz): `roofY` is the height of the first static collider above it, or NaN when there was none.
+    // This form records no ground for the cell (see the next one).
     void record(int ix, int iz, float roofY);
 
     // The state of the cell that holds `p` (Unknown outside the window, for a cell not measured yet and while not active()). Open and
@@ -67,14 +75,30 @@ public:
     // Tests: how many cells hold a measurement of the window now.
     int known_cells() const;
 
+    // ---- the ground (M109 P9c) ----
+    // Like record(ix, iz, roofY), and `groundY` is the height of the ground of the cell (the first static collider the down ray hit, or
+    // the terrain under it), or NaN when there is none within kPrecipGroundDepth (a drop then falls on).
+    void record(int ix, int iz, float roofY, float groundY);
+    // The ground of the cell that holds `p`: false for an unknown cell and for one with no ground (the height goes to *groundY).
+    bool ground_at(Vec3 p, float* groundY = nullptr) const;
+    // True when `p` is in a cell with a known ground and at or below it.
+    bool below_ground_at(Vec3 p) const;
+    // What stops a drop at `p`: true when it is under the roof of its cell (`surfaceY` = the roof) or at or below the ground (the
+    // ground). The roof wins where both hold.
+    bool stops_at(Vec3 p, float* surfaceY = nullptr) const;
+
 private:
     struct Cell {
         std::int32_t ix = 0, iz = 0;
         float roof = 0.0f;
+        float ground = 0.0f;  // NaN: none
         CoverState state = CoverState::Unknown;
     };
     static int slot_of(int ix, int iz);
-    bool in_window(int ix, int iz) const { return ix >= ox_ && ix < ox_ + kPrecipGridSide && iz >= oz_ && iz < oz_ + kPrecipGridSide; }
+    const Cell* known_cell(Vec3 p) const;  // the measured cell that holds p, or null
+    bool in_window(int ix, int iz) const {
+        return ix >= ox_ && ix < ox_ + kPrecipGridSide && iz >= oz_ && iz < oz_ + kPrecipGridSide;
+    }
 
     std::array<Cell, std::size_t(kPrecipGridSide) * std::size_t(kPrecipGridSide)> cells_{};
     bool active_ = false;
@@ -88,8 +112,8 @@ private:
 struct PrecipitationState {
     PrecipitationCover cover;
     Entity emitter = kNullEntity;
-    std::string key;           // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
-    float fullRate = 0.0f;     // particles per second at precipitation 1
+    std::string key;  // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
+    float fullRate = 0.0f;  // particles per second at precipitation 1
     // The prefab looks read so far, by kind (0 none/rain, 1 snow, 2 dust): the path they were read from and what was read.
     struct Look {
         std::string path;
