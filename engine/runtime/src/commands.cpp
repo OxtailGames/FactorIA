@@ -819,6 +819,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+    register_spline_commands(engine, I);         // spline.info, spline.sample, spline.nearest
     register_tilemap_edit_commands(engine, I);   // tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
     register_tilemap_rules_commands(engine, I);  // tilemap.apply_rules, tilemap.check_rules
     if (feature_on(fs, Feature::Terrain))

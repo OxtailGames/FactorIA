@@ -27,6 +27,7 @@
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
+#include "fa/runtime/spline_follower.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
@@ -187,6 +188,7 @@ struct Engine::Impl {
     CharacterAppearanceCache characterAppearance{&characterTextures};
     FootprintCache footprints{
         &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
+    SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer
@@ -454,6 +456,8 @@ void register_terrain_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // terrain_commands.cpp: tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+void register_spline_commands(Engine& engine,
+                              Engine::Impl& impl);  // spline_commands.cpp: spline.info, spline.sample, spline.nearest
 void register_tilemap_edit_commands(
     Engine& engine,
     Engine::Impl& impl);  // tilemap_edit_commands.cpp: tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
