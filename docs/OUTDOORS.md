@@ -450,6 +450,55 @@ A script cannot read `weather_output`; to light something in time with a strike 
 next fixed steps, the same envelope as `lightningFlash`. The look needs no script: wetness, snow and the flash are
 already in the engine's own shading.
 
+### Footprints
+
+A `Footprints` component on a character or a vehicle makes it leave prints while it moves over snowy or wet ground. It needs a
+`Weather` in the scene (no Weather, no prints, no cost: the system does nothing while no entity has the component). The engine
+makes the marks as derived entities (never saved, snapshotted or listed in the Hierarchy), keeps their state in the engine and
+removes them when the component is removed or disabled, when the Weather goes, and when the scene is reloaded.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | true | false: no new marks and the existing ones are removed. |
+| `mode` | `feet` | `feet`: one print every `stride`, alternating left and right of the path by `spacing`. `tracks`: two tracks `spacing` apart (a vehicle), a segment of `stride` (plus 10%) on each side every stride. |
+| `stride` | 0.7 | Metres of horizontal travel between two marks (0.05 to 20). |
+| `spacing` | 0.3 | Metres between the left and the right mark, or between the two tracks. |
+| `size` | 0.25 | Metres: the width of a mark. A foot is twice as long as wide. |
+| `texture` | "" | Your own picture (its alpha is the shape, its top is the way on). Empty: the built-in shoe or tread. |
+| `lifetime` | 60 | Seconds until a mark has faded away (solid for the first half). 0: it never fades by time. |
+| `maxMarks` | 64 | At most this many live per component, 1 to 256; the oldest is reused first. A track segment counts as two. |
+| `minSnow` | 0.15 | The Weather's `snowCover` from which the ground takes snow prints. |
+| `minWetness` | 0.4 | The `wetness` from which it takes mud prints when there is not enough snow. |
+| `colorSnow`, `colorMud` | blue-grey, dark brown | The tint of each look (multiplied with the picture). |
+
+Marks are counted along the horizontal path of the entity (in a 3D scene x and z, in a 2D one x and y), every `stride`; the first
+one comes a stride after the first step, a teleport (more than 20 m in a step) or a floating-origin rebase starts the count again,
+and at most 4 marks are made in a step. The ground decides what the mark is when it is made: `snowCover >= minSnow` makes a snow
+print (a pressed blue-grey decal), else `wetness >= minWetness` a mud print (a dark one); a dry ground makes nothing, but the
+distance still counts. A mark keeps its look; it fades with its age against `lifetime` and with the snow that falls on it: while
+the Weather snows, `precipitation` buries every mark of the world, a full snowfall in 60 seconds. At most 256 marks live in a whole
+world (the most decals the renderer draws in a view); past it the oldest of the world is reused.
+
+3D (a perspective camera, or none): each mark is a `Decal` (projected onto the meshes with `receiveDecals`, the angle fade 80
+degrees) at the point where a physics ray cast down from the entity's position, 0.6 m above it and 2 m long, hits a static
+collider (or one with no body; bodies that move and triggers are looked through) and turned so that it lies on the ground's normal and
+points the way the entity walks. No ground in reach (more than 1.4 m below the entity), or a ground steeper than about 70 degrees: no
+mark. The entity's position is taken as its feet. A mud print is a dark decal: there is no glossy decal material, so it does not
+shine by itself. The decals are drawn by the lit forward shaders (a mesh with a custom shader must call `fa_apply_decals`).
+
+2D (an orthographic camera, also in a 3D game that looks through one, such as an isometric one: the marks are then Sprites, not Decals; a change between the two forms starts the path again): each mark is a `Sprite` at the entity's position, on the layer just under the entity's own `Sprite`
+(its layer minus 1; 0 when it has none, so -1); put the ground (a tilemap) on a lower layer than that to see the prints. Lengths
+are metres times `physics.pixelsPerMeter`. The picture is the same.
+
+The built-in pictures are made in code (a 32 x 64 shoe and a tread) and become run-time textures of the renderer at the first mark (the decal atlas reads their pixels from a copy the renderer keeps), so a
+`--no-graphics` run has flat, tinted patches (and no cost of a texture). A picture lost when the renderer is recreated is not made
+again. The result of a step depends only on the world, the weather and the steps: no random numbers and no clock.
+
+`footprints.list {entity?}` (read-only) lists every entity with the component (also one with no marks): its live marks (`x`, `y`, `z`,
+`kind`, `age`, `opacity`), its `ground` (`snow`, `mud` or `dry` against its own thresholds) and a `reason` when it leaves nothing now
+(`no Weather`, `disabled`, `no step has run yet`, `dry ground`, `no ground`), plus the count in the world. It is there to answer "why is
+there no print" from a script or an AI without reading the screen.
+
 ## The 2D day
 
 A 2D scene with a `TimeOfDay` follows the hour with no extra setup, through two `SceneSettings` fields the system writes

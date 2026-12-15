@@ -26,6 +26,7 @@
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/footprints.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
@@ -184,6 +185,8 @@ struct Engine::Impl {
     // The recoloured textures of CharacterAppearance layers (made in the renderer; declared after it so they go first).
     RendererTextureHost characterTextures{renderer};
     CharacterAppearanceCache characterAppearance{&characterTextures};
+    FootprintCache footprints{
+        &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer
