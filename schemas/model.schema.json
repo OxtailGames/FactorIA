@@ -5847,6 +5847,542 @@
         }
       }
     },
+    "building": {
+      "type": "object",
+      "description": "A building from its footprint: walls of real thickness with window and door openings cut through them (reveals included), a glass pane recessed in each window, a door leaf, window sills, floors with their heights, and a flat, gabled or shed roof. The footprint is in metres on the ground (y = 0) with the walls rising along +Y. The result has the parts `wall`, `roof`, `window`, `door` and `trim` (sills and the coping of a parapet), uvs in metres (a texture tiles at world scale), and the walls and the inside are one closed shell. The same document gives the same building: `seed` only picks which windows are left blind. Put the numbers in knobs (floors, floorHeight, roof, roofPitch, windowSpacing, seed) and model.variants draws buildings from them. It is a primitive: `align` places it vertically (the footprint's own x and z stay).",
+      "required": [
+        "op",
+        "footprint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "building",
+          "description": "Always \"building\" for this node."
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A name for this node that stays the same when the tree changes: model.edit finds nodes by it. Letters, digits, `_`, `-` and `.`, at most 64 characters, unique in the document."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A comment for the next person (or AI) reading the document; it has no effect."
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "false leaves the node (and everything below it) out without deleting it.",
+          "default": true
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The part of the model this node and the nodes below it belong to (\"door\", \"left_wheel\"). Parts become submeshes of the baked .glb, named in the primitive's extras, so tools and scripts can find them. A name may not contain \"+\" (rig.bake mergeParts joins names with it). Left out: the part of the group above, else none."
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials`. Left out: the material of the group above, else the default (white). Nodes with the same part and material share a submesh."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 4
+                },
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Vertex colour, [r, g, b] or [r, g, b, a] in 0..1, or \"#rrggbb\" / \"#rrggbbaa\". Multiplies the material's colour when drawn. Left out: the colour of the group above, else none."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the node's origin goes, [x, y, z] in metres, relative to the group above.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Rotation in degrees, [pitch (X), yaw (Y), roll (Z)], applied roll first, then pitch, then yaw.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Scale: one number, or [x, y, z]. A negative entry mirrors the node (the triangles are turned so they still face out). Never 0.",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "align": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom",
+                "top"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the primitive sits against its origin, along Y, before `position` moves it: \"center\" (its bounding box is centred; text keeps its baseline at 0), \"bottom\" (it stands on y = 0) or \"top\" (it hangs from y = 0).",
+          "default": "center"
+        },
+        "footprint": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -1000.0,
+                      "maximum": 1000.0
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 3,
+              "maxItems": 64
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The outline of the building seen from above, [x, z] points in metres (the XZ plane, y is up), at least 3 and at most 64, in order round it, clockwise or anticlockwise. Edge k runs from point k to point k + 1 (the last to the first). A simple outline: no edge crosses or touches another. Keep 180 degree points out."
+        },
+        "floors": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Storeys.",
+          "default": 2
+        },
+        "floorHeight": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 2.2,
+              "maximum": 8.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of one storey in metres, floor to floor. The ground floor has a 0.2 m slab, the ceiling under the roof another 0.2 m.",
+          "default": 3.0
+        },
+        "wallThickness": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 2.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Thickness of the walls in metres.",
+          "default": 0.3
+        },
+        "roof": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "flat",
+                "gabled",
+                "shed"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side) or \"shed\" (one slope, falling towards the first of the longest walls). Gabled and shed are built on a rectangle (4 square corners, any turn); any other footprint gets a flat roof and a warning.",
+          "default": "gabled"
+        },
+        "roofPitch": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 75.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Slope of a gabled or shed roof in degrees.",
+          "default": 30.0
+        },
+        "roofOverhang": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 5.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far a gabled or shed roof reaches past the walls on every side, in metres. 0 sits flush on the walls.",
+          "default": 0.4
+        },
+        "parapet": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of the wall round a flat roof, in metres. 0: no parapet.",
+          "default": 0.3
+        },
+        "windowWidth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Width of a window in metres. 0: no windows.",
+          "default": 1.2
+        },
+        "windowHeight": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of a window in metres.",
+          "default": 1.4
+        },
+        "sillHeight": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of the bottom of the windows above the floor of their storey, in metres (the ground floor is the top of its 0.2 m slab).",
+          "default": 0.9
+        },
+        "windowSpacing": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 100.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Distance from the centre of one window to the next along a wall, in metres, at least `windowWidth` + 0.2. The windows of a wall form one group centred on it, 0.3 m of wall is left at each corner, and a wall that cannot hold one window has none.",
+          "default": 2.4
+        },
+        "door": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 63
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The wall with the door on the ground floor: edge k runs from footprint point k to point k + 1, numbered as you wrote the points. -1: no door. The door is centred on the wall and a window that would touch it is left out.",
+          "default": 0
+        },
+        "doorWidth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.3,
+              "maximum": 5.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Width of the door in metres.",
+          "default": 1.0
+        },
+        "doorHeight": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of the door in metres, above a 5 cm threshold.",
+          "default": 2.1
+        },
+        "blindChance": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Share of the windows (0 to 1) that stay plain wall with only their sill, picked by `seed`: it breaks the regularity of a facade.",
+          "default": 0.1
+        },
+        "floorSlabs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Add a slab of 15 cm inside at every upper floor (a separate closed solid, 2 cm inside the walls).",
+          "default": false
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Picks the blind windows. The same seed gives the same building.",
+          "default": 1
+        },
+        "wallMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `wall` part. Left out: the node's own `material`."
+        },
+        "roofMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `roof` part. Left out: the node's own `material`."
+        },
+        "windowMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `window` part. Left out: the node's own `material`."
+        },
+        "doorMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `door` part. Left out: the node's own `material`."
+        },
+        "trimMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `trim` part. Left out: the node's own `material`."
+        }
+      }
+    },
     "boolean": {
       "type": "object",
       "description": "Combines the solids made by its children: union (all of them together), difference (the first enabled child minus all the others) or intersection (only what all have in common). Each child is one operand with its own transform; a child that is a group is merged into one solid first. Every operand must be a closed solid with its faces out (box, sphere, cylinder with caps, torus, lathe, another boolean...); the error names the operand that is not. Exact for faces that touch or lie in the same plane. Parts, uvs and colours stay with the surface they were on; the new faces cut inside the first operand by a difference take the part and material of the operand that cut them.",
@@ -14733,6 +15269,9 @@
         },
         {
           "$ref": "#/$defs/loft"
+        },
+        {
+          "$ref": "#/$defs/building"
         },
         {
           "$ref": "#/$defs/boolean"

@@ -210,4 +210,53 @@ struct ModelLoftParams {
 };
 Result<ModelMesh> model_loft(const ModelLoftParams& p);
 
+// ---- buildings ---------------------------------------------------------------------------------------------------------------
+
+inline constexpr int kBuildingMaxFootprint = 64;  // points of a footprint
+inline constexpr int kBuildingMaxFloors = 64;
+inline constexpr int kBuildingMaxWindows = 4096;  // windows (blind ones included) of one building
+// The submesh slots of a building: ModelMesh::triParts of its result holds one of these indices.
+enum class BuildingSlot : std::uint32_t { Wall = 0, Roof, Window, Door, Trim };
+inline constexpr const char* kBuildingSlotNames[] = {"wall", "roof", "window", "door", "trim"};
+inline constexpr std::size_t kBuildingSlots = 5;
+
+enum class BuildingRoof { Flat, Gabled, Shed };
+
+struct ModelBuildingParams {
+    std::vector<Vec2> footprint;  // [x, z] in metres, a simple polygon, any winding
+    int floors = 2;
+    float floorHeight = 3;
+    float wallThickness = 0.3f;
+    BuildingRoof roof = BuildingRoof::Gabled;
+    float roofPitch = 30;       // degrees; gabled and shed
+    float roofOverhang = 0.4f;  // metres past the walls; gabled and shed
+    float parapet = 0.3f;       // metres above the flat roof
+    float windowWidth = 1.2f;   // 0: no windows
+    float windowHeight = 1.4f;
+    float sillHeight = 0.9f;     // above the floor of the storey
+    float windowSpacing = 2.4f;  // centre to centre
+    int door = 0;  // the footprint edge (point `door` to point `door + 1`) with the door on the ground floor; -1 none
+    float doorWidth = 1.0f;
+    float doorHeight = 2.1f;
+    float blindChance = 0.1f;  // share of the windows left as plain wall (with their sill)
+    bool floorSlabs = false;   // a slab inside at every upper floor
+    int seed = 1;
+};
+struct ModelBuildingResult {
+    ModelMesh mesh;  // triParts = BuildingSlot
+    std::vector<std::string> warnings;
+    int windows = 0, blindWindows = 0, doors = 0;  // counted over every wall and floor
+    float wallHeight = 0;                          // floors * floorHeight
+    BuildingRoof roof =
+        BuildingRoof::Flat;  // the roof really built (a gabled or shed roof on a footprint that is not a
+                             // rectangle falls back to flat, with a warning)
+};
+// What is wrong with a footprint (fewer than 3 or more than kBuildingMaxFootprint points, two points in the same place, no area, edges
+// that cross or touch): the message and the fix, or an empty message when it is a simple polygon.
+Error model_building_footprint_problem(const std::vector<Vec2>& footprint);
+// Walls with window and door openings (reveals through the wall thickness), a recessed glass pane per window, a door leaf, and a flat,
+// gabled or shed roof, from a footprint. Deterministic: the same parameters give the same bytes. Errors (wall thickness too large for
+// the footprint, a door wall too short...) teach the fix.
+Result<ModelBuildingResult> model_building(const ModelBuildingParams& p);
+
 }  // namespace fa

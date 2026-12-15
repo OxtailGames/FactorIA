@@ -255,6 +255,54 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     return true;
 }
 
+bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
+
+// A `building` node: the generator's five slots become parts (`wall`, `roof`, `window`, `door`, `trim`; after the node's own part and an
+// underscore when it names one), each with its own material when the node gives one, else the inherited one.
+bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    const Json& p = n.params;
+    ModelBuildingParams q;
+    for (const Json& pt : p["footprint"]) q.footprint.push_back({pt[0].get<float>(), pt[1].get<float>()});
+    q.floors = i(p, "floors");
+    q.floorHeight = f(p, "floorHeight");
+    q.wallThickness = f(p, "wallThickness");
+    const std::string roof = p["roof"].get<std::string>();
+    q.roof = roof == "flat" ? BuildingRoof::Flat : roof == "shed" ? BuildingRoof::Shed : BuildingRoof::Gabled;
+    q.roofPitch = f(p, "roofPitch");
+    q.roofOverhang = f(p, "roofOverhang");
+    q.parapet = f(p, "parapet");
+    q.windowWidth = f(p, "windowWidth");
+    q.windowHeight = f(p, "windowHeight");
+    q.sillHeight = f(p, "sillHeight");
+    q.windowSpacing = f(p, "windowSpacing");
+    q.door = i(p, "door");
+    q.doorWidth = f(p, "doorWidth");
+    q.doorHeight = f(p, "doorHeight");
+    q.blindChance = f(p, "blindChance");
+    q.floorSlabs = p["floorSlabs"].get<bool>();
+    q.seed = i(p, "seed");
+    auto made = model_building(q);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    if (!within_limit(eval, n, "the building", made->mesh.triangle_count(),
+                      "Raise `windowSpacing`, lower `floors` or use a smaller footprint."))
+        return false;
+    for (const std::string& w : made->warnings) eval.out.warnings.push_back(n.pointer + ": " + w);
+    mesh = std::move(made->mesh);
+    std::uint32_t groupOf[kBuildingSlots];
+    for (std::size_t k = 0; k < kBuildingSlots; ++k) {
+        Inherited g = in;
+        g.part = in.part ? *in.part + "_" + kBuildingSlotNames[k] : std::string(kBuildingSlotNames[k]);
+        const std::string key = std::string(kBuildingSlotNames[k]) + "Material";
+        if (p.contains(key)) g.material = p[key].get<std::string>();
+        groupOf[k] = eval.group_of(g);
+    }
+    for (std::uint32_t& part : mesh.triParts) part = groupOf[part];
+    return true;
+}
+
 bool eval_nodes(Eval& eval, const std::vector<ModelNode>& nodes, const Inherited& in, ModelMesh& into);
 bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMesh& into);
 
@@ -712,6 +760,17 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
             mesh.transform(Mat4::translate({0, -bmax.y, 0}));
     } else if (n.op == "mesh") {
         if (!build_mesh_node(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
+        if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "building") {
+        if (!build_building(eval, n, in, mesh)) return false;
         if (mesh.empty()) return true;
         Vec3 bmin, bmax;
         mesh.bounds(bmin, bmax);

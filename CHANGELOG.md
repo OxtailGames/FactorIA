@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.63](chang
 
 ## Unreleased
 
+- Buildings from a footprint (M110): the model operation `building` (walls with window and door openings, recessed panes, floors, flat, gabled or shed roof; parts wall, roof, window, door, trim; uvs in metres; re-evaluates with its knobs, so `model.variants` works on it) and the command `building.generate`, which writes a model document with one building and its knobs.
+
 ## 0.64.0
 
 Weather, time of day and the outdoors (M109): a `Weather` component blends states (clear, cloudy, rain, storm, snow, fog, sandstorm or your own `*.weather.json`) into the sky, fog, light, wind and an ambience bed, and its output reaches the shaders (`fa_weather`): wet and darker surfaces, snow cover, puddles with rain ripples that stay dry under roofs, lightning flashes. Rain, snow and sand fall as particles around the camera and stop at roofs and the ground, characters leave `Footprints` in snow and mud, `TimeOfDay` moves the sun and the moon through a day cycle the editor previews, one scene wind drives gusts, sprites can be `Billboard`s in 3D, and the `diorama` template shows it all with a tilt-shift depth of field.
