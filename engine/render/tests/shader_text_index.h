@@ -279,6 +279,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &volumetric_march_shader_desc,
     &water2d_copy_shader_desc,
     &water2d_fx_shader_desc,
+    &water3d_prepass_shader_desc,
     &water3d_shadow_shader_desc,
     &water3d_water_shader_desc,
     &xmit_copy_shader_desc,

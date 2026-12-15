@@ -331,6 +331,17 @@ struct Renderer::Impl::DrawContext {
     struct {
         bool want = false, copy = false, on = false;
     } water3d;
+    // M109-W2e: the ray traced mirror of the water. plan_job sets `want` (render.rayTracing.reflections on, the scene collected by this job,
+    // water3d.on, a visible surface with a mirror, the water's prepass program built); build_graph declares the "water-prepass" pass, the
+    // material it reads and the rt_reflect kernel over them, and sets `img` and `res`. main_pass sets `view` only while `img->ran` is true when it
+    // draws (the scene had a TLAS this frame): bind_textures binds it at the fourth material texture of the water's blended draws and fa_w12.y
+    // tells the shader; without it the surface keeps the screen-space walk, the probes and the sky.
+    struct {
+        bool want = false;
+        const RtEffectImage* img = nullptr;
+        ResourceId res;
+        gpu::View view{};
+    } waterRt;
     // M109-W4b: the ocean's FFT detail. plan_ocean_fft sets `on` (a visible ocean carries the tile's rows and the tile exists) and `record` (this
     // job is the first of the frame to plan it: its graph declares the "ocean-fft" pass). `view` is the tile bind_textures hands to the water.
     struct {
@@ -1397,6 +1408,17 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         // the traced pixels change). It is decided here because the HUD ordering below asks the plan.
         if (!ctx.postPlan.ssr.any()) ctx.postPlan.ssr = make_ssr_rt_plan(fr.cam);
         ctx.postPlan.ssr.rt = ctx.postPlan.ssr.any();
+    }
+    // M109-W2e: the water's mirror is traced too, from an image of the surfaces of its own (a blended mesh is in neither the prepass nor the
+    // G-buffer). Only a visible surface whose mirror is on asks for it, and the water's prepass program is built the first time one does.
+    ctx.waterRt = {};
+    if (wantRtReflect && ctx.water3d.on && ctx.doGbuffer && rtScene.active() && gpu.has_device()) {
+        bool mirror = false;
+        for (const MeshBatch& b : ctx.blendedBatches) {
+            const MeshItem& mi = ctx.blended[b.rep];
+            if (b.mainCount > 0 && mi.water && mi.water->params[kWaterPackMaxVec4 + 1][2] >= 0.01f) mirror = true;
+        }
+        ctx.waterRt.want = mirror && waters.prepass_ready(gpu.device());
     }
     ctx.rtAo = {};
     // The path tracer's picture replaces the lit colour of the opaque meshes and has its own occlusion: a frame it draws traces no ambient
@@ -4200,6 +4222,10 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
         b.views[kMaterialFirstView + 1] = fft;
         b.views[kMaterialVsFirstView + 1] = fft;
         b.samplers[kMaterialVsFirstSampler + 1] = gpu.sampler(SamplerKind::Nearest);
+        // The traced mirror (M109-W2e, the fourth material texture) in the blended draw of a frame whose kernel ran; the white image (that
+        // fa_w12.y = 0 tells the shader not to read) otherwise.
+        b.views[kMaterialFirstView + 3] =
+            (!shadowPass && !opaquePhase && ctx.waterRt.view.id) ? ctx.waterRt.view : white->view;
     }
     if (d.mat)
         for (std::size_t i = 0; i < d.mat->textures.size(); ++i) {
@@ -4914,6 +4940,8 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
         d.params[kWaterRowSunColor][1] = std::clamp(colour.y, 0.0f, 16.0f);
         d.params[kWaterRowSunColor][2] = std::clamp(colour.z, 0.0f, 16.0f);
         d.params[kWaterRowReflect][0] = float(reflectSteps);
+        // The ray traced mirror: main_pass sets it once the image exists (M109-W2e).
+        d.params[kWaterRowReflect][1] = 0.0f;
     }
 }
 
@@ -5006,15 +5034,17 @@ void Renderer::Impl::coverage_pass(DrawContext& ctx, const Target& t) {
     cl.end_pass();
 }
 
-// Draws the opaque meshes of the job into `t`. Reads: ctx.opaque / opaqueBatches, ctx.mainInst, ctx.vuScene, ctx.fuScene, ctx.fr.cam, the
-// custom prepass programs of the materials. Writes: `t`; stats.drawCalls.
-void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity) {
-    const std::vector<MeshBatch>& batches = ctx.opaqueBatches;
-    const std::vector<MeshItem>& items = ctx.opaque;
-    PassDesc pd = pass_into(t, backFaces ? "prepass-back" : "prepass");
+// Draws the opaque meshes of the job into `t` (with `water`, the Water surfaces of the blended meshes alone: their material's prepass program,
+// WaterRenderer::prepass_ready). Reads: ctx.opaque / opaqueBatches (ctx.blended / blendedBatches), ctx.mainInst, ctx.vuScene, ctx.fuScene,
+// ctx.fr.cam, the custom prepass programs of the materials. Writes: `t`; stats.drawCalls.
+void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity,
+                                  bool water) {
+    const std::vector<MeshBatch>& batches = water ? ctx.blendedBatches : ctx.opaqueBatches;
+    const std::vector<MeshItem>& items = water ? ctx.blended : ctx.opaque;
+    PassDesc pd = pass_into(t, water ? "water-prepass" : backFaces ? "prepass-back" : "prepass");
     // M76: the motion vectors are the second attachment, cleared to the sentinel ("no object wrote here"). The programs write it only for
     // an instance that has a previous model (fa_vel_on), and a pass without it uses pipelines with one attachment: the output is dropped.
-    const bool vel = velocity && velocity->colorAtt.id && ctx.prevInst.id && !backFaces;
+    const bool vel = velocity && velocity->colorAtt.id && ctx.prevInst.id && !backFaces && !water;
     if (vel) {
         pd.format = gpu.prepass_target_format(true);
         pd.color1 = velocity->colorAtt;
@@ -5043,6 +5073,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
     for (const MeshBatch& batch : batches) {
         if (batch.mainCount == 0) continue;
         const MeshItem& mi = items[batch.rep];
+        if (water != (mi.water != nullptr))
+            continue;  // the camera's prepass has no Water (it is blended); the water's has nothing else
+        if (water && mi.water->params[kWaterPackMaxVec4 + 1][2] < 0.01f)
+            continue;  // a surface without a mirror: no ray for it
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
         fill_retro_vs(
@@ -5052,6 +5086,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         MaterialInputs inputs{};
         if (mat && (mat->programs[kProgPrepass].shader.id || mat->programs[kProgPrepassSkin].shader.id))
             material_inputs(mi, mat, inputs);
+        if (water && !mat) continue;
         const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
         if (mbu.skip) continue;
         for (const SubMesh& part : mi.mesh->parts) {
@@ -5063,6 +5098,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             const int slot = skinned ? kProgPrepassSkin : kProgPrepass;
             const MaterialProgram* custom = pd0.mat ? &pd0.mat->programs[slot] : nullptr;
             if (custom && !custom->shader.id) custom = nullptr;  // a twin made before the prepass: the engine's program
+            if (water && !custom) continue;  // the engine's program would draw the flat grid, without the waves
             // Morph targets (M108.1): the depth and normals of the shape the main pass draws; with motion vectors, the previous position
             // also blends the weights of the frame before (fa_skin_info.z, mesh_morph.glsl fa_morph_prev_shift).
             int morphBase = part_morph_base(ctx, mi, part);
@@ -6047,6 +6083,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             }
         }
         if (ctx.giPixel.view.id) rtGiPixelFrame.bound = true;
+        // The water's traced mirror (M109-W2e), only when its kernel ran this frame (it had a TLAS): the water's blended draws read it through
+        // a texel fetch with the nearest sampler (an RGBA32F image needs no filtering), and fa_w12.y says it is there.
+        ctx.waterRt.view = gpu::View{};
+        if (ctx.waterRt.img && ctx.waterRt.img->ran && ctx.waterRt.img->texture.id)
+            ctx.waterRt.view = ctx.waterRt.img->texture;
+        for (WaterDraw& d : ctx.waterDraws) d.params[kWaterRowReflect][1] = ctx.waterRt.view.id ? 1.0f : 0.0f;
         PassDesc mp = pass_into(gameTarget, plan.view ? "view" : fr.wantWorld ? "game" : "game-hud");
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
         const Color clearScene = to_scene(fr.cam.clearColor, fr.linear);
@@ -7105,6 +7147,72 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         ctx.rr.reflections = false;
         rrSignalsFrame.reflections = false;
     }
+    // M109-W2e: the water's mirror, traced by the same rt_reflect kernel over an image of the visible surfaces alone ("water-prepass": their depth
+    // and their waves' normals, in the prepass's format) and a material image of one texel value (roughness under the sharp cutoff, no metalness,
+    // "drawn"): one mirror ray a water pixel, no denoiser (a mirror ray has no noise). The water's blended draws read the image (main_pass). A
+    // device that refuses it keeps the screen-space walk, the probes and the sky, said once.
+    ctx.waterRt.img = nullptr;
+    ctx.waterRt.res = ResourceId{};
+    if (raytracing_on() && ctx.waterRt.want && mesh3d_on() && rtScene.active()) {
+        TransientDesc wd;
+        wd.width = ctx.camPx.w;
+        wd.height = ctx.camPx.h;
+        wd.format = gpu.prepass_target_format();
+        wd.label = plan.name + "/water-prepass";
+        TransientDesc wm = wd;
+        wm.format = TargetFormat{Gpu::gbuffer_format(), gpu::PixelFormat::None, 1};
+        wm.label = plan.name + "/water-rt-material";
+        const ResourceId wpRes = graph.create_transient(wd);
+        const ResourceId wmRes = graph.create_transient(wm);
+        add("water-prepass", {}, {wpRes, wmRes}, [this, &ctx, wpRes, wmRes](const PassContext& c) {
+            const Target* p = transient_targets().get(c.handle(wpRes));
+            const Target* m = transient_targets().get(c.handle(wmRes));
+            if (!p || !m) return;
+            prepass_pass(ctx, *p, false, nullptr, true);
+            PassDesc md = pass_into(*m, "water-rt-material");
+            md.colorLoad = gpu::LoadAction::Clear;
+            // The roughness of a mirror, no metalness (the hit's colour untinted), drawn.
+            md.clearColor = {0.05f, 0.0f, 0.0f, 1.0f};
+            md.colorStore = gpu::StoreAction::Store;
+            gpu::CommandList& cl = gpu.commands();
+            cl.begin_pass(md);
+            cl.end_pass();
+        });
+        RtEffectRequest req;
+        req.kernel = "rt_reflect";
+        req.effect = "water-reflections";
+        req.job = plan.name;
+        req.after = plan.name + "/rt-accel";
+        req.width = ctx.camPx.w;
+        req.height = ctx.camPx.h;
+        req.prepass = PrepassRef{wpRes, &transient_targets()};
+        req.gbufferAlbedo = PrepassRef{wmRes, &transient_targets()};  // never read: no metalness, so no tint
+        req.gbufferMaterial = PrepassRef{wmRes, &transient_targets()};
+        req.camera = &fr.cam;
+        req.zeroToOne = ctx.z01;
+        req.frameSerial = frameSerial;
+        req.raysPerPixel = 1;
+        fill_rt_hit_request(ctx, req);
+        req.user0[0] = 0.02f;
+        req.user0[1] = 0.002f;
+        req.user0[2] = kRtReflectSharp;
+        req.user0[3] = 10000.0f;
+        req.user1[0] = kRtReflectSharp;  // every pixel is a mirror: no glossy rays
+        req.scene = &rtScene;
+        req.drawCalls = &stats.drawCalls;
+        const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
+        if (out.valid) {
+            ctx.waterRt.img = out.out;
+            ctx.waterRt.res = out.res;
+        } else if (!rtWarnedWaterReflect) {
+            rtWarnedWaterReflect = true;
+            FA_WARN("render",
+                    "render.rayTracing.reflections is on but the water's ray traced mirror cannot run on this device "
+                    "({}). Water surfaces keep the screen-space reflections, the probes and the sky. Hint: set "
+                    "render.rayTracing.reflections to false to silence this.",
+                    out.why);
+        }
+    }
     // Ray traced ambient occlusion (M79-P2b, rt_effect.h): the kernel after the scene's TLAS and the prepass, then the denoiser (Occlusion), whose result
     // the main pass applies in place of the SSAO's (the same apply, the same radius and intensity). A kernel the device refuses is said once and leaves
     // the camera's SSAO in place; so does a device that cannot trace (the scene is not active).
@@ -7421,6 +7529,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
+        if (ctx.waterRt.res.valid()) reads.push_back(ctx.waterRt.res);  // M109-W2e: the water's traced mirror
         if (ctx.pathTrace.res.valid()) reads.push_back(ctx.pathTrace.res);
         if (ctx.giPixel.res.valid()) reads.push_back(ctx.giPixel.res);
         if (ctx.ssaoApply.valid) reads.push_back(ctx.ssaoApply.ao);

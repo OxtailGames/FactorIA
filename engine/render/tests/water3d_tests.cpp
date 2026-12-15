@@ -11,11 +11,13 @@
 #include <numbers>
 
 #include "fa/scene/spline.h"
+#include "fa/render/raytracing.h"
 #include "fa/scene/water.h"
 #include "render_internal.h"
 #include "renderer_ocean_fft.h"
 #include "renderer_test_access.h"
 #include "renderer_water.h"
+#include "rt_scene.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -959,4 +961,91 @@ TEST_CASE("water3d reflections: where the walk finds nothing the surface shows t
     CHECK(s.r > s.g + 0.05f);
     CHECK(p.g > s.g + 0.1f);
     g.renderer.set_quality(QualityLimits{});
+}
+
+// ---- W2e: the mirror traced with rays ----
+
+namespace {
+
+// A camera 2 m over a calm lake looking 20 degrees down along -z (the picture spans 10 degrees over the horizon to 50 under it), under a green
+// unlit slab 12 m up and 36 to 54 m ahead: it is over the top of the picture (more than 10 degrees up), so the screen-space walk cannot find it,
+// and its mirror image is in the middle of the picture (about rows 75..93 of the 320 x 180 frame). The sky is red.
+void add_slab_scene(World& w) {
+    Entity cam = make(w, "cam", {0, 2, 16});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60.0f;
+    c.farPlane = 300.0f;
+    w.get<Transform>(cam)->rotation = {-20, 0, 0};
+    Entity sun = make(w, "sun", {0, 50, 0});
+    w.get<Transform>(sun)->rotation = {-60, 30, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.0f;
+    l.castShadows = false;
+    w.settings().skyColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().horizonColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().ambientLight = Color{0.4f, 0.4f, 0.4f, 1};
+    Entity lake = add_plane(w, 240.0f);
+    auto* water = w.get<Water>(lake);
+    water->waveHeight = 0.02f;
+    water->foamAmount = 0.0f;
+    water->shoreFoamWidth = 0.0f;
+    water->caustics = 0.0f;
+    water->reflection = 1.0f;
+    add_bottom(w, -8.0f, Color{0.1f, 0.1f, 0.1f, 1});
+    Entity slab = make(w, "slab", {0, 12.0f, -29.0f});
+    w.get<Transform>(slab)->scale = {60, 1, 18};
+    auto& m = w.add<MeshRenderer>(slab);
+    m.mesh = "cube";
+    m.color = Color{0, 1, 0, 1};
+    m.unlit = true;
+    m.castShadows = false;
+}
+
+}  // namespace
+
+TEST_CASE("water3d rt reflections: a slab over the top of the picture is in the mirror with ray traced reflections, "
+          "not without, and turning them off gives the same picture back") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.set_quality(QualityLimits{});
+    g.renderer.set_ray_tracing(RayTracingSettings{});
+    World w;
+    add_slab_scene(w);
+    Image off;
+    for (int i = 0; i < 3; ++i) off = g.render(w);
+    const Color plain = mean_color(off, 160, 84, 5);
+    INFO("without rays: " << plain.r << " " << plain.g << " " << plain.b);
+    // The slab is not in the picture, so the walk has nothing green to find: the mirror shows the red sky.
+    CHECK(off.pixel(160, 10).g < 0.3f);
+    CHECK(plain.g < plain.r);
+
+    RayTracingSettings s;
+    s.enabled = true;
+    s.shadows = RtShadows::Off;
+    s.reflections = true;
+    g.renderer.set_ray_tracing(s);
+    Image on;
+    for (int i = 0; i < 12; ++i) on = g.render(w);  // the BLASes and the TLAS take a frame or two
+    const RtScene* scene = RendererTestAccess::rt_scene(g.renderer);
+    if (!scene || !scene->active()) {
+        MESSAGE("this device does not trace rays: the picture is not checked (the RecordingDevice cases of "
+                "rt_effect_tests.cpp cover the frame)");
+        g.renderer.set_ray_tracing(RayTracingSettings{});
+        return;
+    }
+    CHECK(RendererTestAccess::waters(g.renderer)->prepass_built());
+    INFO("rt effect failure: " << RendererTestAccess::rt_effect_failure(g.renderer));
+    const Color traced = mean_color(on, 160, 84, 5);
+    INFO("with rays: " << traced.r << " " << traced.g << " " << traced.b);
+    CHECK(traced.g > plain.g + 0.05f);  // the slab's green is in the mirror
+    // The sky over the lake is the same picture.
+    CHECK(diff_from(on.pixel(160, 10), off.pixel(160, 10)) < 0.01f);
+
+    // Off again: the first picture, bit for bit.
+    g.renderer.set_ray_tracing(RayTracingSettings{});
+    Image back;
+    for (int i = 0; i < 3; ++i) back = g.render(w);
+    CHECK(back.rgba == off.rgba);
 }

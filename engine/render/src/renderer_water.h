@@ -19,7 +19,12 @@
 // The reflection of the scene (W2b): the fragment shader walks a reflected ray on the screen against the same depth and picks the colour from the same
 // picture (shaders/water_reflect.glsl); plan_water3d gives it the steps of the quality's ssr, and asks for the picture when a surface reflects.
 //
-// Not here: the underwater view and reflections traced with rays.
+// The ray traced mirror (W2e): with render.rayTracing.reflections on a GPU that traces rays, Renderer::Impl draws the visible surfaces alone into
+// an image of the prepass's format (the water's `prepass` program, prepass_ready() builds it the first time it is needed), runs the rt_reflect
+// kernel over it with one mirror ray a pixel, and the water's blended draw reads the result at the fourth material texture (fa_w12.y = 1): a ray
+// that hit is the reflection, a miss leaves the walk, the probes and the sky. Without ray tracing nothing of it is made.
+//
+// Not here: the underwater view.
 #pragma once
 
 #include <cstdint>
@@ -54,7 +59,8 @@ inline constexpr int kWaterRowSunColor = kWaterPackMaxVec4 + 8;
 inline constexpr int kWaterRowOceanCamera = kWaterPackMaxVec4 + 9;
 inline constexpr int kWaterRowOceanFoam = kWaterPackMaxVec4 + 10;
 inline constexpr int kWaterRowOceanFar = kWaterPackMaxVec4 + 11;
-// fa_w12 (W2b): x = the steps of the screen-space reflection, set per frame by plan_water3d from the quality (0 = none: the probes and the sky only).
+// fa_w12 (W2b): x = the steps of the screen-space reflection, set per frame by plan_water3d from the quality (0 = none: the probes and the sky only);
+// y (W2e) = 1 when the ray traced mirror is bound at the fourth material texture (view 9), set by main_pass (0 = none); z and w are free.
 inline constexpr int kWaterRowReflect = kWaterPackMaxVec4 + 12;
 // The ocean's FFT detail (fa_w13, water_fft.glsl): x = the side of the tile in metres (0 = none), y = its texels, z = the steepness of its displacement,
 // w = the slope variance of its band. Renderer::Impl::plan_ocean_fft fills it (all zero until then: the ocean is the Gerstner sum alone).
@@ -143,6 +149,11 @@ public:
     void destroy();
     // The renderer could build the water program on this GPU (false before the first Water is drawn).
     bool program_ok() const { return matState_ > 0; }
+    // The water's prepass program (the ray traced mirror's image of the surfaces, W2e): built on the first call after the material was, and set as
+    // the material's kProgPrepass. False when the material is not built yet or the GPU rejects the program (said once, never tried again).
+    bool prepass_ready(gpu::Device& device);
+    // The prepass program exists (a test looks at it: a frame without ray tracing never makes it).
+    bool prepass_built() const { return prepassState_ > 0; }
     // GPU memory of the grid and the ribbons.
     std::size_t bytes() const;
     // Ribbons made since the renderer was made (a test looks at it: a still spline makes none after the first frame).
@@ -188,9 +199,10 @@ private:
     std::unordered_map<int, std::unique_ptr<MeshAsset>>
         patches_;  // the unit patch of the ocean's nodes, by its cells a side
     std::unique_ptr<MaterialAsset> material_;
-    gpu::Shader shaders_[2]{};  // water, shadow
+    gpu::Shader shaders_[3]{};  // water, shadow, prepass (the last one only once prepass_ready() built it)
     gpu::Device* device_ = nullptr;
-    int matState_ = 0;  // 0 = not tried, 1 = built, -1 = failed (said once)
+    int matState_ = 0;      // 0 = not tried, 1 = built, -1 = failed (said once)
+    int prepassState_ = 0;  // the same for the prepass program
     std::uint64_t pruned_ = ~std::uint64_t(0);
     std::weak_ptr<const void> worldLife_;  // the World the ribbons were made for (World::lifetime) ...
     std::uint64_t sceneGeneration_ =

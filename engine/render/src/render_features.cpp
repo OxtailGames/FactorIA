@@ -425,7 +425,9 @@ std::vector<FeatureDef> build_table() {
          "its far plane, with the short waves fading by distance, whitecaps and a horizon that melts into the sky. "
          "With the scene depth and the copy of the opaque picture every shape also shades what is under the surface: "
          "the depth colour and absorption, refraction, shore foam and caustics, and (where the quality's ssr is on) "
-         "the scene's meshes in the mirror, a screen-space walk in its own shader; the quality's waterDepth turns "
+         "the scene's meshes in the mirror, a screen-space walk in its own shader (with "
+         "render.rayTracing.reflections on a device that traces rays, a mirror ray per pixel finds what is off the "
+         "picture or hidden too); the quality's waterDepth turns "
          "that off (the plain blended look), and waterDetail sets the grid density. Every backend (plain vertex and "
          "fragment shader maths: no compute). The view from under the surface is not drawn yet.",
          nullptr},

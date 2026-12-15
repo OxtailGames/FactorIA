@@ -887,6 +887,7 @@ struct Renderer::Impl {
     static constexpr std::uint32_t kRtLocalSignalId = 6;  // DenoiseSignal::id of the local lights' visibilities
     bool rtWarnedEffect = false;
     bool rtWarnedReflect = false, rtWarnedReflectGbuffer = false;  // M79-P3a-1: the reflections' one-time messages
+    bool rtWarnedWaterReflect = false;                             // M109-W2e: the water's traced mirror refused
     // The denoiser of the ray traced effects (rt_denoise.h), empty and free until an effect asks: the soft sun shadow (P2a-2, signal id 1) and the
     // ambient occlusion (P2b, signal id 2); each signal keeps its own history per camera.
     RtDenoiser rtDenoiser;
@@ -1378,7 +1379,9 @@ struct Renderer::Impl {
     void quad_motion_pass(DrawContext& ctx, const Target& t, bool reactive, const Target* depth, bool clear);
     // `backFaces`: draws the back faces only (the realtime GI's distance pictures).
     // `velocity`: the second attachment of the pass (VelocityRef's image), null for a pass that does not write the motion vectors.
-    void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr);
+    // `water` (M109-W2e): draws the Water surfaces of the blended meshes instead (the image the ray traced mirror of the water starts from).
+    void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr,
+                      bool water = false);
     // M73.5: the meshes that scatter again with the sss program of the mesh shader, into `a` (diffuse light + depth) and `b` (radius + strength);
     // `pre` is the prepass the shader's visibility test reads.
     void sss_draw_pass(DrawContext& ctx, const Target& a, const Target& b, const Target& pre);
