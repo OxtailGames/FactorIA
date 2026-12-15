@@ -485,7 +485,8 @@ void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
 void register_timeofday_commands(Engine& engine,
-                                 Engine::Impl& impl);  // timeofday_commands.cpp: timeofday.evaluate
+                                 Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
+void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
 void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost

@@ -238,6 +238,7 @@ that was current.
 | `wetnessRise`, `wetnessFall`, `snowRise`, `snowFall`, `puddleRise`, `puddleFall` | Levels per second: wet ground rises 0.1 a second in rain and dries 0.01 a second after it, snow builds at 0.02 and melts at 0.004, puddles rise at 0.05 and dry at 0.005 (the defaults). |
 | `sun`, `moon` | The Lights to dim. Empty = the ones of the TimeOfDay. |
 | `ambience`, `ambienceVolume`, `ambienceBus`, `ambienceClips`, `thunder` | The sound of this Weather, see "Ambience". |
+| `precipitationParticles`, `precipitationLooks` | The rain, snow or sand that falls around the camera, see "Precipitation". |
 
 A scene that starts in a state starts in it (no blend, no events, the levels at its targets).
 
@@ -288,11 +289,74 @@ stream, not a thunder that was still waiting for its delay.
 Disabling or removing the Weather fades the beds out and stops them, a scene load stops them at once; a world with no Weather runs none of this.
 The bridge is the runtime's (`fa/runtime/weather_audio.h`); a game with its own sound code can read `weather_output().beds` itself.
 
+### Precipitation
+
+While a `Weather` is raining, snowing or blowing sand, the engine keeps ONE particle emitter (`weatherPrecipitation`) in front of the
+active camera, in world space. The emitter is driven state: it is rebuilt from the Weather after every load and every edit, it is
+never saved, snapshotted, listed in the hierarchy or shown in a scene diff, and it removes itself a few seconds after the
+precipitation stops. A scene with no `Weather` creates nothing and pays nothing, and `precipitation` 0 spawns nothing. The
+settings (`precipitationParticles`, `precipitationLooks`) are read from the first enabled Weather by priority, whatever its
+strength at the camera; what falls, how much and the wind are the values of `weather_output` at the camera.
+
+| Kind | Look (3D, metres) |
+|---|---|
+| `rain` | thin blue-grey drops that fall about 10 m/s and live 1.6 s, 1800 a second at precipitation 1 |
+| `snow` | white flakes that fall about 1.5 m/s, drift on a little noise and live 11 s, 350 a second |
+| `dust` (sand) | warm, soft grains blown across the view at the camera's height, 1200 a second |
+
+There is no `hail` kind: the weather kinds are rain, snow and dust, and dust is the sand. The rate is the look's rate times
+`precipitation`. The wind is the scene's wind (`SceneSettings.wind`, "Wind"): the emitter has `sceneWind` on, so the drops lean and
+drift with it, and the emitter is placed upwind of the camera so the drops arrive over it. The particles live in world space: a
+camera that turns or moves leaves the drops where they are, and the emitter moves with it.
+
+Fields of `Weather`:
+
+| Field | Meaning |
+|---|---|
+| `precipitationParticles` | Default `true`. `false` = no emitter and no cover map for this Weather (the weather values, wet ground and sound go on). A scene whose Weathers all have it off does none of this. |
+| `precipitationLooks` | Your own look: `{"rain": "assets/prefabs/rain.prefab.json", "snow": "...", "dust": "..."}`, a prefab whose first `ParticleEmitter` is the look (texture, sizes, colours, lifetime, gravity, drag, noise, rate at precipitation 1). The system keeps the PLACE: it forces world space, the camera-following box, the scene wind, the rate times `precipitation`, `autoDestroy`, and the cap below. Each path is read once; a file that cannot be read warns once and the built-in look is used. A kind with no entry uses the built-in. |
+
+Limits and costs. The emitter never has more than 4000 live particles (`ParticleEmitter.maxParticles` is clamped to it, the
+engine's own cap is 10000), so a heavy storm costs a fixed amount however long it lasts. A scene that starts raining shows the
+first drops falling in over about a second (there is no pre-warm). The drops are the particle system's soft quads: they are not
+stretched into streaks, so rain reads best with a texture of your own through `precipitationLooks`. The drops do not stop at the
+ground: they fall below the camera and die with their lifetime.
+
+### Roofs: the cover map
+
+Rain does not fall under a roof. The engine keeps a CPU cover map for it: a grid of 32 x 32 cells of 1 m (32 x 32 m) centred on the
+active camera. Each cell holds what a ray cast straight UP from the cell's centre, at the camera's height, 12 m long, found:
+the underside of a static collider (a roof), or nothing. The ray hits `Collider3D`s of bodies that are `static` (or have no body)
+on every layer; triggers, and bodies that move (`dynamic`, `kinematic`) are looked through, so the map does not flicker with a crate or the
+player. A drop that is in a covered cell, below that roof, dies there.
+
+The map costs 64 rays a fixed step: a full refresh of the 1024 cells takes 16 steps (a quarter of a second at 60 Hz), the work of a
+step is always the same and does not depend on the speed of the machine. It is deterministic: the cells are anchored to the world, walked in a fixed order, no random
+numbers and no clock. When the camera moves a cell the window slides; the cells that stay keep their answer, the ones that come in
+are unknown (and let the drops through) until their ray is cast. A floating-origin rebase empties the map. The map only runs while
+something wet or falling is in the scene (precipitation, wet ground, snow or puddles above 0) with a perspective camera, and its
+memory is a fixed array of about 20 KB.
+
+Limits, so you know what it does not do: the rays start at the camera's height, so a roof BELOW the camera (the camera on a
+balcony over a porch) does not count, a roof further than 12 m above it does not count, and the rain falls straight down for
+the cover test even where the wind slants it. Only the 3D physics is asked; a scene with no 3D colliders is all open.
+
+`weather.covered {x, y, z}` (a command, read-only) asks the map about a world point and answers `{covered, known, roofY}`: `known` is
+false when the map cannot say (no Weather, `precipitationParticles` off, a 2D camera, a point more than 16 m from the camera or one whose
+cell has not been cast yet) and `covered` is then false; `roofY` is the height of the roof over the cell, or null. Use it for
+sheltered NPCs, a "drying off" state or a wet footstep; the grid is the map the particles use, so what the player sees and what
+the command says agree. The values are rounded to millimetres.
+
 ### 2D
 
-The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`); nothing else changes yet. Rain and snow
-that fall in front of the camera and weather the roofs keep off are separate steps that read `weather_output`. The
-wet and snowy look below belongs to 3D meshes and the terrain; a 2D sprite or tilemap reads `fa_weather` in its own material.
+The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`). The precipitation has a 2D form: with
+an orthographic camera the emitter is a 2D emitter in world space: a strip a little wider than the view above its top edge, which
+follows the camera and its zoom, scaled to the view (the drops are bigger, in world units, the smaller the pixels
+per unit are, and a wind of 1 m/s is 100 units a second as in the rest of the 2D engine). Rain and snow fall through the whole
+view, and sand fills it. A 2D scene has NO cover map: top-down and side-on games use the same components and "up" is not the same
+in both, so the roofs of a 2D game are yours: a `precipitationLooks` prefab that you place, or `precipitationParticles` off and
+your own emitter with `sceneWind` on. `weather.covered` answers `known: false`. The wet and snowy look below belongs to 3D meshes and the terrain; a 2D sprite or
+tilemap reads `fa_weather` in its own material.
 
 ### The weather look
 
@@ -368,5 +432,4 @@ of the editor's viewport, by running the same `TimeOfDay` evaluation as the game
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them), the
 editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not open
-them), the particles that fall with the weather, the roofs that keep them off and the puddles (`fa_weather.w` reaches the
-shaders; the lit shader does not draw them).
+them) and the puddles (`fa_weather.w` reaches the shaders; the lit shader does not draw them).

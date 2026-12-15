@@ -1,0 +1,16 @@
+// The cover map of the precipitation (fa/scene/precipitation.h, docs/OUTDOORS.md, "Precipitation"): the rays. The scene module cannot
+// ask the physics world, so the engine calls this right after update_precipitation(): while the map is active it casts
+// kPrecipRaysPerStep rays straight up from the next cells of the grid (from the camera's height, kPrecipHeight metres long) and
+// records what they hit. Only static colliders make a roof: a body that is not Static (a crate, the player) is looked through, so
+// the map does not flicker with what moves. Nothing happens while the map is not active.
+#pragma once
+
+#include "fa/physics/physics.h"
+#include "fa/scene/precipitation.h"
+#include "fa/scene/world.h"
+
+namespace fa {
+
+void update_weather_cover(World& world, Physics& physics);
+
+}  // namespace fa
