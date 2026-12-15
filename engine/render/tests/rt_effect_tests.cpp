@@ -855,6 +855,9 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
     std::string withoutClip = glsl;
     if (const std::size_t clip = withoutClip.find("float fa_alpha_clip("); clip != std::string::npos)
         withoutClip.erase(clip, withoutClip.find("\n}\n", clip) - clip);
+    // The weather look's pixel footprint (fa_world_footprint, M109) is the same: it fades the ripples, not the shadows.
+    if (const std::size_t foot = withoutClip.find("float fa_world_footprint("); foot != std::string::npos)
+        withoutClip.erase(foot, withoutClip.find("\n}\n", foot) - foot);
     CHECK(withoutClip.find("fwidth(") == std::string::npos);
     // fa_ct_b.z is read in that function and in the local lights' fa_shadow_local_rt (M79-P2a-3) and nowhere else: the
     // maps' factor of a local light (fa_shadow_local) and the full shaders never see the mask or the min.

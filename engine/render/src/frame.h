@@ -10,6 +10,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/scene/camera_mask.h"
+#include "fa/scene/precipitation.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/text_fit.h"
 #include "gradient_ramp.h"
@@ -74,7 +75,11 @@ struct Frame {
     // under a roof. The render jobs read it from here, never from the World.
     bool coverActive = false;
     int coverOx = 0, coverOz = 0;
-    float cover[1024];
+    float cover[kPrecipGridSide * kPrecipGridSide] =
+        {};  // (renderer_draw.cpp static_asserts it is light_clusters.h's kCoverCells)
+    // The world origin the puddles and the ripples are placed by (fa_weather4.xy; mesh_common.glsl fa_weather_origin): the x and z of
+    // World::origin() in whole metres modulo 1280. 0 at the origin (0, 0, 0).
+    float weatherOrigin[2] = {};
     double clock =
         0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and

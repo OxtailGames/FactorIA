@@ -2077,11 +2077,24 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
         fr.weather2[1] = wo.kind == PrecipitationKind::Snow ? wo.precipitation : 0.0f;
         fr.weather2[2] = wo.wind.x;
         fr.weather2[3] = wo.wind.z;
-        // The roof map, only while the look has something to show (the copy is 4 KB): the shader keeps it off under a roof.
+        // The roof map, only while the look has something to show (the copy is 4 KB): the shader keeps it off under a roof. Not for a map of
+        // another origin: for the frame after a rebase it still holds the cells of the old one, until the runtime moves it (begin()).
         fr.coverActive = false;
-        if (wo.wetness > 0.0f || wo.snowCover > 0.0f || wo.puddles > 0.0f)
-            fr.coverActive =
-                weather_store(std::as_const(world)).precip.cover.export_window(fr.cover, fr.coverOx, fr.coverOz);
+        if (wo.wetness > 0.0f || wo.snowCover > 0.0f || wo.puddles > 0.0f) {
+            const PrecipitationCover& cover = weather_store(std::as_const(world)).precip.cover;
+            if (cover.rebase_count() == world.rebase_count())
+                fr.coverActive = cover.export_window(fr.cover, fr.coverOx, fr.coverOz);
+        }
+        // The origin the puddles and the ripples are placed by: whole metres modulo 1280 (mesh_common.glsl fa_weather_origin).
+        {
+            const auto metres = [](double v) {
+                if (!std::isfinite(v)) return 0.0;
+                double m = std::fmod(std::round(v), 1280.0);
+                return m < 0.0 ? m + 1280.0 : m;
+            };
+            fr.weatherOrigin[0] = float(metres(world.origin().x));
+            fr.weatherOrigin[1] = float(metres(world.origin().z));
+        }
     }
     fr.clock = fxClock >= 0.0
                    ? fxClock

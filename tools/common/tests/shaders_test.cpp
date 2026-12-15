@@ -3742,6 +3742,29 @@ TEST_CASE(
     CHECK(r->twins.size() == 6);
 }
 
+TEST_CASE(
+    "real sokol-shdc: a full shader reads fa_weather and fa_weather2 in both stages and compiles to every dialect "
+    "(M109)") {
+    SetupContext context;
+    if (!real_tool(context)) return;
+    // The vertex stage sinks the mesh under the snow; the fragment stage tints by the wetness, the puddles, the flash and the rain.
+    FullProject p(
+        replace_in(replace_in(kFullShader, "v_normal = fa_normal;",
+                              "v_normal = fa_normal;\n    p.y -= fa_weather.y * 0.1 + fa_weather2.w * 0.01;"),
+                   "fa_frag_color = vec4(v_normal * 0.5 + 0.5, 1.0);",
+                   "fa_frag_color = vec4(v_normal * 0.5 + 0.5 + vec3(fa_weather.x * fa_weather.w + fa_weather.z) * "
+                   "fa_weather2.x + vec3(fa_weather2.y * fa_weather2.z), 1.0);"));
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.useCache = false;
+    auto r = compile_material(p.str(), "materials/ring.material.json", options);
+    REQUIRE(r.ok());
+    const std::string why = r->errors.empty() ? std::string() : r->errors[0].to_string();
+    INFO(why);
+    REQUIRE(r->ok);
+    CHECK(r->twins.size() == 6);
+}
+
 TEST_CASE("real sokol-shdc: an error of a full shader is mapped to the line of the user's file, in each stage") {
     SetupContext context;
     if (!real_tool(context)) return;

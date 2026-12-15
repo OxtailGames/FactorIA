@@ -39,6 +39,9 @@ namespace fa {
 using render::part_base_color;  // mesh_batch.h
 using render::to_scene;
 
+// The roof map the frame holds is the one the light data texture packs (pack_light_texture reads kCoverCells floats from Frame::cover).
+static_assert(sizeof(Frame::cover) == sizeof(float) * render::kCoverCells, "Frame::cover is kCoverCells floats");
+
 // The 3D pipeline decisions of the frame (M89): the features of the slim "playable" player cut the 3D renderer out. Every cut
 // is `<feature>_on() && <the decision as it was>`, so the full player behaves as before; in a build that fixes its profile
 // (FA_FEATURES_FIXED) the call is a constant and the compiler drops the code behind a false one. A run-time flag (ctx.doShadows,
@@ -3334,6 +3337,9 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // The lights of the view: the light table and the clusters in the data texture (light_clusters.h); fa_counts.x is how many of the
     // first lights the full-shader API fa_light_count() hands over.
     fuScene.fa_counts[0] = float(std::min<std::size_t>(lights.size(), 32));
+    fuScene.fa_weather4[0] =
+        fr.weatherOrigin[0];  // the world origin of the puddles and the ripples (fa_weather_origin)
+    fuScene.fa_weather4[1] = fr.weatherOrigin[1];
     fuScene.fa_weather3[0] =
         -1.0f;  // no roof map: the weather look is not kept off under a roof (upload_lights sets it, 3D lighting only)
     if (lighting3d_on())
