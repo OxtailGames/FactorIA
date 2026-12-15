@@ -501,6 +501,11 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.daycycle.json (docs/OUTDOORS.md): a curve name that does not exist, a key outside the hours 0..24, a value a
+// field cannot take and anything the game's parser refuses are errors (file, JSON pointer, fix); keys out of order and a day that does not
+// join up at midnight are warnings.
+void check_daycycle_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                              std::vector<ValidationIssue>& warnings);
 // project.validate: every *.dialogue under assets/: the parser's and the checker's errors and warnings (line, column, fix), two files with the
 // same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
 void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,

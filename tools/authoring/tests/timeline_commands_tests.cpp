@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/time_of_day.h"
 #include "fa/scene/timeline.h"
 
 using namespace fa;
@@ -570,4 +571,46 @@ TEST_CASE("timeline commands refuse a path outside the project, and restore writ
     const Json doc = read_file_json(f.p, kPath);
     CHECK(doc["tracks"][0]["items"][0]["text"] == "a");
     CHECK(doc["tracks"][0]["items"][1]["text"] == "b");
+}
+
+TEST_CASE("daycycle.create writes a document from every preset that loads and evaluates; it teaches on a wrong name") {
+    TempProject p("daycycle");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const CommandInfo* info = c.info("daycycle.create");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("Example") != std::string::npos);
+    CHECK(info->inputSchema["additionalProperties"] == false);
+    for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
+        CHECK_MESSAGE(it.value().contains("description"), it.key());
+    for (const char* preset : {"temperate", "desert", "arctic", "alien"}) {
+        INFO(preset);
+        const std::string rel = std::string("assets/cycles/") + preset + ".daycycle.json";
+        auto r = c.call("daycycle.create", Json{{"path", rel}, {"preset", preset}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["curves"].size() >= 6);
+        REQUIRE(file_exists(p, rel));
+        auto loaded = load_daycycle((p.dir / rel).generic_string());
+        CHECK_MESSAGE(loaded.ok(), (loaded.ok() ? "" : loaded.error().message));
+    }
+    // the default preset, refusing to replace, overwrite
+    auto r = c.call("daycycle.create", Json{{"path", "assets/cycles/d.daycycle.json"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["preset"] == "temperate");
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/d.daycycle.json"}, {"preset", "alien"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("overwrite") != std::string::npos);
+    r = c.call("daycycle.create",
+               Json{{"path", "assets/cycles/d.daycycle.json"}, {"preset", "alien"}, {"overwrite", true}});
+    CHECK(r.ok);
+    // errors that teach
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/x.daycycle.json"}, {"preset", "desrt"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("desert") != std::string::npos);
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/x.json"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find(".daycycle.json") != std::string::npos);
+    CHECK_FALSE(file_exists(p, "assets/cycles/x.daycycle.json"));
 }

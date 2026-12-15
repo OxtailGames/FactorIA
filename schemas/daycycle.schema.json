@@ -1,0 +1,695 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/daycycle.schema.json",
+  "title": "FactorIA day cycle (*.daycycle.json)",
+  "description": "Curves over the 24 hours of a game day that replace the built-in day of a TimeOfDay component (TimeOfDay.cycle), and named events sent when an hour is crossed. A curve gives the ABSOLUTE value of that hour; a name that is not in the file keeps its built-in curve. Make the keys at hours 0 and 24 equal so the day joins up. Errors name the file and the JSON pointer; project.validate lists them all and timeofday.evaluate shows what a cycle gives at an hour. docs/OUTDOORS.md explains the format.",
+  "type": "object",
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "File format version. Always 1."
+    },
+    "curves": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The curves of the day, by name. Every curve is optional.",
+      "properties": {
+        "sunIntensity": {
+          "description": "Light.intensity of the sun entity at each hour (the value of the Light is only its base). Replaces the built-in sun that fades below the horizon.",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 1000
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "sunColor": {
+          "description": "Light.color of the sun entity at each hour.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 24,
+                "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+              },
+              {
+                "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a colour name or [r, g, b, a] (0..1)."
+              }
+            ]
+          }
+        },
+        "moonIntensity": {
+          "description": "Light.intensity of the moon entity at each hour.",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 1000
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "moonColor": {
+          "description": "Light.color of the moon entity at each hour.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 24,
+                "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+              },
+              {
+                "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a colour name or [r, g, b, a] (0..1)."
+              }
+            ]
+          }
+        },
+        "ambientLight": {
+          "description": "SceneSettings.ambientLight at each hour.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 24,
+                "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+              },
+              {
+                "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a colour name or [r, g, b, a] (0..1)."
+              }
+            ]
+          }
+        },
+        "fogColor": {
+          "description": "SceneSettings.fogColor at each hour.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 24,
+                "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+              },
+              {
+                "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a colour name or [r, g, b, a] (0..1)."
+              }
+            ]
+          }
+        },
+        "fogDensity": {
+          "description": "SceneSettings.fogDensity at each hour, 0..10. Without this curve the authored density stays.",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 10
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 10
+            }
+          ]
+        },
+        "skyExposure": {
+          "description": "SceneSettings.skyExposure at each hour, 0..16. Without this curve the authored exposure stays.",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 16
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 16
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 16
+            }
+          ]
+        },
+        "cloudCoverage": {
+          "description": "SceneSettings.cloudCoverage at each hour, 0..1. Without this curve the authored coverage stays.",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ]
+        },
+        "skyStars": {
+          "description": "SceneSettings.skyStars at each hour, 0..1 (0 none, 1 all the stars).",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 16,
+              "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                  },
+                  {
+                    "type": "number",
+                    "description": "The value at that hour.",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "Keys [hour, value], at most 16, in order of hour; linear between them, the first and last value hold outside them.",
+                  "items": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 24,
+                        "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+                      },
+                      {
+                        "type": "number",
+                        "description": "The value at that hour.",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "interp": {
+                  "enum": [
+                    "linear",
+                    "smooth",
+                    "step"
+                  ],
+                  "description": "How the value moves between two keys: linear (default), smooth (ease in and out) or step (jumps at the next key)."
+                }
+              }
+            },
+            {
+              "type": "number",
+              "description": "A number: the same value all day.",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ]
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 256,
+      "description": "Named game events sent when the hour is crossed: world.on(name, ...) in a script. At most 256.",
+      "items": {
+        "type": "object",
+        "required": [
+          "hour",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMaximum": 24,
+            "description": "The hour the event is sent at, 0 up to (not including) 24."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The game event's name, e.g. \"dawn\" or \"closingTime\"; the event data is {hour}."
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "curves": {
+        "sunIntensity": [
+          [
+            0,
+            0
+          ],
+          [
+            5.5,
+            0
+          ],
+          [
+            7,
+            1
+          ],
+          [
+            17,
+            1
+          ],
+          [
+            19,
+            0
+          ],
+          [
+            24,
+            0
+          ]
+        ],
+        "sunColor": [
+          [
+            0,
+            "#ffffff"
+          ],
+          [
+            6,
+            "#ff9a5a"
+          ],
+          [
+            9,
+            "#fff4e0"
+          ],
+          [
+            17,
+            "#fff4e0"
+          ],
+          [
+            19,
+            "#ff7a3a"
+          ],
+          [
+            24,
+            "#ffffff"
+          ]
+        ],
+        "ambientLight": [
+          [
+            0,
+            "#080c18"
+          ],
+          [
+            7,
+            "#506080"
+          ],
+          [
+            12,
+            "#8090b0"
+          ],
+          [
+            19,
+            "#504860"
+          ],
+          [
+            24,
+            "#080c18"
+          ]
+        ],
+        "fogDensity": [
+          [
+            0,
+            0.02
+          ],
+          [
+            8,
+            0.005
+          ],
+          [
+            24,
+            0.02
+          ]
+        ]
+      },
+      "events": [
+        {
+          "hour": 6,
+          "name": "dawn"
+        },
+        {
+          "hour": 21.5,
+          "name": "closingTime"
+        }
+      ]
+    }
+  ]
+}

@@ -85,6 +85,13 @@ driving holds the values it wrote (the editor's time panel, a later package, wil
 A file with a problem is logged with its path and the JSON pointer of the first mistake (an unknown curve name gets a "did you
 mean"), and the built-in day is used (once per change of the file, not every check). When a file that loaded before breaks in a hot edit, the previous document is kept until the file is fixed. The file is read again when `cycle` changes and checked for changes every 60 steps (cached by path, modification time and size).
 
+### Schema, checks and commands
+
+- `schemas/daycycle.schema.json` describes the file (`factoria docs read schemas/daycycle.schema.json`). The file has no `$schema` key: the game's reader refuses keys it does not know.
+- `project.validate` checks every `*.daycycle.json` of the project. Errors, each at its JSON pointer with the fix: a curve name that does not exist (with "did you mean"), a key outside the hours 0..24, a value outside what the field takes (`sunIntensity` and `moonIntensity` from 0, `fogDensity` 0..10, `skyExposure` 0..16, `cloudCoverage` and `skyStars` 0..1), an event outside 0..24, and anything the game's reader refuses. Warnings: keys that are not in order of hour (the game sorts them) and a curve whose value at hour 0 differs from the one at hour 24, so the day jumps at midnight. `project.validate` is stricter than the loader: a value outside those ranges is an error even though the game would play it. A `TimeOfDay.cycle` that names a file that is not in the project is an error of the scene or prefab, like any missing asset; `project.graph` shows the file as `daycycle` and lists the scenes that use it.
+- `daycycle.create {path, preset?, overwrite?}` writes a document from a preset: `temperate` (default), `desert`, `arctic` or `alien`. It refuses to replace a file unless `overwrite` is true. Then set `TimeOfDay.cycle` to the path.
+- `timeofday.evaluate {entity?, time?}` gives what the scene's `TimeOfDay` (or `entity`) produces at an hour, with its latitude, day, `north` and `cycle`, without running the game and without changing anything: the sun and moon direction and elevation, the moon phase and age, `stars`, the sun and moon colour and intensity, `ambientLight`, `fogColor`, and `fogDensity`, `skyExposure` and `cloudCoverage` when the cycle draws them. The sun and moon intensities start from the Light of the `sun` and `moon` entities (the value at full day / full moon). To check a cycle, call it at 0, 6, 12, 18 and 21. A `sun` or `moon` entity without a directional Light is ignored, as in the game. A `cycle` that does not load is an error for this command, while the game logs a warning and plays the built-in day.
+
 ## Events
 
 Game events (`world.on("timeOfDay.hour", e => ...)`), all with data `{hour}`:
@@ -236,6 +243,7 @@ steps that read `weather_output`.
 
 ## Not here yet
 
-The editor's time panel, the JSON schema and project checks for `*.daycycle.json` and `*.weather.json` (and the editor's
-browser of weather states), the particles that fall with the weather, the roofs that keep them off, the ambience and the wet
-or snowy look of materials.
+The editor's time panel, an editor for `*.daycycle.json` (the project browser lists the files with their own badge but
+does not open them), the JSON schema and project checks for `*.weather.json` (and the editor's browser of weather
+states), the particles that fall with the weather, the roofs that keep them off, the ambience and the wet or snowy look
+of materials.
