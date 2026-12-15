@@ -33,6 +33,7 @@
 #include "fa/scene/water.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
+#include "water_ripples.h"
 
 namespace fa {
 class World;
@@ -40,9 +41,9 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the fourteen vec4 the file documents (fa_w0 .. fa_w13; fa_w9 ..
-// fa_w11 are the ocean's, fa_w12 the screen-space reflection's, fa_w13 the ocean's FFT detail).
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 14;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the fifteen vec4 the file documents (fa_w0 .. fa_w14; fa_w9 ..
+// fa_w11 are the ocean's, fa_w12 the screen-space reflection's, fa_w13 the ocean's FFT detail, fa_w14 the ripples').
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 15;
 // The rows after the five of the look (fa_w0 .. fa_w4): fa_w5 = absorption rgb and clarity, fa_w6 = shoreFoamWidth, refraction, caustics,
 // fa_w7 = the direction toward the sun (xyz), fa_w8 = the colour of the sun's light (rgb, times its intensity; black = no sun).
 inline constexpr int kWaterRowAbsorption = kWaterPackMaxVec4 + 5;
@@ -59,6 +60,9 @@ inline constexpr int kWaterRowReflect = kWaterPackMaxVec4 + 12;
 // The ocean's FFT detail (fa_w13, water_fft.glsl): x = the side of the tile in metres (0 = none), y = its texels, z = the steepness of its displacement,
 // w = the slope variance of its band. Renderer::Impl::plan_ocean_fft fills it (all zero until then: the ocean is the Gerstner sum alone).
 inline constexpr int kWaterRowOceanFft = kWaterPackMaxVec4 + 13;
+// The ripples (water_ripples.h, shaders/water_ripples.glsl; fa_w14): the corner of the region of the ripple image in the world's local metres (xz), its size
+// in metres and the strength of the ripples in the normal; w = 0 when nothing is bound.
+inline constexpr int kWaterRowRipples = kWaterPackMaxVec4 + 14;
 static_assert(kWaterBlockRows <= kMaterialBlockRows,
               "the material block of the water must fit the rows of a material block");
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
@@ -128,6 +132,8 @@ public:
         gpu::Device* device = nullptr;  // required
         float detail = 1.0f;            // QualityLimits.waterDetail
         int fftSize = 0;  // the texels of the ocean's FFT tile of this frame (ocean_fft.h), 0 = the frame makes none
+        bool ripples =
+            true;  // the quality draws the ripples (QualityLimits.waterDepth; Water.ripples is the surface's own switch)
         // The ocean reaches this far from the camera (metres, 3D: the camera's far plane seen along its corner rays) and only the nodes that
         // `viewProj` (z01 = the depth range of D3D and Metal) shows are made. hasFrustum false: every node in range.
         float farDistance = 1000.0f;
@@ -153,6 +159,12 @@ public:
     std::uint64_t ocean_patch_builds() const { return oceanPatchBuilds_; }
     // Nodes of the ocean the last gather() put in `out` (all oceans, all cameras of that call).
     std::size_t ocean_nodes() const { return oceanNodes_; }
+    // The ripples (water_ripples.h): the field of the frame (the first camera's gather steps it once per frame), whether it holds waves the
+    // water draws now (the image is uploaded and bound only then) and the image's texels.
+    const WaterRippleField& ripple_field() const { return ripples_; }
+    bool ripples_active() const { return ripplesOn_; }
+    // Splashes the bodies made in the last frame (tests).
+    int ripple_splashes() const { return rippleSplashes_; }
 
 private:
     struct Ribbon {
@@ -181,6 +193,8 @@ private:
                       const Mat4& matrix, float wavelength, float detail);
     void retire(std::unique_ptr<MeshAsset> mesh, std::uint64_t serial);
     void free_mesh(MeshAsset& mesh);
+    void step_ripples(const View& v, bool wanted);
+    void set_ripple_row(WaterDraw& d, const Water& w, const World& world) const;
 
     std::unordered_map<std::uint64_t, Ribbon> ribbons_;  // by the Water's Entity::bits()
     std::vector<Retired> retired_;
@@ -198,6 +212,12 @@ private:
     std::uint64_t ribbonBuilds_ = 0;
     std::uint64_t oceanPatchBuilds_ = 0;
     std::size_t oceanNodes_ = 0;
+    WaterRippleField ripples_;
+    WaterRippleSources rippleSources_;
+    WaterCache rippleCache_;
+    std::uint64_t rippleSerial_ = ~std::uint64_t(0);  // the frame the field was stepped in
+    bool ripplesOn_ = false;
+    int rippleSplashes_ = 0;
 };
 
 }  // namespace fa::render

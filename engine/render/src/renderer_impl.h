@@ -582,6 +582,7 @@ struct Renderer::Impl {
     std::vector<float>
         prevPalTexels;  // upload_prev_palettes' CPU copy of the palette image (the capacity stays from frame to frame)
     std::vector<float> skinPalTexels;  // the same for upload_skin_palettes
+    std::vector<float> rippleTexels;   // the same for upload_water_ripples
     // The game time (World::time, seconds) of the last frame that kept the histories (`clockCur`, the postSerial `clockFrame`) and of the one
     // before (`clockPrev`): what a material's vertex() sees as fa_time.x in the second run of the motion vectors.
     float clockPrev = 0.0f, clockCur = 0.0f;
@@ -625,6 +626,7 @@ struct Renderer::Impl {
     const std::vector<Mat4>& prev_palette(const DrawContext& ctx, const MeshItem& mi, int skin) const;
     void upload_prev_palettes(DrawContext& ctx);
     void upload_skin_palettes(DrawContext& ctx);
+    void upload_water_ripples(DrawContext& ctx);
     // Tests (renderer_test_access.h): called once per frame when everything is gathered and the passes are about to
     // run, so a test can change the world's resources (destroy a compute buffer) between the gather and the draw.
     std::function<void()> beforeFrameGraph;

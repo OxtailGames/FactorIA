@@ -197,8 +197,36 @@ both add the origin to the phases, in double, so when the floating origin rebase
 world has the same height before and after, and nothing jumps. The surface's own position is still a float in world metres: far away the vertices step by the float's spacing at that distance
 (1 cm at 100 km).
 
+## Ripples
+
+A body that touches a `Water` with `ripples` on (the default) leaves waves around it. The sources are the entities with a `RigidBody3D` that is not static (its enabled,
+non-trigger `Collider3D` gives the size: a box, sphere or capsule; a convex or mesh collider counts as the entity's scale) and the ones with a `CharacterController3D`. A body
+"touches" the surface while the surface height at its centre is within its half height of the centre (`water_sample_at`, waves included). Its speed is its position change over the
+engine clock, not the `RigidBody3D` velocity, so a body moved by a script counts too.
+
+- **Splash.** In the frame a body goes from above the surface to touching it (or the reverse, or through it) it pushes the field at its position: the push is `0.003 * (|vertical
+  speed| + 0.3 * |horizontal speed|)` (leaving counts 0.6 of that), at most 0.08, over a radius of 0.9 of the body's half width (0.25 m to 3 m).
+- **Wake.** While it keeps touching and moves, it pushes along the way it made that frame, up to 16 points, `0.06 * horizontal speed` plus `0.03 * vertical speed` per second.
+  A body at rest in the surface makes none.
+- **The field.** A height field of 128 x 128 cells of 25 cm (a 32 m square) around the camera, a damped wave equation stepped at a fixed 60 Hz of the engine clock (`World::time`),
+  at most 30 steps a frame: waves travel at about 3 m/s and lose about half their height in a second and a half, the border soaks them up and the field falls asleep when flat. It uses
+  no `rand()` and no wall clock: the same splashes and the same clock give the same field. The region is placed in ABSOLUTE metres and its corner is a multiple of 2 m: when the camera
+  moves the waves scroll by whole cells and stay where they are in the world, and a floating-origin rebase moves nothing.
+- **In the picture.** The field is an RGBA32F texture (a texel per cell: height and the two slopes, 256 KB) the water's fragment stage reads as the third material texture (view 8) and
+  `fa_w14` says where it is; the shader bends the normal by the slope (the lit colour, the reflection and the glint change) and fades the ripples out in the last 3 m of the region.
+  No vertex is displaced. The simulation is on the CPU on purpose: it runs the same on GL 3.3, GLES 3, WebGL 2, Direct3D 11 and Metal (a render-to-texture ping-pong would need float
+  colour targets that WebGL 2 and some GLES 3 phones do not have), and the tests check it without a GPU.
+- **Cost.** No drawn `Water` with `ripples` on: nothing runs. Some drawn water has it on but no body touches it: a pass over the entities with a `RigidBody3D` or a
+  `CharacterController3D` each frame (at most 256 near the region are looked at), no stepping, no upload and no texture bound. While the field holds waves: one step is about 16
+  thousand cells of arithmetic and the frame makes one 256 KB upload per camera that draws water.
+- **Quality.** The graphics presets without `waterDepth` (`low`) draw no ripples and simulate none; a GPU that cannot sample RGBA32F textures draws none.
+- **Visual only.** `water.sample`, `Buoyancy` and the physics never read the field: the surface the physics sees is still the waves alone.
+- **Limits.** One region exists, around the camera of the first job of the frame (a second camera, a render target or a CameraView shares it: where it looks away from the first camera's
+  32 m square it sees no ripples). Ripples are drawn on every `Water` with `ripples` on that the camera draws, even one at another height than the water the body touched, at the
+  position of the body.
+
 ## Not drawn yet
 
-Ripples and the camera under the surface (the look fields `underwaterColor`, `underwaterFogDensity` and
-`ripples` do nothing in the picture); reflections of the scene's meshes traced with rays and the water in ray
+The camera under the surface (the look fields `underwaterColor` and `underwaterFogDensity` do nothing in the picture);
+reflections of the scene's meshes traced with rays and the water in ray
 traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.

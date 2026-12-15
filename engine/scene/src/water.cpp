@@ -555,9 +555,15 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
             .field("underwaterFogDensity", &Water::underwaterFogDensity,
                    "Look: how thick that fog is, per metre, 0..5. Not drawn yet. Default 0.08.")
             .range(0, 5)
-            .field("ripples", &Water::ripples,
-                   "true (default): the water is to take ripples from bodies that touch it (nothing draws them "
-                   "yet). false = none.")
+            .field(
+                "ripples", &Water::ripples,
+                "true (default): bodies that enter, leave or move through the surface (a RigidBody3D with its "
+                "Collider3D, a "
+                "CharacterController3D; not triggers) leave ripples that bend the water's normal near them: a splash "
+                "at a crossing, stronger the faster the body goes, and a wake while it moves through the surface. "
+                "Only the picture changes: water.sample, Buoyancy and the physics do not see the ripples. The ripples "
+                "live in a 32 m square around the camera and are not drawn on the graphics presets without "
+                "waterDepth (low). false = this surface takes none.")
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
             .field("receiveShadows", &Water::receiveShadows,
