@@ -414,6 +414,10 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"rendering-billboards",
          "Rendering, part: Billboard, a Sprite drawn as a lit, shadow-casting quad in a 3D scene.", aud({kGameAi})},
+        {"rendering-3d-water",
+         "Rendering, part: how a 3D Water (plane, mesh, spline) is drawn: waves, colour, grid density, what is not "
+         "drawn yet.",
+         aud({kGameAi})},
         {"rendering-retro3d",
          "Rendering, part: the retro 3D look: vertex snapping, affine mapping, nearest filter, colour depth, linear "
          "fog.",

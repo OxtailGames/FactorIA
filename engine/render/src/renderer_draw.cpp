@@ -86,7 +86,7 @@ struct Renderer::Impl::PartDraw {
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
 struct Renderer::Impl::MaterialInputs {
-    float params[kMaxMaterialParams][4];
+    float params[kMaterialBlockRows][4];
     TextureAsset* textures[kMaxMaterialTextures]{};
     // A texture for the VERTEX stage's copy of a slot, where it differs from the fragment stage's (null = the same one). The terrain binds
     // its splat array to the fragment stage and the holes texture to the vertex stage of the same slot.
@@ -153,6 +153,7 @@ struct Renderer::Impl::DrawContext {
     std::vector<MeshItem> opaque, blended;
     ImpostorDraws impostorDraws;           // gather_meshes: what the MeshItems of the impostor cards point at
     std::deque<TerrainDraw> terrainDraws;  // gather_meshes: what the MeshItems of the terrains' nodes point at
+    std::deque<WaterDraw> waterDraws;      // gather_meshes: what the MeshItems of the Water surfaces point at
     std::vector<LightData> lights;
     // collect_decals: the decals of the view in drawing order, and every texture path the Decals of the world name (sorted, normalised).
     std::vector<DecalItem> decals;
@@ -1800,6 +1801,21 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         tv.albedoFormat = gpu.texture_format(gpu::PixelFormat::Rgba8);
         terrains.gather(tv, ctx.terrainDraws, meshes);
         meshBlended.resize(meshes.size(), 0);
+    }
+    // The Water surfaces (plane, spline and mesh shapes; renderer_water.h): blended items, sorted far to near with the other blended meshes.
+    if (mesh3d_on()) {
+        WaterRenderer::View wv;
+        wv.world = &world;
+        wv.scopeRoot = fr.scopeRoot;
+        if (masked) wv.drawn = [&](Entity e) { return fr.mask.draws(world, e); };
+        wv.assets = assets.get();
+        wv.camera = fr.cam.position;
+        wv.linear = fr.linear;
+        wv.serial = frameSerial;
+        wv.device = &gpu.device();
+        if (qualityOn) wv.detail = quality.waterDetail;
+        waters.gather(wv, ctx.waterDraws, meshes);
+        meshBlended.resize(meshes.size(), 1);  // every item the call appended is blended
     }
     const rjobs::Split meshSplit = rjobs::split(meshes.size(), kMeshGrain, kParallelMeshes);
     rjobs::run("render.mesh_frustum", meshSplit, [&](const jobs::Chunk& c) {
@@ -4046,6 +4062,11 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
         for (int i = 0; i < 2; ++i) in.textures[i] = mi.impostor->textures[i];
         return;
     }
+    if (mi.water) {  // a surface of a Water: the draw's block (renderer_water.h)
+        std::memset(in.params, 0, sizeof(in.params));
+        std::memcpy(in.params, mi.water->params, std::min(sizeof(in.params), sizeof(mi.water->params)));
+        return;
+    }
     if (mi.terrain) {  // a node of a terrain: the draw's block and textures (renderer_terrain.h)
         std::memset(in.params, 0, sizeof(in.params));
         std::memcpy(in.params, mi.terrain->params, std::min(sizeof(in.params), sizeof(mi.terrain->params)));
@@ -5088,7 +5109,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || !mi.mesh) continue;
+            if (mi.terrain || mi.impostor || mi.water || !mi.mesh) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -5965,7 +5986,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 MaterialInputs inputs{};
                 if (mi.material && mi.material->ok) {
                     material_inputs(mi, mi.material, inputs);
-                    if (!mi.terrain && !mi.impostor) count_material(mi.material);
+                    if (!mi.terrain && !mi.impostor && !mi.water) count_material(mi.material);
                 } else if (mi.material && std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(),
                                                     mi.material->path) == stats.materialFallbacks.end()) {
                     stats.materialFallbacks.push_back(mi.material->path);
@@ -6158,6 +6179,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         // Transmission (renderer_xmit.h): the opaque picture is finished here. The pass ends (the multisampled picture is resolved), the picture is
         // copied into the refraction atlas, and the pass goes on from what it stored (colour, depth, stencil LOAD): the blended meshes, which see
         // the atlas at view 28, then everything drawn after them. A copy that cannot be made leaves ctx.xmit.on off: the plain blend.
+        // The place for what the water does to what is under it (depth colour, refraction, caustics, the underwater view): the Water surfaces
+        // (MeshItem::water, renderer_water.h) are blended items of the list drawn after this point, so the opaque picture and its depth are
+        // finished here, and the copy below is what a water pass would read. Nothing of it is drawn yet: the surface shows its colour, the sky
+        // and the sun only.
         XmitImages xmitImages;
         if (mesh3d_on() && ctx.xmit.want) {
             cl.end_pass();

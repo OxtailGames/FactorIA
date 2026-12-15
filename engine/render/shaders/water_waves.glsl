@@ -16,6 +16,7 @@
 //       rest      the REST position of the surface point (x, z), world metres
 //       result    disp (x and z: the horizontal displacement, y: the height above the still level), slope (d height / d rest) and
 //                 jac (the sums the normal and the jacobian are made of); fa_water_normal() and fa_water_jacobian() read them.
+//     FaWaterSum fa_water_waves_n(vec2 rest, float t, int maxWaves)    the same with at most `maxWaves` waves (the first ones)
 // The surface point is vec3(rest.x + disp.x, level + disp.y, rest.y + disp.z) with level = fa_water_pack[0].w.
 
 @block fa_water_waves
@@ -33,12 +34,14 @@ struct FaWaterSum {
     vec3 jac;       // sums of Q A k d.x d.x sin, Q A k d.z d.z sin, Q A k d.x d.z sin
 };
 
-FaWaterSum fa_water_waves(vec2 rest, float t) {
+// The first `maxWaves` waves only (the fragment stage of a cheap quality tier: a wave is a sin and a cos).
+FaWaterSum fa_water_waves_n(vec2 rest, float t, int maxWaves) {
     FaWaterSum r;
     r.disp = vec3(0.0);
     r.slope = vec2(0.0);
     r.jac = vec3(0.0);
     int count = clamp(int(fa_water_pack[0].x), 0, FA_WATER_MAX_WAVES);
+    count = min(count, maxWaves);
     for (int i = 0; i < count; ++i) {
         vec4 a = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i];
         vec4 b = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i + 1];
@@ -57,6 +60,8 @@ FaWaterSum fa_water_waves(vec2 rest, float t) {
     }
     return r;
 }
+
+FaWaterSum fa_water_waves(vec2 rest, float t) { return fa_water_waves_n(rest, t, FA_WATER_MAX_WAVES); }
 
 // The unit normal of the surface (up on flat water).
 vec3 fa_water_normal(FaWaterSum w) {

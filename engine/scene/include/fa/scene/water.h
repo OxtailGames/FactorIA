@@ -20,7 +20,8 @@
 // p0 <- p - D(p0): the error after the 4 steps is at most choppiness^4 of the total displacement (about 6% at 0.5, 41% at 0.8: choppiness
 // near 1 is for the picture, not for buoyancy). The jacobian of the horizontal map is 1 on flat water, falls under 1 where the points
 // crowd (a crest about to break) and 0 when they meet: the foam term of the shaders. Waves live in WORLD space (not the entity's): two
-// lakes side by side have the same waves, and moving the entity moves the still level, not the pattern.
+// lakes side by side have the same waves, and moving the entity moves the still level, not the pattern. They are defined at the ABSOLUTE
+// position (World::origin() + the local one): water_sample_at shifts the phases by the origin, so a floating-origin rebase keeps the pattern.
 //
 // Determinism. Nothing here calls the C library's transcendentals: sin/cos/pow/exp are fa::det::f64 (docs/design/ARCHITECTURE.md,
 // "Determinism of the maths"), the phases are summed in double and the random numbers come from fa::Rng seeded by a hash of the
@@ -194,6 +195,12 @@ WaterSample water_waves_at_rest(const WaterWaveSet& set, float x0, float z0, dou
 // The surface at the WORLD point (x, z): kWaterInversionIterations fixed-point steps find the rest point that the waves carry to (x, z), then
 // water_waves_at_rest() answers for it. The same bits on every machine.
 WaterSample water_sample_waves(const WaterWaveSet& set, float x, float z, double time);
+
+// The same waves seen from a point (x, z) metres away: evaluating the result at a rest point p gives what `set` gives at p + (x, z). Only
+// the phases change (k d . (x, z) added in double and reduced to one turn), so a renderer can evaluate the waves at positions relative
+// to an anchor, and water_sample_at can put the waves in ABSOLUTE coordinates (World::origin() + the local position): a floating-origin
+// rebase does not move the pattern. (0, 0) and non-finite numbers return `set` unchanged.
+WaterWaveSet water_waves_shifted(const WaterWaveSet& set, double x, double z);
 
 // Writes the GPU layout documented at the top of this file; returns the floats written (4 + 8 * waves). Only the whole waves that fit in
 // `maxFloats` are written (the header says how many); 0 when not even the header fits.

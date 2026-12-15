@@ -416,6 +416,15 @@ std::vector<FeatureDef> build_table() {
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
+        {"water3d", "",
+         "The 3D water surface (the Water component of shape plane, spline or mesh; M109, "
+         "docs/rendering/RENDERING_3D_WATER.md): a grid, a ribbon along a Spline or a model, displaced in the vertex "
+         "shader by the Gerstner waves of the CPU model, shaded with the colour from the view angle, the sky and "
+         "probe reflection, the sun glint and foam, blended in the transparent phase of the mesh pass, and lit, "
+         "fogged and shadowed like a mesh. The grid density follows the quality's waterDetail. Every backend (the "
+         "waves are plain vertex and fragment shader maths: no compute, no extra textures). The shape ocean is not "
+         "drawn yet.",
+         nullptr},
         {"billboards", "",
          "Sprites in a 3D scene (Billboard on the entity of a Sprite; M109): the sprite is a quad with an alpha cutout "
          "drawn through the mesh pipeline, so the 3D Lights light it, the meshes hide it by depth and its alpha shape "
@@ -713,6 +722,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"occlusionGpu", Feature::Terrain},
     {"terrain", Feature::Terrain},
     {"foliage", Feature::Terrain},
+    {"water3d", Feature::Mesh3D},
     {"ssao", Feature::PostFx3D},
     {"ssr", Feature::PostFx3D},
     {"temporalAA", Feature::PostFx3D},

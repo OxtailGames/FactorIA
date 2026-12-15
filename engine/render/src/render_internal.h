@@ -645,6 +645,9 @@ class Assets;
 constexpr int kMaxMaterialParams = 16,
               kMaxMaterialTextures =
                   4;  // each a vec4 of the fa_material block (fa/tooling/shaders.h kMaterialMaxParams)
+// The rows (vec4) of the material block a draw uploads: a custom material fills the first kMaxMaterialParams, a built-in program with a
+// bigger block (the 3D water: the wave pack, renderer_water.h) up to this many.
+constexpr int kMaterialBlockRows = 80;
 // Where a material's uniform blocks and textures sit. The engine's own programs use the slots below the first one; the
 // twin's reflection says what a program declares, and a draw binds only that. The uniform block slots are the same for
 // both kinds (fa_material_vs in the vertex stage, fa_material in the fragment stage); the generator writes these

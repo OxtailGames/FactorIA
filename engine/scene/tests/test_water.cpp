@@ -691,6 +691,45 @@ TEST_CASE("water: waves move the surface with the engine clock, the same on a re
           water_sample_at(w, {3.0f, 0.0f, 4.0f}, &cache)->height);
 }
 
+TEST_CASE("water: a floating-origin rebase does not move the waves, they live in absolute coordinates") {
+    if (!mesh3d()) return;
+    World w;
+    REQUIRE(load(w, R"({"id":"lake","components":{"Transform":{"position":[0,1,0]},
+        "Water":{"size":[400,400],"waveHeight":1.2,"waveLength":9,"seed":3,"choppiness":0.4,"waveCount":5}}})"));
+    w.advance_clock(1.25);
+    WaterCache cache;
+    // sample points on a few spots; after the rebase the same absolute spot has the local position old - offset
+    const Vec3 offset{1024.0f * 1000.0f, 0.0f, -512.0f * 333.0f};
+    std::vector<Vec3> spots{{8.0f, 0.0f, 4.0f}, {-20.0f, 0.5f, 31.0f}, {100.0f, 2.0f, -60.0f}};
+    std::vector<WaterSample> before;
+    for (const Vec3& p : spots) {
+        const auto s = water_sample_at(w, p, &cache);
+        REQUIRE(s.has_value());
+        before.push_back(*s);
+    }
+    CHECK(before[0].height != before[1].height);  // the sea is not flat, the check means something
+    w.rebase(offset);
+    CHECK(w.origin().x == doctest::Approx(double(offset.x)));
+    for (std::size_t i = 0; i < spots.size(); ++i) {
+        const auto s = water_sample_at(w, spots[i] - offset, &cache);
+        REQUIRE(s.has_value());
+        CHECK(s->height == doctest::Approx(before[i].height).epsilon(1e-3).scale(1.0));
+        CHECK(s->displacement.x == doctest::Approx(before[i].displacement.x).epsilon(1e-3).scale(1.0));
+        CHECK(s->normal.y == doctest::Approx(before[i].normal.y).epsilon(1e-3));
+    }
+    // and back
+    w.rebase({-offset.x, -offset.y, -offset.z});
+    CHECK(water_sample_at(w, spots[1], &cache)->height == doctest::Approx(before[1].height).epsilon(1e-3).scale(1.0));
+    // water_waves_shifted is the same sum at a shifted rest point
+    const WaterWaveSet set =
+        water_wave_set(*w.get<Water>(w.find_by_id("lake")), scene_wind_field(w.settings(), w.time()));
+    const WaterWaveSet moved = water_waves_shifted(set, 1.0e6, -2.5e5);
+    const double t = w.time();
+    CHECK(water_waves_at_rest(moved, 3.0f, 4.0f, t).height ==
+          doctest::Approx(water_waves_at_rest(set, 1.0e6f + 3.0f, -2.5e5f + 4.0f, t).height).epsilon(1e-3).scale(1.0));
+    CHECK(water_waves_shifted(set, 0.0, 0.0).waves[0].phase == set.waves[0].phase);
+}
+
 TEST_CASE("water: a river covers a strip along its spline and flows along it") {
     if (!mesh3d()) return;
     World w;

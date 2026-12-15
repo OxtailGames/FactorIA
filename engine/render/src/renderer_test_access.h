@@ -25,6 +25,7 @@ class RtScene;
 class RtEffects;
 class RtGiProbes;
 class RtDenoiser;
+class WaterRenderer;
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -94,6 +95,8 @@ struct RendererTestAccess {
     static int hiz_reduces(Renderer& r);
     // M79 P1s: the ray tracing scene (rt_scene.h); null before init.
     static render::RtScene* rt_scene(Renderer& r);
+    // M109 W1: the 3D water renderer (renderer_water.h: the ribbons it built, the memory it holds); null before init.
+    static render::WaterRenderer* waters(Renderer& r);
     // M79-P2a-1: the shaders and images of the ray traced effects (rt_effect.h); null before init.
     static render::RtEffects* rt_effects(Renderer& r);
     // M79-P4a: the GI probes updated by rays (rt_gi.h); null before init.
