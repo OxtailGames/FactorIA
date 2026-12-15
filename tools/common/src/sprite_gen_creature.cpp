@@ -60,7 +60,7 @@ SpriteMade make(const SpriteInput& in) {
             for (int x = 0; x < n; ++x) {
                 if (m.grid.at(x, y) < 0) continue;
                 int touching = 0;
-                for (const auto [dx, dy] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
+                for (const auto& [dx, dy] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
                     touching += m.grid.at(x + dx, y + dy) >= 0;
                 if (touching <= 1) cut.push_back(std::size_t(y) * n + x);
             }
