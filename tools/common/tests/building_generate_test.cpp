@@ -317,7 +317,7 @@ TEST_CASE("building.street: it bakes each document, and a second run replaces th
     CHECK(read_all(p.file(kSceneFile)) != before);
 }
 
-TEST_CASE("building.street: an existing parent keeps its place and loses its children; a tight bend skips lots") {
+TEST_CASE("building.street: an existing parent keeps its place and its other children; a tight bend skips lots") {
     BuildingProject p;
     add_road(p, R"({"closed":true,"width":6,"points":[
         {"position":[20,0,0],"mode":"bezier","tangentIn":[0,0,-11.046],"tangentOut":[0,0,11.046]},
@@ -335,14 +335,120 @@ TEST_CASE("building.street: an existing parent keeps its place and loses its chi
     const Json r = p.ok("building.street", args);
     CHECK(r["parent"]["created"] == false);
     CHECK(r["parent"]["id"] == "town");
-    CHECK(r["lots"]["replaced"] == 1);
+    CHECK(r["lots"]["replaced"] == 0);  // "Old" is not one of the street's lots: it stays, and the result says so
+    CHECK(has(r["warnings"].dump(), "old"));
     const int cells = int(125.66 / 13.0);
     CHECK(r["lots"]["count"].get<int>() < 2 * cells);
     CHECK(r["lots"]["skippedOverlap"].get<int>() + r["lots"]["skippedRoad"].get<int>() > 0);
     CHECK(has(r.dump(), "inside of a bend"));
     const Json after = scene_of(p);
-    CHECK(count_named(after["entities"], "Old") == 0);
+    CHECK(count_named(after["entities"], "Old") == 1);
     CHECK(after["entities"].size() == 3);  // camera, road, town: no new parent
+
+    // a second run replaces the lots (town_l<n>, town_r<n>) and still keeps "Old"
+    const Json again = p.ok("building.street", args);
+    CHECK(again["lots"]["replaced"] == r["lots"]["count"]);
+    const Json final = scene_of(p);
+    const Json* town = find_named(final["entities"], "Town");
+    REQUIRE(town);
+    CHECK((*town)["children"].size() == 1 + r["lots"]["count"].get<std::size_t>());
+    CHECK(count_named(final["entities"], "Old") == 1);
+}
+
+TEST_CASE("building.street: a parent that is a level root loses none of its children") {
+    BuildingProject p;
+    add_road(p);
+    auto scene = scene_of(p);
+    scene["entities"].push_back(Json::object(
+        {{"id", "level"},
+         {"name", "Level"},
+         {"children",
+          Json::array(
+              {Json::object({{"id", "hero"}, {"name", "Hero"}}),
+               Json::object({{"id", "l1"},
+                             {"name", "Tree"},
+                             {"children", Json::array({Json::object({{"id", "leaf"}, {"name", "Leaf"}})})}})})}}));
+    std::ofstream(p.file(kSceneFile), std::ios::binary | std::ios::trunc) << scene.dump(2);
+    Json args = street_args();
+    args["parent"] = "Level";
+    const Json r = p.ok("building.street", args);
+    CHECK(r["lots"]["replaced"] == 0);
+    const Json after = scene_of(p);
+    CHECK(count_named(after["entities"], "Hero") == 1);
+    CHECK(count_named(after["entities"], "Leaf") == 1);
+    CHECK((*find_named(after["entities"], "Level"))["children"].size() == 2 + r["lots"]["count"].get<std::size_t>());
+}
+
+TEST_CASE("building.street: two streets that share a folder do not overwrite each other; fewer variants leave stale "
+          "documents") {
+    BuildingProject p;
+    add_road(p);
+    Json args = street_args();
+    args["parent"] = "Houses A";  // slug houses_a
+    const Json first = p.ok("building.street", args);
+    CHECK(first["stale"].empty());
+    const std::string doc = first["documents"][0]["path"].get<std::string>();
+    const std::string before = read_all(p.file(doc));
+    // another parent with the same slug and no `folder`: refused, nothing changes
+    args["parent"] = "houses-a";
+    const std::string sceneBefore = read_all(p.file(kSceneFile));
+    CommandResult clash = p.call("building.street", args);
+    CHECK_FALSE(clash.ok);
+    CHECK(has(clash.error.dump(), "folder"));
+    CHECK(read_all(p.file(doc)) == before);
+    CHECK(read_all(p.file(kSceneFile)) == sceneBefore);
+    args["folder"] = "assets/models/main_road_b";
+    p.ok("building.street", args);
+    CHECK(read_all(p.file(doc)) == before);
+
+    // the same street with fewer variants: the documents of the later variants are listed, not deleted
+    args = street_args();
+    args["parent"] = "Houses A";
+    args["variants"] = 1;
+    const Json fewer = p.ok("building.street", args);
+    CHECK(fewer["stale"].size() >= 2);
+    for (const Json& s : fewer["stale"]) CHECK(stdfs::exists(p.file(s["path"].get<std::string>())));
+    CHECK(has(fewer["warnings"].dump(), "stale"));
+}
+
+TEST_CASE("building.street: dryRun reports an existing .glb that no document made, and a closed that is not a bool") {
+    BuildingProject p;
+    add_road(p);
+    Json args = street_args();
+    args["bake"] = true;
+    args["dryRun"] = true;
+    const Json dry = p.ok("building.street", args);
+    const std::string glb = dry["documents"][0]["output"].get<std::string>();
+    stdfs::create_directories(p.file(glb).parent_path());
+    std::ofstream(p.file(glb), std::ios::binary) << "not a model";
+    CommandResult r = p.call("building.street", args);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "overwrite"));
+    args["overwrite"] = true;
+    p.ok("building.street", args);
+
+    BuildingProject q;
+    add_road(
+        q,
+        R"({"closed":"yes","width":6,"points":[{"position":[0,0,0],"mode":"corner"},{"position":[100,0,0],"mode":"corner"}]})");
+    CommandResult c = q.call("building.street", street_args());
+    CHECK_FALSE(c.ok);
+    CHECK(has(c.error.dump(), "closed"));
+}
+
+TEST_CASE("building.street: a fractional seed is refused, and an empty parent is the default name and folder") {
+    BuildingProject p;
+    add_road(p);
+    Json args = street_args();
+    args["seed"] = 1.5;
+    CommandResult r = p.call("building.street", args);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "/seed"));
+    args = street_args();
+    args["parent"] = "";
+    const Json ok = p.ok("building.street", args);
+    CHECK(ok["parent"]["name"] == "Main Road_street");
+    CHECK(has(ok["documents"][0]["path"].get<std::string>(), "assets/models/main_road_street/"));
 }
 
 TEST_CASE("building.street: dryRun writes nothing") {

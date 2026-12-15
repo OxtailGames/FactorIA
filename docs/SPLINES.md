@@ -153,7 +153,7 @@ foliage and paints a layer along the band, and `terrain.remove_spline` gives the
 
 `building.street` lines a Spline with buildings, the way a road gets its houses. Unlike the read commands above it WRITES: model
 documents under `assets/models/<parent>/` (baked to `.glb` files) and the scene file you name. Run it once, look at the scene, and run
-it again with other numbers: the lots are replaced, never piled up.
+it again with other numbers: the lots of the earlier run are replaced, never piled up.
 
 `building.street {"scene": "scenes/main.scene.json", "spline": "road", "side": "both", "lotWidth": 12, "lotDepth": 16, "setback": 2,
 "gap": 1, "floors": [2, 4], "roofs": ["gabled", "hipped"], "variants": 4, "seed": 7}`
@@ -165,7 +165,8 @@ it again with other numbers: the lots are replaced, never piled up.
   clear). `minLength` above 0 adds one narrower lot in the stretch left at the end of an open spline when that stretch is at least that
   long; a closed spline has no such end. The spline must be a 3D one: the lots lie in its x, z plane at the height of the curve.
 - Bends. A rectangle is straight, so on the inside of a tight bend neighbouring lots would run into each other, or into the road. A lot
-  that overlaps (by more than 2 cm) a lot placed before it, or whose corner is nearer to the curve than 95 % of half the road's width,
+  that overlaps (by more than 2 cm) a lot placed before it, or whose corner, centre or middle of an edge is nearer to the curve (in the x, z
+  plane) than 95 % of half the road's width,
   is left out and counted in the result (`lots.skippedOverlap`, `lots.skippedRoad`). The street keeps its rhythm: nothing moves to fill
   the gap. The order is the left side first, each side along the curve, so on a bend the first lot stays and the ones it covers go.
 - The buildings. `variants` building documents (1 to 24) are drawn from `seed` like `model.variants` does: `floors` (a number or
@@ -173,14 +174,23 @@ it again with other numbers: the lots are replaced, never piled up.
   the variant its own seed picks. A building is `margin` metres (default 1) smaller than its lot on every side, with its door on the
   wall that faces the road. `building` holds the settings of `building.generate` that every building shares (`wallThickness`,
   `windowWidth`, `materials`, `wallMaterial`...). The narrower last lot has its own documents (`<parent>_end_v1`...).
-- The scene. The entities go under the entity named `parent` (default `<spline name>_street`): a new one placed right after the
-  spline's entity with a copy of its Transform, so the lots follow the spline whatever its entity does, or the existing one, whose
-  CHILDREN ARE ALL REPLACED (its own Transform and components stay). Each lot is an entity with a Transform (position, yaw) and a
-  MeshRenderer of its building's `.glb`; ids are `<parent id>_l<n>` and `_r<n>`. Running the command again with the same arguments gives
-  the same scene file; a different `seed`, size or side gives another street under the same parent.
+- The scene. The entities go under the entity named `parent` (default `<spline name>_street`, also when `parent` is empty): a new one
+  placed right after the spline's entity with a copy of its Transform at that moment, so the street is posed where the spline was when
+  the command ran; the copy is static, and moving the parent afterwards moves all the lots. Or the existing one, where only the
+  children named `<parent id>_l<n>` and `_r<n>` (the lots of an earlier run) are replaced: any other child, such as the contents of a
+  level, stays and is listed in `warnings`; its own Transform and components stay too. Each lot is an entity with a Transform (position,
+  yaw) and a MeshRenderer of its building's `.glb`; ids are `<parent id>_l<n>` and `_r<n>`. Running the command again with the same
+  arguments gives the same scene file; a different `seed`, size or side gives another street under the same parent.
+- The files. Each document says which street wrote it (`<scene>#<parent id>`, in its `doc` text). A document of the folder that another
+  street wrote, or that building.street did not write, is an error that suggests `folder` (so "Main Road" and "main-road", which share a
+  folder name, do not overwrite each other); `overwrite: true` replaces it. When a later run makes fewer documents (fewer `variants`, no
+  end lot), the documents of the earlier run stay where they are and the result lists them in `stale` (with their `.glb`): delete them
+  by hand if you do not need them.
 - Checks. Every argument is checked before anything is written (errors carry a JSON pointer such as `/lotWidth`, and a misspelt spline
   or scene gets "did you mean"); `dryRun: true` reports what would be written and writes nothing. The documents are written first, then
-  baked, and the scene last, so a failed bake leaves the scene as it was. `bake: false` skips the bake (the lots then show no mesh until
+  baked, and the scene last, so a failed bake leaves the scene as it was. The rules about files that already exist (another street's
+  documents, a `.glb` that no model document made, without `overwrite`) are checked first and `dryRun` reports them too.
+  `seed` is a whole number, and the Spline's `closed` a true or false. `bake: false` skips the bake (the lots then show no mesh until
   `model.bake` runs).
 
 The lots themselves are the pure function `building_lots` (`fa/scene/model_modifiers.h`): the same spline and parameters always give

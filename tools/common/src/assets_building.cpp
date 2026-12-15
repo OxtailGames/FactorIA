@@ -3,12 +3,15 @@
 // from the same document and model.edit / the editor change them without touching the node.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <filesystem>
 #include <format>
 #include <map>
 #include <optional>
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/serialize.h"
@@ -192,6 +195,37 @@ Json transform_of(const Json& e) {
     return e["components"]["Transform"];
 }
 
+// True when `id` is `<parentId>_l<n>` or `_r<n>` (the ids building.street gives its lots, with the `_<k>` that fresh_id adds when
+// the id was taken).
+bool is_street_lot_id(const std::string& id, const std::string& parentId) {
+    if (id.size() < parentId.size() + 3 || id.compare(0, parentId.size(), parentId) != 0) return false;
+    std::size_t i = parentId.size();
+    if (id[i] != '_' || (id[i + 1] != 'l' && id[i + 1] != 'r')) return false;
+    i += 2;
+    auto digits = [&] {
+        const std::size_t from = i;
+        while (i < id.size() && id[i] >= '0' && id[i] <= '9') ++i;
+        return i > from;
+    };
+    if (!digits()) return false;
+    if (i == id.size()) return true;
+    if (id[i++] != '_') return false;
+    return digits() && i == id.size();
+}
+
+constexpr const char* kStreetOwnerOpen = "(building.street, parent ";
+
+// The street ("<scene>#<parent id>") that wrote a model document, from its `doc` text; nothing for any other document.
+std::optional<std::string> street_owner_of(const Json& doc) {
+    if (!doc.is_object() || !doc.contains("doc") || !doc["doc"].is_string()) return std::nullopt;
+    const std::string text = doc["doc"].get<std::string>();
+    const std::size_t at = text.find(kStreetOwnerOpen);
+    const std::size_t close = text.rfind(").");
+    if (at == std::string::npos || close == std::string::npos || close < at + std::strlen(kStreetOwnerOpen))
+        return std::nullopt;
+    return text.substr(at + std::strlen(kStreetOwnerOpen), close - at - std::strlen(kStreetOwnerOpen));
+}
+
 bool contains_entity(const Json& root, const Json* target) {
     if (&root == target) return true;
     if (root.is_object() && root.contains("children") && root["children"].is_array())
@@ -267,8 +301,14 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
         street_bad("/variants", "expected one whole number.",
                    std::format("Between 1 and {}; each variant is one building document.", kModelVariantsMax));
     const int variantCount = variantsArg.first;
-    lp.seed = std::uint32_t(
-        street_number(a, "seed", 1, 0, 4294967295.0, "Any whole number: the same seed gives the same street."));
+    {
+        const double seed =
+            street_number(a, "seed", 1, 0, 4294967295.0, "Any whole number: the same seed gives the same street.");
+        if (seed != std::floor(seed))
+            street_bad("/seed", std::format("expected a whole number, got {}.", describe_json_value(a["seed"])),
+                       "Any whole number from 0 to 4294967295: the same seed gives the same street.");
+        lp.seed = std::uint32_t(seed);
+    }
     std::vector<std::string> roofs = {"gabled", "hipped"};
     if (a.contains("roofs") && !a["roofs"].is_null()) {
         const std::vector<std::string> kinds = {"flat", "gabled", "shed", "hipped"};
@@ -392,6 +432,11 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
             sc.contains("space") && sc["space"].is_string() && to_lower(sc["space"].get<std::string>()) == "2d"
                 ? SplineSpace::Space2D
                 : SplineSpace::Space3D;
+        if (sc.contains("closed") && !sc["closed"].is_boolean())
+            fail("invalid_argument",
+                 "building.street /spline: Spline/closed of '" + splineArg + "' is " +
+                     describe_json_value(sc["closed"]) + ", not true or false.",
+                 "Fix it in the scene file: \"closed\": true joins the last point to the first.");
         const SplineCurve curve =
             build_spline_curve(spline_points_from_json(pts, width), sc.value("closed", false), space, up);
         auto lots = building_lots(curve, lp);
@@ -403,19 +448,17 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                              splineArg, curve.length, lots->skippedOverlap, lots->skippedRoad),
                  "Make `lotWidth` and `lotDepth` smaller, use `side` \"left\" or \"right\", or lengthen the spline.");
         // ---- the parent
-        const std::string slug = [&] {
-            std::string s = tooling_detail::slugify(a.contains("parent") && a["parent"].is_string()
-                                                        ? a["parent"].get<std::string>()
-                                                        : (splineName.empty() ? splineId : splineName) + "_street",
-                                                    '_');
-            return s.empty() ? std::string("street") : s;
-        }();
+        if (a.contains("parent") && !a["parent"].is_null() && !a["parent"].is_string())
+            street_bad("/parent", "expected the name of the entity the lots go under.", "For example \"main_street\".");
+        // An empty `parent` is the same as none: the entity name and the folder name both come from the default.
         const std::string parentName =
             a.contains("parent") && a["parent"].is_string() && !a["parent"].get<std::string>().empty()
                 ? a["parent"].get<std::string>()
                 : (splineName.empty() ? splineId : splineName) + "_street";
-        if (a.contains("parent") && !a["parent"].is_string())
-            street_bad("/parent", "expected the name of the entity the lots go under.", "For example \"main_street\".");
+        const std::string slug = [&] {
+            std::string s = tooling_detail::slugify(parentName, '_');
+            return s.empty() ? std::string("street") : s;
+        }();
         Json* parent = nullptr;
         std::size_t parentCount = 0;
         each_entity(scene["entities"], [&](Json& list, std::size_t i) {
@@ -428,19 +471,40 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
             street_bad("/parent", std::format("{} entities are named '{}'.", parentCount, parentName),
                        "Give `parent` a name that only one entity has, or none (a new one is made).");
         if (parent && (parent == splineEntity || contains_entity(*parent, splineEntity)))
-            street_bad("/parent",
-                       "'" + parentName + "' is the spline's own entity or holds it: its children are replaced.",
+            street_bad("/parent", "'" + parentName + "' is the spline's own entity or holds it.",
                        "Name another entity, or leave `parent` out: the default is a sibling of the spline.");
         std::vector<std::string> warnings;
         std::set<std::string> usedIds;
         collect_ids(scene["entities"], usedIds);
         std::size_t replaced = 0;
+        Json keptChildren = Json::array();  // the children of an existing parent that are not lots of this street
+        const std::string ownPrefix = parent && !json_id(*parent).empty() ? json_id(*parent) : std::string();
         if (parent) {
             if (parent->contains("children") && (*parent)["children"].is_array()) {
-                replaced = (*parent)["children"].size();
-                std::set<std::string> gone;
-                collect_ids((*parent)["children"], gone);
-                for (const std::string& g : gone) usedIds.erase(g);
+                std::vector<std::string> keptNames;
+                for (const Json& c : (*parent)["children"]) {
+                    if (!ownPrefix.empty() && is_street_lot_id(json_id(c), ownPrefix)) {
+                        ++replaced;
+                        std::set<std::string> gone;
+                        collect_ids(Json::array({c}), gone);
+                        for (const std::string& g : gone) usedIds.erase(g);
+                    } else {
+                        keptChildren.push_back(c);
+                        const std::string label = !json_id(c).empty() ? json_id(c) : json_name(c);
+                        keptNames.push_back(label.empty() ? std::string("(unnamed)") : label);
+                    }
+                }
+                if (!keptNames.empty()) {
+                    const std::size_t shown = std::min<std::size_t>(keptNames.size(), 8);
+                    warnings.push_back(std::format(
+                        "'{}' has {} child(ren) that are not lots of this street ({}{}); they were kept and only the "
+                        "lots named {}_l<n> and {}_r<n> were replaced.",
+                        parentName, keptNames.size(),
+                        join(std::vector<std::string>(keptNames.begin(), keptNames.begin() + std::ptrdiff_t(shown)),
+                             ", "),
+                        keptNames.size() > shown ? ", ..." : "", ownPrefix.empty() ? "<id>" : ownPrefix,
+                        ownPrefix.empty() ? "<id>" : ownPrefix));
+                }
             }
             if (transform_of(*parent) != transform_of(*splineEntity))
                 warnings.push_back("The entity '" + parentName +
@@ -465,6 +529,7 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                            "For example \"assets/models/main_street\". Leave it out to use assets/models/<parent>.");
             folder = *norm;
         }
+        const std::string owner = sceneRel + "#" + parentId;  // written in every document this street makes
         std::vector<double> widths;  // the sizes of lot there are (the full width, and a narrower last lot)
         std::vector<int> lotClass;
         for (const BuildingLot& l : lots->lots) {
@@ -497,10 +562,11 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
             s["door"] = 2;
             Json node, knobs;
             building_node(s, Json(roofs), node, knobs);
-            Json doc = Json::object({{"format", kModelDocFormat},
-                                     {"doc", "A building of the street " + slug + " (building.street)."},
-                                     {"nodes", Json::array({node})},
-                                     {"knobs", knobs}});
+            Json doc =
+                Json::object({{"format", kModelDocFormat},
+                              {"doc", "A building of the street " + slug + " " + kStreetOwnerOpen + owner + ")."},
+                              {"nodes", Json::array({node})},
+                              {"knobs", knobs}});
             if (settings.contains("materials")) doc["materials"] = settings["materials"];
             std::vector<ModelIssue> issues;
             auto check = parse_model_doc(doc, "the building", &issues);
@@ -598,7 +664,8 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                 "bake is false: the .glb files are not made until model.bake runs, so the lots show no mesh yet.");
 
         if (parent) {
-            (*parent)["children"] = kids;
+            for (const Json& k : kids) keptChildren.push_back(k);
+            (*parent)["children"] = keptChildren;
         } else {
             Json p = Json::object({{"id", parentId}, {"name", parentName}});
             if (const Json t = transform_of(*splineEntity); !t.is_null())
@@ -616,11 +683,80 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                                          {"variant", p.variant + 1}}));
         Json ids = Json::array();
         for (const Json& k : kids) ids.push_back(json_id(k));
+        // Checks that need the disk, before anything is written (and by dryRun too): another street's documents, and an
+        // existing .glb that no model document made.
+        std::set<std::string> plannedPaths;
+        for (const Planned& p : planned) plannedPaths.insert(p.rel);
+        for (const Planned& p : planned) {
+            const stdfs::path file = project_file(projectDir, p.rel);
+            std::error_code ec;
+            if (!overwrite && stdfs::exists(file, ec)) {
+                const auto existing = tooling_detail::read_file(file);
+                std::optional<std::string> by;
+                if (existing)
+                    if (auto j = parse_json(*existing, p.rel); j.ok()) by = street_owner_of(*j);
+                if (!by || *by != owner)
+                    fail("invalid_argument",
+                         "building.street: '" + p.rel + "' already exists and " +
+                             (by ? "belongs to the street '" + *by + "', not to '" + owner + "'."
+                                 : std::string("was not made by building.street.")),
+                         "Pass `folder` with another folder under assets/ (for example \"assets/models/" + slug +
+                             "_2\"), or `overwrite: true` to replace the document.");
+            }
+            if (bake && !overwrite) {
+                auto outPath = project_write_path(projectDir, p.output);
+                if (outPath.ok() && stdfs::exists(*outPath, ec)) {
+                    ProjectRootGuard root(projectDir);
+                    const Json recipe = recipe_of(assets::entry(p.output));
+                    if (recipe.is_null() || recipe.value("command", std::string()) != "model.bake")
+                        fail("failed", "'" + p.output + "' already exists and was not baked by a model document.",
+                             "Pass overwrite: true to replace it, or set `folder` to another folder under assets/.");
+                }
+            }
+        }
+        // Documents of an earlier run of this street that this one no longer makes (it had more variants, or an end lot).
+        Json stale = Json::array();
+        {
+            std::error_code ec;
+            std::vector<std::string> found;
+            for (stdfs::directory_iterator it(project_file(projectDir, folder), ec), end; !ec && it != end;
+                 it.increment(ec)) {
+                const std::u8string u8 = it->path().filename().u8string();
+                const std::string name(u8.begin(), u8.end());
+                const std::string suffix = kModelDocSuffix;
+                if (name.size() <= suffix.size() ||
+                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+                    continue;
+                if (!starts_with(name, slug + "_v") && !starts_with(name, slug + "_end_v")) continue;
+                const std::string rel = folder + "/" + name;
+                if (plannedPaths.count(rel)) continue;
+                const auto text = tooling_detail::read_file(it->path());
+                if (!text) continue;
+                auto j = parse_json(*text, rel);
+                if (!j.ok() || street_owner_of(*j) != std::optional<std::string>(owner)) continue;
+                found.push_back(rel);
+            }
+            std::sort(found.begin(), found.end());
+            for (const std::string& rel : found) {
+                Json entry = Json::object({{"path", rel}});
+                if (auto d = parse_model_doc(
+                        *parse_json(*tooling_detail::read_file(project_file(projectDir, rel)), rel), rel);
+                    d.ok())
+                    entry["output"] = model_document_output(*d, rel);
+                stale.push_back(std::move(entry));
+            }
+            if (!stale.empty())
+                warnings.push_back(std::format(
+                    "{} document(s) of an earlier run of this street are no longer used (listed in `stale`, with their "
+                    ".glb files): they are left in place; delete them if you do not need them.",
+                    stale.size()));
+        }
         if (!dryRun) {
             for (const Planned& p : planned) {
                 std::string err;
                 if (!tooling_detail::write_file(project_write_file(projectDir, p.rel), dump_json(p.json), &err))
-                    fail("failed", "Cannot write '" + p.rel + "': " + err, "Check that the folder is writable.");
+                    fail("failed", "Cannot write '" + p.rel + "': " + err,
+                         "Check that the folder is writable and that the file is not open in another program.");
             }
             if (bake)
                 for (const Planned& p : planned) {
@@ -648,6 +784,7 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                                     {"skippedRoad", lots->skippedRoad}})},
              {"variants", nV},
              {"documents", docs},
+             {"stale", stale},
              {"entities", ids}});
         if (!warnings.empty()) result["warnings"] = warnings;
         result["nextSteps"] =
@@ -755,15 +892,21 @@ void register_building_commands(CommandRegistry& registry, const std::string& pr
         "`gap` metres apart. A lot that would overlap another on the inside of a bend, or stand on the road, is left "
         "out. Each lot gets a building drawn from `variants` model documents (`floors`, `roofs`, `roofPitch`, `seed`), "
         "baked to .glb under `folder`, its door facing the road, and an entity under the entity `parent` (default "
-        "<spline>_street), whose children are all replaced when it exists. `dryRun` checks and writes nothing. "
+        "<spline>_street); when it exists only its children named <id>_l<n> and <id>_r<n> are replaced, any other "
+        "child "
+        "is kept and listed in `warnings`. `dryRun` checks and writes nothing. "
         "Details: "
         "docs/SPLINES.md, \"A street of buildings\"." FA_COMMAND_DETAILS
         " `minLength` > 0 adds one narrower lot in the stretch left at the end of an open road when it is at least "
         "that long. The lots take the variant their own seed picks, and a building is `margin` metres smaller than its "
         "lot on every side; `building` holds the settings of building.generate that every building shares "
         "(wallThickness, windowWidth, materials, wallMaterial...). A new parent is placed next to the Spline's entity "
-        "with its Transform, so running the command again with the same arguments gives the same scene and a changed "
-        "`seed` or size gives another street. Every lot is an entity with a Transform (position, yaw) and a "
+        "with a copy of its Transform, so the street is posed where the spline was when it was made and the parent "
+        "moves the lots afterwards (the copy does not follow the spline). Running the command again with the same "
+        "arguments gives the same scene and a changed `seed` or size gives another street. Documents are named "
+        "<parent>_v<n>.model.json and record their street: a document of another street in the same folder is an "
+        "error (give `folder`), and documents of an earlier run with more `variants` stay and are listed in `stale`. "
+        "Every lot is an entity with a Transform (position, yaw) and a "
         "MeshRenderer. The spline must be a 3D one; lots lie in its x, z plane at its height. Nothing is written when "
         "an argument or a document is invalid. Example: "
         "{\"scene\":\"scenes/main.scene.json\",\"spline\":\"road\",\"side\":\"both\",\"lotWidth\":12,"
@@ -773,8 +916,9 @@ void register_building_commands(CommandRegistry& registry, const std::string& pr
          prop("string",
               "The scene file to edit, project-relative, ending in .scene.json, for example scenes/main.scene.json.")},
         {"spline", prop("string", "The id or the name of the entity that has the Spline (the road).")},
-        {"parent", prop("string", "Name of the entity the lots go under. Default <spline name>_street. An existing one "
-                                  "has its children replaced.")},
+        {"parent", prop("string", "Name of the entity the lots go under. Default <spline name>_street (also "
+                                  "for \"\"). An existing one keeps its children, except its lots of an earlier run "
+                                  "(<id>_l<n>, <id>_r<n>), which are replaced.")},
         {"side", prop("string", "left, right or both, looking along the spline. Default both.")},
         {"lotWidth", prop("number", "Metres of a lot along the road (3 to 200). Default 12.")},
         {"lotDepth", prop("number", "Metres of a lot away from the road (3 to 200). Default 16.")},
@@ -805,8 +949,8 @@ void register_building_commands(CommandRegistry& registry, const std::string& pr
                "windowHeight, sillHeight, floorHeight, windowSpacing, doorWidth, doorHeight, blindChance, floorSlabs, "
                "materials and the *Material keys."}})},
         {"folder", prop("string", "Where the model documents go, under assets/. Default assets/models/<parent>.")},
-        {"overwrite",
-         prop("boolean", "Replace a .glb at an output path that these documents did not make. Default false.")},
+        {"overwrite", prop("boolean", "Replace a .glb at an output path that these documents did not make, and "
+                                      "documents of another street. Default false.")},
         {"bake", prop("boolean", "Bake the documents to .glb files. Default true.")},
         {"dryRun", prop("boolean", "Check and report; write nothing. Default false.")},
     });
