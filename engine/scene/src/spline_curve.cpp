@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <utility>
 
 #include "fa/core/det_math.h"
 #include "fa/scene/spline.h"
@@ -64,7 +65,8 @@ V safe_div(V v, double d) { return d > kTinyLength ? v / d : V{}; }
 // The centripetal Catmull-Rom tangents (in the units of the span's parameter interval) at P1 and P2 for the span P1 -> P2 with the
 // neighbours P0 and P3 (alpha = 0.5: the knot step is the square root of the distance).
 void centripetal_tangents(V p0, V p1, V p2, V p3, V& m1, V& m2) {
-    const double t01 = std::sqrt(length_of(p1 - p0)), t12 = std::sqrt(length_of(p2 - p1)), t23 = std::sqrt(length_of(p3 - p2));
+    const double t01 = std::sqrt(length_of(p1 - p0)), t12 = std::sqrt(length_of(p2 - p1)),
+                 t23 = std::sqrt(length_of(p3 - p2));
     m1 = (safe_div(p1 - p0, t01) - safe_div(p2 - p0, t01 + t12) + safe_div(p2 - p1, t12)) * t12;
     m2 = (safe_div(p2 - p1, t12) - safe_div(p3 - p1, t12 + t23) + safe_div(p3 - p2, t23)) * t12;
 }
@@ -96,10 +98,53 @@ V start_up(V tangent, V ref) {
     return V{0.0, 1.0, 0.0};
 }
 
+constexpr std::uint32_t kBoxLeafPieces = 16;  // pieces in a leaf of the box tree
+
+// The box tree over the pieces of the table (piece k = table[k] .. table[k + 1]): halves of the piece range, down to leaves of
+// kBoxLeafPieces. Children are made after their parent, so the root is 0 and no child is 0.
+void build_boxes(SplineCurve& c) {
+    c.boxes.clear();
+    if (c.table.size() < 2) return;
+    struct Job {
+        std::uint32_t node, first, count;
+    };
+    const std::uint32_t pieces = std::uint32_t(c.table.size() - 1);
+    c.boxes.reserve(std::size_t(pieces / (kBoxLeafPieces / 2)) + 2);
+    c.boxes.emplace_back();
+    std::vector<Job> stack{{0, 0, pieces}};
+    while (!stack.empty()) {
+        const Job j = stack.back();
+        stack.pop_back();
+        SplineBox box;
+        box.first = j.first;
+        box.count = j.count;
+        for (int a = 0; a < 3; ++a) {
+            box.min[a] = std::numeric_limits<double>::infinity();
+            box.max[a] = -box.min[a];
+        }
+        for (std::uint32_t k = j.first; k <= j.first + j.count; ++k)
+            for (int a = 0; a < 3; ++a) {
+                box.min[a] = std::min(box.min[a], c.table[k].pos[a]);
+                box.max[a] = std::max(box.max[a], c.table[k].pos[a]);
+            }
+        if (j.count > kBoxLeafPieces) {
+            const std::uint32_t half = j.count / 2;
+            box.left = std::uint32_t(c.boxes.size());
+            c.boxes.emplace_back();
+            box.right = std::uint32_t(c.boxes.size());
+            c.boxes.emplace_back();
+            stack.push_back({box.left, j.first, half});
+            stack.push_back({box.right, j.first + half, j.count - half});
+        }
+        c.boxes[j.node] = box;
+    }
+}
+
 }  // namespace
 
 SplineCurve build_spline_curve(const Spline& spline) {
-    return build_spline_curve(spline_points_from_json(spline.points, spline.width), spline.closed, spline.space, spline.up);
+    return build_spline_curve(spline_points_from_json(spline.points, spline.width), spline.closed, spline.space,
+                              spline.up);
 }
 
 SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool closed, SplineSpace space, Vec3 upIn) {
@@ -158,7 +203,13 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
         sp.width0 = c.points[a].width;
         sp.width1 = c.points[b].width;
         const double poly = length_of(h1 - p1) + length_of(h2 - h1) + length_of(p2 - h2);
-        pieces[s] = int(std::clamp(std::ceil(poly / 0.25), 8.0, 256.0));
+        // the turning of the control polygon bounds the turning of the curve: one piece per 0.02 radians of it, and one per 0.25 m
+        auto angle_between = [](V a, V b) {
+            if (!(length_of(a) > kTinyLength) || !(length_of(b) > kTinyLength)) return 0.0;
+            return det::f64::atan2(length_of(cross(a, b)), dot(a, b));
+        };
+        const double turn = angle_between(h1 - p1, h2 - h1) + angle_between(h2 - h1, p2 - h2);
+        pieces[s] = int(std::clamp(std::max(std::ceil(poly / 0.25), std::ceil(turn / 0.02)), 8.0, 256.0));
     }
 
     // the table: positions and arc lengths
@@ -249,6 +300,7 @@ SplineCurve build_spline_curve(const std::vector<SplinePoint>& pointsIn, bool cl
         c.table[k].tangent = to_vec3(tan[k]);
         c.table[k].up = to_vec3(up[k]);
     }
+    build_boxes(c);
     return c;
 }
 
@@ -369,7 +421,57 @@ std::vector<SplineSample> spline_samples_uniform(const SplineCurve& c, double st
     return out;
 }
 
-SplineNearest spline_nearest(const SplineCurve& c, Vec3 point) {
+namespace {
+
+// The closest point of the piece k (a chord of the table) to q, as (squared distance, u in 0..1 along the chord).
+struct PieceHit {
+    double sq;
+    double u;
+};
+PieceHit piece_hit(const SplineCurve& c, std::size_t k, V q) {
+    const V a = to_v(c.table[k].pos), b = to_v(c.table[k + 1].pos);
+    const V ab = b - a;
+    const double l2 = dot(ab, ab);
+    const double u = l2 > 1e-24 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0.0;
+    const V d = q - (a + ab * u);
+    return {dot(d, d), u};
+}
+
+double box_sq(const SplineBox& b, V q) {
+    const double p[3] = {q.x, q.y, q.z};
+    double sq = 0.0;
+    for (int a = 0; a < 3; ++a) {
+        const double d = p[a] < b.min[a] ? b.min[a] - p[a] : (p[a] > b.max[a] ? p[a] - b.max[a] : 0.0);
+        sq += d * d;
+    }
+    return sq;
+}
+
+// The pieces whose distance range meets [dMin, dMax]: [kLo, kHi] (inclusive).
+void window_pieces(const SplineCurve& c, double dMin, double dMax, std::size_t& kLo, std::size_t& kHi) {
+    const std::size_t last = c.table.size() - 1;  // the number of pieces
+    auto first_above = [&](double d) {            // first entry with dist > d
+        std::size_t lo = 0, hi = c.table.size();
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            if (c.table[mid].dist > d)
+                hi = mid;
+            else
+                lo = mid + 1;
+        }
+        return lo;
+    };
+    const std::size_t a = first_above(dMin);  // piece a - 1 holds dMin
+    kLo = a == 0 ? 0 : a - 1;
+    if (kLo >= last) kLo = last - 1;
+    const std::size_t b = first_above(dMax);
+    kHi = b == 0 ? 0 : b - 1;
+    if (kHi >= last) kHi = last - 1;
+    if (kHi < kLo) kHi = kLo;
+}
+
+// The shared body of spline_nearest and spline_nearest_scan: `tree` false scans every piece of the window.
+SplineNearest nearest_impl(const SplineCurve& c, Vec3 point, double dMin, double dMax, bool tree) {
     SplineNearest r;
     const V q = to_v(flat(c, point));
     if (c.table.empty()) {
@@ -378,42 +480,101 @@ SplineNearest spline_nearest(const SplineCurve& c, Vec3 point) {
         r.squaredDistance = dot(d, d);
         return r;
     }
-    // scan every piece of the table (as a chord) for the best one
-    const std::size_t pieces = c.table.size() - 1;
-    std::size_t bestK = 0;
+    if (!(dMin == dMin)) dMin = 0.0;
+    if (!(dMax == dMax)) dMax = c.length;
+    if (dMin > dMax) std::swap(dMin, dMax);
+    dMin = std::clamp(dMin, 0.0, c.length);
+    dMax = std::clamp(dMax, 0.0, c.length);
+    std::size_t kLo = 0, kHi = 0;
+    window_pieces(c, dMin, dMax, kLo, kHi);
+
+    std::size_t bestK = kLo;
     double bestSq = std::numeric_limits<double>::infinity(), bestU = 0.0;
-    for (std::size_t k = 0; k < pieces; ++k) {
-        const V a = to_v(c.table[k].pos), b = to_v(c.table[k + 1].pos);
-        const V ab = b - a;
-        const double l2 = dot(ab, ab);
-        const double u = l2 > 1e-24 ? std::clamp(dot(q - a, ab) / l2, 0.0, 1.0) : 0.0;
-        const V d = q - (a + ab * u);
-        const double sq = dot(d, d);
-        if (sq < bestSq) {
-            bestSq = sq;
+    auto consider = [&](std::size_t k) {
+        const PieceHit h = piece_hit(c, k, q);
+        if (h.sq < bestSq || (h.sq == bestSq && k < bestK)) {
+            bestSq = h.sq;
             bestK = k;
-            bestU = u;
+            bestU = h.u;
+        }
+    };
+    if (!tree || c.boxes.empty()) {
+        for (std::size_t k = kLo; k <= kHi; ++k) consider(k);
+    } else {
+        std::uint32_t stack[64];
+        int top = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            const SplineBox& n = c.boxes[stack[--top]];
+            if (n.first > kHi || std::size_t(n.first) + n.count <= kLo) continue;  // outside the window
+            if (box_sq(n, q) > bestSq) continue;  // equal boxes are visited, so the first of equal pieces wins
+            if (n.left == 0) {
+                const std::size_t from = std::max<std::size_t>(n.first, kLo);
+                const std::size_t to = std::min<std::size_t>(std::size_t(n.first) + n.count - 1, kHi);
+                for (std::size_t k = from; k <= to; ++k) consider(k);
+                continue;
+            }
+            // the nearer child is popped first
+            const std::uint32_t l = n.left, rr = n.right;
+            if (box_sq(c.boxes[l], q) <= box_sq(c.boxes[rr], q)) {
+                stack[top++] = rr;
+                stack[top++] = l;
+            } else {
+                stack[top++] = l;
+                stack[top++] = rr;
+            }
         }
     }
-    // refine on the curve inside that piece (ternary search), and keep the best of it, its ends and the chord's closest point
+    // refine on the curve inside that piece (ternary search), and keep the best of it, its ends and the chord's closest point;
+    // the window cuts the piece when it ends inside it
     const SplineTableEntry& e0 = c.table[bestK];
     const SplineTableEntry& e1 = c.table[bestK + 1];
     const SplineSpan& sp = c.spans[e0.span];
     const double t0 = e0.t, t1 = e1.span == e0.span ? e1.t : 1.0;
+    const double den = e1.dist - e0.dist;
+    const double fMin = den > 1e-15 ? std::clamp((dMin - e0.dist) / den, 0.0, 1.0) : 0.0;
+    const double fMax = den > 1e-15 ? std::clamp((dMax - e0.dist) / den, 0.0, 1.0) : 1.0;
     auto sq_at = [&](double f) {
         const V d = q - bezier(sp, t0 + f * (t1 - t0));
         return dot(d, d);
     };
-    double lo = 0.0, hi = 1.0;
-    for (int i = 0; i < 40; ++i) {
-        const double m1 = lo + (hi - lo) / 3.0, m2 = hi - (hi - lo) / 3.0;
-        if (sq_at(m1) <= sq_at(m2))
-            hi = m2;
-        else
-            lo = m1;
+    // Newton's method on the derivative of the squared distance, from the chord's closest point (a piece is nearly straight, so
+    // two or three steps are exact to the last digits); where the second derivative is not positive, a ternary search instead
+    double bestF = std::clamp(bestU, fMin, fMax);
+    bool newton = true;
+    for (int i = 0; i < 6 && newton; ++i) {
+        const double t = t0 + bestF * (t1 - t0), w = t1 - t0;
+        const V diff = bezier(sp, t) - q;
+        const V d1 = bezier_derivative(sp, t) * w;
+        const double u = 1.0 - t;
+        const V d2 = ((to_v(sp.c2) - to_v(sp.c1) * 2.0 + to_v(sp.p0)) * u +
+                      (to_v(sp.p3) - to_v(sp.c2) * 2.0 + to_v(sp.c1)) * t) *
+                     (6.0 * w * w);
+        const double g = dot(diff, d1), h = dot(d1, d1) + dot(diff, d2);
+        if (!(h > 1e-18)) {
+            newton = false;
+            break;
+        }
+        const double next = std::clamp(bestF - g / h, fMin, fMax);
+        if (std::fabs(next - bestF) < 1e-13) {
+            bestF = next;
+            break;
+        }
+        bestF = next;
     }
-    double bestF = 0.5 * (lo + hi), best = sq_at(bestF);
-    for (double f : {0.0, 1.0, bestU}) {
+    if (!newton) {
+        double lo = fMin, hi = fMax;
+        for (int i = 0; i < 40; ++i) {
+            const double m1 = lo + (hi - lo) / 3.0, m2 = hi - (hi - lo) / 3.0;
+            if (sq_at(m1) <= sq_at(m2))
+                hi = m2;
+            else
+                lo = m1;
+        }
+        bestF = 0.5 * (lo + hi);
+    }
+    double best = sq_at(bestF);
+    for (double f : {fMin, fMax, std::clamp(bestU, fMin, fMax)}) {
         const double s = sq_at(f);
         if (s < best) {
             best = s;
@@ -425,6 +586,36 @@ SplineNearest spline_nearest(const SplineCurve& c, Vec3 point) {
     r.position = to_vec3(bezier(sp, t0 + bestF * (t1 - t0)));
     r.squaredDistance = best;
     return r;
+}
+
+}  // namespace
+
+SplineNearest spline_nearest(const SplineCurve& c, Vec3 point) { return nearest_impl(c, point, 0.0, c.length, true); }
+
+SplineNearest spline_nearest(const SplineCurve& c, Vec3 point, double dMin, double dMax) {
+    return nearest_impl(c, point, dMin, dMax, true);
+}
+
+SplineNearest spline_nearest_scan(const SplineCurve& c, Vec3 point, double dMin, double dMax) {
+    return nearest_impl(c, point, dMin, dMax, false);
+}
+
+SplineSample transform_spline_sample(const SplineSample& s, const Mat4& m) {
+    SplineSample out = s;
+    out.position = m.transform_point(s.position);
+    auto dir = [&](Vec3 d) {
+        const Vec3 t = m.transform_dir(d);
+        const float l = length(t);
+        return l > 1e-12f ? t / l : d;
+    };
+    out.tangent = dir(s.tangent);
+    out.up = dir(s.up);
+    out.right = dir(s.right);
+    return out;
+}
+
+SplineSample spline_sample_world(const SplineCurve& c, const Mat4& m, double distance) {
+    return transform_spline_sample(spline_sample(c, distance), m);
 }
 
 SplineBounds spline_bounds(const SplineCurve& c) {

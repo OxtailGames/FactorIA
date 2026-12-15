@@ -3,7 +3,10 @@
 // determinism.
 #include <doctest.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -149,7 +152,9 @@ TEST_CASE("spline: a bad spline in a scene file is reported with the pointer of 
 }
 
 TEST_CASE("spline_problems: teaching messages with a JSON pointer") {
-    CHECK(spline_problems(Json::parse(R"([{"position":[0,0,0]},{"position":[1,2,3],"roll":15,"width":2,"mode":"corner"}])")).empty());
+    CHECK(spline_problems(
+              Json::parse(R"([{"position":[0,0,0]},{"position":[1,2,3],"roll":15,"width":2,"mode":"corner"}])"))
+              .empty());
     CHECK(spline_problems(Json::parse(R"([])")).empty());
 
     SUBCASE("not a list") {
@@ -214,7 +219,9 @@ TEST_CASE("spline_problems: teaching messages with a JSON pointer") {
 
 TEST_CASE("spline: points are read with their defaults and a wrong entry is skipped, never a crash") {
     const std::vector<SplinePoint> pts = spline_points_from_json(
-        Json::parse(R"([{"position":[1,2]}, 5, {"mode":"corner"}, {"position":[0,0,0],"roll":"x","width":3,"mode":"?"}])"), 7.0f);
+        Json::parse(
+            R"([{"position":[1,2]}, 5, {"mode":"corner"}, {"position":[0,0,0],"roll":"x","width":3,"mode":"?"}])"),
+        7.0f);
     REQUIRE(pts.size() == 2);
     CHECK(pts[0].position.z == 0.0f);
     CHECK(pts[0].width == 7.0f);
@@ -241,7 +248,8 @@ TEST_CASE("spline: a straight line has exactly its length, and distances give po
     CHECK(spline_sample(c, -5.0).distance == 0.0);
     CHECK(dist3(spline_sample(c, std::nan("")).position, {0, 0, 0}) < 1e-5f);
     // smooth points on a straight line stay straight, and uneven spacing does not overshoot
-    const SplineCurve s = curve_of(R"([{"position":[0,0,0]},{"position":[1,0,0]},{"position":[11,0,0]},{"position":[12,0,0]}])");
+    const SplineCurve s =
+        curve_of(R"([{"position":[0,0,0]},{"position":[1,0,0]},{"position":[11,0,0]},{"position":[12,0,0]}])");
     CHECK(spline_length(s) == doctest::Approx(12.0).epsilon(1e-6));
     for (double d = 0; d <= 12.0; d += 0.37) {
         const SplineSample q = spline_sample(s, d);
@@ -309,7 +317,8 @@ TEST_CASE("spline: Bezier handles are honoured, corners are exactly straight, sm
 }
 
 TEST_CASE("spline: the nearest point is the global minimum") {
-    const SplineCurve line = curve_of(R"([{"position":[0,0,0],"mode":"corner"},{"position":[10,0,0],"mode":"corner"}])");
+    const SplineCurve line =
+        curve_of(R"([{"position":[0,0,0],"mode":"corner"},{"position":[10,0,0],"mode":"corner"}])");
     const SplineNearest n = spline_nearest(line, {4, 3, 0});
     CHECK(n.distance == doctest::Approx(4.0).epsilon(1e-6));
     CHECK(dist3(n.position, {4, 0, 0}) < 1e-4f);
@@ -318,10 +327,12 @@ TEST_CASE("spline: the nearest point is the global minimum") {
     CHECK(spline_nearest(line, {50, 1, 0}).distance == doctest::Approx(10.0));
 
     // an S-curve whose branches come close: the answer matches a brute-force scan, for points all around it
-    const SplineCurve s = curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]},{"position":[10,8,0]},{"position":[0,8,0]},
+    const SplineCurve s =
+        curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]},{"position":[10,8,0]},{"position":[0,8,0]},
                                        {"position":[0,16,0]},{"position":[10,16,3]}])");
     const std::vector<SplineSample> dense = spline_samples_uniform(s, 0.002);
-    for (const Vec3 q : {Vec3{5, 4, 0}, Vec3{12, 4, 0}, Vec3{-3, 12, 1}, Vec3{5, 20, 0}, Vec3{5, 8, 0}, Vec3{10, 4, 0}, Vec3{1, 1, 1}}) {
+    for (const Vec3 q : {Vec3{5, 4, 0}, Vec3{12, 4, 0}, Vec3{-3, 12, 1}, Vec3{5, 20, 0}, Vec3{5, 8, 0}, Vec3{10, 4, 0},
+                         Vec3{1, 1, 1}}) {
         double brute = 1e30;
         for (const SplineSample& d : dense) brute = std::min(brute, double(length_sq(d.position - q)));
         const SplineNearest r = spline_nearest(s, q);
@@ -357,8 +368,8 @@ TEST_CASE("spline: the frame does not flip on a helix or in a vertical loop, and
     std::string helix = "[";
     for (int i = 0; i <= 64; ++i) {
         const double a = 6.283185307179586 * i / 16.0;  // 4 turns, 16 points a turn
-        helix += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," + std::to_string(5.0 * std::sin(a)) +
-                 "," + std::to_string(0.4 * a) + "]}";
+        helix += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," +
+                 std::to_string(5.0 * std::sin(a)) + "," + std::to_string(0.4 * a) + "]}";
     }
     helix += "]";
     check_frames(curve_of(helix.c_str()), 0.1, 0.999f);
@@ -366,8 +377,8 @@ TEST_CASE("spline: the frame does not flip on a helix or in a vertical loop, and
     std::string vertical = "[";
     for (int i = 0; i <= 64; ++i) {
         const double a = 6.283185307179586 * i / 16.0;
-        vertical += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," + std::to_string(0.4 * a) + "," +
-                    std::to_string(5.0 * std::sin(a)) + "]}";
+        vertical += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," +
+                    std::to_string(0.4 * a) + "," + std::to_string(5.0 * std::sin(a)) + "]}";
     }
     vertical += "]";
     check_frames(curve_of(vertical.c_str()), 0.1, 0.999f);
@@ -375,8 +386,8 @@ TEST_CASE("spline: the frame does not flip on a helix or in a vertical loop, and
     std::string loop = "[";
     for (int i = 0; i <= 24; ++i) {
         const double a = 6.283185307179586 * i / 16.0 - 1.5707963267948966;
-        loop += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," + std::to_string(5.0 * std::sin(a)) +
-                ",0]}";
+        loop += std::string(i ? "," : "") + "{\"position\":[" + std::to_string(5.0 * std::cos(a)) + "," +
+                std::to_string(5.0 * std::sin(a)) + ",0]}";
     }
     loop += "]";
     check_frames(curve_of(loop.c_str(), false, SplineSpace::Space3D, {0, 0, 1}), 0.1, 0.999f);
@@ -388,14 +399,16 @@ TEST_CASE("spline: the frame does not flip on a helix or in a vertical loop, and
 }
 
 TEST_CASE("spline: the road stays level on a hill and roll banks it") {
-    const SplineCurve hill = curve_of(R"([{"position":[0,0,0]},{"position":[10,2,0]},{"position":[20,6,0]},{"position":[30,6,0]}])");
+    const SplineCurve hill =
+        curve_of(R"([{"position":[0,0,0]},{"position":[10,2,0]},{"position":[20,6,0]},{"position":[30,6,0]}])");
     for (double d = 0; d < spline_length(hill); d += 1.0) {
         const SplineSample q = spline_sample(hill, d);
         CHECK(std::fabs(q.right.y) < 1e-4f);  // no roll: the right vector is level
         CHECK(q.up.y > 0.5f);
     }
     // roll from 0 to 90 degrees along +X: at the end up has turned towards `right` (+Z)
-    const SplineCurve c = curve_of(R"([{"position":[0,0,0],"mode":"corner","roll":0},{"position":[10,0,0],"mode":"corner","roll":90}])");
+    const SplineCurve c =
+        curve_of(R"([{"position":[0,0,0],"mode":"corner","roll":0},{"position":[10,0,0],"mode":"corner","roll":90}])");
     const SplineSample start = spline_sample(c, 0.0), mid = spline_sample(c, 5.0), end = spline_sample(c, 10.0);
     CHECK(start.roll == 0.0f);
     CHECK(mid.roll == doctest::Approx(45.0f));
@@ -406,7 +419,8 @@ TEST_CASE("spline: the road stays level on a hill and roll banks it") {
     CHECK(dist3(end.right, {0, -1, 0}) < 1e-4f);
     CHECK(mid.up.y == doctest::Approx(0.7071f).epsilon(1e-3));
     // width: the spline's default, or the point's own, interpolated in distance
-    const SplineCurve w = curve_of(R"([{"position":[0,0,0],"mode":"corner","width":2},{"position":[10,0,0],"mode":"corner"}])");
+    const SplineCurve w =
+        curve_of(R"([{"position":[0,0,0],"mode":"corner","width":2},{"position":[10,0,0],"mode":"corner"}])");
     CHECK(spline_sample(w, 0.0).width == doctest::Approx(2.0f));
     CHECK(spline_sample(w, 5.0).width == doctest::Approx(3.0f));
     CHECK(spline_sample(w, 10.0).width == doctest::Approx(4.0f));
@@ -414,7 +428,8 @@ TEST_CASE("spline: the road stays level on a hill and roll banks it") {
 
 TEST_CASE("spline: a closed loop wraps its distances and its frame meets at the seam") {
     const SplineCurve sq = curve_of(R"([{"position":[0,0,0],"mode":"corner"},{"position":[10,0,0],"mode":"corner"},
-                                        {"position":[10,0,10],"mode":"corner"},{"position":[0,0,10],"mode":"corner"}])", true);
+                                        {"position":[10,0,10],"mode":"corner"},{"position":[0,0,10],"mode":"corner"}])",
+                                    true);
     CHECK(spline_length(sq) == doctest::Approx(40.0));
     CHECK(dist3(spline_sample(sq, 45.0).position, spline_sample(sq, 5.0).position) < 1e-4f);
     CHECK(dist3(spline_sample(sq, -5.0).position, spline_sample(sq, 35.0).position) < 1e-4f);
@@ -424,8 +439,10 @@ TEST_CASE("spline: a closed loop wraps its distances and its frame meets at the 
     // the last piece joins the first
     CHECK(dist3(spline_sample(sq, 39.999).position, {0, 0, 0}) < 1e-2f);
     // a twisted, tilted loop: the frame at the end of the loop equals the one at the start (the residual twist is spread out)
-    const SplineCurve tilt = curve_of(R"([{"position":[0,0,0]},{"position":[8,3,1]},{"position":[10,6,9]},{"position":[2,2,12]},
-                                          {"position":[-4,5,6]}])", true, SplineSpace::Space3D, {0.3f, 1, 0.1f});
+    const SplineCurve tilt =
+        curve_of(R"([{"position":[0,0,0]},{"position":[8,3,1]},{"position":[10,6,9]},{"position":[2,2,12]},
+                                          {"position":[-4,5,6]}])",
+                 true, SplineSpace::Space3D, {0.3f, 1, 0.1f});
     const double len = spline_length(tilt);
     const SplineSample a = spline_sample(tilt, 1e-6), b = spline_sample(tilt, len - 1e-6);
     CHECK(dist3(a.position, b.position) < 1e-3f);
@@ -456,8 +473,9 @@ TEST_CASE("spline: uniform samples include the end of an open curve and are boun
 }
 
 TEST_CASE("spline: a 2D curve stays in the XY plane") {
-    const SplineCurve c = curve_of(R"([{"position":[0,0,5]},{"position":[10,4,-7]},{"position":[20,0,9]},{"position":[30,5,3]}])", false,
-                                   SplineSpace::Space2D);
+    const SplineCurve c =
+        curve_of(R"([{"position":[0,0,5]},{"position":[10,4,-7]},{"position":[20,0,9]},{"position":[30,5,3]}])", false,
+                 SplineSpace::Space2D);
     CHECK(c.twoD);
     for (const SplineSample& q : spline_samples_uniform(c, 0.5)) {
         REQUIRE(finite(q));
@@ -469,7 +487,8 @@ TEST_CASE("spline: a 2D curve stays in the XY plane") {
         CHECK(dot(q.right, q.tangent) == doctest::Approx(0.0).scale(1.0).epsilon(1e-4));
     }
     // the right of a line along +X is -Y
-    const SplineCurve line = curve_of(R"([{"position":[0,0,3],"mode":"corner"},{"position":[10,0,3],"mode":"corner"}])", false, SplineSpace::Space2D);
+    const SplineCurve line = curve_of(R"([{"position":[0,0,3],"mode":"corner"},{"position":[10,0,3],"mode":"corner"}])",
+                                      false, SplineSpace::Space2D);
     CHECK(dist3(spline_sample(line, 5.0).right, {0, -1, 0}) < 1e-5f);
     CHECK(spline_length(line) == doctest::Approx(10.0));
     // the query point's z does not count
@@ -512,7 +531,8 @@ TEST_CASE("spline: degenerate curves give defined results, never NaN") {
     }
 
     // coincident points, a zero-length span in the middle, everything in one place
-    const SplineCurve dup = curve_of(R"([{"position":[0,0,0]},{"position":[5,0,0]},{"position":[5,0,0]},{"position":[10,0,0]}])");
+    const SplineCurve dup =
+        curve_of(R"([{"position":[0,0,0]},{"position":[5,0,0]},{"position":[5,0,0]},{"position":[10,0,0]}])");
     CHECK(spline_length(dup) == doctest::Approx(10.0).epsilon(1e-3));
     for (double d = -1; d < 12; d += 0.5) CHECK(finite(spline_sample(dup, d)));
     const SplineCurve same = curve_of(R"([{"position":[2,2,2]},{"position":[2,2,2]},{"position":[2,2,2]}])");
@@ -534,11 +554,13 @@ TEST_CASE("spline: degenerate curves give defined results, never NaN") {
     CHECK(finite(spline_sample(loop, 1e300)));
     CHECK(finite(spline_sample(loop, INFINITY)));
     // a zero reference up
-    CHECK(finite(spline_sample(curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]}])", false, SplineSpace::Space3D, {0, 0, 0}), 3.0)));
+    CHECK(finite(spline_sample(
+        curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]}])", false, SplineSpace::Space3D, {0, 0, 0}), 3.0)));
 }
 
 TEST_CASE("spline: the same input gives bit-identical curves and samples") {
-    const char* pts = R"([{"position":[0,0,0],"roll":5},{"position":[8,3,1],"mode":"bezier","tangentIn":[-2,0,0],"tangentOut":[2,1,0]},
+    const char* pts =
+        R"([{"position":[0,0,0],"roll":5},{"position":[8,3,1],"mode":"bezier","tangentIn":[-2,0,0],"tangentOut":[2,1,0]},
                           {"position":[10,6,9],"width":2},{"position":[2,2,12],"mode":"corner"},{"position":[-4,5,6]}])";
     const SplineCurve a = curve_of(pts, true), b = curve_of(pts, true);
     REQUIRE(a.table.size() == b.table.size());
@@ -559,4 +581,150 @@ TEST_CASE("spline: the same input gives bit-identical curves and samples") {
     const SplineCurve c = build_spline_curve(comp);
     CHECK(c.length == a.length);
     CHECK(c.table.size() == a.table.size());
+}
+
+namespace {
+
+// A deterministic stream of numbers in [0, 1) (no rand(): the test must give the same points everywhere).
+struct Lcg {
+    std::uint64_t s = 0x9e3779b97f4a7c15ull;
+    double next() {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        return double(s >> 11) / double(1ull << 53);
+    }
+};
+
+std::string wiggly_points(int n) {
+    Lcg r;
+    std::string out = "[";
+    for (int i = 0; i < n; ++i) {
+        if (i) out += ",";
+        out += "{\"position\":[" + std::to_string(i * 3.0 + r.next() * 4.0) + "," + std::to_string(r.next() * 20.0) +
+               "," + std::to_string(r.next() * 30.0 - 15.0) + "]}";
+    }
+    return out + "]";
+}
+
+void fnv(std::uint64_t& h, const void* data, std::size_t n) {
+    const unsigned char* b = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "spline_nearest: the box tree gives what a scan of the whole table gives, also in a window and on closed curves") {
+    for (bool closed : {false, true}) {
+        const SplineCurve c = curve_of(wiggly_points(40).c_str(), closed);
+        REQUIRE(c.table.size() > 1000);
+        CHECK_FALSE(c.boxes.empty());
+        Lcg r;
+        for (int i = 0; i < 400; ++i) {
+            const Vec3 q{float(r.next() * 140.0 - 10.0), float(r.next() * 40.0 - 10.0), float(r.next() * 60.0 - 30.0)};
+            const SplineNearest a = spline_nearest(c, q);
+            const SplineNearest b = spline_nearest_scan(c, q, 0.0, c.length);
+            CHECK(a.distance == b.distance);
+            CHECK(a.squaredDistance == b.squaredDistance);
+            CHECK(a.position == b.position);
+            // a window
+            const double d0 = r.next() * c.length, d1 = r.next() * c.length;
+            const SplineNearest w = spline_nearest(c, q, d0, d1);
+            const SplineNearest ws = spline_nearest_scan(c, q, d0, d1);
+            CHECK(w.distance == ws.distance);
+            CHECK(w.squaredDistance == ws.squaredDistance);
+            CHECK(w.distance >= std::min(d0, d1) - 1e-9);
+            CHECK(w.distance <= std::max(d0, d1) + 1e-9);
+            CHECK(w.squaredDistance >= a.squaredDistance - 1e-9);
+        }
+    }
+    // a window of one point, and NaN ends
+    const SplineCurve line = curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]}])");
+    CHECK(spline_nearest(line, {9, 1, 0}, 2.0, 2.0).distance == doctest::Approx(2.0));
+    CHECK(spline_nearest(line, {9, 1, 0}, 0.0, 4.0).distance == doctest::Approx(4.0));
+    CHECK(spline_nearest(line, {9, 1, 0}, 5.0, 0.0).distance == doctest::Approx(5.0));  // swapped
+    CHECK(spline_nearest(line, {9, 1, 0}, std::nan(""), std::nan("")).distance == doctest::Approx(9.0));
+}
+
+TEST_CASE("spline_nearest: a million queries on a 1024-point spline (timing is printed, never asserted)") {
+    const SplineCurve c = curve_of(wiggly_points(1024).c_str());
+    REQUIRE(c.table.size() > 100000);
+    Lcg r;
+    const auto t0 = std::chrono::steady_clock::now();
+    double sink = 0.0;
+    const int n = 1000000;
+    for (int i = 0; i < n; ++i) {
+        const Vec3 q{float(r.next() * 3000.0), float(r.next() * 40.0 - 10.0), float(r.next() * 60.0 - 30.0)};
+        sink += spline_nearest(c, q).squaredDistance;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("spline_nearest: %d queries on %zu table entries took %.0f ms (%.2f us each)\n", n, c.table.size(), ms,
+                ms * 1000.0 / n);
+    CHECK(sink > 0.0);
+}
+
+TEST_CASE("spline: a sample moved by a matrix, and the world helper") {
+    const SplineCurve c = curve_of(R"([{"position":[0,0,0]},{"position":[10,0,0]}])");
+    const Mat4 m = Mat4::translate({1, 2, 3}) * Mat4::rotate_y_deg(90.0f) * Mat4::scale({2, 2, 2});
+    const SplineSample local = spline_sample(c, 4.0);
+    const SplineSample w = spline_sample_world(c, m, 4.0);
+    CHECK(w.position.x == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(w.position.z == doctest::Approx(3.0f - 8.0f).epsilon(1e-4));  // +X turned 90 degrees about Y points to -Z
+    CHECK(length(w.tangent) == doctest::Approx(1.0f));
+    CHECK(length(w.up) == doctest::Approx(1.0f));
+    CHECK(length(w.right) == doctest::Approx(1.0f));
+    CHECK(w.tangent.z == doctest::Approx(-1.0f).epsilon(1e-4));
+    CHECK(w.distance == local.distance);
+    CHECK(w.width == local.width);
+}
+
+TEST_CASE("spline: the length of a long tight span is within 1e-5 of the true one (the pieces follow the turning)") {
+    // a half circle of radius 80 m in one span: 250 m with a tight curvature
+    const SplineCurve c = curve_of(
+        R"([{"position":[0,0,0],"mode":"bezier","tangentOut":[0,106.67,0]},{"position":[160,0,0],"mode":"bezier","tangentIn":[0,106.67,0]}])");
+    REQUIRE(c.spans.size() == 1);
+    const SplineSpan& sp = c.spans[0];
+    double ref = 0.0, px = sp.p0[0], py = sp.p0[1], pz = sp.p0[2];
+    const int steps = 400000;
+    for (int i = 1; i <= steps; ++i) {
+        const double t = double(i) / steps, u = 1.0 - t;
+        const double b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;
+        const double x = sp.p0[0] * b0 + sp.c1[0] * b1 + sp.c2[0] * b2 + sp.p3[0] * b3;
+        const double y = sp.p0[1] * b0 + sp.c1[1] * b1 + sp.c2[1] * b2 + sp.p3[1] * b3;
+        const double z = sp.p0[2] * b0 + sp.c1[2] * b1 + sp.c2[2] * b2 + sp.p3[2] * b3;
+        ref += std::sqrt((x - px) * (x - px) + (y - py) * (y - py) + (z - pz) * (z - pz));
+        px = x, py = y, pz = z;
+    }
+    CHECK(ref > 200.0);
+    CHECK(std::fabs(c.length - ref) / ref < 1e-5);
+    CHECK(c.table.size() <= 257);
+}
+
+TEST_CASE(
+    "spline: cross-machine golden hash of a fixed curve (a different hash means the maths diverged on this compiler)") {
+    const SplineCurve c = curve_of(
+        R"([{"position":[0,0,0],"roll":5},{"position":[8,3,1],"mode":"bezier","tangentIn":[-2,0,0],"tangentOut":[2,1,0]},
+            {"position":[10,6,9],"width":2},{"position":[2,2,12],"mode":"corner"},{"position":[-4,5,6]}])",
+        true);
+    std::uint64_t h = 1469598103934665603ull;  // FNV-1a over the bytes
+    fnv(h, &c.length, sizeof c.length);
+    for (const SplineTableEntry& e : c.table) {
+        fnv(h, &e.dist, sizeof e.dist);
+        fnv(h, e.pos, sizeof e.pos);
+        fnv(h, &e.tangent, sizeof e.tangent);
+        fnv(h, &e.up, sizeof e.up);
+    }
+    for (const SplineSample& s : spline_samples_uniform(c, 0.37)) {
+        fnv(h, &s.position, sizeof s.position);
+        fnv(h, &s.tangent, sizeof s.tangent);
+        fnv(h, &s.up, sizeof s.up);
+        fnv(h, &s.right, sizeof s.right);
+        fnv(h, &s.roll, sizeof s.roll);
+        fnv(h, &s.width, sizeof s.width);
+        fnv(h, &s.distance, sizeof s.distance);
+    }
+    const SplineNearest n = spline_nearest(c, {3, 3, 3});
+    fnv(h, &n.distance, sizeof n.distance);
+    fnv(h, &n.squaredDistance, sizeof n.squaredDistance);
+    std::printf("spline golden hash: 0x%016llx\n", static_cast<unsigned long long>(h));
+    CHECK(h == 0x5a425f36a204f78aull);
 }

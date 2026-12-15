@@ -6,7 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.63](chang
 
 ## Unreleased
 
-- `Spline` and `SplineFollower` components and the spline maths (M110, `fa/scene/spline.h`): a curve through points (smooth centripetal Catmull-Rom, Bezier handles or sharp corners, per-point roll and width, 3D or 2D, open or closed) with arc-length sampling, rotation-minimising frames, nearest point and bounds; a bad point in a scene file is reported with its JSON pointer (`/points/3/mode`). The follower system and the `spline.*` commands follow in later packages of the milestone.
+- `Spline` and `SplineFollower` components and the spline maths (M110, `fa/scene/spline.h`): a curve through points (smooth centripetal Catmull-Rom, Bezier handles or sharp corners, per-point roll and width, 3D or 2D, open or closed) with arc-length sampling, rotation-minimising frames, nearest point and bounds; a bad point in a scene file is reported with its JSON pointer (`/points/3/mode`). 
+- `SplineFollower` system and the `spline.*` commands (M110, docs/SPLINES.md): a follower advances `distance` along its spline every fixed step (`once`, `loop`, `pingPong`, `startDistance`, `orient`, `offset`), writes the Transform or, on a kinematic `RigidBody3D` / `RigidBody2D`, sets the velocity that reaches the next place so what stands on it is carried. `spline.info`, `spline.sample` (by distance, list or step, local or world space) and `spline.nearest` (with a distance window) are read commands games call with `fa.call`. The curve is built once per edit and cached. `spline_nearest` now goes through a box tree built with the curve (a million queries on a 1024-point spline in well under a second), the number of pieces of a span follows its turning (a tight 250 m span is within 1e-5 of its true length), and `spline_sample_world` / `transform_spline_sample` move a sample by a world matrix.
 
 ## 0.64.0
 

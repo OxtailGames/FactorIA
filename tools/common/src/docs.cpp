@@ -234,6 +234,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Outdoors: TimeOfDay (sun, moon, stars, events), *.daycycle.json, the 2D day, wind, and Weather (rain, "
          "snow...).",
          aud({kGameAi})},
+        {"splines", "Splines: the Spline component, SplineFollower (trains, platforms, patrols) and spline.* commands.",
+         aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
         {"editor-assistant", "Editor pages: the AI Assistant panel and the Sharing feedback window.",
          aud({kUser, kEngineDev})},

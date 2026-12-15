@@ -964,6 +964,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
+            // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
+            update_spline_followers(world, splines, fixedDt * scale);
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 physics.step(world, float(fixedDt * scale));
