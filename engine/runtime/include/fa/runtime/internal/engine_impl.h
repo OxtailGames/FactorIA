@@ -492,6 +492,7 @@ void register_timeline_commands(
 void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
+void register_spline_commands(Engine& engine, Engine::Impl& impl);   // spline_commands.cpp: spline.connect
 void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost

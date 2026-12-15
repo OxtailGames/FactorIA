@@ -243,7 +243,7 @@ std::vector<WorldProblem> spline_mesh_problems(const SplineMesh& m) {
         problem(out, true, "/rangeEnd",
                 std::format("SplineMesh.rangeEnd {} is not above rangeStart {}", m.rangeEnd, m.rangeStart),
                 "The range is [rangeStart, rangeEnd] metres along the spline; rangeEnd -1 means \"to the end\".");
-    if (m.collider == SplineMeshCollider::Pieces && !(m.pieceLength > 0.0f))
+    if ((m.collider == SplineMeshCollider::Pieces || m.collider == SplineMeshCollider::Segments) && !(m.pieceLength > 0.0f))
         problem(out, true, "/pieceLength", std::format("SplineMesh.pieceLength is {}", m.pieceLength),
                 "Metres of the spline one convex collider covers, above 0 (4 default).");
     if (m.kind != SplineMeshKind::Repeat && !m.piece.empty())
@@ -374,14 +374,18 @@ void register_spline_mesh_components(TypeRegistry& r) {
         .field("rangeEnd", &SplineMesh::rangeEnd,
                "extrude and repeat: the mesh ends this many metres along the spline. -1 (default) = the end of it.")
         .range(-1, 1.0e7)
-        .enum_field("collider", &SplineMesh::collider, {"none", "mesh", "pieces"},
+        .enum_field("collider", &SplineMesh::collider, {"none", "mesh", "pieces", "segments"},
                     "none (default): the mesh has no physics. mesh: one static mesh collider of the whole mesh (exact; a "
                     "static body only, nothing falls through it). pieces: a static convex collider for every `pieceLength` "
-                    "metres of the spline (at most 64; a longer spline gets longer pieces). While you drag the spline in the "
-                    "editor the mesh follows at once and the colliders a few times a second, and once more when you stop.")
+                    "metres of the spline (at most 64; a longer spline gets longer pieces). segments: one static MESH collider "
+                    "(exact, concave: a road with kerbs, a bridge) for every `pieceLength` metres of the spline, at most 128 (a "
+                    "longer spline gets longer segments): a long road is many small bodies, so the physics broadphase only "
+                    "looks at the stretch near a body, and a segment that did not change in an edit is not rebuilt. "
+                    "While you drag the spline in the editor the mesh follows at once and the colliders a few times a "
+                    "second, and once more when you stop.")
         .field("pieceLength", &SplineMesh::pieceLength,
-               "collider pieces: metres of the spline one convex collider covers. Default 4. Raised when the spline is longer "
-               "than 64 pieces would cover.")
+               "collider pieces and segments: metres of the spline one collider covers. Default 4. Raised when the spline is "
+               "longer than 64 pieces (128 segments) would cover.")
         .range(0.1, 10000)
         .field("castShadows", &SplineMesh::castShadows, "false: the mesh casts no shadow. Default true.");
 }

@@ -15,6 +15,7 @@
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
+#include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/weather.h"
 
@@ -5537,6 +5538,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_footprints_components(r);            // fa/scene/footprints.h (M109)
     register_spline_components(r);                // fa/scene/spline.h (M110)
     register_spline_mesh_components(r);           // fa/scene/spline_mesh.h (M110)
+    register_spline_junction_components(r);       // fa/scene/spline_junction.h (M110)
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
