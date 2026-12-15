@@ -14585,6 +14585,389 @@ declare module "factoria" {
     set colorMud(value: ColorLike);
   }
   /**
+   * A curve through points, in the entity's local space (so the entity's Transform moves, turns and scales the whole curve). The base of roads, rivers, fences, paths and moving platforms: a SplineFollower moves an entity along one, and the spline.* commands sample and edit it. `points` is a list of objects, only `position` is required: {"position": [x, y, z], "mode": "smooth", "roll": 0, "width": 4, "tangentIn": [0, 0, 0], "tangentOut": [0, 0, 0]}. A "smooth" point (the default) makes the curve pass through it as a gentle curve (centripetal Catmull-Rom: no loops or overshoot when the points are unevenly spaced); a "corner" point makes sharp angles, and between two corners the curve is an exactly straight segment; a "bezier" point uses its `tangentIn` and `tangentOut` as handle offsets from the position (the handles of a Bezier curve). `roll` is a number of degrees that tilts the frame about the curve (a banked road), `width` metres (default: the Spline's `width`), both interpolated linearly in distance between the points. At most 1024 points. A scene file with a wrong point is reported with the JSON pointer of the value (e.g. /points/3/mode). Deterministic: the maths uses no clock or random numbers.
+   * 
+   * Category: Scene
+   * @since 0.65.0
+   */
+  export interface SplineComponent {
+    /**
+     * The points, in order: a list of objects {"position": [x, y, z] (metres, local space; [x, y] is z = 0), "mode": "smooth" | "bezier" | "corner" (default smooth), "roll": degrees (default 0), "width": metres (default the Spline's width), "tangentIn": [x, y, z], "tangentOut": [x, y, z] (bezier handle offsets from the position, default [0, 0, 0])}. At most 1024. Default: two points 10 m apart along +X. Change it with scene.set_component or entity.set, or in the editor; whoever caches the curve rebuilds it when World::entity_revision of the entity changes. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.65.0
+     */
+    points: any;
+    /**
+     * true: the last point joins the first (a loop: a ring road, a lake shore). Needs at least 3 points to enclose anything. Default false.
+     * @since 0.65.0
+     */
+    closed: boolean;
+    /**
+     * 3d (default): the curve is in 3D. 2d: the z of every point is ignored and the curve stays in the XY plane (a 2D scene's road or path); the frame is then in the plane: `right` is the normal on the right of the travel direction, `up` is +Z, and roll does not apply.
+     * @since 0.65.0
+     */
+    space: "3d" | "2d";
+    /**
+     * Metres: the width of a point that has no "width" of its own (a road's or river's width). Default 4.
+     * @since 0.65.0
+     */
+    width: number;
+    /**
+     * 3D only: the reference up of the curve's frames, in the entity's local space. The frame at the start is this direction made perpendicular to the curve, and it is carried along with minimal twisting, so a road stays level on the hills and a rail does not flip over loops. Default [0, 1, 0]; a zero vector means +Y.
+     * @since 0.65.0
+     */
+    get up(): Vec3;
+    set up(value: Vec3Like);
+  }
+  /**
+   * Moves its own entity along the curve of a Spline (another entity's `spline`), `speed` metres per second, until the end (`once`), round again (`loop`) or back and forth (`pingPong`). Every fixed step, before physics, it writes the entity's Transform: the position on the curve (with `offset` in the frame of the curve) and, with `orient`, the rotation that faces the tangent (and banks with the roll). The first step a follower runs it is put at `startDistance` (a teleport). With no spline (the `spline` entity is missing or has no Spline) it logs one warning and stays where it is. The spline's own Transform is applied, so a moved spline carries its followers' path with it. An entity with a kinematic RigidBody3D is moved through its `velocity` and `angularVelocity` (the velocity that reaches the next position in one step), not by teleporting it, so what stands on it is carried (a RigidBody2D that is kinematic likewise, in the plane); any other entity (a mesh, a camera, a light, a sprite) has its Transform written directly. `distance` and `direction` are the runtime state: they are not saved, but they are part of the state hash, so a replay or a lockstep game stays in sync. Deterministic: the same spline, speed and steps always give the same places.
+   * 
+   * Category: Scene
+   * @since 0.65.0
+   */
+  export interface SplineFollowerComponent {
+    /**
+     * The entity with the Spline to follow (a different entity from this one: the follower moves, the spline stays).
+     * @since 0.65.0
+     */
+    get spline(): Entity | null;
+    set spline(value: EntityLike);
+    /**
+     * Metres per second along the curve. Negative = backwards. Scripts change it to accelerate or stop. Default 5.
+     * @since 0.65.0
+     */
+    speed: number;
+    /**
+     * once (default): stop at the end of the curve and set `playing` to false (set it true again, with a new `distance` or a negative speed, to go on). loop: start again from the start (on a closed spline: go round and round; an open spline jumps back to its start). pingPong: turn back at each end, keeping the distance it went past the end.
+     * @since 0.65.0
+     */
+    mode: "once" | "loop" | "pingPong";
+    /**
+     * none (default): the entity keeps its own rotation. tangent: it faces along the curve, with the frame's up (the frame stays level on hills, see Spline.up): its forward (-Z) points along the direction of travel and its +X to the right. tangentAndRoll: the same, banked by the roll of the points. On a 2d spline only the rotation about Z is written, so that the entity's +X axis points along the curve (roll does not apply).
+     * @since 0.65.0
+     */
+    orient: "none" | "tangent" | "tangentAndRoll";
+    /**
+     * Metres, in the frame of the curve at the follower's place: x = to the right of the travel direction, y = up, z = along it. On a 2d spline y is ignored and the entity keeps its own z (its layer). Default [0, 0, 0]: a rider on the line, a lane is [1.8, 0, 0].
+     * @since 0.65.0
+     */
+    get offset(): Vec3;
+    set offset(value: Vec3Like);
+    /**
+     * Metres along the curve where the follower starts: it is `distance` on the first step the follower runs (a new entity, or a scene just loaded). Clamped to the length (wrapped on a closed spline). Default 0.
+     * @since 0.65.0
+     */
+    startDistance: number;
+    /**
+     * false: the follower stands still where it is (distance is kept); true (default) moves it.
+     * @since 0.65.0
+     */
+    playing: boolean;
+    /**
+     * Runtime: metres travelled along the curve now. Not saved: a follower starts from `startDistance`. Writing it moves the follower there on the next step (a jump: a kinematic body gets the speed that covers it).
+     * @since 0.65.0
+     */
+    distance: number;
+    /**
+     * Runtime: +1 or -1; the follower moves `speed` * `direction` metres per second along the curve, so -1 is the way back of a pingPong (a negative `speed` goes backwards on its own, and on the way back of a pingPong it goes forwards). Not saved.
+     * @since 0.65.0
+     */
+    direction: number;
+  }
+  /**
+   * A mesh that follows a Spline: a road, a path, a rail, a wall, a fence, a pipe (kind "extrude": a cross-section swept along the curve), a model repeated along it (kind "repeat": fence posts, a rail piece, lamps) or hanging cables (kind "cable": wires between poles). Put it on the entity of the Spline, or point `spline` at another one. The engine makes the mesh as a child of the spline's entity (never saved, not in the Hierarchy) and makes it again whenever the spline or this component is edited (scene.set_component, entity.set, the editor's gizmos, a script): nothing is rebuilt while neither changes. `collider` adds physics: "mesh" is one static mesh collider (exact, cheapest to set up), "pieces" one convex collider per `pieceLength` metres of the curve (what a character controller and moving bodies like best). Unlike a MeshRenderer the mesh is rebuilt at run time, so the scene file stays small; `scene.save` keeps this component and its settings, not the vertices. Deterministic: the same spline and settings give the same mesh bytes (docs/modeling/MODELING_SPLINES.md).
+   * 
+   * Category: Scene
+   * @since 0.65.0
+   */
+  export interface SplineMeshComponent {
+    /**
+     * false: no mesh (the one that exists is removed).
+     * @since 0.65.0
+     */
+    enabled: boolean;
+    /**
+     * The entity with the Spline to follow. Empty (default) = this entity. The mesh is made in that spline's local space and is its child, so moving or turning the spline entity carries the mesh.
+     * @since 0.65.0
+     */
+    get spline(): Entity | null;
+    set spline(value: EntityLike);
+    /**
+     * extrude (default): the cross-section `profile` / `profilePoints` swept along the curve (roads, rails, walls, pipes). repeat: the model `piece` tiled along the curve. cable: tubes hanging between points of the curve.
+     * @since 0.65.0
+     */
+    kind: "extrude" | "repeat" | "cable";
+    /**
+     * extrude: a preset cross-section in metres. "road" (a flat ribbon 4 m wide, its face up (follows the spline's width)), "path" (a ribbon 2 m wide with soft edges (follows the spline's width)), "rail" (one steel rail, 7 cm wide and 16 cm tall (put two splines 1.435 m apart for a track)), "wall" (a solid wall 40 cm thick and 2.4 m tall), "fence" (a solid board 8 cm thick and 1.2 m tall), "barrier" (a concrete barrier, 60 cm wide at the foot and 80 cm tall), "kerb" (a kerb 20 cm wide and 15 cm tall), "pipe" (a pipe 30 cm across, lying on the ground), Default "road". Ignored when `profilePoints` is not empty.
+     * @since 0.65.0
+     */
+    profile: string;
+    /**
+     * extrude: your own cross-section, a list of [x, y] in metres: x towards the right of the direction of the curve, y up (a ribbon facing up lists its points from left to right). 2 to 256 points. [] (default) = use `profile`. Example, a road with a raised edge: [[-2, 0.1], [-1.9, 0], [1.9, 0], [2, 0.1]]. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.65.0
+     */
+    profilePoints: any;
+    /**
+     * Only with `profilePoints`: true = the outline is a solid (a wall, a pipe); its faces look outwards. false (default) = a ribbon seen from its left side. The presets set it themselves.
+     * @since 0.65.0
+     */
+    closedProfile: boolean;
+    /**
+     * extrude: whether the profile's x is multiplied by (the Spline's width at that point) / `referenceWidth`, so the road is as wide as the spline says, also where its points have their own `width` (a river that widens). The height is never scaled. auto (default): on for the presets "road" and "path", off for the solid ones and for `profilePoints`.
+     * @since 0.65.0
+     */
+    useWidth: "auto" | "on" | "off";
+    /**
+     * The spline width at which the profile has exactly the size it was drawn with, metres. Default 4 (the presets are drawn for 4 m and the Spline's default width is 4). Only used when `useWidth` is on.
+     * @since 0.65.0
+     */
+    referenceWidth: number;
+    /**
+     * extrude with a closed profile on a curve that is not a loop: close both ends of the solid (a wall ends in a face). Ignored for a ribbon and for a loop. Default true.
+     * @since 0.65.0
+     */
+    caps: boolean;
+    /**
+     * extrude: turn every face over (a ribbon seen from below, a tunnel seen from inside).
+     * @since 0.65.0
+     */
+    flipFaces: boolean;
+    /**
+     * repeat: the model that is tiled: a project-relative .glb/.gltf, a *.model.json document, or the id ("mesh:3") of a mesh a script made. Its length is its extent along `axis`. (asset path: mesh)
+     * @since 0.65.0
+     */
+    piece: string;
+    /**
+     * repeat: the direction of travel of the piece, the axis it is long in. Default z. The piece's up is the next axis (z: y, x: z, y: x), so it is turned, never mirrored.
+     * @since 0.65.0
+     */
+    axis: "x" | "y" | "z";
+    /**
+     * repeat. bend (default): every vertex of the piece follows the curve at its own place (rails and walls that curve; the piece needs vertices along its length to bend). place: whole copies, each one put at a spot with the curve's direction there (posts, lamps, bollards).
+     * @since 0.65.0
+     */
+    repeatMode: "bend" | "place";
+    /**
+     * repeat. stretch (default): whole pieces fill the range exactly (bend scales each piece along its axis, place spreads them evenly). keepSize: pieces keep their size and leave the remainder as a gap.
+     * @since 0.65.0
+     */
+    fit: "stretch" | "keepSize";
+    /**
+     * repeat: metres between pieces. 0 = end to end. Default 0.
+     * @since 0.65.0
+     */
+    spacing: number;
+    /**
+     * repeat with fit keepSize: split the remainder between the two ends.
+     * @since 0.65.0
+     */
+    centered: boolean;
+    /**
+     * repeat: the number the jitter is made from. The same seed gives the same mesh on every machine; change it for another variation.
+     * @since 0.65.0
+     */
+    seed: number;
+    /**
+     * repeat: each piece moves sideways by up to this many metres (both ways).
+     * @since 0.65.0
+     */
+    jitterSide: number;
+    /**
+     * repeat: each piece moves up or down by up to this many metres.
+     * @since 0.65.0
+     */
+    jitterUp: number;
+    /**
+     * repeat with repeatMode place: each piece turns about the curve's up by up to this many degrees.
+     * @since 0.65.0
+     */
+    jitterYaw: number;
+    /**
+     * repeat with repeatMode place: each piece is scaled by 1 plus or minus up to this (0.2 = 80% to 120%).
+     * @since 0.65.0
+     */
+    jitterScale: number;
+    /**
+     * cable: how far the lowest point hangs below the middle of the straight line between two anchors, metres (or a fraction of that distance with sagIsRatio). Default 0.5.
+     * @since 0.65.0
+     */
+    sag: number;
+    /**
+     * cable: `sag` is a fraction of the span (0.05 = 5%) instead of metres.
+     * @since 0.65.0
+     */
+    sagIsRatio: boolean;
+    /**
+     * cable: radius of the tube in metres. Default 0.02.
+     * @since 0.65.0
+     */
+    radius: number;
+    /**
+     * cable: sides of the tube, 3 to 64. Default 6.
+     * @since 0.65.0
+     */
+    sides: number;
+    /**
+     * cable: pieces each cable is cut into, 1 to 256. Default 12.
+     * @since 0.65.0
+     */
+    segments: number;
+    /**
+     * cable: a cable runs between anchors every this many metres along the spline (a pole every 30 m). 0 (default) = the anchors are the spline's points.
+     * @since 0.65.0
+     */
+    everyMetres: number;
+    /**
+     * cable: catenary (default) is the hanging chain, a cable under its own weight; parabola is the cheaper curve of a loaded suspension cable.
+     * @since 0.65.0
+     */
+    cableShape: "catenary" | "parabola";
+    /**
+     * Project-relative *.material.json for the mesh, or "" (default) for the standard material. (asset path: material)
+     * @since 0.65.0
+     */
+    material: string;
+    /**
+     * Base colour texture of the mesh (the asphalt, the bricks). "" = none. extrude and cable: its u runs across the profile and v along the curve, in metres times uScale and vScale. (asset path: texture)
+     * @since 0.65.0
+     */
+    texture: string;
+    /**
+     * Base colour, multiplied with the texture. Default white.
+     * @since 0.65.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * extrude and cable: texture repeats per metre across the profile (u). 1 = one repeat per metre.
+     * @since 0.65.0
+     */
+    uScale: number;
+    /**
+     * extrude and cable: texture repeats per metre along the curve (v).
+     * @since 0.65.0
+     */
+    vScale: number;
+    /**
+     * extrude: where the rings of the mesh are. adaptive (default): a ring at least every `maxStep` metres and more where the curve bends (`maxAngleDeg` between two rings). fixed: evenly, one every `step` metres at most. The rings do not depend on the profile, so a road and its kerb with the same settings share them.
+     * @since 0.65.0
+     */
+    sampling: "adaptive" | "fixed";
+    /**
+     * adaptive sampling: the most metres between two rings. Default 2.
+     * @since 0.65.0
+     */
+    maxStep: number;
+    /**
+     * adaptive sampling: the most degrees the curve may turn between two rings. Default 10.
+     * @since 0.65.0
+     */
+    maxAngleDeg: number;
+    /**
+     * fixed sampling: metres between rings. Default 1.
+     * @since 0.65.0
+     */
+    step: number;
+    /**
+     * extrude and repeat: the mesh starts this many metres along the spline. Default 0.
+     * @since 0.65.0
+     */
+    rangeStart: number;
+    /**
+     * extrude and repeat: the mesh ends this many metres along the spline. -1 (default) = the end of it.
+     * @since 0.65.0
+     */
+    rangeEnd: number;
+    /**
+     * none (default): the mesh has no physics. mesh: one static mesh collider of the whole mesh (exact; a static body only, nothing falls through it). pieces: a static convex collider for every `pieceLength` metres of the spline (at most 64; a longer spline gets longer pieces). segments: one static MESH collider (exact, concave: a road with kerbs, a bridge) for every `pieceLength` metres of the spline, at most 128 (a longer spline gets longer segments): a long road is many small bodies, so the physics broadphase only looks at the stretch near a body, and a segment that did not change in an edit is not rebuilt. While you drag the spline in the editor the mesh follows at once and the colliders a few times a second, and once more when you stop.
+     * @since 0.65.0
+     */
+    collider: "none" | "mesh" | "pieces" | "segments";
+    /**
+     * collider pieces and segments: metres of the spline one collider covers. Default 4. Raised when the spline is longer than 64 pieces (128 segments) would cover.
+     * @since 0.65.0
+     */
+    pieceLength: number;
+    /**
+     * false: the mesh casts no shadow. Default true.
+     * @since 0.65.0
+     */
+    castShadows: boolean;
+  }
+  /**
+   * Where 2 to 6 roads (Splines with a SplineMesh) meet: a filled surface with rounded corners that joins the road edges, and the roads stop short of it so the meshes meet edge to edge, without a gap or an overlap. The entity of this component is the junction (its position is where the roads meet); `arms` names each spline and the end that meets here. The engine builds the surface as a child (never saved, not in the Hierarchy) and builds it again, and cuts the roads again, whenever the junction, one of the splines or one of their SplineMesh is edited. The command spline.connect snaps the ends of named splines to one point and adds this component in one call. The roads' ends must be within `maxGap` of one another. Every SplineMesh on a named spline is cut, a kerb along the same spline too. Deterministic (docs/modeling/MODELING_SPLINES.md, "Junctions").
+   * 
+   * Category: Scene
+   * @since 0.65.0
+   */
+  export interface SplineJunctionComponent {
+    /**
+     * false: no surface, and the roads run to their ends again.
+     * @since 0.65.0
+     */
+    enabled: boolean;
+    /**
+     * The roads: a list of 2 to 6 objects {"spline": "<entity id or name>", "end": "start" | "end", "width": metres}. `end` is the end of the spline that meets the junction. `width` is optional: the width of the road's surface there (0 or missing = from the SplineMesh of that spline: its profile times the spline's width; a spline with no SplineMesh uses its own width). Example: [{"spline": "north", "end": "end"}, {"spline": "east", "end": "start"}]. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.65.0
+     */
+    arms: any;
+    /**
+     * Radius in metres of the rounded corners between two neighbouring roads. 0 = sharp corners. Default 2. The bigger it is, the farther back the roads are cut (half the road's width plus the radius, for roads at 90 degrees).
+     * @since 0.65.0
+     */
+    cornerRadius: number;
+    /**
+     * Lines of every rounded corner, 1 to 32. Default 6.
+     * @since 0.65.0
+     */
+    cornerSegments: number;
+    /**
+     * The least a road is cut back, metres. Default 0.25: two straight roads still leave a little surface between them.
+     * @since 0.65.0
+     */
+    minTrim: number;
+    /**
+     * The farthest a road's end may be from the centre of the junction, metres. Default 0.5. Farther is an error that tells you to run spline.connect.
+     * @since 0.65.0
+     */
+    maxGap: number;
+    /**
+     * Project-relative *.material.json of the surface. "" (default) = the one of the first road's SplineMesh. (asset path: material)
+     * @since 0.65.0
+     */
+    material: string;
+    /**
+     * Base colour texture. "" (default) = the one of the first road's SplineMesh. (asset path: texture)
+     * @since 0.65.0
+     */
+    texture: string;
+    /**
+     * Base colour, multiplied with the texture. Default white.
+     * @since 0.65.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Texture repeats per metre across the first road (u).
+     * @since 0.65.0
+     */
+    uScale: number;
+    /**
+     * Texture repeats per metre along the first road (v).
+     * @since 0.65.0
+     */
+    vScale: number;
+    /**
+     * false: the surface casts no shadow. Default true.
+     * @since 0.65.0
+     */
+    castShadows: boolean;
+    /**
+     * true: a static mesh collider over the surface (the roads have their own colliders, from their SplineMesh). Default false.
+     * @since 0.65.0
+     */
+    collider: boolean;
+  }
+  /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
    * 
    * Category: Scene
@@ -15211,6 +15594,10 @@ declare module "factoria" {
     Puppet2D: Puppet2DComponent;
     CharacterAppearance: CharacterAppearanceComponent;
     Footprints: FootprintsComponent;
+    Spline: SplineComponent;
+    SplineFollower: SplineFollowerComponent;
+    SplineMesh: SplineMeshComponent;
+    SplineJunction: SplineJunctionComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -15297,6 +15684,10 @@ declare module "factoria" {
     Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
     CharacterAppearance: { kit?: string; items?: any; ramps?: any; seed?: number; enabled?: boolean };
     Footprints: { enabled?: boolean; mode?: "feet" | "tracks"; stride?: number; spacing?: number; size?: number; texture?: string; lifetime?: number; maxMarks?: number; minSnow?: number; minWetness?: number; colorSnow?: ColorLike; colorMud?: ColorLike };
+    Spline: { points?: any; closed?: boolean; space?: "3d" | "2d"; width?: number; up?: Vec3Like };
+    SplineFollower: { spline?: EntityLike; speed?: number; mode?: "once" | "loop" | "pingPong"; orient?: "none" | "tangent" | "tangentAndRoll"; offset?: Vec3Like; startDistance?: number; playing?: boolean; distance?: number; direction?: number };
+    SplineMesh: { enabled?: boolean; spline?: EntityLike; kind?: "extrude" | "repeat" | "cable"; profile?: string; profilePoints?: any; closedProfile?: boolean; useWidth?: "auto" | "on" | "off"; referenceWidth?: number; caps?: boolean; flipFaces?: boolean; piece?: string; axis?: "x" | "y" | "z"; repeatMode?: "bend" | "place"; fit?: "stretch" | "keepSize"; spacing?: number; centered?: boolean; seed?: number; jitterSide?: number; jitterUp?: number; jitterYaw?: number; jitterScale?: number; sag?: number; sagIsRatio?: boolean; radius?: number; sides?: number; segments?: number; everyMetres?: number; cableShape?: "catenary" | "parabola"; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; sampling?: "adaptive" | "fixed"; maxStep?: number; maxAngleDeg?: number; step?: number; rangeStart?: number; rangeEnd?: number; collider?: "none" | "mesh" | "pieces" | "segments"; pieceLength?: number; castShadows?: boolean };
+    SplineJunction: { enabled?: boolean; arms?: any; cornerRadius?: number; cornerSegments?: number; minTrim?: number; maxGap?: number; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; castShadows?: boolean; collider?: boolean };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };

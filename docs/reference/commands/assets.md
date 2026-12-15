@@ -1196,6 +1196,85 @@ Applies the chain of the document (`path`, or an inline `document`) and returns 
 | `pictureOut` | string | no | Also keep the picture's PNG at this project path (ends in .png; needs the writeProject capability). Without it the picture is a temporary screenshot. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `width` | integer | no | Width of the picture in pixels (default 1000). |
 
+## `building.generate` (modifies state)
+
+Since 0.65.0.
+
+Write a model document with one building built from a footprint (walls with windows and a door, floors, a roof) and bake it to a .glb.
+
+Capabilities: read, writeProject
+
+Writes `path` (*.model.json under assets/) holding one `building` node (docs/modeling/MODELING_SHAPES.md, "Buildings"): walls of real thickness with window and door openings, a glass pane in each window, floors, and a flat, gabled, shed or hipped roof. `footprint` is the outline seen from above, [x, z] points in metres, 3 to 64, no edge crossing another. `floors`, `floorHeight`, `roof`, `roofPitch`, `windowSpacing` and `seed` are written as knobs, so model.variants draws buildings from the document; the rest goes on the node. The document is checked first and nothing is written when it has an issue. Details: docs/modeling/MODELING_SHAPES.md, "Buildings".
+
+ Other node fields: `wallThickness`, `roofOverhang`, `parapet`, `windowWidth`, `windowHeight`, `sillHeight`, `door` (the footprint edge with the door, -1 for none), `doorWidth`, `doorHeight`, `blindChance`, `floorSlabs` and one material per part (`wallMaterial`, `roofMaterial`, `windowMaterial`, `doorMaterial`, `trimMaterial`); `materials` names them as in model.create. A gabled or shed roof needs a rectangular footprint: another outline gets a flat roof and a warning. A hipped roof takes any outline, but refuses two edges that face each other and are almost, not exactly, parallel. Example: {"path":"assets/models/house.model.json","footprint":[[0,0],[10,0],[10,6],[0,6]],"floors":2,"roof":"gabled","roofPitch":35}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `footprint` | array | yes | The outline of the building seen from above: [x, z] points in metres, in order round it, a simple polygon in either direction. |
+| `floors` | integer | no | Storeys (1 to 64). Default 2. A knob. |
+| `floorHeight` | number | no | Height of a storey in metres (2.2 to 8). Default 3. A knob. |
+| `roof` | string | no | flat, gabled, shed or hipped. Default gabled. A knob. |
+| `roofPitch` | number | no | Slope of a gabled, shed or hipped roof in degrees (1 to 75). Default 30. A knob. |
+| `windowSpacing` | number | no | Distance between window centres in metres. Default 2.4. A knob. |
+| `seed` | integer | no | Picks the blind windows. Default 1. A knob. |
+| `roofOverhang` | number | no | How far a sloped roof reaches past the walls, in metres. Default 0.4. |
+| `parapet` | number | no | Height of the parapet of a flat roof, in metres. Default 0.3. |
+| `wallThickness` | number | no | Thickness of the walls in metres. Default 0.3. |
+| `windowWidth` | number | no | Width of a window in metres; 0 for no windows. Default 1.2. |
+| `windowHeight` | number | no | Height of a window in metres. Default 1.4. |
+| `sillHeight` | number | no | Height of the window bottoms above their floor, in metres. Default 0.9. |
+| `door` | integer | no | The footprint edge with the door (edge k runs from point k to point k + 1), -1 for none. Default 0. |
+| `doorWidth` | number | no | Width of the door in metres. Default 1. |
+| `doorHeight` | number | no | Height of the door in metres. Default 2.1. |
+| `blindChance` | number | no | Share of the windows (0 to 1) left as plain wall. Default 0.1. |
+| `floorSlabs` | boolean | no | Add a slab at every upper floor. Default false. |
+| `wallMaterial` | string | no | A key of `materials` for the walls. |
+| `roofMaterial` | string | no | A key of `materials` for the roof. |
+| `windowMaterial` | string | no | A key of `materials` for the window panes. |
+| `doorMaterial` | string | no | A key of `materials` for the door. |
+| `trimMaterial` | string | no | A key of `materials` for the sills and the coping of a parapet. |
+| `materials` | object | no | Named materials as in model.create: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}. |
+| `output` | object | no | {path: where to bake, under assets/, ending in .glb}. |
+| `doc` | string | no | A note on what the building is for. |
+| `overwrite` | boolean | no | Replace the document when it exists. Default false. |
+| `bake` | boolean | no | Bake the .glb after writing. Default true. |
+
+## `building.street` (modifies state)
+
+Since 0.65.0.
+
+Line a Spline (a road) with buildings: lots on one or both sides, a building model per variant, one entity per lot under a parent entity of the scene file.
+
+Capabilities: read, writeProject
+
+Reads the scene file `scene`, takes the Spline of the entity `spline` (id or name) and lays lots along it on `side` (left, right or both): each `lotWidth` x `lotDepth` metres, `setback` metres beyond the road's edge, `gap` metres apart. A lot that would overlap another on the inside of a bend, or stand on the road, is left out. Each lot gets a building drawn from `variants` model documents (`floors`, `roofs`, `roofPitch`, `seed`), baked to .glb under `folder`, its door facing the road, and an entity under the entity `parent` (default <spline>_street); when it exists only its children named <id>_l<n> and <id>_r<n> are replaced, any other child is kept and listed in `warnings`. `dryRun` checks and writes nothing. Details: docs/SPLINES.md, "A street of buildings".
+
+ `minLength` > 0 adds one narrower lot in the stretch left at the end of an open road when it is at least that long. The lots take the variant their own seed picks, and a building is `margin` metres smaller than its lot on every side; `building` holds the settings of building.generate that every building shares (wallThickness, windowWidth, materials, wallMaterial...). A new parent is placed next to the Spline's entity with a copy of its Transform, so the street is posed where the spline was when it was made and the parent moves the lots afterwards (the copy does not follow the spline). Running the command again with the same arguments gives the same scene and a changed `seed` or size gives another street. Documents are named <parent>_v<n>.model.json and record their street: a document of another street in the same folder is an error (give `folder`), and documents of an earlier run with more `variants` stay and are listed in `stale`. Every lot is an entity with a Transform (position, yaw) and a MeshRenderer. The spline must be a 3D one; lots lie in its x, z plane at its height. Nothing is written when an argument or a document is invalid. Example: {"scene":"scenes/main.scene.json","spline":"road","side":"both","lotWidth":12,"lotDepth":16,"floors":[2,4],"roofs":["gabled","hipped"],"variants":4,"seed":7}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | yes | The scene file to edit, project-relative, ending in .scene.json, for example scenes/main.scene.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `spline` | string | yes | The id or the name of the entity that has the Spline (the road). |
+| `parent` | string | no | Name of the entity the lots go under. Default <spline name>_street (also for ""). An existing one keeps its children, except its lots of an earlier run (<id>_l<n>, <id>_r<n>), which are replaced. |
+| `side` | string | no | left, right or both, looking along the spline. Default both. |
+| `lotWidth` | number | no | Metres of a lot along the road (3 to 200). Default 12. |
+| `lotDepth` | number | no | Metres of a lot away from the road (3 to 200). Default 16. |
+| `setback` | number | no | Metres between the road's edge and the lots (0 to 200). Default 2. |
+| `gap` | number | no | Metres between two lots along the road (0 to 200). Default 1. |
+| `minLength` | number | no | 0 (default) leaves the end of an open road empty; else the stretch left there gets a narrower lot when it is at least this long. |
+| `margin` | number | no | Metres a building is smaller than its lot on every side. Default 1. |
+| `floors` | any | no | Storeys of the buildings: a whole number or [min, max] (1 to 64). Default [2, 4]. |
+| `roofs` | array | no | The kinds of roof the buildings may have: flat, gabled, shed, hipped. Default ["gabled", "hipped"]. |
+| `roofPitch` | any | no | Slope of the roofs in degrees: a whole number or [min, max] (1 to 75). Default [25, 40]. |
+| `variants` | integer | no | How many different buildings to draw (1 to 24). Default 4. |
+| `seed` | integer | no | Picks the variants and which lot gets which (0 to 4294967295). Default 1. |
+| `building` | object | no | Settings every building shares, as in building.generate: roofOverhang, parapet, wallThickness, windowWidth, windowHeight, sillHeight, floorHeight, windowSpacing, doorWidth, doorHeight, blindChance, floorSlabs, materials and the *Material keys. |
+| `folder` | string | no | Where the model documents go, under assets/. Default assets/models/<parent>. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace a .glb at an output path that these documents did not make, and documents of another street. Default false. |
+| `bake` | boolean | no | Bake the documents to .glb files. Default true. |
+| `dryRun` | boolean | no | Check and report; write nothing. Default false. |
+
 ## `dialogue.add_node` (modifies state)
 
 Since 0.57.0.
@@ -3009,9 +3088,9 @@ Check a model document and measure what it builds; with no arguments, list the o
 
 Capabilities: read
 
-A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces, hair_cards: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft, building), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces, hair_cards: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. Example: {"path":"assets/models/door.model.json"}
 
-A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
+With no argument it returns the catalog: every operation and field, its range, default and doc string. A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4106,6 +4185,29 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
+
+## `spline.bake_mesh` (modifies state)
+
+Since 0.65.0.
+
+Bake the SplineMesh of an entity of a scene file into a model document and a .glb (with LODs), and optionally make the entity draw it.
+
+Capabilities: read, writeProject
+
+Writes `output` (*.model.json under assets/): one `spline` node with the fields of the entity's Spline and SplineMesh, and bakes it to a .glb. It is the mesh the live component draws, vertex for vertex, in the LOCAL space of the Spline's entity, so the entity's Transform keeps placing it. `lods` (1 to 8) makes lower levels, `replace` swaps the SplineMesh in the scene file for a MeshRenderer (`collider` "mesh" adds a static mesh collider), `dryRun` writes nothing (docs/modeling/MODELING_SPLINES.md, "Baking"). Example: {"scene":"scenes/main.scene.json","entity":"road","output":"assets/models/road.model.json","lods":2,"replace":true}
+
+`entity` is the id or name of the entity with the SplineMesh in the scene file `scene`; a name that is not there suggests the closest one, and an entity without a SplineMesh or a Spline says which component to add. With `replace` the entity loses its SplineMesh and gets a MeshRenderer of the baked model with the material, texture, colour, shadows and LODs; the scene is written last, so a failed bake changes nothing. A second run with `replace` finds the entity already baked and changes nothing. `replace` needs the SplineMesh on the entity that has the Spline; a prefab instance whose SplineMesh is in the prefab file is not changed (bake the prefab's own entity). `overwrite` replaces an existing document and .glb. The document is checked first and nothing is written when it has an issue.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | yes | The scene file, project-relative, ending in .scene.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | yes | The id or name of the entity with the SplineMesh (and, unless SplineMesh.spline names another entity, the Spline). |
+| `output` | string | yes | The model document to write, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `lods` | integer | no | Lower-detail levels to make (model.generate_lods). Default 0: none. |
+| `collider` | string ["none","mesh"] | no | mesh: with `replace`, add a static body with a mesh collider of the baked model; none: no collider. Default with `replace`: mesh when the SplineMesh had a mesh or segments collider, else none. |
+| `replace` | boolean | no | Change the entity in the scene file: remove its SplineMesh, add a MeshRenderer of the baked model. Default false. |
+| `dryRun` | boolean | no | Check and measure only; write nothing. Default false. |
+| `overwrite` | boolean | no | Replace `output` (and its .glb) when it exists. Default false. |
 
 ## `sprite.generate` (modifies state)
 
