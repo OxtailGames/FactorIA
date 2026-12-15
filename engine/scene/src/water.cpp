@@ -21,10 +21,10 @@ constexpr double kWDegToRad = kWPi / 180.0;
 constexpr double kWRadToDeg = 180.0 / kWPi;
 constexpr double kMaxSlope = 0.8;  // k * A of one wave never goes past this (a Gerstner wave breaks at 1)
 constexpr float kMaxSize = 100000.0f;
-constexpr double kOceanMinLength = 1.0;     // m: the shortest wave of the spectrum
-constexpr double kOceanMaxLength = 1000.0;  // m: the longest
-constexpr double kMaxSpreadDeg = 55.0;      // lakes and rivers: how far the other waves turn from waveDirection
-constexpr double kOceanSpreadDeg = 85.0;    // the ocean: the waves turn up to this far from the wind
+constexpr double kOceanMinLength = 1.0;           // m: the shortest wave of the spectrum
+constexpr double kOceanMaxLength = 1000.0;        // m: the longest
+constexpr double kMaxSpreadDeg = 55.0;            // lakes and rivers: how far the other waves turn from waveDirection
+constexpr double kOceanSpreadDeg = 85.0;          // the ocean: the waves turn up to this far from the wind
 constexpr double kFullyDevelopedFetch = 22000.0;  // g F / U^2 above which the sea is fully developed
 constexpr std::size_t kMaxCachedCurves = 16;
 constexpr std::size_t kMaxCachedSets = 256;
@@ -101,7 +101,8 @@ struct Spectrum {
 // Sets Q of every wave so that sum Q k A = choppiness (at most; Q is limited to kWaterMaxSteepness).
 void set_steepness(WaterWaveSet& set, double choppiness) {
     double sum = 0.0;
-    for (int i = 0; i < set.count; ++i) sum += (kWTwoPi / double(set.waves[std::size_t(i)].wavelength)) * set.waves[std::size_t(i)].amplitude;
+    for (int i = 0; i < set.count; ++i)
+        sum += (kWTwoPi / double(set.waves[std::size_t(i)].wavelength)) * set.waves[std::size_t(i)].amplitude;
     const double q = sum > 1e-9 ? std::min(clampd(choppiness, 0.0, 1.0) / sum, double(kWaterMaxSteepness)) : 0.0;
     for (int i = 0; i < set.count; ++i) set.waves[std::size_t(i)].steepness = float(q);
 }
@@ -132,7 +133,8 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind) {
                 scale *= 0.72;
             }
             const double l = length * scale * jitterLen;
-            set.waves[std::size_t(i)] = make_wave(base + turn, l, 0.5 * height * (l / length) * jitterAmp, uPhase * kWTwoPi);
+            set.waves[std::size_t(i)] =
+                make_wave(base + turn, l, 0.5 * height * (l / length) * jitterAmp, uPhase * kWTwoPi);
         }
         set.count = n;
         set_steepness(set, choppiness);
@@ -151,7 +153,8 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind) {
     const double swellDir = finite_or(water.swellDirection, 0.0);
     const double swellLen = clampd(finite_or(water.swellLength, 150.0), 5.0, 1000.0);
     Rng swellRng = seeded_rng(water.seed, 2);
-    const double swellPhaseA = double(swellRng.next_float()) * kWTwoPi, swellPhaseB = double(swellRng.next_float()) * kWTwoPi;
+    const double swellPhaseA = double(swellRng.next_float()) * kWTwoPi,
+                 swellPhaseB = double(swellRng.next_float()) * kWTwoPi;
     int n = 0;
     if (swell > 0.0) {
         set.waves[0] = make_wave(swellDir, swellLen, 0.5 * swell, swellPhaseA);
@@ -166,12 +169,15 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind) {
     Rng rng = seeded_rng(water.seed, 3);
     double length = kOceanMinLength;
     for (int i = 0; i < bands; ++i, length *= ratio) {
-        const double uDir = double(rng.next_float()), uLen = double(rng.next_float()), uPhase = double(rng.next_float());
-        const double l = length * (1.0 + 0.35 * (uLen - 0.5) * (ratio - 1.0));
+        const double uDir = double(rng.next_float()), uLen = double(rng.next_float()),
+                     uPhase = double(rng.next_float());
+        // a jitter of up to +-17.5% of the band, capped so a few wide bands (a low oceanWaveCount) never give a length <= 0
+        const double l = length * (1.0 + 0.35 * (uLen - 0.5) * std::min(ratio - 1.0, 1.0));
         const double omega = det::f64::sqrt(kWaterGravity * kWTwoPi / l);
         const double turn = (2.0 * uDir - 1.0) * kOceanSpreadDeg;
         const double spread = std::fabs(det::f64::cos(turn * kWDegToRad));
-        const double amplitude = 2.0 * det::f64::sqrt(spectrum.at(omega) * 0.5 * omega * lnRatio) * spread;
+        // a = sqrt(2 S(omega) d_omega), with d_omega = omega ln(ratio) / 2 for bands spaced by `ratio` in wavelength
+        const double amplitude = det::f64::sqrt(2.0 * spectrum.at(omega) * 0.5 * omega * lnRatio) * spread;
         set.waves[std::size_t(n++)] = make_wave(dir + turn, l, amplitude, uPhase * kWTwoPi);
     }
     set.count = n;
@@ -189,9 +195,9 @@ double water_wrap_time(double time) {
 namespace {
 
 struct Eval {
-    double sx = 0.0, sz = 0.0, h = 0.0;                      // horizontal displacement and height above the level
-    double hx = 0.0, hz = 0.0;                               // d height / d rest x, z
-    double jxx = 0.0, jzz = 0.0, jxz = 0.0;                  // sums of Q A k d d sin
+    double sx = 0.0, sz = 0.0, h = 0.0;      // horizontal displacement and height above the level
+    double hx = 0.0, hz = 0.0;               // d height / d rest x, z
+    double jxx = 0.0, jzz = 0.0, jxz = 0.0;  // sums of Q A k d d sin
 };
 
 // The sum over the waves at the REST point (x0, z0) at the wrapped time t. `derivatives` false skips the slopes (the inversion steps).
@@ -293,19 +299,20 @@ std::vector<WorldProblem> water_problems(const Water& w) {
     const bool sized = w.shape == WaterShape::Plane || w.shape == WaterShape::Mesh;
     if (sized && !(w.size.x > 0.0f && w.size.x <= kMaxSize && w.size.y > 0.0f && w.size.y <= kMaxSize))
         problem(true, "/size",
-                std::format("Water.size is [{:g}, {:g}], but both sides must be above 0 and at most {:g} metres", w.size.x,
-                            w.size.y, kMaxSize),
+                std::format("Water.size is [{:g}, {:g}], but both sides must be above 0 and at most {:g} metres",
+                            w.size.x, w.size.y, kMaxSize),
                 "Write the extent of the lake in metres, for example \"size\": [100, 100].");
     if (w.shape == WaterShape::Mesh && w.mesh.empty())
         problem(false, "/mesh",
                 "Water.shape is \"mesh\" but `mesh` is empty, so the water covers a plane of `size` instead",
                 "Set `mesh` to a model path, or use \"shape\": \"plane\".");
-    if (w.shape != WaterShape::Ocean && w.waveLength > 0.0f && std::isfinite(w.waveLength) && std::isfinite(w.waveHeight) &&
-        kWPi * double(w.waveHeight) / double(w.waveLength) > kMaxSlope)
+    if (w.shape != WaterShape::Ocean && w.waveLength > 0.0f && std::isfinite(w.waveLength) &&
+        std::isfinite(w.waveHeight) && kWPi * double(w.waveHeight) / double(w.waveLength) > kMaxSlope)
         problem(false, "/waveHeight",
-                std::format("Water.waveHeight {:g} m over waveLength {:g} m is steeper than a wave can be; the wave is cut to "
-                            "a height of {:.3g} m",
-                            w.waveHeight, w.waveLength, kMaxSlope * double(w.waveLength) / kWPi),
+                std::format(
+                    "Water.waveHeight {:g} m over waveLength {:g} m is steeper than a wave can be; the wave is cut to "
+                    "a height of {:.3g} m",
+                    w.waveHeight, w.waveLength, kMaxSlope * double(w.waveLength) / kWPi),
                 "Lower waveHeight or raise waveLength (a wave breaks when its height is above 0.25 of its length).");
     return out;
 }
@@ -331,8 +338,10 @@ std::vector<WorldProblem> buoyancy_problems(const Buoyancy& b) {
         for (std::size_t j = 0; ok && j < 3; ++j)
             ok = p[j].is_number() && std::isfinite(p[j].get<double>()) && std::fabs(p[j].get<double>()) <= 10000.0;
         if (!ok)
-            problem(at, std::format("Buoyancy.points[{}] must be [x, y, z], three finite numbers of at most 10000 metres", i),
-                    "Each point is a local offset from the entity, for example [0.5, -0.2, 1].");
+            problem(
+                at,
+                std::format("Buoyancy.points[{}] must be [x, y, z], three finite numbers of at most 10000 metres", i),
+                "Each point is a local offset from the entity, for example [0.5, -0.2, 1].");
     }
     return out;
 }
@@ -345,7 +354,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
              "Water",
              "A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline "
              "(`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y) and, for a "
-             "plane, the centre, yaw and scale of the rectangle. The surface is a sum of Gerstner waves (docs/OUTDOORS.md, "
+             "plane, the centre, yaw and scale of the rectangle. The surface is a sum of Gerstner waves "
+             "(docs/OUTDOORS.md, "
              "\"Water\"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same "
              "numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is "
              "at a point; the look fields are data for the water renderer. Several Water may overlap: a point "
@@ -396,7 +406,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "gives the same sea on every machine, another seed another one. Default 1.")
             .field("flowSpeed", &Water::flowSpeed,
                    "Metres per second the current runs, -50..50 (negative = against the curve). A river follows its "
-                   "Spline; any other shape flows along `waveDirection`. The current is what water.sample reports as "
+                   "Spline; Plane and Mesh flow along `waveDirection`; the Ocean has no current. The current is what "
+                   "water.sample reports as "
                    "`flow` and what a Buoyancy's flowForce scales; the waves themselves do not travel with it. "
                    "Default 0.")
             .range(-50, 50)
@@ -405,9 +416,10 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "NEGATIVE (-1) = read the scene's wind (SceneSettings.wind, which Weather also drives) times "
                    "sceneWind, so the sea grows with the storm. Default 10.")
             .range(-1, 200)
-            .field("windDirection", &Water::windDirection,
-                   "Ocean: the way the wind blows, degrees from +X towards +Z, 0..360. NEGATIVE (-1) = the direction of "
-                   "the scene's wind (0 while it is calm). The waves travel up to 85 degrees away from it. Default 0.")
+            .field(
+                "windDirection", &Water::windDirection,
+                "Ocean: the way the wind blows, degrees from +X towards +Z, 0..360. NEGATIVE (-1) = the direction of "
+                "the scene's wind (0 while it is calm). The waves travel up to 85 degrees away from it. Default 0.")
             .range(-1, 360)
             .field("fetch", &Water::fetch,
                    "Ocean: kilometres of open water the wind has blown over, 0.1..10000. A short fetch (a bay: 5) is a "
@@ -448,8 +460,7 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
             .field("shoreFoamWidth", &Water::shoreFoamWidth,
                    "Look: metres of foam where the water meets the shore, 0..20. 0 = none. Default 0.6.")
             .range(0, 20)
-            .field("foamAmount", &Water::foamAmount,
-                   "Look: 0..1, how much foam the crests carry. Default 0.5.")
+            .field("foamAmount", &Water::foamAmount, "Look: 0..1, how much foam the crests carry. Default 0.5.")
             .range(0, 1)
             .field("refraction", &Water::refraction,
                    "Look: 0..1, how much what is under the water is bent by the surface. Default 0.6.")
@@ -467,7 +478,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Look: how thick that fog is, per metre, 0..5. Default 0.08.")
             .range(0, 5)
             .field("ripples", &Water::ripples,
-                   "true (default): the water takes ripples from bodies that touch it (water renderer and physics: not in the "
+                   "true (default): the water takes ripples from bodies that touch it (water renderer and physics: not "
+                   "in the "
                    "engine yet). false = none.")
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
@@ -560,9 +572,20 @@ struct WaterCacheAccess {
         resolve_wind(w, wind, speed, dir);
         std::uint64_t key[1] = {0};
         // A fingerprint of every input of water_wave_set, from the bits of the numbers.
-        const double inputs[] = {double(int(w.shape)), double(w.waveHeight), double(w.waveLength), double(w.waveDirection),
-                                 double(w.choppiness), double(w.waveCount), double(w.seed), double(w.flowSpeed), speed, dir,
-                                 double(w.fetch), double(w.swellHeight), double(w.swellDirection), double(w.swellLength),
+        const double inputs[] = {double(int(w.shape)),
+                                 double(w.waveHeight),
+                                 double(w.waveLength),
+                                 double(w.waveDirection),
+                                 double(w.choppiness),
+                                 double(w.waveCount),
+                                 double(w.seed),
+                                 double(w.flowSpeed),
+                                 speed,
+                                 dir,
+                                 double(w.fetch),
+                                 double(w.swellHeight),
+                                 double(w.swellDirection),
+                                 double(w.swellLength),
                                  double(w.oceanWaveCount)};
         std::uint64_t h = 0xCBF29CE484222325ULL;
         for (const double v : inputs) {
@@ -607,13 +630,34 @@ Cover cover_plane(const World& world, Entity e, const Water& w, Vec3 p, WaterCac
     Cover c;
     const Mat4 m = world.world_matrix(e);
     const Vec3 t = m.translation();
-    const double ax = m.at(0, 0), az = m.at(0, 2);  // the entity's local X axis in world x, z
-    const double bx = m.at(2, 0), bz = m.at(2, 2);  // its local Z axis
-    const double sx2 = ax * ax + az * az, sz2 = bx * bx + bz * bz;
-    if (!(sx2 > 1e-12) || !(sz2 > 1e-12)) return c;
+    // the yaw of the entity: its local X axis flattened onto XZ (or its Z axis when X points up), and its scale: the 3D lengths of the axes,
+    // so a pitched or rolled entity covers the same rectangle as a level one
+    const double xx = m.at(0, 0), xy = m.at(0, 1), xz = m.at(0, 2);
+    const double zx = m.at(2, 0), zy = m.at(2, 1), zz = m.at(2, 2);
+    const double sx = std::sqrt(xx * xx + xy * xy + xz * xz), sz = std::sqrt(zx * zx + zy * zy + zz * zz);
+    if (!(sx > 1e-6) || !(sz > 1e-6)) return c;
+    double ax = xx, az = xz, bx = 0.0, bz = 0.0;
+    double hx = std::sqrt(ax * ax + az * az);
+    if (hx > 1e-6 * sx) {
+        ax /= hx;
+        az /= hx;
+        bx = -az;  // Z = X turned by 90 degrees about +Y
+        bz = ax;
+        if (bx * zx + bz * zz < 0.0) {  // a mirrored entity
+            bx = -bx;
+            bz = -bz;
+        }
+    } else {
+        const double hz = std::sqrt(zx * zx + zz * zz);
+        if (!(hz > 1e-6 * sz)) return c;
+        bx = zx / hz;
+        bz = zz / hz;
+        ax = bz;
+        az = -bx;
+    }
     const double dx = double(p.x) - double(t.x), dz = double(p.z) - double(t.z);
-    const double u = (dx * ax + dz * az) / sx2;  // local x
-    const double v = (dx * bx + dz * bz) / sz2;  // local z
+    const double u = (dx * ax + dz * az) / sx;  // local x
+    const double v = (dx * bx + dz * bz) / sz;  // local z
     double minX = -0.5 * double(w.size.x), maxX = 0.5 * double(w.size.x);
     double minZ = -0.5 * double(w.size.y), maxZ = 0.5 * double(w.size.y);
     if (w.shape == WaterShape::Mesh && !w.mesh.empty() && cache.meshBounds) {

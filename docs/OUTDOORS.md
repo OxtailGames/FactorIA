@@ -602,7 +602,7 @@ side have the same waves), do not travel with a river's current, and repeat exac
 - **Lakes, ponds and rivers** (`plane`, `mesh`, `spline`): `waveCount` (1..8) waves around `waveDirection`, the main one
   `waveHeight` high (crest to trough) and `waveLength` long, the others shorter and lower, turned up to 55 degrees away.
   `seed` picks the directions, lengths and phases: the same seed gives the same waves on every machine, and the first waves
-  do not change when `waveCount` does. A wave cannot be steeper than a quarter of its length: a taller one is cut (and the
+  keep their direction, length, height and phase when `waveCount` changes (their shared steepness follows). A wave cannot be steeper than a quarter of its length: a taller one is cut (and the
   scene load says so).
 - **The ocean**: `oceanWaveCount` (4..32) waves with wavelengths from 1 m to 1 km whose heights follow the wind's spectrum
   (JONSWAP; Pierson-Moskowitz on a long `fetch`, in km). `windSpeed` and `windDirection` set the wind; a NEGATIVE value reads
