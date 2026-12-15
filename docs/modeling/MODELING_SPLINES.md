@@ -123,9 +123,14 @@ road ends in `arms`, a JSON array of `{"spline": "<id or name>", "end": "start" 
   `phi` this is `h` plus `R / tan(phi / 2)` for a right angle (a T of 6 m roads and radius 2: 5 m), at least `minTrim`; the mesh the road makes
   and its colliders stop there, and a kerb on the same spline is cut too.
 
-The half width of a road is the `width` of the arm, or else the profile of its `SplineMesh` times the width of the spline, or else half the
-spline width. The edge points of the cut end are the same points as the junction's mouth, so the junction and the roads share vertices (at 1e-4
-m) and there is no crack. The ends must be within `maxGap` metres (default 0.5) of one another: `spline.connect` puts them there. Two roads that
+The half width of a road is the `width` of the arm, or else the widest of the profiles of every extrude `SplineMesh` on the spline (a kerb
+beside a road does not narrow it), or else half the spline width. It is read where the road is cut, not at its end (the junction is
+built once with the width at the end, then once more with the width at the cut, so a road that narrows gets a mouth as wide as it is
+there). The mouth is symmetric about the spline: a profile that reaches farther to one side gets that larger side on both. The edge
+points of the cut end are the same points as the junction's mouth, so the junction and the roads share vertices (at 1e-4
+m) and there is no crack. Two roads only make a bend: the inside is rounded and the outside corner is a straight chamfer between the
+two mouths (a corner of 180 degrees or more is never rounded). An end belongs to one junction: a second `SplineJunction` that names it
+fails and says which junction has it. The ends must be within `maxGap` metres (default 0.5) of one another: `spline.connect` puts them there. Two roads that
 leave in the same direction, a road shorter than its cut, or a surface that would have no area are reported with the field to change, and then
 the junction has no surface and the roads are not cut. Turn `enabled` off or destroy the junction and the roads are whole again.
 

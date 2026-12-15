@@ -72,8 +72,8 @@ SplineScreen spline_screen_layout(const SplineCurve& curve, const SplinePolyline
 enum class SplineHitKind { None, Point, TangentIn, TangentOut, Curve };
 struct SplineHit {
     SplineHitKind kind = SplineHitKind::None;
-    int index = -1;  // Point, TangentIn, TangentOut: the point; Curve: the polyline piece
-    float t = 0.0f;  // Curve: where on that piece, 0..1
+    int index = -1;         // Point, TangentIn, TangentOut: the point; Curve: the polyline piece
+    float t = 0.0f;         // Curve: where on that piece, 0..1
     float distancePx = 0.0f;
     double distance = 0.0;  // Curve: metres along the curve of the hit
     explicit operator bool() const { return kind != SplineHitKind::None; }
@@ -81,8 +81,8 @@ struct SplineHit {
 // What is under `mouse` within `tolPx`: the nearest point or tangent handle (a point wins a tie), else the nearest piece of the curve.
 SplineHit spline_hit(const SplineScreen& s, Vec2 mouse, float tolPx);
 // The same for the curve alone, from a polyline already in panel pixels (the viewport's picking of a spline entity).
-SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok,
-                           const std::vector<double>& distance, bool closed, double length, Vec2 mouse, float tolPx);
+SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok, const std::vector<double>& distance,
+                           bool closed, double length, Vec2 mouse, float tolPx);
 
 // ---------------------------------------------------------------------------------------------------------------- drag
 // Where a dragged handle goes, in WORLD space. `axisDir` zero: it slides on a plane (the mouse's point on it now, `planeNow`, minus

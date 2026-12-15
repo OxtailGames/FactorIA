@@ -168,6 +168,98 @@ TEST_CASE("spline junction: switching it off or destroying it gives the roads ba
     CHECK(t.s.state(t.a).trimEnd + t.s.state(t.a).trimStart == 0.0);
 }
 
+namespace {
+
+// The vertices of `m` nearest to the origin (the junction's centre): the last ring of a road that was cut back to meet it.
+std::vector<Vec3> ring_at_centre(const MeshData& m) {
+    float best = 1e30f;
+    for (std::size_t i = 0; i < m.vertex_count(); ++i)
+        best = std::min(best, length(Vec3{m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]}));
+    std::vector<Vec3> out;
+    for (std::size_t i = 0; i < m.vertex_count(); ++i) {
+        const Vec3 p{m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]};
+        if (length(p) <= best + 0.5f) out.push_back(p);
+    }
+    return out;
+}
+
+bool has_vertex_near(const MeshData& m, Vec3 p) {
+    for (std::size_t i = 0; i < m.vertex_count(); ++i)
+        if (length(Vec3{m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]} - p) <= 1e-4f) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("spline junction: the last ring of the road the system built is the mouth of the junction, also for a road "
+          "that narrows") {
+    Sim s;
+    // a narrows from 6 m to 2 m over its 30 m: the mouth is as wide as the road is where it is cut, not as it is at its end
+    const Entity a = s.world.create("a", "a");
+    s.world.add<Spline>(a).points = Json::parse(
+        R"([{"position":[-30,0,0],"mode":"corner","width":6},{"position":[0,0,0],"mode":"corner","width":2}])");
+    s.world.set(a, SplineMesh{});
+    s.road("b", {30, 0, 0}, {0, 0, 0});
+    s.road("c", {0, 0, 30}, {0, 0, 0});
+    const Entity j = s.junction({{"a", "end"}, {"b", "end"}, {"c", "end"}});
+    s.settle();
+    const SplineJunctionState& js = s.jstate(j);
+    REQUIRE_MESSAGE(js.error.empty(), js.error);
+    const MeshData& surface = s.world.meshes().find(js.meshId)->data;
+    for (const char* id : {"a", "b", "c"}) {
+        const Entity e = s.world.find(id);
+        const MeshData& road = s.world.meshes().find(s.state(e).meshId)->data;
+        const std::vector<Vec3> ring = ring_at_centre(road);
+        REQUIRE(ring.size() >= 2);
+        for (const Vec3& p : ring) {
+            INFO(id << " " << p.x << " " << p.y << " " << p.z);
+            if (length(p) < 12.0f && std::abs(p.y) < 1e-3f)  // the edge points of the cut end
+                if (std::abs(p.x) > 0.5f || std::abs(p.z) > 0.5f) CHECK(has_vertex_near(surface, p));
+        }
+    }
+    REQUIRE(s.jstate(j).trims.size() == 3);
+    // the narrow road is cut where it is about 3 m wide: its mouth is nowhere near the 6 m of its start
+    float mouth = 0.0f;
+    for (const Vec3& p : ring_at_centre(s.world.meshes().find(s.state(a).meshId)->data))
+        if (p.x < -0.5f) mouth = std::max(mouth, std::abs(p.z));
+    CHECK(mouth > 0.5f);
+    CHECK(mouth < 2.0f);
+}
+
+TEST_CASE(
+    "spline junction: a kerb that comes first does not narrow the junction, and one end belongs to one junction") {
+    Sim s;
+    const Entity a = s.world.create("a", "a");
+    s.world.add<Spline>(a).points = two_points({-30, 0, 0}, {0, 0, 0});
+    SplineMesh kerb;
+    kerb.profile = "kerb";
+    kerb.spline = a;
+    const Entity kerbOwner = s.world.create("kerb", "kerb");
+    s.world.set(kerbOwner, std::move(kerb));  // first in the storage
+    s.world.set(a, SplineMesh{});
+    s.road("b", {30, 0, 0}, {0, 0, 0});
+    s.road("c", {0, 0, 30}, {0, 0, 0});
+    const Entity j = s.junction({{"a", "end"}, {"b", "end"}, {"c", "end"}});
+    s.settle();
+    REQUIRE_MESSAGE(s.jstate(j).error.empty(), s.jstate(j).error);
+    CHECK(s.jstate(j).trims[0].trim ==
+          doctest::Approx(5.0).epsilon(0.01));  // a 6 m road and radius 2, whatever the kerb is
+
+    // a second junction that names an end of the first one fails and says which junction has it; the first is not touched
+    const int rebuilds = s.jstate(j).rebuilds;
+    const Entity j2 = s.world.create("junction2", "junction2");
+    SplineJunction& sj2 = s.world.add<SplineJunction>(j2);
+    sj2.arms = Json::parse(R"([{"spline":"a","end":"end"},{"spline":"b","end":"end"}])");
+    s.settle();
+    s.settle();
+    CHECK(s.jstate(j).error.empty());
+    CHECK(s.jstate(j).rebuilds == rebuilds);
+    CHECK(s.jstate(j).trims.size() == 3);
+    const SplineJunctionState& second = s.jstate(j2);
+    CHECK(second.trims.empty());
+    CHECK(second.error.find("already belongs to the junction 'junction'") != std::string::npos);
+}
+
 TEST_CASE("spline mesh: collider \"segments\" makes one mesh body per pieceLength, unchanged ones are left alone") {
     Sim s;
     SplineMesh sm;

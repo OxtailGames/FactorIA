@@ -47,7 +47,9 @@ inline std::string put_mesh(World& world, std::string& id, const MeshInput& in) 
     if (store.size() >= kMaxProceduralMeshes)
         return std::format(
             "the scene already has {} procedural meshes, the most it keeps (hint: destroy the ones a script no longer "
-            "uses; each SplineMesh needs one, two with a collider \"mesh\", and one per piece with \"pieces\")",
+            "uses; each SplineMesh needs one, two with a collider \"mesh\", one per piece with \"pieces\" (up to 64) "
+            "and one per segment "
+            "with \"segments\" (up to 128), and each SplineJunction one, two with a collider)",
             store.size());
     auto r = store.create(in);
     if (!r.ok()) return r.error().to_string();

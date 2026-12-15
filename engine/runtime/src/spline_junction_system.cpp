@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <map>
+#include <unordered_map>
 
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
@@ -25,27 +27,46 @@ struct SplineJunctionSystem {
         const Spline* data = nullptr;
     };
 
-    // The first enabled SplineMesh (kind extrude) that follows `spline`.
-    static const SplineMesh* mesh_of(const World& world, Entity spline, Entity* owner = nullptr) {
+    // The enabled SplineMesh (kind extrude) of every spline, found once per call of update_spline_junctions: a road and its kerb are
+    // both there, so the width is their envelope.
+    struct Roads {
+        std::unordered_map<std::uint32_t, std::vector<Entity>>
+            bySpline;  // spline entity index -> owners of an extrude SplineMesh
+        const std::vector<Entity>& of(Entity spline) const {
+            static const std::vector<Entity> none;
+            const auto it = bySpline.find(spline.index);
+            return it == bySpline.end() ? none : it->second;
+        }
+    };
+    struct Resolved {
+        Entity owner = kNullEntity;
+        std::vector<Member> members;
+        std::string error;
+    };
+    using Claims =
+        std::map<std::pair<std::uint32_t, bool>, Entity>;  // (spline index, at end) -> the junction that has it
+
+    static Roads find_roads(const World& world) {
+        Roads roads;
         const TypeInfo* type = World::type_of_or_null<SplineMesh>();
-        if (!type) return nullptr;
+        if (!type || world.count(type) == 0) return roads;
         for (Entity e : world.entities_with(type)) {
             if (!alive(world, e)) continue;
             const SplineMesh* sm = world.get<SplineMesh>(e);
             if (!sm || !sm->enabled || sm->kind != SplineMeshKind::Extrude) continue;
-            if ((sm->spline.is_null() ? e : sm->spline) != spline) continue;
-            if (owner) *owner = e;
-            return sm;
+            roads.bySpline[(sm->spline.is_null() ? e : sm->spline).index].push_back(e);
         }
-        return nullptr;
+        return roads;
     }
 
     static void append(std::string& key, const void* data, std::size_t n) {
         key.append(static_cast<const char*>(data), n);
     }
 
-    // Everything the surface depends on, as bytes: compared with the last look, so a world that does not change costs a few lookups.
-    static std::string key_of(const World& world, Entity owner, const std::vector<Member>& members) {
+    // Everything the surface depends on, as bytes (entity revisions and matrices, no JSON): compared with the last look, so a world that
+    // does not change costs a few lookups.
+    static std::string key_of(const World& world, Entity owner, const std::vector<Member>& members,
+                              const Roads& roads) {
         std::string key;
         auto put_entity = [&](Entity e) {
             const std::uint64_t rev = e.is_null() || !world.alive(e) ? 0 : world.entity_revision(e);
@@ -57,11 +78,12 @@ struct SplineJunctionSystem {
         append(key, &mj, sizeof(mj));
         for (const Member& m : members) {
             put_entity(m.spline);
+            append(key, &m.atEnd, sizeof(m.atEnd));
+            append(key, &m.width, sizeof(m.width));
             if (m.spline.is_null() || !world.alive(m.spline)) continue;
             const Mat4 ms = world.world_matrix(m.spline);
             append(key, &ms, sizeof(ms));
-            Entity mo = kNullEntity;
-            if (mesh_of(world, m.spline, &mo)) put_entity(mo);
+            for (Entity mo : roads.of(m.spline)) put_entity(mo);
         }
         return key;
     }
@@ -117,9 +139,43 @@ struct SplineJunctionSystem {
         return {};
     }
 
-    static void update_one(World& world, SplineMeshCache& cache, SplineJunctionState& st, const SplineJunction& sj) {
-        std::vector<Member> members;
-        const std::string rerr = resolve(world, sj, members);
+    // The half width of the road of `m` at `distance` along its curve: the width of the arm, else the envelope of the profiles of every
+    // extrude SplineMesh on the spline (a kerb beside a road makes it wider), else half the width of the spline.
+    static double half_width(const World& world, const Roads& roads, const Member& m, const SplineCurve& curve,
+                             double distance) {
+        if (m.width > 0.0) return m.width * 0.5;
+        const double w = double(spline_sample(curve, distance).width);
+        double lo = 0.0, hi = 0.0;
+        bool any = false;
+        for (Entity owner : roads.of(m.spline)) {
+            const SplineMesh* sm = world.get<SplineMesh>(owner);
+            auto opts = sm ? spline_mesh_options(*sm) : Result<SplineMeshOptions>(make_error("no SplineMesh", ""));
+            if (!opts.ok() || opts.value().extrude.profile.size() < 2) continue;
+            const double scale = opts.value().extrude.useWidth ? w / double(opts.value().extrude.referenceWidth) : 1.0;
+            for (const Vec2& p : opts.value().extrude.profile) {
+                lo = any ? std::min(lo, double(p.x) * scale) : double(p.x) * scale;
+                hi = any ? std::max(hi, double(p.x) * scale) : double(p.x) * scale;
+                any = true;
+            }
+        }
+        // The mouth is symmetric about the spline, so an asymmetric profile gets its larger side on both.
+        return any ? std::max(std::abs(lo), std::abs(hi)) : w * 0.5;
+    }
+
+    static void update_one(World& world, SplineMeshCache& cache, SplineJunctionState& st, const SplineJunction& sj,
+                           const Resolved& res, const Roads& roads, const Claims& claims) {
+        std::string rerr = res.error;
+        if (rerr.empty())
+            for (const Member& m : res.members) {
+                const auto it = claims.find({m.spline.index, m.atEnd});
+                if (it != claims.end() && it->second != st.owner) {
+                    rerr = std::format("SplineJunction/arms: the {} of '{}' already belongs to the junction '{}' "
+                                       "(hint: an end meets one "
+                                       "junction; remove it from one of the two)",
+                                       m.atEnd ? "end" : "start", world.id_of(m.spline), world.id_of(it->second));
+                    break;
+                }
+            }
         if (!rerr.empty()) {
             // The data cannot be read: nothing to compare, but nothing to rebuild either until it changes.
             const std::string key = "E" + std::to_string(world.entity_revision(st.owner)) + rerr;
@@ -129,8 +185,8 @@ struct SplineJunctionSystem {
             }
             return;
         }
-        const std::string key = key_of(world, st.owner, members) + sj.arms.dump() + "|" +
-                                object_to_json(*World::type_of_or_null<SplineJunction>(), &sj).dump();
+        const std::vector<Member>& members = res.members;
+        const std::string key = key_of(world, st.owner, members, roads);
         if (key == st.key && st.error.empty() && !st.child.is_null() && alive(world, st.child) &&
             world.meshes().find(st.meshId))
             return;
@@ -149,28 +205,23 @@ struct SplineJunctionSystem {
             a.curve = &curves.back();
             a.atEnd = m.atEnd;
             a.toJunction = inverse * world.world_matrix(m.spline);
-            const SplineSample end = spline_sample(curves.back(), m.atEnd ? curves.back().length : 0.0);
-            double half = double(end.width) * 0.5;
-            if (m.width > 0.0) {
-                half = m.width * 0.5;
-            } else if (const SplineMesh* sm = mesh_of(world, m.spline)) {
-                auto opts = spline_mesh_options(*sm);
-                if (opts.ok() && opts.value().extrude.profile.size() >= 2) {
-                    float lo = opts.value().extrude.profile[0].x, hi = lo;
-                    for (const Vec2& p : opts.value().extrude.profile) {
-                        lo = std::min(lo, p.x);
-                        hi = std::max(hi, p.x);
-                    }
-                    const double scale = opts.value().extrude.useWidth
-                                             ? double(end.width) / double(opts.value().extrude.referenceWidth)
-                                             : 1.0;
-                    half = 0.5 * double(hi - lo) * scale;
-                }
-            }
-            a.halfWidth = float(half);
+            a.halfWidth = float(half_width(world, roads, m, curves.back(), m.atEnd ? curves.back().length : 0.0));
             arms.push_back(a);
         }
         auto built = spline_junction(arms, spline_junction_options(sj));
+        // The road is as wide as it is where it is cut, not at its end: a second pass with the width found there (a road that narrows
+        // gets a mouth as wide as the road). The cut moves a little with the width; one pass is made, not a fixed point.
+        if (built.ok()) {
+            bool changed = false;
+            for (std::size_t i = 0; i < members.size(); ++i) {
+                const float h = float(half_width(world, roads, members[i], curves[i], built.value().arms[i].distance));
+                if (std::abs(h - arms[i].halfWidth) > 1e-4f) {
+                    arms[i].halfWidth = h;
+                    changed = true;
+                }
+            }
+            if (changed) built = spline_junction(arms, spline_junction_options(sj));
+        }
         if (!built.ok()) {
             fail(world, cache, st, "SplineJunction: " + built.error().to_string());
             return;
@@ -190,7 +241,8 @@ struct SplineJunctionSystem {
             world.set_parent(st.child, st.owner);
         MeshRenderer& mr = world.add<MeshRenderer>(st.child);
         mr.mesh = st.meshId;
-        const SplineMesh* first = mesh_of(world, members[0].spline);
+        const SplineMesh* first =
+            roads.of(members[0].spline).empty() ? nullptr : world.get<SplineMesh>(roads.of(members[0].spline)[0]);
         mr.material = !sj.material.empty() ? sj.material : (first ? first->material : std::string());
         mr.texture = !sj.texture.empty() ? sj.texture : (first ? first->texture : std::string());
         mr.color = sj.color;
@@ -243,19 +295,33 @@ void update_spline_junctions(World& world, SplineMeshCache& cache) {
         cache.junctions_.erase(cache.junctions_.begin() + std::ptrdiff_t(i));
     }
     if (world.count(type) == 0) return;
+    const SplineJunctionSystem::Roads roads = SplineJunctionSystem::find_roads(world);
+    // Every junction is read once; the first to name an end of a spline has it, a second one fails with a message that names the first.
+    std::vector<SplineJunctionSystem::Resolved> all;
+    SplineJunctionSystem::Claims claims;
     for (Entity owner : world.entities_with(type)) {
         if (!alive(world, owner)) continue;
         const SplineJunction* sj = world.get<SplineJunction>(owner);
         if (!sj || !sj->enabled) continue;
+        SplineJunctionSystem::Resolved r;
+        r.owner = owner;
+        r.error = SplineJunctionSystem::resolve(world, *sj, r.members);
+        if (r.error.empty())
+            for (const SplineJunctionSystem::Member& m : r.members)
+                claims.emplace(std::make_pair(m.spline.index, m.atEnd), owner);
+        all.push_back(std::move(r));
+    }
+    for (const SplineJunctionSystem::Resolved& r : all) {
+        const SplineJunction* sj = world.get<SplineJunction>(r.owner);
         SplineJunctionState* st = nullptr;
         for (SplineJunctionState& s : cache.junctions_)
-            if (s.owner == owner) st = &s;
+            if (s.owner == r.owner) st = &s;
         if (!st) {
             cache.junctions_.emplace_back();
             st = &cache.junctions_.back();
-            st->owner = owner;
+            st->owner = r.owner;
         }
-        SplineJunctionSystem::update_one(world, cache, *st, *sj);
+        SplineJunctionSystem::update_one(world, cache, *st, *sj, r, roads, claims);
     }
 }
 

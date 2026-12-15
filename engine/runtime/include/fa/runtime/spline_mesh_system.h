@@ -61,7 +61,6 @@ struct SplineJunctionState {
     Entity child = kNullEntity;  // the derived entity that draws the surface
     std::string meshId, colliderMeshId;
     std::string key;  // what the last look found (revisions and matrices of every member): a cheap "did anything move"
-    std::string signature;       // the data of the last build
     std::vector<ArmTrim> trims;  // empty while the junction is not built
     std::string error;           // why the last build failed ("" = it did not)
     int rebuilds = 0;
