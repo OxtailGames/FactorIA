@@ -1578,7 +1578,8 @@ public:
     bool reloaded_any_of(std::uint64_t since, const std::set<std::string>& paths) const;
     void clear();
     Json report() const;
-    std::size_t texture_bytes() const;  // GPU memory of the loaded textures (packed ones are counted in their atlas)
+    // GPU memory of the loaded textures (packed ones are counted in their atlas) plus the CPU copies kept for decals.
+    std::size_t texture_bytes() const;
     // Used by fonts for font-file failures.
     // `limitRefusal`: the file was refused by an import limit (fa::is_import_limit_error of the error the caller still
     // has): it is tried again when the limits change.

@@ -42,7 +42,6 @@ struct SkyBuilds {
     int air = 0, view = 0, envView = 0;
 };
 
-// One slot of the 2D GI field (gi2d.h) as the last frame left it.
 // What the decal atlas holds (renderer_decals.cpp): how many times it was built, the paths it was asked for, and the
 // "keeps no CPU copy" warnings given (once per texture).
 struct DecalAtlasProbe {
@@ -51,6 +50,7 @@ struct DecalAtlasProbe {
     int noCopyWarnings = 0;
 };
 
+// One slot of the 2D GI field (gi2d.h) as the last frame left it.
 struct Gi2dFieldInfo {
     bool exists = false, ready = false;
     int width = 0, height = 0, passes = 0, emitters = 0, occluders = 0;
