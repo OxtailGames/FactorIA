@@ -7,7 +7,9 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/det_math.h"
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/particles.h"
 #include "fa/scene/weather.h"
@@ -16,7 +18,7 @@
 
 namespace fa {
 
-// ------------------------------------------------------------------------------------------------------------- cover map --
+// -------------------------------------------------------------------------------------------------------- cover map --
 int PrecipitationCover::slot_of(int ix, int iz) {
     const int n = kPrecipGridSide;
     const int a = ((ix % n) + n) % n, b = ((iz % n) + n) % n;
@@ -148,7 +150,7 @@ int PrecipitationCover::known_cells() const {
     return n;
 }
 
-// ------------------------------------------------------------------------------------------------------------- the emitter --
+// ------------------------------------------------------------------------------------------------------ the emitter --
 namespace {
 
 constexpr float kViewMetres =
@@ -167,9 +169,9 @@ const char* kind_key(int i) {
     return names[i];
 }
 
-// The built-in look of a kind, in the units of a 3D scene (metres). `u` scales lengths and speeds for a 2D view (a view as tall as
-// kViewMetres metres is `height` units tall: u = height / kViewMetres); `fullRate` is the particles a second at precipitation 1
-// for the whole spawn area of the 3D look.
+// The built-in look of a kind, in the units of a 3D scene (metres). `u` scales lengths and speeds for a 2D view (a view
+// as tall as kViewMetres metres is `height` units tall: u = height / kViewMetres); `fullRate` is the particles a second
+// at precipitation 1 for the whole spawn area of the 3D look.
 ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
     ParticleEmitter em;
     em.emitting = true;
@@ -198,7 +200,8 @@ ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
             em.prewarm = em.lifetime;    // the first frame of the rain is a full sky
             fullRate = 1800.0f;
             if (is3D) {
-                // A drop that reaches the ground (or a roof) splashes: a few tiny drops thrown up, from the cover map's "collision".
+                // A drop that reaches the ground (or a roof) splashes: a few tiny drops thrown up, from the cover map's
+                // "collision".
                 const Json splash = Json{{"is3D", true},
                                          {"lifetime", 0.3},
                                          {"lifetimeVariance", 0.3},
@@ -246,7 +249,8 @@ ParticleEmitter builtin_look(int kind, bool is3D, float u, float& fullRate) {
     return em;
 }
 
-// What the system decides about any emitter it drives, built in or from a prefab: where it is born, in world space, as many as the cap.
+// What the system decides about any emitter it drives, built in or from a prefab: where it is born, in world space, as
+// many as the cap.
 void force_driven(ParticleEmitter& em, bool is3D) {
     em.emitting = true;
     em.burst = 0;
@@ -272,23 +276,64 @@ void stop_emitter(World& world, PrecipitationState& ps) {
     world.get<ParticleEmitter>(ps.emitter)->emitting = false;  // autoDestroy ends it when its last drop is gone
 }
 
+// One warning per distinct text: Weather.precipitationLooks is read every fixed step.
+void warn_look_once(PrecipitationState& ps, const std::string& key, const std::string& text) {
+    for (const std::string& w : ps.warnedLooks)
+        if (w == key) return;
+    ps.warnedLooks.push_back(key);
+    FA_WARN("weather", "{}", text);
+}
+
+// Warns (once per key) about what Weather.precipitationLooks holds that does nothing: not an object, a key that is not
+// a kind, a value that is not a path text. A change of the entry is a new warning (the key of the memory includes the
+// value's type).
+void check_looks(PrecipitationState& ps, const Weather& w) {
+    static const std::vector<std::string> kinds = {"rain", "snow", "dust"};
+    const Json& looks = w.precipitationLooks;
+    if (looks.is_null() || (looks.is_object() && looks.empty())) return;
+    if (!looks.is_object()) {
+        warn_look_once(
+            ps, std::string("/") + looks.type_name(),
+            std::format("Weather.precipitationLooks must be an object like {{\"rain\": \"prefabs/rain.prefab.json\"}}, "
+                        "not {}; the built-in looks are used",
+                        looks.type_name()));
+        return;
+    }
+    for (auto it = looks.begin(); it != looks.end(); ++it) {
+        const std::string& key = it.key();
+        const bool known = key == "rain" || key == "snow" || key == "dust";
+        if (!known) {
+            warn_look_once(
+                ps, "key:" + key,
+                std::format("Weather.precipitationLooks.{} is not a kind of precipitation and is ignored. {}", key,
+                            did_you_mean(key, kinds)));
+        } else if (!it->is_string()) {
+            warn_look_once(ps, "type:" + key + "/" + it->type_name(),
+                           std::format("Weather.precipitationLooks.{} must be the path of a prefab, like "
+                                       "\"prefabs/{}.prefab.json\", not {}; the built-in look is used",
+                                       key, key, it->type_name()));
+        }
+    }
+}
+
 // The prefab look of a kind, read once per path; null when the Weather names none or it cannot be read (warned once).
 const PrecipitationState::Look* prefab_look(PrecipitationState& ps, const Weather& w, int kind) {
-    std::string path;
+    check_looks(ps, w);
+    const std::string* path = nullptr;  // points into the Json: no copy per step
     if (w.precipitationLooks.is_object()) {
         const auto it = w.precipitationLooks.find(kind_key(kind));
-        if (it != w.precipitationLooks.end() && it->is_string()) path = it->get<std::string>();
+        if (it != w.precipitationLooks.end() && it->is_string()) path = it->get_ptr<const std::string*>();
     }
     PrecipitationState::Look& look = ps.looks[kind];
-    if (path.empty()) {
-        look = PrecipitationState::Look{};
+    if (!path || path->empty()) {
+        if (look.tried) look = PrecipitationState::Look{};
         return nullptr;
     }
-    if (!look.tried || look.path != path) {
+    if (!look.tried || look.path != *path) {
         look = PrecipitationState::Look{};
-        look.path = path;
+        look.path = *path;
         look.tried = true;
-        auto r = load_prefab_particle_emitter(path);
+        auto r = load_prefab_particle_emitter(*path);
         if (r) {
             look.emitter = std::move(*r);
             look.ok = true;
@@ -298,6 +343,20 @@ const PrecipitationState::Look* prefab_look(PrecipitationState& ps, const Weathe
         }
     }
     return look.ok ? &look : nullptr;
+}
+
+// The emitter of a look that is no longer wanted (another kind, 2D or 3D, another prefab) stops and keeps what it has
+// dropped: those drops fall out with the look they were born with, and autoDestroy removes it after the last one. Its
+// id is freed for the new one.
+void retire_emitter(World& world, PrecipitationState& ps) {
+    if (!emitter_usable(world, ps.emitter)) {
+        ps.emitter = kNullEntity;
+        return;
+    }
+    stop_emitter(world, ps);
+    if (!world.set_id(ps.emitter, "weatherPrecipitationFading"))  // one is still fading out: this one goes at once
+        world.destroy(ps.emitter);
+    ps.emitter = kNullEntity;
 }
 
 }  // namespace
@@ -318,16 +377,17 @@ void update_precipitation(World& world, Vec2 design) {
         stop_emitter(world, ps);
         return;
     }
-    const std::vector<Entity> cams = rendering_cameras(world);
-    const Camera* cam = cams.empty() ? nullptr : std::as_const(world).get<Camera>(cams.front());
+    const Entity camEntity = first_rendering_camera(world);  // no allocation: this runs every fixed step
+    const Camera* cam = camEntity.is_null() ? nullptr : std::as_const(world).get<Camera>(camEntity);
     if (!cam || !(design.x > 0.0f) || !(design.y > 0.0f)) {
         ps.cover.deactivate();
         stop_emitter(world, ps);
         return;
     }
     const bool is3D = cam->projection == Projection::Perspective;
-    const Vec3 camPos = world.world_matrix(cams.front()).translation();
-    // The cover map is a 3D thing: a 2D scene has no "up" to cast along (a side view and a top-down view share the same components).
+    const Vec3 camPos = world.world_matrix(camEntity).translation();
+    // The cover map is a 3D thing: a 2D scene has no "up" to cast along (a side view and a top-down view share the same
+    // components).
     if (is3D)
         ps.cover.begin(camPos, world.rebase_count());
     else
@@ -341,7 +401,7 @@ void update_precipitation(World& world, Vec2 design) {
     float height = kViewMetres, width = float(kPrecipGridSide) * kPrecipCellSize;
     Vec3 centre = camPos;
     if (!is3D) {
-        const OrthoView view = ortho_view(world, design, cams.front(), nullptr);
+        const OrthoView view = ortho_view(world, design, camEntity, nullptr);
         const float scale = std::max(view.scale, 1e-6f);
         height = design.y * view.viewport.h / scale;
         width = design.x * view.viewport.w / scale;
@@ -353,19 +413,26 @@ void update_precipitation(World& world, Vec2 design) {
     }
     const float u = is3D ? 1.0f : height / kViewMetres;
 
-    // The emitter: made when needed, rebuilt when what it was built for changes.
+    // The emitter: made when needed. Another kind, 2D or 3D, or prefab look starts a new one (the drops in the air keep
+    // the look they were born with); a zoom of a 2D view rebuilds the same one in steps of about 19% of the view's
+    // height, and the drops in the air take the new gravity and size at once (their lifetime is a few seconds).
+    const PrecipitationState::Look* prefab = prefab_look(ps, *base, kind);
+    static const std::string noPrefab;
+    const std::string& prefabPath = prefab ? prefab->path : noPrefab;
+    const std::int64_t heightQ = is3D ? 0 : std::lround(det::f64::log2(double(std::max(height, 1e-6f))) * 4.0);
+    PrecipitationState::Built& built = ps.built;
+    if (emitter_usable(world, ps.emitter) &&
+        (!built.valid || built.kind != kind || built.is3D != is3D || built.prefab != prefabPath))
+        retire_emitter(world, ps);
     if (!emitter_usable(world, ps.emitter)) {
         const Entity e = world.create("Precipitation", "weatherPrecipitation");
         world.info(e).streamedProxy = true;
         world.add<ParticleEmitter>(e);
         ps.emitter = e;
-        ps.key.clear();
+        built.valid = false;
     }
-    const PrecipitationState::Look* prefab = prefab_look(ps, *base, kind);
-    const std::string key = std::format("{}|{}|{}|{}", kind_key(kind), is3D ? "3d" : "2d",
-                                        prefab ? prefab->path : std::string(), std::lround(double(height) * 4.0));
     ParticleEmitter* em = world.get<ParticleEmitter>(ps.emitter);
-    if (key != ps.key) {
+    if (!built.valid || built.height != heightQ) {
         if (prefab) {
             *em = prefab->emitter;
             ps.fullRate = std::max(0.0f, prefab->emitter.rate);
@@ -375,7 +442,11 @@ void update_precipitation(World& world, Vec2 design) {
             if (!is3D) ps.fullRate *= 0.35f * (width / u) / (float(kPrecipGridSide) * kPrecipCellSize);
         }
         force_driven(*em, is3D);
-        ps.key = key;
+        built.valid = true;
+        built.kind = kind;
+        built.is3D = is3D;
+        built.height = heightQ;
+        built.prefab = prefabPath;
     }
 
     // Per step: how much, where, and the wind's drift made up for (a drop born above the camera falls downwind).

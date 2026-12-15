@@ -56,11 +56,14 @@ of them in use (0 = all). A particle shows frame `floor(t * frames)`, so the ani
   along +x or the soft dot, which becomes an ellipse. It is made on the CPU when the quads are built: no shader and no
   cost to a particle with it off. Not applied to a `pixelMode` particle of a 2D emitter (those stay hard squares).
 - `prewarm` (seconds, 0..20, default 0) simulates the emitter that long when it starts: the first step of an emitter,
-  and the one after it was switched off and on while holding no particle, runs `ceil(prewarm * 30)` fixed steps (at most
-  600, so a 20 s prewarm is steps of 1/30 s and more than that is clamped), emitting, moving and killing particles as
-  usual and firing a `burst` at the beginning. Fire, rain or a waterfall start already full, with the particles at every
-  point of their life. It is deterministic (the emitter's own seed, no clock) and its cost is bounded by the step count
-  and `maxParticles`. It simulates the emitter where it stands: an emitter that moves is not replayed along its path.
+  and the one after it was switched off and on while holding no particle, runs `ceil(prewarm * 30)` steps (at most
+  120: beyond 4 s the steps get longer, `prewarm / 120` seconds, so an 11 s snow is 120 steps of 0.09 s), emitting,
+  moving and killing particles as usual and firing a `burst` at the beginning. Fire, rain or a waterfall start
+  already full, with the particles at every point of their life. It is deterministic (the emitter's own seed, no
+  clock) and its cost is bounded by the step count and `maxParticles`. All of it is paid at once, inside the one step
+  the emitter starts in (up to 120 steps of the live particles), and again on each switch on of an emitter that holds
+  no particle: keep `prewarm` short for an emitter that is switched on and off often. It simulates the emitter where
+  it stands: an emitter that moves is not replayed along its path.
 
 ## Emission shapes
 

@@ -9,6 +9,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/components.h"
 #include "fa/scene/weather.h"
+#include "static_surface.h"
 
 namespace fa {
 
@@ -151,12 +152,12 @@ struct FootprintSystem {
         const Vec3 origin{p.x, y + kRayLift, p.y};
         RaycastOptions ro;
         ro.ignore = st.owner;
-        ro.maxHits = 8;
+        ro.maxHits =
+            32;  // the ground is the first STATIC hit: other characters and crates on the way are looked through
         const World& cw = world;
         std::optional<RaycastHit> found;
         for (const RaycastHit& h : env.physics.raycast3d_all(world, origin, Vec3{0, -1, 0}, kRayLength, ro)) {
-            const RigidBody3D* rb = cw.get<RigidBody3D>(h.entity);
-            if (!rb || rb->type == BodyType::Static) {
+            if (is_static_surface(cw, h.entity)) {
                 found = h;
                 break;
             }

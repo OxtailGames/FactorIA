@@ -625,15 +625,19 @@ void update_time_of_day(World& world, float dt) {
         if (tod.cycle.empty()) {
             rt.cycle.reset();
             rt.cycleMtime = rt.cycleSize = -1;
+            rt.cycleFailed = false;
         } else {
             const std::int64_t mtime = fs::modified_time(tod.cycle), size = fs::file_size(tod.cycle);
             // load_daycycle answers from its cache with no read while the file's time and size are the same and settled; within
             // two seconds of a save it compares the text, so a save that kept the time and the size is seen as well.
             const bool changed = pathChanged || mtime != rt.cycleMtime || size != rt.cycleSize;
-            if (changed || rt.cycle) {
+            // A file that failed (broken, or gone: its time is -1) is not read again until its time or size changes.
+            if (changed || (rt.cycle && !rt.cycleFailed)) {
                 rt.cycleMtime = mtime;
                 rt.cycleSize = size;
+                ++rt.cycleLoads;
                 auto loaded = load_daycycle(tod.cycle);
+                rt.cycleFailed = !loaded;
                 if (loaded) {
                     rt.cycle = *loaded;
                 } else if (changed) {

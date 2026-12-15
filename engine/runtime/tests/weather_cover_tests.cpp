@@ -226,3 +226,40 @@ TEST_CASE("weather cover: a Terrain with no collider is a ground too, even above
     CHECK(cover.below_ground_at({-9.0f, 1.0f, 3.0f}));
     e.shutdown();
 }
+
+// What moves is looked through, whichever way it moves: a character controller (the player's capsule has no RigidBody3D), a collider that
+// is the child of a dynamic body, and a crowd of more bodies than one ray reports (the roof behind them is still found).
+TEST_CASE(
+    "weather cover: a character controller, a child collider of a dynamic body and a crowd of bodies are not roofs") {
+    std::string crowd;
+    for (int i = 0; i < 10; ++i)  // ten thin crates one over the other, x = 8.5, z = -7.5, from y = 3.0 to y = 7.5
+        crowd += R"(, { "id": "c)" + std::to_string(i) + R"(", "components": { "Transform": { "position": [8.5, )" +
+                 std::to_string(3.0 + 0.5 * i) + R"(, -7.5] }, "RigidBody3D": { "type": "dynamic", "gravityScale": 0 },
+                 "Collider3D": { "shape": "box", "size": [1, 0.3, 1] } } })";
+    const std::string scene = R"({
+      "format": "factoria.scene/1",
+      "settings": { "gravity3D": [0, 0, 0] },
+      "entities": [
+        { "id": "cam", "components": { "Transform": { "position": [0, 2, 0] }, "Camera": { "projection": "perspective" } } },
+        { "id": "sky", "components": { "Weather": { "state": "rain", "transition": 0 } } },
+        { "id": "player", "components": { "Transform": { "position": [-5.5, 4, 6.5] }, "CharacterController3D": {} } },
+        { "id": "pod", "components": { "Transform": { "position": [-6, 4, -7.5] }, "RigidBody3D": { "type": "dynamic", "gravityScale": 0 } },
+          "children": [ { "id": "podShell", "components": { "Transform": {}, "Collider3D": { "shape": "box", "size": [2, 1, 2] } } } ] },
+        { "id": "roof", "components": { "Transform": { "position": [8.5, 9, -7.5] }, "RigidBody3D": { "type": "static" },
+                                        "Collider3D": { "shape": "box", "size": [4, 0.5, 4] } } })" +
+                              crowd + "] }";
+    TempProject p(scene.c_str());
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(60);
+    // The cells are 1 m: the query points are the centres of the cells under the capsule, the child collider and the crowd.
+    CHECK(covered(e, -5.5, 1.0, 6.5)["known"] == true);
+    CHECK(covered(e, -5.5, 1.0, 6.5)["covered"] == false);  // the player's capsule is not a roof
+    CHECK(covered(e, -5.5, 1.0, -7.5)["known"] == true);
+    CHECK(covered(e, -5.5, 1.0, -7.5)["covered"] == false);  // nor is a collider that is the child of a dynamic body
+    const Json behind = covered(e, 8.5, 1.0, -7.5);          // the static roof behind ten moving bodies
+    CHECK(behind["covered"] == true);
+    CHECK(behind["roofY"].get<double>() == doctest::Approx(8.75).epsilon(0.01));
+    e.shutdown();
+}

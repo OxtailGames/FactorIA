@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -118,8 +119,18 @@ private:
 struct PrecipitationState {
     PrecipitationCover cover;
     Entity emitter = kNullEntity;
-    std::string key;  // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
-    float fullRate = 0.0f;  // particles per second at precipitation 1
+    // What the emitter was built for. A change of kind, of 2D or 3D or of the prefab look starts a NEW emitter (the old one stops and
+    // its live drops fall out with the look they were born with); a change of the size of the view (a zoom) rebuilds it in place.
+    struct Built {
+        bool valid = false;
+        int kind = -1;
+        bool is3D = true;
+        std::int64_t height =
+            0;  // the height of the view, in quarter octaves (log2 * 4): a zoom rebuilds in steps of about 19%
+        std::string prefab;
+    } built;
+    std::vector<std::string> warnedLooks;  // the Weather.precipitationLooks entries already warned about (once each)
+    float fullRate = 0.0f;                 // particles per second at precipitation 1
     // The prefab looks read so far, by kind (0 none/rain, 1 snow, 2 dust): the path they were read from and what was read.
     struct Look {
         std::string path;
