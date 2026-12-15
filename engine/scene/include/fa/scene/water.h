@@ -62,17 +62,17 @@
 namespace fa {
 
 // ---- constants (the GLSL include has the same ones) --------------------------------------------------------------------------
-inline constexpr int kWaterMaxWaves = 32;                 // waves in a set
-inline constexpr double kWaterGravity = 9.81;             // m/s^2, the deep-water dispersion
-inline constexpr double kWaterTimePeriod = 3600.0;        // seconds: the wave pattern repeats exactly every period
-inline constexpr int kWaterInversionIterations = 4;       // fixed-point steps of water_sample_waves
-inline constexpr float kWaterFoamJacobian = 0.8f;         // foam starts where the jacobian falls under this, full at 0
-inline constexpr float kWaterMaxSteepness = 8.0f;         // the most a wave's steepness Q can be (tiny waves of a set)
-inline constexpr int kWaterPackHeaderVec4 = 1;            // pack_water_waves: the header
-inline constexpr int kWaterPackWaveVec4 = 2;              // pack_water_waves: vec4 per wave
+inline constexpr int kWaterMaxWaves = 32;            // waves in a set
+inline constexpr double kWaterGravity = 9.81;        // m/s^2, the deep-water dispersion
+inline constexpr double kWaterTimePeriod = 3600.0;   // seconds: the wave pattern repeats exactly every period
+inline constexpr int kWaterInversionIterations = 4;  // fixed-point steps of water_sample_waves
+inline constexpr float kWaterFoamJacobian = 0.8f;    // foam starts where the jacobian falls under this, full at 0
+inline constexpr float kWaterMaxSteepness = 8.0f;    // the most a wave's steepness Q can be (tiny waves of a set)
+inline constexpr int kWaterPackHeaderVec4 = 1;       // pack_water_waves: the header
+inline constexpr int kWaterPackWaveVec4 = 2;         // pack_water_waves: vec4 per wave
 inline constexpr int kWaterPackMaxVec4 = kWaterPackHeaderVec4 + kWaterPackWaveVec4 * kWaterMaxWaves;
 inline constexpr int kWaterPackMaxFloats = 4 * kWaterPackMaxVec4;
-inline constexpr int kBuoyancyMaxPoints = 64;             // Buoyancy.points: at most this many
+inline constexpr int kBuoyancyMaxPoints = 64;  // Buoyancy.points: at most this many
 
 // ---- the components ----------------------------------------------------------------------------------------------------------
 
@@ -83,8 +83,10 @@ enum class WaterShape : std::int32_t { Plane, Mesh, Spline, Ocean };
 struct Water {
     // Shape
     WaterShape shape = WaterShape::Plane;
-    Vec2 size{100.0f, 100.0f};  // plane (and mesh with no known bounds): x and z extent in metres, centred on the entity, times its scale
-    std::string mesh;           // shape mesh: a model path
+    Vec2 size{
+        100.0f,
+        100.0f};  // plane (and mesh with no known bounds): x and z extent in metres, centred on the entity, times its scale
+    std::string mesh;             // shape mesh: a model path
     Entity spline = kNullEntity;  // shape spline: the entity with the Spline
     float widthScale = 1.0f;      // shape spline: times the width of the curve
 
@@ -98,13 +100,13 @@ struct Water {
     float flowSpeed = 0.0f;  // m/s: a river's current along the curve (a lake or the plane: along waveDirection)
 
     // Ocean (shape ocean)
-    float windSpeed = 10.0f;       // m/s; negative = the scene wind (and Weather) times sceneWind
-    float windDirection = 0.0f;    // degrees from +X towards +Z; negative = the direction of the scene wind
-    float fetch = 100.0f;          // km of open water the wind blows over
-    float swellHeight = 0.0f;      // m, crest to trough
-    float swellDirection = 0.0f;   // degrees
-    float swellLength = 150.0f;    // m
-    float whitecaps = 0.5f;        // 0..1
+    float windSpeed = 10.0f;           // m/s; negative = the scene wind (and Weather) times sceneWind
+    float windDirection = 0.0f;        // degrees from +X towards +Z; negative = the direction of the scene wind
+    float fetch = 100.0f;              // km of open water the wind blows over
+    float swellHeight = 0.0f;          // m, crest to trough
+    float swellDirection = 0.0f;       // degrees
+    float swellLength = 150.0f;        // m
+    float whitecaps = 0.5f;            // 0..1
     std::int32_t oceanWaveCount = 16;  // 4..32, swell included
 
     // Look (data for the renderer)
@@ -128,7 +130,8 @@ struct Water {
 
 // What floats: read by the buoyancy system (W3). Data only.
 struct Buoyancy {
-    Json points = Json::array();  // [[x, y, z], ...] local offsets of the sample points; [] = the 8 corners of the Collider3D box
+    Json points =
+        Json::array();  // [[x, y, z], ...] local offsets of the sample points; [] = the 8 corners of the Collider3D box
     float volume = 0.0f;           // m^3; 0 = from the collider
     float waterDensity = 1000.0f;  // kg/m^3
     float buoyancyScale = 1.0f;
@@ -158,13 +161,14 @@ struct WaterWave {
 
 struct WaterWaveSet {
     std::array<WaterWave, kWaterMaxWaves> waves{};
-    int count = 0;       // the waves in use, 0..kWaterMaxWaves
-    Vec2 flow{};         // m/s, the current (x, z)
-    float level = 0.0f;  // metres: the still height added to the waves (water_wave_set leaves it 0; water_sample_at sets it)
+    int count = 0;  // the waves in use, 0..kWaterMaxWaves
+    Vec2 flow{};    // m/s, the current (x, z)
+    float level =
+        0.0f;  // metres: the still height added to the waves (water_wave_set leaves it 0; water_sample_at sets it)
 };
 
 // The waves of `water`. A lake or a river: `waveCount` waves around `waveDirection`, each a fixed function of (seed, index) (the first
-// waves of a set do not change when waveCount grows). The ocean: `oceanWaveCount` waves (the swell first, then waves with wavelengths
+// waves keep their direction, length, height and phase when waveCount grows; the steepness, shared by the set, follows the sum). The ocean: `oceanWaveCount` waves (the swell first, then waves with wavelengths
 // from 1 m to 1 km) whose amplitudes follow a JONSWAP spectrum (Pierson-Moskowitz when the fetch is long enough for a fully developed
 // sea) of the wind and fetch; the wavelengths and phases do not depend on the wind, so a wind that changes (Weather) changes the
 // heights smoothly. A negative windSpeed / windDirection reads `wind` (its steady part, no gusts, horizontal) times Water.sceneWind.
@@ -172,13 +176,13 @@ struct WaterWaveSet {
 WaterWaveSet water_wave_set(const Water& water, const WindField& wind);
 
 struct WaterSample {
-    float height = 0.0f;         // metres: set.level + the waves (world y of the surface for water_sample_at)
-    Vec3 normal{0, 1, 0};        // unit
-    Vec2 displacement{};         // horizontal displacement (x, z) of the surface point, metres
-    float jacobian = 1.0f;       // of the horizontal map: 1 flat, below 1 where points crowd, 0 at a breaking crest
-    float foam = 0.0f;           // 0..1 from the jacobian: saturate((kWaterFoamJacobian - jacobian) / kWaterFoamJacobian)
-    Vec2 flow{};                 // m/s, the current (x, z)
-    float level = 0.0f;          // the still level of the water here (world y)
+    float height = 0.0f;    // metres: set.level + the waves (world y of the surface for water_sample_at)
+    Vec3 normal{0, 1, 0};   // unit
+    Vec2 displacement{};    // horizontal displacement (x, z) of the surface point, metres
+    float jacobian = 1.0f;  // of the horizontal map: 1 flat, below 1 where points crowd, 0 at a breaking crest
+    float foam = 0.0f;      // 0..1 from the jacobian: saturate((kWaterFoamJacobian - jacobian) / kWaterFoamJacobian)
+    Vec2 flow{};            // m/s, the current (x, z)
+    float level = 0.0f;     // the still level of the water here (world y)
     Entity water = kNullEntity;  // water_sample_at: the entity of the Water
 };
 
@@ -198,7 +202,7 @@ std::size_t pack_water_waves(const WaterWaveSet& set, float* out, std::size_t ma
 // ---- the world query ---------------------------------------------------------------------------------------------------------
 
 // What water_sample_at keeps between calls so that it does not rebuild what is expensive: the curves of the splines (keyed by entity and
-// World::entity_revision) and the wave sets of the Water components (keyed by revision and the wind they read). It belongs to ONE World
+// World::entity_revision) and the wave sets of the Water components (keyed by a fingerprint of the values they are made from). It belongs to ONE World
 // (a call with another World empties it) and to one thread. A caller that asks many times a step (the buoyancy system) keeps one; the
 // others pass nothing and a thread_local one is used.
 class WaterCache {

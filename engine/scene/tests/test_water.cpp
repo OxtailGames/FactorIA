@@ -53,7 +53,8 @@ Water ocean(float windSpeed, std::int32_t seed = 1) {
 // The significant height of a set: 4 sigma, sigma^2 = sum of A^2 / 2.
 double significant_height(const WaterWaveSet& set) {
     double sum = 0.0;
-    for (int i = 0; i < set.count; ++i) sum += 0.5 * double(set.waves[std::size_t(i)].amplitude) * double(set.waves[std::size_t(i)].amplitude);
+    for (int i = 0; i < set.count; ++i)
+        sum += 0.5 * double(set.waves[std::size_t(i)].amplitude) * double(set.waves[std::size_t(i)].amplitude);
     return 4.0 * std::sqrt(sum);
 }
 
@@ -127,18 +128,49 @@ TEST_CASE("water: the components are reflected with a doc string on every field"
         for (const FieldInfo& f : t->fields) CHECK_MESSAGE(!f.doc.empty(), name << "." << f.name);
     }
     const TypeInfo* w = TypeRegistry::global().find("Water");
-    for (const char* field : {"shape", "size", "mesh", "spline", "widthScale", "waveHeight", "waveLength", "waveDirection",
-                              "choppiness", "waveCount", "seed", "flowSpeed", "windSpeed", "windDirection", "fetch",
-                              "swellHeight", "swellDirection", "swellLength", "whitecaps", "oceanWaveCount", "shallowColor",
-                              "deepColor", "absorption", "clarity", "foamColor", "shoreFoamWidth", "foamAmount", "refraction",
-                              "reflection", "caustics", "underwaterColor", "underwaterFogDensity", "ripples", "castShadows",
-                              "receiveShadows", "sceneWind"}) {
+    for (const char* field : {"shape",
+                              "size",
+                              "mesh",
+                              "spline",
+                              "widthScale",
+                              "waveHeight",
+                              "waveLength",
+                              "waveDirection",
+                              "choppiness",
+                              "waveCount",
+                              "seed",
+                              "flowSpeed",
+                              "windSpeed",
+                              "windDirection",
+                              "fetch",
+                              "swellHeight",
+                              "swellDirection",
+                              "swellLength",
+                              "whitecaps",
+                              "oceanWaveCount",
+                              "shallowColor",
+                              "deepColor",
+                              "absorption",
+                              "clarity",
+                              "foamColor",
+                              "shoreFoamWidth",
+                              "foamAmount",
+                              "refraction",
+                              "reflection",
+                              "caustics",
+                              "underwaterColor",
+                              "underwaterFogDensity",
+                              "ripples",
+                              "castShadows",
+                              "receiveShadows",
+                              "sceneWind"}) {
         bool found = false;
         for (const FieldInfo& f : w->fields) found = found || f.name == field;
         CHECK_MESSAGE(found, "Water." << field << " is not a field");
     }
     const TypeInfo* b = TypeRegistry::global().find("Buoyancy");
-    for (const char* field : {"points", "volume", "waterDensity", "buoyancyScale", "linearDrag", "angularDrag", "flowForce", "water"}) {
+    for (const char* field :
+         {"points", "volume", "waterDensity", "buoyancyScale", "linearDrag", "angularDrag", "flowForce", "water"}) {
         bool found = false;
         for (const FieldInfo& f : b->fields) found = found || f.name == field;
         CHECK_MESSAGE(found, "Buoyancy." << field << " is not a field");
@@ -296,7 +328,8 @@ TEST_CASE("water: the ocean grows with the wind, keeps its wavelengths and reads
     shortFetch.fetch = 5.0f;
     Water longFetch = ocean(14.0f);
     longFetch.fetch = 400.0f;
-    CHECK(significant_height(water_wave_set(shortFetch, calm_wind())) < significant_height(water_wave_set(longFetch, calm_wind())));
+    CHECK(significant_height(water_wave_set(shortFetch, calm_wind())) <
+          significant_height(water_wave_set(longFetch, calm_wind())));
     // swell goes first, with its own direction and length, and counts within oceanWaveCount
     Water swelling = ocean(6.0f);
     swelling.swellHeight = 2.0f;
@@ -333,6 +366,52 @@ TEST_CASE("water: the ocean grows with the wind, keeps its wavelengths and reads
     CHECK(water_wave_set(big, calm_wind()).count == kWaterMaxWaves);
     big.oceanWaveCount = 1;
     CHECK(water_wave_set(big, calm_wind()).count == 4);
+}
+
+TEST_CASE("water: a low oceanWaveCount keeps every wave, with or without swell") {
+    // a few bands are wide (a big ratio between their wavelengths): the jitter of a length never makes it zero or negative
+    for (int count = 4; count <= 6; ++count) {
+        for (float swell : {0.0f, 2.0f}) {
+            Water sea = ocean(12.0f);
+            sea.oceanWaveCount = count;
+            sea.swellHeight = swell;
+            const WaterWaveSet set = water_wave_set(sea, calm_wind());
+            REQUIRE(set.count == count);
+            CHECK(significant_height(set) > 0.5);  // a 12 m/s wind still raises a sea with only a few bands
+            const int first = swell > 0.0f ? 2 : 0;
+            for (int i = first; i < set.count; ++i) {
+                const WaterWave& w = set.waves[std::size_t(i)];
+                CHECK(std::isfinite(w.amplitude));
+                CHECK(w.amplitude >=
+                      0.0f);  // a band far from the wind's peak (1 km at 12 m/s) is flat, and that is right
+                CHECK(w.wavelength > 0.5f);
+                if (i > first) CHECK(w.wavelength > set.waves[std::size_t(i - 1)].wavelength);
+            }
+        }
+    }
+}
+
+TEST_CASE("water: a pitched or rolled plane covers the same rectangle as a level one") {
+    if (!mesh3d()) return;
+    const float c = std::cos(30.0f * float(kTestPi) / 180.0f), sn = std::sin(30.0f * float(kTestPi) / 180.0f);
+    const Vec3 along{c, 0.0f, -sn}, across{sn, 0.0f, c};  // the local x and z of a yaw of 30 degrees
+    for (const char* rotation : {"[0,30,0]", "[60,30,0]", "[89,30,0]", "[0,30,70]"}) {
+        CAPTURE(rotation);
+        World w;
+        const std::string scene = std::string(R"({"id":"pond","components":{"Transform":{"rotation":)") + rotation +
+                                  R"(},"Water":{"shape":"plane","size":[10,4],"waveHeight":0}}})";
+        REQUIRE(load(w, scene.c_str()));
+        const Entity pond = w.find_by_id("pond");
+        auto covered = [&](Vec3 p) {
+            const auto s = water_sample_at(w, p + Vec3{0.0f, 1.0f, 0.0f});
+            return s.has_value() && s->water == pond;
+        };
+        CHECK(covered({0.0f, 0.0f, 0.0f}));
+        CHECK(covered(along * 4.5f));  // half of size.x is 5
+        CHECK_FALSE(covered(along * 5.5f));
+        CHECK(covered(across * 1.8f));  // half of size.y is 2
+        CHECK_FALSE(covered(across * 2.2f));
+    }
 }
 
 TEST_CASE("water: the fixed-point inversion matches a brute force and flat water is exact") {
@@ -398,7 +477,8 @@ TEST_CASE("water: the normal is the cross product of the surface's derivatives a
         const double jxz = (double(pz1.x) - double(pz0.x)) / (2.0 * e);
         const double jzx = (double(px1.z) - double(px0.z)) / (2.0 * e);
         CHECK(double(s.jacobian) == doctest::Approx(jxx * jzz - jxz * jzx).epsilon(0.01));
-        CHECK(s.foam == doctest::Approx(std::clamp((kWaterFoamJacobian - s.jacobian) / kWaterFoamJacobian, 0.0f, 1.0f)));
+        CHECK(s.foam ==
+              doctest::Approx(std::clamp((kWaterFoamJacobian - s.jacobian) / kWaterFoamJacobian, 0.0f, 1.0f)));
         CHECK(s.foam >= 0.0f);
         CHECK(s.foam <= 1.0f);
     }
@@ -409,7 +489,8 @@ TEST_CASE("water: the normal is the cross product of the surface's derivatives a
     sharp.waveLength = 9.0f;
     const WaterWaveSet sharpSet = water_wave_set(sharp, calm_wind());
     float most = 0.0f;
-    for (int i = 0; i < 200; ++i) most = std::max(most, water_waves_at_rest(sharpSet, float(i) * 0.37f, float(i) * 0.11f, 1.0).foam);
+    for (int i = 0; i < 200; ++i)
+        most = std::max(most, water_waves_at_rest(sharpSet, float(i) * 0.37f, float(i) * 0.11f, 1.0).foam);
     CHECK(most > 0.0f);
 }
 
@@ -424,7 +505,8 @@ TEST_CASE("water: the clock wraps every hour without a seam") {
     // every wave turns a whole number of times per period, so the pattern at t and t + period is the same
     for (int i = 0; i < set.count; ++i) {
         const WaterWave& w = set.waves[std::size_t(i)];
-        const double turns = double(w.speed) * 2.0 * kTestPi / double(w.wavelength) * kWaterTimePeriod / (2.0 * kTestPi);
+        const double turns =
+            double(w.speed) * 2.0 * kTestPi / double(w.wavelength) * kWaterTimePeriod / (2.0 * kTestPi);
         CHECK(std::fabs(turns - std::round(turns)) < 0.01 * std::max(1.0, turns / 10.0));
     }
     const WaterSample a = water_sample_waves(set, 12.5f, -7.0f, 100.5);
@@ -451,11 +533,11 @@ TEST_CASE("water: golden values, the same bits on every machine") {
     CHECK(s.displacement.x == 0x1.965368p-5f);
     CHECK(s.jacobian == 0x1.fea268p-1f);
     CHECK(lakeSet.waves[1].phase == 0x1.5b5cdap+2f);
-    CHECK(o.height == -0x1.187a86p+1f);
-    CHECK(o.normal.z == -0x1.22edp-6f);
+    CHECK(o.height == -0x1.114f1ap+1f);
+    CHECK(o.normal.z == -0x1.9c1464p-7f);
     CHECK(o.displacement.y == 0x1.67b154p-2f);
     CHECK(o.jacobian == 0x1.0fd17ap+0f);
-    CHECK(sea.waves[7].amplitude == 0x1.e471d6p-3f);
+    CHECK(sea.waves[7].amplitude == 0x1.568ddap-3f);
 }
 
 TEST_CASE("water: pack_water_waves writes the layout the shader reads") {
@@ -512,11 +594,15 @@ TEST_CASE("water: the GLSL include has the constants and the layout of the C++ m
     CHECK(int(glsl_constant(glsl, "FA_WATER_PACK_WAVE_VEC4")) == kWaterPackWaveVec4);
     CHECK(int(glsl_constant(glsl, "FA_WATER_PACK_MAX_VEC4")) == kWaterPackMaxVec4);
     // the unpacking of one wave, in the order pack_water_waves writes it
-    CHECK(glsl.find("uniform vec4 fa_water_pack[65];") != std::string::npos);
-    CHECK(glsl.find("vec4 a = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i];") != std::string::npos);
-    CHECK(glsl.find("vec4 b = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i + 1];") != std::string::npos);
-    CHECK(glsl.find("float k = 6.28318530717959 / max(a.z, 0.001);") != std::string::npos);  // a = (dir.x, dir.z, wavelength, amplitude)
-    CHECK(glsl.find("float theta = k * dot(a.xy, rest) - b.y * k * t + b.z;") != std::string::npos);  // b = (steepness, speed, phase, 0)
+    CHECK(glsl.find("vec4 fa_water_pack[65];") != std::string::npos);
+    CHECK(glsl.find("vec4 a = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i];") !=
+          std::string::npos);
+    CHECK(glsl.find("vec4 b = fa_water_pack[FA_WATER_PACK_HEADER_VEC4 + FA_WATER_PACK_WAVE_VEC4 * i + 1];") !=
+          std::string::npos);
+    CHECK(glsl.find("float k = 6.28318530717959 / max(a.z, 0.001);") !=
+          std::string::npos);  // a = (dir.x, dir.z, wavelength, amplitude)
+    CHECK(glsl.find("float theta = k * dot(a.xy, rest) - b.y * k * t + b.z;") !=
+          std::string::npos);  // b = (steepness, speed, phase, 0)
     CHECK(glsl.find("float qa = b.x * a.w;") != std::string::npos);
     CHECK(glsl.find("int count = clamp(int(fa_water_pack[0].x), 0, FA_WATER_MAX_WAVES);") != std::string::npos);
     CHECK(glsl.find("@block fa_water_waves") != std::string::npos);
@@ -601,7 +687,8 @@ TEST_CASE("water: waves move the surface with the engine clock, the same on a re
     // the same through the World API directly: the set and the sample agree
     WaterWaveSet set = water_wave_set(*w.get<Water>(w.find_by_id("lake")), scene_wind_field(w.settings(), w.time()));
     set.level = 1.0f;
-    CHECK(water_sample_waves(set, 3.0f, 4.0f, w.time()).height == water_sample_at(w, {3.0f, 0.0f, 4.0f}, &cache)->height);
+    CHECK(water_sample_waves(set, 3.0f, 4.0f, w.time()).height ==
+          water_sample_at(w, {3.0f, 0.0f, 4.0f}, &cache)->height);
 }
 
 TEST_CASE("water: a river covers a strip along its spline and flows along it") {
@@ -718,7 +805,8 @@ TEST_CASE("water: a mesh water uses the bounds the host gives, else its size") {
         "Water":{"shape":"mesh","mesh":"models/bay.glb","size":[10,10],"waveHeight":0}}})"));
     WaterCache cache;
     CHECK(water_sample_at(w, {4.0f, 0.0f, 0.0f}, &cache).has_value());
-    CHECK_FALSE(water_sample_at(w, {30.0f, 0.0f, 0.0f}, &cache).has_value());  // the bounds of a model are unknown: a plane of size
+    CHECK_FALSE(water_sample_at(w, {30.0f, 0.0f, 0.0f}, &cache)
+                    .has_value());  // the bounds of a model are unknown: a plane of size
     cache.meshBounds = [](const std::string& path, Vec3& lo, Vec3& hi) {
         if (path != "models/bay.glb") return false;
         lo = {-50.0f, -1.0f, -20.0f};

@@ -28,9 +28,9 @@ Vec3 read_position(const Json& a) {
     for (std::size_t i = 0; i < 3; ++i) {
         const Json& n = (*it)[i];
         if (!n.is_number() || !std::isfinite(n.get<double>()) || std::fabs(n.get<double>()) > 1.0e7)
-            throw CommandError("invalid_argument",
-                               std::format("water.sample: position[{}] must be a finite number of at most 10000000.", i),
-                               example);
+            throw CommandError(
+                "invalid_argument",
+                std::format("water.sample: position[{}] must be a finite number of at most 10000000.", i), example);
         v[i] = n.get<double>();
     }
     return {float(v[0]), float(v[1]), float(v[2])};
@@ -43,7 +43,8 @@ void register_water_commands(Engine& /*engine*/, Engine::Impl& I) {
         {"water.sample",
          "Where is the water surface at a world point? Height, depth, normal and current of the Water components, "
          "waves included.",
-         "Asks the Water components (docs/OUTDOORS.md, \"Water\") about the world point `position` [x, y, z] in metres, "
+         "Asks the Water components (docs/OUTDOORS.md, \"Water\") about the world point `position` [x, y, z] in "
+         "metres, "
          "at the engine clock: the same deterministic waves the water renderer draws and a Buoyancy floats on. "
          "Result: {covered, height, depth, normal, flow, water}. `covered` is false when no active Water covers the "
          "point (then the other fields are null). `height` is the world y of the surface there, waves included; "
@@ -66,13 +67,13 @@ void register_water_commands(Engine& /*engine*/, Engine::Impl& I) {
                                      {"normal", nullptr},
                                      {"flow", nullptr},
                                      {"water", nullptr}});
-            return Json::object(
-                {{"covered", true},
-                 {"height", round3(double(s->height))},
-                 {"depth", round3(double(s->height) - double(p.y))},
-                 {"normal", Json::array({round3(double(s->normal.x)), round3(double(s->normal.y)), round3(double(s->normal.z))})},
-                 {"flow", Json::array({round3(double(s->flow.x)), round3(double(s->flow.y))})},
-                 {"water", I.world.id_of(s->water)}});
+            return Json::object({{"covered", true},
+                                 {"height", round3(double(s->height))},
+                                 {"depth", round3(double(s->height) - double(p.y))},
+                                 {"normal", Json::array({round3(double(s->normal.x)), round3(double(s->normal.y)),
+                                                         round3(double(s->normal.z))})},
+                                 {"flow", Json::array({round3(double(s->flow.x)), round3(double(s->flow.y))})},
+                                 {"water", I.world.id_of(s->water)}});
         });
     declare_command_capabilities(I.commands, {{"water.sample", capability_sets::reads()}});
 }

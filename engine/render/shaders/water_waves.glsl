@@ -1,8 +1,8 @@
 // The Gerstner waves of Water (M109), evaluated on the GPU from the packed layout of pack_water_waves() (engine/scene/include/fa/scene/water.h,
 // "The GPU contract"; docs/OUTDOORS.md, "Water"). Not compiled on its own and not an @program: the water programs @include it and declare the
-// uniform array it reads before the block:
+// uniform array it reads before the block, inside one of their sokol-shdc uniform blocks:
 //
-//     uniform vec4 fa_water_pack[65];     // FA_WATER_PACK_MAX_VEC4
+//     layout(binding=N) uniform water_params { vec4 fa_water_pack[65]; ... };     // 65 = FA_WATER_PACK_MAX_VEC4
 //
 // The layout (vec4 index: contents):
 //     0            (count, flow.x, flow.z, level)

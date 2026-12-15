@@ -118,8 +118,8 @@ TEST_CASE("water.sample: a wrong position is refused with a hint") {
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
-    for (const char* bad : {R"({})", R"({"position":[1,2]})", R"({"position":[1,"a",3]})", R"({"position":[1,2,1e300]})",
-                            R"({"position":"here"})"}) {
+    for (const char* bad : {R"({})", R"({"position":[1,2]})", R"({"position":[1,"a",3]})",
+                            R"({"position":[1,2,1e300]})", R"({"position":"here"})"}) {
         const auto r = e.commands().call("water.sample", Json::parse(bad));
         CHECK_MESSAGE(!r.ok, bad);
     }
