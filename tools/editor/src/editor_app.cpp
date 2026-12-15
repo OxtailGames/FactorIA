@@ -965,8 +965,14 @@ void Editor::install_command_overrides() {
                 throw CommandError("invalid_argument", "/time must be a number from 0 to 24 (the hour of the day).",
                                    "Pass {\"time\": 6.5} for half past six in the morning.");
             std::string err;
+            if (!engine_)
+                throw CommandError("unavailable", "The editor has no project open, so there is no scene to preview.",
+                                   "Open a project first.");
             if (!tod_preview(a["time"].get<double>(), &err))
-                throw CommandError("failed", err, "Stop the game, and add a TimeOfDay to the scene.");
+                throw CommandError("failed", err.empty() ? "The day could not be previewed." : err,
+                                   play_ != PlayState::Edit
+                                       ? "Stop the game first: the preview works in edit mode only."
+                                       : "Add a TimeOfDay component to an entity of the scene first.");
             showSceneSettings_ = true;
             const TimeOfDay* tod = world().get<TimeOfDay>(todPreview_.entity());
             Json out = Json::object({{"ok", true}, {"time", std::round(todPreview_.hour() * 1000.0) / 1000.0}});

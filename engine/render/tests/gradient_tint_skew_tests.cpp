@@ -340,6 +340,20 @@ TEST_CASE("SceneSettings.tint2D multiplies world-space 2D visuals only, and whit
     hs.color = Color::white();
     hs.space = RenderSpace::Screen;
     (void)sprite;
+    Entity label = make(w, "label", {10, 60, 0});  // world-space text, the same place as the Tint test's
+    {
+        Text& t = w.add<Text>(label);
+        t.text = "MMMM";
+        t.fontSize = 24;
+        t.pivot = {0, 1};
+        t.color = Color::white();
+    }
+    auto text_max = [](const Image& img, bool blue) {
+        float m = 0;
+        for (int y = 20; y < 70; ++y)
+            for (int x = 170; x < 300; ++x) m = std::max(m, blue ? img.pixel(x, y).b : img.pixel(x, y).r);
+        return m;
+    };
     const Image plain = g.render(w);
     CHECK(plain.pixel(100, 90).r > 0.95f);
     CHECK(plain.pixel(220, 90).r > 0.95f);
@@ -357,6 +371,10 @@ TEST_CASE("SceneSettings.tint2D multiplies world-space 2D visuals only, and whit
     const Color hudPixel = tinted.pixel(160, 90);
     CHECK(hudPixel.r > 0.95f);
     CHECK(hudPixel.b > 0.95f);
+    CHECK(text_max(plain, true) > 0.8f);
+    CHECK(text_max(tinted, false) > 0.3f);  // the text is multiplied too: red halved, blue gone
+    CHECK(text_max(tinted, false) < 0.56f);
+    CHECK(text_max(tinted, true) < 0.05f);
     // It composes with a Tint component (both multiply).
     w.add<Tint>(sprite).color = Color{1, 0.5f, 1, 1};
     const Image both = g.render(w);

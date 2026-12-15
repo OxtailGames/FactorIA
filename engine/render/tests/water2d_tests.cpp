@@ -268,6 +268,36 @@ TEST_CASE("water2d: Water2D reflects what is above its surface and refracts what
     CHECK(log.empty());
 }
 
+TEST_CASE("water2d: SceneSettings.tint2D and a parent's Tint multiply the water's tint") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    auto frame = [&](Color scene, Color parentTint) {
+        World w;
+        camera2d(w);
+        Entity pool = water(w, {0, 0, 0}, {200, 100});
+        Water2D& a = *w.get<Water2D>(pool);
+        a.tint = Color{1, 1, 1, 1};
+        if (parentTint.r != 1.0f || parentTint.g != 1.0f || parentTint.b != 1.0f) {
+            Entity group = make(w, "group");
+            w.add<Tint>(group).color = parentTint;
+            w.set_parent(pool, group);
+        }
+        w.settings().tint2D = scene;
+        return g.render(w);
+    };
+    const Image plain = frame(Color{1, 1, 1, 1}, Color{1, 1, 1, 1});
+    const Image dark = frame(Color{0.5f, 0.25f, 0.0f, 1.0f}, Color{1, 1, 1, 1});
+    const Image parent = frame(Color{1, 1, 1, 1}, Color{0, 0, 1, 1});
+    const Color p = plain.pixel(px(0), py(-20)), d = dark.pixel(px(0), py(-20)), c = parent.pixel(px(0), py(-20));
+    REQUIRE(p.r > 0.2f);
+    CHECK(d.r == doctest::Approx(p.r * 0.5f).epsilon(0.1));
+    CHECK(d.g == doctest::Approx(p.g * 0.25f).epsilon(0.15));
+    CHECK(d.b < 0.03f);
+    CHECK(c.r < 0.03f);
+    CHECK(c.b > 0.1f);
+}
+
 TEST_CASE("water2d: the tint, the layers and the clock") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

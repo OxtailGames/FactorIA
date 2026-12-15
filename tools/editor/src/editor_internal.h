@@ -928,9 +928,10 @@ public:
     struct TimeOfDayUi {
         bool active = false;  // a preview is on (the world holds the pose, or tod_unpose() took it away for a moment)
         bool play = false;    // "play the day": the hour advances every frame
-        bool dirtyPose = false;  // the pose must be written again
-        double hour = 12.0;      // the previewed hour
-        float speed = 1.0f;      // game hours per real second while playing
+        bool dirtyPose = false;        // the pose must be written again
+        double hour = 12.0;            // the previewed hour
+        float speed = 1.0f;            // game hours per real second while playing
+        std::uint64_t generation = 0;  // World::scene_generation() the preview started in: another scene ends it
     };
     void draw_time_of_day_section();
     bool

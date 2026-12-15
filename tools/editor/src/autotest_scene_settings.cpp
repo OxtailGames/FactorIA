@@ -251,12 +251,17 @@ void Editor::at_section_Q3(AtScript& at) {
                      world().get<Light>(sun)->intensity == 2.0f,
                  "...and gives the authored sun back exactly");
     });
-    step(3, [this, depth0] {
-        undo();
-        undo();
-        undo();
-        at_check(undo_depth() == *depth0, "the three spawned entities are undone");
-        dirty_ = false;
+    // Another scene (Revert here) ends a preview that is on, and never poses the new scene at the old hour.
+    step(3, [this] {
+        std::string err;
+        at_check(tod_preview(3.0, &err), "a preview is on again: " + err);
+        reload_scene_from_disk();
+    });
+    step(4, [this] {
+        at_check(!todUi_.active && !todPreview_.posed(), "a scene reload ends the preview");
+        at_check(TimeOfDayPreview::driver(world()).is_null(),
+                 "...and the reloaded scene has no TimeOfDay, nothing was posed on it");
+        at_check(!dirty_, "...and the scene stays unchanged");
     });
     step(3, [this] { showSceneSettings_ = false; });
     step(3, [this] { at_check(!at_visible("sset:label:skyColor"), "closing the panel removes it"); });

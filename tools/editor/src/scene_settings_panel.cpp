@@ -80,6 +80,7 @@ bool Editor::tod_preview(double hour, std::string* error) {
         return false;
     }
     todUi_.active = true;
+    todUi_.generation = world().scene_generation();
     todUi_.hour = todPreview_.hour();
     todUi_.dirtyPose = false;
     return true;
@@ -122,6 +123,9 @@ bool Editor::tod_set_start_time(std::string* error) {
 }
 
 void Editor::draw_time_of_day_section() {
+    // Open, Revert or another scene replaced the world while previewing: the preview belongs to the old one and ends, it is never
+    // posed again on the new scene at the old hour.
+    if (todUi_.active && todUi_.generation != world().scene_generation()) tod_close();
     const bool has = !TimeOfDayPreview::driver(world()).is_null();
     if (!has) {
         if (todUi_.active || todPreview_.posed()) tod_close();
@@ -132,7 +136,9 @@ void Editor::draw_time_of_day_section() {
     settings_tip(
         "Preview the day without changing the scene: the sun, the moon, the sky, the ambient light, the fog and the 2D "
         "tint of the viewport follow the hour. Nothing is saved or put on the undo stack until you press Set as start "
-        "time. Hour events are not sent. The preview ends when you save, press Play or close this section.");
+        "time. Hour events are not sent. The authored values are put back before a save; Play, Stop or closing the "
+        "section ends the "
+        "preview.");
     if (!open) {
         if (todUi_.active || todPreview_.posed()) tod_close();
         ImGui::PopID();
@@ -163,10 +169,10 @@ void Editor::draw_time_of_day_section() {
     const int totalMinutes = int(std::floor(double(hour) * 60.0 + 0.5)) % (24 * 60);
     ImGui::Text("%02d:%02d", totalMinutes / 60, totalMinutes % 60);
 
-    bool play = todUi_.play;
-    if (ImGui::Checkbox("Play the day", &play)) {
-        todUi_.play = play;
-        if (play && !todUi_.active) tod_preview(double(hour));
+    bool playDay = todUi_.play;
+    if (ImGui::Checkbox("Play the day", &playDay)) {
+        todUi_.play = playDay;
+        if (playDay && !todUi_.active) tod_preview(double(hour));
     }
     at_track("tod:play");
     settings_tip(

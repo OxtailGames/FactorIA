@@ -33,7 +33,8 @@ void TimeOfDayPreview::restore_body(World& world, const Body& b) {
 }
 
 bool TimeOfDayPreview::pose(World& world, double hour, std::string* error) {
-    if (posed_ && generation_ != world.scene_generation()) posed_ = false;  // the world was replaced: nothing of it is saved
+    if (posed_ && generation_ != world.scene_generation())
+        posed_ = false;  // the world was replaced: nothing of it is saved
     const Entity drv = driver(world);
     if (drv.is_null()) {
         if (error) *error = "The scene has no active TimeOfDay to preview: add the component to an entity first.";

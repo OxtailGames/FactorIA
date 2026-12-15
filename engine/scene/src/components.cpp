@@ -5517,9 +5517,10 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "true (default) = also drive SceneSettings.tint2D, the colour every world-space 2D visual is "
                "multiplied by: the value you set there is the colour of the day and the night dims it and turns it "
                "blue (a daycycle curve named tint2D replaces that). Lit 2D visuals also follow the day through "
-               "SceneSettings.ambientLight, which the TimeOfDay always drives. Turn it off for a 2D game that "
-               "darkens the night with its own lights only, or for a 3D scene. No effect on a scene without 2D "
-               "visuals.")
+               "SceneSettings.ambientLight, which the TimeOfDay always drives. It is on by default, so the "
+               "world-space sprites, text, particles and water of a 3D scene (a billboard, a HUD in the world) are "
+               "dimmed and tinted at night too: turn it off for a 3D scene that lights its sprites, or for a 2D game "
+               "that darkens the night with its own lights only. No effect on a scene without such visuals.")
         .asset_field(
             "cycle", &TimeOfDay::cycle, "daycycle",
             "Project path of a *.daycycle.json, e.g. \"assets/cycles/forest.daycycle.json\": curves over the "
@@ -5546,7 +5547,9 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("tint2D", &SceneSettings::tint2D,
                "A colour multiplied into every world-space 2D visual (Sprite, Shape2D, Text, Tilemap and particles, "
                "also the lit ones, which are then lit as usual) like a Tint on the root of the whole scene, without "
-               "touching the screen-space visuals (HUD, UI widgets) or the 3D meshes. [1, 1, 1, 1] (default) changes "
+               "touching the screen-space visuals (HUD, UI widgets) or the 3D meshes (a sprite, text or particles "
+               "drawn in a 3D scene "
+               "are tinted, they are world-space visuals). [1, 1, 1, 1] (default) changes "
                "nothing and costs nothing. A TimeOfDay with `tint2D` on writes it every step (dim and blue at night, "
                "or a daycycle curve named tint2D), so the value you set here is the colour of the day; set it by hand "
                "(without an active TimeOfDay) for a scene that is always dusk. Alpha multiplies the opacity of the "

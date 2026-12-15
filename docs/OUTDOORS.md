@@ -154,11 +154,14 @@ the rest (the author's value is the base, and goes back when the `TimeOfDay` is 
 - **Ambient light.** The 2D renderer's ambient light is `SceneSettings.ambientLight`, the same field the 3D scene uses, so the day
   dims and warms the lit 2D visuals (sprites with `lit`, `Light2D`) with no new field. There is no `ambient2D`.
 - **Scene tint.** `SceneSettings.tint2D` (default white) multiplies every world-space 2D visual: sprites, shapes, text,
-  tilemaps, particles and `Water2D`. It does not touch screen-space visuals (`space: screen`), UI, or 3D, and it composes with
+  tilemaps, particles and `Water2D`. It does not touch screen-space visuals (`space: screen`), UI or 3D meshes (a sprite, text or particle in a 3D scene is world-space and is tinted), and it composes with
   the `Tint` component (both multiply). White changes nothing (the picture is byte-identical to a scene without it). The
   built-in day goes from your `tint2D` at midday to a dark blue (about 0.42, 0.5, 0.78 of it) at night; a cycle's `tint2D` curve
   gives the absolute colour of each hour. Set `TimeOfDay.tint2D` to false to keep the tint yours, and `tint2D` is also fine to set by hand
-  for a scene with no `TimeOfDay`.
+  for a scene with no `TimeOfDay`. `Water2D` multiplies its own `tint` by it (and by a parent's `Tint`).
+- **3D scenes too.** `TimeOfDay.tint2D` is on by default, and a world-space sprite, text or particle in a 3D scene (a billboard, a
+  health bar above an enemy) is a world-space 2D visual, so the night tints it as well. Turn `TimeOfDay.tint2D` off for a 3D scene
+  that lights its sprites itself (meshes, 3D models and screen-space visuals are never tinted).
 
 A lit sprite gets both, ambient light and tint, so the night darkens it twice; use a cycle with a gentler `tint2D` (or turn
 `TimeOfDay.tint2D` off) when you want only the ambient light to move.
