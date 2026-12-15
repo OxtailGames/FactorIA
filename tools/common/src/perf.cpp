@@ -430,7 +430,7 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "the median and the p95, the rest is reported), slowestFrames ([{frame, ms}], the five slowest frames of the "
         "run, slowest first: a spike is named here), peakMemoryMB (peak resident memory "
         "of the process), drawCalls, entities, triangles (of the main pass), lights (3D lights of the main pass plus "
-        "Light2D lights of the same frame), textureMB (texture memory: GPU, plus the CPU copies kept for decals), "
+        "Light2D lights of the same frame), textureMB (GPU texture memory and decal CPU copies), "
         "audioDecodedMB (decoded audio, read every "
         "8th frame) and musicMB (the music alone, every frame; neither gated), all max over the run, startupMs (CPU "
         "milliseconds from reading the game's files to its first frame: scenes, scripts, textures, shaders), "
