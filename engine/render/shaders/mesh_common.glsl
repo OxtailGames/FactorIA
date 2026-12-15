@@ -234,6 +234,7 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = the vertex snap grid's height in pixels (0 = off), y = the picture's
                                 // aspect (width / height), z = 1 for affine texture mapping (the fragment stage undoes the perspective), w = 0
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -648,6 +649,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -837,16 +839,52 @@ Surface fa_standard_surface(in SurfaceInput i) {
     return s;
 }
 
-// The look of the weather on a lit surface (M109, docs/OUTDOORS.md "The weather look"): fa_weather.x is the wetness and .y the snow cover,
-// both already times the draw's weatherResponse (MeshRenderer, Terrain3D), so a draw that opts out never gets here. Runs after surface() and
-// the decals, so it reads the final normal. Snow lies where the normal faces up (smoothstep(0.35, 0.75, n.y)) and covers the wetness there.
+// A hash of a 2D cell to 0..1 and the value noise built on it (the stable mask of the puddles and the drops of the ripples: the hash is of the
+// integer cell, never of the time, so a puddle stays where it is).
+float fa_hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+float fa_vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(fa_hash21(i), fa_hash21(i + vec2(1.0, 0.0)), f.x), mix(fa_hash21(i + vec2(0.0, 1.0)), fa_hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// The rain ripples on the water of a puddle (M109): a grid of 0.33 m cells, each with one drop whose ring grows from the drop's place (at most
+// 0.15 m off the cell's middle) and fades out before it reaches the cell's edge; the drop starts again every 1 to 2 seconds from a phase of its
+// own. The result is the slope the rings give the water, in x and z: 0 where no ring runs. The fraction of the cells that have a drop grows with
+// the rain rate (0.3 in a drizzle, all of them in a downpour).
+vec2 fa_ripples(vec2 xz, float rain) {
+    vec2 uv = xz * 3.0;
+    vec2 cell = floor(uv);
+    if (fa_hash21(cell + 71.0) > 0.3 + 0.7 * rain) { return vec2(0.0); }
+    vec2 d = fract(uv) - 0.5 - (vec2(fa_hash21(cell + 3.0), fa_hash21(cell + 29.0)) - 0.5) * 0.3;
+    float t = fract(fa_time.x * (0.5 + 0.5 * rain) + fa_hash21(cell + 17.0));
+    float r = length(d);
+    float ring = r - t * 0.35;
+    float fade = (1.0 - t) * smoothstep(0.14, 0.0, abs(ring));
+    return d / max(r, 1.0e-4) * (sin(ring * 70.0) * fade);
+}
+
+// The look of the weather on a lit surface (M109, docs/OUTDOORS.md "The weather look"): fa_weather.x is the wetness, .y the snow cover and
+// .w the puddles, all already times the draw's weatherResponse (MeshRenderer, Terrain3D), so a draw that opts out never gets here. `geo_n`
+// is the geometric normal (SurfaceInput.world_normal). Runs after surface() and the decals, so it reads the final normal. Snow lies where the
+// normal faces up (smoothstep(0.35, 0.75, n.y)) and covers the wetness and the puddles there.
 // Wet: a porous (1 - metallic) surface darkens by up to 40 %, its roughness falls toward 0.25 and a thin clear coat (0.3, roughness 0.1)
 // appears unless the material has a stronger one. Snow: albedo toward white (0.85 in a linear scene, 0.92 otherwise), roughness toward 0.9,
-// no metal, no coat. Both at 0 return at once: the surface is untouched.
-void fa_apply_weather(inout Surface s) {
+// no metal, no coat. Puddles: only where the geometric normal is within about 20 degrees of up. The ground's own noise (two octaves of value
+// noise of the world x and z, no texture) is the depth: the water stands where the noise is below puddles * 0.5, so the low spots fill first
+// and half the flat ground is under water at 1. Water: albedo down by up to 45 %, no metal, roughness 0.02, the normal flattened toward up
+// and a clear coat of roughness 0.03; while it rains (fa_weather2.x > 0) the normal also gets the ripples (fa_ripples). All of them at 0
+// return at once: the surface is untouched.
+void fa_apply_weather(inout Surface s, vec3 geo_n) {
     float wet = clamp(fa_weather.x, 0.0, 1.0);
     float snow = clamp(fa_weather.y, 0.0, 1.0);
-    if (wet <= 0.0 && snow <= 0.0) { return; }
+    float pud = clamp(fa_weather.w, 0.0, 1.0);
+    if (wet <= 0.0 && snow <= 0.0 && pud <= 0.0) { return; }
     float cover = snow * smoothstep(0.35, 0.75, normalize(s.normal).y);
     float porous = 1.0 - clamp(s.metallic, 0.0, 1.0);
     float w = wet * (1.0 - cover);
@@ -856,6 +894,26 @@ void fa_apply_weather(inout Surface s) {
     if (coat > s.clearcoat) {
         s.clearcoat = coat;
         s.clearcoat_roughness = 0.1;
+    }
+    float flat_up = pud > 0.0 ? smoothstep(0.93, 0.985, geo_n.y) : 0.0;
+    if (flat_up > 0.0) {
+        vec2 xz = fa_world_pos.xz;
+        float depth = smoothstep(0.25, 0.75, fa_vnoise(xz * 0.4) * 0.65 + fa_vnoise(xz * 1.3 + 7.1) * 0.35);
+        float a = smoothstep(0.0, 0.08, pud * 0.5 - depth) * flat_up * (1.0 - cover);
+        if (a > 0.0) {
+            vec3 n = mix(s.normal, vec3(0.0, 1.0, 0.0), a);
+            float rain = clamp(fa_weather2.x, 0.0, 1.0);
+            if (rain > 0.0) {
+                vec2 g = fa_ripples(xz, rain);
+                n += vec3(g.x, 0.0, g.y) * a;
+            }
+            s.normal = normalize(n);
+            s.albedo *= 1.0 - 0.45 * a;
+            s.metallic *= 1.0 - a;
+            s.roughness = mix(s.roughness, 0.02, a);
+            s.clearcoat_roughness = mix(s.clearcoat_roughness, 0.03, a);
+            s.clearcoat = max(s.clearcoat, a);
+        }
     }
     float white = fa_retro.z > 0.5 ? 0.85 : 0.92;
     s.albedo = mix(s.albedo, vec3(white), cover * 0.95);
@@ -1417,7 +1475,7 @@ void main() {
     surface(i, s);
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
-    if (fa_emissive.w < 0.5) { fa_apply_weather(s); }  // an unlit surface shows its colour as it is
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // an unlit surface shows its colour as it is
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);
 #endif
@@ -1908,7 +1966,7 @@ void main() {
     Surface s = fa_standard_surface(i);
     surface(i, s);
 #ifdef FA_GBUFFER
-    if (fa_emissive.w < 0.5) { fa_apply_weather(s); }  // the G-buffer holds the surface the main pass lights
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // the G-buffer holds the surface the main pass lights
 #endif
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);

@@ -2157,7 +2157,8 @@ TEST_CASE(
     CHECK(bad->errors[0].hint.find("fragment stage only") != std::string::npos);
 }
 
-TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), in surface() and in vertex()") {
+TEST_CASE("real sokol-shdc: a mesh, sprite, sky and post snippet read fa_weather and fa_weather2 (M109), in surface() "
+          "and in vertex()") {
     SetupContext context;
     if (!real_tool(context)) return;
     ShaderCompileOptions options;
@@ -2169,10 +2170,11 @@ TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), 
             R"({"format":"factoria.material/1","shader":"shaders/w.surface.glsl","textures":{}})");
     // wetness, snow cover, the flash and the puddles: every channel is a float of the engine's values
     p.write("shaders/w.surface.glsl",
-            "void vertex(inout VertexData v) {\n    v.world_pos.y -= fa_weather.y * 0.1;\n}\n"
+            "void vertex(inout VertexData v) {\n    v.world_pos.y -= fa_weather.y * 0.1 + fa_weather2.w * 0.01;\n}\n"
             "void surface(in SurfaceInput i, inout Surface s) {\n"
             "    s.albedo = mix(s.albedo, vec3(1.0), fa_weather.y);\n    s.roughness = 1.0 - fa_weather.x * 0.5;\n"
-            "    s.emission += vec3(fa_weather.z * fa_weather.w);\n}\n");
+            "    s.emission += vec3(fa_weather.z * fa_weather.w) * fa_weather2.x + vec3(fa_weather2.y * "
+            "fa_weather2.z);\n}\n");
     auto ok = compile_material(p.str(), "materials/w.material.json", options);
     REQUIRE(ok.ok());
     const std::string meshWhy = ok->errors.empty() ? std::string() : ok->errors[0].to_string();
@@ -2180,7 +2182,7 @@ TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), 
     CHECK(ok->ok);
     p.add_sprite();
     p.write("shaders/dissolve2d.fragment.glsl",
-            "void vertex(inout QuadVertex v) {\n    v.color.a *= 1.0 - fa_weather.z;\n}\n" +
+            "void vertex(inout QuadVertex v) {\n    v.color.a *= 1.0 - fa_weather.z * fa_weather2.x;\n}\n" +
                 std::string(kSpriteSnippet));
     auto sprite = compile_material(p.str(), "materials/dissolve2d.material.json", options);
     REQUIRE(sprite.ok());
@@ -2188,12 +2190,21 @@ TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), 
     INFO(spriteWhy);
     CHECK(sprite->ok);
     p.add_sky();
-    p.write("shaders/stars.sky.glsl", "void sky(in SkyInput i, inout SkySurface s) {\n    s.color *= 1.0 + fa_weather.z;\n}\n");
+    p.write("shaders/stars.sky.glsl",
+            "void sky(in SkyInput i, inout SkySurface s) {\n    s.color *= 1.0 + fa_weather.z + fa_weather2.y;\n}\n");
     auto sky = compile_material(p.str(), "materials/stars.material.json", options);
     REQUIRE(sky.ok());
     const std::string skyWhy = sky->errors.empty() ? std::string() : sky->errors[0].to_string();
     INFO(skyWhy);
     CHECK(sky->ok);
+    p.add_post();
+    p.write("shaders/tint.post.glsl", "void post(in PostInput i, inout PostSurface s) {\n    s.color.rgb *= 1.0 - "
+                                      "fa_weather2.x * fa_weather.x;\n}\n");
+    auto post = compile_material(p.str(), "materials/tint.material.json", options);
+    REQUIRE(post.ok());
+    const std::string postWhy = post->errors.empty() ? std::string() : post->errors[0].to_string();
+    INFO(postWhy);
+    CHECK(post->ok);
     // the typo is caught with the engine's name offered
     p.write("shaders/w.surface.glsl",
             "void surface(in SurfaceInput i, inout Surface s) {\n    s.roughness = fa_wether.x;\n}\n");
@@ -2202,6 +2213,13 @@ TEST_CASE("real sokol-shdc: a mesh and a sprite snippet read fa_weather (M109), 
     REQUIRE_FALSE(bad->ok);
     REQUIRE_FALSE(bad->errors.empty());
     CHECK(bad->errors[0].hint.find("did you mean fa_weather?") != std::string::npos);
+    p.write("shaders/w.surface.glsl",
+            "void surface(in SurfaceInput i, inout Surface s) {\n    s.roughness = fa_wether2.x;\n}\n");
+    auto bad2 = compile_material(p.str(), "materials/w.material.json", options);
+    REQUIRE(bad2.ok());
+    REQUIRE_FALSE(bad2->ok);
+    REQUIRE_FALSE(bad2->errors.empty());
+    CHECK(bad2->errors[0].hint.find("did you mean fa_weather2?") != std::string::npos);
 }
 
 TEST_CASE("compile: hints for the frequent mistakes") {

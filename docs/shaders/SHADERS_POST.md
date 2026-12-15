@@ -40,6 +40,7 @@ and these helpers (every engine name starts with `fa_`, so a param may take any 
 | `vec3 fa_scene_rgb(vec3 c)` | an sRGB colour you picked (a `color` param) in the colour space of the picture |
 | `fa_time` | `vec4`, `x` = seconds of game time (the engine clock, never the wall clock) |
 | `fa_weather` | `vec4` with the `Weather` of the scene: `x` wetness, `y` snow cover, `z` lightning flash, `w` puddles, each 0..1 (all 0 with no `Weather`); the meaning is in "Engine values" of [Shaders](../SHADERS.md). A pass can add a lens drip while `x` is high or a white flash on `z` |
+| `fa_weather2` | `vec4` with the rain and the wind: `x` rain rate, `y` snow rate (0..1 each), `z` and `w` the steady wind's x and z in m/s (all 0 with no `Weather`); see "Engine values" of [Shaders](../SHADERS.md). A pass can scale a lens drip by `x` |
 
 What the picture holds depends on the position:
 

@@ -296,10 +296,11 @@ wet and snowy look below belongs to 3D meshes and the terrain; a 2D sprite or ti
 
 ### The weather look
 
-Every frame the renderer hands `weather_output` to the shaders as one `vec4`, `fa_weather = (wetness, snowCover, lightningFlash,
-puddles)`, in every program that has `fa_time` (meshes, terrain, sprites, tilemaps, the sky, the post-process passes) and in custom
+Every frame the renderer hands `weather_output` to the shaders as two `vec4`: `fa_weather = (wetness, snowCover, lightningFlash,
+puddles)` and `fa_weather2 = (rain rate, snow rate, wind x, wind z)` (the rate is `precipitation` while the kind is that one, else 0; the
+wind is in m/s), in every program that has `fa_time` (meshes, terrain, sprites, tilemaps, the sky, the post-process passes) and in custom
 shaders ([Shaders](SHADERS.md#the-snippet)). With no `Weather`, or with all four at 0, the picture is exactly the one a scene without
-this feature draws.
+this feature draws (`fa_weather2` is not scaled by `weatherResponse`; the ripples vanish with the puddles they live in).
 
 The engine's lit shader (every `MeshRenderer` and the `Terrain`) answers to it by itself, after the surface and the decals are known:
 
@@ -307,7 +308,8 @@ The engine's lit shader (every `MeshRenderer` and the `Terrain`) answers to it b
 |---|---|
 | Wet | A porous surface (the albedo times `1 - metallic`) darkens by up to 40% at wetness 1, its roughness falls towards 0.25, and a thin clear coat (strength 0.3 at wetness 1, roughness 0.1) adds the sheen of a film of water. A metal is only made shinier, never darker or coated. |
 | Snow | Where the world normal looks up the snow lies: the weight is `snowCover` times `smoothstep(0.35, 0.75, normal.y)` (nothing on a vertical wall, full from about 41 degrees of slope). That part goes 95% of the way to snow white (0.92 in a gamma-space scene, 0.85 in a linear one), its roughness goes to 0.9, and its metal and clear coat are lost. Snow covers the wet: a snowy part is not darkened or made shiny by wetness. |
-| Puddles | `fa_weather.w` is passed to the shaders (custom ones read it) and the lit shader does not draw puddles yet. |
+| Puddles | Only on flat ground: where the geometric normal is within about 20 degrees of up (a wall or a slope has none, and neither has a sphere's side). The ground's own noise (value noise of the world x and z, no texture, the same spots every frame) is the depth: the water stands where it is below `puddles * 0.5`, so the low spots fill first and about half of the flat ground is under water at 1. A puddle darkens the albedo by up to 45%, has no metal, roughness 0.02, a normal flattened towards up and a full clear coat (roughness 0.03), so it mirrors the sky and the lights. Snow covers it. |
+| Ripples | While the weather rains (`precipitationKind` `rain`, `fa_weather2.x` the rate), the water of a puddle shows rings that grow from the drops: one drop per 0.33 m cell, each cell with its own phase (a ring lives 1 to 2 seconds) and its own spot, so no two rings run together. A drizzle fills 30% of the cells with drops and a downpour all of them; snow, dust and dry weather show still water. Deterministic: a function of the world position and the game clock. |
 | Lightning | `lightningFlash` brightens the ambient light, the sky colour the meshes reflect and the visible sky by `1 + 3 * flash` (a full flash is four times as bright), through the same value on every rasterized mesh (the ray-traced hit shading and the baked probes do not add it), so a flash needs no light of its own and a frame is a function of the value only. The flash falls from 1 to 0 in `kWeatherFlashSeconds`, a quarter of a second. |
 
 `MeshRenderer.weatherResponse` and `Terrain.weatherResponse` (0..1, default 1) scale the wetness, the snow cover and the puddles of one
@@ -368,5 +370,4 @@ of the editor's viewport, by running the same `TimeOfDay` evaluation as the game
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them), the
 editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not open
-them), the particles that fall with the weather, the roofs that keep them off and the puddles (`fa_weather.w` reaches the
-shaders; the lit shader does not draw them).
+them), the particles that fall with the weather, and the roofs that keep them off (a puddle forms under a roof like anywhere else).

@@ -59,6 +59,7 @@ layout(binding=1) uniform sky_fs_params {
     vec4 fa_cspace;             // x = 1 in a linear scene (SceneSettings.colorSpace): fa_scene_rgb() converts sRGB colours to linear
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover, z = lightning flash, w = puddles; all 0 in the
                                 // environment bake and in a scene without a Weather
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s; all 0 in the environment bake and in a scene without a Weather
 };
 in vec3 ray_dir;
 out vec4 frag_color;

@@ -66,6 +66,9 @@ struct Frame {
     // weather_output(world) of this frame (M109): wetness, snowCover, lightningFlash, puddles, 0..1 each; what fa_weather holds in the shaders (all 0
     // without a Weather).
     float weather[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The rain, the snow and the wind of this frame (fa_weather2): rain rate and snow rate (weather_output().precipitation of that kind, 0..1; 0
+    // for the other kind), then the steady wind's x and z in m/s. All 0 without a Weather.
+    float weather2[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     double clock =
         0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and

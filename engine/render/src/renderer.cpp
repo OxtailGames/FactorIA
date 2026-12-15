@@ -2072,6 +2072,10 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
         fr.weather[1] = wo.snowCover;
         fr.weather[2] = wo.lightningFlash;
         fr.weather[3] = wo.puddles;
+        fr.weather2[0] = wo.kind == PrecipitationKind::Rain ? wo.precipitation : 0.0f;
+        fr.weather2[1] = wo.kind == PrecipitationKind::Snow ? wo.precipitation : 0.0f;
+        fr.weather2[2] = wo.wind.x;
+        fr.weather2[3] = wo.wind.z;
     }
     fr.clock = fxClock >= 0.0
                    ? fxClock

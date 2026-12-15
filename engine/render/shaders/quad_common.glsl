@@ -146,6 +146,7 @@ layout(binding=0) uniform vs_params {
                             //     for normal_tex; x = y = z = 0 in a gamma scene with 8-bit textures: every output is as before M71
     vec4 fa_time;           // x = seconds of game time since the scene started (a snippet reads it; 0 for the engine's own programs)
     vec4 fa_weather;        // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles (0 for the engine's own programs)
+    vec4 fa_weather2;       // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s (0 for the engine's own programs)
 };
 @include_block color_space
 @include_block fa_inst_flags
@@ -255,6 +256,7 @@ layout(binding=1) uniform quad_fs_params {
     // For the snippets of sprite materials (the engine's own programs never read them): zero in a program without a material.
     vec4 fa_time;              // x = seconds of game time since the scene started
     vec4 fa_weather;           // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles
+    vec4 fa_weather2;          // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_target;            // xy = 1 / the size of the render target in pixels, z = 1 when render targets have their origin at the
                                // bottom (OpenGL), which flips screen_uv.y so that it runs down on every backend
     // M74 (docs/rendering/RENDERING_2D_EMISSION.md). The emission, rim light and cookies of the quads; all 0 for a batch without them.
