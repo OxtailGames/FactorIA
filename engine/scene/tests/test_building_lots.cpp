@@ -15,7 +15,8 @@ using namespace fa;
 
 namespace {
 
-SplineCurve road_of(const char* points, bool closed = false, float width = 6.0f, SplineSpace space = SplineSpace::Space3D) {
+SplineCurve road_of(const char* points, bool closed = false, float width = 6.0f,
+                    SplineSpace space = SplineSpace::Space3D) {
     return build_spline_curve(spline_points_from_json(Json::parse(points), width), closed, space, {0, 1, 0});
 }
 
@@ -48,7 +49,8 @@ float overlap_depth(const BuildingLot& a, const BuildingLot& b) {
             n = {n.x / l, n.y / l};
             float aMin = 1e30f, aMax = -1e30f, bMin = 1e30f, bMax = -1e30f;
             for (int c = 0; c < 4; ++c) {
-                const float pa = a.corners[c].x * n.x + a.corners[c].y * n.y, pb = b.corners[c].x * n.x + b.corners[c].y * n.y;
+                const float pa = a.corners[c].x * n.x + a.corners[c].y * n.y,
+                            pb = b.corners[c].x * n.x + b.corners[c].y * n.y;
                 aMin = std::min(aMin, pa);
                 aMax = std::max(aMax, pa);
                 bMin = std::min(bMin, pb);
@@ -191,4 +193,21 @@ TEST_CASE("building_lots: errors teach") {
     r = building_lots(road_of(R"([{"position":[0,0,0],"mode":"corner"},{"position":[101,0,0],"mode":"corner"}])"), p);
     REQUIRE(!r.ok());
     CHECK(r.error().message.find("do not fit") != std::string::npos);
+}
+
+TEST_CASE("building_lots: a narrow road that crosses the edge of a lot, between its corners, takes the lot out") {
+    // The main road runs along +X; a loop brings it back along x = 6.5 from z = 30 down to z = 14, through the outer edge of the first
+    // right-hand lot (z from 2.5 to 18.5, x from 0.5 to 12.5) and ending before its centre (z = 10.5). Road 1 m wide: no corner of
+    // the lot, nor its centre, is on it.
+    const SplineCurve road = road_of(R"([{"position":[0,0,0],"mode":"corner"},{"position":[100,0,0],"mode":"corner"},
+                    {"position":[100,0,30],"mode":"corner"},{"position":[6.5,0,30],"mode":"corner"},
+                    {"position":[6.5,0,14],"mode":"corner"}])",
+                                     false, 1.0f);
+    BuildingLotParams p;
+    p.side = BuildingLotSide::Right;
+    p.setback = 2.0f;
+    const BuildingLots r = lots_of(road, p);
+    CHECK(r.skippedRoad >= 1);
+    for (const BuildingLot& l : r.lots) CHECK(l.index != 0);
+    CHECK(r.lots.size() >= 4);
 }

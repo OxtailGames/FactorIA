@@ -10,6 +10,7 @@
 #include <map>
 #include <tuple>
 
+#include "fa/core/det_math.h"
 #include "fa/scene/model_modifiers.h"
 
 using namespace fa;
@@ -606,9 +607,12 @@ TEST_CASE("hipped roof: random star outlines, with whole and with fractional cor
         const int count = 3 + int(next() * 9);
         std::vector<Vec2> fp;
         for (int i = 0; i < count; ++i) {
-            const double ang = (double(i) + 0.15 + 0.7 * double(next())) * 2 * kPiD / count;
+            // fa::det::sin_cos, not std::cos/std::sin: the outlines are the same on every platform and compiler
+            const float ang = float((double(i) + 0.15 + 0.7 * double(next())) * 2 * kPiD / count);
             float rad = 3.0f + next() * 8.0f;
-            Vec2 pt = {float(std::cos(ang)) * rad, float(std::sin(ang)) * rad};
+            float sn = 0, cs = 0;
+            det::sin_cos(ang, sn, cs);
+            Vec2 pt = {cs * rad, sn * rad};
             if (round % 2 == 0)
                 pt = {std::round(pt.x), std::round(pt.y)};  // whole numbers: many events at the same time
             fp.push_back(pt);
@@ -635,8 +639,39 @@ TEST_CASE("hipped roof: random star outlines, with whole and with fractional cor
             }
         }
     }
-    CHECK(built > 150);
-    CHECK(refused * 100 <= built);
+    CHECK(built == rounds);  // every outline is valid, and none is refused
+    CHECK(refused == 0);
+}
+
+TEST_CASE("hipped roof: a rotated rectangle and square, near the origin and far from it, with and without overhang") {
+    const std::vector<std::pair<const char*, std::vector<Vec2>>> shapes = {
+        {"rectangle", {{-5, -3}, {5, -3}, {5, 3}, {-5, 3}}},
+        {"square", {{-3, -3}, {3, -3}, {3, 3}, {-3, 3}}},
+    };
+    const float angles[] = {0.0f, 0.1f, 0.5236f, 0.7853982f, 1.2f, 2.5f, 3.9f, 5.3f};
+    const Vec2 centres[] = {{0, 0}, {10000, 10000}, {-9500, 12345.5f}};
+    for (const auto& [name, base] : shapes)
+        for (const float angle : angles)
+            for (const Vec2 centre : centres) {
+                float sn = 0, cs = 0;
+                det::sin_cos(angle, sn, cs);
+                std::vector<Vec2> fp;
+                for (const Vec2& q : base)
+                    fp.push_back({centre.x + q.x * cs - q.y * sn, centre.y + q.x * sn + q.y * cs});
+                INFO(std::string(name) << " angle " << angle << " at " << centre.x << ", " << centre.y);
+                auto sk = straight_skeleton(fp);
+                if (!sk.ok()) INFO(sk.error().message);
+                REQUIRE(sk.ok());
+                CHECK(sk->faces.size() == 4);
+                for (float oh : {0.0f, 0.4f}) {
+                    auto res = model_building(hipped(fp, oh, 30));
+                    if (!res.ok()) INFO(res.error().message);
+                    REQUIRE(res.ok());
+                    CHECK(res->roof == BuildingRoof::Hipped);
+                    CHECK(res->warnings.empty());
+                    CHECK(model_mesh_stats(res->mesh).closed());
+                }
+            }
 }
 
 TEST_CASE("hipped roof: the same footprint twice is the same bytes, and a too wide overhang says what to lower") {
