@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string_view>
 
 #include "fa/core/reflect.h"
 #include "fa/scene/components.h"
@@ -108,6 +109,8 @@ TEST_CASE(
         CHECK_FALSE(fi->doc.empty());
     }
     for (const char* type : {"Foliage", "SpriteFx", "ParticleEmitter", "SpringBones", "SpringBones2D"}) {
+        const bool is3d = std::string_view(type) == "Foliage" || std::string_view(type) == "SpringBones";
+        if (is3d && !player_features().has(Feature::Mesh3D)) continue;  // a playable tree has no 3D components
         const TypeInfo* ti = TypeRegistry::global().find(type);
         REQUIRE_MESSAGE(ti, type);
         const FieldInfo* fi = nullptr;

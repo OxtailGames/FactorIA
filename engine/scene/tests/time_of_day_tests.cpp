@@ -44,12 +44,14 @@ struct Scene {
     Scene() {
         sun = w.create("sun", "sun");
         w.add<Transform>(sun);
-        Light& s = w.add<Light>(sun);
-        s.intensity = 2.0f;
         moon = w.create("moon", "moon");
         w.add<Transform>(moon);
-        Light& m = w.add<Light>(moon);
-        m.intensity = 0.5f;
+        // A playable tree has no Light (a 3D component): its cases that pose the sun and moon are in
+        // cmake/playable_skip.txt, and the 2D ones run with the two entities and no light.
+        if (player_features().has(Feature::Mesh3D)) {
+            w.add<Light>(sun).intensity = 2.0f;
+            w.add<Light>(moon).intensity = 0.5f;
+        }
         clock = w.create("clock", "clock");
         tod = &w.add<TimeOfDay>(clock);
         tod->sun = sun;
