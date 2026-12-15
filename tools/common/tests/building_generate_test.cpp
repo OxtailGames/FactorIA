@@ -3,6 +3,8 @@
 // engine/scene/tests/test_model_building.cpp.
 #include <doctest.h>
 
+#include <cmath>
+#include <fstream>
 #include <set>
 
 #include "asset_test_helpers.h"
@@ -164,7 +166,7 @@ TEST_CASE("building.generate: model.variants draws other buildings from the knob
         CHECK(floors >= 1);
         CHECK(floors <= kBuildingMaxFloors);
         const std::string roof = v["knobs"]["roof"].get<std::string>();
-        CHECK((roof == "flat" || roof == "gabled" || roof == "shed"));
+        CHECK((roof == "flat" || roof == "gabled" || roof == "shed" || roof == "hipped"));
     }
     CHECK(seen.size() == r["variants"].size());
 }
@@ -194,4 +196,220 @@ TEST_CASE(
             CHECK(r["variants"].size() >= 2);
         }
     }
+}
+
+// ---- building.street ------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+const char* kSceneFile = "scenes/main.scene.json";
+
+// Adds the entity "road" (a straight Spline 100 m long and 6 m wide along +X) to the scene of the project.
+void add_road(const BuildingProject& p, const char* splineJson = nullptr) {
+    auto scene = parse_json(read_all(p.file(kSceneFile)), "scene").value();
+    scene["entities"].push_back(Json::object(
+        {{"id", "road"},
+         {"name", "Main Road"},
+         {"components",
+          Json::object(
+              {{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
+               {"Spline",
+                parse_json(
+                    splineJson
+                        ? splineJson
+                        : R"({"points":[{"position":[0,0,0],"mode":"corner"},{"position":[100,0,0],"mode":"corner"}],"width":6})",
+                    "spline")
+                    .value()}})}}));
+    std::ofstream(p.file(kSceneFile), std::ios::binary | std::ios::trunc) << scene.dump(2);
+}
+
+Json street_args() {
+    return Json::object(
+        {{"scene", kSceneFile}, {"spline", "road"}, {"floors", {2, 3}}, {"variants", 3}, {"bake", false}});
+}
+
+Json scene_of(const BuildingProject& p) { return parse_json(read_all(p.file(kSceneFile)), "scene").value(); }
+
+const Json* find_named(const Json& list, const std::string& name) {
+    for (const Json& e : list) {
+        if (e.value("name", std::string()) == name) return &e;
+        if (e.contains("children"))
+            if (const Json* c = find_named(e["children"], name)) return c;
+    }
+    return nullptr;
+}
+
+std::size_t count_named(const Json& list, const std::string& name) {
+    std::size_t n = 0;
+    for (const Json& e : list) {
+        if (e.value("name", std::string()) == name) ++n;
+        if (e.contains("children")) n += count_named(e["children"], name);
+    }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("building.street: writes the documents and one entity per lot under a parent next to the spline") {
+    BuildingProject p;
+    add_road(p);
+    const Json r = p.ok("building.street", street_args());
+    CHECK(r["lots"]["count"] == 14);  // floor(100 / 13) per side
+    CHECK(r["lots"]["left"] == 7);
+    CHECK(r["lots"]["right"] == 7);
+    CHECK(r["parent"]["created"] == true);
+    CHECK(r["variants"] == 3);
+    REQUIRE(r["documents"].size() >= 2);
+    for (const Json& d : r["documents"]) {
+        CHECK(stdfs::exists(p.file(d["path"].get<std::string>())));
+        CHECK(p.ok("model.info", {{"path", d["path"]}})["valid"] == true);
+    }
+    const Json scene = scene_of(p);
+    const Json* parent = find_named(scene["entities"], "Main Road_street");
+    REQUIRE(parent);
+    CHECK((*parent)["children"].size() == 14);
+    CHECK(scene["entities"].size() == 3);  // camera, road, the street right after the road
+    CHECK(scene["entities"][2]["name"] == "Main Road_street");
+    std::set<std::string> ids, meshes;
+    for (const Json& e : (*parent)["children"]) {
+        ids.insert(e["id"].get<std::string>());
+        meshes.insert(e["components"]["MeshRenderer"]["mesh"].get<std::string>());
+        const Json& t = e["components"]["Transform"];
+        const double z = t["position"][2].get<double>(), yaw = t["rotation"][1].get<double>();
+        CHECK(std::fabs(std::fabs(z) - 13.0) < 1e-3);  // 3 (half the road) + 2 (setback) + 8 (half the depth)
+        // the door faces the road: yaw 180 on the right side (z > 0), 0 on the left
+        CHECK(std::fabs(z > 0 ? std::fabs(yaw) - 180.0 : yaw) < 1e-3);
+    }
+    CHECK(ids.size() == 14);
+    CHECK(meshes.size() >= 2);
+    CHECK(meshes.size() <= 3);
+    for (const std::string& m : meshes) CHECK(has(m, "assets/models/main_road_street/"));
+}
+
+TEST_CASE("building.street: it bakes each document, and a second run replaces the lots") {
+    BuildingProject p;
+    add_road(p);
+    Json args = street_args();
+    args["bake"] = true;
+    args["variants"] = 2;
+    const Json first = p.ok("building.street", args);
+    for (const Json& d : first["documents"]) CHECK(stdfs::exists(p.file(d["output"].get<std::string>())));
+    const std::string sceneAfterFirst = read_all(p.file(kSceneFile));
+    const Json again = p.ok("building.street", args);
+    CHECK(again["parent"]["created"] == false);
+    CHECK(again["lots"]["replaced"] == 14);
+    CHECK(read_all(p.file(kSceneFile)) == sceneAfterFirst);
+    CHECK(count_named(scene_of(p)["entities"], "Main Road_street") == 1);
+
+    // another size replaces the children of the same parent: one side, wider lots
+    args["side"] = "right";
+    args["lotWidth"] = 20;
+    const Json other = p.ok("building.street", args);
+    CHECK(other["lots"]["count"] == 4);  // floor(100 / 21)
+    CHECK(other["lots"]["replaced"] == 14);
+    const Json scene = scene_of(p);
+    CHECK(count_named(scene["entities"], "Main Road_street") == 1);
+    CHECK((*find_named(scene["entities"], "Main Road_street"))["children"].size() == 4);
+    // another seed gives another street
+    const std::string before = read_all(p.file(kSceneFile));
+    args["seed"] = 99;
+    p.ok("building.street", args);
+    CHECK(read_all(p.file(kSceneFile)) != before);
+}
+
+TEST_CASE("building.street: an existing parent keeps its place and loses its children; a tight bend skips lots") {
+    BuildingProject p;
+    add_road(p, R"({"closed":true,"width":6,"points":[
+        {"position":[20,0,0],"mode":"bezier","tangentIn":[0,0,-11.046],"tangentOut":[0,0,11.046]},
+        {"position":[0,0,20],"mode":"bezier","tangentIn":[11.046,0,0],"tangentOut":[-11.046,0,0]},
+        {"position":[-20,0,0],"mode":"bezier","tangentIn":[0,0,11.046],"tangentOut":[0,0,-11.046]},
+        {"position":[0,0,-20],"mode":"bezier","tangentIn":[-11.046,0,0],"tangentOut":[11.046,0,0]}]})");
+    auto scene = scene_of(p);
+    scene["entities"].push_back(
+        Json::object({{"id", "town"},
+                      {"name", "Town"},
+                      {"children", Json::array({Json::object({{"id", "old"}, {"name", "Old"}})})}}));
+    std::ofstream(p.file(kSceneFile), std::ios::binary | std::ios::trunc) << scene.dump(2);
+    Json args = street_args();
+    args["parent"] = "Town";
+    const Json r = p.ok("building.street", args);
+    CHECK(r["parent"]["created"] == false);
+    CHECK(r["parent"]["id"] == "town");
+    CHECK(r["lots"]["replaced"] == 1);
+    const int cells = int(125.66 / 13.0);
+    CHECK(r["lots"]["count"].get<int>() < 2 * cells);
+    CHECK(r["lots"]["skippedOverlap"].get<int>() + r["lots"]["skippedRoad"].get<int>() > 0);
+    CHECK(has(r.dump(), "inside of a bend"));
+    const Json after = scene_of(p);
+    CHECK(count_named(after["entities"], "Old") == 0);
+    CHECK(after["entities"].size() == 3);  // camera, road, town: no new parent
+}
+
+TEST_CASE("building.street: dryRun writes nothing") {
+    BuildingProject p;
+    add_road(p);
+    const std::string before = read_all(p.file(kSceneFile));
+    Json args = street_args();
+    args["dryRun"] = true;
+    const Json r = p.ok("building.street", args);
+    CHECK(r["dryRun"] == true);
+    CHECK(r["lots"]["count"] == 14);
+    CHECK(read_all(p.file(kSceneFile)) == before);
+    CHECK(!stdfs::exists(p.file("assets/models/main_road_street")));
+}
+
+TEST_CASE("building.street: errors name the argument, what is wrong and the fix") {
+    BuildingProject p;
+    add_road(p);
+    const std::string before = read_all(p.file(kSceneFile));
+    auto fails = [&](Json args, const std::string& needle) {
+        CommandResult r = p.call("building.street", args);
+        CHECK_FALSE(r.ok);
+        CHECK_MESSAGE(has(r.error.dump(), needle), r.error.dump());
+        CHECK(read_all(p.file(kSceneFile)) == before);
+    };
+    Json a = street_args();
+    a["spline"] = "Main Raod";
+    fails(a, "Did you mean");
+    a["spline"] = "camera";
+    fails(a, "no Spline component");
+    a = street_args();
+    a["scene"] = "scenes/mian.scene.json";
+    fails(a, "scenes/main.scene.json");
+    a = street_args();
+    a["side"] = "lefft";
+    fails(a, "/side");
+    a = street_args();
+    a["lotWidth"] = 0;
+    fails(a, "/lotWidth");
+    a = street_args();
+    a["roofs"] = {"gabled", "hippd"};
+    fails(a, "hipped");
+    a = street_args();
+    a["floors"] = {4, 2};
+    fails(a, "/floors");
+    a = street_args();
+    a["margin"] = 7;
+    fails(a, "/margin");
+    a = street_args();
+    a["building"] = {{"wallThicknes", 0.3}};
+    fails(a, "/building/wallThicknes");
+    a = street_args();
+    a["variants"] = 100;
+    fails(a, "/variants");
+    a = street_args();
+    a["colour"] = 1;
+    fails(a, "colour");
+}
+
+TEST_CASE("building.generate: a hipped roof on any footprint, and the knob lists it") {
+    BuildingProject p;
+    Json l = kHouse;
+    l["roof"] = "hipped";
+    l["footprint"] = {{0, 0}, {12, 0}, {12, 5}, {6, 5}, {6, 9}, {0, 9}};
+    p.ok("building.generate", l);
+    auto doc = parse_json(read_all(p.file("assets/models/house.model.json")), "house").value();
+    CHECK(doc["knobs"]["roof"]["default"] == "hipped");
+    CHECK(has(doc["knobs"]["roof"]["choices"].dump(), "hipped"));
+    CHECK(p.ok("model.info", {{"path", "assets/models/house.model.json"}})["valid"] == true);
 }

@@ -308,10 +308,13 @@ std::vector<ModelOpInfo> build_ops() {
             3, kBuildingMaxFootprint, -kMaxSize, kMaxSize);
         ModelFieldInfo roof = choice(
             "roof",
-            "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side) or "
-            "\"shed\" (one slope, falling towards the first of the longest walls). Gabled and shed are built on a "
-            "rectangle (4 square corners, any turn); any other footprint gets a flat roof and a warning.",
-            {"flat", "gabled", "shed"}, "gabled");
+            "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side), "
+            "\"shed\" (one slope, falling towards the first of the longest walls) or \"hipped\" (a slope over every "
+            "wall, meeting the others in hips, valleys and a ridge: any footprint, an L, a U or a star too). Gabled "
+            "and "
+            "shed are built on a rectangle (4 square corners, any turn); any other footprint gets a flat roof and a "
+            "warning that names \"hipped\".",
+            {"flat", "gabled", "shed", "hipped"}, "gabled");
         auto part_material = [](const char* slot) {
             return field(std::string(slot) + "Material", "string",
                          std::string("A key of the document's `materials` for the `") + slot +
@@ -321,7 +324,8 @@ std::vector<ModelOpInfo> build_ops() {
             "building",
             "A building from its footprint: walls of real thickness with window and door openings cut through them "
             "(reveals included), a glass pane recessed in each window, a door leaf, window sills, floors with their "
-            "heights, and a flat, gabled or shed roof. The footprint is in metres on the ground (y = 0) with the walls "
+            "heights, and a flat, gabled, shed or hipped roof. The footprint is in metres on the ground (y = 0) with "
+            "the walls "
             "rising along +Y. The result has the parts `wall`, `roof`, `window`, `door` and `trim` (sills and the "
             "coping "
             "of a parapet), uvs in metres (a texture tiles at world scale), and the walls and the inside are one "
@@ -337,12 +341,12 @@ std::vector<ModelOpInfo> build_ops() {
                     3, 2.2, 8),
              number("wallThickness", "Thickness of the walls in metres.", 0.3, 0.05, 2),
              roof,
-             number("roofPitch", "Slope of a gabled or shed roof in degrees.", 30, 1, 75),
-             number(
-                 "roofOverhang",
-                 "How far a gabled or shed roof reaches past the walls on every side, in metres. 0 sits flush on the "
-                 "walls.",
-                 0.4, 0, 5),
+             number("roofPitch", "Slope of a gabled, shed or hipped roof in degrees.", 30, 1, 75),
+             number("roofOverhang",
+                    "How far a gabled, shed or hipped roof reaches past the walls on every side, in metres. 0 sits "
+                    "flush on the "
+                    "walls.",
+                    0.4, 0, 5),
              number("parapet", "Height of the wall round a flat roof, in metres. 0: no parapet.", 0.3, 0, 3),
              number("windowWidth", "Width of a window in metres. 0: no windows.", 1.2, 0, 10),
              number("windowHeight", "Height of a window in metres.", 1.4, 0.1, 10),
