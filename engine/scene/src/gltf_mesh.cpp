@@ -100,6 +100,10 @@ Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits&
             if (!pos->has_min || !pos->has_max || pos->type != cgltf_type_vec3)
                 return make_error(std::format("'{}' has a POSITION accessor without min/max", path),
                                   "Read the whole mesh with read_gltf_mesh instead.");
+            // KHR_mesh_quantization: min/max are then the stored integers (or a normalised range), not metres.
+            if (pos->component_type != cgltf_component_type_r_32f || pos->normalized)
+                return make_error(std::format("'{}' has a POSITION accessor that is not float32 (quantized)", path),
+                                  "Read the whole mesh with read_gltf_mesh instead: it decodes the accessor.");
             for (int corner = 0; corner < 8; ++corner) {
                 const float x = (corner & 1) ? pos->max[0] : pos->min[0];
                 const float y = (corner & 2) ? pos->max[1] : pos->min[1];

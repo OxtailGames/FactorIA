@@ -980,7 +980,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             {
                 // What floats (Buoyancy): its forces are applied now so that the step below integrates them.
                 ProfSystemScope prof(ProfSystem::Physics);
-                buoyancy.update(world, physics, fixedDt * scale);
+                // A Buoyancy is a Physics3D component: the small player has none, and not the code that floats it.
+                if (feature_on(player_features(), Feature::Physics3D)) buoyancy.update(world, physics, fixedDt * scale);
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);

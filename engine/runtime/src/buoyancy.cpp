@@ -45,7 +45,8 @@ WaterCache& BuoyancySystem::cache(const World& world) {
 }
 
 // The local bounds of a model: a "mesh:N" a script made, or a .glb/.gltf of the project. A file is read once from the min/max of its
-// POSITION accessors (no mesh is built, so the first step that meets it does not stall) and kept until clear(). A file that cannot be read
+// POSITION accessors (no mesh is built; the file is read whole once, as fa::fs has no ranged read and a file may live in a pack, so the first
+// step that meets a big model pays that one read) and kept until clear(). A file that cannot be read
 // warns ONCE and is not remembered as lost: it is looked at again (a stat, at most every kRetryTicks updates) and read again when its
 // modification time changes, as the spline meshes do. The scene module cannot read files, so the host does it here.
 bool BuoyancySystem::bounds_of(const std::string& path, Vec3& lo, Vec3& hi) {

@@ -209,6 +209,35 @@ TEST_CASE("water.add_river: a modifier the spline had before the call survives t
     CHECK(p.ground(0.0, 0.0) == doctest::Approx(-2.0).epsilon(1e-3));  // the old bed is back, not removed
 }
 
+TEST_CASE("water.add_river: the bed keeps clearFoliage on a repeat and in its undo") {
+    Project p;
+    p.spline("river", -1.0);
+    p.ok("terrain.apply_spline", R"({"spline":"river","mode":"carve","depth":1,"falloff":3,"clearFoliage":true})");
+    const TerrainSplineState* st = terrain_spline_state(p.e.world(), p.e.world().find("g"));
+    REQUIRE(st);
+    REQUIRE(st->entries.size() == 1);
+    CHECK(st->entries[0].params.clearFoliage);
+    Json r = p.ok("water.add_river", R"({"spline":"river","depth":2})");
+    st = terrain_spline_state(p.e.world(), p.e.world().find("g"));
+    REQUIRE(st);
+    REQUIRE(st->entries.size() == 1);
+    CHECK(st->entries[0].params.clearFoliage);  // a call that does not say it keeps it
+    CHECK(st->entries[0].params.depth == doctest::Approx(2.0f));
+    // the undo line puts the old modifier back, still clearing
+    bool clearsInUndo = false;
+    for (const Json& l : r["undo"])
+        if (l.get<std::string>().find("terrain.apply_spline") == 0 &&
+            l.get<std::string>().find("\"clearFoliage\":true") != std::string::npos)
+            clearsInUndo = true;
+    CHECK(clearsInUndo);
+    p.run_undo(r["undo"]);
+    st = terrain_spline_state(p.e.world(), p.e.world().find("g"));
+    REQUIRE(st);
+    REQUIRE(st->entries.size() == 1);
+    CHECK(st->entries[0].params.clearFoliage);
+    CHECK(st->entries[0].params.depth == doctest::Approx(1.0f));
+}
+
 TEST_CASE("water.add_river: width range, layer, save, two terrains") {
     Project p;
     p.spline("river", -1.0);
@@ -264,6 +293,13 @@ TEST_CASE("water.add_lake: a plane Water at a level, updated by id, with contrad
     CHECK(p.e.world().get<Transform>(w)->rotation.y == doctest::Approx(0.0f));
     CHECK(p.e.world().get<Transform>(w)->position.x == doctest::Approx(1.0f));
     CHECK(p.e.world().get<Water>(w)->size.x == doctest::Approx(10.0f));
+    // moved with [x, z] and no level, then undone: the position and the height come back
+    Json moved = p.ok("water.add_lake", R"({"id":"lake","position":[-7,-8]})");
+    CHECK(p.e.world().get<Transform>(w)->position.x == doctest::Approx(-7.0f));
+    CHECK(p.e.world().get<Transform>(w)->position.y == doctest::Approx(5.0f));
+    p.run_undo(moved["undo"]);
+    CHECK(p.e.world().get<Transform>(w)->position.x == doctest::Approx(1.0f));
+    CHECK(p.e.world().get<Transform>(w)->position.y == doctest::Approx(5.0f));
     // a second lake with another id
     p.ok("water.add_lake", R"({"position":[0,0,0]})");
     CHECK(p.water_count() == 2);
