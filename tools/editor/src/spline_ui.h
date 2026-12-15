@@ -1,0 +1,59 @@
+// What the spline tool (spline_tool.cpp; View > Spline tool) keeps between frames: the picked point, the drag in progress, the
+// curves it built (one per spline entity, rebuilt when the component's data changes) and counters the autotest reads.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+#include "fa/core/json.h"
+#include "fa/core/math.h"
+#include "fa/scene/spline.h"
+#include "spline_tool_model.h"
+#include "undo_stack.h"
+
+namespace fa::editor {
+
+struct SplineUi {
+    bool editing = true;  // the tool owns the viewport clicks while the panel is open and a Spline is selected (P gives them back)
+    int selected = -1;    // the picked point of the selected spline (-1: none)
+    SplineHit hover;      // what the mouse is over (this frame)
+    std::string note;     // why the selected spline cannot be edited here (shown in the panel), empty when it can
+
+    // The drag of a point or a tangent handle: ONE undo entry (every write has the same key).
+    struct Drag {
+        bool active = false, wrote = false;
+        SplineHitKind kind = SplineHitKind::None;
+        int point = 0;
+        std::string id, key;
+        Json start;  // Spline.points at the press: a drag is recomputed from it on every frame, and Esc writes it back
+        Json last;   // what the drag wrote last
+        SplineHandles startHandles;
+        Vec3 startWorld{}, planeStart{};
+        Vec2 mouseStart{};
+        bool twoD = false;
+        UndoStack redoBefore;
+        bool dirtyBefore = false;
+    } drag;
+
+    // A built curve per spline entity id. `points`, `closed`, `space`, `width` and `up` are what it was built from: a curve is reused
+    // only while they are equal (a scene reload or an undo can give an entity the revision an older curve had).
+    struct Cached {
+        Json points;
+        bool closed = false;
+        SplineSpace space = SplineSpace::Space3D;
+        float width = 0.0f;
+        Vec3 up{};
+        SplineCurve curve;
+        SplinePolyline poly;
+        std::uint64_t usedFrame = 0;
+    };
+    std::unordered_map<std::string, Cached> cache;
+
+    std::uint64_t serial = 0;  // makes the key of every one-step edit (insert, delete, mode) its own
+    int drags = 0;             // drags finished (the autotest reads it)
+    int edits = 0;             // insert / delete / mode / extend edits written
+    int drawn = 0;             // curves drawn in the last frame
+};
+
+}  // namespace fa::editor

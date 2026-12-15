@@ -271,6 +271,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         with(toggle("Tilemap tool", showTilemapTool_), "menu:tilemaptool",
              "Paint tiles or logic values on the selected Tilemap layer with a brush, line, rectangle, flood fill or "
              "stamp; one stroke is one undo step"));
+    view.push_back(with(
+        toggle("Spline tool", showSplineTool_), "menu:splinetool",
+        "Draw and edit the points and handles of the selected Spline in the viewport (2D and 3D); a drag is one undo "
+        "step. P turns the viewport editing on and off"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(

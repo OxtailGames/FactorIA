@@ -109,6 +109,7 @@
 #include "selection.h"
 #include "setup_job.h"
 #include "undo_stack.h"
+#include "spline_ui.h"
 
 struct sapp_event;
 
@@ -1177,6 +1178,22 @@ public:
     void tilemap_stroke_end();
     void tilemap_stroke_cancel();
     TilemapUi tilemap_;
+    // Spline tool (spline_tool.cpp; View > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
+    // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
+    void draw_spline_tool_panel();
+    bool
+    spline_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selected entity has a Spline
+    bool spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin,
+                          ImVec2 size);  // every spline's curve; the handles of the selected
+    void spline_tool_keys();             // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
+    void spline_end_drag(bool cancel);
+    SplineUi::Cached* spline_cached(Entity e);  // the built curve of a Spline entity (rebuilt when its data changed)
+    Entity spline_pick(Renderer& r, Vec2 design, bool threeD,
+                       float* depth);  // the spline whose curve is under the cursor
+    bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
+    std::string spline_edit_key(const std::string& id, const char* what);
+    SplineUi spline_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit = nullptr);
@@ -1695,7 +1712,7 @@ public:
     bool showTable_ = false;
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false;
+         showTilemapTool_ = false, showSplineTool_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2453,6 +2470,7 @@ public:
     void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
+    void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
