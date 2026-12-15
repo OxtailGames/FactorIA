@@ -288,7 +288,7 @@ void roof_flat(Out& o, const Ring& ring, const std::vector<Vec3>& Q, const std::
         for (std::size_t e = 0; e < n; ++e) {
             const std::size_t e1 = (e + 1) % n;
             const Vec3 t0(0, H + parapet, 0);
-            Chain A = {{0, ring.P[e] + t0}, {ring.L[e], ring.P[e1] + t0}};
+            Chain A = {{0.0f, ring.P[e] + t0}, {ring.L[e], ring.P[e1] + t0}};
             Chain B = {{sa[e], Q[e] + t0}, {sb[e], Q[e1] + t0}};
             o.strip(BuildingSlot::Trim, A, B, up);
             o.quad(BuildingSlot::Wall, qH[e], qH[e1], Q[e1] + t0, Q[e] + t0, ring.nrm[e] * -1.0f);
