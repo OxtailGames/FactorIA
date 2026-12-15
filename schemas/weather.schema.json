@@ -29,32 +29,71 @@
       "description": "Fog density ADDED to the scene's own SceneSettings.fogDensity (rain adds a mist, it never thins a fog the scene has). Default 0."
     },
     "fogColor": {
-      "description": "Fog colour; replaces SceneSettings.fogColor (the alpha stays). [r, g, b] from 0 to 1, or a text such as \"#8090a0\".",
+      "description": "Fog colour; replaces SceneSettings.fogColor (the alpha stays). [r, g, b] from 0 to 1 (or 0 to 255 when a channel is above 1), a text such as \"#8090a0\" or a colour name such as \"gray\", or an object {\"r\", \"g\", \"b\"}.",
       "oneOf": [
         {
           "type": "array",
           "minItems": 3,
           "maxItems": 4,
           "items": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
-          "description": "[r, g, b] (or [r, g, b, a]) from 0 to 1."
+          "description": "[r, g, b] (or [r, g, b, a]) from 0 to 1, or from 0 to 255 when any channel is above 1."
         },
         {
           "type": "string",
-          "description": "A colour text: \"#rrggbb\" or \"#rrggbbaa\"."
+          "description": "A colour text: \"#rrggbb\", \"#rrggbbaa\" or a colour name such as \"gray\"."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "r": {
+              "type": "number"
+            },
+            "g": {
+              "type": "number"
+            },
+            "b": {
+              "type": "number"
+            },
+            "a": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{\"r\": 0.5, \"g\": 0.5, \"b\": 0.6}: a channel left out is 0 (the alpha, 1)."
         }
       ]
     },
     "wind": {
-      "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
-      "items": {
-        "type": "number"
-      },
-      "description": "Wind vector [x, y, z] in metres per second; replaces SceneSettings.wind. Use windSpeed to keep the scene's direction."
+      "description": "Wind vector in metres per second; replaces SceneSettings.wind. [x, y, z] or {\"x\", \"y\", \"z\"}. Use windSpeed to keep the scene's direction.",
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "[x, y, z] (a missing z is 0)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{\"x\": 6, \"y\": 0, \"z\": 2}: an axis left out is 0."
+        }
+      ]
     },
     "windSpeed": {
       "type": "number",

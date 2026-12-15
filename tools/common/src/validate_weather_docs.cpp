@@ -86,9 +86,37 @@ bool inside_project(const std::string& p) {
     return true;
 }
 
+// The path as it is on disk when it differs from `path` only by upper and lower case in some part ("" when every part is exact,
+// or a part cannot be listed). A file system that ignores case (Windows, macOS) finds it either way, Linux and Android do not.
+std::string on_disk_case(const std::string& projectDir, const std::string& path) {
+    stdfs::path dir = fs::os_path(fs::path_from_utf8(projectDir));
+    std::string actual;
+    bool differs = false;
+    for (const std::string& part : split(path, '/')) {
+        if (part.empty() || part == ".") continue;
+        std::error_code ec;
+        std::string found;
+        bool exact = false;
+        for (const auto& e : stdfs::directory_iterator(dir, ec)) {
+            const std::string name = fs::path_to_utf8(e.path().filename());
+            if (name == part) {
+                exact = true;
+                found = name;
+                break;
+            }
+            if (found.empty() && iequals(name, part)) found = name;
+        }
+        if (ec || found.empty()) return {};
+        differs = differs || !exact;
+        actual += (actual.empty() ? "" : "/") + found;
+        dir /= fs::os_path(fs::path_from_utf8(found));
+    }
+    return differs ? actual : std::string();
+}
+
 // A clip the document names: it must be an audio file of the project.
 void check_clip(const std::string& projectDir, const std::string& rel, const std::string& pointer, const Json& value,
-                std::vector<ValidationIssue>& errors) {
+                std::vector<ValidationIssue>& errors, std::vector<ValidationIssue>& warnings) {
     if (!value.is_string()) {
         errors.push_back({rel, pointer, "A clip is the project path of an audio file, written as text.",
                           "Write a path such as \"assets/audio/rain_loop.ogg\"."});
@@ -96,8 +124,14 @@ void check_clip(const std::string& projectDir, const std::string& rel, const std
     }
     const std::string path = value.get<std::string>();
     if (path.empty()) {
-        errors.push_back({rel, pointer, "The clip path is empty.",
-                          "Write the project path of an audio file, or remove the key."});
+        errors.push_back(
+            {rel, pointer, "The clip path is empty.", "Write the project path of an audio file, or remove the key."});
+        return;
+    }
+    if (path.find('\\') != std::string::npos) {
+        errors.push_back(
+            {rel, pointer, std::format("'{}' has a backslash: project paths are written with forward slashes.", path),
+             "Write the path with '/', e.g. \"assets/audio/rain_loop.ogg\" (a backslash path only works on Windows)."});
         return;
     }
     if (!inside_project(path)) {
@@ -112,8 +146,10 @@ void check_clip(const std::string& projectDir, const std::string& rel, const std
         const stdfs::path parent = full.parent_path();
         if (stdfs::is_directory(parent, ec)) {
             std::vector<std::string> names;
-            for (const auto& e : stdfs::directory_iterator(parent, ec)) names.push_back(fs::path_to_utf8(e.path().filename()));
-            const std::string leaf = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+            for (const auto& e : stdfs::directory_iterator(parent, ec))
+                names.push_back(fs::path_to_utf8(e.path().filename()));
+            const std::string leaf =
+                path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
             const std::string m = closest_match(leaf, names);
             if (!m.empty()) {
                 const std::size_t slash = path.find_last_of('/');
@@ -126,6 +162,13 @@ void check_clip(const std::string& projectDir, const std::string& rel, const std
     if (asset_type_of(path) != "audio")
         errors.push_back({rel, pointer, std::format("'{}' is not an audio file the engine plays.", path),
                           "Use a .wav, .ogg, .mp3 or .qoa file."});
+    if (const std::string actual = on_disk_case(projectDir, path); !actual.empty())
+        warnings.push_back(
+            {rel, pointer,
+             std::format("'{}' is '{}' on disk: the letter case differs, so it loads on Windows and macOS and "
+                         "is not found on Linux or Android.",
+                         path, actual),
+             std::format("Write the path exactly as on disk: \"{}\".", actual)});
 }
 
 void check_one(const std::string& projectDir, const std::string& rel, const Json& json,
@@ -141,8 +184,8 @@ void check_one(const std::string& projectDir, const std::string& rel, const Json
         if (it == json.end()) continue;
         const std::string ptr = std::string("/") + k.name;
         if (!it->is_number()) {
-            errors.push_back({rel, ptr, std::format("\"{}\" must be a number ({}).", k.name, k.what),
-                              "Write a number, e.g. 0.5."});
+            errors.push_back(
+                {rel, ptr, std::format("\"{}\" must be a number ({}).", k.name, k.what), "Write a number, e.g. 0.5."});
             continue;
         }
         const double v = it->get<double>();
@@ -156,24 +199,24 @@ void check_one(const std::string& projectDir, const std::string& rel, const Json
             errors.push_back({rel, "/precipitationKind", "\"precipitationKind\" must be text.",
                               "Write one of: " + join(names, ", ") + "."});
         else if (std::find(names.begin(), names.end(), it->get<std::string>()) == names.end())
-            errors.push_back({rel, "/precipitationKind",
-                              std::format("'{}' is not a kind of precipitation.", it->get<std::string>()),
-                              did_you_mean(it->get<std::string>(), names) + " The kinds are: " + join(names, ", ") +
-                                  "."});
+            errors.push_back(
+                {rel, "/precipitationKind", std::format("'{}' is not a kind of precipitation.", it->get<std::string>()),
+                 did_you_mean(it->get<std::string>(), names) + " The kinds are: " + join(names, ", ") + "."});
     }
     if (const auto it = json.find("ambienceVolume"); it != json.end()) {
         if (!it->is_number() || !std::isfinite(it->get<double>()) || it->get<double>() < 0 || it->get<double>() > 1)
             errors.push_back({rel, "/ambienceVolume", "\"ambienceVolume\" must be a number from 0 to 1.",
                               "Write the loudness of the ambience, 1 is the clip as it is."});
     }
-    if (const auto it = json.find("ambience"); it != json.end()) check_clip(projectDir, rel, "/ambience", *it, errors);
+    if (const auto it = json.find("ambience"); it != json.end())
+        check_clip(projectDir, rel, "/ambience", *it, errors, warnings);
     if (const auto it = json.find("thunder"); it != json.end()) {
         if (!it->is_array())
             errors.push_back({rel, "/thunder", "\"thunder\" must be a list of audio file paths.",
                               "Write [\"assets/audio/thunder1.ogg\", \"assets/audio/thunder2.ogg\"]."});
         else
             for (std::size_t i = 0; i < it->size(); ++i)
-                check_clip(projectDir, rel, "/thunder/" + std::to_string(i), (*it)[i], errors);
+                check_clip(projectDir, rel, "/thunder/" + std::to_string(i), (*it)[i], errors, warnings);
     }
 
     // Warnings: a state that reads like something it does not do.
@@ -202,11 +245,14 @@ void check_one(const std::string& projectDir, const std::string& rel, const Json
         warnings.push_back({rel, "/ambienceVolume", "\"ambienceVolume\" has no \"ambience\" clip to set the volume of.",
                             "Add an \"ambience\" clip or remove \"ambienceVolume\"."});
     if (json.empty() || (json.size() == 1 && json.contains("version")))
-        warnings.push_back({rel, "", "The state sets nothing, so entering it changes nothing.",
-                            "Add keys such as cloudCoverage, precipitation or windSpeed (docs/OUTDOORS.md, \"Weather\")."});
+        warnings.push_back(
+            {rel, "", "The state sets nothing, so entering it changes nothing.",
+             "Add keys such as cloudCoverage, precipitation or windSpeed (docs/OUTDOORS.md, \"Weather\")."});
 }
 
 }  // namespace
+
+bool path_inside_project(const std::string& path) { return inside_project(path); }
 
 void check_weather_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                              std::vector<ValidationIssue>& warnings) {
@@ -226,7 +272,7 @@ void check_weather_documents(const std::string& projectDir, std::vector<Validati
         }
         const std::size_t before = errors.size();
         check_one(projectDir, rel, *json, errors, warnings);
-        if (errors.size() != before) continue;  // the game's parser would stop at the first of these too
+        if (errors.size() != before) continue;       // the game's parser would stop at the first of these too
         auto doc = parse_weather_state(*json, rel);  // the parser has the last word (e.g. at most 16 thunder clips)
         if (!doc.ok())
             errors.push_back({rel, "", doc.error().message,

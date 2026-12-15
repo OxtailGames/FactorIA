@@ -13,6 +13,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
+#include "fa/scene/vfx.h"
 #include "fa/scene/weather.h"
 
 namespace fa {
@@ -313,8 +314,14 @@ namespace {
 struct CacheEntry {
     std::int64_t mtime = 0;
     std::int64_t size = 0;
+    std::uint64_t hash = 0;  // of the text: a save within the settle time keeps the file's time and, often, its size
     std::shared_ptr<const DayCycleDoc> doc;
 };
+std::uint64_t content_hash(std::string_view text) {
+    std::uint64_t h = 1469598103934665603ULL;  // FNV-1a
+    for (unsigned char c : text) h = (h ^ c) * 1099511628211ULL;
+    return h;
+}
 std::mutex g_cacheMutex;
 std::map<std::string, CacheEntry>& cache() {
     static auto* c = new std::map<std::string, CacheEntry>();  // leaked: a game may step while statics are destroyed
@@ -326,16 +333,31 @@ Result<std::shared_ptr<const DayCycleDoc>> load_daycycle(std::string_view pathVi
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
+    std::shared_ptr<const DayCycleDoc> cached;
+    std::uint64_t cachedHash = 0;
+    VfxCacheUse use = VfxCacheUse::Parse;
     {
         std::lock_guard lock(g_cacheMutex);
         auto it = cache().find(path);
-        if (it != cache().end() && it->second.mtime == mtime && it->second.size == size) return it->second.doc;
+        if (it != cache().end()) {
+            // As the timeline and vfx loaders: a file saved in the last two seconds is also compared by content (a file's time
+            // moves in steps, about 15 ms on Windows, and a second save of the same size can keep the same time).
+            use = vfx_cache_use(mtime, size, fs::file_time_ns(std::filesystem::file_time_type::clock::now()), true,
+                                it->second.mtime, it->second.size, false);
+            if (use != VfxCacheUse::Parse) {
+                cached = it->second.doc;
+                cachedHash = it->second.hash;
+            }
+        }
     }
+    if (use == VfxCacheUse::Trust) return cached;
     auto text = fs::read_text(path);
     if (!text)
         return make_error(path + ": cannot read the day cycle: " + text.error().message,
                           text.error().hint.empty() ? "Day cycles are *.daycycle.json files; check the path."
                                                     : text.error().hint);
+    const std::uint64_t hash = content_hash(*text);
+    if (cached && hash == cachedHash) return cached;
     auto json = parse_json(*text, path);
     if (!json) return json.error();
     auto parsed = parse_daycycle(*json, path);
@@ -344,7 +366,7 @@ Result<std::shared_ptr<const DayCycleDoc>> load_daycycle(std::string_view pathVi
     doc->mtime = mtime;
     std::shared_ptr<const DayCycleDoc> shared = doc;
     std::lock_guard lock(g_cacheMutex);
-    cache()[path] = CacheEntry{mtime, size, shared};
+    cache()[path] = CacheEntry{mtime, size, hash, shared};
     return shared;
 }
 
@@ -481,6 +503,22 @@ Json outdoor_to_json(const OutdoorState& st) {
     return out;
 }
 
+// A hash of what outdoor_to_json would write, with no allocation: a step that changed no slot does not rebuild the Json.
+std::uint64_t outdoor_signature(const OutdoorState& st) {
+    std::uint64_t h = 1469598103934665603ULL;  // FNV-1a
+    auto mix = [&h](const void* data, std::size_t n) {
+        const unsigned char* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ULL;
+    };
+    for (const auto& [name, slot] : st.slots) {
+        if (!slot.known || !slot.driven) continue;
+        mix(name.data(), name.size());
+        mix(slot.base, sizeof slot.base);
+        mix(slot.written, sizeof slot.written);
+    }
+    return h;
+}
+
 void outdoor_from_json(const Json& j, OutdoorState& st) {
     st.clear();
     if (!j.is_object()) return;
@@ -531,6 +569,7 @@ void update_time_of_day(World& world, float dt) {
                           usable(world, tp->moon) ? world.get<Light>(tp->moon) : nullptr, &ss};
                 release(*tp, t);
                 tp->outdoorBase = Json::object();
+                tp->rt.outdoorSigSet = false;
             }
             continue;
         }
@@ -579,7 +618,7 @@ void update_time_of_day(World& world, float dt) {
     tod.dayOfYear = doy;
 
     // The document: read again when the path changes, and every 60 steps in case the file changed on disk (a changed modification
-    // time or size). A file that fails is reported once per change; on a hot edit that breaks it the previous document is kept.
+    // time or size, or a save within the last two seconds that kept both). A file that fails is reported once per change; on a hot edit that breaks it the previous document is kept.
     if (rt.loadedCycle != tod.cycle || (!tod.cycle.empty() && ++rt.sinceCycleCheck >= 60)) {
         rt.sinceCycleCheck = 0;
         const bool pathChanged = rt.loadedCycle != tod.cycle;
@@ -588,13 +627,16 @@ void update_time_of_day(World& world, float dt) {
             rt.cycleMtime = rt.cycleSize = -1;
         } else {
             const std::int64_t mtime = fs::modified_time(tod.cycle), size = fs::file_size(tod.cycle);
-            if (pathChanged || mtime != rt.cycleMtime || size != rt.cycleSize) {
+            // load_daycycle answers from its cache with no read while the file's time and size are the same and settled; within
+            // two seconds of a save it compares the text, so a save that kept the time and the size is seen as well.
+            const bool changed = pathChanged || mtime != rt.cycleMtime || size != rt.cycleSize;
+            if (changed || rt.cycle) {
                 rt.cycleMtime = mtime;
                 rt.cycleSize = size;
                 auto loaded = load_daycycle(tod.cycle);
                 if (loaded) {
                     rt.cycle = *loaded;
-                } else {
+                } else if (changed) {
                     if (pathChanged) rt.cycle.reset();
                     FA_WARN("timeOfDay", "TimeOfDay.cycle: {} Hint: {} {}", loaded.error().message, loaded.error().hint,
                             rt.cycle ? "The previous document is kept until the file is fixed."
@@ -693,7 +735,13 @@ void update_time_of_day(World& world, float dt) {
             write_field(Field(i), t, it->second.base);
         rt.outdoor.slots.erase(it);
     }
-    tod.outdoorBase = outdoor_to_json(rt.outdoor);
+    // Written only when a slot changed: a steady day (no time passing, nothing edited) leaves the component alone.
+    const std::uint64_t sig = outdoor_signature(rt.outdoor);
+    if (!rt.outdoorSigSet || sig != rt.outdoorSig) {
+        tod.outdoorBase = outdoor_to_json(rt.outdoor);
+        rt.outdoorSig = sig;
+        rt.outdoorSigSet = true;
+    }
     ss.skyMoonDirection = v.sky.moonDir;
     ss.skyMoonPhase = v.sky.moonPhase;
 }

@@ -220,6 +220,8 @@ bool pick_hit(const World& w, Entity e, const PickBounds& b, Vec2 point, Vec2 de
 BillboardView billboard_view_of(const World& w, Entity camera);
 bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, const BillboardView& view,
                     std::array<Vec3, 4>& corners);
+// True when every corner is in front of the camera at `eye` looking along `forward` (a corner at or behind it has no screen point).
+bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward);
 // The ray's distance to the quad (both sides hit); false for a miss.
 bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
 
@@ -1269,7 +1271,7 @@ public:
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
-    // Project trust (trust_dialog.cpp, docs/EDITOR.md "Project trust"): the modal "This project wants to run code on your computer".
+    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the modal "This project wants to run code on your computer".
     // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
     // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
     // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
@@ -1315,7 +1317,7 @@ public:
     bool trustAsked_ =
         false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
     std::string trustError_;  // a grant or forget that failed, shown in the window
-    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/EDITOR.md "Project trust"): the engine starts
+    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/editor/EDITOR_SETUP.md "Project trust"): the engine starts
     // inside boot(), before the check that hashes the project can answer (it runs on a worker thread, and a UI thread never
     // hashes a project), and project code must not run while that is pending. So boot() gives the engine a projectTrusted
     // that answers false (no plugin opens, no wide tool or test runs; trustToolsAskedEarly_), unless this editor already

@@ -5953,7 +5953,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "the year about the celestial pole of its latitude and north; without one it stands still.")
         .range(0, 1)
         .field("skyMoonSize", &SceneSettings::skyMoonSize,
-               "Physical sky: angular diameter of the moon disc in degrees, 0.1..20. 1 (default) is a little more than "
+               "Physical sky: angular diameter of the moon disc in degrees, 0.1..20. 1 (default) is about twice "
                "the real moon (0.52), which is easy to see in a small window. The halo round it grows with it. Only "
                "used with skyModel physical, and only when the moon is above the horizon (skyMoonDirection).")
         .range(0.1f, 20)

@@ -26,13 +26,16 @@ struct TempProject {
   "mainScene": "scenes/main.scene.json",
   "display": { "width": 320, "height": 180, "scaleMode": "pixelPerfect" }
 })");
-        // A state with a bed, thunder and two flashes a second.
-        write("weather/thunder.weather.json",
-              R"({"precipitation":1,"lightning":120,"ambience":"assets/sfx/rain.wav","thunder":["assets/sfx/thunder.wav"]})");
+        // A state with a bed, thunder and 120 flashes a minute (about two a second, 0.25 to 0.75 s apart).
+        write(
+            "weather/thunder.weather.json",
+            R"({"precipitation":1,"lightning":120,"ambience":"assets/sfx/rain.wav","thunder":["assets/sfx/thunder.wav"]})");
         const std::string state = (dir / "weather/thunder.weather.json").generic_string();
-        std::string scene = R"({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } })";
+        std::string scene =
+            R"({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } })";
         if (withWeather)
-            scene += R"(, { "id": "sky", "components": { "Weather": { "state": ")" + state + R"(", "transition": 0 } } })";
+            scene +=
+                R"(, { "id": "sky", "components": { "Weather": { "state": ")" + state + R"(", "transition": 0 } } })";
         scene += " ] }";
         write("scenes/main.scene.json", scene);
         std::string b;
@@ -103,7 +106,7 @@ TEST_CASE("weather audio: the bed loops on the bus, thunder follows the flashes,
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
     e.step(30);
     CHECK(loops_of(e, "assets/sfx/rain.wav", "sfx") == 1);
-    e.step(300);  // five seconds, two flashes a second
+    e.step(300);                                     // five seconds: about ten flashes
     CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);  // one voice, however many steps
     CHECK(thunder_plays(e) >= 4);
     CHECK(thunder_plays(e) <= 14);
@@ -155,13 +158,89 @@ TEST_CASE("weather audio: a lightning event a script sent with fields of other t
     auto& events = world.events().game;
     const std::size_t from = events.size();
     events.push_back(GameEvent{"weather.lightning", Json::array({1, 2}), sky});
-    events.push_back(GameEvent{"weather.lightning", Json{{"strength", "loud"}, {"distance", nullptr}, {"state", 3}}, sky});
-    const std::string state = world.get<Weather>(sky)->state;
     events.push_back(
-        GameEvent{"weather.lightning", Json{{"strength", 0.5}, {"distance", 0.25}, {"pick", 0.0}, {"state", state}}, sky});
+        GameEvent{"weather.lightning", Json{{"strength", "loud"}, {"distance", nullptr}, {"state", 3}}, sky});
+    const std::string state = world.get<Weather>(sky)->state;
+    events.push_back(GameEvent{"weather.lightning",
+                               Json{{"strength", 0.5}, {"distance", 0.25}, {"pick", 0.0}, {"state", state}}, sky});
     WeatherAudio bridge;
     CHECK_NOTHROW(bridge.play_thunder(world, e.audio(), from));
     // The first two name no state (so no document and no clip); the well-formed one plays the document's thunder.
     CHECK(thunder_plays(e) == 1);
+    e.shutdown();
+}
+
+TEST_CASE("weather audio: a bed whose voice was stopped from outside starts again every few seconds, not at once") {
+    TempProject p("retry");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(30);
+    REQUIRE(loops_of(e, "assets/sfx/rain.wav") == 1);
+    e.audio().stop_all();  // what a script's audio.stop_all does
+    e.step(120);           // two seconds
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 0);
+    e.step(240);  // six seconds after the stop: asked again (5 s of real step time, unscaled)
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);
+    e.step(30);
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);  // one voice, not a second one
+    e.shutdown();
+}
+
+TEST_CASE("weather audio: a changed ambienceBus restarts the bed on the new bus") {
+    TempProject p("bus");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(30);
+    REQUIRE(loops_of(e, "assets/sfx/rain.wav", "sfx") == 1);
+    e.world().each<Weather>([](Entity, Weather& w) { w.ambienceBus = "music"; });
+    e.step(30);
+    CHECK(loops_of(e, "assets/sfx/rain.wav", "music") == 1);
+    CHECK(loops_of(e, "assets/sfx/rain.wav", "sfx") == 0);
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);
+    e.shutdown();
+}
+
+TEST_CASE("weather audio: a bed that is no longer wanted stops also at time.scale 0") {
+    TempProject p("scale0");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(30);
+    REQUIRE(loops_of(e, "assets/sfx/rain.wav") == 1);
+    REQUIRE(e.scripts().eval("game.paused = true").ok());
+    e.world().each<Weather>([](Entity, Weather& w) { w.enabled = false; });
+    e.step(150);  // the mixer fades in real time: the voice is closed after about a second
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 0);
+    e.shutdown();
+}
+
+TEST_CASE("weather audio: the thunder follows the Weather's strength at the camera, like its beds") {
+    TempProject p("regional");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    World& world = e.world();
+    const Entity sky = world.find_by_id("sky");
+    REQUIRE(world.alive(sky));
+    const std::string state = world.get<Weather>(sky)->state;
+    WeatherAudio bridge;
+    auto thunder_volume = [&](float strength) {
+        world.get<Weather>(sky)->rt.strength = strength;  // what update_weather leaves for the step
+        auto& events = world.events().game;
+        const std::size_t from = events.size();
+        events.push_back(GameEvent{"weather.lightning",
+                                   Json{{"strength", 1.0}, {"distance", 0.0}, {"pick", 0.0}, {"state", state}}, sky});
+        e.audio().clear_play_log();
+        bridge.play_thunder(world, e.audio(), from);
+        float volume = -1.0f;
+        for (const AudioEvent& ev : e.audio().play_log())
+            if (ev.kind == "play" && ev.path == "assets/sfx/thunder.wav") volume = ev.volume;
+        return volume;
+    };
+    CHECK(thunder_volume(1.0f) == doctest::Approx(1.0f));
+    CHECK(thunder_volume(0.25f) == doctest::Approx(0.25f));
+    CHECK(thunder_volume(0.0f) == doctest::Approx(0.0f));
     e.shutdown();
 }

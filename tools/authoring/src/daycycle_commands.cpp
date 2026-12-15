@@ -109,8 +109,16 @@ void register_daycycle_authoring_commands(Engine& engine, Engine::Impl& I) {
             if (!ends_with(to_lower(path), ".daycycle.json"))
                 throw CommandError("invalid_argument", "'" + path + "' is not a day cycle file name.",
                                    "Day cycle files end in .daycycle.json, e.g. assets/cycles/forest.daycycle.json.");
-            const std::string name = a.contains("preset") && a["preset"].is_string() ? a["preset"].get<std::string>()
-                                                                                     : std::string("temperate");
+            std::string name = "temperate";
+            if (a.contains("preset") && !a["preset"].is_null()) {
+                if (!a["preset"].is_string())
+                    throw CommandError("invalid_argument",
+                                       "'preset' must be the name of a preset, got " +
+                                           describe_json_value(a["preset"]) + ".",
+                                       did_you_mean(a["preset"].dump(), preset_names()) +
+                                           " The presets are: " + join(preset_names(), ", ") + ".");
+                name = a["preset"].get<std::string>();
+            }
             const Preset* preset = nullptr;
             for (const Preset& p : kPresets)
                 if (name == p.name) preset = &p;

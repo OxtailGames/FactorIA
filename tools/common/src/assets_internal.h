@@ -511,6 +511,9 @@ void check_daycycle_documents(const std::string& projectDir, std::vector<Validat
 // errors (file, JSON pointer, fix); a precipitation that falls nothing and thunder without lightning are warnings.
 void check_weather_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                              std::vector<ValidationIssue>& warnings);
+// Whether a project path written in a document stays inside the project: not empty, not absolute (a drive letter or a leading slash),
+// no ".." part. Slashes and backslashes both separate parts.
+bool path_inside_project(const std::string& path);
 // project.validate: every *.dialogue under assets/: the parser's and the checker's errors and warnings (line, column, fix), two files with the
 // same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
 void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,

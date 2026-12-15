@@ -17,7 +17,8 @@ namespace fa {
 
 class WeatherAudio {
 public:
-    // Moves the beds to weather_output(world). `dt` is the game time of the step (the stop of a faded-out bed counts it).
+    // Moves the beds to weather_output(world). `dt` is the time of the fixed step, NOT scaled by time.scale (the mixer fades in real
+    // time, so a faded-out bed is stopped, and a bed whose voice was stopped from outside is asked again, also at time.scale 0).
     void update(World& world, Audio& audio, float dt);
     // Answers the lightning events of `world.events().game` from index `from` on with thunder.
     void play_thunder(World& world, Audio& audio, std::size_t from);
@@ -30,9 +31,12 @@ private:
     struct Slot {
         std::string clip;
         VoiceId voice = 0;
-        float level = 0.0f;  // the volume last asked of the mixer
-        float idle = 0.0f;   // seconds since it was last wanted
+        float level = 0.0f;                               // the volume last asked of the mixer
+        float idle = 0.0f;                                // seconds since it was last wanted
+        float retry = 0.0f;                               // seconds since the voice was stopped from outside
+        std::string bus;                                  // the bus the voice was started on
         bool used = false, wanted = false, dead = false;  // dead: it could not play, or was stopped from outside
+        bool stopped = false;  // dead because the voice was stopped from outside: it is retried
     };
     std::array<Slot, 2 * kWeatherMaxBeds> slots_;
 };

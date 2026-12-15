@@ -328,3 +328,10 @@ TEST_CASE("pick billboard: the quad follows the camera, the ray hits it on both 
     w.add<Sprite>(plain).size = {1, 1};
     CHECK_FALSE(billboard_quad(w, plain, measure, billboard_view_of(w, cam), q));
 }
+
+TEST_CASE("pick billboard: a quad with a corner at or behind the camera is not in front") {
+    const Vec3 eye{0, 0, 0}, fwd{0, 0, -1};
+    CHECK(quad_in_front({Vec3{-1, 0, -5}, Vec3{1, 0, -5}, Vec3{1, 2, -5}, Vec3{-1, 2, -5}}, eye, fwd));
+    CHECK_FALSE(quad_in_front({Vec3{-1, 0, -5}, Vec3{1, 0, -5}, Vec3{1, 2, 1}, Vec3{-1, 2, -5}}, eye, fwd));
+    CHECK_FALSE(quad_in_front({Vec3{-1, 0, 0}, Vec3{1, 0, -5}, Vec3{1, 2, -5}, Vec3{-1, 2, -5}}, eye, fwd));
+}

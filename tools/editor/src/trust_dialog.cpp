@@ -1,5 +1,5 @@
 // Project trust in the editor: the modal "This project wants to run code on your computer" and File > Project Trust...
-// (fa/tooling/project_trust.h, docs/EDITOR.md "Project trust"). Only a person at the editor can grant: the buttons call
+// (fa/tooling/project_trust.h, docs/editor/EDITOR_SETUP.md "Project trust"). Only a person at the editor can grant: the buttons call
 // grant_project_trust, which no command does.
 #include <algorithm>
 #include <exception>

@@ -79,6 +79,12 @@ bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, cons
     return true;
 }
 
+bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward) {
+    for (const Vec3& c : quad)
+        if (dot(c - eye, forward) <= 1e-3f) return false;
+    return true;
+}
+
 bool ray_hits_quad(Vec3 o, Vec3 d, const std::array<Vec3, 4>& q, float& t) {
     // Moller-Trumbore on the two triangles, both sides.
     static const int tri[2][3] = {{0, 1, 2}, {0, 2, 3}};

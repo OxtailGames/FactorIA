@@ -102,13 +102,15 @@ TEST_CASE("validate: warnings for a state that falls nothing; a form the parser 
     CHECK(find(r.warnings, "assets/weather/b.weather.json", "/precipitationKind"));
     for (const char* name : {"c", "d", "e"}) {
         bool refused = false;
-        for (const auto& e : r.errors) refused = refused || e.file == std::string("assets/weather/") + name + ".weather.json";
+        for (const auto& e : r.errors)
+            refused = refused || e.file == std::string("assets/weather/") + name + ".weather.json";
         CHECK_MESSAGE(refused, name);
     }
     CHECK(find(r.errors, "assets/weather/e.weather.json", "/thunder"));
 }
 
-TEST_CASE("validate: a Weather that names a state that is neither built-in nor a file is an error; the graph has the edges") {
+TEST_CASE(
+    "validate: a Weather that names a state that is neither built-in nor a file is an error; the graph has the edges") {
     Project p;
     p.file("assets/weather/monsoon.weather.json", R"({"precipitation":0.8,"precipitationKind":"rain"})");
     p.file("assets/weather/lone.weather.json", R"({"cloudCoverage":0.2})");
@@ -173,4 +175,110 @@ TEST_CASE("validate: malformed weather documents never abort the check") {
     CHECK_FALSE(r.ok);
     CHECK(find(r.errors, "assets/weather/m1.weather.json", "/thunder/0"));
     CHECK(find(r.errors, "assets/weather/m2.weather.json", "/precipitationKind"));
+}
+
+TEST_CASE(
+    "validate: an ambience that is not audio, or a clip path with '..', an absolute path or a backslash, is an error") {
+    Project p;
+    p.file("assets/audio/rain.wav", "x");
+    p.file("assets/audio/notes.txt", "x");
+    p.file("assets/weather/clips.weather.json", R"({"ambience":"assets/audio/notes.txt",
+        "thunder":["../outside.wav","/etc/thunder.wav","C:/thunder.wav","assets\\audio\\rain.wav","assets/audio/../audio/rain.wav"],
+        "lightning":3})");
+    const ValidationReport r = validate_project(p.dir);
+    const std::string file = "assets/weather/clips.weather.json";
+    const ValidationIssue* notAudio = find(r.errors, file, "/ambience");
+    REQUIRE(notAudio);
+    CHECK(notAudio->message.find("not an audio file") != std::string::npos);
+    for (int i = 0; i < 5; ++i) {
+        INFO("thunder " << i);
+        const ValidationIssue* e = find(r.errors, file, "/thunder/" + std::to_string(i));
+        REQUIRE(e);
+        CHECK_FALSE(e->hint.empty());
+    }
+    CHECK(find(r.errors, file, "/thunder/0")->message.find("inside the project") != std::string::npos);
+    CHECK(find(r.errors, file, "/thunder/1")->message.find("inside the project") != std::string::npos);
+    CHECK(find(r.errors, file, "/thunder/2")->message.find("inside the project") != std::string::npos);
+    CHECK(find(r.errors, file, "/thunder/3")->message.find("backslash") != std::string::npos);
+    CHECK(find(r.errors, file, "/thunder/4")->message.find("inside the project") != std::string::npos);
+}
+
+TEST_CASE("validate: a clip that differs from the file on disk only by letter case is a warning") {
+    Project p;
+    p.file("assets/Audio/Rain.wav", "x");
+    p.file("assets/weather/case.weather.json",
+           R"({"ambience":"assets/Audio/Rain.wav","thunder":["assets/audio/rain.wav"],
+        "lightning":3})");
+    const ValidationReport r = validate_project(p.dir);
+    const std::string file = "assets/weather/case.weather.json";
+    CHECK_FALSE(find(r.warnings, file, "/ambience"));  // written as it is on disk
+    // On a file system that ignores case the second path exists and is flagged; on one that does not it does not exist (an error).
+    const ValidationIssue* w = find(r.warnings, file, "/thunder/0");
+    const ValidationIssue* e = find(r.errors, file, "/thunder/0");
+    CHECK((w != nullptr) != (e != nullptr));
+    if (w) {
+        CHECK(w->message.find("assets/Audio/Rain.wav") != std::string::npos);
+        CHECK(w->hint.find("assets/Audio/Rain.wav") != std::string::npos);
+    }
+}
+
+TEST_CASE("validate: Weather.state paths that leave the project or have another case or suffix") {
+    Project p;
+    p.file("assets/weather/plain.json", R"({"cloudCoverage":0.2})");
+    p.file("assets/weather/Upper.WEATHER.JSON", R"({"cloudCoverage":0.2})");
+    p.file("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"a","components":{"Weather":{"state":"assets/weather/plain.json"}}},
+        {"id":"b","components":{"Weather":{"state":"../outside.weather.json"}}},
+        {"id":"c","components":{"Weather":{"state":"/tmp/abs.weather.json"}}},
+        {"id":"d","components":{"Weather":{"state":"assets\\weather\\plain.json"}}},
+        {"id":"e","components":{"Weather":{"state":"assets/weather/Upper.WEATHER.JSON"}}},
+        {"id":"f","components":{"Weather":{"state":"STORM.JSON"}}}]})");
+    const ValidationReport r = validate_project(p.dir);
+    const std::string scene = "scenes/main.scene.json";
+    // An existing file without the .weather.json suffix: a warning, not an error.
+    const ValidationIssue* suffix = find(r.warnings, scene, "/entities/0/components/Weather/state");
+    REQUIRE(suffix);
+    CHECK(suffix->message.find("*.weather.json") != std::string::npos);
+    CHECK_FALSE(find(r.errors, scene, "/entities/0/components/Weather/state"));
+    for (int i : {1, 2, 3}) {
+        INFO("entity " << i);
+        const ValidationIssue* e =
+            find(r.errors, scene, "/entities/" + std::to_string(i) + "/components/Weather/state");
+        REQUIRE(e);
+        CHECK_FALSE(e->hint.empty());
+    }
+    CHECK(find(r.errors, scene, "/entities/1/components/Weather/state")->message.find("inside the project") !=
+          std::string::npos);
+    CHECK(find(r.errors, scene, "/entities/3/components/Weather/state")->message.find("backslash") !=
+          std::string::npos);
+    // The suffix is compared without regard to case: no warning for .WEATHER.JSON.
+    CHECK_FALSE(find(r.warnings, scene, "/entities/4/components/Weather/state"));
+    // "STORM.JSON" looks like a file (an upper case .JSON): it is a missing file, not a misspelt built-in state.
+    const ValidationIssue* missing = find(r.errors, scene, "/entities/5/components/Weather/state");
+    REQUIRE(missing);
+    CHECK(missing->message.find("does not exist") != std::string::npos);
+}
+
+TEST_CASE("weather schema: wind and fogColor accept every form the parser takes") {
+    auto text = bundled_read("schemas/weather.schema.json");
+    REQUIRE(text.has_value());
+    auto schema = parse_json(*text, "weather.schema.json");
+    REQUIRE(schema.ok());
+    const Json& props = (*schema)["properties"];
+    auto kinds = [](const Json& prop) {
+        std::vector<std::string> out;
+        for (const Json& alt : prop["oneOf"]) out.push_back(alt["type"].get<std::string>());
+        return out;
+    };
+    CHECK(kinds(props["wind"]) == std::vector<std::string>{"array", "object"});
+    CHECK(kinds(props["fogColor"]) == std::vector<std::string>{"array", "string", "object"});
+    CHECK_FALSE(props["fogColor"]["oneOf"][0]["items"].contains("minimum"));  // the parser takes 0..255 too
+    // What the schema allows, the parser reads.
+    for (const char* doc :
+         {R"({"wind":{"x":6,"y":0,"z":2}})", R"({"wind":[6,0]})", R"({"fogColor":{"r":0.5,"g":0.5,"b":0.6}})",
+          R"({"fogColor":"gray"})", R"({"fogColor":[128,128,160]})"}) {
+        INFO(doc);
+        auto parsed = parse_weather_state(Json::parse(doc), "doc");
+        CHECK_MESSAGE(parsed.ok(), (parsed.ok() ? "" : parsed.error().message));
+    }
 }

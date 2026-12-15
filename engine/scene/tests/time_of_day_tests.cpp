@@ -1,12 +1,15 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/time_of_day.h"
@@ -239,18 +242,38 @@ TEST_CASE("time of day: a second TimeOfDay is ignored, dayLength 0 stops the clo
 TEST_CASE("time of day: the events crossed, in order, also past 24") {
     auto doc = parse_ok(R"({"version":1,"events":[{"hour":6,"name":"dawn"},{"hour":23.5,"name":"lateShift"}]})");
     const auto ev = time_of_day_events_between(5.5, 7.2, 80, 0, doc.get());
-    std::vector<std::string> names;
-    for (const auto& e : ev)
-        names.push_back(e.name.empty() ? std::to_string(int(e.kind)) + ":" + std::to_string(int(e.hour * 10)) : e.name);
-    // hour 6 (kind 0) and sunrise at the equator at 6 are the same instant: hour, sunrise, dawn in that order, then hour 7.
+    // Hour 6 and the cycle's dawn are the same instant; the sunrise at the equator is at 6 within the rounding of the sky maths, so
+    // the order between it and those two is not asserted: the events come in time order, hour before dawn, and the sunrise is near 6.
     REQUIRE(ev.size() == 4);
-    CHECK(ev[0].kind == TimeOfDayEventKind::Hour);
-    CHECK(ev[1].kind == TimeOfDayEventKind::Sunrise);
-    CHECK(ev[2].name == "dawn");
+    int hourEvents = 0, sunrises = 0, hourSix = -1, dawn = -1;
+    for (std::size_t i = 0; i < ev.size(); ++i) {
+        if (i > 0) CHECK(ev[i].at >= ev[i - 1].at);
+        if (ev[i].kind == TimeOfDayEventKind::Hour) {
+            ++hourEvents;
+            if (ev[i].hour == doctest::Approx(6.0)) hourSix = int(i);
+        }
+        if (ev[i].kind == TimeOfDayEventKind::Sunrise) {
+            ++sunrises;
+            CHECK(ev[i].hour == doctest::Approx(6.0).epsilon(0.001));
+        }
+        if (ev[i].name == "dawn") dawn = int(i);
+    }
+    CHECK(hourEvents == 2);
+    CHECK(sunrises == 1);
+    REQUIRE(hourSix >= 0);
+    REQUIRE(dawn >= 0);
+    CHECK(hourSix < dawn);
     CHECK(ev[3].kind == TimeOfDayEventKind::Hour);
     CHECK(ev[3].hour == doctest::Approx(7.0));
-    // A moment exactly at the start is not sent again; one exactly at the end is.
-    CHECK(time_of_day_events_between(6.0, 7.0, 80, 0, nullptr).size() == 1);
+    // A moment exactly at the start is not sent again; one exactly at the end is (counted by kind: the sunrise is at 6 within rounding).
+    const auto edge = time_of_day_events_between(6.0, 7.0, 80, 0, nullptr);
+    int edgeHours = 0;
+    for (const auto& e : edge)
+        if (e.kind == TimeOfDayEventKind::Hour) {
+            ++edgeHours;
+            CHECK(e.hour == doctest::Approx(7.0));
+        }
+    CHECK(edgeHours == 1);
 
     // Across midnight: 22.5 -> 26.5 sends hours 23, 0, 1, 2 and the cycle's 23.5.
     const auto wrap = time_of_day_events_between(22.5, 26.5, 80, 0, doc.get());
@@ -400,6 +423,10 @@ TEST_CASE(
     const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("hot.daycycle.json"));
     REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"fogDensity":[[0,0.3],[24,0.3]]}})").ok());
     clear_daycycle_cache();
+    auto warnings = std::make_shared<std::atomic<int>>(0);
+    const int sink = add_log_sink([warnings](const LogEntry& en) {
+        if (en.level == LogLevel::Warn && en.category == "timeOfDay") ++*warnings;
+    });
     Scene s;
     s.w.settings().fogDensity = 0.05f;
     s.tod->cycle = file;
@@ -417,12 +444,18 @@ TEST_CASE(
     REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"fogDensty":[[0,0.9]]}})").ok());
     run_seconds(s.w, 61);
     CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
+    CHECK(warnings->load() == 1);  // reported once, with its pointer...
+    run_seconds(s.w, 250);         // ...and quiet while the broken file stays as it is
+    CHECK(warnings->load() == 1);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.6f));
     // A fix that no longer has the fogDensity and skyExposure curves gives their authored values back.
     REQUIRE(fs::write_text(file, R"({"version":1,"curves":{"skyStars":[[0,0.5],[24,0.5]]}})").ok());
     run_seconds(s.w, 61);
     CHECK(s.w.settings().fogDensity == doctest::Approx(0.05f));
     CHECK(s.w.settings().skyExposure == doctest::Approx(1.0f));
     CHECK(s.w.settings().skyStars == doctest::Approx(0.5f));
+    CHECK(warnings->load() == 1);  // the valid edits warned about nothing
+    remove_log_sink(sink);
     clear_daycycle_cache();
 }
 
@@ -523,4 +556,74 @@ TEST_CASE("time of day 2D: disabling the TimeOfDay or turning tint2D off gives t
     CHECK(std::memcmp(&w.settings().tint2D, &before.tint2D, sizeof before.tint2D) == 0);
     CHECK(std::memcmp(&w.settings().ambientLight, &before.ambientLight, sizeof before.ambientLight) == 0);
     CHECK(SceneSettings{}.tint2D.r == 1.0f);  // the default is white: nothing changes in an existing scene
+}
+
+TEST_CASE(
+    "daycycle: a save of the same size right after the first one is read again, in the loader and in the system") {
+    auto dir = fs::make_temp_dir("fa_daycycle_same_size");
+    REQUIRE(dir.ok());
+    const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("same.daycycle.json"));
+    // The two texts have the same length: only the content tells them apart (a file's time moves in steps, so a second save
+    // within the step keeps the time as well).
+    const std::string a = R"({"version":1,"curves":{"fogDensity":[[0,0.2],[24,0.2]]}})";
+    const std::string b = R"({"version":1,"curves":{"fogDensity":[[0,0.7],[24,0.7]]}})";
+    REQUIRE(a.size() == b.size());
+    REQUIRE(fs::write_text(file, a).ok());
+    clear_daycycle_cache();
+    auto first = load_daycycle(file);
+    REQUIRE(first.ok());
+    CHECK((*first)->fogDensity.eval(3.0f) == doctest::Approx(0.2f));
+    REQUIRE(fs::write_text(file, b).ok());
+    auto second = load_daycycle(file);
+    REQUIRE(second.ok());
+    CHECK((*second)->fogDensity.eval(3.0f) == doctest::Approx(0.7f));
+
+    Scene s;
+    s.tod->cycle = file;
+    update_time_of_day(s.w, 0.0f);
+    update_time_of_day(s.w, 1.0f);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.7f));
+    REQUIRE(fs::write_text(file, a).ok());
+    run_seconds(s.w, 61);
+    CHECK(s.w.settings().fogDensity == doctest::Approx(0.2f));
+    clear_daycycle_cache();
+}
+
+TEST_CASE("time of day: a steady day does not rewrite TimeOfDay.outdoorBase, a changing one does") {
+    Scene s;
+    s.tod->time = 12.0f;
+    update_time_of_day(s.w, 0.0f);
+    REQUIRE(s.tod->outdoorBase.is_object());
+    REQUIRE_FALSE(s.tod->outdoorBase.empty());
+    // A marker only the system's rewrite would remove: with no time passing every slot is the same, so the Json is left alone.
+    s.tod->outdoorBase["marker"] = 1;
+    for (int i = 0; i < 5; ++i) update_time_of_day(s.w, 0.0f);
+    CHECK(s.tod->outdoorBase.contains("marker"));
+    // Six hours later (dusk) the written values changed: it is stored again.
+    update_time_of_day(s.w, 60.0f);
+    CHECK_FALSE(s.tod->outdoorBase.contains("marker"));
+    CHECK(s.tod->outdoorBase.contains("sunIntensity"));
+}
+
+TEST_CASE("time of day: after a load, a value within 0.01 of the written one is still the system's, a larger one is an "
+          "edit") {
+    for (const bool edited : {false, true}) {
+        INFO((edited ? "edited by 0.05" : "rounded by 0.005"));
+        Scene a;
+        a.w.settings().ambientLight = Color{0.4f, 0.37f, 0.31f, 1};
+        a.tod->time = 12.0f;
+        update_time_of_day(a.w, 0.0f);
+        run_seconds(a.w, 120);  // midnight: the ambient light is the night's
+        const Json saved = Json::parse(save_scene(a.w).dump());
+        World b;
+        REQUIRE(load_scene(b, saved, "save").ok());
+        // What a file with 8 bits per channel does (a little), or what somebody edited (a lot), before the first step.
+        b.settings().ambientLight.r += edited ? 0.05f : 0.005f;
+        update_time_of_day(b, 0.0f);
+        run_seconds(b, 120);  // noon: the ambient light is the base
+        if (edited)
+            CHECK(b.settings().ambientLight.r < 0.3f);  // the edit became the base: the night value plus 0.05, not 0.4
+        else
+            CHECK(b.settings().ambientLight.r == doctest::Approx(0.4f));
+    }
 }
