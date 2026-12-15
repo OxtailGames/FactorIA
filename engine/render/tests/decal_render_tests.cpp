@@ -308,3 +308,43 @@ TEST_CASE("decals: only the reload of a texture the atlas holds asks for a rebui
     CHECK(render::renderer_decal_atlas_bytes(own) == atlas);  // ...and a second frame with the same decals keeps it
     own.shutdown();
 }
+
+TEST_CASE("decals: a run-time texture is an albedo (the atlas reads its pixels, not a file)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_textures();
+    // The ring of the other tests, but made in memory and named by its "runtime:N" id.
+    Image ring;
+    {
+        const int size = 64;
+        ring.width = ring.height = size;
+        ring.rgba.assign(std::size_t(size) * size * 4, 255);
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const float dx = (float(x) + 0.5f) / float(size) * 2.0f - 1.0f,
+                            dy = (float(y) + 0.5f) / float(size) * 2.0f - 1.0f;
+                const float a = std::clamp(1.0f - std::fabs(std::sqrt(dx * dx + dy * dy) - 0.7f) / 0.2f, 0.0f, 1.0f);
+                ring.rgba[(std::size_t(y) * size + std::size_t(x)) * 4 + 3] = std::uint8_t(std::lround(a * 255.0f));
+            }
+    }
+    std::string error;
+    const std::string id = g.renderer.create_runtime_texture(ring, &error);
+    REQUIRE_MESSAGE(!id.empty(), error);
+    World w;
+    const Scene s = make_scene(w, true);
+    w.get<Decal>(s.front)->albedo = id;
+    w.get<Decal>(s.top)->albedo = "assets/decal_ring.png";
+    const Image img = g.render(w);
+    CHECK(g.renderer.stats().decals == 3);
+    CHECK(g.renderer.stats().decalsDropped == 0);
+    World plain;
+    make_scene(plain, false);
+    const Image bare = g.render(plain);
+    // The run-time picture paints the face of the box.
+    CHECK(differing(bare, img, 96, 62, 134, 104) > 50);
+    // Destroyed: the atlas is built again without it and the decal is left out.
+    CHECK(g.renderer.destroy_runtime_texture(id));
+    const Image after = g.render(w);
+    CHECK(g.renderer.stats().decalsDropped == 1);
+    CHECK(differing(bare, after, 96, 62, 134, 104) == 0);
+}

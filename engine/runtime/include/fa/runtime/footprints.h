@@ -40,7 +40,9 @@ public:
         Vec2 dir{0, -1};          // the last direction of travel (horizontal)
         float acc = 0.0f;         // metres since the last mark
         bool hasLast = false;
-        bool left = false;        // the next foot is the left one
+        bool left = false;           // the next foot is the left one
+        bool is3D = true;            // the form of the last step: a change starts the path again
+        const char* skip = nullptr;  // why the last mark was not made ("no ground"), null when it was
         std::uint64_t rebase = 0;
     };
 
@@ -58,7 +60,8 @@ private:
     friend struct FootprintSystem;
     friend void update_footprints(World& world, Physics& physics, FootprintCache& cache, float dt);
     CharacterTextureHost* host_ = nullptr;
-    std::string textures_[2];  // the built-in pictures once made (shoe, tread)
+    std::string textures_[2];                // the built-in pictures once made (shoe, tread)
+    bool textureTried_[2] = {false, false};  // a failure (no renderer) is not tried again for every mark
     std::vector<State> states_;
     std::uint64_t nextSeq_ = 1;
 };

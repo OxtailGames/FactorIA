@@ -15,6 +15,7 @@ namespace {
 
 // The key a texture path has in the atlas (the same normalisation the asset cache uses).
 std::string decal_key(const std::string& path) {
+    if (Assets::is_runtime_id(path)) return path;  // "runtime:N" is an id, not a file path
     std::string k = fs::normalize(path);
     return k.empty() ? path : k;
 }
@@ -59,8 +60,21 @@ bool Renderer::Impl::ensure_decal_atlas(const std::vector<std::string>& pathsIn,
     }
     while (wanted.size() > render::kMaxDecalTextures) wanted.erase(std::prev(wanted.end()));
     const std::vector<std::string> list(wanted.begin(), wanted.end());
-    render::DecalAtlasImage built = render::build_decal_atlas(
-        list, render::project_decal_source(assets->import_limits()), decal_max_side(gpu.device()));
+    // A run-time texture (Renderer::create_runtime_texture) is read from the CPU copy the assets keep; every other path is a project file.
+    render::DecalSource source = render::project_decal_source(assets->import_limits());
+    source.size = [base = source.size, this](const std::string& p) -> Result<ImageSize> {
+        if (!Assets::is_runtime_id(p)) return base(p);
+        const Image* img = assets->runtime_image(p);
+        if (!img) return make_error("the run-time texture does not exist (destroyed?)");
+        return ImageSize{img->width, img->height};
+    };
+    source.load = [base = source.load, this](const std::string& p) -> Result<Image> {
+        if (!Assets::is_runtime_id(p)) return base(p);
+        const Image* img = assets->runtime_image(p);
+        if (!img) return make_error("the run-time texture does not exist (destroyed?)");
+        return *img;
+    };
+    render::DecalAtlasImage built = render::build_decal_atlas(list, source, decal_max_side(gpu.device()));
     // What went wrong, once for each text.
     for (const std::string& why : built.failed)
         if (warnedDecalTextures.insert(why).second)

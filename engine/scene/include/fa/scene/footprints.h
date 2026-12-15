@@ -19,10 +19,10 @@ enum class FootprintMode : std::int32_t { Feet, Tracks };
 struct Footprints {
     bool enabled = true;
     FootprintMode mode = FootprintMode::Feet;
-    float stride = 0.7f;   // metres of horizontal travel between two marks
-    float spacing = 0.3f;  // metres between the left and the right mark (feet) or the two tracks (tracks)
-    float size = 0.25f;    // metres: the width of a mark
-    std::string texture;   // "" = the built-in shape of the mode
+    float stride = 0.7f;     // metres of horizontal travel between two marks
+    float spacing = 0.3f;    // metres between the left and the right mark (feet) or the two tracks (tracks)
+    float size = 0.25f;      // metres: the width of a mark
+    std::string texture;     // "" = the built-in shape of the mode
     float lifetime = 60.0f;  // seconds a mark lasts; 0 = it never fades by itself
     std::int32_t maxMarks = 64;
     float minSnow = 0.15f;    // snowCover from which the ground takes snow prints
@@ -32,7 +32,7 @@ struct Footprints {
 };
 
 // The most marks of ALL the Footprints of a world together: past it the oldest mark of the world is reused.
-inline constexpr int kFootprintMaxMarksTotal = 512;
+inline constexpr int kFootprintMaxMarksTotal = 256;  // what the renderer draws of decals in a view (kMaxDecals)
 inline constexpr int kFootprintMaxMarksPerComponent = 256;
 // A mark made per step at most (a tiny stride on a fast entity does not make hundreds).
 inline constexpr int kFootprintMaxPerStep = 4;

@@ -1650,6 +1650,7 @@ std::string Assets::make_runtime_texture(const Image& img) {
     t->path = id;
     upload_texture(*t, img, true);
     runtime_[id] = std::move(t);
+    runtimeImages_[id] = img;
     return id;
 }
 
@@ -1658,6 +1659,14 @@ bool Assets::destroy_runtime_texture(const std::string& id) {
     if (it == runtime_.end()) return false;
     destroy_texture(*it->second);
     runtime_.erase(it);
+    runtimeImages_.erase(id);
+    // The decal atlas may hold the picture: it asks reloaded_any_of(), so the id is logged like a reload.
+    ++reloadGeneration_;
+    if (reloadLog_.size() >= 1024) {  // the oldest half goes, as in reload()
+        reloadLog_.erase(reloadLog_.begin(), reloadLog_.begin() + 512);
+        reloadLogBase_ += 512;
+    }
+    reloadLog_.push_back({id, {}});
     // A Sprite that still names the id drew the placeholder from now on: forget a stale lookup made before.
     textures_.erase(id);
     return true;

@@ -52,7 +52,7 @@ void register_footprints_components(TypeRegistry& r) {
          "orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities "
          "made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and "
          "faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is "
-         "reused) and 512 in the whole world. The texture is made in code, no file needed. "
+         "reused) and 256 in the whole world. The texture is made in code, no file needed. "
          "Deterministic: no random numbers and no clock.",
          "Scene")
         .field("enabled", &Footprints::enabled, "false: no new marks, and the marks of this entity are removed.")
@@ -70,11 +70,12 @@ void register_footprints_components(TypeRegistry& r) {
                "Metres: the width of a mark. A foot is twice as long as wide; a track segment is `stride` long. "
                "Default 0.25.")
         .range(0.01, 20)
-        .asset_field("texture", &Footprints::texture, "texture",
-                     "A picture of your own for the mark, its alpha the shape, the top of the picture the way the "
-                     "entity goes. Empty = the built-in shape (a shoe, or a tread for tracks), made at run time as a "
-                     "texture of the renderer: with no renderer (a --no-graphics run) the built-in marks have no picture "
-                     "and are flat patches.")
+        .asset_field(
+            "texture", &Footprints::texture, "texture",
+            "A picture of your own for the mark, its alpha the shape, the top of the picture the way the "
+            "entity goes. Empty = the built-in shape (a shoe, or a tread for tracks), made at run time as a "
+            "texture of the renderer: with no renderer (a --no-graphics run) the built-in marks have no picture "
+            "and are flat patches.")
         .field("lifetime", &Footprints::lifetime,
                "Seconds a mark lasts before it has faded away (it is solid for the first half). 0 = it never fades "
                "by time (snowfall still buries it, and maxMarks still reuses it). Default 60.")

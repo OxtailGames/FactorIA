@@ -1630,6 +1630,11 @@ public:
     // it, because a script holds the id. destroy_runtime_texture returns false for an id that does not exist.
     std::string make_runtime_texture(const Image& img);
     bool destroy_runtime_texture(const std::string& id);
+    // The pixels a run-time texture was made from (kept for the decal atlas, which is built on the CPU); null for an id that does not exist.
+    const Image* runtime_image(const std::string& id) const {
+        const auto it = runtimeImages_.find(id);
+        return it == runtimeImages_.end() ? nullptr : &it->second;
+    }
     static bool is_runtime_id(const std::string& path) { return path.rfind("runtime:", 0) == 0; }
 
     // The texture that shows the current picture of a Video's decoder: made on first use (one write-transient image, made
@@ -1747,6 +1752,7 @@ private:
     };
     std::unordered_map<const VideoDecoder*, VideoTexture> videoTextures_;
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> runtime_;  // make_runtime_texture
+    std::unordered_map<std::string, Image> runtimeImages_;  // the CPU copy of each runtime_ texture (runtime_image)
     int nextRuntime_ = 1;
     std::unique_ptr<TextureAsset> white_;
     std::unique_ptr<TextureAsset> placeholderTex_;

@@ -14,13 +14,13 @@ namespace fa {
 
 namespace {
 
-constexpr float kRayLift = 0.6f;       // metres above the entity's position the ground ray starts
-constexpr float kRayLength = 2.0f;     // so the ground is found up to 1.4 m below the position
-constexpr float kMinNormalY = 0.35f;   // steeper than this (a wall) takes no mark
-constexpr float kTeleport = 20.0f;     // metres in one step: a teleport, not a walk
+constexpr float kRayLift = 0.6f;      // metres above the entity's position the ground ray starts
+constexpr float kRayLength = 2.0f;    // so the ground is found up to 1.4 m below the position
+constexpr float kMinNormalY = 0.35f;  // steeper than this (a wall) takes no mark
+constexpr float kTeleport = 20.0f;    // metres in one step: a teleport, not a walk
 constexpr float kSnowOpacity = 0.9f;
 constexpr float kMudOpacity = 0.85f;
-constexpr float kDecalDepth = 0.4f;    // metres: the thickness of the projection box
+constexpr float kDecalDepth = 0.4f;  // metres: the thickness of the projection box
 
 Quat quat_from_basis(Vec3 X, Vec3 Y, Vec3 Z) {
     // The rotation matrix with X, Y and Z as its columns, as a unit quaternion (Shepperd's method).
@@ -98,7 +98,8 @@ struct FootprintSystem {
         if (!fp.texture.empty()) return fp.texture;
         const int shape = fp.mode == FootprintMode::Tracks ? 1 : 0;
         std::string& t = env.cache.textures_[shape];
-        if (t.empty() && env.cache.host_) {
+        if (t.empty() && env.cache.host_ && !env.cache.textureTried_[shape]) {
+            env.cache.textureTried_[shape] = true;
             std::string error;
             t = env.cache.host_->create_texture(footprint_image(shape), &error);
         }
@@ -112,7 +113,8 @@ struct FootprintSystem {
 
     static void apply_look(World& world, const Footprints& fp, const FootprintCache::Mark& m) {
         const float fade = std::clamp(fade_of(fp, m), 0.0f, 1.0f);
-        const float k = m.opacity * std::min(1.0f, 2.0f * (1.0f - fade));  // solid for the first half, then it fades out
+        const float k =
+            m.opacity * std::min(1.0f, 2.0f * (1.0f - fade));  // solid for the first half, then it fades out
         if (Decal* d = world.get<Decal>(m.entity)) d->opacity = k;
         if (Sprite* s = world.get<Sprite>(m.entity)) s->color.a = k * (m.snow ? fp.colorSnow.a : fp.colorMud.a);
     }
@@ -142,8 +144,8 @@ struct FootprintSystem {
     }
 
     // 3D: a Decal on the ground at the horizontal point `p` (the height comes from the ray). False: no ground, so no mark.
-    static bool place_3d(Env& env, FootprintCache::State& st, const Footprints& fp, float y, Vec2 p, Vec2 dir, float length,
-                         bool snow) {
+    static bool place_3d(Env& env, FootprintCache::State& st, const Footprints& fp, float y, Vec2 p, Vec2 dir,
+                         float length, bool snow) {
         if (!World::type_of_or_null<Decal>()) return false;
         World& world = env.world;
         const Vec3 origin{p.x, y + kRayLift, p.y};
@@ -188,8 +190,8 @@ struct FootprintSystem {
     }
 
     // 2D: a Sprite at the point, one layer under the entity's own Sprite.
-    static void place_2d(Env& env, FootprintCache::State& st, const Footprints& fp, float z, Vec2 p, Vec2 dir, float length,
-                         bool snow) {
+    static void place_2d(Env& env, FootprintCache::State& st, const Footprints& fp, float z, Vec2 p, Vec2 dir,
+                         float length, bool snow) {
         World& world = env.world;
         const float u = env.pixelsPerMeter;
         const Entity e = new_entity(world);
@@ -209,14 +211,15 @@ struct FootprintSystem {
     static float length_or_zero(Vec3 v) { return std::sqrt(dot(v, v)); }
 
     // One stride of travel ended at `p` (metres in 3D, world units in 2D, already converted to the plane): the marks of the mode.
-    static void place(Env& env, FootprintCache::State& st, const Footprints& fp, float height, Vec2 p, Vec2 dir, bool snow) {
+    static void place(Env& env, FootprintCache::State& st, const Footprints& fp, float height, Vec2 p, Vec2 dir,
+                      bool snow) {
         const float u = env.is3D ? 1.0f : env.pixelsPerMeter;  // metres to the units of the plane
         const float half = 0.5f * fp.spacing * u;
         // To the right of the way on, in the plane of the marks: (x, z) seen from above in 3D (cross(forward, up)), (x, y) in 2D.
         const Vec2 side = env.is3D ? Vec2{-dir.y, dir.x} : Vec2{dir.y, -dir.x};
         auto put = [&](Vec2 at, float lengthMetres) {
             if (env.is3D)
-                place_3d(env, st, fp, height, at, dir, lengthMetres, snow);
+                st.skip = place_3d(env, st, fp, height, at, dir, lengthMetres, snow) ? nullptr : "no ground";
             else
                 place_2d(env, st, fp, height, at, dir, lengthMetres, snow);
         };
@@ -337,6 +340,11 @@ void update_footprints(World& world, Physics& physics, FootprintCache& cache, fl
         if (!world.active_in_hierarchy(owner)) {
             st->hasLast = false;
             continue;
+        }
+        if (st->is3D != env.is3D) {  // the camera changed form: the path of the other plane is not this one
+            st->is3D = env.is3D;
+            st->hasLast = false;
+            st->acc = 0.0f;
         }
         if (st->rebase != world.rebase_count()) {
             st->rebase = world.rebase_count();

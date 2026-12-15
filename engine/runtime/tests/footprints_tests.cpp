@@ -148,6 +148,7 @@ TEST_CASE("footprints: a dry scene, no Weather and no ground leave nothing; wet 
         r.walk_x(4);
         CHECK(r.decals() == 0);
         CHECK(r.list()["ground"] == "dry");
+        CHECK(r.list()["entities"][0]["reason"] == "dry ground");
     }
     {  // no Weather at all: no marks, no state
         std::string s = scene3d("clear", R"({ "stride": 1.0 })");
@@ -157,6 +158,8 @@ TEST_CASE("footprints: a dry scene, no Weather and no ground leave nothing; wet 
         r.walk_x(4);
         CHECK(r.decals() == 0);
         CHECK(r.list()["weather"] == false);
+        CHECK(r.list()["entities"][0]["reason"] == "no Weather");  // listed, with no marks
+        CHECK(r.list()["entities"][0]["count"] == 0);
         CHECK(r.list()["total"] == 0);
     }
     {  // no ground below the hero: nothing, and the stride is spent
@@ -164,6 +167,7 @@ TEST_CASE("footprints: a dry scene, no Weather and no ground leave nothing; wet 
         r.walk_to(100, 0, 0);  // a teleport
         for (int i = 1; i <= 4; ++i) r.walk_to(100 + i, 0, 0);
         CHECK(r.decals() == 0);
+        CHECK(r.list()["entities"][0]["reason"] == "no ground");
         r.walk_to(100, 0, 0);
         r.walk_to(0, 0, 0);  // back over the ground: teleport, then walk
         r.walk_x(2);
@@ -180,7 +184,8 @@ TEST_CASE("footprints: a dry scene, no Weather and no ground leave nothing; wet 
         CHECK(d->color.r < 0.2f);  // dark
     }
     {  // a ground that is only a little snowy is under the threshold
-        Rig r(scene3d("rain", R"({ "stride": 1.0, "minSnow": 0.5, "minWetness": 0.95 })"));  // wetness 0.9 is not enough
+        Rig r(
+            scene3d("rain", R"({ "stride": 1.0, "minSnow": 0.5, "minWetness": 0.95 })"));  // wetness 0.9 is not enough
         r.walk_x(3);
         CHECK(r.decals() == 0);
     }
@@ -194,7 +199,8 @@ TEST_CASE("footprints: tracks, maxMarks reuses the oldest, the global cap") {
         Json marks = r.list()["entities"][0]["marks"];
         CHECK(marks[0]["z"].get<double>() == doctest::Approx(0.5));
         CHECK(marks[1]["z"].get<double>() == doctest::Approx(-0.5));
-        CHECK(marks[0]["x"].get<double>() == doctest::Approx(0.5));  // the segment just travelled: centred half a stride back
+        CHECK(marks[0]["x"].get<double>() ==
+              doctest::Approx(0.5));  // the segment just travelled: centred half a stride back
     }
     {
         Rig r(scene3d("snow", R"({ "stride": 1.0, "maxMarks": 3 })"));
@@ -239,7 +245,8 @@ TEST_CASE("footprints: marks fade with time and with snowfall, and are removed")
     }
     {
         Rig r(scene3d("snow", R"({ "stride": 1.0, "lifetime": 0 })"));
-        REQUIRE(weather_output(r.e.world()).precipitation > 0.5f);  // the built-in snow: 0.6 a step, so it takes 100 s to bury
+        REQUIRE(weather_output(r.e.world()).precipitation >
+                0.5f);  // the built-in snow: 0.6 a step, so it takes 100 s to bury
         r.walk_x(1);
         REQUIRE(r.decals() == 1);
         r.e.step(4500);  // 75 s of snowfall
@@ -275,6 +282,7 @@ TEST_CASE("footprints: removing the component, the Weather, disabling it or relo
         r.e.world().get<Footprints>(r.hero)->enabled = false;
         r.e.step(2);
         CHECK(r.decals() == 0);
+        CHECK(r.list()["entities"][0]["reason"] == "disabled");
     }
     {
         Rig r(scene);
