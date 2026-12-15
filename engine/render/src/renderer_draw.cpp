@@ -1,4 +1,5 @@
 // Renderer::Impl, part 3: draw_view_job and draw_job, the passes of one frame's jobs.
+#include "billboard.h"
 #include "color_space.h"
 #include "light_clusters.h"
 #include "light_layers.h"
@@ -1552,7 +1553,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.hlod = sm.hlodGroup != 0 || sm.streamProxy;
         mi.mr = sm.mr;
         mi.entity = sm.entity;
-        mi.model = sm.model;
+        mi.model = sm.billboard ? billboard_model(sm.bb.mode, sm.entityModel, sm.bb.size, sm.bb.pivot,
+                                                  BillboardView{fr.cam.position, fr.cam.right, fr.cam.up})
+                                : sm.model;  // a Billboard faces THIS camera
         mi.mesh = sm.mesh;
         mi.tex = sm.tex;
         mi.normalTex = sm.normalTex;
@@ -1577,7 +1580,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.probe = sm.probe;
         mi.probeKey = sm.probeKey;
         mi.refl = sm.refl;
-        mi.dist = length(sm.model.translation() - fr.cam.position);
+        mi.dist = length(mi.model.translation() - fr.cam.position);
         meshBlended.push_back(sm.blended ? 1 : 0);
     }
     // Levels of detail (M75.1). Each job picks with its own camera (a split-screen camera, a render target, a CameraView); a probe or GI

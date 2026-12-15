@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/scene/world.h"
+#include "billboard.h"
 #include "mesh_batch.h"
 
 namespace fa::render {
@@ -109,7 +110,18 @@ private:
     std::atomic<std::uint64_t> computed_{0};
 };
 
-// One MeshRenderer of the scene.
+// The sprite of a Billboard (M109) as the mesh path draws it: the quad Assets::sprite_quad makes for `region` and the flips, placed per
+// camera by billboard_model.
+struct BillboardDraw {
+    BillboardMode mode = BillboardMode::Cylindrical;
+    Vec2 size{1, 1};  // world size of the quad before the entity's scale
+    Vec2 pivot{0.5f, 0.5f};
+    Rect region;  // texture pixels, top-left origin; a zero size = the whole texture
+    bool flipX = false, flipY = false;
+    float cutoff = 0.5f;
+};
+
+// One MeshRenderer of the scene (or, with `billboard`, the sprite of a Billboard, whose `mr` is one of the scene's own).
 struct SceneMesh {
     const MeshRenderer* mr = nullptr;
     Entity entity;
@@ -153,6 +165,11 @@ struct SceneMesh {
     // The mesh is the HLOD proxy of a streamed cell that is not loaded (EntityInfo::streamedProxy, M75 P1e): an ordinary MeshRenderer that
     // renderStats.hlodProxies counts too.
     bool streamProxy = false;
+    // The sprite of a Billboard: `mr` is one of the scene's own MeshRenderers (made from the Sprite and the Billboard), `mesh` its quad, `model`
+    // the matrix for a camera that looks along -Z (the cameras place it again: gather_meshes).
+    bool billboard = false;
+    BillboardDraw bb;
+    Mat4 entityModel;  // World::drawn_matrix of the entity (a Billboard's `model` is already placed)
 };
 
 // A LodGroup of the scene (M75.1) with the sphere that bounds the meshes of its whole subtree, in world space.
@@ -202,6 +219,7 @@ public:
         lodGroups_.clear();
         lodChains_.clear();
         hlodRenderers_.clear();
+        billboardRenderers_.clear();
         anyLods_ = false;
     }
     // Frames (builds of the whole world or of a subtree) whose sort keys did not fit (SortKeyTable limits): their opaque
@@ -228,12 +246,14 @@ private:
         proxyOf_;  // the same for the HLOD proxy meshes (a group entity may have its own MeshRenderer too)
     std::deque<MeshRenderer>
         hlodRenderers_;  // the MeshRenderers of the proxy meshes (SceneMesh::mr points here); pointers stay good
+    std::deque<MeshRenderer> billboardRenderers_;  // the same for the sprites of the Billboards (SceneMesh::billboard)
     bool anyLods_ = false;
     std::unordered_set<std::string>
         hlodChecked_;  // the .glb/.gltf proxy paths looked for on disk since the last asset reload
     std::uint64_t hlodCheckedGen_ = ~std::uint64_t(0);  // Assets::reload_generation() the set was made at
     std::uint64_t hlodChecks_ = 0;
     void add_hlod_proxies(World& world, Assets& assets, Entity scopeRoot);
+    void add_billboards(World& world, Assets& assets, Entity scopeRoot);
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
     bool built_ = false;

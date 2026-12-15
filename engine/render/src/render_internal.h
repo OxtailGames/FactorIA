@@ -1496,6 +1496,13 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // The quad of a Billboard (M109): a unit quad [0,1] x [0,1] at z = 0 facing +Z, one double-sided part with an alpha cutout (the clip
+    // programs, so it casts the shadow of its alpha shape), whose uv rectangle is `region` of `tex` (pixels, top-left origin; a zero
+    // size = the whole texture) with the flips applied. One mesh per distinct (uv rectangle, cutoff), shared by every sprite that
+    // shows it (at most kMaxSpriteQuads: past that the sprite gets the quad of the whole texture and one warning). Never null.
+    // Render thread only, like mesh().
+    MeshAsset* sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff);
+    static constexpr std::size_t kMaxSpriteQuads = 4096;
     // The procedural meshes ("mesh:N" ids of MeshRenderer.mesh, fa/scene/mesh_store.h) are looked up in `store`, the store of the
     // world being drawn: call this before mesh() once per frame. It frees the GPU copy of every mesh that left the store (destroyed,
     // or its scene unloaded) and all of them when `store` is another one than last time. mesh("mesh:N") uploads the mesh on first use
@@ -1704,6 +1711,9 @@ private:
     std::uint64_t probeBakeSerial_ = 0;
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
+    std::map<std::array<std::uint32_t, 5>, std::unique_ptr<MeshAsset>>
+        spriteQuads_;  // sprite_quad(), by uv rectangle and cutoff
+    bool spriteQuadsWarned_ = false;
     std::vector<std::unique_ptr<TextureAsset>> anonymous_;  // glTF embedded images
     // generated_normal(): the maps made, by "sprite:" / "height:" + source path + "@" + strength in thousandths; `tex` is null for a source
     // that could not be read.

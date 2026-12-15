@@ -1223,7 +1223,11 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
     std::vector<SpritePrep> preps;
     std::vector<Step> steps;
     std::size_t copies = 0;
+    // M109: the Sprite of a Billboard draws as a mesh in the 3D pipeline (RenderScene::add_billboards), not here. Only a world-space
+    // sprite of a player that has the mesh pipeline.
+    const bool billboards = world.any<Billboard>() && feature_on(player_features(), Feature::Mesh3D);
     world.each<Sprite>([&](Entity e, Sprite& s) {
+        if (billboards && s.space == RenderSpace::World && s.color.a > 0.0f && world.get<Billboard>(e)) return;
         Slot& sl = slot_of(sprites_, world, e);
         if (sl.state == State::Skip) return;
         if (sl.state == State::Todo &&
