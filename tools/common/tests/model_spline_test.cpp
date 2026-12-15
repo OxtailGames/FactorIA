@@ -21,9 +21,9 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const Json kPoints = Json::array({Json{{"position", {0, 0, 0}}, {"mode", "smooth"}},
-                                  Json{{"position", {10, 1, 4}}, {"mode", "smooth"}},
-                                  Json{{"position", {20, 0, 0}}, {"mode", "smooth"}}});
+const Json kPoints =
+    Json::array({Json{{"position", {0, 0, 0}}, {"mode", "smooth"}}, Json{{"position", {10, 1, 4}}, {"mode", "smooth"}},
+                 Json{{"position", {20, 0, 0}}, {"mode", "smooth"}}});
 
 // A long winding cable: enough triangles for the LOD chain to make lower levels.
 Json dense_entity(const char* name, Json extra = Json::object()) {
@@ -38,9 +38,10 @@ Json dense_entity(const char* name, Json extra = Json::object()) {
 Json road_entity(const char* name, Json splineMesh = {{"profile", "road"}}) {
     return Json{{"id", name},
                 {"name", name},
-                {"components", {{"Transform", {{"position", {3, 0, 0}}}},
-                                {"Spline", {{"points", kPoints}, {"width", 4}}},
-                                {"SplineMesh", splineMesh}}}};
+                {"components",
+                 {{"Transform", {{"position", {3, 0, 0}}}},
+                  {"Spline", {{"points", kPoints}, {"width", 4}}},
+                  {"SplineMesh", splineMesh}}}};
 }
 
 struct BakeProject {
@@ -97,7 +98,8 @@ MeshData live_mesh(const Json& entity) {
     world.get<Spline>(e)->width = c["Spline"].value("width", 1.0f);
     SplineMesh sm;
     sm.profile = c["SplineMesh"].value("profile", std::string("road"));
-    if (c["SplineMesh"].contains("kind")) sm.kind = c["SplineMesh"]["kind"] == "cable" ? SplineMeshKind::Cable : sm.kind;
+    if (c["SplineMesh"].contains("kind"))
+        sm.kind = c["SplineMesh"]["kind"] == "cable" ? SplineMeshKind::Cable : sm.kind;
     if (c["SplineMesh"].contains("radius")) sm.radius = c["SplineMesh"]["radius"];
     if (c["SplineMesh"].contains("sag")) sm.sag = c["SplineMesh"]["sag"];
     if (c["SplineMesh"].contains("uScale")) sm.uScale = c["SplineMesh"]["uScale"];
@@ -133,8 +135,7 @@ void check_same(const MeshData& a, const MeshData& b) {
 }  // namespace
 
 TEST_CASE("spline.bake_mesh: the baked document is the mesh the live SplineMesh makes, vertex for vertex") {
-    for (const Json& settings : {Json{{"profile", "road"}},
-                                 Json{{"profile", "road"}, {"uScale", 0.5}},
+    for (const Json& settings : {Json{{"profile", "road"}}, Json{{"profile", "road"}, {"uScale", 0.5}},
                                  Json{{"kind", "cable"}, {"radius", 0.1}, {"sag", 1.5}}}) {
         BakeProject p;
         const Json entity = road_entity("road", settings);
@@ -233,7 +234,8 @@ TEST_CASE("model document: a spline node checks its points and settings with a J
         node["op"] = "spline";
         node["id"] = "s";
         std::vector<ModelIssue> issues;
-        auto doc = parse_model_doc(Json{{"format", "factoria.model/1"}, {"nodes", Json::array({node})}}, "x.model.json", &issues);
+        auto doc = parse_model_doc(Json{{"format", "factoria.model/1"}, {"nodes", Json::array({node})}}, "x.model.json",
+                                   &issues);
         std::string all;
         for (const ModelIssue& i : issues) all += i.pointer + " " + i.message + "\n";
         return std::pair<bool, std::string>(doc.ok(), all);

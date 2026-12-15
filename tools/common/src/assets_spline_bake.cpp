@@ -145,12 +145,14 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
             }
         }
         fail("no_spline_mesh",
-             "/entity '" + entityName + "' has no SplineMesh component in '" + sceneRel + "', so there is no mesh to bake.",
-             entity.contains("prefab")
-                 ? "The entity is an instance of a prefab: its components live in the prefab file, so bake the entity of the prefab "
-                   "(or add a SplineMesh to the instance with scene.set_component)."
-                 : "Add one first: scene.set_component {\"entity\":\"" + entityName +
-                       "\",\"component\":\"SplineMesh\",\"data\":{\"profile\":\"road\"}} (docs/modeling/MODELING_SPLINES.md).");
+             "/entity '" + entityName + "' has no SplineMesh component in '" + sceneRel +
+                 "', so there is no mesh to bake.",
+             entity.contains("prefab") ? "The entity is an instance of a prefab: its components live in the prefab "
+                                         "file, so bake the entity of the prefab "
+                                         "(or add a SplineMesh to the instance with scene.set_component)."
+                                       : "Add one first: scene.set_component {\"entity\":\"" + entityName +
+                                             "\",\"component\":\"SplineMesh\",\"data\":{\"profile\":\"road\"}} "
+                                             "(docs/modeling/MODELING_SPLINES.md).");
     }
     // The entity with the Spline: this one, or the one SplineMesh.spline names.
     Json* splineEntity = &entity;
@@ -161,8 +163,8 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
         find_entity(scene["entities"], "/entities", splineRef, other, unused);
         if (!other.node)
             fail("not_found",
-                 "/entity '" + entityName + "': SplineMesh.spline names '" + splineRef + "', which is not an entity of '" +
-                     sceneRel + "'." + did_you_mean(splineRef, names),
+                 "/entity '" + entityName + "': SplineMesh.spline names '" + splineRef +
+                     "', which is not an entity of '" + sceneRel + "'." + did_you_mean(splineRef, names),
                  "Fix SplineMesh.spline in the scene, or leave it empty to use the Spline of the same entity.");
         splineEntity = other.node;
         if (replace)
@@ -174,13 +176,15 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
     }
     Json* splineJson = component(*splineEntity, "Spline");
     if (!splineJson)
-        fail("no_spline",
-             "/entity '" + entityName + "': " +
-                 (splineEntity == &entity ? std::string("the entity has a SplineMesh but no Spline component")
-                                          : "the entity '" + splineRef + "' that SplineMesh.spline names has no Spline component") +
-                 " in '" + sceneRel + "'.",
-             "Add one: scene.set_component {\"entity\":\"" + (splineEntity == &entity ? entityName : splineRef) +
-                 "\",\"component\":\"Spline\",\"data\":{\"points\":[{\"position\":[0,0,0]},{\"position\":[10,0,0]}]}}.");
+        fail(
+            "no_spline",
+            "/entity '" + entityName + "': " +
+                (splineEntity == &entity
+                     ? std::string("the entity has a SplineMesh but no Spline component")
+                     : "the entity '" + splineRef + "' that SplineMesh.spline names has no Spline component") +
+                " in '" + sceneRel + "'.",
+            "Add one: scene.set_component {\"entity\":\"" + (splineEntity == &entity ? entityName : splineRef) +
+                "\",\"component\":\"Spline\",\"data\":{\"points\":[{\"position\":[0,0,0]},{\"position\":[10,0,0]}]}}.");
 
     // ---- the node: the fields of the two components, in the space of the spline's entity (local space: the entity's own Transform
     // keeps placing the model, so the baked mesh draws where the live one did, and the same model serves any copy of the entity).
@@ -200,12 +204,13 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
             Json list = Json::array();
             for (const ModelIssue& i : issues)
                 list.push_back(Json::object({{"pointer", i.pointer}, {"message", i.message}, {"hint", i.hint}}));
-            throw CommandError("invalid_document",
-                               "The SplineMesh of '" + entityName + "' makes an invalid model document: " + doc.error().message +
-                                   " Nothing was written.",
-                               "Fix the SplineMesh or Spline of the entity in the scene; each issue has its pointer inside the "
-                               "document's node (/nodes/0/<field>, the field of the component with the same name).",
-                               Json::object({{"path", rel}, {"issues", list}}));
+            throw CommandError(
+                "invalid_document",
+                "The SplineMesh of '" + entityName + "' makes an invalid model document: " + doc.error().message +
+                    " Nothing was written.",
+                "Fix the SplineMesh or Spline of the entity in the scene; each issue has its pointer inside the "
+                "document's node (/nodes/0/<field>, the field of the component with the same name).",
+                Json::object({{"path", rel}, {"issues", list}}));
         }
     }
     std::error_code ec;
@@ -220,7 +225,8 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
         auto doc = parse_model_doc(documentJson, rel);
         auto built = evaluate_model(*doc);
         if (!built.ok())
-            fail("failed", "The SplineMesh of '" + entityName + "' does not build: " + built.error().message, built.error().hint);
+            fail("failed", "The SplineMesh of '" + entityName + "' does not build: " + built.error().message,
+                 built.error().hint);
         result = Json::object({{"path", rel},
                                {"output", model_document_output(*doc, rel)},
                                {"vertices", built->data.vertex_count()},
@@ -243,10 +249,12 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
             result["bake"] = lodResult["bake"];
             if (lodResult.contains("notes")) result["notes"] = lodResult["notes"];
             if (lodResult["levels"].empty())
-                result["warnings"] = Json::array({"No lower-detail level was made: the mesh has too few triangles (see notes)."});
+                result["warnings"] =
+                    Json::array({"No lower-detail level was made: the mesh has too few triangles (see notes)."});
             if (lodResult.contains("extras")) result["extras"] = lodResult["extras"];
         }
-        if (result.contains("bake") && result["bake"].is_object() && result["bake"].value("state", std::string()) == "failed")
+        if (result.contains("bake") && result["bake"].is_object() &&
+            result["bake"].value("state", std::string()) == "failed")
             throw CommandError("failed",
                                "The model document '" + rel + "' was written but baking it failed: " +
                                    result["bake"].value("message", std::string()) + " The scene was not changed.",
@@ -270,8 +278,10 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
             if (meshJson->contains(k)) renderer[k] = (*meshJson)[k];
         if (lods > 0 && !dryRun && result.contains("prefab")) {
             auto prefabText = tooling_detail::read_file(project_file(projectDir, result["prefab"].get<std::string>()));
-            auto prefab = prefabText ? parse_json(*prefabText, result["prefab"].get<std::string>()) : Result<Json>(Json());
-            if (prefab.ok() && prefab->is_object() && prefab->contains("entity") && (*prefab)["entity"].contains("components") &&
+            auto prefab =
+                prefabText ? parse_json(*prefabText, result["prefab"].get<std::string>()) : Result<Json>(Json());
+            if (prefab.ok() && prefab->is_object() && prefab->contains("entity") &&
+                (*prefab)["entity"].contains("components") &&
                 (*prefab)["entity"]["components"].contains("MeshRenderer")) {
                 const Json& pr = (*prefab)["entity"]["components"]["MeshRenderer"];
                 for (const char* k : {"lods", "lodMode"})
@@ -290,12 +300,14 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
         }
         if (!dryRun) {
             entity["components"] = components;
-            auto saved = tooling_detail::write_file(project_write_file(projectDir, sceneRel), dump_scene_json(scene), nullptr);
+            auto saved =
+                tooling_detail::write_file(project_write_file(projectDir, sceneRel), dump_scene_json(scene), nullptr);
             if (!saved)
-                throw CommandError("failed",
-                                   "The model '" + output + "' was written but the scene '" + sceneRel + "' could not be saved.",
-                                   "Check that the scene file is writable, then run spline.bake_mesh again with `replace` (the model "
-                                   "is made again).");
+                throw CommandError(
+                    "failed",
+                    "The model '" + output + "' was written but the scene '" + sceneRel + "' could not be saved.",
+                    "Check that the scene file is writable, then run spline.bake_mesh again with `replace` (the model "
+                    "is made again).");
             result["replaced"] = true;
         } else {
             result["wouldReplace"] = true;
@@ -303,13 +315,15 @@ Json spline_bake_command(const std::string& projectDir, const Json& a) {
     }
     Json steps = Json::array();
     if (dryRun)
-        steps.push_back("Nothing was written. Run again without dryRun to write '" + rel + "' and bake '" + output + "'.");
+        steps.push_back("Nothing was written. Run again without dryRun to write '" + rel + "' and bake '" + output +
+                        "'.");
     else if (replace)
         steps.push_back("'" + entityName + "' in '" + sceneRel + "' now draws '" + output +
                         "' with no SplineMesh. Reload the scene (scene.reload) if it is open.");
     else
-        steps.push_back("Use '" + output + "' as the `mesh` of a MeshRenderer, or run again with replace: true to change '" +
-                        entityName + "' in the scene.");
+        steps.push_back("Use '" + output +
+                        "' as the `mesh` of a MeshRenderer, or run again with replace: true to change '" + entityName +
+                        "' in the scene.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -321,32 +335,52 @@ void register_spline_bake_commands(CommandRegistry& registry, const std::string&
     info.name = "spline.bake_mesh";
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Bake the SplineMesh of an entity of a scene file into a model document and a .glb (with LODs), and optionally make "
+    info.summary = "Bake the SplineMesh of an entity of a scene file into a model document and a .glb (with LODs), and "
+                   "optionally make "
                    "the entity draw it.";
     info.description =
-        "Writes `output` (*.model.json under assets/) holding one `spline` node with the fields of the entity's Spline and SplineMesh "
-        "(docs/modeling/MODELING_SPLINES.md, \"Baking\") and bakes it to a .glb. The node runs the same kernels as the live component, so "
-        "the baked mesh is the one the entity draws in the editor, vertex for vertex. It is in the LOCAL space of the Spline's entity "
-        "(not world space), so the entity's own Transform keeps placing it and the model can be used again on a copy of the entity. "
-        "`entity` is the id or name of the entity with the SplineMesh in the scene file `scene`; the error for a name that is not there "
-        "suggests the closest one, one without a SplineMesh or a Spline says which component to add. `lods` (1 to 8) also makes that many "
-        "lower-detail levels like model.generate_lods does. With `replace` the entity in the scene file loses its SplineMesh and gets a "
-        "MeshRenderer of the baked model (with the material, texture, colour and shadows of the SplineMesh, and the LODs); `collider` "
-        "\"mesh\" adds a static body with a mesh collider of the model. A second run with `replace` finds the entity already baked and "
-        "changes nothing. `replace` needs the SplineMesh on the entity that has the Spline. A prefab instance whose SplineMesh is in the "
-        "prefab file is not changed: bake the prefab's own entity. `dryRun` checks and measures and writes nothing. The document is "
-        "checked first and nothing is written when it has an issue. Example: "
-        "{\"scene\":\"scenes/main.scene.json\",\"entity\":\"road\",\"output\":\"assets/models/road.model.json\",\"lods\":2,"
-        "\"replace\":true,\"collider\":\"mesh\"}";
+        "Writes `output` (*.model.json under assets/): one `spline` node with the fields of the entity's Spline and "
+        "SplineMesh, and bakes it "
+        "to a .glb. It is the mesh the live component draws, vertex for vertex, in the LOCAL space of the Spline's "
+        "entity, so the "
+        "entity's Transform keeps placing it. `lods` (1 to 8) makes lower levels, `replace` swaps the SplineMesh in "
+        "the scene file for a "
+        "MeshRenderer (`collider` \"mesh\" adds a static mesh collider), `dryRun` writes nothing "
+        "(docs/modeling/MODELING_SPLINES.md, \"Baking\"). Example: "
+        "{\"scene\":\"scenes/main.scene.json\",\"entity\":\"road\",\"output\":\"assets/models/"
+        "road.model.json\",\"lods\":2,"
+        "\"replace\":true}" FA_COMMAND_DETAILS "`entity` is the id or name of the entity with the SplineMesh in the "
+                                               "scene file `scene`; a name that is not there suggests the "
+        "closest one, and an entity without a SplineMesh or a Spline says which component to add. With `replace` the "
+        "entity loses its "
+        "SplineMesh and gets a MeshRenderer of the baked model with the material, texture, colour, shadows and LODs; "
+        "the scene is written "
+        "last, so a failed bake changes nothing. A second run with `replace` finds the entity already baked and "
+        "changes nothing. "
+        "`replace` needs the SplineMesh on the entity that has the Spline; a prefab instance whose SplineMesh is in "
+        "the prefab file is "
+        "not changed (bake the prefab's own entity). `overwrite` replaces an existing document and .glb. The document "
+        "is checked first and "
+        "nothing is written when it has an issue.";
     Json props = Json::object({
         {"scene", prop("string", "The scene file, project-relative, ending in .scene.json.")},
-        {"entity", prop("string", "The id or name of the entity with the SplineMesh (and, unless SplineMesh.spline names another entity, the Spline).")},
-        {"output", prop("string", "The model document to write, project-relative, under assets/, ending in .model.json.")},
-        {"lods", Json::object({{"type", "integer"}, {"minimum", 0}, {"maximum", 8},
-                               {"description", "Lower-detail levels to make (model.generate_lods). Default 0: none."}})},
-        {"collider", Json::object({{"type", "string"}, {"enum", Json::array({"none", "mesh"})}, {"default", "none"},
-                                   {"description", "mesh: with `replace`, add a static body with a mesh collider of the baked model."}})},
-        {"replace", prop("boolean", "Change the entity in the scene file: remove its SplineMesh, add a MeshRenderer of the baked model. Default false.")},
+        {"entity", prop("string", "The id or name of the entity with the SplineMesh (and, unless SplineMesh.spline "
+                                  "names another entity, the Spline).")},
+        {"output",
+         prop("string", "The model document to write, project-relative, under assets/, ending in .model.json.")},
+        {"lods",
+         Json::object({{"type", "integer"},
+                       {"minimum", 0},
+                       {"maximum", 8},
+                       {"description", "Lower-detail levels to make (model.generate_lods). Default 0: none."}})},
+        {"collider",
+         Json::object(
+             {{"type", "string"},
+              {"enum", Json::array({"none", "mesh"})},
+              {"default", "none"},
+              {"description", "mesh: with `replace`, add a static body with a mesh collider of the baked model."}})},
+        {"replace", prop("boolean", "Change the entity in the scene file: remove its SplineMesh, add a MeshRenderer of "
+                                    "the baked model. Default false.")},
         {"dryRun", prop("boolean", "Check and measure only; write nothing. Default false.")},
         {"overwrite", prop("boolean", "Replace `output` (and its .glb) when it exists. Default false.")},
     });
