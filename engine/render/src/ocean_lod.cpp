@@ -29,7 +29,9 @@ int ocean_patch_cells(float detail) {
     return 2 * std::clamp(int(std::lround(8.0 * d)), 4, 8);
 }
 
-float ocean_node_size(int level) { return kOceanNodeSize * float(std::int64_t(1) << std::clamp(level, 0, kOceanMaxLevel)); }
+float ocean_node_size(int level) {
+    return kOceanNodeSize * float(std::int64_t(1) << std::clamp(level, 0, kOceanMaxLevel));
+}
 
 float ocean_range(int level) {
     if (level < 0) return 0.0f;  // the range under level 0: nothing is finer
@@ -195,8 +197,8 @@ double upper_quantile(double p) {
     const bool flip = p > 0.5;
     const double q = flip ? 1.0 - p : p;
     const double t = std::sqrt(-2.0 * std::log(q));
-    const double z =
-        t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+    const double z = t - (2.515517 + 0.802853 * t + 0.010328 * t * t) /
+                             (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
     return flip ? -z : z;
 }
 }  // namespace
@@ -207,7 +209,8 @@ OceanFoamPlan ocean_foam_plan(const WaterWaveSet& set, float coverage) {
     const int n = std::clamp(set.count, 0, kWaterMaxWaves);
     for (int i = 0; i < n; ++i) {
         const WaterWave& w = set.waves[std::size_t(i)];
-        const double qak = double(w.steepness) * double(w.amplitude) * (6.283185307179586 / double(std::max(w.wavelength, 0.001f)));
+        const double qak =
+            double(w.steepness) * double(w.amplitude) * (6.283185307179586 / double(std::max(w.wavelength, 0.001f)));
         sum += qak * qak;
     }
     plan.variance = float(0.5 * sum);

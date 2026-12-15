@@ -386,8 +386,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
              "\"Water\"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same "
              "numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is "
              "at a point. The renderer draws every shape (docs/rendering/RENDERING_3D_WATER.md), the ocean out to the "
-             "camera's far plane with a level of detail that follows `waterDetail`; what the water does to what is "
-             "under it is not drawn yet. Several Water may overlap: a "
+             "camera's far plane with a level of detail that follows `waterDetail`; with the scene depth (not on the "
+             "lowest graphics preset) the surface also shows the depth colour, absorption, refraction, shore foam and "
+             "caustics, and the view from under the surface is not drawn yet. Several Water may overlap: a "
              "point "
              "belongs to the lowest surface above it, else to the highest below it.",
              "3D")
@@ -491,23 +492,27 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Look: the colour of the surface seen at a grazing angle (it mixes with `shallowColor` by "
                    "the angle of the view). Default a dark blue.")
             .field("absorption", &Water::absorption,
-                   "Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first). "
-                   "Not drawn yet (the surface does not look at the depth). Default [0.4, 0.08, 0.04].")
+                   "Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first), "
+                   "0..100: what is under the water is multiplied by exp(-absorption * metres of water along the "
+                   "view). Needs the scene depth (docs/rendering/RENDERING_3D_WATER.md); without it the surface "
+                   "does not know how deep it is. Default [0.4, 0.08, 0.04].")
             .field("clarity", &Water::clarity,
-                   "Look: metres a diver sees through the water before it is murky, 0.05..1000. Not drawn yet. "
-                   "Default 8.")
+                   "Look: metres a diver sees through the water before it is murky, 0.05..1000: the water turns from "
+                   "`shallowColor` to `deepColor` and hides what is under it over about this many metres. Needs the "
+                   "scene depth. Default 8.")
             .range(0.05f, 1000)
             .field("foamColor", &Water::foamColor, "Look: the colour of the foam the crests carry. Default white.")
             .field("shoreFoamWidth", &Water::shoreFoamWidth,
-                   "Look: metres of foam where the water meets the shore, 0..20. 0 = none. Not drawn yet (the "
-                   "surface does not know the shore). Default 0.6.")
+                   "Look: metres of foam where the water meets the shore (where what is under the surface comes within "
+                   "this many metres of it), 0..20. 0 = none. Needs the scene depth. Default 0.6.")
             .range(0, 20)
             .field("foamAmount", &Water::foamAmount,
                    "Look: 0..1, how much foam the crests carry. An ocean counts it double (0.5 and over: the foam of "
                    "its whitecaps is fully white). Default 0.5.")
             .range(0, 1)
             .field("refraction", &Water::refraction,
-                   "Look: 0..1, how much what is under the water is bent by the surface. Not drawn yet. Default 0.6.")
+                   "Look: 0..1, how much what is under the water is bent by the slope of the waves (0 = seen straight "
+                   "through). Needs the scene depth and the copy of the opaque picture. Default 0.6.")
             .range(0, 1)
             .field("reflection", &Water::reflection,
                    "Look: 0..1, the strength of the mirror: the sky, the reflection probes and the sun's glint "
@@ -515,8 +520,10 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "are not drawn yet. Default 1.")
             .range(0, 1)
             .field("caustics", &Water::caustics,
-                   "Look: 0..1, the strength of the light patterns the waves throw on the bottom. Not drawn yet. "
-                   "Default 0.5.")
+                   "Look: 0..1, the strength of the light patterns the waves throw on the bottom; they follow the "
+                   "sun (the directional Light that casts shadows, else the brightest one) and fade with the depth. "
+                   "Needs the scene depth and the copy "
+                   "of the opaque picture. Default 0.5.")
             .range(0, 1)
             .field("underwaterColor", &Water::underwaterColor,
                    "Look: the colour of the fog a camera under the surface sees. Not drawn yet. Default a blue "

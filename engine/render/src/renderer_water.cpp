@@ -219,6 +219,18 @@ void set_color_row(float* row, const Color& c, bool linear) {
     row[3] = 1.0f;
 }
 
+// What the water does with what is under it (fa_w5, fa_w6): the absorption and the clarity, the width of the foam of the shore, the refraction and the
+// caustics. The sun rows (kWaterRowSunDir, kWaterRowSunColor) are the renderer's own, per frame (plan_water3d).
+void set_water_depth_rows(WaterDraw& d, const Water& w) {
+    d.params[kWaterRowAbsorption][0] = std::clamp(finite_or(w.absorption.x, 0.0f), 0.0f, 100.0f);
+    d.params[kWaterRowAbsorption][1] = std::clamp(finite_or(w.absorption.y, 0.0f), 0.0f, 100.0f);
+    d.params[kWaterRowAbsorption][2] = std::clamp(finite_or(w.absorption.z, 0.0f), 0.0f, 100.0f);
+    d.params[kWaterRowAbsorption][3] = std::clamp(finite_or(w.clarity, 8.0f), 0.05f, 1000.0f);
+    d.params[kWaterRowShore][0] = std::clamp(finite_or(w.shoreFoamWidth, 0.6f), 0.0f, 20.0f);
+    d.params[kWaterRowShore][1] = std::clamp(finite_or(w.refraction, 0.6f), 0.0f, 1.0f);
+    d.params[kWaterRowShore][2] = std::clamp(finite_or(w.caustics, 0.5f), 0.0f, 1.0f);
+}
+
 }  // namespace
 
 WaterGridPlan plan_water_grid(float extentX, float extentZ, float wavelength, float detail) {
@@ -550,15 +562,16 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
     set_color_row(d.params[row + 2], w.shallowColor, v.linear);
     set_color_row(d.params[row + 3], w.deepColor, v.linear);
     set_color_row(d.params[row + 4], w.foamColor, v.linear);
-    d.params[row + 5][0] = v.camera.x;
-    d.params[row + 5][1] = v.camera.y;
-    d.params[row + 5][2] = v.camera.z;
-    d.params[row + 5][3] = float(cells);
-    d.params[row + 6][0] = foam.threshold;
-    d.params[row + 6][1] = foam.width;
-    d.params[row + 6][2] = foam.coverage;
-    d.params[row + 6][3] = foam.variance;
-    d.params[row + 7][0] = std::min(finite_or(v.farDistance, 1000.0f), kOceanMaxDistance);
+    set_water_depth_rows(d, w);
+    d.params[kWaterRowOceanCamera][0] = v.camera.x;
+    d.params[kWaterRowOceanCamera][1] = v.camera.y;
+    d.params[kWaterRowOceanCamera][2] = v.camera.z;
+    d.params[kWaterRowOceanCamera][3] = float(cells);
+    d.params[kWaterRowOceanFoam][0] = foam.threshold;
+    d.params[kWaterRowOceanFoam][1] = foam.width;
+    d.params[kWaterRowOceanFoam][2] = foam.coverage;
+    d.params[kWaterRowOceanFoam][3] = foam.variance;
+    d.params[kWaterRowOceanFar][0] = std::min(finite_or(v.farDistance, 1000.0f), kOceanMaxDistance);
     std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, e.bits());
     for (const auto& r4 : d.params)
         for (float f : r4) hash = mix_float(hash, f);
@@ -590,6 +603,7 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
 // gather
 
 int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vector<MeshItem>& out) {
+    oceanNodes_ = 0;
     World& world = *v.world;
     FA_ASSERT(v.device, "WaterRenderer::gather needs the renderer's device");
     device_ = v.device;
@@ -650,7 +664,6 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
     if (!unit) return 0;
     const float t = float(water_wrap_time(time));
     int drawn = 0;
-    oceanNodes_ = 0;
     auto draw_one = [&](Job& j) {
         const Water& w = *j.water;
         const Mat4 m = world.drawn_matrix(j.entity);
@@ -758,6 +771,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             set_color_row(d.params[row + 2], w.shallowColor, v.linear);
             set_color_row(d.params[row + 3], w.deepColor, v.linear);
             set_color_row(d.params[row + 4], w.foamColor, v.linear);
+            set_water_depth_rows(d, w);
             std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, j.entity.bits());
             for (const auto& r4 : d.params)
                 for (float f : r4) hash = mix_float(hash, f);

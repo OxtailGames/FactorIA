@@ -24,9 +24,9 @@ namespace fa::render {
 
 // The width of a node of level 0, metres. shaders/water3d.glsl has the same number (FA_OCEAN_NODE0); a test keeps them equal.
 inline constexpr float kOceanNodeSize = 8.0f;
-inline constexpr int kOceanMaxLevel = 12;               // the widest node is kOceanNodeSize * 4096 = 32 km
-inline constexpr float kOceanMaxDistance = 100000.0f;   // the ocean is not drawn farther than this from the camera
-inline constexpr int kOceanMaxNodes = 4096;             // a safety net: a selection never gets near it
+inline constexpr int kOceanMaxLevel = 12;              // the widest node is kOceanNodeSize * 4096 = 32 km
+inline constexpr float kOceanMaxDistance = 100000.0f;  // the ocean is not drawn farther than this from the camera
+inline constexpr int kOceanMaxNodes = 4096;            // a safety net: a selection never gets near it
 
 // The waves of the vertex stage fade out by the distance, each at its own wavelength L: fully there up to start * P * L metres from the camera,
 // gone from end * P * L (P = the cells of a patch side: a wave needs more than a few vertices to be drawn). The fragment stage fades the

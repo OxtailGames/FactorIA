@@ -1325,6 +1325,7 @@ struct Renderer::Impl {
     void shadow_bounds(DrawContext& ctx);
     void cull_and_batch(DrawContext& ctx);
     void plan_transmission(DrawContext& ctx);
+    void plan_water3d(DrawContext& ctx, bool draws);
     void build_quad_stream(DrawContext& ctx);
     void upload_instances(DrawContext& ctx);
     void scene_uniforms(DrawContext& ctx);

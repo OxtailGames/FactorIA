@@ -83,6 +83,39 @@ Entity add_river(World& w, float halfLength, float width, Vec3 pos = {0, 0, 0}) 
     return path;
 }
 
+// An opaque, unlit box of the given colour whose top face is at `top` and which covers x in [x0, x1] and all of z (the bottom of a pool).
+// `lift` keeps two of them at the same level apart (the nearer one wins the depth test).
+Entity add_bottom(World& w, float top, Color c, float x0 = -150.0f, float x1 = 150.0f) {
+    Entity e = make(w, "bottom", {(x0 + x1) * 0.5f, top - 0.5f, 0});
+    w.get<Transform>(e)->scale = {x1 - x0, 1.0f, 300.0f};
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = "cube";
+    m.color = c;
+    m.unlit = true;
+    m.castShadows = false;
+    return e;
+}
+
+// A lake on the plane at the origin, calm unless the test asks for waves, with the foam and the effects of the depth the test names.
+Entity add_pool(World& w, float size = 60.0f) {
+    Entity lake = add_plane(w, size);
+    auto* water = w.get<Water>(lake);
+    water->waveHeight = 0.05f;
+    water->foamAmount = 0.0f;
+    water->shoreFoamWidth = 0.0f;
+    water->caustics = 0.0f;
+    return lake;
+}
+
+// The number of pixels of the box [x0, x1) x [y0, y1) where the two pictures differ by more than `eps`.
+int count_diff(const Image& a, const Image& b, int x0, int y0, int x1, int y1, float eps = 0.04f) {
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            if (diff_from(a.pixel(x, y), b.pixel(x, y)) > eps) ++n;
+    return n;
+}
+
 }  // namespace
 
 TEST_CASE("water3d: the grid plan follows the tier, stays inside its vertex budget and is the same every time") {
@@ -552,4 +585,137 @@ TEST_CASE("water3d: the ocean's patch is built once, and a camera that moves bui
     w.get<Transform>(cam)->position = {50000.0f, 200.0f, -30000.0f};
     g.render(w);
     CHECK(waters->ocean_patch_builds() == built);
+}
+
+// ---- W2a: what the water does with what is under it ----
+
+TEST_CASE("water3d depth: a shallow bottom shows through and is lighter than a deep one") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    float lum[2] = {0, 0};
+    const float depths[2] = {0.5f, 12.0f};
+    for (int k = 0; k < 2; ++k) {
+        World w;
+        add_top_camera(w);
+        add_pool(w);
+        add_bottom(w, -depths[k], Color{1, 1, 1, 1});
+        const Image img = g.render(w);
+        lum[k] = luminance(mean_color(img, 160, 90, 10));
+        if (k == 0) CHECK(g.renderer.stats().transmissionCopies >= 1);  // the picture behind the water is asked for
+    }
+    CHECK(lum[0] > lum[1] + 0.12f);
+    CHECK(lum[1] < 0.35f);  // a deep lake is dark
+}
+
+TEST_CASE(
+    "water3d depth: the refraction moves the bottom with the slope of the waves, and zero leaves it where it is") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](float refraction) {
+        World w;
+        add_top_camera(w);
+        Entity lake = add_pool(w);
+        auto* water = w.get<Water>(lake);
+        water->waveHeight = 3.0f;
+        water->waveLength = 8.0f;
+        water->refraction = refraction;
+        add_bottom(w, -2.0f, Color{1, 1, 1, 1});
+        add_bottom(w, -1.99f, Color{0, 0, 0, 1}, 0.0f,
+                   150.0f);  // the right half of the bottom is black: an edge along x = 0
+        w.advance_clock(1.0);
+        return g.render(w);
+    };
+    const Image straight = render(0.0f);
+    CHECK(g.renderer.stats().transmissionCopies >= 1);  // the absorption alone asks for the picture behind
+    const Image bent = render(1.0f);
+    CHECK(g.renderer.stats().transmissionCopies >= 1);
+    // The edge sits at pixel 160. With refraction 0 it is a straight line; with 1 it wanders, so the pictures differ along it.
+    CHECK(count_diff(straight, bent, 140, 30, 180, 150) > 40);
+    // Far from the edge the bottom is one colour and the displacement changes nothing.
+    CHECK(count_diff(straight, bent, 110, 30, 130, 150) < 40);
+    CHECK(count_diff(straight, bent, 190, 30, 210, 150) < 40);
+    // The picture is the same every time.
+    CHECK(count_diff(bent, render(1.0f), 100, 20, 220, 160, 0.005f) == 0);
+}
+
+TEST_CASE("water3d depth: foam on the shore band and none in the middle, and no band at width 0") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](float width) {
+        World w;
+        add_top_camera(w);
+        Entity lake = add_pool(w);
+        w.get<Water>(lake)->shoreFoamWidth = width;
+        add_bottom(w, -6.0f, Color{0, 0, 0, 1});
+        add_bottom(w, -0.1f, Color{0, 0, 0, 1}, 10.0f, 40.0f);  // a shelf 10 cm under the surface
+        return g.render(w);
+    };
+    const Image none = render(0.0f);
+    const Image foam = render(1.5f);
+    // On the shelf (x 12..28 m is pixels 178..202) the band is white; over the deep part it is not there.
+    const float shelfNone = luminance(mean_color(none, 190, 90, 8));
+    const float shelfFoam = luminance(mean_color(foam, 190, 90, 8));
+    CHECK(shelfFoam > shelfNone + 0.25f);
+    const float deepNone = luminance(mean_color(none, 120, 90, 8));
+    const float deepFoam = luminance(mean_color(foam, 120, 90, 8));
+    CHECK(std::fabs(deepFoam - deepNone) < 0.02f);
+    CHECK(count_diff(none, foam, 100, 20, 140, 160) == 0);
+}
+
+TEST_CASE("water3d depth: the caustics light the bottom, follow the sun and change nothing without it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](float caustics, float sun) {
+        World w;
+        add_top_camera(w);
+        Entity lake = add_pool(w);
+        w.get<Water>(lake)->caustics = caustics;
+        w.get<Water>(lake)->waveHeight = 0.4f;
+        add_bottom(w, -1.5f, Color{0.5f, 0.5f, 0.5f, 1});
+        for (Entity l : w.entities_with<Light>()) w.get<Light>(l)->intensity = sun;
+        w.advance_clock(2.0);
+        return g.render(w);
+    };
+    const Image off = render(0.0f, 1.5f);
+    const Image on = render(1.0f, 1.5f);
+    CHECK(count_diff(off, on, 110, 40, 210, 140, 0.03f) > 1000);
+    CHECK(luminance(mean_color(on, 160, 90, 20)) > luminance(mean_color(off, 160, 90, 20)) + 0.01f);
+    // Without the sun there is nothing to focus.
+    CHECK(count_diff(render(0.0f, 0.0f), render(1.0f, 0.0f), 110, 40, 210, 140, 0.01f) == 0);
+}
+
+TEST_CASE("water3d depth: without the depth the water draws as before and the effects do not run") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](float refraction, float caustics, float shore, Vec3 absorption) {
+        World w;
+        add_top_camera(w);
+        Entity lake = add_pool(w);
+        auto* water = w.get<Water>(lake);
+        water->refraction = refraction;
+        water->caustics = caustics;
+        water->shoreFoamWidth = shore;
+        water->absorption = absorption;
+        add_bottom(w, -3.0f, Color{1, 1, 1, 1});
+        return g.render(w);
+    };
+    QualityLimits noDepth;
+    noDepth.waterDepth = false;
+    g.renderer.set_quality(noDepth);
+    const Image a = render(0.0f, 0.0f, 0.0f, {0.4f, 0.08f, 0.04f});
+    CHECK(g.renderer.stats().transmissionCopies == 0);
+    const Image b = render(1.0f, 1.0f, 2.0f, {3.0f, 3.0f, 3.0f});
+    CHECK(g.renderer.stats().transmissionCopies == 0);
+    CHECK(count_diff(a, b, 0, 0, 320, 180, 0.002f) == 0);
+    // It is still water: over the bottom the picture is not the bottom's.
+    World bare;
+    add_top_camera(bare);
+    add_bottom(bare, -3.0f, Color{1, 1, 1, 1});
+    const Image ground = g.render(bare);
+    CHECK(diff_from(a.pixel(160, 90), ground.pixel(160, 90)) > 0.05f);
+    CHECK(diff_from(a.pixel(160, 90), ground.pixel(160, 90)) < 0.9f);
+    // With the depth the same lake looks different: it knows how deep it is.
+    g.renderer.set_quality(QualityLimits{});
+    const Image c = render(0.0f, 0.0f, 0.0f, {0.4f, 0.08f, 0.04f});
+    CHECK(count_diff(a, c, 120, 50, 200, 130, 0.03f) > 1000);
 }

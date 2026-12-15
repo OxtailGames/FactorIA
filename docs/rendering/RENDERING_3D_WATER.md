@@ -13,7 +13,7 @@ of the scene being drawn) is not drawn.
 ```
 
 The water is a feature of the mesh pipeline (a player built without 3D meshes draws none): the `water3d` row of `render.supports` tells it. It uses
-vertex and fragment shaders only (no compute, no extra textures), so every backend draws it: OpenGL 3.3, GLES 3 and WebGL 2, Direct3D 11 and Metal.
+vertex and fragment shaders only (no compute, no texture of its own: it reads the frame's depth and opaque picture), so every backend draws it: OpenGL 3.3, GLES 3 and WebGL 2, Direct3D 11 and Metal.
 
 ## What it draws
 
@@ -39,6 +39,34 @@ vertex and fragment shaders only (no compute, no extra textures), so every backe
   other blended meshes, one chunk or ribbon at a time by its distance to the camera.
 - **Shadows.** `receiveShadows` (default true) lets the sun and the lights shadow the surface. `castShadows` (default false) lets the surface drop its
   shadow; the shadow pass displaces the vertices with the same waves.
+
+## What is under the water
+
+With the scene depth the surface knows how thick the water is in front of each pixel: the shader reads the depth prepass (the same image the contact shadows use) and takes
+the distance along the view ray from the surface to the opaque mesh behind it. A pixel with nothing behind it (the sky, the edge of the picture) counts as deep water.
+
+- **Depth colour and absorption.** The thickness `L` mixes `shallowColor` into `deepColor` (the larger of `1 - exp(-3 L / clarity)` and 0.6 of the angle's mix, so a shallow pool looking along the surface is still a little deeper than looking straight down) and hides
+  the bottom by `exp(-3 L / clarity)`; what is seen through it is multiplied per colour by `exp(-absorption * L)` (Beer-Lambert: red goes first by default). A shallow pool is
+  clear, a deep lake is dark.
+- **Refraction.** The opaque picture behind the water (the Transmission copy, `renderer_xmit.h`, [RENDERING_TRANSMISSION.md](RENDERING_TRANSMISSION.md)) is read where the bottom is, displaced sideways by the
+  slope of the wave times `refraction` times the thickness (at most 4 m, stylised: not Snell's law). A displaced sample that lands on something in front of the water,
+  outside the picture or on another kind of pixel than the straight one keeps the straight sample. A visible water with `refraction`, `caustics` or an `absorption` above 0 asks for the
+  copy; the copy is made once per frame whoever asks (one with all three at 0 costs none). If the copy cannot be made the surface is a plain blend whose opacity follows the depth
+  colour (no refraction and no caustics).
+- **Shore foam.** A band of `shoreFoamWidth` metres where the water above the bottom gets thinner than that, `foamColor`, pulsing with the waves and the clock; it joins the foam of the crests.
+  The edge where the water meets the ground also fades the surface out over the first 8 cm. 0 = none.
+- **Caustics.** The bottom point is rebuilt from the depth and a moving pattern of bright lines (an analytic function of the position and the water's clock: no random numbers, the same
+  every replay) is added to it, as strong as `caustics`, the sun's colour (the engine's own sun: the shadow-casting directional Light, else the brightest) and how high the sun stands, fading with the water's depth (about 0.25 per metre). Without
+  a directional Light there are none.
+
+These effects need the scene depth (the prepass image) in the blended pass. Where the frame has none the water draws exactly as above ("What it draws"): the plain blended look, with no depth colour,
+refraction, shore foam or caustics, and no copy is asked for. That is the case when the graphics preset's `waterDepth` knob is off (the `low` preset; `medium`, `high` and `ultra` have it on), when the
+studio view draws, in a player built without the 3D post effects, when the frame makes no depth prepass, and for a camera under the surface (the underwater view is not drawn yet). The effects are plain
+fragment maths: GL 3.3, GLES 3, WebGL 2, Direct3D 11 and Metal draw them the same. The water reads the prepass at its own texture slot (the first material one), because the
+blended phase has the opaque picture's atlas at the screen slot. An orthographic camera reads the depth like a perspective one. The pass the depth comes from is the one the contact shadows
+and the screen-space effects share, so a scene already using them pays nothing more for it.
+
+The effects look at what the opaque meshes show: another water or a blended mesh behind this surface does not count as a bottom, and does not show through it refracted.
 
 ## Grid density and cost
 
@@ -96,7 +124,9 @@ of its entity (the entity's x, z, turn and scale do not matter). The renderer pi
 - **Cost and quality.** The patch is built once per `waterDetail` and kept (a moving camera builds nothing: `WaterRenderer::ocean_patch_builds()`); the
   selection is 250 to 600 nodes for a far plane of 300 m to 1.5 km and about 1000 at 20 km, before the frustum drops those behind the camera (a safety net of 4096 nodes), and a count of nodes, not a time, decides it, so it is the same on every machine. The vertex stage sums every wave of
   the pack (up to 32) with its fade; the fragment stage the first `water_fragment_waves(waterDetail)` ones. The ocean uses the same program and the same
-  blended draw as the other shapes: it needs no compute and no texture.
+  blended draw as the other shapes: it needs no compute. Like them it reads the depth prepass and the opaque picture when the frame has them (the depth colour,
+  the refraction, the shore foam where the sea meets the land and the caustics on the bottom of a shallow sea); the horizon fade comes after, so those too melt into
+  the sky with the distance.
 - **The CPU.** The big waves are the ones of `water.sample`: the vertices of the finest nodes sit at the height `water.sample` gives at their
   position, to a few millimetres (the test `ocean lod: the vertex stage's twin ...` compares the CPU twin of the vertex shader with the waves, near
   and 20 km from the origin). The GPU's own vertex heights cannot be read back, so the test of the shader is the picture: the foam, the horizon and the
@@ -116,7 +146,6 @@ world has the same height before and after, and nothing jumps. The surface's own
 
 ## Not drawn yet
 
-The colour by the depth of the water, the refraction of what is under it, caustics, shore foam, ripples and the camera under the
-surface (the look fields `absorption`, `clarity`, `shoreFoamWidth`, `refraction`, `caustics`, `underwaterColor`, `underwaterFogDensity` and
+Ripples and the camera under the surface (the look fields `underwaterColor`, `underwaterFogDensity` and
 `ripples` do nothing in the picture); reflections of the scene's meshes (only the sky, the probes and the sun are reflected); the water in ray
 traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.

@@ -9,9 +9,14 @@
 // the quadtree around the camera (ocean_lod.h), all of them in one instanced draw. The waves that fade with the distance and the foam of the
 // whitecaps are in the shader; the CPU picks the nodes, sorts the waves for the fragment stage, anchors them to the camera and plans the foam.
 //
-// Not here: what the water shows of what is under it (depth colour, refraction, caustics, the underwater view) and screen-space reflections.
-// The place for the first ones is the blended phase of Renderer::Impl::draw_meshes (renderer_draw.cpp), where the
-// transmission copy of the opaque picture is made.
+// What the water does with what is under it (W2a: depth colour and absorption, refraction, shore foam, caustics) is done by the fragment shader
+// from the scene depth (the depth prepass, bound at the first material texture slot of the blended phase) and the transmission copy of the opaque
+// picture (view 28): Renderer::Impl::plan_water3d and plan_transmission ask for both, fill_fs and bind_textures hand them to the draw. A frame
+// that has no depth (QualityLimits.waterDepth off, a GPU that cannot make the prepass) draws the surface without them.
+//
+// The ocean gets all of it too (its items point at their draw like any other surface).
+//
+// Not here: the underwater view and screen-space reflections.
 #pragma once
 
 #include <cstdint>
@@ -32,8 +37,22 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the eight vec4 the file documents (the last three are the ocean's).
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 8;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the twelve vec4 the file documents (fa_w0 .. fa_w11; the last
+// three are the ocean's).
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 12;
+// The rows after the five of the look (fa_w0 .. fa_w4): fa_w5 = absorption rgb and clarity, fa_w6 = shoreFoamWidth, refraction, caustics,
+// fa_w7 = the direction toward the sun (xyz), fa_w8 = the colour of the sun's light (rgb, times its intensity; black = no sun).
+inline constexpr int kWaterRowAbsorption = kWaterPackMaxVec4 + 5;
+inline constexpr int kWaterRowShore = kWaterPackMaxVec4 + 6;
+inline constexpr int kWaterRowSunDir = kWaterPackMaxVec4 + 7;
+inline constexpr int kWaterRowSunColor = kWaterPackMaxVec4 + 8;
+// The ocean's own rows (fa_w9 .. fa_w11): the camera (xyz) and the cells of a side of the patch; the foam plan (threshold, width, coverage, variance); x = how
+// far it is drawn.
+inline constexpr int kWaterRowOceanCamera = kWaterPackMaxVec4 + 9;
+inline constexpr int kWaterRowOceanFoam = kWaterPackMaxVec4 + 10;
+inline constexpr int kWaterRowOceanFar = kWaterPackMaxVec4 + 11;
+static_assert(kWaterBlockRows <= kMaterialBlockRows,
+              "the material block of the water must fit the rows of a material block");
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
 inline constexpr int kWaterChunkCells = 32;
 // The vertices of one Water at waterDetail 1; the budget is this times waterDetail squared (a chunk is never split further: at least one).

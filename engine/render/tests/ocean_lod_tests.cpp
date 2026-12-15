@@ -75,8 +75,7 @@ TEST_CASE("ocean lod: the ranges and the patch follow the formulas the shader ha
     CHECK(ocean_morph(1, ocean_range(1)) == 1.0f);
     CHECK(ocean_morph(1, 0.5f * (ocean_morph_start(1) + ocean_range(1))) == doctest::Approx(0.5f));
     // each range is a whole node and a half away from the one before it: the morph of a fine node ends where the coarse one has not begun
-    for (int l = 1; l <= kOceanMaxLevel; ++l)
-        CHECK(ocean_range(l) - ocean_range(l - 1) >= 2.83f * ocean_node_size(l));
+    for (int l = 1; l <= kOceanMaxLevel; ++l) CHECK(ocean_range(l) - ocean_range(l - 1) >= 2.83f * ocean_node_size(l));
     CHECK(ocean_patch_cells(1.0f) == 16);
     CHECK(ocean_patch_cells(0.75f) == 12);
     CHECK(ocean_patch_cells(0.5f) == 8);
@@ -84,7 +83,8 @@ TEST_CASE("ocean lod: the ranges and the patch follow the formulas the shader ha
     CHECK(ocean_patch_cells(std::nanf("")) == 16);
 }
 
-TEST_CASE("ocean lod: the nodes are cells of the world's grid, they tile the water with no gap or overlap, and the count stays small") {
+TEST_CASE("ocean lod: the nodes are cells of the world's grid, they tile the water with no gap or overlap, and the "
+          "count stays small") {
     for (const Camera3& c : cameras()) {
         const OceanSelection sel = select(c.pos, c.level, c.farDist);
         INFO("camera " << c.pos.x << " " << c.pos.y << " " << c.pos.z << " far " << c.farDist);
@@ -134,7 +134,8 @@ TEST_CASE("ocean lod: the nodes are cells of the world's grid, they tile the wat
     }
 }
 
-TEST_CASE("ocean lod: a node covers more of the water as the camera is farther from it, and a frustum test drops the nodes it rejects") {
+TEST_CASE("ocean lod: a node covers more of the water as the camera is farther from it, and a frustum test drops the "
+          "nodes it rejects") {
     const OceanSelection all = select({0, 5, 0}, 0.0f, 2000.0f);
     // the node under the camera is the finest and the farthest ones the widest
     int minLevel = 99, maxLevel = -1;
@@ -160,7 +161,8 @@ TEST_CASE("ocean lod: a node covers more of the water as the camera is farther f
     CHECK(select({3.0e7f, 5, 0}, 0.0f, 100.0f).nodes.empty());
 }
 
-TEST_CASE("ocean lod: neighbours differ by one level at most, and the edge they share is the same line in the waves too") {
+TEST_CASE(
+    "ocean lod: neighbours differ by one level at most, and the edge they share is the same line in the waves too") {
     Water water;
     water.shape = WaterShape::Ocean;
     water.windSpeed = 14.0f;
@@ -192,8 +194,8 @@ TEST_CASE("ocean lod: neighbours differ by one level at most, and the edge they 
                 if (sideX || sideZ) {
                     ++pairs;
                     if (std::abs(sel.nodes[i].level - sel.nodes[j].level) > 1) {
-                        FAIL_CHECK("nodes " << i << " and " << j << " touch with levels " << sel.nodes[i].level << " and "
-                                            << sel.nodes[j].level);
+                        FAIL_CHECK("nodes " << i << " and " << j << " touch with levels " << sel.nodes[i].level
+                                            << " and " << sel.nodes[j].level);
                         return;
                     }
                 }
@@ -223,9 +225,11 @@ TEST_CASE("ocean lod: neighbours differ by one level at most, and the edge they 
                         const double w0 = (alongX ? wx : wz) - double(a.size()) / double(P),
                                      w1 = (alongX ? wx : wz) + double(a.size()) / double(P);
                         auto coarse = [&](double w) {
-                            const double gxb = ((alongX ? w : wx) - bb.x0) / cell, gzb = ((alongX ? wz : w) - bb.z0) / cell;
+                            const double gxb = ((alongX ? w : wx) - bb.x0) / cell,
+                                         gzb = ((alongX ? wz : w) - bb.z0) / cell;
                             float m = -1.0f;
-                            const Vec3 q = ocean_vertex_position(p, b, int(std::lround(gxb)), int(std::lround(gzb)), &m);
+                            const Vec3 q =
+                                ocean_vertex_position(p, b, int(std::lround(gxb)), int(std::lround(gzb)), &m);
                             CHECK(m < 1e-3f);  // the coarse node's own vertex there does not move
                             return q;
                         };
@@ -242,7 +246,8 @@ TEST_CASE("ocean lod: neighbours differ by one level at most, and the edge they 
     CHECK(fineVertices > 50);  // the test looked at something
 }
 
-TEST_CASE("ocean lod: the vertex stage's twin puts the vertex where water_waves_at_rest says the wave is (a boat floats on what is drawn)") {
+TEST_CASE("ocean lod: the vertex stage's twin puts the vertex where water_waves_at_rest says the wave is (a boat "
+          "floats on what is drawn)") {
     Water water;
     water.shape = WaterShape::Ocean;
     water.windSpeed = 12.0f;
@@ -310,8 +315,10 @@ TEST_CASE("ocean lod: the short waves fade with the distance and the long ones s
     const Vec2 rest{3.0f, 1.0f};
     const float big = 2.0f * std::sin(6.2831853f * 3.0f / 200.0f), small = 0.5f * std::sin(6.2831853f * 3.0f / 2.0f);
     CHECK(ocean_displacement(p, rest, 1.0f).y == doctest::Approx(big + small).epsilon(1e-3));
-    CHECK(ocean_displacement(p, rest, 300.0f).y == doctest::Approx(big).epsilon(1e-3));  // the 2 m wave is gone from 48 m
-    CHECK(ocean_displacement(p, rest, 1000.0f).y == doctest::Approx(big).epsilon(1e-3));  // the 200 m one fades from 1600 m
+    CHECK(ocean_displacement(p, rest, 300.0f).y ==
+          doctest::Approx(big).epsilon(1e-3));  // the 2 m wave is gone from 48 m
+    CHECK(ocean_displacement(p, rest, 1000.0f).y ==
+          doctest::Approx(big).epsilon(1e-3));  // the 200 m one fades from 1600 m
     CHECK(ocean_displacement(p, rest, 1.0e6f).y == doctest::Approx(0.0f).scale(1.0));
     // the wave in the middle of its fade is half there
     CHECK(ocean_displacement(p, rest, 28.0f).y == doctest::Approx(big + 0.5f * small).epsilon(1e-3));
@@ -335,7 +342,8 @@ TEST_CASE("ocean lod: the short waves fade with the distance and the long ones s
     }
 }
 
-TEST_CASE("ocean lod: the whitecaps follow the wind, and the foam plan puts that share of the surface under its threshold") {
+TEST_CASE(
+    "ocean lod: the whitecaps follow the wind, and the foam plan puts that share of the surface under its threshold") {
     Water water;
     water.shape = WaterShape::Ocean;
     water.whitecaps = 1.0f;
@@ -354,7 +362,7 @@ TEST_CASE("ocean lod: the whitecaps follow the wind, and the foam plan puts that
     }
     CHECK(coverage(22.0f, 1.0f) == doctest::Approx(0.6f));
     CHECK(coverage(60.0f, 1.0f) == doctest::Approx(0.6f));  // no more than a storm
-    CHECK(coverage(15.0f, 0.0f) == 0.0f);                  // whitecaps 0: none at any wind
+    CHECK(coverage(15.0f, 0.0f) == 0.0f);                   // whitecaps 0: none at any wind
     CHECK(coverage(15.0f, 0.5f) == doctest::Approx(0.5f * coverage(15.0f, 1.0f)));
     CHECK(coverage(15.0f, 1.0f) == coverage(15.0f, 1.0f));  // deterministic
     Water lake;
@@ -380,7 +388,8 @@ TEST_CASE("ocean lod: the whitecaps follow the wind, and the foam plan puts that
     Lcg rng;
     std::vector<float> jac;
     for (int i = 0; i < 6000; ++i)
-        jac.push_back(water_waves_at_rest(set, rng.range(-3000.0f, 3000.0f), rng.range(-3000.0f, 3000.0f), 20.0).jacobian);
+        jac.push_back(
+            water_waves_at_rest(set, rng.range(-3000.0f, 3000.0f), rng.range(-3000.0f, 3000.0f), 20.0).jacobian);
     auto share = [&](float c) {
         const float thr = ocean_foam_plan(set, c).threshold;
         return float(std::count_if(jac.begin(), jac.end(), [&](float j) { return j < thr; })) / float(jac.size());
@@ -418,5 +427,6 @@ TEST_CASE("ocean lod: the numbers the shaders share with the C++ are equal") {
     CHECK(water.find("(dist - (4.5 * ps - 3.0 * FA_OCEAN_NODE0)) / (1.5 * ps)") != std::string::npos);
     CHECK(ocean_morph_start(2) == doctest::Approx(4.5f * ocean_node_size(2) - 3.0f * kOceanNodeSize));
     CHECK(ocean_range(2) - ocean_morph_start(2) == doctest::Approx(1.5f * ocean_node_size(2)));
-    CHECK(waves.find("FA_OCEAN_VERTEX_FADE_START * cells * len, FA_OCEAN_VERTEX_FADE_END * cells * len") != std::string::npos);
+    CHECK(waves.find("FA_OCEAN_VERTEX_FADE_START * cells * len, FA_OCEAN_VERTEX_FADE_END * cells * len") !=
+          std::string::npos);
 }

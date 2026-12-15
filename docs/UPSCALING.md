@@ -470,6 +470,7 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `foliageDensity` / `foliageDistance` | 0.4 / 0.5 | 0.7 / 0.75 | 1 / 1 | 1 / 1 |
 | `terrainLodQuality` | 0.5 | 0.75 | 1 | 1 |
 | `waterDetail` (the grid density of a 3D Water surface, its vertex budget and the waves its pixels sum) | 0.5 | 0.75 | 1 | 1 |
+| `waterDepth` (3D water depth effects, rendering-3d-water) | off | on | on | on |
 | `gi2d` (quality, resolution scale) | off | on (low, 0.25) | on (medium, 0.5) | on (high, 1) |
 | `lightScale` (2D light buffer) | 0.5 | 0.75 | 1 | 1 |
 | `maxActiveMorphTargets` (morph targets blended per mesh, the largest weights first) | 4 | 8 | 16 | no limit (64) |

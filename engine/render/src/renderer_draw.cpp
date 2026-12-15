@@ -91,6 +91,8 @@ struct Renderer::Impl::MaterialInputs {
     // A texture for the VERTEX stage's copy of a slot, where it differs from the fragment stage's (null = the same one). The terrain binds
     // its splat array to the fragment stage and the holes texture to the vertex stage of the same slot.
     TextureAsset* vsTextures[kMaxMaterialTextures]{};
+    bool water =
+        false;  // the draw of a Water surface (M109): bind_textures puts the scene depth at its first material texture
 };
 
 // What draws the sky: the engine's own program (mat null) or a sky material (SceneSettings.skyMaterial) with its
@@ -322,6 +324,13 @@ struct Renderer::Impl::DrawContext {
         bool traced = false;  // level 0 of the atlas holds the ray traced translucency (M79-P3b)
         gpu::View atlasView{};
     } xmit;
+    // M109-W2a: a visible Water surface reads the scene depth and the opaque picture behind it (shaders/water3d.glsl). plan_water3d sets `want`
+    // (the job has such a surface, the quality allows it): the job asks for the prepass and `copy` (a surface that bends or tints what is under
+    // it) asks for the transmission copy. `on` (the prepass was planned): bind_textures binds the prepass at the first material texture of the
+    // water's blended draws (main_pass sets ctx.screenView) and fill_fs tells the shader (fa_tr_b.w); without it the surface draws as before.
+    struct {
+        bool want = false, copy = false, on = false;
+    } water3d;
     // M74.4: the picture drawn so far, which Water2D, DistortionZone2D and the sprite materials that call fa_scene_color() read (water2d.h).
     // main_pass plans the copies before the pass begins (`copyAt`: the batches of the world group a copy is made before); draw_group makes
     // them, and `view` is the latest copy while the world group is drawn (`live`). Nothing is planned, copied or held without such a batch.
@@ -1280,6 +1289,9 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     if (postfx3d_on() && draws && !fr.cam.studio)
         for (const LightData& l : ctx.lights) wantContact = wantContact || l.contactLength > 0.0f;
     if (wantContact) ctx.postPlan.needsDepth = true;
+    // The Water surfaces' depth colour, refraction, shore foam and caustics read the prepass depth too.
+    plan_water3d(ctx, draws);
+    if (ctx.water3d.want) ctx.postPlan.needsDepth = true;
     // Ray traced hard shadows (M79-P2a-1) read the prepass too: the camera whose meshes are the ray tracing scene's, with a sun that casts.
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
@@ -1337,6 +1349,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     plan_quad_motion(ctx);
     plan_debug_view(ctx);
     ctx.contactOn = wantContact && ctx.doPrepass;
+    ctx.water3d.on = ctx.water3d.want && ctx.doPrepass;
+    if (!ctx.water3d.on) ctx.water3d.copy = false;  // no depth: no effect, so no copy of the picture for it either
     ctx.rtShadow = {};
     ctx.rtShadow.want = wantRtShadow && ctx.doPrepass;
     ctx.rtLocal = {};
@@ -3383,7 +3397,8 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // The contact shadows' view of the camera (M73.2c; shaders/light_loop.glsl, fa_contact): three rows of the view-projection matrix and the
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
     // subsurface draw reads the same view for its visibility test against the prepass.
-    if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.rtShadow.want || ctx.rtLocal.want || ctx.giPixel.want) {
+    if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.water3d.on || ctx.rtShadow.want || ctx.rtLocal.want ||
+        ctx.giPixel.want) {
         const Mat4& vp = fr.cam.drawViewProj;
         const Vec3& fwd = fr.cam.forward;
         for (int c = 0; c < 4; ++c) {
@@ -3980,6 +3995,12 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         fu.fa_tr_a[3] = (blended && ctx.xmit.on) ? (ctx.xmit.traced ? 3.0f : 1.0f) : 2.0f;
         fu.fa_tr_b[3] = float(ctx.xmit.levels);
     }
+    // A Water surface (M109-W2a) transmits nothing of its own: fa_tr_a.w = 1 when the atlas of the opaque picture is bound at view 28 (the
+    // refraction and the colour of what is under the water), fa_tr_b.w = 1 when the prepass is bound at the first material texture (the depth).
+    if (mi.water) {
+        fu.fa_tr_a[3] = (blended && ctx.xmit.on && ctx.xmit.atlasView.id) ? 1.0f : 0.0f;
+        fu.fa_tr_b[3] = (blended && ctx.water3d.on && ctx.screenView.id) ? 1.0f : 0.0f;
+    }
     // Baked light probes (M73.4d): the SH the mesh receives (coverage 0 = none: the shader keeps the sky's ambient).
     for (int k = 0; k < 9; ++k)
         for (int c = 0; c < 4; ++c) fu.fa_probe_sh[k][c] = 0.0f;
@@ -4079,6 +4100,7 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
     if (mi.water) {  // a surface of a Water: the draw's block (renderer_water.h)
         std::memset(in.params, 0, sizeof(in.params));
         std::memcpy(in.params, mi.water->params, std::min(sizeof(in.params), sizeof(mi.water->params)));
+        in.water = true;
         return;
     }
     if (mi.terrain) {  // a node of a terrain: the draw's block and textures (renderer_terrain.h)
@@ -4133,6 +4155,11 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     b.views[kMaterialEnvView] = probes.atlas.valid() ? probes.atlas.tex : white->view;
     b.samplers[kMaterialEnvSampler] = gpu.sampler(SamplerKind::LinearClamp);
     if (!prog) return;
+    // A Water surface (M109-W2a) reads the scene depth in its blended draw: the prepass image at the first material texture, the white image
+    // (that fill_fs does not announce: fa_tr_b.w = 0) where there is none.
+    if (in.water)
+        b.views[kMaterialFirstView] =
+            (!shadowPass && !opaquePhase && ctx.water3d.on && ctx.screenView.id) ? ctx.screenView : white->view;
     if (d.mat)
         for (std::size_t i = 0; i < d.mat->textures.size(); ++i) {
             b.views[kMaterialFirstView + int(i)] = in.textures[i]->gpu_view();
@@ -4799,12 +4826,48 @@ void Renderer::Impl::plan_transmission(DrawContext& ctx) {
     ctx.xmit = {};
     if (!ctx.fr.wantWorld || !ctx.doMainPass || ctx.camPx.w < 1 || ctx.camPx.h < 1) return;
     const int meshes = transmissive_mesh_count(ctx);
-    if (meshes == 0) return;
+    if (meshes == 0 && !ctx.water3d.copy) return;
     stats.transmissiveMeshes += meshes;
     if (xmit.can_make(transient_targets(), gpu, ctx.camPx.w, ctx.camPx.h))
         ctx.xmit.want = true;
-    else
+    else if (meshes > 0)
         ++stats.transmissionPlain;
+}
+
+// Water surfaces (M109-W2a, shaders/water3d.glsl): when the job draws one and the quality allows the depth effects (QualityLimits.waterDepth),
+// the prepass is asked for (ctx.water3d.want; plan_job turns it into needsDepth before plan_prepass) and, when a visible surface bends or tints
+// what is under it (refraction, absorption or caustics above 0), so is the transmission copy of the opaque picture (ctx.water3d.copy, read by
+// plan_transmission). It also writes the sun into the rows of every surface (kWaterRowSunDir, kWaterRowSunColor): the caustics follow it.
+// Reads: ctx.blendedBatches, ctx.blended, ctx.lights, ctx.waterDraws. Writes: ctx.water3d, ctx.waterDraws' sun rows.
+void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
+    ctx.water3d = {};
+    if (!mesh3d_on() || !draws || ctx.fr.cam.studio || !postfx3d_on() || (qualityOn && !quality.waterDepth)) return;
+    for (const MeshBatch& b : ctx.blendedBatches) {
+        if (b.mainCount == 0) continue;
+        const MeshItem& mi = ctx.blended[b.rep];
+        if (!mi.water) continue;
+        ctx.water3d.want = true;
+        const float* a = mi.water->params[kWaterRowAbsorption];
+        const float* s = mi.water->params[kWaterRowShore];
+        if (s[1] > 0.0f || s[2] > 0.0f || a[0] > 0.0f || a[1] > 0.0f || a[2] > 0.0f) ctx.water3d.copy = true;
+    }
+    if (!ctx.water3d.want) return;
+    Vec3 sun{0.0f, 1.0f, 0.0f}, colour{0.0f, 0.0f, 0.0f};
+    if (!ctx.lights.empty()) {
+        const LightData& l = ctx.lights[0];
+        if (l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
+            sun = Vec3{l.pos.x, l.pos.y, l.pos.z};  // pos = the direction toward the light
+            colour = Vec3{l.color.x, l.color.y, l.color.z};
+        }
+    }
+    for (WaterDraw& d : ctx.waterDraws) {
+        d.params[kWaterRowSunDir][0] = sun.x;
+        d.params[kWaterRowSunDir][1] = sun.y;
+        d.params[kWaterRowSunDir][2] = sun.z;
+        d.params[kWaterRowSunColor][0] = std::clamp(colour.x, 0.0f, 16.0f);
+        d.params[kWaterRowSunColor][1] = std::clamp(colour.y, 0.0f, 16.0f);
+        d.params[kWaterRowSunColor][2] = std::clamp(colour.z, 0.0f, 16.0f);
+    }
 }
 
 // The image the outline reads. Depth mode needs the prepass (plan_prepass made it or said why not, once); sprite mode needs a coverage
@@ -6193,10 +6256,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         // Transmission (renderer_xmit.h): the opaque picture is finished here. The pass ends (the multisampled picture is resolved), the picture is
         // copied into the refraction atlas, and the pass goes on from what it stored (colour, depth, stencil LOAD): the blended meshes, which see
         // the atlas at view 28, then everything drawn after them. A copy that cannot be made leaves ctx.xmit.on off: the plain blend.
-        // The place for what the water does to what is under it (depth colour, refraction, caustics, the underwater view): the Water surfaces
-        // (MeshItem::water, renderer_water.h) are blended items of the list drawn after this point, so the opaque picture and its depth are
-        // finished here, and the copy below is what a water pass would read. Nothing of it is drawn yet: the surface shows its colour, the sky
-        // and the sun only.
+        // What the water does to what is under it (depth colour, absorption, refraction, shore foam, caustics): the Water surfaces
+        // (MeshItem::water, renderer_water.h) are blended items drawn after this point, so the opaque picture and its depth are finished here.
+        // They read the picture from the atlas below (plan_transmission asks for it when plan_water3d set ctx.water3d.copy) and the depth prepass at the
+        // material view (bind_textures). The underwater view is not drawn yet: that is the place for it too.
         XmitImages xmitImages;
         if (mesh3d_on() && ctx.xmit.want) {
             cl.end_pass();

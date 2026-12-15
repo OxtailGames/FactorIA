@@ -100,6 +100,19 @@ TEST_CASE("graphics presets: Low, Medium, High, Ultra are monotone on every knob
     CHECK(last < 1.0f);
 }
 
+TEST_CASE(
+    "graphics presets: waterDepth (the depth effects of the 3D water) is off on Low only, and the JSON names it") {
+    CHECK_FALSE(graphics_preset_table(GraphicsPreset::Low).limits.waterDepth);
+    for (GraphicsPreset p :
+         {GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra, GraphicsPreset::Custom})
+        CHECK_MESSAGE(graphics_preset_table(p).limits.waterDepth, graphics_preset_name(p));
+    CHECK(QualityLimits{}.waterDepth);
+    const Json low = quality_limits_to_json(graphics_preset_table(GraphicsPreset::Low).limits);
+    REQUIRE(low.contains("waterDepth"));
+    CHECK(low["waterDepth"] == false);
+    CHECK(quality_limits_to_json(graphics_preset_table(GraphicsPreset::High).limits)["waterDepth"] == true);
+}
+
 TEST_CASE("graphics presets: the JSON of the limits names every knob once and round-trips the names") {
     const Json j = quality_limits_to_json(graphics_preset_table(GraphicsPreset::Medium).limits);
     REQUIRE(j.is_object());
