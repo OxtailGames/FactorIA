@@ -157,7 +157,8 @@ void Editor::at_section_SP(AtScript& at) {
             at_check(spline_tool_active(), "the tool is on: the panel is open and a Spline is selected");
             at_check(at_visible("spline:editing") && at_visible("spline:closed") && at_visible("spline:row:0"),
                      "the panel lists the toggles and the points");
-            at_check(at_visible("spline:point:0") && at_visible("spline:point:3"), "the viewport shows the four point handles");
+            at_check(at_visible("spline:point:0") && at_visible("spline:point:3"),
+                     "the viewport shows the four point handles");
             at_check(spline_cached(world().find_by_id(id)) != nullptr && spline_.drawn >= 1, "the curve is drawn");
             (void)twoD;
         });
@@ -177,12 +178,13 @@ void Editor::at_section_SP(AtScript& at) {
             const Vec3 p0 = position_of(id, 1);
             at_check(m->after != m->before, "the drag changed Spline.points");
             at_check(m->after.size() == m->count0, "...and kept the number of points");
-            at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step (depth " + std::to_string(undo_depth()) + " from " +
-                                                       std::to_string(m->undo0) + ")");
+            at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step (depth " + std::to_string(undo_depth()) +
+                                                       " from " + std::to_string(m->undo0) + ")");
             at_check(spline_.drags >= 1 && spline_.selected == 1, "...and the dragged point is the selected one");
             at_check(dirty(), "...and the scene is dirty");
             at_check(position_of(id, 1).x > (twoD ? -20.0f : -2.0f) + 0.01f, "...to the right (+x)");
-            at_check(position_of(id, 1).y < (twoD ? 30.0f : 2.0f) - 0.01f, "...and down (-y): the mouse went down on the screen");
+            at_check(position_of(id, 1).y < (twoD ? 30.0f : 2.0f) - 0.01f,
+                     "...and down (-y): the mouse went down on the screen");
             at_check(twoD || std::fabs(p0.z) < 0.05f, "...staying on the plane that faces the camera (z unchanged)");
             if (twoD) {
                 const Json& pos = m->after[1]["position"];
@@ -210,12 +212,15 @@ void Editor::at_section_SP(AtScript& at) {
         });
         grab("spline:point:2");
         move_by(-20, 14);
-        step(3, [this, m, id, points_of] { at_check(points_of(id) != m->before, "the point follows the mouse before Esc"); });
+        step(3, [this, m, id, points_of] {
+            at_check(points_of(id) != m->before, "the point follows the mouse before Esc");
+        });
         press(SAPP_KEYCODE_ESCAPE);
         step(3, [this, m, id, points_of] {
             at_check(!spline_.drag.active, "Esc ends the drag");
             at_check(points_of(id) == m->before, "...and puts the start points back");
-            at_check(undo_depth() == m->undo0, "...with no undo step left (depth " + std::to_string(undo_depth()) + ")");
+            at_check(undo_depth() == m->undo0,
+                     "...with no undo step left (depth " + std::to_string(undo_depth()) + ")");
         });
         step(2, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->cur); });
         step(3, [] {});
@@ -234,10 +239,11 @@ void Editor::at_section_SP(AtScript& at) {
         });
         step(3, [this, m, id, points_of, position_of] {
             const Json now = points_of(id);
-            at_check(now.size() == m->before.size() + 1, "Ctrl+click on the curve inserted a point (" + std::to_string(now.size()) + ")");
+            at_check(now.size() == m->before.size() + 1,
+                     "Ctrl+click on the curve inserted a point (" + std::to_string(now.size()) + ")");
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step");
-            at_check(spline_.selected >= 1 && spline_.selected <= 3, "...and the new point is the selected one (" +
-                                                                         std::to_string(spline_.selected) + ")");
+            at_check(spline_.selected >= 1 && spline_.selected <= 3,
+                     "...and the new point is the selected one (" + std::to_string(spline_.selected) + ")");
             (void)position_of;
             m->after = now;
             undo();
@@ -257,7 +263,8 @@ void Editor::at_section_SP(AtScript& at) {
         press(SAPP_KEYCODE_DELETE);
         step(3, [this, m, id, points_of] {
             const Json now = points_of(id);
-            at_check(now.size() + 1 == m->before.size(), "Delete removed the selected point (" + std::to_string(now.size()) + ")");
+            at_check(now.size() + 1 == m->before.size(),
+                     "Delete removed the selected point (" + std::to_string(now.size()) + ")");
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step");
             m->after = now;
             undo();
@@ -280,7 +287,8 @@ void Editor::at_section_SP(AtScript& at) {
             at_check(now.size() == m->before.size() && now[1].value("mode", "") == "bezier",
                      "M turned point 1 into a bezier point: " + now[1].dump());
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step");
-            at_check(now[1].contains("tangentOut") && now[1].contains("tangentIn"), "...with the handles it had on screen written");
+            at_check(now[1].contains("tangentOut") && now[1].contains("tangentIn"),
+                     "...with the handles it had on screen written");
             m->after = now;
         });
 
@@ -296,7 +304,8 @@ void Editor::at_section_SP(AtScript& at) {
         release();
         step(3, [this, m, id, points_of] {
             const Json now = points_of(id);
-            at_check(now != m->before && now[1].value("mode", "") == "bezier", "dragging the handle changed the bezier point");
+            at_check(now != m->before && now[1].value("mode", "") == "bezier",
+                     "dragging the handle changed the bezier point");
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step");
             at_check(now[0] == m->before[0] && now[2] == m->before[2], "...the other points are unchanged");
             undo();
@@ -337,7 +346,8 @@ void Editor::at_section_SP(AtScript& at) {
         step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, m->grab); });
         step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->grab); });
         step(4, [this, id, m] {
-            at_check(!selected().is_null() && world().id_of(selected()) == id, "a click on the curve selects the Spline entity");
+            at_check(!selected().is_null() && world().id_of(selected()) == id,
+                     "a click on the curve selects the Spline entity");
             at_check(undo_depth() == m->undo0, "...and writes nothing");
         });
     };

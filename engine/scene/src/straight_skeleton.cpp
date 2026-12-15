@@ -120,7 +120,8 @@ public:
             rep[std::size_t(i)] = i;
             if (i < int(n_)) continue;
             for (int j = int(n_); j < i; ++j)
-                if (rep[std::size_t(j)] == j && std::fabs(nodes_[std::size_t(i)].x - nodes_[std::size_t(j)].x) <= epsU &&
+                if (rep[std::size_t(j)] == j &&
+                    std::fabs(nodes_[std::size_t(i)].x - nodes_[std::size_t(j)].x) <= epsU &&
                     std::fabs(nodes_[std::size_t(i)].y - nodes_[std::size_t(j)].y) <= epsU &&
                     std::fabs(nodes_[std::size_t(i)].t - nodes_[std::size_t(j)].t) <= epsU) {
                     rep[std::size_t(i)] = j;
@@ -225,7 +226,8 @@ private:
     bool next_event(Event& best) const {
         bool found = false;
         auto consider = [&](const Event& e) {
-            if (e.t > 2.0 * scale_) return;  // no part of an outline of this size lasts longer: rounding noise of parallel edges
+            if (e.t > 2.0 * scale_)
+                return;  // no part of an outline of this size lasts longer: rounding noise of parallel edges
             const bool better = !found || e.t < best.t - eps_ || (e.t <= best.t + eps_ && !e.split && best.split);
             if (!better) return;
             best = e;
@@ -346,9 +348,8 @@ private:
             if (!isFlat) continue;
             std::vector<std::size_t> order(loop.size());
             for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
-            std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-                return along[a] != along[b] ? along[a] < along[b] : a < b;
-            });
+            std::sort(order.begin(), order.end(),
+                      [&](std::size_t a, std::size_t b) { return along[a] != along[b] ? along[a] < along[b] : a < b; });
             std::vector<int> node(loop.size());
             for (std::size_t k = 0; k < loop.size(); ++k) {
                 const Vtx& A = V_[std::size_t(loop[k])];
@@ -362,7 +363,8 @@ private:
                 int cover[2] = {-1, -1};
                 int covers = 0;
                 for (std::size_t k = 0; k < loop.size(); ++k) {
-                    const std::size_t nk = std::size_t(std::find(loop.begin(), loop.end(), V_[std::size_t(loop[k])].next) - loop.begin());
+                    const std::size_t nk =
+                        std::size_t(std::find(loop.begin(), loop.end(), V_[std::size_t(loop[k])].next) - loop.begin());
                     const double lo = std::min(along[k], along[nk]), hi = std::max(along[k], along[nk]);
                     if (lo <= along[a] + flat && hi >= along[b] - flat) {
                         if (covers < 2) cover[covers] = V_[std::size_t(loop[k])].R;
@@ -472,7 +474,8 @@ private:
 static std::string verify_skeleton(const std::vector<Vec2>& polygon, const StraightSkeleton& sk) {
     const std::size_t n = polygon.size();
     double lo = 1e300, hi = -1e300, area = 0, faceArea = 0;
-    for (const Vec2& p : polygon) lo = std::min({lo, double(p.x), double(p.y)}), hi = std::max({hi, double(p.x), double(p.y)});
+    for (const Vec2& p : polygon)
+        lo = std::min({lo, double(p.x), double(p.y)}), hi = std::max({hi, double(p.x), double(p.y)});
     const double tol = 1e-4 * std::max(hi - lo, 1e-9);
     for (std::size_t e = 0; e < n; ++e) {
         const Vec2 a = polygon[e], b = polygon[(e + 1) % n];
@@ -485,14 +488,16 @@ static std::string verify_skeleton(const std::vector<Vec2>& polygon, const Strai
             const SkeletonNode& p = sk.nodes[std::size_t(face[i])];
             const SkeletonNode& q = sk.nodes[std::size_t(face[(i + 1) % face.size()])];
             if (std::fabs(nx * (p.x - a.x) + ny * (p.y - a.y) - p.t) > tol)
-                return std::format("the roof over edge {} does not fit (two edges that face each other are almost parallel)", e);
+                return std::format(
+                    "the roof over edge {} does not fit (two edges that face each other are almost parallel)", e);
             twice += p.x * q.y - q.x * p.y;
         }
         if (twice < -tol * (hi - lo)) return std::format("the roof over edge {} turns over", e);
         faceArea += twice;
     }
     if (std::fabs(faceArea - area) > 1e-4 * std::fabs(area))
-        return "the slopes of the roof do not add up to the outline (two edges that face each other are almost parallel)";
+        return "the slopes of the roof do not add up to the outline (two edges that face each other are almost "
+               "parallel)";
     return {};
 }
 
@@ -504,8 +509,9 @@ Result<StraightSkeleton> straight_skeleton(const std::vector<Vec2>& polygon) {
         const Vec2 a = polygon[i], b = polygon[(i + 1) % polygon.size()];
         area += double(a.x) * b.y - double(b.x) * a.y;
         if (!(length(b - a) > 1e-6f))
-            return make_error(std::format("polygon points {} and {} are in the same place", i, (i + 1) % polygon.size()),
-                              "Remove the repeated point.");
+            return make_error(
+                std::format("polygon points {} and {} are in the same place", i, (i + 1) % polygon.size()),
+                "Remove the repeated point.");
     }
     if (!(area > 0))
         return make_error("a straight skeleton needs a counter-clockwise polygon with an area",
@@ -516,8 +522,9 @@ Result<StraightSkeleton> straight_skeleton(const std::vector<Vec2>& polygon) {
     if (why.empty()) why = sim.faces(out.nodes, out.faces);
     if (why.empty()) why = verify_skeleton(polygon, out);
     if (!why.empty())
-        return make_error("the roof cannot be built on this outline: " + why,
-                          "Simplify the footprint (no tiny notches or spikes, no points on a line), or use a flat roof.");
+        return make_error(
+            "the roof cannot be built on this outline: " + why,
+            "Simplify the footprint (no tiny notches or spikes, no points on a line), or use a flat roof.");
     return out;
 }
 
