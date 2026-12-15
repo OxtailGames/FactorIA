@@ -163,6 +163,17 @@ A spline can also shape the terrain: `terrain.apply_spline` flattens it for a ro
 foliage and paints a layer along the band, and `terrain.remove_spline` gives the ground back
 ([Terrain under a spline](BIG_WORLDS_TERRAIN.md#terrain-under-a-spline)).
 
+### A river
+
+`water.add_river {"spline":"river","depth":2,"flowSpeed":1.5}` makes the whole river from one Spline: a `Water` of shape
+`spline` (a sibling entity `river_water`, same parent as the spline) and, when the scene has a Terrain, the bed, carved by
+the same code as `terrain.apply_spline` with `mode: "carve"` (so it stays a modifier that follows the spline). The water
+surface is at the height of the curve: draw the curve just under the banks. The bed is `depth` metres below it, `falloff`
+metres of bank blend into the ground, `layer` paints a Terrain layer along the bed, `width` overrides the spline's width
+and `carve: false` makes only the water. Calling it again on the same spline updates the river and the carve instead of
+adding a second one. `water.sample` over the curve answers `covered` with the current; `scene.destroy` the water and
+`terrain.remove_spline` take it away. See docs.read `outdoors`, "Water".
+
 ## A street of buildings
 
 `building.street` lines a Spline with buildings, the way a road gets its houses. Unlike the read commands above it WRITES: model

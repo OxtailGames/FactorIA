@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.64](chang
 ## Unreleased
 
 - Water in 3D (M109): a `Water` component (a lake or pond, a model's footprint, a river along a `Spline`, or the open sea) and a `Buoyancy` component (data for what floats). The surface is a sum of deterministic Gerstner waves, the same on every machine and on the GPU: a lake from a seed, an ocean from the wind and fetch (JONSWAP) plus a swell, reading the scene wind and Weather when `windSpeed` is negative. `water.sample` answers the height, depth, normal and current of the water at a world point. The water renderer, the buoyancy forces and the river tools come in later packages; see docs/OUTDOORS.md, "Water".
+- Water from commands: `water.add_river` binds a river `Water` to a Spline and carves its bed into the Terrain (the `terrain.apply_spline` carve, still a modifier that follows the spline), `water.add_lake` makes a lake and `water.add_ocean` the scene's ocean; calling one again updates the same water.
 
 ## 0.65.0
 
