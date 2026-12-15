@@ -483,7 +483,9 @@ void Editor::at_section_H2(AtScript& at) {
                             httpOnlyClaude = h.value("type", std::string()) == "http" && !h.value("runsHere", true);
             at_check(httpOnlyClaude, "an http handler is listed as one FactorIA does not run");
         });
-        scroll_to("aiset:ext:hooks-clear", "AI settings###AiSettings");  // the Hooks section is the last of a long page
+        // The Hooks section is the last of a long page: scroll until the newest run (the row under Clear) is in view, so
+        // Clear above it is too; stopping at Clear left the table below the fold of the macOS runner's 1024x642 window.
+        scroll_to("aiset:ext:hookrun:first", "AI settings###AiSettings");
         step(3, [this] {
             at_check(at_shown("aiset:ext:hooks-clear") && at_enabled("aiset:ext:hooks-clear"),
                      "Clear is shown and enabled once there are runs");
