@@ -782,6 +782,9 @@ struct ParticleEmitter {
         1.0f;  // how much the scene's wind (SceneSettings.wind) pushes the particles (through drag); 0 = ignores it
     float inheritVelocity =
         0.0f;  // fraction of a moving emitter's velocity added to each new particle (worldSpace only)
+    float velocityStretch =
+        0.0f;  // seconds: each particle is drawn longer along its velocity by speed * this, same width (0 = off)
+    float prewarm = 0.0f;  // seconds the emitter is simulated for when it starts, so its first frame is already full
     // Emission shape (local to the emitter's Transform)
     ParticleShape shape = ParticleShape::Point;
     Vec3 shapeSize{32.0f, 32.0f,

@@ -66,6 +66,15 @@ void cover_all(PrecipitationCover& cover, float roofY) {
     }
 }
 
+// Gives every cell of the window the ground at `groundY` and no roof (what the down rays of the runtime do over a flat floor).
+void ground_all(PrecipitationCover& cover, float groundY) {
+    for (int i = 0; i < kPrecipGridSide * kPrecipGridSide; ++i) {
+        int ix = 0, iz = 0;
+        cover.next_origin(ix, iz);
+        cover.record(ix, iz, std::nanf(""), groundY);
+    }
+}
+
 }  // namespace
 
 TEST_CASE("precipitation: a world with no Weather is left alone") {
@@ -374,4 +383,135 @@ TEST_CASE("precipitation: every kind has a look, and the kind follows the weathe
     s.weather->state = "rain";
     s.run(2);
     CHECK(s.em()->lifetime < 3.0f);
+}
+
+TEST_CASE("precipitation: the cover map keeps a ground per cell, and the roof wins where both stop a drop") {
+    PrecipitationCover cover;
+    cover.begin({0.5f, 2.0f, 0.5f}, 0);
+    int ix = 0, iz = 0;
+    const Vec3 o = cover.next_origin(ix, iz);
+    const Vec3 inCell{o.x, 1.0f, o.z};
+    float y = -1.0f;
+    CHECK_FALSE(cover.ground_at(inCell));  // not measured yet
+    CHECK_FALSE(cover.stops_at(inCell, &y));
+    // The old form records no ground: the roof alone answers, as it always did.
+    cover.record(ix, iz, 6.0f);
+    CHECK_FALSE(cover.ground_at(inCell));
+    CHECK(cover.stops_at(inCell, &y));
+    CHECK(y == doctest::Approx(6.0f));
+    CHECK(cover.covered_at(inCell));
+    // A ground and no roof.
+    cover.record(ix, iz, std::nanf(""), 0.4f);
+    float g = 0.0f;
+    CHECK(cover.ground_at(inCell, &g));
+    CHECK(g == doctest::Approx(0.4f));
+    CHECK(cover.below_ground_at({o.x, 0.3f, o.z}));
+    CHECK(cover.below_ground_at({o.x, 0.4f, o.z}));  // on it
+    CHECK_FALSE(cover.below_ground_at({o.x, 0.5f, o.z}));
+    CHECK_FALSE(cover.covered_at({o.x, 0.3f, o.z}));
+    CHECK(cover.stops_at({o.x, 0.3f, o.z}, &y));
+    CHECK(y == doctest::Approx(0.4f));
+    CHECK_FALSE(cover.stops_at({o.x, 1.0f, o.z}));
+    // A roof over the ground: a drop between them stops at the roof, one above the roof falls on.
+    cover.record(ix, iz, 3.0f, 0.4f);
+    CHECK(cover.stops_at({o.x, 2.0f, o.z}, &y));
+    CHECK(y == doctest::Approx(3.0f));
+    CHECK_FALSE(cover.stops_at({o.x, 3.5f, o.z}));
+    // Outside the window and with a NaN position nothing is known.
+    CHECK_FALSE(cover.ground_at({500.0f, 0.0f, 0.0f}));
+    CHECK_FALSE(cover.stops_at({std::nanf(""), 0.0f, 0.0f}));
+    cover.deactivate();
+    CHECK_FALSE(cover.ground_at(inCell));
+}
+
+TEST_CASE("precipitation: the drops die on the ground the map knows instead of falling through it") {
+    auto run_world = [](bool ground) {
+        Scene s(true, "storm");
+        s.step();  // the first step activates the map
+        if (ground) ground_all(s.precip().cover, 0.5f);
+        s.run(80);
+        std::vector<Vec3> out;
+        const ParticleEmitterState* st = s.w.particles().find(s.emitter());
+        for (const Particle& p : st->sim.particles)
+            if (p.group == 0) out.push_back(p.pos);
+        return out;
+    };
+    const std::vector<Vec3> open = run_world(false), floor = run_world(true);
+    REQUIRE_FALSE(open.empty());
+    REQUIRE_FALSE(floor.empty());
+    float lowestOpen = 1e9f, lowestFloor = 1e9f;
+    for (const Vec3& p : open) lowestOpen = std::min(lowestOpen, p.y);
+    for (const Vec3& p : floor)
+        if (std::fabs(p.x) < 14.0f && std::fabs(p.z) < 14.0f)
+            lowestFloor = std::min(lowestFloor, p.y);  // inside the window
+    CHECK(lowestOpen < 0.5f);                          // with no ground they fall below the camera's feet
+    CHECK(lowestFloor > 0.5f);                         // with it, every drop that reached it is gone
+    CHECK(lowestFloor < 4.0f);                         // and drops did fall most of the way down
+    const std::vector<Vec3> again = run_world(true);
+    REQUIRE(again.size() == floor.size());
+    for (std::size_t i = 0; i < again.size(); ++i) CHECK(again[i].y == floor[i].y);
+}
+
+TEST_CASE("precipitation: a drop that lands splashes, and nothing splashes in the air or without a ground") {
+    Scene s(true, "storm");
+    s.step();
+    const ParticleEmitterState* st = s.w.particles().find(s.emitter());
+    REQUIRE(st != nullptr);
+    CHECK(st->sim.group_count() == 2);  // the splash is the built-in rain's sub-emitter
+    s.run(30);
+    CHECK(st->sim.live(1) == 0);  // no ground known: no drop hit anything
+    ground_all(s.precip().cover, 0.5f);
+    int splashes = 0;
+    for (int i = 0; i < 40; ++i) {
+        s.step();
+        splashes = std::max(splashes, st->sim.live(1));
+    }
+    CHECK(splashes > 20);
+    CHECK(splashes <= 1500);
+    for (const Particle& p : st->sim.particles)
+        if (p.group == 1 && std::fabs(p.pos.x) < 14.0f && std::fabs(p.pos.z) < 14.0f)
+            CHECK(p.pos.y >= 0.5f - 1e-3f);  // thrown up from the ground, never below it (in the window)
+}
+
+TEST_CASE("precipitation: the rain and the snow start with a full sky, the rain as streaks") {
+    Scene rain(true, "storm");
+    rain.step();  // ONE step: a prewarm has simulated the rest
+    const ParticleEmitter* em = rain.em();
+    REQUIRE(em != nullptr);
+    CHECK(em->prewarm == doctest::Approx(em->lifetime));
+    CHECK(em->velocityStretch > 0.0f);
+    CHECK(rain.drops() > 1500);  // 1800 a second, 1.6 s each: about 2900 live
+    // The prewarmed drops are spread over the whole fall, not all at the top.
+    const ParticleEmitterState* st = rain.w.particles().find(rain.emitter());
+    REQUIRE(st != nullptr);
+    float lo = 1e9f, hi = -1e9f;
+    for (const Particle& p : st->sim.particles) {
+        lo = std::min(lo, p.pos.y);
+        hi = std::max(hi, p.pos.y);
+    }
+    CHECK(hi - lo > 8.0f);
+
+    Scene snow(true, "snow");
+    snow.step();
+    REQUIRE(snow.em() != nullptr);
+    CHECK(snow.em()->prewarm == doctest::Approx(snow.em()->lifetime));
+    CHECK(snow.em()->velocityStretch == 0.0f);  // a flake is a dot
+    CHECK(snow.drops() > 1000);
+
+    // The same scene fills the same way.
+    Scene again(true, "storm");
+    again.step();
+    REQUIRE(again.drops() == rain.drops());
+    const ParticleEmitterState* st2 = again.w.particles().find(again.emitter());
+    for (std::size_t i = 0; i < st->sim.particles.size(); ++i) {
+        CHECK(st->sim.particles[i].pos.x == st2->sim.particles[i].pos.x);
+        CHECK(st->sim.particles[i].pos.y == st2->sim.particles[i].pos.y);
+    }
+
+    // The 2D look streaks too, and a look from a prefab keeps what it says (no prewarm unless it asks).
+    Scene flat(false, "storm");
+    flat.step();
+    REQUIRE(flat.em() != nullptr);
+    CHECK(flat.em()->velocityStretch > 0.0f);
+    CHECK(flat.em()->subEmitters.empty());  // a 2D scene has no ground to splash on
 }

@@ -49,6 +49,18 @@ of them in use (0 = all). A particle shows frame `floor(t * frames)`, so the ani
 - `inheritVelocity` adds that fraction of a moving emitter's velocity to every particle it emits (a torch carried by a running
   character throws sparks that keep some of its motion). Only for `worldSpace`; the velocity is measured from where the emitter was
   on the previous step.
+- `velocityStretch` (seconds, 0..1, 0 = off) draws each particle as a streak: the quad is lengthened along its
+  screen-projected velocity by `speed * velocityStretch` (a 100 units per second particle with 0.05 is 5 units longer),
+  keeping its width. The head stays on the particle and the tail trails behind it, so rain streaks end where the drop
+  is. It turns the particle to its velocity like `alignToVelocity` (it implies it), so it fits a `texture` that is long
+  along +x or the soft dot, which becomes an ellipse. It is made on the CPU when the quads are built: no shader and no
+  cost to a particle with it off. Not applied to a `pixelMode` particle of a 2D emitter (those stay hard squares).
+- `prewarm` (seconds, 0..20, default 0) simulates the emitter that long when it starts: the first step of an emitter,
+  and the one after it was switched off and on while holding no particle, runs `ceil(prewarm * 30)` fixed steps (at most
+  600, so a 20 s prewarm is steps of 1/30 s and more than that is clamped), emitting, moving and killing particles as
+  usual and firing a `burst` at the beginning. Fire, rain or a waterfall start already full, with the particles at every
+  point of their life. It is deterministic (the emitter's own seed, no clock) and its cost is bounded by the step count
+  and `maxParticles`. It simulates the emitter where it stands: an emitter that moves is not replayed along its path.
 
 ## Emission shapes
 
