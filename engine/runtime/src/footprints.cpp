@@ -101,7 +101,7 @@ struct FootprintSystem {
         if (t.empty() && env.cache.host_ && !env.cache.textureTried_[shape]) {
             env.cache.textureTried_[shape] = true;
             std::string error;
-            t = env.cache.host_->create_texture(footprint_image(shape), &error);
+            t = env.cache.host_->create_decal_texture(footprint_image(shape), &error);
         }
         return t;
     }

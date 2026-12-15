@@ -1628,9 +1628,13 @@ public:
     // A texture made at run time from CPU pixels (Renderer::create_texture), named "runtime:N" (N counts from 1 and is never
     // reused). texture("runtime:N") answers it. It lives until destroy_runtime_texture (or the Assets object): clear() keeps
     // it, because a script holds the id. destroy_runtime_texture returns false for an id that does not exist.
-    std::string make_runtime_texture(const Image& img);
+    // keepCpuCopy keeps the pixels on the CPU too (runtime_image; counted by texture_bytes()): only the decal atlas, which is built
+    // on the CPU, needs them. Without it the CPU copy is not made (a 4096 x 4096 picture is 64 MB).
+    std::string make_runtime_texture(const Image& img, bool keepCpuCopy = false);
+    bool has_runtime_texture(const std::string& id) const { return runtime_.count(id) != 0; }
     bool destroy_runtime_texture(const std::string& id);
-    // The pixels a run-time texture was made from (kept for the decal atlas, which is built on the CPU); null for an id that does not exist.
+    // The pixels a run-time texture was made from, kept for the decal atlas (which is built on the CPU) when it was made with
+    // keepCpuCopy; null for an id that does not exist or keeps none (has_runtime_texture tells which).
     const Image* runtime_image(const std::string& id) const {
         const auto it = runtimeImages_.find(id);
         return it == runtimeImages_.end() ? nullptr : &it->second;
@@ -1752,7 +1756,8 @@ private:
     };
     std::unordered_map<const VideoDecoder*, VideoTexture> videoTextures_;
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> runtime_;  // make_runtime_texture
-    std::unordered_map<std::string, Image> runtimeImages_;  // the CPU copy of each runtime_ texture (runtime_image)
+    std::unordered_map<std::string, Image>
+        runtimeImages_;  // the CPU copy of the runtime_ textures made with keepCpuCopy (runtime_image)
     int nextRuntime_ = 1;
     std::unique_ptr<TextureAsset> white_;
     std::unique_ptr<TextureAsset> placeholderTex_;

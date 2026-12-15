@@ -328,7 +328,7 @@ TEST_CASE("decals: a run-time texture is an albedo (the atlas reads its pixels, 
             }
     }
     std::string error;
-    const std::string id = g.renderer.create_runtime_texture(ring, &error);
+    const std::string id = g.renderer.create_runtime_texture(ring, &error, true);  // keepCpuCopy: a decal reads it
     REQUIRE_MESSAGE(!id.empty(), error);
     World w;
     const Scene s = make_scene(w, true);
@@ -347,4 +347,51 @@ TEST_CASE("decals: a run-time texture is an albedo (the atlas reads its pixels, 
     const Image after = g.render(w);
     CHECK(g.renderer.stats().decalsDropped == 1);
     CHECK(differing(bare, after, 96, 62, 134, 104) == 0);
+}
+
+TEST_CASE("decals: a run-time texture without a CPU copy is left out and warns once; a destroyed one frees its slot") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_textures();
+    Image px;
+    px.width = px.height = 16;
+    px.rgba.assign(16 * 16 * 4, 255);
+    std::string error;
+    const std::string bare = g.renderer.create_runtime_texture(px, &error);  // no keepCpuCopy
+    const std::string kept = g.renderer.create_runtime_texture(px, &error, true);
+    const std::string other = g.renderer.create_runtime_texture(px, &error, true);  // no decal names it
+    REQUIRE(!bare.empty());
+    REQUIRE(!kept.empty());
+    REQUIRE(!other.empty());
+    World w;
+    const Scene s = make_scene(w, true);
+    w.get<Decal>(s.front)->albedo = bare;
+    w.get<Decal>(s.top)->albedo = kept;
+    const int warnedBefore = render::renderer_decal_atlas_probe(g.renderer).noCopyWarnings;
+    g.render(w);
+    CHECK(g.renderer.stats().decalsDropped ==
+          1);  // the one that has no pixels to read: nothing is drawn, nothing crashes
+    g.render(w);
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).noCopyWarnings == warnedBefore + 1);  // once, not each frame
+    auto has = [&](const std::string& id) {
+        const auto k = render::renderer_decal_atlas_probe(g.renderer).known;
+        return std::find(k.begin(), k.end(), id) != k.end();
+    };
+    CHECK(has(kept));
+
+    // A texture no decal names goes away: the atlas is not made again.
+    const std::uint64_t builds = render::renderer_decal_atlas_probe(g.renderer).builds;
+    CHECK(g.renderer.destroy_runtime_texture(other));
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).builds == builds);
+
+    // One a decal used goes away: the atlas is made again and the id no longer holds a slot once no decal names it.
+    CHECK(g.renderer.destroy_runtime_texture(kept));
+    w.get<Decal>(s.top)->albedo = "assets/decal_ring.png";
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).builds > builds);
+    CHECK_FALSE(has(kept));
+    CHECK(has("assets/decal_ring.png"));
+    g.renderer.destroy_runtime_texture(bare);
 }

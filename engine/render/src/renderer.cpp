@@ -2659,7 +2659,7 @@ void Renderer::end_frame() {
     impl_->inFrame = false;
 }
 
-std::string Renderer::create_runtime_texture(const Image& img, std::string* error) {
+std::string Renderer::create_runtime_texture(const Image& img, std::string* error, bool keepCpuCopy) {
     if (!initialized() || !impl_->assets) {
         if (error) *error = "Renderer is not initialized";
         return {};
@@ -2670,7 +2670,7 @@ std::string Renderer::create_runtime_texture(const Image& img, std::string* erro
         if (error) *error = "a run-time texture must be between 1 x 1 and 4096 x 4096 pixels";
         return {};
     }
-    return impl_->assets->make_runtime_texture(img);
+    return impl_->assets->make_runtime_texture(img, keepCpuCopy);
 }
 
 bool Renderer::destroy_runtime_texture(const std::string& id) {

@@ -1644,13 +1644,13 @@ TextureAsset* Assets::generated_normal(const std::string& path, bool fromHeight,
     return it->second.tex.get();
 }
 
-std::string Assets::make_runtime_texture(const Image& img) {
+std::string Assets::make_runtime_texture(const Image& img, bool keepCpuCopy) {
     const std::string id = "runtime:" + std::to_string(nextRuntime_++);
     auto t = std::make_unique<TextureAsset>();
     t->path = id;
     upload_texture(*t, img, true);
     runtime_[id] = std::move(t);
-    runtimeImages_[id] = img;
+    if (keepCpuCopy) runtimeImages_[id] = img;
     return id;
 }
 
@@ -2726,6 +2726,7 @@ std::size_t Assets::texture_bytes() const {
     for (const auto& [k, g] : generatedNormals_)
         if (g.tex) total += g.tex->bytes;
     for (const auto& [k, t] : runtime_) total += t->bytes;
+    for (const auto& [k, img] : runtimeImages_) total += img.rgba.size();  // the CPU copies (keepCpuCopy)
     for (const auto& [k, l] : luts_) total += l->bytes;
     for (const auto& [k, p] : palettes_) total += p->bytes;
     for (const auto& [k, d] : dithers_) total += d->bytes;
@@ -2746,13 +2747,14 @@ Json Assets::report() const {
         if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
         tex.push_back(std::move(entry));
     }
-    for (const auto& [k, t] : runtime_)
-        tex.push_back({{"path", k},
-                       {"width", t->width},
-                       {"height", t->height},
-                       {"format", texture_format_name(t->format)},
-                       {"bytes", t->bytes},
-                       {"runtime", true}});
+    for (const auto& [k, t] : runtime_) {
+        Json entry = {{"path", k},           {"width", t->width},
+                      {"height", t->height}, {"format", texture_format_name(t->format)},
+                      {"bytes", t->bytes},   {"runtime", true}};
+        if (const auto cpu = runtimeImages_.find(k); cpu != runtimeImages_.end())
+            entry["cpuCopyBytes"] = cpu->second.rgba.size();  // kept for the decal atlas, counted in texture_bytes
+        tex.push_back(std::move(entry));
+    }
     Json meshes = Json::array();
     for (const auto& [k, m] : meshes_) {
         if (m->placeholder) continue;

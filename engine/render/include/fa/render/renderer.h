@@ -758,8 +758,10 @@ public:
     // A texture made from pixels at run time (render.captureTexture, render.textureFromPNG in scripts). Returns its id,
     // "runtime:N" (N counts from 1, never reused): put it in Sprite.texture (or any other texture field) like an asset
     // path. The texture lives until destroy_runtime_texture; clear_asset_cache() keeps it. "" + *error when the renderer is
-    // not initialized or the image is empty / bigger than 4096 px.
-    std::string create_runtime_texture(const Image& img, std::string* error = nullptr);
+    // not initialized or the image is empty / bigger than 4096 px. Only the GPU holds the pixels, unless `keepCpuCopy`: then the
+    // renderer keeps a copy on the CPU too (width x height x 4 bytes, counted in texture_bytes()), which a Decal needs (its
+    // atlas is built on the CPU). A Decal that names a run-time texture made without it is not drawn and warns once.
+    std::string create_runtime_texture(const Image& img, std::string* error = nullptr, bool keepCpuCopy = false);
     // Frees the texture; false when `id` is not a live run-time texture. A Sprite that still names it draws the missing-
     // texture checker (and the failure is listed in asset_report()).
     bool destroy_runtime_texture(const std::string& id);
@@ -845,7 +847,7 @@ public:
     // render.material_cost and the Inspector's cost view show this report (material_cost.h). Loads the mesh and the material when they are
     // not loaded yet; {} before init().
     Json material_cost(const MeshRenderer& mr);
-    std::uint64_t texture_bytes() const;  // GPU memory of the loaded textures
+    std::uint64_t texture_bytes() const;  // GPU memory of the loaded textures (and the CPU copies kept for decals)
     // What the Terrain textures cost the GPU work since the renderer started (a test looks at them; not a stat of the picture): the height
     // textures sent whole, the rectangles of them a sculpt re-sent, the layer and control arrays built, the sub-rectangles of the splat maps
     // a repaint re-sent (`splatRects`) and the layer decoding jobs started (`layerLoads`).
