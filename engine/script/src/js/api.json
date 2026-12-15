@@ -1783,7 +1783,7 @@
      "kind": "alias",
      "name": "GraphicsPresetName",
      "type": "\"low\" | \"medium\" | \"high\" | \"ultra\" | \"custom\"",
-     "doc": "A graphics preset (M76, docs/UPSCALING.md): low, medium, high, ultra, or custom (no preset: the game as its author made it)."
+     "doc": "A graphics preset (M76, docs/UPSCALING_PRESETS.md): low, medium, high, ultra, or custom (no preset: the game as its author made it)."
     },
     {
      "kind": "alias",
@@ -1800,7 +1800,7 @@
     {
      "kind": "interface",
      "name": "GraphicsAPI",
-     "doc": "The graphics presets (game.graphics, M76, docs/UPSCALING.md \"Graphics presets\").",
+     "doc": "The graphics presets (game.graphics, M76, docs/UPSCALING_PRESETS.md \"Graphics presets\").",
      "members": [
       {
        "sig": "preset(name?: GraphicsPresetName): GraphicsPresetInfo",
@@ -2873,7 +2873,7 @@
       },
       {
        "sig": "readonly graphics: GraphicsAPI",
-       "doc": "The graphics presets: game.graphics.preset(\"high\") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING.md, \"Graphics presets\")."
+       "doc": "The graphics presets: game.graphics.preset(\"high\") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING_PRESETS.md, \"Graphics presets\")."
       },
       {
        "sig": "readonly accessibility: Readonly<{ textScale: number; reduceMotion: boolean; highContrast: boolean; screenReader: boolean }>",

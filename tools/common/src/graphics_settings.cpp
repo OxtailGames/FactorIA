@@ -589,7 +589,8 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
     info.description =
         "Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, "
         "`render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of "
-        "factoria.json (docs/UPSCALING.md, \"Graphics presets\" and \"Low-resolution rendering\"; docs/LATENCY.md; "
+        "factoria.json (docs/UPSCALING_PRESETS.md, \"Graphics presets\"; docs/UPSCALING.md, \"Low-resolution "
+        "rendering\"; docs/LATENCY.md; "
         "docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run "
         "starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes "
         "nothing. The keys you give replace those of the file, the others stay. A value at its default removes its "

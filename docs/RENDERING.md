@@ -37,7 +37,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Frame generation (M78)](FRAME_GENERATION.md): `render.frameGeneration`, a vendor SDK's generated frames between two rendered ones (the seam and the AMD FSR 3 provider; DLSS and XeSS land in their own packages), the `minBaseFps` rule and the readout.
 - [Ray tracing (M79)](RAY_TRACING.md): `render.rayTracing` and `render.ray_tracing`, the `raytracing` rows of `render.supports` per backend, and the effects traced with rays: shadows, ambient occlusion, reflections, translucency, global illumination and the path tracer.
 - [Low latency (M78)](LATENCY.md): `render.latency`, the sleep before the input is read (AMD Anti-Lag 2, Intel XeLL, the engine's own pacing) and the input-to-present readout.
-- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets.
+- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets ([UPSCALING_PRESETS.md](UPSCALING_PRESETS.md)).
 - [Transient screen effects](rendering/RENDERING_SCREEN_EFFECTS.md): Shockwave, heat haze, radial blur pulse, flash and fade of the camera, drawn by its post pass.
 - [Display screens (M80.3)](rendering/RENDERING_SCREENS.md): `render.screen`, `window.screen`: CRT, LCD, composite, VHS and text (a grid of glyphs) looks in one last pass, with the cost of each.
 

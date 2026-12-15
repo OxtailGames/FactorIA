@@ -158,7 +158,7 @@ struct ProjectSettings {
     // docs/rendering/RENDERING_SCREENS.md): show the picture the way an old display would, in one output-size pass at the end of the frame. "none"
     // (the default) adds no pass and allocates nothing; scripts change it with window.screen.
     render::ScreenSettings screen;
-    // "render": {"graphicsPreset": "high"} (M76-P6a, docs/UPSCALING.md "Graphics presets"): the preset a run starts with. custom (default) = none.
+    // "render": {"graphicsPreset": "high"} (M76-P6a, docs/UPSCALING_PRESETS.md "Graphics presets"): the preset a run starts with. custom (default) = none.
     render::GraphicsPreset graphicsPreset = render::GraphicsPreset::Custom;
     // "render": {"backend": "vulkan"} (M77-P9a, docs/RENDERING.md, "Choosing the GPU backend"): the GPU backend the
     // game asks for, as a gpu_backend_name: "auto" (default) or "gl", "gles3", "webgl2", "d3d11", "metal", "d3d12",

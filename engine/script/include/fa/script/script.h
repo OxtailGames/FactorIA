@@ -329,7 +329,7 @@ public:
         st.targetMs = dynamicResolution_.enabled ? render::dynamic_target_ms(dynamicResolution_, st.refreshHz) : 0.0;
         return st;
     }
-    // The graphics presets (`game.graphics`, M76, docs/UPSCALING.md "Graphics presets"). graphics_preset({}) answers
+    // The graphics presets (`game.graphics`, M76, docs/UPSCALING_PRESETS.md "Graphics presets"). graphics_preset({}) answers
     // the current preset; graphics_preset({"name": "high"}) applies it and answers what changed ({preset, previous,
     // changed, changes, limits, capped, upscaler}). graphics_detect() measures the GPU (a short off-screen benchmark)
     // and answers {preset, reason, gpu, benchmarkMs, ...} without changing anything (game.graphics.detect() leaves

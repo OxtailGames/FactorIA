@@ -107,7 +107,7 @@ denoiser and upscaler in one network: instead of upscaling a clean picture (Supe
   setting to change before the restart: `render.upscaler.rayReconstruction` when it is false in factoria.json, `render.upscaler.mode`
   (to `dlss` or `auto`) when the flag is already true and the game starts in another mode.
 - **The graphics presets turn it off.** `low`, `medium` and `high` write a whole upscaler (mode `auto`, a quality, sharpness 0.5), so
-  `rayReconstruction` is false while one is on; `ultra` and `custom` keep the game's own setting (docs/UPSCALING.md, "Graphics presets").
+  `rayReconstruction` is false while one is on; `ultra` and `custom` keep the game's own setting (docs/UPSCALING_PRESETS.md, "Graphics presets").
 
 - **Without ray tracing.** The renderer is a forward renderer: a frame with no ray traced effect has little noise to remove. Ray
   Reconstruction still upscales it and reads the guides, but with approximations (below), so the result can differ from Super

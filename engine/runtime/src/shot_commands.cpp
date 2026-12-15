@@ -1768,7 +1768,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "with no argument it reads the current one. Returns {preset, previous, changed, changes: [{knob, from, to}], "
          "limits, capped: [{knob, wanted, effective, reason}], upscaler, headless}. Example: graphics.preset "
          "{\"name\":\"high\"} With no argument it only reads and changes nothing (the command is not marked read-only "
-         "because it also writes). The table of each preset: docs/UPSCALING.md, \"Graphics "
+         "because it also writes). The table of each preset: docs/UPSCALING_PRESETS.md, \"Graphics "
          "presets\"." FA_COMMAND_DETAILS "A limit only lowers: a scene that asks "
          "for 2 cascades under a limit of 4 still draws 2, and the simulation never reads a preset. The presets also "
          "write the upscaler (mode auto, a quality; ultra none); `custom` puts back the one the game had before the "

@@ -1646,7 +1646,7 @@ declare module "factoria" {
   }
 
   /**
-   * A graphics preset (M76, docs/UPSCALING.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
+   * A graphics preset (M76, docs/UPSCALING_PRESETS.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
    * @since 0.36.0
    */
   export type GraphicsPresetName = "low" | "medium" | "high" | "ultra" | "custom";
@@ -1664,7 +1664,7 @@ declare module "factoria" {
   export type GraphicsDetection = { preset: GraphicsPresetName; reason: string; gpu: { backend: string; name: string; vendor: string; driver: string; memoryMB: number; unifiedMemory: boolean; software: boolean }; benchmark: { ran: boolean; why?: string; samples: number; width: number; height: number }; device: { tier: string; formFactor: string; handheld: boolean } };
 
   /**
-   * The graphics presets (game.graphics, M76, docs/UPSCALING.md "Graphics presets").
+   * The graphics presets (game.graphics, M76, docs/UPSCALING_PRESETS.md "Graphics presets").
    * @since 0.36.0
    */
   export interface GraphicsAPI {
@@ -2858,7 +2858,7 @@ declare module "factoria" {
      */
     readonly device: Readonly<{ formFactor: "desktop" | "phone" | "tablet"; gpuBackend: string; memoryGB: number; tier: "low" | "medium" | "high"; steamDeck: boolean; handheld: boolean }>;
     /**
-     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING.md, "Graphics presets").
+     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING_PRESETS.md, "Graphics presets").
      * @since 0.36.0
      */
     readonly graphics: GraphicsAPI;
