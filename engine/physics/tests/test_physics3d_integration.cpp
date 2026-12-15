@@ -314,3 +314,38 @@ TEST_CASE("3d integration: a fast platform carries a crate and a character beyon
     CHECK(pos_of(s.world, crate).y == doctest::Approx(1.5f).epsilon(0.1));  // still on top of the platform
     CHECK(pos_of(s.world, hero).y > 1.5f);
 }
+
+// ---- forces at a point and torques (M109, buoyancy) ----------------------------------------------------------------------------
+
+TEST_CASE("physics3d: a force at a point pushes and turns the body, a torque only turns it, and both last one step") {
+    Sim s;
+    s.world.settings().gravity3D = {0, 0, 0};
+    const Entity a = add_box(s.world, "a", {0, 0, 0}, {1, 1, 1}, true);
+    const Entity b = add_box(s.world, "b", {10, 0, 0}, {1, 1, 1}, true);
+    const Entity c = add_box(s.world, "c", {20, 0, 0}, {1, 1, 1}, true);
+    s.world.get<RigidBody3D>(c)->lockRotation = true;
+    const Entity wall = add_box(s.world, "wall", {30, 0, 0}, {1, 1, 1}, false);
+    s.physics.sync(s.world);
+    // +y at half a metre to the +x side: the torque is cross((0.5, 0, 0), (0, 10, 0)) = (0, 0, 5), counter-clockwise around +z.
+    s.physics.apply_force_at_point(s.world, a, {0, 10, 0}, {0.5f, 0, 0});
+    s.physics.apply_torque(s.world, b, {0, 6, 0});
+    s.physics.apply_force_at_point(s.world, c, {0, 10, 0}, {0.5f, 0, 0});
+    s.physics.apply_force_at_point(s.world, wall, {0, 10, 0}, {0.5f, 30, 0});  // a static body ignores it
+    s.run(1);
+    const RigidBody3D* ra = s.world.get<RigidBody3D>(a);
+    const RigidBody3D* rb = s.world.get<RigidBody3D>(b);
+    const RigidBody3D* rc = s.world.get<RigidBody3D>(c);
+    CHECK(ra->velocity.y > 0.1f);
+    CHECK(ra->angularVelocity.z > 1.0f);
+    CHECK(std::fabs(ra->angularVelocity.x) < 1e-3f);
+    CHECK(std::fabs(rb->velocity.y) < 1e-6f);
+    CHECK(rb->angularVelocity.y > 1.0f);
+    CHECK(rc->velocity.y > 0.1f);  // a body that cannot turn only gets the push
+    CHECK(rc->angularVelocity == Vec3{});
+    CHECK(pos_of(s.world, wall).y == 0.0f);
+    // Applied over that step only: the next one adds nothing.
+    const float vy = ra->velocity.y, wz = ra->angularVelocity.z;
+    s.run(5);
+    CHECK(ra->velocity.y == doctest::Approx(vy).epsilon(1e-4));
+    CHECK(ra->angularVelocity.z == doctest::Approx(wz).epsilon(1e-4));
+}

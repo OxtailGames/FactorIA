@@ -505,3 +505,5 @@ case: render.captureTexture({ entity | rect, scale }) from a script
 case: world.* streaming commands: registered, documented, and built (not stubs)
 # world_streaming_tests.cpp: the playable profile has no terrain, foliage and big-world streaming
 file: world_streaming_tests.cpp
+# buoyancy_tests.cpp: builds components the playable profile leaves out (Buoyancy is Physics3D, Water is Mesh3D) and stops in World::add or a null type
+file: buoyancy_tests.cpp

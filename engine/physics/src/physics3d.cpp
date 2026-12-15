@@ -981,7 +981,7 @@ void Physics3D::sync(World& world) {
         }
         b.enabled = world.active_in_hierarchy(e);
         if (!b.enabled)
-            b.force = {};  // (the step clears the force of the awake bodies only: none piles up while disabled)
+            b.force = b.torque = {};  // (the step clears the force of the awake bodies only: none piles up while disabled)
         if (!existed) b.moved = true;  // a new body wakes what it appears in, like a teleported one
         // Sleeping bodies must follow everything gameplay does to them or to what they rest on: a changed body or collider
         // (including enabling and disabling) and a teleport wake the body and the bodies touching it; a written velocity
@@ -2155,6 +2155,7 @@ void Physics3D::step(World& world, float dt) {
             Body& b = bodies_[i];
             if (!b.enabled || !live_dyn(b)) continue;
             b.vel += (g * b.gravityScale + b.force * b.invMass) * h;
+            if (b.torque != Vec3{}) b.angVel += inv_inertia_mul(b, b.torque) * (kRadToDeg * h);  // (nothing for a body that does not turn)
             if (b.damping + b.chainDrag > 0.0f) b.vel *= 1.0f / (1.0f + h * (b.damping + b.chainDrag));
             if (b.angDamping + b.chainDrag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + b.chainDrag));
             if (b.rotDyn && b.kind != Body::Kind::Sphere &&
@@ -2379,7 +2380,7 @@ void Physics3D::step(World& world, float dt) {
         }
     }
     ensure_awake();  // (a force is only applied to a body that is awake)
-    for (const std::size_t i : R.awake) bodies_[i].force = {};
+    for (const std::size_t i : R.awake) bodies_[i].force = bodies_[i].torque = {};
     for (const std::size_t i : R.moved) bodies_[i].moved = false;
 
     // ---- events: track overlapping pairs across frames
@@ -2952,6 +2953,25 @@ void Physics3D::apply_force(World&, Entity e, Vec3 force) {
     if (b.type != BodyType::Dynamic || !b.enabled) return;  // a disabled body has no step to clear it
     wake(b);
     b.force += force;
+}
+
+void Physics3D::apply_force_at_point(World&, Entity e, Vec3 force, Vec3 worldPoint) {
+    auto it = index_.find(e.bits());
+    if (it == index_.end()) return;
+    Body& b = bodies_[it->second];
+    if (b.type != BodyType::Dynamic || !b.enabled) return;
+    wake(b);
+    b.force += force;
+    b.torque += cross(worldPoint - b.center, force);
+}
+
+void Physics3D::apply_torque(World&, Entity e, Vec3 torque) {
+    auto it = index_.find(e.bits());
+    if (it == index_.end()) return;
+    Body& b = bodies_[it->second];
+    if (b.type != BodyType::Dynamic || !b.enabled) return;
+    wake(b);
+    b.torque += torque;
 }
 
 void Physics3D::set_velocity(World& world, Entity e, Vec3 velocity) {

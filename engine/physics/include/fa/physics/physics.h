@@ -376,6 +376,15 @@ public:
     // ----- direct body control (applied immediately if the body exists)
     void apply_impulse(World& world, Entity e, Vec3 impulse);  // 2D uses x,y
     void apply_force(World& world, Entity e, Vec3 force);
+    // A force in newtons (world axes) applied at the world point `worldPoint`: it pushes like apply_force and also turns the body by
+    // the torque cross(worldPoint - centre, force) (centre = the collider's centre). Like apply_force it is kept until the next
+    // step, which applies it over that step and clears it, so call it once a fixed step (before step()); several calls add up. A
+    // body that does not turn (lockRotation, a sphere with rollWithMotion, a character) only gets the push. 2D: the same as
+    // apply_force (x, y; the point is ignored, there is no torque). Static, kinematic and disabled bodies ignore it.
+    void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
+    // A torque in newton-metres about the centre, world axes (right-handed: +y turns counter-clockwise seen from above), applied like
+    // apply_force_at_point and added to the same per-step accumulator. 3D bodies that turn (see above) only; 2D bodies ignore it.
+    void apply_torque(World& world, Entity e, Vec3 torque);
     void set_velocity(World& world, Entity e, Vec3 velocity);
     bool is_grounded2d(World& world, Entity e, float tolerance = 2.0f);  // contact with a normal pointing up
     // Dispatches to 2D (tolerance in pixels, default 2) or 3D (tolerance in meters, default 0.05) by the body's
