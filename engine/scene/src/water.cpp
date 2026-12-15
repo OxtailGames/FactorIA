@@ -90,7 +90,8 @@ struct Spectrum {
         peak = 22.0 * (kWaterGravity / u) * det::f64::pow(x, -1.0 / 3.0);
         gamma = 1.0 + 2.3 * (1.0 - x / kFullyDevelopedFetch);
     }
-    double at(double w) const {
+    double at(double w) const { return density(alpha, peak, gamma, w); }
+    static double density(double alpha, double peak, double gamma, double w) {
         const double w2 = w * w;
         const double ratio = peak / w;
         const double r2 = ratio * ratio;
@@ -186,6 +187,27 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind) {
     set.count = n;
     set_steepness(set, choppiness);
     return set;
+}
+
+WaterSpectrum water_spectrum(const Water& water, const WindField& wind) {
+    WaterSpectrum out;
+    if (water.shape != WaterShape::Ocean) return out;
+    double speed = 0.0, dir = 0.0;
+    resolve_wind(water, wind, speed, dir);
+    const double fetchM = clampd(finite_or(water.fetch, 100.0), 1.0, 10000.0) * 1000.0;
+    const Spectrum spectrum(speed, std::max(fetchM, 1000.0));  // the very construction of water_wave_set
+    out.alpha = spectrum.alpha;
+    out.peak = spectrum.peak;
+    out.gamma = spectrum.gamma;
+    out.windSpeed = speed;
+    out.windDirection = dir;
+    out.ocean = true;
+    return out;
+}
+
+double water_spectrum_density(const WaterSpectrum& spectrum, double omega) {
+    if (!spectrum.ocean || !(omega > 0.0) || !std::isfinite(omega)) return 0.0;
+    return Spectrum::density(spectrum.alpha, spectrum.peak, spectrum.gamma, omega);
 }
 
 float water_whitecap_coverage(const Water& water, const WindField& wind) {

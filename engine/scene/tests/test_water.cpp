@@ -856,3 +856,31 @@ TEST_CASE("water: a mesh water uses the bounds the host gives, else its size") {
     CHECK_FALSE(water_sample_at(w, {30.0f, 0.0f, 25.0f}, &cache).has_value());
     CHECK(water_sample_at(w, {30.0f, 0.0f, 10.0f}, &cache)->level == 1.0f);  // the entity's height, not the model's
 }
+
+TEST_CASE("water: the spectrum behind an ocean is the one of its wind, peaks at its peak omega and is empty for "
+          "anything else") {
+    const WaterSpectrum calm = water_spectrum(ocean(3.0f), calm_wind());
+    const WaterSpectrum gale = water_spectrum(ocean(15.0f), calm_wind());
+    REQUIRE(calm.ocean);
+    REQUIRE(gale.ocean);
+    CHECK(gale.windSpeed == doctest::Approx(15.0));
+    CHECK(calm.alpha > 0.0);
+    CHECK(gale.gamma >= 1.0);
+    // a stronger wind makes lower, taller waves: a lower peak frequency and more energy at it
+    CHECK(gale.peak < calm.peak);
+    CHECK(water_spectrum_density(gale, gale.peak) > water_spectrum_density(calm, calm.peak));
+    for (const WaterSpectrum& s : {calm, gale}) {
+        const double at = water_spectrum_density(s, s.peak);
+        CHECK(at > water_spectrum_density(s, 0.5 * s.peak));
+        CHECK(at > water_spectrum_density(s, 2.0 * s.peak));
+        CHECK(water_spectrum_density(s, 20.0 * s.peak) < at * 1e-3);  // the tail the FFT detail's band lives on
+        CHECK(water_spectrum_density(s, 20.0 * s.peak) > 0.0);
+    }
+    // the same call, the same numbers; anything that is not an ocean has no spectrum
+    CHECK(water_spectrum(ocean(15.0f), calm_wind()).alpha == gale.alpha);
+    Water lake;
+    lake.shape = WaterShape::Plane;
+    const WaterSpectrum none = water_spectrum(lake, calm_wind());
+    CHECK_FALSE(none.ocean);
+    CHECK(water_spectrum_density(none, 1.0) == 0.0);
+}

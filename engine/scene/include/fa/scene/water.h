@@ -182,6 +182,20 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind);
 // ocean's waves so that this share of the surface is foam (shaders/water3d.glsl). Deterministic; 0 for a Water that is not an ocean.
 float water_whitecap_coverage(const Water& water, const WindField& wind);
 
+// The JONSWAP spectrum behind an ocean's waves (water_wave_set's bands are a = sqrt(2 S(omega) d_omega) of it), for a consumer that adds the
+// waves the Gerstner sum leaves out (the renderer's FFT detail, docs/rendering/RENDERING_3D_WATER.md): the same wind, fetch and formula, so
+// it never disagrees with water.sample about how rough the sea is. Not an ocean: all zero.
+struct WaterSpectrum {
+    double alpha = 0.0, peak = 1.0,
+           gamma = 1.0;          // the Phillips constant, the peak omega (rad/s) and the peak enhancement
+    double windSpeed = 0.0;      // m/s, resolved (the scene wind when the Water's own is negative)
+    double windDirection = 0.0;  // degrees in the XZ plane (x = cos, z = sin), the direction the wind blows toward
+    bool ocean = false;
+};
+WaterSpectrum water_spectrum(const Water& water, const WindField& wind);
+// S(omega) in m^2 s / rad of `spectrum` at `omega` (rad/s, > 0).
+double water_spectrum_density(const WaterSpectrum& spectrum, double omega);
+
 struct WaterSample {
     float height = 0.0f;    // metres: set.level + the waves (world y of the surface for water_sample_at)
     Vec3 normal{0, 1, 0};   // unit

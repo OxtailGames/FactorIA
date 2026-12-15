@@ -26,6 +26,7 @@ class RtEffects;
 class RtGiProbes;
 class RtDenoiser;
 class WaterRenderer;
+class OceanFft;
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -82,6 +83,8 @@ struct OutputTargetsInfo {
 
 struct RendererTestAccess {
     static render::Gpu* gpu(Renderer& r);
+    // M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h): its state, and the switch that makes the frames behave as on a GPU without compute shaders.
+    static render::OceanFft* ocean_fft(Renderer& r);
     static const render::FrameGraph* frame_graph(Renderer& r);
     static render::TransientPoolStats transient_stats(Renderer& r);
     static render::ShadowRowsStats shadow_rows_stats(Renderer& r);

@@ -11,6 +11,7 @@
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 #include "color_space.h"
+#include "ocean_fft.h"
 #include "ocean_lod.h"
 #include "render_scene.h"
 #include "shader_cache.h"
@@ -518,9 +519,9 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
 // The items of one ocean: a node of the quadtree around the camera (ocean_lod.h) each, the one patch placed over it. The still level is the
 // entity's y; its x, z, turn and scale play no part (the waves are the world's). The wave pack is the set sorted for the fragment stage, anchored
 // to the camera's whole metre so the phases keep their precision whatever the distance from the origin.
-bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set, float coverage,
-                               float level, float t, MaterialAsset* mat, std::deque<WaterDraw>& draws,
-                               std::vector<MeshItem>& out) {
+bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set,
+                               const WaterSpectrum& spectrum, float coverage, float level, float t, MaterialAsset* mat,
+                               std::deque<WaterDraw>& draws, std::vector<MeshItem>& out) {
     if (!std::isfinite(level) || !std::isfinite(v.camera.x + v.camera.y + v.camera.z)) return false;
     const int cells = ocean_patch_cells(clamp_detail(v.detail));
     MeshAsset* patch = ocean_patch(*device_, cells);
@@ -572,6 +573,19 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
     d.params[kWaterRowOceanFoam][2] = foam.coverage;
     d.params[kWaterRowOceanFoam][3] = foam.variance;
     d.params[kWaterRowOceanFar][0] = std::min(finite_or(v.farDistance, 1000.0f), kOceanMaxDistance);
+    d.spectrum = spectrum;  // plan_ocean_fft makes the tile from the first ocean's
+    d.fftSteepness = std::clamp(finite_or(w.choppiness, 0.5f), 0.0f, 1.0f);
+    // The FFT detail (ocean_fft.h): the tile's side and texels, the displacement's steepness, the slope variance of its band.
+    if (v.fftSize > 0) {
+        const OceanFftSpectrum fs = ocean_fft_spectrum(spectrum);
+        if (fs.valid) {
+            const float scale = ocean_fft_amp_scale(ocean_fft_height_sigma(fs));
+            d.params[kWaterRowOceanFft][0] = float(ocean_fft_tile_metres(v.fftSize));
+            d.params[kWaterRowOceanFft][1] = float(v.fftSize);
+            d.params[kWaterRowOceanFft][2] = d.fftSteepness;
+            d.params[kWaterRowOceanFft][3] = float(ocean_fft_slope_variance(fs)) * scale * scale;
+        }
+    }
     std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, e.bits());
     for (const auto& r4 : d.params)
         for (float f : r4) hash = mix_float(hash, f);
@@ -642,7 +656,8 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         WaterDraw* draw = nullptr;
         const Water* water = nullptr;
         WaterWaveSet set;
-        float coverage = 0.0f;  // the ocean's whitecaps (water_whitecap_coverage)
+        float coverage = 0.0f;   // the ocean's whitecaps (water_whitecap_coverage)
+        WaterSpectrum spectrum;  // the ocean's spectrum (water_spectrum): what its FFT detail is made from
     };
     std::vector<Job> jobs;
     const double time = world.time();
@@ -655,7 +670,10 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         j.water = &w;
         j.set = water_wave_set(w, wind);
         j.set.level = 0.0f;
-        if (w.shape == WaterShape::Ocean) j.coverage = water_whitecap_coverage(w, wind);
+        if (w.shape == WaterShape::Ocean) {
+            j.coverage = water_whitecap_coverage(w, wind);
+            j.spectrum = water_spectrum(w, wind);
+        }
         jobs.push_back(std::move(j));
     });
     if (jobs.empty()) return 0;
@@ -670,7 +688,8 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         for (float f : m.m)
             if (!std::isfinite(f)) return;
         if (w.shape == WaterShape::Ocean) {  // everywhere: nodes around the camera, at the level of the entity's y
-            if (draw_ocean(v, j.entity, w, j.set, j.coverage, m.translation().y, t, mat, draws, out)) ++drawn;
+            if (draw_ocean(v, j.entity, w, j.set, j.spectrum, j.coverage, m.translation().y, t, mat, draws, out))
+                ++drawn;
             return;
         }
         {

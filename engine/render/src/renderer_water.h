@@ -40,9 +40,9 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the thirteen vec4 the file documents (fa_w0 .. fa_w12; fa_w9 ..
-// fa_w11 are the ocean's).
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 13;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the fourteen vec4 the file documents (fa_w0 .. fa_w13; fa_w9 ..
+// fa_w11 are the ocean's, fa_w12 the screen-space reflection's, fa_w13 the ocean's FFT detail).
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 14;
 // The rows after the five of the look (fa_w0 .. fa_w4): fa_w5 = absorption rgb and clarity, fa_w6 = shoreFoamWidth, refraction, caustics,
 // fa_w7 = the direction toward the sun (xyz), fa_w8 = the colour of the sun's light (rgb, times its intensity; black = no sun).
 inline constexpr int kWaterRowAbsorption = kWaterPackMaxVec4 + 5;
@@ -56,6 +56,9 @@ inline constexpr int kWaterRowOceanFoam = kWaterPackMaxVec4 + 10;
 inline constexpr int kWaterRowOceanFar = kWaterPackMaxVec4 + 11;
 // fa_w12 (W2b): x = the steps of the screen-space reflection, set per frame by plan_water3d from the quality (0 = none: the probes and the sky only).
 inline constexpr int kWaterRowReflect = kWaterPackMaxVec4 + 12;
+// The ocean's FFT detail (fa_w13, water_fft.glsl): x = the side of the tile in metres (0 = none), y = its texels, z = the steepness of its displacement,
+// w = the slope variance of its band. Renderer::Impl::plan_ocean_fft fills it (all zero until then: the ocean is the Gerstner sum alone).
+inline constexpr int kWaterRowOceanFft = kWaterPackMaxVec4 + 13;
 static_assert(kWaterBlockRows <= kMaterialBlockRows,
               "the material block of the water must fit the rows of a material block");
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
@@ -72,6 +75,10 @@ inline constexpr float kWaterCellsPerWave = 8.0f;
 struct WaterDraw {
     MeshRenderer mr;
     float params[kWaterBlockRows][4]{};
+    // The ocean's FFT detail asks for these (draw_ocean fills them, plan_ocean_fft reads them): the spectrum the Water's waves come from (ocean =
+    // false for anything but an ocean) and the choppiness its horizontal displacement is scaled by.
+    WaterSpectrum spectrum;
+    float fftSteepness = 0.0f;
     std::size_t hash = 0;  // of everything above and the entity: items of two draws never share a batch
 };
 
@@ -120,6 +127,7 @@ public:
         std::uint64_t serial = 0;       // Renderer::Impl::frameSerial
         gpu::Device* device = nullptr;  // required
         float detail = 1.0f;            // QualityLimits.waterDetail
+        int fftSize = 0;  // the texels of the ocean's FFT tile of this frame (ocean_fft.h), 0 = the frame makes none
         // The ocean reaches this far from the camera (metres, 3D: the camera's far plane seen along its corner rays) and only the nodes that
         // `viewProj` (z01 = the depth range of D3D and Metal) shows are made. hasFrustum false: every node in range.
         float farDistance = 1000.0f;
@@ -165,8 +173,9 @@ private:
     };
     MeshAsset* grid(gpu::Device& device);
     MeshAsset* ocean_patch(gpu::Device& device, int cells);
-    bool draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set, float coverage, float level,
-                    float t, MaterialAsset* mat, std::deque<WaterDraw>& draws, std::vector<MeshItem>& out);
+    bool draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set, const WaterSpectrum& spectrum,
+                    float coverage, float level, float t, MaterialAsset* mat, std::deque<WaterDraw>& draws,
+                    std::vector<MeshItem>& out);
     MaterialAsset* material(gpu::Device& device);
     bool build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity splineEntity,
                       const Mat4& matrix, float wavelength, float detail);
