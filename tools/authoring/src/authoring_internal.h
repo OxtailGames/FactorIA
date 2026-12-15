@@ -72,6 +72,8 @@ void register_hlod_commands(Engine& engine, Engine::Impl& impl);
 void register_terrain3d_commands(Engine& engine, Engine::Impl& impl);
 // spline_terrain_commands.cpp: terrain.apply_spline, terrain.remove_spline (a Spline flattens or carves a Terrain; called by register_big_world_commands).
 void register_spline_terrain_commands(Engine& engine, Engine::Impl& impl);
+// water_commands.cpp: water.add_river, water.add_lake, water.add_ocean (called by register_big_world_commands; the runtime has water.sample).
+void register_water_commands_authoring(Engine& engine, Engine::Impl& impl);
 // foliage_commands.cpp: foliage.scatter, foliage.paint, foliage.clear, foliage.undo, foliage.redo (called by register_big_world_commands).
 void register_foliage_commands(Engine& engine, Engine::Impl& impl);
 

@@ -628,6 +628,14 @@ The same waves run on the GPU: `pack_water_waves` writes the set as a fixed arra
 flow.z, level)`, then two `vec4` per wave) and `engine/render/shaders/water_waves.glsl` evaluates the same sum from it
 (a test keeps both in step). Everything is `fa::det` maths and integer random numbers, so a replay is bit-identical.
 
+### Water from commands
+
+`water.add_river {"spline":"river"}` binds a river `Water` to a Spline (a sibling entity `river_water`) and carves its bed
+into the scene's Terrain with `terrain.apply_spline`; the surface is at the height of the curve. `water.add_lake
+{"position":[40,-12],"size":[60,40],"level":3.5}` makes a plane lake (it does not dig) and `water.add_ocean
+{"windSpeed":14}` the scene's one ocean. Calling a command again updates the same water (the same spline, the same ocean,
+the lake `id`). Each result has an `undo` line: `scene.destroy` the water, `terrain.remove_spline` the bed.
+
 ## Not here yet
 
 The water renderer (surface, refraction, reflections, caustics, the underwater look, shore foam), the ocean's detail
