@@ -42,6 +42,7 @@
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/runtime/weather_audio.h"
+#include "fa/runtime/footprints.h"
 #include "fa/runtime/weather_cover.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/sprite_animator.h"
@@ -1052,6 +1053,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // What falls (a particle emitter that follows the camera) and the rays of its cover map, see fa/scene/precipitation.h.
             update_precipitation(world, design_size());
             update_weather_cover(world, physics);
+            // The prints of the entities with Footprints in snow, mud and wet ground (docs/OUTDOORS.md, "Footprints").
+            update_footprints(world, physics, footprints, float(fixedDt * scale));
             // Its sound (the looping beds and the thunder of this step's flashes), see fa/runtime/weather_audio.h.
             weatherAudio.update(world, audio, float(fixedDt * scale));
             weatherAudio.play_thunder(world, audio, eventsBefore);

@@ -13,6 +13,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/scene/footprints.h"
 #include "fa/scene/weather.h"
 
 namespace fa {
@@ -5511,6 +5512,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_spring_bones_components(r, fs);      // fa/scene/spring_bones.h (M82)
     register_puppet2d_components(r);              // fa/scene/puppet2d.h (M106)
     register_character_appearance_components(r);  // fa/scene/character_appearance.h (M106.4)
+    register_footprints_components(r);            // fa/scene/footprints.h (M109)
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

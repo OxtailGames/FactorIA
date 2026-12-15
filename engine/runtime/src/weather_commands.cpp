@@ -1,8 +1,10 @@
 // weather.covered (docs/OUTDOORS.md, "Precipitation"): whether a point is under a roof, from the cover map of the weather.
 #include <cmath>
+#include <algorithm>
 #include <format>
 
 #include "engine_impl.h"
+#include "fa/scene/footprints.h"
 #include "fa/scene/weather.h"
 
 namespace fa {
@@ -55,6 +57,78 @@ void register_weather_commands(Engine& /*engine*/, Engine::Impl& I) {
             return out;
         });
     declare_command_capabilities(I.commands, {{"weather.covered", capability_sets::reads()}});
+
+    I.commands.add(
+        {"footprints.list",
+         "The prints the Footprints components of the scene have made: the live marks of each, and why a mark would "
+         "not appear now.",
+         "Lists, for every entity with Footprints (or only `entity`), the live marks that the engine made for it "
+         "(docs/OUTDOORS.md, "
+         "\"Footprints\"): position in world units, whether it is a snow or a mud print, its age in seconds and its "
+         "opacity now. "
+         "Result: {weather, ground, count, total, entities:[{entity, count, marks:[{x, y, z, kind, age, opacity}]}]}. "
+         "`weather` is "
+         "false when no Weather drives the world (then there are no marks), `ground` is \"snow\", \"mud\" or \"dry\": "
+         "what the ground is "
+         "now for the Weather's snowCover and wetness against the thresholds of the FIRST entity listed (minSnow, "
+         "minWetness). "
+         "`total` counts every mark of the world (cap 512). Read-only. Example: footprints.list {\"entity\": \"hero\"}",
+         parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
+               "entity":{"type":"string","description":"Entity id or name; only its marks. Default: every entity with Footprints."}}})"),
+         true, "scene"},
+        [&I](const Json& a) {
+            const World& w = I.world;
+            const WeatherOutput& o = weather_output(w);
+            Entity only = kNullEntity;
+            if (const auto it = a.find("entity"); it != a.end()) {
+                if (!it->is_string())
+                    throw CommandError("invalid_argument", "footprints.list: `entity` must be a string.",
+                                       "Example: footprints.list {\"entity\": \"hero\"}.");
+                only = w.find(it->get<std::string>());
+                if (only.is_null())
+                    throw CommandError("not_found",
+                                       std::format("footprints.list: no entity '{}'.", it->get<std::string>()),
+                                       "Give the id or the name of an entity with a Footprints component.");
+            }
+            Json list = Json::array();
+            int count = 0;
+            const char* ground = "dry";
+            bool first = true;
+            for (const FootprintCache::State& st : I.footprints.states()) {
+                if (!only.is_null() && st.owner != only) continue;
+                const Footprints* fp = w.get<Footprints>(st.owner);
+                if (fp && first) {
+                    first = false;
+                    ground = o.snowCover >= fp->minSnow && o.snowCover > 0.0f  ? "snow"
+                             : o.wetness >= fp->minWetness && o.wetness > 0.0f ? "mud"
+                                                                               : "dry";
+                }
+                Json marks = Json::array();
+                for (const FootprintCache::Mark& m : st.marks) {
+                    if (!w.alive(m.entity)) continue;
+                    const Vec3 p = w.world_matrix(m.entity).translation();
+                    const auto r3 = [](double v) { return std::round(v * 1000.0) / 1000.0; };
+                    const float fade = fp ? (fp->lifetime > 0.0f ? m.age / fp->lifetime : 0.0f) : 0.0f;
+                    marks.push_back(Json::object(
+                        {{"x", r3(p.x)},
+                         {"y", r3(p.y)},
+                         {"z", r3(p.z)},
+                         {"kind", m.snow ? "snow" : "mud"},
+                         {"age", r3(m.age)},
+                         {"opacity", r3(m.opacity * std::clamp(std::min(1.0f, 2.0f * (1.0f - std::max(fade, m.buried))),
+                                                               0.0f, 1.0f))}}));
+                }
+                count += int(marks.size());
+                list.push_back(Json::object(
+                    {{"entity", w.id_of(st.owner)}, {"count", int(marks.size())}, {"marks", std::move(marks)}}));
+            }
+            return Json::object({{"weather", o.active},
+                                 {"ground", ground},
+                                 {"count", count},
+                                 {"total", I.footprints.total_marks()},
+                                 {"entities", std::move(list)}});
+        });
+    declare_command_capabilities(I.commands, {{"footprints.list", capability_sets::reads()}});
 }
 
 }  // namespace fa
