@@ -557,6 +557,27 @@
               "maximum": 1
             }
           ]
+        },
+        "tint2D": {
+          "description": "SceneSettings.tint2D at each hour: the colour that multiplies the 2D world (with TimeOfDay.tint2D on). Without this curve the built-in day tints it.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 24,
+                "description": "The hour of the day, 0 to 24 (0 and 24 are midnight, 12 noon, 18.5 half past six in the evening)."
+              },
+              {
+                "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a colour name or [r, g, b, a] (0..1)."
+              }
+            ]
+          }
         }
       }
     },
