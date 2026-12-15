@@ -132,3 +132,56 @@ distances stay in the spline's own metres.
   or every frame.
 
 Errors name the entity that has no Spline, with the entities that do.
+
+### `spline.connect`
+
+Changes the scene (the rest of this list does not): `spline.connect {splines, point?, maxMove?, cornerRadius?, id?}` moves one end of each of
+2 to 6 splines to one point and adds an entity with a `SplineJunction` that names them; the engine then builds the surface and cuts the roads back
+(docs/modeling/MODELING_SPLINES.md, "Junctions"). `splines` is a list of ids or names, or of `{"spline", "end": "start" | "end" | "auto"}`;
+`auto` (default) takes the end nearest to `point`. Without `point` every end must be named and the point is their mean. An end that is farther
+than `maxMove` metres (default 20) from the point is refused, as is a closed spline, one without points, the same end twice, and an end that
+already meets another junction; each error says which entry (a JSON pointer), why and what to do, and a wrong name gets "did you mean". Nothing is
+changed when a call is refused. Result: `{junction, point, arms: [{spline, end, moved}]}`. Example:
+`spline.connect {"splines":[{"spline":"north","end":"end"},"east","west"],"point":[0,0,0]}`. A cable's sag and a collider for every N metres
+are options of `SplineMesh` (`cableShape`, `sag`, `collider: "segments"`).
+
+A spline can also shape the terrain: `terrain.apply_spline` flattens it for a road or carves a river bed, clears the
+foliage and paints a layer along the band, and `terrain.remove_spline` gives the ground back
+([Terrain under a spline](BIG_WORLDS_TERRAIN.md#terrain-under-a-spline)).
+
+## A street of buildings
+
+`building.street` lines a Spline with buildings, the way a road gets its houses. Unlike the read commands above it WRITES: model
+documents under `assets/models/<parent>/` (baked to `.glb` files) and the scene file you name. Run it once, look at the scene, and run
+it again with other numbers: the lots are replaced, never piled up.
+
+`building.street {"scene": "scenes/main.scene.json", "spline": "road", "side": "both", "lotWidth": 12, "lotDepth": 16, "setback": 2,
+"gap": 1, "floors": [2, 4], "roofs": ["gabled", "hipped"], "variants": 4, "seed": 7}`
+
+- The lots. Along each `side` (`left`, `right` or `both`, looking in the direction the spline runs) the curve is cut into cells of
+  `lotWidth + gap` metres, and a rectangle of `lotWidth` x `lotDepth` metres is centred in each cell, so a spline of length L gets
+  `floor(L / (lotWidth + gap))` lots per side. The rectangle lies across the curve at the centre of its cell and starts `setback` metres
+  beyond the road's edge, which is half the Spline's `width` there (the widest under the lot, so a road that widens keeps its lots
+  clear). `minLength` above 0 adds one narrower lot in the stretch left at the end of an open spline when that stretch is at least that
+  long; a closed spline has no such end. The spline must be a 3D one: the lots lie in its x, z plane at the height of the curve.
+- Bends. A rectangle is straight, so on the inside of a tight bend neighbouring lots would run into each other, or into the road. A lot
+  that overlaps (by more than 2 cm) a lot placed before it, or whose corner is nearer to the curve than 95 % of half the road's width,
+  is left out and counted in the result (`lots.skippedOverlap`, `lots.skippedRoad`). The street keeps its rhythm: nothing moves to fill
+  the gap. The order is the left side first, each side along the curve, so on a bend the first lot stays and the ones it covers go.
+- The buildings. `variants` building documents (1 to 24) are drawn from `seed` like `model.variants` does: `floors` (a number or
+  [min, max]), `roofs` (kinds of roof; default gabled and hipped), `roofPitch` ([min, max] degrees) and the blind windows. Each lot takes
+  the variant its own seed picks. A building is `margin` metres (default 1) smaller than its lot on every side, with its door on the
+  wall that faces the road. `building` holds the settings of `building.generate` that every building shares (`wallThickness`,
+  `windowWidth`, `materials`, `wallMaterial`...). The narrower last lot has its own documents (`<parent>_end_v1`...).
+- The scene. The entities go under the entity named `parent` (default `<spline name>_street`): a new one placed right after the
+  spline's entity with a copy of its Transform, so the lots follow the spline whatever its entity does, or the existing one, whose
+  CHILDREN ARE ALL REPLACED (its own Transform and components stay). Each lot is an entity with a Transform (position, yaw) and a
+  MeshRenderer of its building's `.glb`; ids are `<parent id>_l<n>` and `_r<n>`. Running the command again with the same arguments gives
+  the same scene file; a different `seed`, size or side gives another street under the same parent.
+- Checks. Every argument is checked before anything is written (errors carry a JSON pointer such as `/lotWidth`, and a misspelt spline
+  or scene gets "did you mean"); `dryRun: true` reports what would be written and writes nothing. The documents are written first, then
+  baked, and the scene last, so a failed bake leaves the scene as it was. `bake: false` skips the bake (the lots then show no mesh until
+  `model.bake` runs).
+
+The lots themselves are the pure function `building_lots` (`fa/scene/model_modifiers.h`): the same spline and parameters always give
+the same rectangles, each with its centre, yaw (degrees about +Y: the lot's local +Z, the door side, points at the road) and corners.

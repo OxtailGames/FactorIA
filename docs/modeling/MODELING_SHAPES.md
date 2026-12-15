@@ -90,14 +90,24 @@ you (below).
   sill; `seed` picks which ones, from a hash of the seed, the wall and the window, so the same document gives the same building.
 - `door`: the footprint edge with the door on the ground floor (default 0; -1 for none), `doorWidth`, `doorHeight` (it starts on a
   5 cm threshold). It is centred on the wall; a window that would touch it is left out. A wall too short for the door is an error.
-- `roof`: `flat`, `gabled` or `shed`.
+- `roof`: `flat`, `gabled`, `shed` or `hipped`.
   - `flat`: a slab at the top of the walls with a `parapet` (height in metres, 0 for none) whose coping is part `trim`.
   - `gabled`: two slopes of `roofPitch` degrees (1 to 75) meeting at a ridge over the middle of the longer side. The ridge stands
     `(short side / 2 + roofOverhang) * tan(roofPitch)` above the walls. `roofOverhang` reaches past the walls on every side.
   - `shed`: one slope of `roofPitch` that falls towards the first of the longest walls and rises `2 * (short side / 2 + roofOverhang)
     * tan(roofPitch)` across the building.
+  - `hipped`: every wall has its own slope of `roofPitch`; the slopes meet at ridges and hips. It takes ANY footprint (an L, a U, a
+    T, a plus, a polygon with notches): the roof is the straight skeleton of the eave outline (the edges move inwards at one speed;
+    each slope is the region its edge sweeps), so every slope has the same pitch, a corner that points into the building (a reflex
+    corner) makes a valley, and the highest point stands over the widest part of the building. On a rectangle the ridge runs along the
+    longer side; a square is a pyramid. `roofOverhang` moves the eave outline outwards on every side, and is an error when it is large
+    enough to make the outline fold over itself (the message says to lower it or set it to 0). Two edges that face each other and are
+    almost, but not exactly, parallel have no reliable skeleton: the node is refused with a message
+    that names the edge, so make them parallel or clearly apart. The skeleton itself is `straight_skeleton` in
+    `fa/scene/model_modifiers.h`.
   - Gabled and shed roofs need a rectangle: four square corners, turned any way. Any other footprint (an L, a polygon with more
-    corners) gets a flat roof and a warning in the model's `warnings` that says so. Another kind of roof is one more function (`roof_flat`, `roof_gabled`, `roof_shed` are the three now) in
+    corners) gets a flat roof and a warning in the model's `warnings` that says so and suggests `hipped`. Another kind of roof is one
+    more function (`roof_flat`, `roof_gabled`, `roof_shed`, `roof_hipped` are the four now) in
     `engine/scene/src/model_building.cpp`, chosen by `BuildingRoof`.
 - Parts and material slots: `wall`, `roof`, `window` (the recessed pane), `door` and `trim`. When the node has a `part`, the slots
   are named `<part>_wall` and so on. `material` and `color` on the node apply to all of them; `wallMaterial`, `roofMaterial`,
@@ -119,6 +129,9 @@ draws a street of different buildings from it.
 A primitive that makes what a `SplineMesh` component makes (a profile swept along a curve, a piece repeated along it, or cables) from the
 points and settings it holds, so a model can ship the mesh without the live component. `spline.bake_mesh` writes it from an entity of a
 scene; the fields, the local space and the options are in [Modeling: meshes along a spline](MODELING_SPLINES.md), "Baking".
+
+`building.street` makes the street itself: it takes the lots that `building_lots` lays along a Spline (docs/SPLINES.md, "A street of
+buildings"), draws the variants, writes and bakes one document per variant and puts one entity per lot in the scene.
 
 ## Modifiers
 

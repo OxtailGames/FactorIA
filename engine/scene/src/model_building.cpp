@@ -1,13 +1,13 @@
 // Buildings from a footprint (the `building` operation of model documents, docs/modeling/MODELING_SHAPES.md "Buildings"): walls with
-// real window and door openings, a glass pane in every window, a door leaf, window sills, and a flat, gabled or shed roof.
+// real window and door openings, a glass pane in every window, a door leaf, window sills, and a flat, gabled, shed or hipped roof.
 //
 // The body is one closed shell: outer wall faces, the cavity inside (inner wall faces, ground slab, ceiling slab) and the reveals that join
 // the two faces round every opening. Every wall face is a grid whose lines are the openings' edges, so no T-junction is left inside a wall
 // and neighbouring walls share their corner vertices; the first and last band of a face (against the ground, the roof, the floor and the
 // ceiling) are zig-zag strips from the two corners to the grid line, so the polygons that close the shell need only the corners. Panes, the
 // door leaf, sills, upper floor slabs and a sloped roof are separate closed solids that touch the body. A new roof kind is a function next
-// to `roof_gabled` / `roof_shed` / `roof_flat` that takes the RectFrame of the rectangle (or of any footprint a later kind supports) and
-// fills the Out; `model_building` picks it by `BuildingRoof`.
+// to `roof_gabled` / `roof_shed` / `roof_hipped` / `roof_flat` that takes the RectFrame of the rectangle (or of any footprint a later kind
+// supports, as `roof_hipped` does through the straight skeleton) and fills the Out; `model_building` picks it by `BuildingRoof`.
 //
 // Deterministic: + - * / and sqrt on floats, fa::det::sin_cos for the pitch, an integer hash of (seed, wall, storey, window) for the
 // blind windows, and nothing else.
@@ -347,6 +347,131 @@ void roof_shed(Out& o, const RectFrame& rf, float H, float overhang, float pitch
     }
 }
 
+// The eave of a hipped roof and the straight skeleton over it: the outline pushed out by the overhang (mitred corners), then every edge has
+// its own plane of `pitch` rising inwards, meeting the neighbours in hips, valleys and a ridge.
+struct HipRoof {
+    std::vector<Vec3> eave;  // y = 0, counter-clockwise like the ring
+    StraightSkeleton skeleton;
+};
+Result<HipRoof> prepare_hipped(const Ring& ring, float overhang) {
+    HipRoof hip;
+    const float oh = std::max(overhang, 0.0f);
+    if (oh < 1e-6f) {
+        hip.eave = ring.P;
+    } else if (!inset_ring(ring, -oh, hip.eave)) {
+        return make_error(
+            std::format(
+                "roofOverhang {} m is too large for this footprint: the outline of the roof turns over or crosses "
+                "itself",
+                oh),
+            "Lower `roofOverhang` (the narrowest notch of the footprint must stay wider than twice the overhang) or "
+            "set it to 0.");
+    }
+    std::vector<Vec2> flat;
+    for (const Vec3& p : hip.eave) flat.push_back({p.x, p.z});
+    auto sk = straight_skeleton(flat);
+    if (!sk.ok()) return sk.error();
+    hip.skeleton = std::move(*sk);
+    return hip;
+}
+
+// Ear clipping of one roof face (counter-clockwise, (x, z)). A node where a ridge meets the face's side lies on a straight run of
+// its outline: it is never cut off as a zero-area ear, because the face next door has an edge to it, and a triangle that skips it
+// would leave a T-junction. The triangulation of `triangulate_polygon` works in `float` and accepts the sliver such a node makes.
+std::vector<std::uint32_t> triangulate_face(const std::vector<Vec2>& pts) {
+    std::vector<std::uint32_t> out;
+    if (pts.size() < 3) return out;
+    double scale = 1;
+    for (const Vec2& q : pts) scale = std::max({scale, std::fabs(double(q.x)), std::fabs(double(q.y))});
+    // positions carry float errors of about 1e-7 of their size: a corner off the line of its neighbours by less than that is on it
+    auto hyp = [](double x, double y) { return std::sqrt(x * x + y * y); };
+    auto tol_of = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        const double l = std::max({hyp(double(pts[b].x) - pts[a].x, double(pts[b].y) - pts[a].y),
+                                   hyp(double(pts[c].x) - pts[b].x, double(pts[c].y) - pts[b].y),
+                                   hyp(double(pts[a].x) - pts[c].x, double(pts[a].y) - pts[c].y)});
+        return 4e-7 * scale * l;
+    };
+    auto area2 = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        return (double(pts[b].x) - pts[a].x) * (double(pts[c].y) - pts[a].y) -
+               (double(pts[b].y) - pts[a].y) * (double(pts[c].x) - pts[a].x);
+    };
+    std::vector<std::uint32_t> ring(pts.size());
+    for (std::uint32_t i = 0; i < ring.size(); ++i) ring[i] = i;
+    while (ring.size() > 3) {
+        const std::size_t n = ring.size();
+        std::size_t pick = n;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint32_t a = ring[(i + n - 1) % n], b = ring[i], c = ring[(i + 1) % n];
+            const double tol = tol_of(a, b, c), ar = area2(a, b, c);
+            if (ar <= tol) continue;
+            bool ear = true;
+            for (std::size_t j = 0; j < n && ear; ++j) {
+                const std::uint32_t q = ring[j];
+                if (q == a || q == b || q == c) continue;
+                if (area2(a, b, q) >= -tol && area2(b, c, q) >= -tol && area2(c, a, q) >= -tol) ear = false;
+            }
+            if (ear) {
+                pick = i;
+                break;
+            }
+        }
+        if (pick == n) {  // not a simple outline: drop the flattest corner so that this ends
+            double flattest = 1e300;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double ar = std::fabs(area2(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]));
+                if (ar < flattest) flattest = ar, pick = i;
+            }
+            ring.erase(ring.begin() + std::ptrdiff_t(pick));
+            continue;
+        }
+        out.push_back(ring[(pick + n - 1) % n]);
+        out.push_back(ring[pick]);
+        out.push_back(ring[(pick + 1) % n]);
+        ring.erase(ring.begin() + std::ptrdiff_t(pick));
+    }
+    if (ring.size() == 3 && area2(ring[0], ring[1], ring[2]) > tol_of(ring[0], ring[1], ring[2])) {
+        out.push_back(ring[0]);
+        out.push_back(ring[1]);
+        out.push_back(ring[2]);
+    }
+    return out;
+}
+
+void roof_hipped(Out& o, const HipRoof& hip, float H, float pitch, bool flush, const std::vector<Vec3>& atH) {
+    const Vec3 up(0, 1, 0);
+    float sp, cp;
+    det::sin_cos(radians(std::clamp(pitch, 1.0f, 75.0f)), sp, cp);
+    const double tn = double(sp) / double(cp);
+    const std::size_t n = hip.eave.size();
+    std::vector<Vec3> pts(hip.skeleton.nodes.size());
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+        const SkeletonNode& s = hip.skeleton.nodes[i];
+        pts[i] = i < n ? hip.eave[i] + Vec3(0, H, 0) : Vec3(float(s.x), H + float(s.t * tn), float(s.y));
+    }
+    for (std::size_t e = 0; e < n; ++e) {
+        const std::vector<int>& face = hip.skeleton.faces[e];
+        const Vec3 d = normalize(hip.eave[(e + 1) % n] - hip.eave[e]);
+        const Vec3 out(d.z, 0, -d.x);  // outwards, horizontal
+        const Vec3 nrm = out * -sp + up * cp;
+        const Proj pr{d, normalize(out * cp - up * sp)};  // v grows down the slope
+        std::vector<Vec3> poly;
+        std::vector<Vec2> flat;
+        for (int k : face) {
+            poly.push_back(pts[std::size_t(k)]);
+            flat.push_back({pts[std::size_t(k)].x, pts[std::size_t(k)].z});
+        }
+        const auto idx = triangulate_face(flat);
+        for (std::size_t k = 0; k + 2 < idx.size(); k += 3)
+            o.tri(BuildingSlot::Roof, poly[idx[k]], poly[idx[k + 1]], poly[idx[k + 2]], nrm, &pr);
+    }
+    if (!flush) {
+        std::vector<Vec3> under;
+        for (const Vec3& p : hip.eave) under.push_back(p + Vec3(0, H, 0));
+        o.cap(BuildingSlot::Roof, under, up * -1.0f);
+        o.cap(BuildingSlot::Wall, atH, up);
+    }
+}
+
 }  // namespace
 
 // ---- public ---------------------------------------------------------------------------------------------------------------------
@@ -409,23 +534,31 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
     const float H = float(floors) * fh;
     const float yc = H - kSlab;  // ceiling
     const float floorY = kSlab;
-    const bool wantSloped = p.roof != BuildingRoof::Flat;
-    // a sloped roof needs a rectangle
+    // a gabled or shed roof needs a rectangle; a hipped one is built on any footprint
+    const bool wantRect = p.roof == BuildingRoof::Gabled || p.roof == BuildingRoof::Shed;
     RectFrame rf;
     bool rect = n == 4;
     for (std::size_t i = 0; rect && i < 4; ++i) rect = std::fabs(dot(ring.d[i], ring.d[(i + 1) % 4])) < 0.005f;
     BuildingRoof roofKind = p.roof;
-    if (wantSloped && !rect) {
+    if (wantRect && !rect) {
         roofKind = BuildingRoof::Flat;
-        res.warnings.push_back(std::format("the footprint has {} corners or angles that are not square, and a {} roof "
-                                           "is built only on a rectangle: the roof is flat "
-                                           "(with a parapet of {} m). Use a rectangle, or roof \"flat\".",
-                                           n, p.roof == BuildingRoof::Gabled ? "gabled" : "shed", p.parapet));
+        res.warnings.push_back(
+            std::format("the footprint has {} corners or angles that are not square, and a {} roof "
+                        "is built only on a rectangle: the roof is flat "
+                        "(with a parapet of {} m). Use a rectangle, roof \"hipped\" (any footprint), "
+                        "or roof \"flat\".",
+                        n, p.roof == BuildingRoof::Gabled ? "gabled" : "shed", p.parapet));
+    }
+    HipRoof hip;
+    if (roofKind == BuildingRoof::Hipped) {
+        auto prepared = prepare_hipped(ring, p.roofOverhang);
+        if (!prepared.ok()) return prepared.error();
+        hip = std::move(*prepared);
     }
     res.roof = roofKind;
     const bool sloped = roofKind != BuildingRoof::Flat;
     const float Htop = sloped ? H : H + std::max(p.parapet, 0.0f);
-    if (sloped) {
+    if (sloped && roofKind != BuildingRoof::Hipped) {
         std::size_t e0 = 0;
         for (std::size_t i = 1; i < 4; ++i)
             if (ring.L[i] > ring.L[e0] + 1e-4f) e0 = i;
@@ -577,6 +710,9 @@ Result<ModelBuildingResult> model_building(const ModelBuildingParams& p) {
         case BuildingRoof::Flat: roof_flat(o, ring, Q, sa, sb, qH, atH, H, p.parapet); break;
         case BuildingRoof::Gabled: roof_gabled(o, rf, H, p.roofOverhang, p.roofPitch, atH); break;
         case BuildingRoof::Shed: roof_shed(o, rf, H, p.roofOverhang, p.roofPitch, atH); break;
+        case BuildingRoof::Hipped:
+            roof_hipped(o, hip, H, p.roofPitch, std::max(p.roofOverhang, 0.0f) < 1e-6f, atH);
+            break;
     }
 
     // ---- floor slabs (separate closed solids a hand's breadth inside the walls) ----

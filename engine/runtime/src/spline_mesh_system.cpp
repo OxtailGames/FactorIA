@@ -1,5 +1,7 @@
 #include "fa/runtime/spline_mesh_system.h"
 
+#include "spline_mesh_internal.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,50 +22,7 @@ namespace fa {
 
 namespace {
 
-bool alive(const World& world, Entity e) { return !e.is_null() && world.alive(e) && !world.pending_destroy(e); }
-
-// The mesh a kernel made, as the store takes it. Every array is passed every time, so an update never keeps stale uvs or colours of the
-// old mesh: only a mesh that HAD colours and has none now needs white ones (the store keeps the old colours and would refuse a count).
-MeshInput render_input(const MeshData& d, const MeshData* base) {
-    MeshInput in;
-    in.positions = d.positions;
-    in.normals = d.normals;
-    in.uvs = d.uvs;
-    in.tangents = d.tangents;
-    in.colors = d.colors;
-    if (in.colors.empty() && base && !base->colors.empty()) in.colors.assign(d.vertex_count() * 4, 1.0f);
-    in.indices = d.indices;
-    in.hasIndices = true;
-    in.submeshes = d.submeshes;
-    return in;
-}
-
-// The triangles only: what a collider reads.
-MeshInput collision_input(const MeshData& d) {
-    MeshInput in;
-    in.positions = d.positions;
-    in.indices = d.indices;
-    in.hasIndices = true;
-    return in;
-}
-
-// Creates the mesh `id` names, or updates it in place (same id, the version grows). Returns the error, "" when it worked.
-std::string put_mesh(World& world, std::string& id, const MeshInput& in) {
-    MeshStore& store = world.meshes();
-    if (!id.empty() && store.find(id)) {
-        auto r = store.update(id, in);
-        return r.ok() ? std::string() : r.error().to_string();
-    }
-    if (store.size() >= kMaxProceduralMeshes)
-        return std::format(
-            "the scene already has {} procedural meshes, the most it keeps (hint: destroy the ones a script no longer "
-            "uses; each SplineMesh needs one, two with a collider \"mesh\", and one per piece with \"pieces\")",
-            store.size());
-    auto r = store.create(in);
-    if (!r.ok()) return r.error().to_string();
-    id = r.value();
-    return {};
-}
+using namespace spline_detail;
 
 // What a build makes, in the space of the spline's entity.
 struct Geometry {
@@ -71,6 +30,13 @@ struct Geometry {
     SplineCurve curve;
     MeshData mesh;
     std::vector<double> distance;  // per vertex, along the curve; empty for a cable
+    double rangeStart = 0.0;       // where the mesh starts along the curve, junction trims included
+};
+
+// The metres the junctions cut from the two ends of a spline.
+struct Trim {
+    double start = 0.0, end = 0.0;
+    bool operator==(const Trim&) const = default;
 };
 
 }  // namespace
@@ -113,12 +79,30 @@ struct SplineMeshSystem {
 
     // ---- the kernels
     static std::string build_geometry(World& world, SplineMeshCache::State& st, const SplineMesh& sm, const Spline& sp,
-                                      Geometry& g) {
+                                      Trim trim, Geometry& g) {
         st.waitPiece = false;
         auto opts = spline_mesh_options(sm);
         if (!opts.ok()) return opts.error().to_string();
         g.opts = std::move(opts.value());
         g.curve = build_spline_curve(sp);
+        if (trim.start > 0.0 || trim.end > 0.0) {
+            // A junction cuts the road back: the range of the kernels shrinks (a cable has no range and is not cut).
+            const double len = g.curve.length;
+            double& s0 = g.opts.kind == SplineMeshKind::Repeat ? g.opts.repeat.rangeStart : g.opts.extrude.rangeStart;
+            double& s1 = g.opts.kind == SplineMeshKind::Repeat ? g.opts.repeat.rangeEnd : g.opts.extrude.rangeEnd;
+            if (g.opts.kind != SplineMeshKind::Cable) {
+                s0 = std::max(std::clamp(s0, 0.0, len), trim.start);
+                s1 = (s1 < 0.0 ? len : std::min(s1, len)) - trim.end;
+                if (!(s1 - s0 > 1e-3))
+                    return std::format("the junctions cut {:.2f} m from the start and {:.2f} m from the end of a "
+                                       "spline that is {:.2f} m long, "
+                                       "nothing is left (hint: lower cornerRadius, or make the road longer)",
+                                       trim.start, trim.end, len);
+            }
+        }
+        g.rangeStart = g.opts.kind == SplineMeshKind::Repeat  ? g.opts.repeat.rangeStart
+                       : g.opts.kind == SplineMeshKind::Cable ? 0.0
+                                                              : g.opts.extrude.rangeStart;
         if (g.opts.kind == SplineMeshKind::Extrude) {
             auto m = spline_extrude(g.curve, g.opts.extrude, &g.distance);
             if (!m.ok()) return m.error().to_string();
@@ -142,10 +126,7 @@ struct SplineMeshSystem {
 
     // ---- entities
     static Entity new_proxy(World& world, const char* name, Entity parent) {
-        const Entity e = world.create(name);
-        world.info(e).streamedProxy = true;
-        world.set_parent(e, parent);
-        return e;
+        return new_proxy_entity(world, name, parent);
     }
 
     static void bury(SplineMeshCache& cache, SplineMeshCache::Grave g) {
@@ -174,6 +155,7 @@ struct SplineMeshSystem {
         st.meshId.clear();
         st.colliderMeshId.clear();
         st.child = kNullEntity;
+        st.pieceKind = SplineMeshCollider::None;
         st.colliderDirty = false;
     }
 
@@ -223,6 +205,75 @@ struct SplineMeshSystem {
         bury(cache, std::move(g));
     }
 
+    // segments: one static mesh collider per stretch of the curve, over the triangles whose vertices are (on average) in that stretch. A stretch
+    // whose triangles are the same as in the last build keeps its mesh (same id, same version) so physics does not rebuild its shape.
+    static std::string build_segments(World& world, SplineMeshCache& cache, SplineMeshCache::State& st,
+                                      const SplineMesh& sm, const Geometry& g) {
+        (void)sm;
+        const MeshData& m = g.mesh;
+        const std::size_t nv = m.vertex_count();
+        std::vector<double> dist = g.distance;
+        if (dist.size() != nv) {  // a cable: no distances from the kernel, so the nearest point of the curve
+            dist.resize(nv);
+            for (std::size_t v = 0; v < nv; ++v)
+                dist[v] = spline_nearest(g.curve, {m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]})
+                              .distance;
+        }
+        const double len = std::max(g.opts.collision.maxLength, g.curve.length / double(kSplineMeshMaxSegments - 1));
+        const double from = std::clamp(g.rangeStart, 0.0, g.curve.length);
+        std::vector<std::vector<std::uint32_t>> groups;  // triangles (as vertex indices), per segment
+        for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+            const double d = (dist[m.indices[t]] + dist[m.indices[t + 1]] + dist[m.indices[t + 2]]) / 3.0;
+            const std::size_t k =
+                std::size_t(std::clamp(std::floor((d - from) / len), 0.0, double(kSplineMeshMaxSegments - 1)));
+            if (groups.size() <= k) groups.resize(k + 1);
+            groups[k].insert(groups[k].end(), {m.indices[t], m.indices[t + 1], m.indices[t + 2]});
+        }
+        std::erase_if(groups, [](const std::vector<std::uint32_t>& v) { return v.empty(); });
+        drop_pieces(world, cache, st, groups.size());
+        for (std::size_t i = 0; i < groups.size(); ++i) {
+            // the vertices this segment uses, in the order of the mesh
+            std::vector<std::uint32_t> remap(nv, 0xFFFFFFFFu), used;
+            for (std::uint32_t v : groups[i])
+                if (remap[v] == 0xFFFFFFFFu) {
+                    remap[v] = 0;
+                    used.push_back(v);
+                }
+            std::sort(used.begin(), used.end());
+            for (std::size_t j = 0; j < used.size(); ++j) remap[used[j]] = std::uint32_t(j);
+            MeshInput in;
+            in.hasIndices = true;
+            for (std::uint32_t v : used)
+                in.positions.insert(in.positions.end(), m.positions.begin() + std::ptrdiff_t(v) * 3,
+                                    m.positions.begin() + std::ptrdiff_t(v) * 3 + 3);
+            for (std::uint32_t v : groups[i]) in.indices.push_back(remap[v]);
+
+            const bool fresh = i >= st.pieceEntities.size();
+            if (fresh) {
+                st.pieceEntities.push_back(kNullEntity);
+                st.pieceMeshIds.emplace_back();
+            }
+            const MeshStore::Entry* old =
+                st.pieceMeshIds[i].empty() ? nullptr : world.meshes().find(st.pieceMeshIds[i]);
+            const bool same = old && old->data.positions == in.positions && old->data.indices == in.indices;
+            if (!same) {
+                const std::string err = put_mesh(world, st.pieceMeshIds[i], in);
+                if (!err.empty()) {
+                    if (fresh) {
+                        st.pieceEntities.pop_back();
+                        st.pieceMeshIds.pop_back();
+                    }
+                    return "collider \"segments\": " + err;
+                }
+            }
+            if (!alive(world, st.pieceEntities[i])) {
+                st.pieceEntities[i] = new_proxy(world, "SplineCollider", st.child);
+                static_body(world, st.pieceEntities[i], ColliderShape3D::Mesh, st.pieceMeshIds[i]);
+            }
+        }
+        return {};
+    }
+
     static std::string build_colliders(World& world, SplineMeshCache& cache, SplineMeshCache::State& st,
                                        const SplineMesh& sm, const Geometry& g) {
         st.colliderDirty = false;
@@ -236,7 +287,9 @@ struct SplineMeshSystem {
             bury(cache, {{}, {st.colliderMeshId}});
             st.colliderMeshId.clear();
         }
-        if (want != SplineMeshCollider::Pieces) drop_pieces(world, cache, st, 0);
+        const bool kids = want == SplineMeshCollider::Pieces || want == SplineMeshCollider::Segments;
+        if (!kids || st.pieceKind != want) drop_pieces(world, cache, st, 0);  // another kind of child: start again
+        st.pieceKind = kids ? want : SplineMeshCollider::None;
         if (want == SplineMeshCollider::None) return {};
 
         if (want == SplineMeshCollider::Mesh) {
@@ -246,11 +299,11 @@ struct SplineMeshSystem {
             return {};
         }
 
+        if (want == SplineMeshCollider::Segments) return build_segments(world, cache, st, sm, g);
+
         // pieces: at most kSplineMeshMaxPieces, so a long road is cut into longer stretches rather than refused
         SplineCollisionOptions co = g.opts.collision;
-        // a cable ignores the range (it hangs between the anchors of the whole spline), so its distances start at 0
-        co.startDistance =
-            sm.kind == SplineMeshKind::Cable ? 0.0 : std::clamp(double(sm.rangeStart), 0.0, g.curve.length);
+        co.startDistance = std::clamp(g.rangeStart, 0.0, g.curve.length);
         co.maxLength = std::max(co.maxLength, g.curve.length / double(kSplineMeshMaxPieces - 1));
         auto pieces = g.distance.empty() ? spline_collision_pieces(g.curve, g.mesh, co)
                                          : spline_collision_pieces(g.curve, g.mesh, co, g.distance);
@@ -287,19 +340,22 @@ struct SplineMeshSystem {
     }
 
     // ---- one SplineMesh
-    static std::string signature(const World& world, const SplineMesh& sm, const Spline& sp) {
+    static std::string signature(const World& world, const SplineMesh& sm, const Spline& sp, Trim trim) {
         const TypeInfo* tm = World::type_of_or_null<SplineMesh>();
         const TypeInfo* ts = World::type_of_or_null<Spline>();
         (void)world;
-        return object_to_json(*tm, &sm).dump() + "|" + object_to_json(*ts, &sp).dump();
+        return object_to_json(*tm, &sm).dump() + "|" + object_to_json(*ts, &sp).dump() +
+               std::format("|{:.6f},{:.6f}", trim.start, trim.end);
     }
 
     static void rebuild(World& world, SplineMeshCache& cache, SplineMeshCache::State& st, const SplineMesh& sm,
-                        const Spline& sp, std::string sig, bool editView) {
+                        const Spline& sp, Trim trim, std::string sig, bool editView) {
         const auto t0 = std::chrono::steady_clock::now();
         st.signature = std::move(sig);  // also when the build fails: the same data is not tried again until it changes
         Geometry g;
-        std::string err = build_geometry(world, st, sm, sp, g);
+        st.trimStart = trim.start;
+        st.trimEnd = trim.end;
+        std::string err = build_geometry(world, st, sm, sp, trim, g);
         if (!err.empty()) {
             st.ownerRevision = world.entity_revision(st.owner);
             st.splineRevision = world.entity_revision(st.spline);
@@ -371,15 +427,20 @@ struct SplineMeshSystem {
         const bool broken = !st.meshId.empty() && (!alive(world, st.child) || !world.meshes().find(st.meshId)) &&
                             !(st.failed && unchanged);
         const bool retry = st.failed && st.waitPiece && unchanged && world.meshes().find(sm.piece) != nullptr;
+        Trim trim;
+        cache.trim_of(st.spline, trim.start, trim.end);
+        const bool trimmed = trim.start != st.trimStart || trim.end != st.trimEnd;  // a junction moved
         bool quiet = true;
-        if (broken || retry || st.signature.empty() || !unchanged) {
-            std::string sig = signature(world, sm, *sp);
+        if (broken || retry || trimmed || st.signature.empty() || !unchanged) {
+            std::string sig = signature(world, sm, *sp, trim);
             if (broken || retry || sig != st.signature) {
-                rebuild(world, cache, st, sm, *sp, std::move(sig), editView);
+                rebuild(world, cache, st, sm, *sp, trim, std::move(sig), editView);
                 quiet = false;
             } else {
                 st.ownerRevision = orev;
                 st.splineRevision = srev;
+                st.trimStart = trim.start;
+                st.trimEnd = trim.end;
             }
         }
         // The colliders the edit view held back: when the edits stop, or now and then while they go on.
@@ -387,7 +448,7 @@ struct SplineMeshSystem {
             (quiet || cache.calls_ - st.lastColliderCall >= std::uint64_t(kSplineMeshColliderEvery))) {
             if (quiet || editView) {
                 Geometry g;
-                const std::string err = build_geometry(world, st, sm, *sp, g);
+                const std::string err = build_geometry(world, st, sm, *sp, trim, g);
                 if (err.empty()) {
                     const std::string cerr = build_colliders(world, cache, st, sm, g);
                     if (!cerr.empty()) set_error(st, cerr);
@@ -408,6 +469,19 @@ const SplineMeshCache::State* SplineMeshCache::find(Entity owner) const {
     return nullptr;
 }
 
+const SplineJunctionState* SplineMeshCache::find_junction(Entity owner) const {
+    for (const SplineJunctionState& j : junctions_)
+        if (j.owner == owner) return &j;
+    return nullptr;
+}
+
+void SplineMeshCache::trim_of(Entity spline, double& start, double& end) const {
+    start = end = 0.0;
+    for (const SplineJunctionState& j : junctions_)
+        for (const SplineJunctionState::ArmTrim& a : j.trims)
+            if (a.spline == spline) (a.atEnd ? end : start) += a.trim;
+}
+
 int SplineMeshCache::total_rebuilds() const {
     int n = 0;
     for (const State& s : states_) n += s.rebuilds;
@@ -416,6 +490,7 @@ int SplineMeshCache::total_rebuilds() const {
 
 void SplineMeshCache::clear() {
     states_.clear();
+    junctions_.clear();
     graves_.clear();
     calls_ = 0;
 }
@@ -425,6 +500,7 @@ void update_spline_meshes(World& world, SplineMeshCache& cache, bool editView) {
     if (!type || !World::type_of_or_null<MeshRenderer>())
         return;  // not in this player (the playable profile has no 3D meshes)
     ++cache.calls_;
+    update_spline_junctions(world, cache);  // first: the trims the roads below are built with
     if (cache.states_.empty() && cache.graves_.empty() && world.count(type) == 0) return;
     SplineMeshSystem::reap(world, cache);
 
