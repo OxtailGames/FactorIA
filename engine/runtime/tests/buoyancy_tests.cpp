@@ -9,11 +9,13 @@
 #include <numbers>
 #include <string>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/physics/physics.h"
 #include "fa/runtime/buoyancy.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/scene/water.h"
 
 using namespace fa;
@@ -309,7 +311,7 @@ TEST_CASE("buoyancy: an unreadable model warns once per path and is read again w
     CHECK(at(30, 0));
     CHECK(buoyancy_warnings(seq, "pond.gltf") == 1);
     // The file appears (20 x 10 m): the next look, within 60 updates, reads it and the footprint shrinks. The file time must differ
-    // from the one of a missing file (0), which any real time does.
+    // from the one of a missing file (-1, what fs::modified_time answers), which any real time does.
     p.put("pond.gltf",
           R"({ "asset": { "version": "2.0" }, "scene": 0, "scenes": [ { "nodes": [0] } ], "nodes": [ { "mesh": 0 } ],
       "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 } } ] } ],
@@ -322,4 +324,32 @@ TEST_CASE("buoyancy: an unreadable model warns once per path and is read again w
     CHECK_FALSE(at(0, 8));
     CHECK(buoyancy_warnings(seq, "pond.gltf") == 1);
     e.shutdown();
+}
+
+TEST_CASE("playable profile: the spline meshes and the buoyancy are never looked at") {
+    if (kFeaturesFixed) return;  // a tree built with a fixed profile cannot switch it
+    const std::string sceneText = R"({ "format": "factoria.scene/1", "entities": [
+      { "id": "thing", "components": { "Transform": {} } } ] })";
+    {
+        TempProject p(sceneText);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+        e.step(30);
+        CHECK(e.runtime_impl().splineMeshes.calls() >
+              0);  // the full player looks every step: the check below means something
+        e.shutdown();
+    }
+    REQUIRE(set_player_features(FeatureSet::playable()));
+    {
+        TempProject p(sceneText);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+        e.step(30);
+        CHECK(e.runtime_impl().splineMeshes.calls() == 0);  // Mesh3D is not in the small player
+        CHECK(e.runtime_impl().buoyancy.floating() == 0);
+        e.shutdown();
+    }
+    set_player_features(FeatureSet::full());
 }

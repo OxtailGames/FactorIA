@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 
 #include "authoring_internal.h"
 #include "fa/core/capability.h"
@@ -166,6 +167,7 @@ Json restore_args(const TerrainSplineEntry& e, const std::string& terrainId) {
                            {"paintStrength", double(p.paintStrength)},
                            {"priority", int(p.priority)}});
     if (p.paintLayer >= 0) a["paintLayer"] = p.paintLayer;
+    if (p.clearFoliage) a["clearFoliage"] = true;
     return a;
 }
 
@@ -257,6 +259,8 @@ Json do_river(Engine::Impl& I, const Json& a) {
             carveArgs["falloff"] = a["falloff"];
         else if (before)
             carveArgs["falloff"] = double(before->params.falloff);
+        if (before && before->params.clearFoliage)
+            carveArgs["clearFoliage"] = true;  // the bed keeps clearing what it cleared
         if (save) carveArgs["save"] = true;
         if (a.contains("layer") && !a["layer"].is_null()) carveArgs["paintLayer"] = a["layer"];
         // Everything the carve can refuse is found before the first change.
@@ -497,12 +501,15 @@ void register_water_commands_authoring(Engine& engine, Engine::Impl& I) {
          "terrain files now. Result: {water, spline, created, updated, carved, terrain?, carve? {changedSamples, "
          "paintedTexels, modifiers}, warnings? (height samples cut by the terrain's range), createdFiles? (splat maps "
          "made "
-         "for `layer`), saved? (files written), unsavedTerrain?, note? (no Terrain: nothing carved), widthScale, "
-         "flowSpeed, "
-         "surface, undo}. `undo` is a list of command lines to run in order: a new river is destroyed and its new bed "
+         "for `layer`), saved? (files written), unsavedTerrain? (true while the changed terrain files are not on "
+         "disk), note? (no Terrain: nothing carved), widthScale, flowSpeed, surface (a reminder where the water "
+         "surface is: the height of the curve), undo}. `undo` is a list of command lines to run in order: a new river "
+         "is destroyed and its new bed "
          "modifier removed; an update puts the old Water fields back and gives the previous bed modifier back (a "
          "modifier "
-         "that existed before the call is restored, never removed; foliage it had cleared is not brought back).",
+         "that existed before the call is restored, never removed; foliage it had cleared is not brought back). With "
+         "`save` true the undo restores the terrain in memory only, not on disk: run terrain.save (or save the scene) "
+         "after it.",
          parse_schema(R"({"type":"object","properties":{
            "spline":{"type":"string","description":"Entity id of the Spline (the river centreline) the water follows."},
            "terrain":{"type":"string","description":"Entity id of the Terrain to carve (default: the only Terrain of the scene)."},
@@ -541,7 +548,7 @@ void register_water_commands_authoring(Engine& engine, Engine::Impl& I) {
          "Water.waveHeight, waveLength, waveDirection, choppiness (a lake is calm by default: waveHeight 0.4); `water` "
          "is "
          "an object of any other Water fields. water.sample over the lake answers the surface height and depth. Undo: "
-         "scene.destroy the water entity.",
+         "run the lines of `undo` (they destroy a new lake and put an updated one's old fields and Transform back).",
          parse_schema(R"({"type":"object","properties":{
            "position":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":3,"description":"Centre [x, z] or [x, y, z] in world metres."},
            "size":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"Extent [x, z] in metres (default [100, 100])."},
@@ -576,8 +583,8 @@ void register_water_commands_authoring(Engine& engine, Engine::Impl& I) {
          "above "
          "`level`: put a Terrain or meshes there. Lakes and rivers are separate Waters; where several cover a point "
          "the "
-         "lowest surface above it wins. Only the fields you pass change on an update. Undo: scene.destroy the water "
-         "entity.",
+         "lowest surface above it wins. Only the fields you pass change on an update. Undo: run the lines of `undo` "
+         "(they destroy a new ocean and put an updated one's old fields and height back).",
          parse_schema(R"({"type":"object","properties":{
            "level":{"type":"number","description":"World height of the still sea (default 0)."},
            "windSpeed":{"type":"number","description":"m/s; negative = the scene wind (default 10)."},

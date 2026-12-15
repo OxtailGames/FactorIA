@@ -793,8 +793,11 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             if (const SplineJunction* sj = world_.get<SplineJunction>(e))
                 world_problems("SplineJunction", spline_junction_problems(*sj));
         }
-        if (const Water* wa = world_.get<Water>(e)) world_problems("Water", water_problems(*wa));
-        if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
+        // A Water is a Mesh3D component and a Buoyancy a Physics3D one: the small player has neither (and not their checks).
+        if (feature_on(player_features(), Feature::Mesh3D))
+            if (const Water* wa = world_.get<Water>(e)) world_problems("Water", water_problems(*wa));
+        if (feature_on(player_features(), Feature::Physics3D))
+            if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));
         if (const Camera* cam = world_.get<Camera>(e)) {

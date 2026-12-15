@@ -102,6 +102,8 @@ public:
     const State* find(Entity owner) const;
     const SplineJunctionState* find_junction(Entity owner) const;
     int total_rebuilds() const;
+    // How many times update_spline_meshes has looked at the world (0 in a player without Mesh3D, which never calls it).
+    std::uint64_t calls() const { return calls_; }
     // Forgets everything (a world that was cleared released its entities and meshes itself).
     void clear();
 

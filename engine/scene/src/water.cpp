@@ -568,8 +568,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                 "CharacterController3D; not triggers) leave ripples that bend the water's normal near them: a splash "
                 "at a crossing, stronger the faster the body goes, and a wake while it moves through the surface. "
                 "Only the picture changes: water.sample, Buoyancy and the physics do not see the ripples. The ripples "
-                "live in a 32 m square around the camera and are not drawn on the graphics presets without "
-                "waterDepth (low). false = this surface takes none.")
+                "live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F, "
+                "nor at the low graphics preset (it has no waterDepth). false = this surface takes none.")
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
             .field("receiveShadows", &Water::receiveShadows,
