@@ -30,7 +30,7 @@ TEST_CASE("scaffold: templates are listed with descriptions") {
 }
 
 TEST_CASE("scaffold: every template produces a valid project") {
-    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
+    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d", "diorama"}) {
         CAPTURE(tpl);
         testing::TempDir tmp;
         std::string dir = tmp.sub("My Cool Game");  // quotes are not valid in Windows paths; the name keeps them
@@ -134,7 +134,7 @@ TEST_CASE("scaffold: a fresh project passes structural validation") {
 }
 
 TEST_CASE("scaffold: a fresh project's scenes load") {
-    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
+    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d", "diorama"}) {
         CAPTURE(tpl);
         testing::TempDir tmp;
         REQUIRE(create_project(tmp.sub("game"), tpl).ok());

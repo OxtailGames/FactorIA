@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-#include "billboard.h"
+#include "fa/render/billboard.h"
 #include "fa/core/image.h"
 
 using namespace fa;
@@ -31,8 +31,8 @@ TEST_CASE("billboard: spherical faces the camera's plane, with the size and the 
     const Mat4 entity = Mat4::translate({0, 0, -5});
     const BillboardView cam = view_of(0, 0);
     const Mat4 m = billboard_model(BillboardMode::Spherical, entity, {2, 3}, {0.5f, 0.0f}, cam);
-    CHECK(near(m.transform_point({0, 0, 0}), {-1, 0, -5}));  // the bottom-left corner
-    CHECK(near(m.transform_point({1, 1, 0}), {1, 3, -5}));   // the top-right corner
+    CHECK(near(m.transform_point({0, 0, 0}), {-1, 0, -5}));    // the bottom-left corner
+    CHECK(near(m.transform_point({1, 1, 0}), {1, 3, -5}));     // the top-right corner
     CHECK(near(m.transform_point({0.5f, 0, 0}), {0, 0, -5}));  // the pivot is the entity's position
     CHECK(near(m.transform_dir({0, 0, 1}), {0, 0, 1}));
 
@@ -97,7 +97,8 @@ TEST_CASE("billboard: the quad is sized by Sprite.size, else by the region and p
     CHECK(billboard_base_size({0, 0}, 64, 128, 100).x == doctest::Approx(0.64f));
     CHECK(billboard_base_size({0, 0}, 64, 128, 100).y == doctest::Approx(1.28f));
     CHECK(billboard_base_size({0, 0}, 64, 128, 32).y == doctest::Approx(4.0f));
-    CHECK(billboard_base_size({0, 5}, 64, 128, 100).x == doctest::Approx(0.64f));  // one side set, the other from the region
+    CHECK(billboard_base_size({0, 5}, 64, 128, 100).x ==
+          doctest::Approx(0.64f));  // one side set, the other from the region
 }
 
 namespace {
@@ -165,8 +166,8 @@ void write_halves(const char* path) {
     REQUIRE(save_png(img, path).ok());
 }
 
-Entity add_billboard(World& w, const char* texture, Vec3 pos, Vec2 size, BillboardMode mode, Color color = Color{1, 1, 1, 1},
-                     bool unlit = true) {
+Entity add_billboard(World& w, const char* texture, Vec3 pos, Vec2 size, BillboardMode mode,
+                     Color color = Color{1, 1, 1, 1}, bool unlit = true) {
     Entity e = make(w, "billboard", pos);
     auto& s = w.add<Sprite>(e);
     s.texture = texture;
@@ -237,7 +238,8 @@ TEST_CASE("billboard: the alpha cutout leaves the corners of the quad empty; ble
     write_disc("assets/bb_disc.png", true);
     World w;
     add_camera(w, {0, 1, 6}, {0, 1, 0});
-    const Entity e = add_billboard(w, "assets/bb_disc.png", {0, 1, 0}, {4, 4}, BillboardMode::Spherical, Color{1, 0, 0, 1});
+    const Entity e =
+        add_billboard(w, "assets/bb_disc.png", {0, 1, 0}, {4, 4}, BillboardMode::Spherical, Color{1, 0, 0, 1});
     const Image once = g.render(w);
     CHECK(is_red(once.pixel(160, 90)));
     CHECK(is_black(once.pixel(160 + 46, 90 - 46)));  // inside the quad, outside the disc
@@ -308,8 +310,8 @@ TEST_CASE("billboard: the sun lights the face it shines on and not the one turne
         add_sun(w, sunRotation, false);
         return mean_luma(g.render(w), 120, 70, 200, 110);
     };
-    const float facing = render_with({0, 0, 0});    // shines along -Z onto the +Z face the camera sees
-    const float away = render_with({0, 180, 0});    // shines along +Z onto its back
+    const float facing = render_with({0, 0, 0});  // shines along -Z onto the +Z face the camera sees
+    const float away = render_with({0, 180, 0});  // shines along +Z onto its back
     CHECK(facing > away + 0.3f);
 }
 
@@ -335,7 +337,8 @@ TEST_CASE("billboard: the sprite casts a shadow with the shape of its alpha") {
         m.mesh = "plane";
         m.color = Color{0.8f, 0.8f, 0.8f, 1};
         // A flat sprite (mode none, turned to lie down) floating over the ground: its shadow falls beside it, in plain view of the camera.
-        const Entity sprite = add_billboard(w, texture, {0, 2.5f, 0}, {1.5f, 1.5f}, BillboardMode::None, Color{1, 0, 0, 1});
+        const Entity sprite =
+            add_billboard(w, texture, {0, 2.5f, 0}, {1.5f, 1.5f}, BillboardMode::None, Color{1, 0, 0, 1});
         w.get<Transform>(sprite)->rotation = {-90, 0, 0};
         add_sun(w, {-45, 0, 0}, true);
         const Image withShadow = g.render(w);
@@ -357,6 +360,87 @@ TEST_CASE("billboard: the sprite casts a shadow with the shape of its alpha") {
     CHECK(ratio < 0.8f);
 }
 
+// A cylindrical billboard that casts and receives shadows under a sun (the diorama case): its shadow on the ground has the shape of its alpha, and
+// the sprite does not shadow itself (no dark stripes of shadow acne on its lit face).
+TEST_CASE(
+    "billboard: a cylindrical sprite that casts and receives shadows has an alpha-shaped ground shadow and no acne") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("cascadedShadows")) {
+        MESSAGE("cascadedShadows is not supported on this GPU: the test did not run");
+        return;
+    }
+    write_disc("assets/bb_disc.png", true, 64);
+    write_disc("assets/bb_full.png", false, 64);
+    // The sprite's own picture (a box well inside the disc around its centre, which sits at the middle of the frame) and the rest.
+    constexpr int kX0 = 152, kX1 = 168, kY0 = 86, kY1 = 94;
+    struct Out {
+        Image with, without;
+    };
+    auto render_pair = [&](const char* texture) {
+        World w;
+        add_camera(w, {0, 9, 3},
+                   {0, 1, 0});  // steeply down: the sprite is a thin strip, the shadow behind it is in plain view
+        w.settings().ambientLight = Color{0.1f, 0.1f, 0.1f, 1};
+        w.settings().shadowCascades = 1;
+        w.settings().shadowDistance = 40;
+        Entity ground = make(w, "ground", {0, 0, 0});
+        w.get<Transform>(ground)->scale = {14, 1, 14};
+        auto& m = w.add<MeshRenderer>(ground);
+        m.mesh = "plane";
+        m.color = Color{0.8f, 0.8f, 0.8f, 1};
+        // The sun shines from behind the camera toward -Z: the sprite's front is lit and its shadow falls behind it on the ground.
+        const Entity sprite =
+            add_billboard(w, texture, {0, 1, 0}, {2, 2}, BillboardMode::Cylindrical, Color{1, 0.4f, 0.3f, 1}, false);
+        REQUIRE(w.get<Billboard>(sprite)->castShadows);
+        REQUIRE(w.get<Billboard>(sprite)->receiveShadows);
+        add_sun(w, {-45, 0, 0}, true);
+        Out o;
+        o.with = g.render(w);
+        w.get<Billboard>(sprite)->castShadows = false;
+        o.without = g.render(w);
+        return o;
+    };
+    const Out disc = render_pair("assets/bb_disc.png");
+    const Out full = render_pair("assets/bb_full.png");
+
+    // No acne: the face of the sprite is drawn the same with its own shadow pass as without it, and it is lit evenly.
+    for (const Out* o : {&disc, &full}) {
+        int changed = 0;
+        float lo = 1e9f, hi = -1.0f;
+        for (int y = kY0; y < kY1; ++y)
+            for (int x = kX0; x < kX1; ++x) {
+                const Color a = o->with.pixel(x, y), b = o->without.pixel(x, y);
+                if (std::fabs(a.r - b.r) > 0.04f || std::fabs(a.g - b.g) > 0.04f || std::fabs(a.b - b.b) > 0.04f)
+                    ++changed;
+                lo = std::min(lo, luma(a));
+                hi = std::max(hi, luma(a));
+            }
+        CHECK(changed == 0);
+        CHECK(hi > 0.15f);       // the sun lights it
+        CHECK(lo > hi * 0.85f);  // no dark stripes across the face
+    }
+
+    // The ground shadow: the pixels the shadow darkens (the sprite's own face is the same with and without it, checked above).
+    auto shadow_pixels = [&](const Out& o) {
+        int n = 0;
+        for (int y = 0; y < o.with.height; ++y)
+            for (int x = 0; x < o.with.width; ++x) {
+                const Color a = o.with.pixel(x, y), b = o.without.pixel(x, y);
+                if (std::fabs(a.r - b.r) > 0.08f || std::fabs(a.g - b.g) > 0.08f || std::fabs(a.b - b.b) > 0.08f) ++n;
+            }
+        return n;
+    };
+    const int discShadow = shadow_pixels(disc), fullShadow = shadow_pixels(full);
+    const float ratio = float(discShadow) / float(std::max(fullShadow, 1));
+    MESSAGE("ground shadow pixels: disc ", discShadow, ", full ", fullShadow, ", ratio ", ratio);
+    CHECK(fullShadow > 100);
+    CHECK(discShadow > 60);
+    CHECK(ratio >
+          0.45f);  // a disc of 0.88 of the square covers 0.61 of it (a little more shows: the edge of a shadow is soft)
+    CHECK(ratio < 0.92f);
+}
+
 TEST_CASE("billboard: the same scene draws the same picture twice") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -364,9 +448,12 @@ TEST_CASE("billboard: the same scene draws the same picture twice") {
     auto scene = [&](World& w) {
         add_camera(w, {1, 2, 6}, {0, 1, 0});
         w.settings().ambientLight = Color{0.1f, 0.1f, 0.1f, 1};
-        add_billboard(w, "assets/bb_disc.png", {0, 1, 0}, {2, 2}, BillboardMode::Cylindrical, Color{1, 0.5f, 0.2f, 1}, false);
-        add_billboard(w, "assets/bb_disc.png", {1.5f, 1, -1}, {2, 2}, BillboardMode::Spherical, Color{0.2f, 1, 0.2f, 1}, false);
-        add_billboard(w, "assets/bb_disc.png", {-1.5f, 1, -1}, {2, 2}, BillboardMode::None, Color{0.2f, 0.4f, 1, 1}, false);
+        add_billboard(w, "assets/bb_disc.png", {0, 1, 0}, {2, 2}, BillboardMode::Cylindrical, Color{1, 0.5f, 0.2f, 1},
+                      false);
+        add_billboard(w, "assets/bb_disc.png", {1.5f, 1, -1}, {2, 2}, BillboardMode::Spherical, Color{0.2f, 1, 0.2f, 1},
+                      false);
+        add_billboard(w, "assets/bb_disc.png", {-1.5f, 1, -1}, {2, 2}, BillboardMode::None, Color{0.2f, 0.4f, 1, 1},
+                      false);
         add_sun(w, {-40, 20, 0}, false);
     };
     World a, b;

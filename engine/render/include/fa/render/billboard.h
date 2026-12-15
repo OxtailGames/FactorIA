@@ -19,7 +19,8 @@ struct BillboardView {
 };
 
 // The world size of a Billboard's quad before the entity's scale: Sprite.size, else the region in pixels (the whole texture when the region
-// has no size) divided by pixelsPerUnit. {0, 0} when there is nothing to size it with (a solid sprite with no size).
+// has no size) divided by pixelsPerUnit. A solid sprite (no texture) with no size is passed a 1 x 1 region by the renderer, so it is
+// 1 / pixelsPerUnit meters wide (a speck at the default 100): set Sprite.size.
 inline Vec2 billboard_base_size(const Vec2& spriteSize, float regionW, float regionH, float pixelsPerUnit) {
     if (spriteSize.x > 0.0f && spriteSize.y > 0.0f) return spriteSize;
     const float ppu = pixelsPerUnit > 0.0f ? pixelsPerUnit : 100.0f;
@@ -60,7 +61,9 @@ inline BillboardAxes billboard_axes(BillboardMode mode, const Mat4& entity, cons
     // Cylindrical: stand on world Y and face the camera's side.
     Vec3 flat{back.x, 0.0f, back.z};
     if (length(flat) < 1e-4f) {
-        const float sign = back.y > 0.0f ? -1.0f : 1.0f;  // looking down: the camera's up points where the view goes; looking up: the opposite
+        const float sign =
+            back.y > 0.0f ? -1.0f
+                          : 1.0f;  // looking down: the camera's up points where the view goes; looking up: the opposite
         flat = {camUp.x * sign, 0.0f, camUp.z * sign};
     }
     a.normal = unit(flat, {0, 0, 1});

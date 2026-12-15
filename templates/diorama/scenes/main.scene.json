@@ -1,0 +1,289 @@
+{
+  "format": "factoria.scene/1",
+  "settings": {
+    "ambientLight": [0.42, 0.45, 0.55, 1],
+    "skyColor": [0.55, 0.72, 0.9, 1],
+    "horizonColor": [0.85, 0.9, 0.95, 1],
+    "shadowCascades": 2,
+    "shadowDistance": 30
+  },
+  "entities": [
+    {
+      "id": "camera",
+      "name": "Main Camera",
+      "components": {
+        "Transform": {
+          "position": [0, 8.5, 8.5],
+          "rotation": [-45, 0, 0]
+        },
+        "Camera": {
+          "projection": "perspective",
+          "fov": 28,
+          "nearPlane": 0.5,
+          "farPlane": 60,
+          "primary": true
+        },
+        "PostProcess": {
+          "depthOfFieldEnabled": true,
+          "depthOfFieldMode": "tiltShift",
+          "depthOfFieldTiltCenter": 0.55,
+          "depthOfFieldTiltBand": 0.12,
+          "depthOfFieldTiltFalloff": 0.3,
+          "depthOfFieldFarBlur": 10
+        }
+      }
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": {
+        "Transform": {
+          "position": [0, 10, 0],
+          "rotation": [-50, 35, 0]
+        },
+        "Light": {
+          "type": "directional",
+          "intensity": 2.2,
+          "color": [1, 0.95, 0.85, 1],
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "clock",
+      "name": "Time of day",
+      "components": {
+        "TimeOfDay": {
+          "time": 15.5,
+          "dayLength": 240,
+          "latitude": 40,
+          "sun": "sun"
+        }
+      }
+    },
+    {
+      "id": "base",
+      "name": "Base",
+      "components": {
+        "Transform": {
+          "position": [0, -0.9, 0],
+          "scale": [13, 0.6, 9]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.36, 0.25, 0.17, 1],
+          "roughness": 0.95
+        }
+      }
+    },
+    {
+      "id": "ground",
+      "name": "Grass",
+      "components": {
+        "Transform": {
+          "position": [0, -0.3, 0],
+          "scale": [12.4, 0.6, 8.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.34, 0.6, 0.27, 1],
+          "roughness": 0.95
+        }
+      }
+    },
+    {
+      "id": "path",
+      "name": "Path",
+      "components": {
+        "Transform": {
+          "position": [0, 0.01, 1.2],
+          "scale": [12.4, 0.04, 1.6]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.78, 0.68, 0.5, 1],
+          "roughness": 0.95
+        }
+      }
+    },
+    {
+      "id": "pond",
+      "name": "Pond",
+      "components": {
+        "Transform": {
+          "position": [-3.6, 0.01, -1.6],
+          "scale": [2.6, 0.04, 2]
+        },
+        "MeshRenderer": {
+          "mesh": "cylinder",
+          "color": [0.3, 0.55, 0.8, 1],
+          "roughness": 0.2
+        }
+      }
+    },
+    {
+      "id": "rock_a",
+      "name": "Rock",
+      "components": {
+        "Transform": {
+          "position": [3.4, 0.25, -2.2],
+          "scale": [0.8, 0.5, 0.7],
+          "rotation": [0, 25, 0]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.55, 0.58, 1],
+          "roughness": 0.9
+        }
+      }
+    },
+    {
+      "id": "rock_b",
+      "name": "Rock small",
+      "components": {
+        "Transform": {
+          "position": [4.1, 0.15, -1.7],
+          "scale": [0.45, 0.3, 0.4],
+          "rotation": [0, -15, 0]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.62, 0.62, 0.65, 1],
+          "roughness": 0.9
+        }
+      }
+    },
+    {
+      "id": "house",
+      "name": "House",
+      "components": {
+        "Transform": {
+          "position": [2.2, 0.0, -2.2]
+        },
+        "Sprite": {
+          "texture": "assets/house.png",
+          "size": [2.4, 2.4],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": false
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    },
+    {
+      "id": "tree_a",
+      "name": "Tree",
+      "components": {
+        "Transform": {
+          "position": [-1.8, 0.0, -2.6]
+        },
+        "Sprite": {
+          "texture": "assets/tree.png",
+          "size": [1.5, 2.1],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": false
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    },
+    {
+      "id": "tree_b",
+      "name": "Tree",
+      "components": {
+        "Transform": {
+          "position": [-5.0, 0.0, 0.4]
+        },
+        "Sprite": {
+          "texture": "assets/tree.png",
+          "size": [1.3, 1.82],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": true
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    },
+    {
+      "id": "tree_c",
+      "name": "Tree",
+      "components": {
+        "Transform": {
+          "position": [5.2, 0.0, 2.4]
+        },
+        "Sprite": {
+          "texture": "assets/tree.png",
+          "size": [1.6, 2.24],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": false
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    },
+    {
+      "id": "lamp",
+      "name": "Lamp",
+      "components": {
+        "Transform": {
+          "position": [-0.8, 0.0, 0.6]
+        },
+        "Sprite": {
+          "texture": "assets/lamp.png",
+          "size": [0.42, 1.4],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": false
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    },
+    {
+      "id": "hero",
+      "name": "Hero",
+      "components": {
+        "Transform": {
+          "position": [0.8, 0.0, 1.2]
+        },
+        "Sprite": {
+          "texture": "assets/hero.png",
+          "size": [0.9, 1.5],
+          "pivot": [0.5, 0],
+          "pixelArt": true,
+          "flipX": false
+        },
+        "Billboard": {
+          "mode": "cylindrical",
+          "alphaCutoff": 0.5,
+          "castShadows": true,
+          "receiveShadows": true
+        }
+      }
+    }
+  ]
+}

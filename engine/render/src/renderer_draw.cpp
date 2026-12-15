@@ -1,5 +1,5 @@
 // Renderer::Impl, part 3: draw_view_job and draw_job, the passes of one frame's jobs.
-#include "billboard.h"
+#include "fa/render/billboard.h"
 #include "color_space.h"
 #include "light_clusters.h"
 #include "light_layers.h"

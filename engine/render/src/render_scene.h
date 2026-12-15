@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "fa/scene/world.h"
-#include "billboard.h"
+#include "fa/render/billboard.h"
 #include "mesh_batch.h"
 
 namespace fa::render {

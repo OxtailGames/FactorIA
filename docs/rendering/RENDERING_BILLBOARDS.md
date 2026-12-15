@@ -44,6 +44,11 @@ cylindrical billboard seen from straight above or below keeps the horizontal dir
   sprite's `emissive` and `emissiveIntensity` add light of their own. `Billboard.unlit: true` draws the picture as it is, whatever the lights.
 - **Shadows.** `castShadows` (default true) makes the sprite a shadow caster with the shape of its alpha, in every shadow of the scene (sun, spot, point);
   `receiveShadows` (default true) lets the shadows of other objects fall on it.
+- **The shadow follows the quad that draws.** In `spherical` and `cylindrical` mode the shadow comes from the quad turned toward the camera that
+  draws the frame, not from a fixed one: it changes as the camera moves, and it thins to a line when the sun is side-on to that quad (the sun in the
+  plane of the picture). For a shadow that does not change with the camera use `mode: "none"` (a fixed facing, turned by the entity's own rotation), or
+  `castShadows: false` on the sprite and a flat mesh under it as a blob shadow. The sprite does not shadow itself in a stripe pattern (the shadow
+  pass leaves its own picture lit), but a shadow of another object falls on it as on any surface.
 - A billboard has no lightmap and does not receive baked or realtime global illumination.
 
 ## What is not used
@@ -60,4 +65,7 @@ Each distinct picture rectangle, flip combination and cutoff is one cached quad;
 each frame once) draws the extra ones with the whole texture and warns once in the log.
 
 A billboard faces the camera that draws it: with several cameras (a mirror, a render target, a split screen) each sees it turned towards itself. The
-ray tracing scene and the probe captures place the quad without a camera: facing +Z in the two camera modes, as the Transform puts it in `none`.
+probe captures and the ray tracing scene go through the same placement with the camera of their own job, so a billboard there is turned the same way:
+a probe capture draws each of its six faces with that face's camera (the quad is turned to each face's direction, not to the probe), and the ray
+tracing scene is collected once per frame from the main camera's items, so a billboard in it faces the main camera. A `Billboard` with no `Sprite.size` and no picture is `1 / pixelsPerUnit` meters wide
+and tall (a speck at the default 100): give a solid sprite a `Sprite.size`. A picture with no `Sprite.size` is its pixels divided by `pixelsPerUnit`.

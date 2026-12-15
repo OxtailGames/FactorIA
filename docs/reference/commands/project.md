@@ -199,7 +199,7 @@ Creates `dir` (relative to the server's working directory unless absolute) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `dir` | string | yes | Target folder (created; must be empty or new). With a project open, a caller that may not write anywhere (an agent, an MCP client) gives a folder inside the project, relative to it; the command line may name any folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, retro-2d or retro-3d (see project.templates). Default 2d-empty; not together with `example`. |
+| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`. |
 | `example` | string | no | Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`. |
 | `name` | string | no | Display name (default: folder name; an example keeps its own unless given). |
 | `id` | string | no | Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given). |

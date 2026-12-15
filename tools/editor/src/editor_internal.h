@@ -52,6 +52,7 @@
 #include "fa/mcp/http_server.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
+#include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/light_probes.h"
@@ -210,6 +211,16 @@ std::vector<PickOutline> pick_outlines(const World& w, Entity e, const PickBound
 Vec2 pick_origin(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
 // `point` is world xy for world-space entities and a design pixel for screen-space ones. On a hit, *layerOut gets the layer.
 bool pick_hit(const World& w, Entity e, const PickBounds& b, Vec2 point, Vec2 designSize, int* layerOut = nullptr);
+
+// M109: a Sprite with a Billboard is a quad in the 3D scene, turned toward the camera that draws it, so in a perspective view it is picked and
+// outlined by that quad, not by the 2D footprint. `view` is the drawing camera (billboard_view_of). False when the entity has no
+// world-space Billboard sprite the renderer would draw. The corners are bottom-left, bottom-right, top-right, top-left, as the renderer
+// places them (fa/render/billboard.h).
+BillboardView billboard_view_of(const World& w, Entity camera);
+bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, const BillboardView& view,
+                    std::array<Vec3, 4>& corners);
+// The ray's distance to the quad (both sides hit); false for a miss.
+bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
 
 class Editor {
 public:
