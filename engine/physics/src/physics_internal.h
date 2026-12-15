@@ -329,6 +329,8 @@ public:
     std::string broadphase_problems(bool checkBalance = true) const;
     void apply_impulse(World& world, Entity e, Vec3 impulse);
     void apply_force(World& world, Entity e, Vec3 force);
+    void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
+    void apply_torque(World& world, Entity e, Vec3 torque);
     void set_velocity(World& world, Entity e, Vec3 velocity);
     bool has_body(Entity e) const { return index_.count(e.bits()) != 0; }
     // Character controller: moves the capsule by `delta` with move-and-slide (see physics3d_character.cpp).
@@ -421,6 +423,7 @@ private:
         Vec3 center;           // collider center (world)
         Vec3 vel;
         Vec3 force;
+        Vec3 torque;  // N*m about the centre, world axes; applied (and cleared) by the next step like `force`
         Vec3 angVel, lastAngVel;  // deg/s
         bool rollWithMotion = true;
         Vec3 pendingCarry;                  // displacement of a teleported static/kinematic body, applied to its riders

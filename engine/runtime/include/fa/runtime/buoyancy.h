@@ -1,0 +1,65 @@
+// The buoyancy system (M109, docs/WATER_PHYSICS.md): floats every enabled entity that has a Buoyancy and a dynamic RigidBody3D on the Water
+// components (fa/scene/water.h). The engine calls update() once per fixed step, right before physics.step(), so the forces it applies are
+// the ones the step integrates and the waves it reads are the ones of the engine clock. It is a pure function of the World (components, the
+// clock, the bodies' state) and of the order of the entities (sorted by id, never by hash or address): a replay floats the same bit for bit.
+//
+// What it does for each body (the details and the numbers are in docs/WATER_PHYSICS.md):
+//   * the float points: Buoyancy.points (local offsets), or the points derived from the Collider3D (box and capsule: the four bottom corners of
+//     the bounding box; sphere: its bottom pole; convex and mesh: the four bottom corners of the model's bounding box);
+//   * for each point the water under it (water_sample_at through the one WaterCache of this system, whose `meshBounds` reads models so a Water
+//     of shape mesh covers its real footprint), its depth below the surface and the submerged fraction depth / draft (clamped to 0..1);
+//   * an upward force at that point, waterDensity * g * (volume / points) * fraction * buoyancyScale, with g the scene's gravity: the body
+//     rights itself and rolls with the waves (Physics::apply_force_at_point); the lift of a body never exceeds kBuoyancyMaxLift times its
+//     weight;
+//   * drag against the water's velocity (the current times flowForce) and the body's spin, only while a point is submerged, scaled by the
+//     submerged share of the points and kept stable at any step length (the factor never passes kBuoyancyMaxDragStep of the step).
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "fa/core/math.h"
+#include "fa/physics/physics.h"
+#include "fa/scene/water.h"
+#include "fa/scene/world.h"
+
+namespace fa {
+
+// The most a body's total lift can be, as a multiple of its weight (mass * g): a tiny body in a dense sea cannot explode the solver.
+inline constexpr float kBuoyancyMaxLift = 50.0f;
+// The drag of a step removes at most this share of the relative velocity (so a drag of 100 per second at 60 Hz is stable).
+inline constexpr float kBuoyancyMaxDragStep = 0.9f;
+
+class BuoyancySystem {
+public:
+    BuoyancySystem();
+    BuoyancySystem(const BuoyancySystem&) = delete;
+    BuoyancySystem& operator=(const BuoyancySystem&) = delete;
+
+    // Applies this step's forces to the bodies. `dt` is the fixed step in seconds (what physics.step is given). Nothing happens for a
+    // non-positive or non-finite dt, and no World without a Buoyancy costs more than one walk of the (empty) component list.
+    void update(World& world, Physics& physics, double dt);
+
+    // The cache water_sample_at should use with `world` (its `meshBounds` reads the models of this project and the meshes of `world`).
+    // water.sample asks for it, so it reports the same area the bodies float on.
+    WaterCache& cache(const World& world);
+
+    // Forgets what it cached (the bounds of the models read, the water sets): a scene load.
+    void clear();
+
+    // For the tests: bodies that got a force in the last update().
+    std::size_t floating() const { return floating_; }
+
+private:
+    bool bounds_of(const std::string& path, Vec3& lo, Vec3& hi);
+
+    const World* world_ = nullptr;
+    WaterCache cache_;
+    std::map<std::string, std::optional<std::pair<Vec3, Vec3>>>
+        bounds_;  // a model's local bounds, read once (a failed read too)
+    std::size_t floating_ = 0;
+};
+
+}  // namespace fa

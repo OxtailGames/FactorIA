@@ -27,6 +27,7 @@
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
+#include "fa/runtime/buoyancy.h"
 #include "fa/runtime/spline_follower.h"
 #include "fa/runtime/spline_mesh_system.h"
 #include "fa/runtime/gpu_backend_choice.h"
@@ -190,6 +191,8 @@ struct Engine::Impl {
     FootprintCache footprints{
         &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
     SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
+    BuoyancySystem
+        buoyancy;  // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
     SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it

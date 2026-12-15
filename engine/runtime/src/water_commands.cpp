@@ -59,7 +59,7 @@ void register_water_commands(Engine& /*engine*/, Engine::Impl& I) {
          true, "scene"},
         [&I](const Json& a) {
             const Vec3 p = read_position(a);
-            const std::optional<WaterSample> s = water_sample_at(std::as_const(I.world), p);
+            const std::optional<WaterSample> s = water_sample_at(std::as_const(I.world), p, &I.buoyancy.cache(I.world));
             if (!s)
                 return Json::object({{"covered", false},
                                      {"height", nullptr},

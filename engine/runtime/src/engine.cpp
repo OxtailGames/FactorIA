@@ -581,6 +581,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
+    buoyancy.clear();          // the water sets and model bounds of the old scene
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
@@ -975,6 +976,11 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         if (scale > 0.0) {
             // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
             update_spline_followers(world, splines, fixedDt * scale);
+            {
+                // What floats (Buoyancy): its forces are applied now so that the step below integrates them.
+                ProfSystemScope prof(ProfSystem::Physics);
+                buoyancy.update(world, physics, fixedDt * scale);
+            }
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 physics.step(world, float(fixedDt * scale));

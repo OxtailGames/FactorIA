@@ -589,10 +589,10 @@ the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay
 `Water` (category 3D, needs the 3D mesh feature) is a body of water: a lake or pond (`shape` `plane`), a model (`mesh`), a
 river along a `Spline` (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y); a plane
 is `size` metres around the entity, turned by its yaw and stretched by its scale (pitch and roll are ignored: water is
-level). `Buoyancy` (category 3D, needs 3D physics) marks what floats; the system that floats it is not in the engine yet,
-it is data. The code is `fa/scene/water.h`; it has no renderer and no physics in it.
+level). `Buoyancy` (category 3D, needs 3D physics) marks what floats: the engine pushes such a body up and drags it with the
+current (docs/WATER_PHYSICS.md). The wave model is `fa/scene/water.h`; it has no renderer and no physics in it.
 
-Everything that reads the water (`water.sample` now, the water renderer and the buoyancy system to come) uses one wave
+Everything that reads the water (`water.sample`, the buoyancy system and the water renderer) uses one wave
 model, so a boat will float on the waves the player sees. The surface is a sum of
 Gerstner waves: up to 32, each with a direction, wavelength, amplitude, steepness and phase. A wave moves a point sideways
 as well as up, so crests are pointed and troughs flat; `choppiness` (0..1) is how much, and 1 is the edge where a crest
@@ -640,8 +640,8 @@ water and its bed modifier; put an updated one's old fields back).
 ## Not here yet
 
 The water renderer (surface, refraction, reflections, caustics, the underwater look, shore foam), the ocean's detail
-and level of detail, the system that floats a `Buoyancy` body and the ripples, and the river tools of the editor: `Water`
-and `Buoyancy` are the data and the wave model, `water.sample` the query.
+and level of detail, the ripples and the river tools of the editor: `Water` and `Buoyancy` are the data and the wave model,
+`water.sample` the query and docs/WATER_PHYSICS.md the floating.
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them) and
 the editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not

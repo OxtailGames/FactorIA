@@ -493,17 +493,19 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
     if (feature_on(fs, Feature::Physics3D))
         r.add<Buoyancy>(
              "Buoyancy",
-             "How a RigidBody3D floats: sample points under the surface of a Water are to be pushed up in proportion "
-             "to how deep they are (Archimedes: the water displaced weighs `waterDensity`), the water slows the body "
-             "(`linearDrag`, `angularDrag`) and a river's current pushes it (`flowForce`). For a RigidBody3D and a "
-             "Collider3D on the same entity (its box gives the default points and volume). This component is only the "
-             "data: the system that applies the forces is not in the engine yet. `water.sample` reports the surface a "
-             "point sees.",
+             "How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a "
+             "Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at "
+             "the point, so the body rights itself and rolls with the waves; the water slows the body "
+             "(`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). "
+             "For a dynamic RigidBody3D, usually with a Collider3D on the same entity (it gives the default points "
+             "and volume). `buoyancyScale` 0 switches it off. `water.sample` reports the surface a point sees. "
+             "docs/WATER_PHYSICS.md.",
              "3D")
-            .field("points", &Buoyancy::points,
-                   "Array of at most 64 local offsets [x, y, z] (metres, rotated and scaled with the entity) where the "
-                   "body samples the water: a boat wants 4 to 8 around the hull. [] (default) = the 8 corners of the "
-                   "Collider3D box.")
+            .field(
+                "points", &Buoyancy::points,
+                "Array of at most 64 local offsets [x, y, z] (metres, rotated and scaled with the entity) where the "
+                "body samples the water: a boat wants 4 to 8 around the hull, at the bottom of it. [] (default) = the "
+                "four bottom corners of the Collider3D's bounding box (a sphere: its bottom pole).")
             .field("volume", &Buoyancy::volume,
                    "Cubic metres the body displaces when fully under, 0..100000. 0 (default) = the volume of the "
                    "Collider3D.")
@@ -512,8 +514,10 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Kilograms per cubic metre of the water, 1..20000. 1000 (default) = fresh water, 1025 = the sea. A "
                    "body lighter than this floats.")
             .range(1, 20000)
-            .field("buoyancyScale", &Buoyancy::buoyancyScale,
-                   "Multiplies the lift, 0..10. 1 (default) = physical; more floats higher, 0 = no lift.")
+            .field(
+                "buoyancyScale", &Buoyancy::buoyancyScale,
+                "Multiplies the lift, 0..10. 1 (default) = physical; more floats higher, 0 = no lift and no drag: the "
+                "body ignores the water.")
             .range(0, 10)
             .field("linearDrag", &Buoyancy::linearDrag,
                    "How strongly the water slows the body's movement through it, per second, 0..100. Default 1.")
