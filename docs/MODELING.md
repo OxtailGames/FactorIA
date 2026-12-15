@@ -29,7 +29,7 @@ returns the same catalog this page describes, with every field, range and defaul
 
 ## Pages
 
-- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, modifiers and sdf.
+- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, buildings from a footprint, modifiers and sdf.
 - [Modeling: editing, UVs and texturing](modeling/MODELING_EDITING.md): Selections and edits, UVs, parts, materials and texturing.
 - [Modeling: game-ready models and tools](modeling/MODELING_GAME.md): Game-ready models, preview and check, the Model panel and cleaning an imported mesh.
 

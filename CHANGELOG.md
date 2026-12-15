@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.63](chang
 ## Unreleased
 
 - `Spline` and `SplineFollower` components and the spline maths (M110, `fa/scene/spline.h`): a curve through points (smooth centripetal Catmull-Rom, Bezier handles or sharp corners, per-point roll and width, 3D or 2D, open or closed) with arc-length sampling, rotation-minimising frames, nearest point and bounds; a bad point in a scene file is reported with its JSON pointer (`/points/3/mode`). The follower system and the `spline.*` commands follow in later packages of the milestone.
+- Buildings from a footprint (M110): the model operation `building` (walls with window and door openings, recessed panes, floors, flat, gabled or shed roof; parts wall, roof, window, door, trim; uvs in metres; re-evaluates with its knobs, so `model.variants` works on it) and the command `building.generate`, which writes a model document with one building and its knobs.
 
 ## 0.64.0
 

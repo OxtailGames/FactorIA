@@ -1696,6 +1696,7 @@
     "audio.render": "0.16.0",
     "audio.snapshot": "0.3.0",
     "bones.create": "0.7.0",
+    "building.generate": "unreleased",
     "checkpoint.create": "0.2.0",
     "checkpoint.diff": "0.2.0",
     "checkpoint.list": "0.2.0",
