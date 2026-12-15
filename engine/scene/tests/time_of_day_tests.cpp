@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -444,4 +445,82 @@ TEST_CASE("time of day: a jump of more than kTimeOfDayMaxDaysPerStep days sends 
     CHECK(s.tod->time == doctest::Approx(0.5f).epsilon(0.001));
     CHECK(s.tod->dayOfYear == ((80 - 1 + 100) % 365) + 1);
     CHECK(s.take_events().size() < size_t(24 * kTimeOfDayMaxDaysPerStep * 3 + 10));
+}
+
+TEST_CASE("time of day 2D: the ambient light of lit sprites and the scene tint follow the hour") {
+    Scene s;
+    s.w.settings().ambientLight = Color{0.8f, 0.8f, 0.8f, 1};  // the day's light of a lit 2D scene
+    s.w.settings().tint2D = Color{1.0f, 0.9f, 0.8f, 0.7f};     // the day's tint (the alpha stays the authored one)
+    s.tod->time = 12.0f;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(s.w.settings().ambientLight.r == doctest::Approx(0.8f));
+    CHECK(s.w.settings().tint2D.r == doctest::Approx(1.0f));
+    CHECK(s.w.settings().tint2D.g == doctest::Approx(0.9f));
+    CHECK(s.w.settings().tint2D.b == doctest::Approx(0.8f));
+    s.tod->time = 0.0f;
+    update_time_of_day(s.w, 0.0f);
+    const SceneSettings& n = s.w.settings();
+    CHECK(n.ambientLight.r < 0.2f);  // the same field the 2D renderer reads as the base light of lit visuals
+    CHECK(n.tint2D.r == doctest::Approx(0.42f).epsilon(0.01));
+    CHECK(n.tint2D.g == doctest::Approx(0.45f).epsilon(0.01));
+    CHECK(n.tint2D.b == doctest::Approx(0.624f).epsilon(0.01));
+    CHECK(n.tint2D.a == doctest::Approx(0.7f));
+    // Dusk is between the two.
+    s.tod->time = 18.0f;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(s.w.settings().tint2D.r > n.tint2D.r - 1e-6f);
+    CHECK(s.w.settings().tint2D.r <= 1.0f);
+}
+
+TEST_CASE("time of day 2D: a cycle's tint2D curve replaces the built-in tint, and tint2D off leaves it alone") {
+    Scene s;
+    s.tod->cycle = "";
+    auto doc = parse_ok(R"({"version": 1, "curves": {"tint2D": [[0, "#000000"], [12, "#ffffff"], [24, "#000000"]]}})");
+    // The evaluator takes the document directly.
+    OutdoorBase base;
+    const TimeOfDayValues noon = evaluate_time_of_day(sky(12, 40, 80), doc.get(), base, true);
+    const TimeOfDayValues midnight = evaluate_time_of_day(sky(0, 40, 80), doc.get(), base, true);
+    CHECK(noon.tint2D.r == doctest::Approx(1.0f));
+    CHECK(midnight.tint2D.r == doctest::Approx(0.0f));
+    const TimeOfDayValues builtIn = evaluate_time_of_day(sky(0, 40, 80), nullptr, base, true);
+    CHECK(builtIn.tint2D.r > 0.3f);
+    CHECK(std::find(daycycle_curve_names().begin(), daycycle_curve_names().end(), "tint2D") !=
+          daycycle_curve_names().end());
+    // tint2D = false: the field is never written.
+    s.tod->tint2D = false;
+    s.w.settings().tint2D = Color{0.9f, 0.9f, 0.9f, 1};
+    s.tod->time = 0.0f;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(s.w.settings().tint2D.r == doctest::Approx(0.9f));
+    CHECK(s.w.settings().ambientLight.r < 0.2f);  // the ambient light is still driven
+}
+
+TEST_CASE("time of day 2D: disabling the TimeOfDay or turning tint2D off gives the authored tint back; no TimeOfDay, "
+          "no change") {
+    Scene s;
+    const Color authored{1.0f, 0.95f, 0.9f, 1.0f};
+    s.w.settings().tint2D = authored;
+    s.tod->time = 0.0f;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(s.w.settings().tint2D.r < 0.5f);
+    s.tod->tint2D = false;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(std::memcmp(&s.w.settings().tint2D, &authored, sizeof authored) == 0);
+    s.tod->tint2D = true;
+    update_time_of_day(s.w, 0.0f);
+    CHECK(s.w.settings().tint2D.r < 0.5f);
+    s.w.set_active(s.clock, false);
+    update_time_of_day(s.w, 1.0f);
+    CHECK(std::memcmp(&s.w.settings().tint2D, &authored, sizeof authored) == 0);
+    CHECK(s.tod->outdoorBase.empty());
+
+    // A world with no TimeOfDay keeps every setting as it was.
+    World w;
+    w.settings().tint2D = Color{0.3f, 0.4f, 0.5f, 1};
+    w.settings().ambientLight = Color{0.6f, 0.6f, 0.6f, 1};
+    const SceneSettings before = w.settings();
+    update_time_of_day(w, 1.0f);
+    CHECK(std::memcmp(&w.settings().tint2D, &before.tint2D, sizeof before.tint2D) == 0);
+    CHECK(std::memcmp(&w.settings().ambientLight, &before.ambientLight, sizeof before.ambientLight) == 0);
+    CHECK(SceneSettings{}.tint2D.r == 1.0f);  // the default is white: nothing changes in an existing scene
 }

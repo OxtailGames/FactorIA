@@ -160,6 +160,104 @@ void Editor::at_section_Q3(AtScript& at) {
     step(3, [this, depth0] {
         at_check(world().settings().skyColor.r != 1.0f && undo_depth() == *depth0, "Undo brings the old colour back");
     });
+
+    // The Time of day section: a scene with a TimeOfDay shows it; moving the hour poses the sun without dirtying the scene; closing
+    // the section, a save and "Set as start time" put the authored values back or write the hour as one undo step.
+    auto sunPitch = std::make_shared<float>(0.0f);
+    step(3, [this, depth0] {
+        std::string err;
+        const char* ids[] = {"at_sun", "at_moon"};
+        for (const char* id : ids) {
+            CommandResult r = edit_command(
+                std::string("at:tod:") + id, "scene.spawn",
+                Json::object(
+                    {{"id", id},
+                     {"name", id},
+                     {"components",
+                      Json::object({{"Transform", Json::object({{"rotation", Json::array({-40, 0, 0})}})},
+                                    {"Light", Json::object({{"type", "directional"}, {"intensity", 2.0}})}})}}),
+                &err);
+            at_check(r.ok, std::string("a directional light ") + id + " was spawned: " + err);
+        }
+        CommandResult r = edit_command(
+            "at:tod:clock", "scene.spawn",
+            Json::object(
+                {{"id", "at_clock"},
+                 {"name", "Clock"},
+                 {"components",
+                  Json::object(
+                      {{"TimeOfDay",
+                        Json::object({{"sun", "at_sun"}, {"moon", "at_moon"}, {"time", 9.0}, {"latitude", 45.0}})}})}}),
+            &err);
+        at_check(r.ok, "a TimeOfDay was spawned: " + err);
+        at_check(undo_depth() == *depth0 + 3, "...three undo steps for the three entities");
+        dirty_ = false;
+        pendingFocus_ = "Scene settings";
+    });
+    step(4, [this, sunPitch] {
+        at_check(at_visible("tod:hour"), "a scene with a TimeOfDay shows the hour slider of the Time of day section");
+        at_check(at_visible("tod:setstart"), "...and the Set as start time button");
+        at_check(!todUi_.active, "nothing is previewed until the hour moves");
+        const Entity sun = world().find_by_id("at_sun");
+        *sunPitch = world().get<Transform>(sun)->rotation.x;
+        std::string err;
+        at_check(tod_preview(0.0, &err), "moving the hour to midnight poses the day: " + err);
+    });
+    step(3, [this, sunPitch] {
+        const Entity sun = world().find_by_id("at_sun");
+        at_check(std::abs(world().get<Transform>(sun)->rotation.x - *sunPitch) > 5.0f, "the sun moved with the hour");
+        at_check(world().get<Light>(sun)->intensity < 0.01f, "...and is dark at midnight");
+        at_check(!dirty_, "previewing the day leaves the scene without unsaved changes");
+        at_check(todPreview_.posed() && todUi_.active, "the preview is on");
+    });
+    step(3, [this, depth0, sunPitch] {
+        const std::size_t depth = undo_depth();
+        std::string err;
+        at_check(tod_set_start_time(&err), "Set as start time is accepted: " + err);
+        at_check(undo_depth() == depth + 1, "...as one undo step");
+        const Entity clock = world().find_by_id("at_clock");
+        at_check(std::abs(world().get<TimeOfDay>(clock)->time) < 0.01f,
+                 "...and writes the previewed hour into TimeOfDay.time");
+        at_check(dirty_, "...which is a scene change (the hour is saved)");
+        undo();
+        at_check(std::abs(world().get<TimeOfDay>(clock)->time - 9.0f) < 0.01f, "Undo brings the old start time back");
+        (void)depth0;
+        (void)sunPitch;
+    });
+    // The commands an AI calls: editor.timeofday.preview {time} poses, a time out of range is refused with its pointer, and stop puts
+    // the authored values back.
+    step(3, [this, sunPitch] {
+        const Entity sun = world().find_by_id("at_sun");
+        dirty_ = false;  // the Undo above left the scene marked as changed
+        CommandResult r = engine_->commands().call("editor.timeofday.preview", Json::object({{"time", 1.0}}));
+        at_check(r.ok, "editor.timeofday.preview {time: 1} poses the day");
+        at_check(todPreview_.posed() && std::abs(todPreview_.hour() - 1.0) < 1e-6, "...at that hour");
+        at_check(std::abs(world().get<Transform>(sun)->rotation.x - *sunPitch) > 5.0f,
+                 "...and the sun is somewhere else than authored");
+        at_check(!dirty_, "...without dirtying the scene");
+        r = engine_->commands().call("editor.timeofday.preview", Json::object({{"time", 30.0}}));
+        at_check(!r.ok && r.error.dump().find("/time") != std::string::npos,
+                 "a time of 30 is refused and the error names /time");
+        r = engine_->commands().call("editor.timeofday.stop", Json::object());
+        at_check(r.ok && !todPreview_.posed(), "editor.timeofday.stop puts the authored values back");
+        at_check(std::abs(world().get<Transform>(sun)->rotation.x - *sunPitch) < 0.001f,
+                 "...the sun is where it was authored");
+    });
+    step(4, [this, sunPitch] {
+        const Entity sun = world().find_by_id("at_sun");
+        tod_close();
+        at_check(!todPreview_.posed() && !todUi_.active, "closing the preview ends it");
+        at_check(std::abs(world().get<Transform>(sun)->rotation.x - *sunPitch) < 0.001f &&
+                     world().get<Light>(sun)->intensity == 2.0f,
+                 "...and gives the authored sun back exactly");
+    });
+    step(3, [this, depth0] {
+        undo();
+        undo();
+        undo();
+        at_check(undo_depth() == *depth0, "the three spawned entities are undone");
+        dirty_ = false;
+    });
     step(3, [this] { showSceneSettings_ = false; });
     step(3, [this] { at_check(!at_visible("sset:label:skyColor"), "closing the panel removes it"); });
 }

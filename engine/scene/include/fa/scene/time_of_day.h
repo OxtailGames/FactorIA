@@ -60,16 +60,17 @@ struct DayCycleEvent {
 
 // The curves of a day. A curve that is empty is not in the file.
 struct DayCycleDoc {
-    Curve sunIntensity;                 // Light.intensity of the sun entity
-    Gradient sunColor;                  // Light.color of the sun entity
-    Curve moonIntensity;                // Light.intensity of the moon entity
-    Gradient moonColor;                 // Light.color of the moon entity
-    Gradient ambientLight;              // SceneSettings.ambientLight
-    Gradient fogColor;                  // SceneSettings.fogColor
-    Curve fogDensity;                   // SceneSettings.fogDensity
-    Curve skyExposure;                  // SceneSettings.skyExposure
-    Curve cloudCoverage;                // SceneSettings.cloudCoverage
-    Curve skyStars;                     // SceneSettings.skyStars
+    Curve sunIntensity;     // Light.intensity of the sun entity
+    Gradient sunColor;      // Light.color of the sun entity
+    Curve moonIntensity;    // Light.intensity of the moon entity
+    Gradient moonColor;     // Light.color of the moon entity
+    Gradient ambientLight;  // SceneSettings.ambientLight
+    Gradient fogColor;      // SceneSettings.fogColor
+    Gradient tint2D;        // SceneSettings.tint2D (the colour every world-space 2D visual is multiplied by)
+    Curve fogDensity;       // SceneSettings.fogDensity
+    Curve skyExposure;      // SceneSettings.skyExposure
+    Curve cloudCoverage;    // SceneSettings.cloudCoverage
+    Curve skyStars;         // SceneSettings.skyStars
     std::vector<DayCycleEvent> events;  // sorted by hour
     std::int64_t mtime = 0;
 };
@@ -119,6 +120,7 @@ struct OutdoorBase {
     float moonIntensity = 1.0f;                    // the moon's intensity at full moon
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};  // the ambient light of a day
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};        // the fog colour of a day
+    Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};          // the 2D scene tint of a day
 };
 
 struct TimeOfDayValues {
@@ -129,6 +131,7 @@ struct TimeOfDayValues {
     float moonIntensity = 0;
     Color ambientLight;
     Color fogColor;
+    Color tint2D;  // SceneSettings.tint2D (written only with TimeOfDay.tint2D on)
     float skyStars = 0;
     // Only a cycle curve gives these (without one the authored value stays).
     std::optional<float> fogDensity, skyExposure, cloudCoverage;
@@ -178,6 +181,7 @@ struct TimeOfDay {
     Entity sun = kNullEntity;
     Entity moon = kNullEntity;
     std::string cycle;
+    bool tint2D = true;  // also drive SceneSettings.tint2D, the colour 2D visuals are multiplied by
     // INTERNAL, written by the system: the authored base and the last written value of each driven field (float bits), so a saved
     // game keeps the base and the sun does not stay at the night value after a load. Do not edit it.
     Json outdoorBase = Json::object();

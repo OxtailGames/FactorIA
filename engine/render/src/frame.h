@@ -116,6 +116,8 @@ struct Frame {
     // Tint components (scene/components.h): set by gather_2d when the scene has at least one, which makes every visual walk its
     // parent chain; false = no visual pays for the feature.
     bool anyTint = false;
+    // SceneSettings.tint2D (set by gather_2d): multiplied into the colour of every world-space visual (inherited_tint). White = none.
+    Color sceneTint2d{1, 1, 1, 1};
     // Some entity flashes now (World::feel(), feel.h): the draw passes then look for the flash of each visual (feel_flash_of).
     bool anyFlash = false;
     // Renderer::capture_world of an entity: only this entity and its descendants are drawn, and the `active` flag of the entity
@@ -131,7 +133,8 @@ struct Frame {
 
 // The product of the Tint colours of `e` and its ancestors (white when there are none). Cheap when the scene has no Tint:
 // the walk happens only if f.anyTint.
-Color inherited_tint(const World& world, const Frame& f, Entity e);
+// `worldSpace` false (screen-space visuals, UI widgets) leaves the scene's own tint (SceneSettings.tint2D) out.
+Color inherited_tint(const World& world, const Frame& f, Entity e, bool worldSpace = true);
 
 // The flash colour of `e` (rgb, alpha = how much of it shows, 0..1): the nearest flash among `e` and its ancestors, so flashing
 // a parent flashes its whole drawn subtree. Null when nothing flashes (a walk only if f.anyFlash).

@@ -114,6 +114,13 @@ component's reflection, in groups (Sky, Fog, Lighting, Physics, Music, Output; a
   (a sky one, another kind that cannot draw the sky, a file that cannot be read, a build error the renderer reported) and, for a sky
   material, shows one control per param typed by `material.info`, each with a Reset that removes its override
   ([SHADERS.md](../SHADERS.md), "Sky materials"). The reflections and the ambient light of the meshes keep following `skyColor` and `horizonColor`.
+- **Time of day.** When the scene has a `TimeOfDay`, the window starts with a **Time of day** section: an **Hour** slider (0 to 24) with
+  the hour as text, **Play the day** with a speed (game hours per real second), **Set as start time** and **Stop preview**. Moving the
+  hour poses the sun, the moon, the sky, the ambient light, the fog and the 2D tint of the viewport WITHOUT changing the scene (no
+  unsaved-changes mark, no undo step, no hour event for scripts); the authored values come back before a save, a scene edit, an
+  undo, Play and when the section or the window closes. **Set as start time** writes the previewed hour into `TimeOfDay.time`
+  as one undo step. The commands `editor.timeofday.preview {time}` and `editor.timeofday.stop` do the same for an AI
+  ([OUTDOORS.md](../OUTDOORS.md), "Previewing the day in the editor").
 - **Reset.** A field that differs from its default shows a **Reset** next to it; one click writes the default back.
 - **Undo.** Every edit is `scene.set_component` on `SceneSettings` (no `id`; `skyMaterialParams` merges), so it is ONE step of the
   editor's Undo and Redo in order with the other panels' edits (a drag of a colour or a number is one step), and a refused value
@@ -121,7 +128,9 @@ component's reflection, in groups (Sky, Fog, Lighting, Physics, Music, Output; a
 
 **Autotest.** Section Q3 of `fa_editor_autotest` (at 1024x642 too) opens the panel from the menu, picks a sky material, sees its params
 typed, sets one and takes it back with the param's Reset, takes the material back with the field's Reset, walks the four steps back
-with Undo and forward with Redo, and checks that a refused value leaves no step. The panel's rules (`scene_settings_model.*`) have
+with Undo and forward with Redo, and checks that a refused value leaves no step; then it adds a sun, a moon and a `TimeOfDay`, previews
+midnight (the sun moves, the scene stays unchanged), sets the start time and undoes it, calls the two commands and checks that the
+authored sun comes back exactly. The panel's rules (`scene_settings_model.*`) have
 unit tests in `scene_settings_tests.cpp`.
 
 ## Graphics settings window

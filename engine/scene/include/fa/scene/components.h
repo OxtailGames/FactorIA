@@ -2110,8 +2110,9 @@ enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};
-    Vec2 gravity2D{0, -980};       // world units/s^2 (pixels for 2D)
-    Vec3 gravity3D{0, -9.81f, 0};  // m/s^2
+    Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};  // M109: multiplied into every world-space 2D visual (white = no change)
+    Vec2 gravity2D{0, -980};               // world units/s^2 (pixels for 2D)
+    Vec3 gravity3D{0, -9.81f, 0};          // m/s^2
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};
     float fogDensity = 0.0f;                      // 0 = no fog
     Color skyColor{0.45f, 0.62f, 0.85f, 1.0f};    // 3D background gradient top (used when a perspective camera clears)

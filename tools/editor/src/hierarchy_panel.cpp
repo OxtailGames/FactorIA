@@ -41,6 +41,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         timeline_unpose();
         timeline_.dirtyPose = true;
     }
+    if (edits) tod_unpose();  // and the Time of day preview: the edit and its undo step read the authored values
     // A command with an inverse builder (undo_inverse.h) is one Command entry: the inverse is built from the scene as it
     // is now (rest values: the pose is off), and the entry is pushed once the call succeeded, so a refused call leaves
     // nothing behind and keeps the redo list.

@@ -5471,8 +5471,9 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
          "The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances "
          "`time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, "
          "`dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light "
-         "colour and intensity, and sets SceneSettings.ambientLight, fogColor, skyStars, skyMoonDirection and "
-         "skyMoonPhase; a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours "
+         "colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), "
+         "fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` "
+         "document (*.daycycle.json) replaces the built-in day with curves over the 24 hours "
          "and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data "
          "{hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first "
          "active one drives and a second one is ignored with a warning. The values it writes are the base the author "
@@ -5512,11 +5513,18 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("moon", &TimeOfDay::moon,
                "The entity whose directional Light is the moon, driven like `sun` (the intensity you set on its Light "
                "is its value at a full moon; it is 0 by day, below the horizon and at a new moon). Empty = none.")
+        .field("tint2D", &TimeOfDay::tint2D,
+               "true (default) = also drive SceneSettings.tint2D, the colour every world-space 2D visual is "
+               "multiplied by: the value you set there is the colour of the day and the night dims it and turns it "
+               "blue (a daycycle curve named tint2D replaces that). Lit 2D visuals also follow the day through "
+               "SceneSettings.ambientLight, which the TimeOfDay always drives. Turn it off for a 2D game that "
+               "darkens the night with its own lights only, or for a 3D scene. No effect on a scene without 2D "
+               "visuals.")
         .asset_field(
             "cycle", &TimeOfDay::cycle, "daycycle",
             "Project path of a *.daycycle.json, e.g. \"assets/cycles/forest.daycycle.json\": curves over the "
             "hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, "
-            "skyExposure, cloudCoverage, skyStars) that replace the built-in day, and named events. Empty "
+            "skyExposure, cloudCoverage, skyStars, tint2D) that replace the built-in day, and named events. Empty "
             "(default) = the built-in day. A file that is missing or has errors is logged and the built-in day "
             "is used. See docs/OUTDOORS.md.")
         .field("outdoorBase", &TimeOfDay::outdoorBase,
@@ -5535,6 +5543,14 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "(Sprite.lit, Tilemap.lit): a lit sprite shows its texture multiplied by this colour plus the Light2D "
                "lights. "
                "Raise it to [1, 1, 1] and the lit sprites look unlit.")
+        .field("tint2D", &SceneSettings::tint2D,
+               "A colour multiplied into every world-space 2D visual (Sprite, Shape2D, Text, Tilemap and particles, "
+               "also the lit ones, which are then lit as usual) like a Tint on the root of the whole scene, without "
+               "touching the screen-space visuals (HUD, UI widgets) or the 3D meshes. [1, 1, 1, 1] (default) changes "
+               "nothing and costs nothing. A TimeOfDay with `tint2D` on writes it every step (dim and blue at night, "
+               "or a daycycle curve named tint2D), so the value you set here is the colour of the day; set it by hand "
+               "(without an active TimeOfDay) for a scene that is always dusk. Alpha multiplies the opacity of the "
+               "visuals.")
         .field("gravity2D", &SceneSettings::gravity2D,
                "2D gravity [x, y] in world units/s^2 (default 980 pixels/s^2 downwards).")
         .field("gravity3D", &SceneSettings::gravity3D, "3D gravity [x, y, z] in m/s^2 (default 9.81 downwards).")

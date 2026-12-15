@@ -19,6 +19,7 @@ Add one `TimeOfDay` to any entity (a world has ONE: the first active one drives,
 | `dayOfYear` | 1..365. Sets the season and the moon's phase; it goes up by one each time the clock passes 24. |
 | `north` | World heading of north, degrees about +Y. 0 = north is -Z, east is +X. |
 | `sun`, `moon` | The entities whose directional `Light` are the sun and the moon. |
+| `tint2D` | Default on. Drives `SceneSettings.tint2D`, the colour that multiplies the 2D world by the hour (see "The 2D day"). |
 | `cycle` | A `*.daycycle.json`. Empty = the built-in day. |
 
 Every fixed step the system (in the engine loop, next to the timeline) does this, in order:
@@ -28,8 +29,8 @@ Every fixed step the system (in the engine loop, next to the timeline) does this
    the moon from a 29.53-day phase counted from `dayOfYear`, day 1 being a new moon);
 3. aims `sun` and `moon` (their `Transform.rotation`; give them no rotated parent) and sets their `Light.color` and
    `Light.intensity`;
-4. sets `SceneSettings.ambientLight`, `fogColor`, `skyStars`, `skyMoonDirection` and `skyMoonPhase`, and the settings a
-   cycle curve names (`fogDensity`, `skyExposure`, `cloudCoverage`).
+4. sets `SceneSettings.ambientLight`, `fogColor`, `skyStars`, `skyMoonDirection`, `skyMoonPhase` and (with `tint2D` on)
+   `tint2D`, and the settings a cycle curve names (`fogDensity`, `skyExposure`, `cloudCoverage`).
 
 Setting `time` from a script or the editor moves the clock there; no event is sent for the hours it skips.
 
@@ -52,7 +53,7 @@ The system keeps the value the author chose for each thing it drives (the base) 
 is in the world differs from what it wrote, a script or the editor changed it: that value becomes the new base. So you tune
 the sun's `Light.intensity` or the `ambientLight` as always, and the day scales from what you set. Weather will layer on the
 same base later (base, then time of day, then weather, then write; `fa/scene/outdoor.h`). A scene saved while the system is
-driving holds the values it wrote (the editor's time panel, a later package, will restore the authored ones before a save). A saved game keeps the base: the component holds it in the internal field `outdoorBase` (float bits; do not edit it), so after a load the morning sun is not the night's. A field a cycle stops driving (a hot edit removes its curve) goes back to its base.
+driving holds the values it wrote; the editor's time preview ("Previewing the day in the editor") never leaves them in the scene it saves. A saved game keeps the base: the component holds it in the internal field `outdoorBase` (float bits; do not edit it), so after a load the morning sun is not the night's. A field a cycle stops driving (a hot edit removes its curve) goes back to its base.
 
 ## `*.daycycle.json`
 
@@ -77,7 +78,7 @@ driving holds the values it wrote (the editor's time panel, a later package, wil
   file keeps its built-in curve (or, for `fogDensity`, `skyExposure` and `cloudCoverage`, which have none, the authored
   value).
 - Curve names: `sunIntensity`, `sunColor`, `moonIntensity`, `moonColor`, `ambientLight`, `fogColor`, `fogDensity`,
-  `skyExposure`, `cloudCoverage`, `skyStars`.
+  `skyExposure`, `cloudCoverage`, `skyStars`, `tint2D`.
 - `events` send a game event with that name when the hour is crossed.
 
 A file with a problem is logged with its path and the JSON pointer of the first mistake (an unknown curve name gets a "did you
@@ -145,6 +146,38 @@ bones blow as usual.
 
 Where it is not read: the editor's particle preview and the particle-budget estimate (`vfx.*`) show an effect in still air.
 
+## The 2D day
+
+A 2D scene with a `TimeOfDay` follows the hour with no extra setup, through two `SceneSettings` fields the system writes like
+the rest (the author's value is the base, and goes back when the `TimeOfDay` is disabled or `tint2D` is turned off):
+
+- **Ambient light.** The 2D renderer's ambient light is `SceneSettings.ambientLight`, the same field the 3D scene uses, so the day
+  dims and warms the lit 2D visuals (sprites with `lit`, `Light2D`) with no new field. There is no `ambient2D`.
+- **Scene tint.** `SceneSettings.tint2D` (default white) multiplies every world-space 2D visual: sprites, shapes, text,
+  tilemaps, particles and `Water2D`. It does not touch screen-space visuals (`space: screen`), UI, or 3D, and it composes with
+  the `Tint` component (both multiply). White changes nothing (the picture is byte-identical to a scene without it). The
+  built-in day goes from your `tint2D` at midday to a dark blue (about 0.42, 0.5, 0.78 of it) at night; a cycle's `tint2D` curve
+  gives the absolute colour of each hour. Set `TimeOfDay.tint2D` to false to keep the tint yours, and `tint2D` is also fine to set by hand
+  for a scene with no `TimeOfDay`.
+
+A lit sprite gets both, ambient light and tint, so the night darkens it twice; use a cycle with a gentler `tint2D` (or turn
+`TimeOfDay.tint2D` off) when you want only the ambient light to move.
+
+## Previewing the day in the editor
+
+When the scene has a `TimeOfDay`, the editor's **Scene settings** window (View > Scene settings) starts with a **Time of day**
+section: an **Hour** slider (0 to 24, with the hour as text), **Play the day** with a speed in game hours per real second, **Set
+as start time** and **Stop preview**. Moving the hour poses the sun, the moon, the sky, the ambient light, the fog and the 2D tint
+of the editor's viewport, by running the same `TimeOfDay` evaluation as the game.
+
+- The scene is not changed: no unsaved-changes mark, no undo step, no hour event for scripts. The authored values (including the
+  base the system keeps) are put back before a save, a scene edit, an undo, Play and when the section or the window closes, so the
+  saved file never holds the previewed values; the section poses again after an edit.
+- **Set as start time** writes the previewed hour into `TimeOfDay.time` as one undo step, like editing the field.
+- The preview works in edit mode only; a game that runs keeps its own clock.
+- For an AI or a script: `editor.timeofday.preview {"time": 21.5}` shows that hour (and opens the section),
+  `editor.timeofday.stop` ends the preview.
+
 ## Not here yet
 
-The editor's time panel, the JSON schema and project checks for `*.daycycle.json`, the moon and stars in the sky, and weather.
+The JSON schema and project checks for `*.daycycle.json`, the moon and stars in the sky, and weather.

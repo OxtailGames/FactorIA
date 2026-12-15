@@ -74,6 +74,7 @@
 #include "terrain_ui.h"
 #include "table_ui.h"
 #include "fx_preview.h"
+#include "time_of_day_preview.h"
 #include "timeline_ui.h"
 #include "dialogue_ui.h"
 #include "viewport_view.h"
@@ -919,6 +920,27 @@ public:
                              std::string* error = nullptr);
     bool scene_settings_reset(const std::string& field, std::string* error = nullptr);
     bool showSceneSettings_ = false;
+    // The "Time of day" section of that panel (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
+    // toggle and "Set as start time", for a scene with a TimeOfDay. Previewing poses the sun, moon, sky, ambient light, fog and 2D tint
+    // of the world WITHOUT marking the scene changed; tod_unpose() puts the authored values back (before a save, a scene edit, an
+    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, closing the
+    // section or the panel, another project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
+    struct TimeOfDayUi {
+        bool active = false;  // a preview is on (the world holds the pose, or tod_unpose() took it away for a moment)
+        bool play = false;    // "play the day": the hour advances every frame
+        bool dirtyPose = false;  // the pose must be written again
+        double hour = 12.0;      // the previewed hour
+        float speed = 1.0f;      // game hours per real second while playing
+    };
+    void draw_time_of_day_section();
+    bool
+    tod_preview(double hour,
+                std::string* error = nullptr);  // starts or moves the preview (Edit mode, a TimeOfDay in the scene)
+    void tod_unpose();                          // puts the authored values back for a moment (the preview goes on)
+    void tod_close();                           // ends the preview: authored values back, no playing
+    bool tod_set_start_time(std::string* error = nullptr);  // TimeOfDay.time = the previewed hour, one undo step
+    TimeOfDayUi todUi_;
+    TimeOfDayPreview todPreview_;
 
     // Graphics settings window (graphics_settings_panel.cpp; View > Graphics): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
