@@ -434,7 +434,7 @@ TEST_CASE("every path argument the asset commands mark is read or write") {
         REQUIRE(info->inputSchema["properties"].contains(w.argument));
         const Json& arg = info->inputSchema["properties"][w.argument];
         // a list of files marks the `path` of its items
-        const Json& marked = std::string(w.argument) == "files" ? arg["items"]["properties"]["path"] : arg;
-        CHECK(marked.value("x-fa-path", std::string()) == "write");
+        const Json& marked_arg = std::string(w.argument) == "files" ? arg["items"]["properties"]["path"] : arg;
+        CHECK(marked_arg.value("x-fa-path", std::string()) == "write");
     }
 }
