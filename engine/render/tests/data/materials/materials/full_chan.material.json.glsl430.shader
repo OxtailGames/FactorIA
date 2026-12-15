@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.63.0",
-  "template": "586d3be7d51812600108632422a6a4d1781cfa46b569ec530bd515444f27851e",
+  "template": "b8d32a2e20afebfef4e84d76c360ab9652581444f6d2d50b3626a297826b625e",
   "slang": "glsl430",
   "params": [],
   "textures": [],
@@ -25,7 +25,7 @@
   ],
   "programs": {
     "mesh": {
-      "vs": "#version 430\n\nuniform vec4 fa_mesh_vs_params[13];\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 9) in vec2 fa_attr_uv1;\nlayout(location = 10) in vec4 fa_attr_color1;\nlayout(location = 0) out vec4 v_color;\nlayout(location = 1) out vec2 v_uv;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nvec2 vertex_uv1;\nvec4 vertex_color1;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _41 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_41 >> 16) & 255), float((_41 >> 8) & 255), float(_41 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n    vertex_uv1 = fa_attr_uv1;\n    vertex_color1 = fa_attr_color1;\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    v_color = vertex_color1;\n    v_uv = vertex_uv1;\n    vec3 param = fa_position;\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));\n    fa_user_main();\n}\n\n",
+      "vs": "#version 430\n\nuniform vec4 fa_mesh_vs_params[14];\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 9) in vec2 fa_attr_uv1;\nlayout(location = 10) in vec4 fa_attr_color1;\nlayout(location = 0) out vec4 v_color;\nlayout(location = 1) out vec2 v_uv;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nvec2 vertex_uv1;\nvec4 vertex_color1;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _41 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_41 >> 16) & 255), float((_41 >> 8) & 255), float(_41 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n    vertex_uv1 = fa_attr_uv1;\n    vertex_color1 = fa_attr_color1;\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    v_color = vertex_color1;\n    v_uv = vertex_uv1;\n    vec3 param = fa_position;\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));\n    fa_user_main();\n}\n\n",
       "fs": "#version 430\n\nlayout(location = 0) out vec4 fa_frag_color;\nlayout(location = 0) in vec4 v_color;\nlayout(location = 1) in vec2 v_uv;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = vec4(v_color.xyz * (v_uv.x * 2.0), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_load();\n    fa_user_main();\n}\n\n",
       "reflection": {
         "vertex_func": {
@@ -106,13 +106,13 @@
           {
             "slot": 0,
             "stage": "vertex",
-            "size": 208,
+            "size": 224,
             "struct_name": "fa_mesh_vs_params",
             "inst_name": "_108",
             "glsl_uniforms": [
               {
                 "type": "vec4",
-                "array_count": 13,
+                "array_count": 14,
                 "offset": 0,
                 "glsl_name": "fa_mesh_vs_params"
               }
@@ -122,7 +122,7 @@
       }
     },
     "mesh_skin": {
-      "vs": "#version 430\n\nuniform vec4 fa_skin[1];\nuniform vec4 fa_mesh_vs_params[13];\nlayout(binding = 0) uniform sampler2D fa_pal_tex_fa_pal_smp;\n\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 11) in vec2 fa_attr_uv1;\nlayout(location = 12) in vec4 fa_attr_color1;\nlayout(location = 0) out vec4 v_color;\nlayout(location = 1) out vec2 v_uv;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 9) in vec4 fa_joints;\nlayout(location = 10) in vec4 fa_weights;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nvec2 vertex_uv1;\nvec4 vertex_color1;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _54 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_54 >> 16) & 255), float((_54 >> 8) & 255), float(_54 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n    vertex_uv1 = fa_attr_uv1;\n    vertex_color1 = fa_attr_color1;\n}\n\nvec4 fa_pal_texel(int t)\n{\n    return texelFetch(fa_pal_tex_fa_pal_smp, ivec2(t & 1023, t >> 10), 0);\n}\n\nmat4 fa_skin_matrix(vec4 joints, vec4 weights, inout int base)\n{\n    if (base < 0)\n    {\n        return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(fa_skin[0].x);\n    vec4 r0 = vec4(0.0);\n    vec4 r1 = vec4(0.0);\n    vec4 r2 = vec4(0.0);\n    for (int i = 0; i < 4; i++)\n    {\n        int _144 = base + (min(int((joints[i] * 255.0) + 0.5), 127) * 3);\n        int param = _144;\n        r0 += (fa_pal_texel(param) * weights[i]);\n        int param_1 = _144 + 1;\n        r1 += (fa_pal_texel(param_1) * weights[i]);\n        int param_2 = _144 + 2;\n        r2 += (fa_pal_texel(param_2) * weights[i]);\n    }\n    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0), vec4(r0.w, r1.w, r2.w, 1.0));\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    v_color = vertex_color1;\n    v_uv = vertex_uv1;\n    vec3 param = fa_position;\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    vec4 param = fa_joints;\n    vec4 param_1 = fa_weights;\n    int param_2 = int(fa_inst_m0.w);\n    mat4 _345 = fa_skin_matrix(param, param_1, param_2);\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0)) * _345;\n    fa_user_main();\n}\n\n",
+      "vs": "#version 430\n\nuniform vec4 fa_skin[1];\nuniform vec4 fa_mesh_vs_params[14];\nlayout(binding = 0) uniform sampler2D fa_pal_tex_fa_pal_smp;\n\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 11) in vec2 fa_attr_uv1;\nlayout(location = 12) in vec4 fa_attr_color1;\nlayout(location = 0) out vec4 v_color;\nlayout(location = 1) out vec2 v_uv;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 9) in vec4 fa_joints;\nlayout(location = 10) in vec4 fa_weights;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nvec2 vertex_uv1;\nvec4 vertex_color1;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _54 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_54 >> 16) & 255), float((_54 >> 8) & 255), float(_54 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n    vertex_uv1 = fa_attr_uv1;\n    vertex_color1 = fa_attr_color1;\n}\n\nvec4 fa_pal_texel(int t)\n{\n    return texelFetch(fa_pal_tex_fa_pal_smp, ivec2(t & 1023, t >> 10), 0);\n}\n\nmat4 fa_skin_matrix(vec4 joints, vec4 weights, inout int base)\n{\n    if (base < 0)\n    {\n        return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(fa_skin[0].x);\n    vec4 r0 = vec4(0.0);\n    vec4 r1 = vec4(0.0);\n    vec4 r2 = vec4(0.0);\n    for (int i = 0; i < 4; i++)\n    {\n        int _144 = base + (min(int((joints[i] * 255.0) + 0.5), 127) * 3);\n        int param = _144;\n        r0 += (fa_pal_texel(param) * weights[i]);\n        int param_1 = _144 + 1;\n        r1 += (fa_pal_texel(param_1) * weights[i]);\n        int param_2 = _144 + 2;\n        r2 += (fa_pal_texel(param_2) * weights[i]);\n    }\n    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0), vec4(r0.w, r1.w, r2.w, 1.0));\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    v_color = vertex_color1;\n    v_uv = vertex_uv1;\n    vec3 param = fa_position;\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    vec4 param = fa_joints;\n    vec4 param_1 = fa_weights;\n    int param_2 = int(fa_inst_m0.w);\n    mat4 _345 = fa_skin_matrix(param, param_1, param_2);\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0)) * _345;\n    fa_user_main();\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main"
@@ -229,13 +229,13 @@
           {
             "slot": 0,
             "stage": "vertex",
-            "size": 208,
+            "size": 224,
             "struct_name": "fa_mesh_vs_params",
             "inst_name": "_271",
             "glsl_uniforms": [
               {
                 "type": "vec4",
-                "array_count": 13,
+                "array_count": 14,
                 "offset": 0,
                 "glsl_name": "fa_mesh_vs_params"
               }

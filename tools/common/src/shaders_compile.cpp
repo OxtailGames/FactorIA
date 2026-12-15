@@ -325,14 +325,17 @@ std::string declared_by_other_material(const std::string& name, const MapContext
 // full-shader pages): the "did you mean" of an unknown fa_ name suggests these, never an internal name of the templates (fa_in,
 // fa_quad_types...) that the author may not use.
 const std::vector<std::string>& engine_names(const MaterialDef& material) {
-    static const std::vector<std::string> mesh = {"fa_time",           "fa_weather",        "fa_camera_pos",
-                                                  "fa_tangent_normal", "fa_instance_index", "fa_mip_bias"},
-                                          sprite = {"fa_time",        "fa_weather",    "fa_target",
-                                                    "fa_sample_main", "fa_scene_rgb",  "fa_instance_index",
-                                                    "fa_scene_color", "fa_world_to_uv"},
-                                          sky = {"fa_time", "fa_weather", "fa_scene_rgb", "fa_sun", "fa_cspace"},
-                                          post = {"fa_scene_color",   "fa_depth",     "fa_normal", "fa_history",
-                                                  "fa_history_valid", "fa_scene_rgb", "fa_time",   "fa_weather"},
+    static const std::vector<std::string> mesh = {"fa_time",       "fa_weather",        "fa_weather2",
+                                                  "fa_camera_pos", "fa_tangent_normal", "fa_instance_index",
+                                                  "fa_mip_bias"},
+                                          sprite = {"fa_time",           "fa_weather",     "fa_weather2",
+                                                    "fa_target",         "fa_sample_main", "fa_scene_rgb",
+                                                    "fa_instance_index", "fa_scene_color", "fa_world_to_uv"},
+                                          sky = {"fa_time",      "fa_weather", "fa_weather2",
+                                                 "fa_scene_rgb", "fa_sun",     "fa_cspace"},
+                                          post = {"fa_scene_color", "fa_depth",         "fa_normal",
+                                                  "fa_history",     "fa_history_valid", "fa_scene_rgb",
+                                                  "fa_time",        "fa_weather",       "fa_weather2"},
                                           full = {"fa_ambient",
                                                   "fa_apply_decals",
                                                   "fa_apply_fog",
@@ -367,6 +370,7 @@ const std::vector<std::string>& engine_names(const MaterialDef& material) {
                                                   "fa_uv_scale",
                                                   "fa_view_proj",
                                                   "fa_weather",
+                                                  "fa_weather2",
                                                   "fa_world_direction",
                                                   "fa_world_position"};
     return material.full         ? full
@@ -384,19 +388,22 @@ std::string prefix_rule(const MaterialDef& material) {
                "prefix.";
     if (is_post(material))
         return "Names starting with fa_ belong to the engine: the snippet may use the ones the contract lists "
-               "(fa_scene_color(), fa_depth(), fa_normal(), fa_history(), fa_history_valid, fa_time, fa_weather) but "
+               "(fa_scene_color(), fa_depth(), fa_normal(), fa_history(), fa_history_valid, fa_time, fa_weather, "
+               "fa_weather2) but "
                "not declare "
                "any. "
                "Rename it without the prefix.";
     if (is_sky(material))
         return "Names starting with fa_ belong to the engine: the snippet may use the ones the contract lists "
-               "(fa_time, fa_weather, fa_scene_rgb()) but not declare any. Rename it without the prefix.";
+               "(fa_time, fa_weather, fa_weather2, fa_scene_rgb()) but not declare any. Rename it without the prefix.";
     return is_sprite(material)
                ? "Names starting with fa_ belong to the engine: the snippet may use the ones the contract lists "
-                 "(fa_time, fa_weather, fa_sample_main(), fa_scene_rgb()) but not declare any. Rename it without the "
+                 "(fa_time, fa_weather, fa_weather2, fa_sample_main(), fa_scene_rgb()) but not declare any. Rename it "
+                 "without the "
                  "prefix."
                : "Names starting with fa_ belong to the engine: the snippet may read the ones the contract lists "
-                 "(fa_time, fa_weather, fa_camera_pos, fa_tangent_normal) but not declare any. Rename it without the "
+                 "(fa_time, fa_weather, fa_weather2, fa_camera_pos, fa_tangent_normal) but not declare any. Rename it "
+                 "without the "
                  "prefix.";
 }
 
@@ -570,13 +577,14 @@ std::string undeclared_hint(const std::string& token, const MapContext& ctx, int
                                 "fa_world_position(), fa_light(), fa_frag_color, FA_TIME...)."
                           : is_post(ctx.material)
                               ? "; the ones a snippet may use are fa_scene_color(uv), fa_depth(uv), fa_normal(uv), "
-                                "fa_history(uv), fa_history_valid, fa_time and fa_weather."
-                          : is_sprite(ctx.material) ? "; the ones a snippet may use are fa_time, fa_weather, "
-                                                      "fa_sample_main(), fa_scene_rgb(), "
-                                                      "fa_scene_color(uv) and fa_world_to_uv(p)."
+                                "fa_history(uv), fa_history_valid, fa_time, fa_weather and fa_weather2."
+                          : is_sprite(ctx.material)
+                              ? "; the ones a snippet may use are fa_time, fa_weather, fa_weather2, "
+                                "fa_sample_main(), fa_scene_rgb(), "
+                                "fa_scene_color(uv) and fa_world_to_uv(p)."
                           : is_sky(ctx.material)
-                              ? "; the ones a snippet may use are fa_time, fa_weather and fa_scene_rgb()."
-                              : "; the ones a snippet may read are fa_time, fa_weather, fa_camera_pos and "
+                              ? "; the ones a snippet may use are fa_time, fa_weather, fa_weather2 and fa_scene_rgb()."
+                              : "; the ones a snippet may read are fa_time, fa_weather, fa_weather2, fa_camera_pos and "
                                 "fa_tangent_normal().")
                    : "did you mean " + best + "?";
     }

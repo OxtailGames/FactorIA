@@ -30,7 +30,7 @@ Check a material on any of these with `shader.compile` and `factoria validate`; 
 a different value of a param that is not `"instanced"`, another material or a sprite without one starts a new batch (the
 draw order is the same as without materials). Params marked `"instanced": true` ("Per-instance params and vertex
 channels") travel with each quad instead, so sprites, shapes, tiles, glyphs and particles of one material with a hundred
-different instanced values are still one batch. `fa_time` is the engine clock, `fa_weather` the weather as a `vec4` (`x` wetness, `y` snow cover, `z` lightning flash, `w` puddles, all 0..1 and 0 with no `Weather`; see "Engine values" in [Shaders](../SHADERS.md)) and `fa_target` the size of the render
+different instanced values are still one batch. `fa_time` is the engine clock, `fa_weather` the weather as a `vec4` (`x` wetness, `y` snow cover, `z` lightning flash, `w` puddles, all 0..1 and 0 with no `Weather`; see "Engine values" in [Shaders](../SHADERS.md)), `fa_weather2` the rain and the wind (`x` rain rate, `y` snow rate, `zw` wind x and z in m/s) and `fa_target` the size of the render
 target (the image the pass draws into, which is the camera's rectangle, not the whole screen, in the coverage pass of
 the sprite outline effect), in both programs. The 2D quads of a frame look their material up once per distinct
 material and set of `materialParams` values, not once per component, quad or particle (`materialResolves` in the

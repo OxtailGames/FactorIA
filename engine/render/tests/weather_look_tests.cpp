@@ -89,6 +89,62 @@ std::string read_text(const char* relative) {
     return s.str();
 }
 
+// A state document of the project (`name`.weather.json) with only the puddles, the snow and the rain of the test: no wetness, so the
+// puddles are the only thing that looks wet. It is loaded by its path, like a game's own state.
+std::string write_state(Gfx& g, const char* name, float puddles, float snow, float rain) {
+    std::ostringstream doc;
+    doc << "{\"puddles\": " << puddles << ", \"snowCover\": " << snow << ", \"precipitation\": " << rain
+        << ", \"precipitationKind\": \"" << (snow > 0.0f ? "snow" : "rain") << "\"}";
+    const std::string text = doc.str();
+    const std::string file = fs::path_to_utf8(g.projectDir / name);
+    REQUIRE(fs::write_bytes(file, text.data(), text.size()).ok());
+    return name;
+}
+
+// A flat ground 60 m across under a grazing camera (15 to 55 degrees below the horizon, so the water reflects the sky), instead of the sphere.
+void make_pond(Look& s) {
+    s.w.destroy(s.ball);
+    Entity ground = make(s.w, "ground", {0, 0, -10});
+    auto& m = s.w.add<MeshRenderer>(ground);
+    m.mesh = "plane";
+    m.color = Color{0.4f, 0.4f, 0.4f, 1};
+    m.roughness = 0.7f;
+    s.w.get<Transform>(ground)->scale = {60, 1, 60};
+    s.ball = ground;
+    s.w.get<Transform>(s.cam)->position = Vec3{0, 3, 0};
+    s.w.get<Transform>(s.cam)->rotation = Vec3{-35, 0, 0};
+}
+
+// How many pixels of `b` are darker than the same pixel of `a` by more than `by`, how many are brighter by more than `by`, and how many are within
+// 0.01 of it (as shares of the picture).
+struct Change {
+    float darker = 0, brighter = 0, same = 0;
+};
+Change change(const Image& a, const Image& b, float by = 0.04f) {
+    Change c;
+    const int n = a.width * a.height;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const float d = luma(b.pixel(x, y)) - luma(a.pixel(x, y));
+            if (d < -by) c.darker += 1.0f;
+            if (d > by) c.brighter += 1.0f;
+            if (std::fabs(d) < 0.01f) c.same += 1.0f;
+        }
+    c.darker /= float(n);
+    c.brighter /= float(n);
+    c.same /= float(n);
+    return c;
+}
+
+// The share of the pixels whose luminance differs by more than 0.01.
+float differing(const Image& a, const Image& b) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x)
+            if (std::fabs(luma(a.pixel(x, y)) - luma(b.pixel(x, y))) > 0.01f) ++n;
+    return float(n) / float(a.width * a.height);
+}
+
 }  // namespace
 
 TEST_CASE("weather look: a wet sphere is darker and shinier than a dry one, and weatherResponse turns it off") {
@@ -104,8 +160,8 @@ TEST_CASE("weather look: a wet sphere is darker and shinier than a dry one, and 
     s.mesh().weatherResponse = 0.5f;
     const Image halfImg = g.render(s.w);
     const Disc dry = disc(dryImg), wet = disc(wetImg), half = disc(halfImg);
-    INFO("dry mean " << dry.mean << " peak " << dry.peak << "; wet mean " << wet.mean << " peak " << wet.peak << "; half mean "
-                     << half.mean << " peak " << half.peak);
+    INFO("dry mean " << dry.mean << " peak " << dry.peak << "; wet mean " << wet.mean << " peak " << wet.peak
+                     << "; half mean " << half.mean << " peak " << half.peak);
     // Darker: the porous albedo loses up to 40% of its colour (the sheen adds a little back, so the bound is loose).
     CHECK(wet.mean < dry.mean * 0.93f);
     // Shinier: the highlight of roughness 0.25 and a clear coat is brighter than the one of roughness 0.7.
@@ -217,4 +273,141 @@ TEST_CASE("weather look: the shaders and the renderer agree on the flash factor"
     gain << "1.0 + " << kWeatherFlashGain << ".0 * clamp(fa_weather.z, 0.0, 1.0)";
     CHECK(read_text("engine/render/shaders/mesh_common.glsl").find(gain.str()) != std::string::npos);
     CHECK(read_text("engine/render/shaders/sky_common.glsl").find(gain.str()) != std::string::npos);
+}
+
+TEST_CASE(
+    "weather look: puddles stand on flat ground only where the noise is low, and weatherResponse turns them off") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_puddles.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    make_pond(s);
+    s.run(40);  // the puddles rise 0.05 a second
+    REQUIRE(weather_output(s.w).puddles > 0.95f);
+    REQUIRE(weather_output(s.w).wetness == 0.0f);
+    MeshRenderer& ground = *s.w.get<MeshRenderer>(s.ball);
+    // The sky of the scene: dim, then bright. Under the dim one the water is only darker than the stone (the albedo went down and it mirrors
+    // little); under the bright one the mirror (roughness 0.02, a clear coat) shows it and the puddle is brighter. Elsewhere the same pixel.
+    for (const float sky : {0.5f, 3.0f}) {
+        s.w.settings().skyColor = Color{sky, sky, sky, 1};
+        s.w.settings().horizonColor = Color{sky, sky, sky, 1};
+        ground.weatherResponse = 0.0f;
+        const Image dry = g.render(s.w);
+        ground.weatherResponse = 1.0f;
+        const Image wet = g.render(s.w);
+        const Change c = change(dry, wet);
+        ground.weatherResponse = 0.4f;
+        const Change half = change(dry, g.render(s.w));
+        INFO("sky " << sky << ": darker " << c.darker << " brighter " << c.brighter << " same " << c.same
+                    << "; at 0.4 darker " << half.darker << " brighter " << half.brighter);
+        if (sky < 1.0f) {
+            CHECK(c.darker > 0.2f);
+            CHECK(c.brighter < 0.01f);
+        } else {
+            CHECK(c.brighter > 0.1f);
+            CHECK(c.darker < 0.01f);
+        }
+        CHECK(c.same > 0.3f);
+        // A response of 0.4 gives fewer puddles than the whole of it (the spots that fill first are fewer).
+        CHECK(half.darker + half.brighter < c.darker + c.brighter);
+    }
+    // Puddles at 0 are the dry ground, byte for byte.
+    Look none(write_state(g, "wl_nopuddles.weather.json", 0.0f, 0.0f, 0.8f).c_str());
+    make_pond(none);
+    none.run(40);
+    s.w.settings().skyColor = none.w.settings().skyColor;
+    s.w.settings().horizonColor = none.w.settings().horizonColor;
+    ground.weatherResponse = 0.0f;
+    CHECK(g.render(none.w).rgba == g.render(s.w).rgba);
+}
+
+TEST_CASE("weather look: a wall gets no puddles") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_puddles.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    s.w.destroy(s.ball);
+    Entity wall = make(s.w, "wall", {0, 0, 0});
+    auto& m = s.w.add<MeshRenderer>(wall);
+    m.mesh = "quad";
+    m.color = Color{0.4f, 0.4f, 0.4f, 1};
+    m.roughness = 0.7f;
+    s.w.get<Transform>(wall)->scale = {8, 8, 1};
+    s.run(40);
+    REQUIRE(weather_output(s.w).puddles > 0.95f);
+    s.w.get<MeshRenderer>(wall)->weatherResponse = 0.0f;
+    const Image off = g.render(s.w);
+    s.w.get<MeshRenderer>(wall)->weatherResponse = 1.0f;
+    const Image on = g.render(s.w);
+    CHECK(on.rgba == off.rgba);
+}
+
+TEST_CASE("weather look: snow covers the puddles") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look puddles(write_state(g, "wl_snow_puddles.weather.json", 1.0f, 1.0f, 0.5f).c_str());
+    make_pond(puddles);
+    puddles.run(80);
+    REQUIRE(weather_output(puddles.w).snowCover > 0.99f);
+    REQUIRE(weather_output(puddles.w).puddles > 0.95f);
+    Look snow(write_state(g, "wl_snow_only.weather.json", 0.0f, 1.0f, 0.5f).c_str());
+    make_pond(snow);
+    snow.run(80);
+    REQUIRE(snow.w.get<Weather>(snow.weather) != nullptr);
+    const Image a = g.render(puddles.w), b = g.render(snow.w);
+    INFO("pixels that differ: " << differing(a, b));
+    CHECK(differing(a, b) < 0.01f);
+}
+
+TEST_CASE("weather look: the ripples move while it rains and the water is still without rain") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look rain(write_state(g, "wl_ripple_rain.weather.json", 1.0f, 0.0f, 1.0f).c_str());
+    Look calm(write_state(g, "wl_ripple_calm.weather.json", 1.0f, 0.0f, 0.0f).c_str());
+    make_pond(rain);
+    make_pond(calm);
+    rain.run(40);
+    calm.run(40);
+    REQUIRE(weather_output(rain.w).puddles > 0.95f);
+    REQUIRE(weather_output(rain.w).precipitation > 0.9f);
+    REQUIRE(weather_output(calm.w).precipitation == 0.0f);
+    const Image rainA = g.render(rain.w);
+    const Image calmA = g.render(calm.w);
+    rain.w.advance_clock(0.37);
+    calm.w.advance_clock(0.37);
+    const Image rainB = g.render(rain.w);
+    const Image calmB = g.render(calm.w);
+    INFO("rain: " << differing(rainA, rainB) << " of the pixels moved; calm: " << differing(calmA, calmB));
+    CHECK(differing(rainA, rainB) > 0.02f);
+    CHECK(calmA.rgba == calmB.rgba);
+    // The same frame again is the same picture (the ripples are a function of the clock only).
+    CHECK(g.render(rain.w).rgba == rainB.rgba);
+    // weatherResponse 0 removes the ripples with the puddles.
+    rain.w.get<MeshRenderer>(rain.ball)->weatherResponse = 0.0f;
+    const Image offA = g.render(rain.w);
+    rain.w.advance_clock(0.37);
+    CHECK(g.render(rain.w).rgba == offA.rgba);
+}
+
+TEST_CASE("weather look: the rings do not jump when the rain changes, late in the game") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Two rains almost the same (0.99 and 1.0) at a game time of 300 s. The speed of a ring must not depend on the rain: if it did, the phase
+    // would differ by 0.5 * 0.01 * 300 = 1.5 cycles and every ring would be somewhere else. Only the 0.7% of the cells that gain a drop differ.
+    Look a(write_state(g, "wl_ripple_099.weather.json", 1.0f, 0.0f, 0.99f).c_str());
+    Look b(write_state(g, "wl_ripple_100.weather.json", 1.0f, 0.0f, 1.0f).c_str());
+    make_pond(a);
+    make_pond(b);
+    a.run(40);
+    b.run(40);
+    REQUIRE(weather_output(a.w).precipitation == doctest::Approx(0.99f).epsilon(0.001));
+    REQUIRE(weather_output(b.w).precipitation == doctest::Approx(1.0f).epsilon(0.001));
+    a.w.advance_clock(300.0);
+    b.w.advance_clock(300.0);
+    const Image ia = g.render(a.w), ib = g.render(b.w);
+    // The rings are really there: a half second later the picture is another one.
+    a.w.advance_clock(0.5);
+    const float moved = differing(ia, g.render(a.w));
+    const float apart = differing(ia, ib);
+    INFO("rain 0.99 against 1.0: " << apart << " of the pixels differ; the same rain half a second later: " << moved);
+    CHECK(moved > 0.02f);
+    CHECK(apart < 0.01f);
 }
