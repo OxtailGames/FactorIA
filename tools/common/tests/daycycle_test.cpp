@@ -104,7 +104,8 @@ TEST_CASE("validate: a day that does not join up at midnight is a warning, and a
     CHECK(form);
 }
 
-TEST_CASE("validate: a TimeOfDay whose cycle file is not in the project is an error, and the project graph has the edge") {
+TEST_CASE(
+    "validate: a TimeOfDay whose cycle file is not in the project is an error, and the project graph has the edge") {
     Project p;
     p.file("assets/cycles/day.daycycle.json", R"({"version":1,"curves":{"sunIntensity":[[0,0],[12,1],[24,0]]}})");
     p.file("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
@@ -113,7 +114,8 @@ TEST_CASE("validate: a TimeOfDay whose cycle file is not in the project is an er
     const ValidationReport r = validate_project(p.dir);
     bool missing = false;
     for (const auto& e : r.errors)
-        missing = missing || (e.file == "scenes/main.scene.json" && e.message.find("gone.daycycle.json") != std::string::npos);
+        missing = missing ||
+                  (e.file == "scenes/main.scene.json" && e.message.find("gone.daycycle.json") != std::string::npos);
     CHECK(missing);
 
     CommandRegistry registry;
@@ -127,4 +129,22 @@ TEST_CASE("validate: a TimeOfDay whose cycle file is not in the project is an er
     auto unused = registry.call("project.graph", Json::parse(R"({"unused":true})"));
     REQUIRE(unused.ok);
     for (const Json& u : unused.result["unused"]) CHECK(u != "assets/cycles/day.daycycle.json");
+}
+
+TEST_CASE("validate: malformed keys and object-form curves never abort the check") {
+    Project p;
+    p.file("assets/cycles/a.daycycle.json", R"({"version":1,"curves":{"sunIntensity":[["x",1],[12,0.5],[24,0]]}})");
+    p.file("assets/cycles/b.daycycle.json", R"({"version":1,"curves":{"sunIntensity":[5,[12,1],[24,0]]}})");
+    p.file("assets/cycles/c.daycycle.json", R"({"version":1,"curves":{"sunIntensity":[[0,1],[12,0.5],[]]}})");
+    p.file("assets/cycles/d.daycycle.json",
+           R"({"version":1,"curves":{"cloudCoverage":{"keys":[[0,0.2],[12,3],[24,0.9]],"interp":"smooth"}}})");
+    const ValidationReport r = validate_project(p.dir);  // must not throw
+    for (const char* f : {"a", "b", "c"}) {
+        bool err = false;
+        for (const auto& e : r.errors) err = err || e.file == std::string("assets/cycles/") + f + ".daycycle.json";
+        CHECK_MESSAGE(err, f);  // the parser refuses the malformed key
+    }
+    const std::string d = "assets/cycles/d.daycycle.json";
+    CHECK(find(r.errors, d, "/curves/cloudCoverage/keys/1/1"));
+    CHECK(find(r.warnings, d, "/curves/cloudCoverage"));  // 0.2 at hour 0, 0.9 at hour 24
 }

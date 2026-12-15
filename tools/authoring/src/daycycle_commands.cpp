@@ -1,8 +1,6 @@
 // daycycle.create (docs/OUTDOORS.md, "`*.daycycle.json`"): writes a day cycle document from a named preset. The preset is checked with
 // the game's own parser (parse_daycycle) before anything is written, so the file always loads; an existing file is only replaced with
 // `overwrite`. Reading a cycle back is timeofday.evaluate (runtime), checking the project's files is project.validate.
-#include <algorithm>
-
 #include "authoring_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -48,7 +46,8 @@ const Preset kPresets[] = {
         "cloudCoverage":[[0,0.05],[24,0.05]],
         "skyStars":[[0,1],[5,1],[6.5,0],[18.5,0],[20,1],[24,1]]},
       "events":[{"hour":6,"name":"dawn"},{"hour":12,"name":"noon"},{"hour":18.5,"name":"dusk"}]})"},
-    {"arctic", "A low, long-lit sun that never gets high: pale blue light, a long dusk, dense cold fog, a green-tinted night.",
+    {"arctic",
+     "A low, long-lit sun that never gets high: pale blue light, a long dusk, dense cold fog, a green-tinted night.",
      R"({"version":1,"curves":{
         "sunIntensity":[[0,0],[8,0],[10,0.6],[12,0.7],[14,0.6],[16,0],[24,0]],
         "sunColor":[[0,"#ffd0b0"],[9,"#ffb090"],[12,"#e8f0ff"],[15,"#ffb090"],[24,"#ffd0b0"]],
@@ -60,7 +59,8 @@ const Preset kPresets[] = {
         "cloudCoverage":[[0,0.5],[24,0.5]],
         "skyStars":[[0,1],[8,0.6],[10,0],[14,0],[16,0.6],[18,1],[24,1]]},
       "events":[{"hour":10,"name":"dawn"},{"hour":16,"name":"dusk"}]})"},
-    {"alien", "A strange world: a violet sun, a green night ambient, a thick coloured fog and a bright, dense starfield.",
+    {"alien",
+     "A strange world: a violet sun, a green night ambient, a thick coloured fog and a bright, dense starfield.",
      R"({"version":1,"curves":{
         "sunIntensity":[[0,0],[5,0],[7,0.9],[17,0.9],[19,0],[24,0]],
         "sunColor":[[0,"#c070ff"],[6,"#ff60c0"],[9,"#d0a0ff"],[17,"#d0a0ff"],[19,"#ff4090"],[24,"#c070ff"]],
@@ -85,12 +85,15 @@ void register_daycycle_authoring_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
         {"daycycle.create", "Write a new day cycle file (*.daycycle.json) from a preset.",
-         "Creates the document that a TimeOfDay names in its `cycle` field (docs/OUTDOORS.md, \"`*.daycycle.json`\"): curves "
+         "Creates the document that a TimeOfDay names in its `cycle` field (docs/OUTDOORS.md, \"`*.daycycle.json`\"): "
+         "curves "
          "over the 24 hours for the sun and moon light, ambient light, fog and stars, and named events. `preset` is "
          "temperate (default: a mild day, sunrise about 6, sunset about 19), desert (a hard bright noon, a clear night "
-         "full of stars), arctic (a low short-lived sun, dense cold fog) or alien (violet sun, green night, coloured fog). "
+         "full of stars), arctic (a low short-lived sun, dense cold fog) or alien (violet sun, green night, coloured "
+         "fog). "
          "The preset is checked with the game's own parser and nothing is written if it fails. It refuses to replace a "
-         "file unless `overwrite` is true. Result: {path, preset, curves, events}. Then set TimeOfDay.cycle to the path "
+         "file unless `overwrite` is true. Result: {path, preset, curves, events}. Then set TimeOfDay.cycle to the "
+         "path "
          "and read what it gives with timeofday.evaluate; edit the curves with fs.edit and run project.validate. "
          "Example: daycycle.create {\"path\":\"assets/cycles/forest.daycycle.json\",\"preset\":\"temperate\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
@@ -107,14 +110,14 @@ void register_daycycle_authoring_commands(Engine& engine, Engine::Impl& I) {
                 throw CommandError("invalid_argument", "'" + path + "' is not a day cycle file name.",
                                    "Day cycle files end in .daycycle.json, e.g. assets/cycles/forest.daycycle.json.");
             const std::string name = a.contains("preset") && a["preset"].is_string() ? a["preset"].get<std::string>()
-                                                                                      : std::string("temperate");
+                                                                                     : std::string("temperate");
             const Preset* preset = nullptr;
             for (const Preset& p : kPresets)
                 if (name == p.name) preset = &p;
             if (!preset)
                 throw CommandError("invalid_argument", "'" + name + "' is not a day cycle preset.",
-                                   did_you_mean(name, preset_names()) + " The presets are: " +
-                                       join(preset_names(), ", ") + ".");
+                                   did_you_mean(name, preset_names()) +
+                                       " The presets are: " + join(preset_names(), ", ") + ".");
             if (fs::exists(path) && !a.value("overwrite", false))
                 throw CommandError("invalid_argument", "'" + path + "' already exists.",
                                    "Pass overwrite: true to replace it, or edit it with fs.edit.");
@@ -129,10 +132,8 @@ void register_daycycle_authoring_commands(Engine& engine, Engine::Impl& I) {
             Json curves = Json::array();
             for (const std::string& c : daycycle_curve_names())
                 if ((*json)["curves"].contains(c)) curves.push_back(c);
-            return Json::object({{"path", path},
-                                 {"preset", name},
-                                 {"curves", curves},
-                                 {"events", (*json)["events"].size()}});
+            return Json::object(
+                {{"path", path}, {"preset", name}, {"curves", curves}, {"events", (*json)["events"].size()}});
         });
     declare_command_capabilities(I.commands, {{"daycycle.create", capability_sets::writes_project()}});
 }

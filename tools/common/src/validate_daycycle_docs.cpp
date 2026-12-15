@@ -81,14 +81,14 @@ void check_one(const std::string& rel, const Json& json, std::vector<ValidationI
             if (it->is_number() && range) {
                 const double v = it->get<double>();
                 if (v < range->lo || v > range->hi)
-                    errors.push_back({rel, ptr,
-                                      std::format("The value {} is outside {}..{} ({}).", v, range->lo, range->hi,
-                                                  range->what),
-                                      "Write a value inside that range."});
+                    errors.push_back(
+                        {rel, ptr,
+                         std::format("The value {} is outside {}..{} ({}).", v, range->lo, range->hi, range->what),
+                         "Write a value inside that range."});
                 continue;
             }
             if (!keys) continue;
-            double prev = -1.0, first = 0, last = 0;
+            double prev = -1.0, firstHour = 0, firstValue = 0, lastHour = 0, lastValue = 0;
             bool haveFirst = false, outOfOrder = false;
             for (std::size_t i = 0; i < keys->size(); ++i) {
                 const Json& k = (*keys)[i];
@@ -104,28 +104,32 @@ void check_one(const std::string& rel, const Json& json, std::vector<ValidationI
                 if (range && k[1].is_number()) {
                     const double v = k[1].get<double>();
                     if (!(v >= range->lo && v <= range->hi))
-                        errors.push_back({rel, kp + "/1",
-                                          std::format("The value {} is outside {}..{} ({}).", v, range->lo, range->hi,
-                                                      range->what),
-                                          "Write a value inside that range."});
+                        errors.push_back(
+                            {rel, kp + "/1",
+                             std::format("The value {} is outside {}..{} ({}).", v, range->lo, range->hi, range->what),
+                             "Write a value inside that range."});
                 }
                 if (hour < prev) outOfOrder = true;
                 prev = std::max(prev, hour);
-                if (!haveFirst && k[1].is_number()) {
-                    first = k[1].get<double>();
-                    haveFirst = true;
+                if (k[1].is_number()) {  // only well-formed keys count for the join check below
+                    if (!haveFirst) {
+                        firstHour = hour;
+                        firstValue = k[1].get<double>();
+                        haveFirst = true;
+                    }
+                    lastHour = hour;
+                    lastValue = k[1].get<double>();
                 }
-                if (k[1].is_number()) last = k[1].get<double>();
             }
             if (outOfOrder)
                 warnings.push_back({rel, ptr, "The keys are not in order of hour.",
                                     "The game sorts them, but a list written in order is easier to read and edit."});
-            else if (range && haveFirst && std::abs(first - last) > 1e-6 && !keys->empty() &&
-                     (*keys)[0][0].get<double>() <= 0.0 && (*keys)[keys->size() - 1][0].get<double>() >= 24.0)
+            else if (range && haveFirst && std::abs(firstValue - lastValue) > 1e-6 && firstHour <= 0.0 &&
+                     lastHour >= 24.0)
                 warnings.push_back({rel, ptr,
                                     std::format("The value at hour 0 ({}) is not the one at hour 24 ({}), so the day "
                                                 "jumps at midnight.",
-                                                first, last),
+                                                firstValue, lastValue),
                                     "Give the keys at 0 and 24 the same value for a day that joins up."});
         }
     }

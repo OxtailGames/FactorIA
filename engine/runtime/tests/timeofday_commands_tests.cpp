@@ -29,7 +29,8 @@ const char* kScene = R"({
   ]
 })";
 
-const char* kCycle = R"({"version":1,"curves":{"sunIntensity":[[0,0],[12,0.5],[24,0]],"fogDensity":[[0,0.3],[24,0.3]]}})";
+const char* kCycle =
+    R"({"version":1,"curves":{"sunIntensity":[[0,0],[12,0.5],[24,0]],"fogDensity":[[0,0.3],[24,0.3]]}})";
 
 struct TempProject {
     stdfs::path dir;

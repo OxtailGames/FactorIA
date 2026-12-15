@@ -1,6 +1,7 @@
 // timeofday.evaluate (docs/OUTDOORS.md, "Schema, checks and commands"): what the world's TimeOfDay gives at an hour, without running the game.
 // It calls evaluate_time_of_day (fa/scene/time_of_day.h), the function the system uses every step, with the same cycle document,
 // latitude, day of the year and authored base, and changes nothing in the world.
+#include <algorithm>
 #include <cmath>
 #include <format>
 
@@ -24,6 +25,13 @@ Json vec_json(Vec3 v) { return Json::array({round3(v.x), round3(v.y), round3(v.z
 
 Json colour_json(Color c) { return Json::array({round3(c.r), round3(c.g), round3(c.b)}); }
 
+// The game drives only a directional Light; any other entity named as sun or moon is ignored.
+const Light* directional(const World& w, Entity e) {
+    if (!w.alive(e)) return nullptr;
+    const Light* l = w.get<Light>(e);
+    return l && l->type == LightType::Directional ? l : nullptr;
+}
+
 // The authored base of one driven field: what the system kept when it drives, else what the world holds now.
 const float* kept_base(const TimeOfDay& tod, const char* name) {
     auto it = tod.rt.outdoor.slots.find(name);
@@ -36,12 +44,16 @@ void register_timeofday_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"timeofday.evaluate", "What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars.",
          "Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..24; default the component's "
-         "current time) with its latitude, dayOfYear, north and `cycle` document, the same function the game uses every "
-         "step, and changes nothing. Result: {entity, time, dayOfYear, cycle, sunDirection, sunElevation, moonDirection, "
+         "current time) with its latitude, dayOfYear, north and `cycle` document, the same function the game uses "
+         "every "
+         "step, and changes nothing. Result: {entity, time, dayOfYear, cycle, sunDirection, sunElevation, "
+         "moonDirection, "
          "moonElevation, moonPhase (0 new .. 1 full), moonAge, stars (0..1), sunColor, sunIntensity, moonColor, "
-         "moonIntensity, ambientLight, fogColor, and fogDensity, skyExposure, cloudCoverage when the cycle draws them}. "
+         "moonIntensity, ambientLight, fogColor, and fogDensity, skyExposure, cloudCoverage when the cycle draws "
+         "them}. "
          "Directions are unit vectors from the ground towards the body; colours are [r,g,b]. The sun and moon "
-         "intensities start from the Light of the `sun` and `moon` entities (their value at full day / full moon). Use it "
+         "intensities start from the directional Light of the `sun` and `moon` entities (their value at full day / "
+         "full moon); an entity without a directional Light is ignored, as in the game. Use it "
          "to check a *.daycycle.json: call it at 0, 6, 12, 18 and 21. A cycle file that does not load is an error with "
          "the JSON pointer. Example: timeofday.evaluate {\"time\": 18.5}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
@@ -91,8 +103,8 @@ void register_timeofday_commands(Engine& /*engine*/, Engine::Impl& I) {
             }
 
             // The authored base, as the system reads it each step.
-            const Light* sun = w.alive(tod.sun) ? w.get<Light>(tod.sun) : nullptr;
-            const Light* moon = w.alive(tod.moon) ? w.get<Light>(tod.moon) : nullptr;
+            const Light* sun = directional(w, tod.sun);
+            const Light* moon = directional(w, tod.moon);
             const SceneSettings& ss = w.settings();
             OutdoorBase base;
             auto colour = [](const float* f) { return Color{f[0], f[1], f[2], f[3]}; };
