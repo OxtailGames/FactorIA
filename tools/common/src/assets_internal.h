@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -29,6 +30,7 @@
 #include "fa/runtime/project.h"
 #include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/character_kit.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
 
@@ -200,6 +202,13 @@ void register_anim2d_commands(
     CommandRegistry& registry,
     const std::string&
         projectDir);  // anim2d.generators, anim2d.generate (assets_anim2d.cpp, docs/animation/ANIMATION_2D.md)
+void register_kit_commands(
+    CommandRegistry& registry,
+    const std::string&
+        projectDir);  // kit.check, kit.random, kit.compose (assets_kit.cpp, docs/animation/ANIMATION_KITS.md)
+void register_sprite_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // sprite.generators, sprite.generate, sprite.restore (assets_sprite_generate.cpp)
 void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
@@ -351,10 +360,10 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 12> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
-    "assets.bake_directions", "image.tileset.extract"};
+    "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
@@ -383,6 +392,8 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
 // A project path under assets/ ending in .png (what a sheet, picture or texture maker writes); fails like the maker, with `what`
 // ("sheet") and an `example` in the message.
 std::string checked_assets_png(const std::string& path, const char* command, const char* what, const char* example);
+// A folder under assets/ (a set of pictures, sprite.generate kind creature_parts); fails like the maker. Not a .png path.
+std::string checked_assets_folder(const std::string& path, const char* command, const char* what, const char* example);
 // assets.pack_atlas: the picture and the frame table (`tableArg` empty: beside the picture, with .json).
 struct AtlasPaths {
     std::string out, table;
@@ -466,6 +477,19 @@ void check_model_documents(const std::string& projectDir, std::vector<Validation
 // project.validate: every *.rig.json that does not load or fit is an error (file, JSON pointer, fix); one never baked, or whose .glb assets.json does not
 // record as its bake, is a warning with the rig.bake command.
 void check_rig_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                         std::vector<ValidationIssue>& warnings);
+// kit.check and project.validate: the problems of one *.kit.json (pointer, message, fix) and its warnings. `doc` is null when the file
+// does not read or parse (the parser's issues are then the problems).
+struct KitReport {
+    std::shared_ptr<const KitDoc> doc;
+    std::vector<KitIssue> problems;
+    std::vector<KitIssue> warnings;
+};
+KitReport check_kit(const std::string& projectDir, const std::string& rel);
+Json kit_issues_json(const std::vector<KitIssue>& v);
+// project.validate: every *.kit.json of the project (not in hidden folders, node_modules or build/): the problems of check_kit are
+// errors, its warnings (art that a ramp recolours badly) are warnings.
+void check_kit_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                          std::vector<ValidationIssue>& warnings);
 // project.validate: every *.vfx.json anywhere in the project (not in hidden folders, node_modules or build/) that does not load is an error (file,
 // JSON pointer, fix), so is a sound clip it names that is not in the project; the parser's warnings (a rate that never emits, too many live

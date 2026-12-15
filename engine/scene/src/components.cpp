@@ -9,6 +9,7 @@
 #include "fa/core/reflect.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 
@@ -5439,10 +5440,11 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "Lets one script serve many entities with different settings.")
         .field("enabled", &Script::enabled, "false = the script receives no callbacks.");
 
-    register_postprocess_component(r);        // fa/scene/postprocess.h (M71)
-    register_world_components(r, fs);         // fa/scene/components_world.h (M75)
-    register_spring_bones_components(r, fs);  // fa/scene/spring_bones.h (M82)
-    register_puppet2d_components(r);          // fa/scene/puppet2d.h (M106)
+    register_postprocess_component(r);            // fa/scene/postprocess.h (M71)
+    register_world_components(r, fs);             // fa/scene/components_world.h (M75)
+    register_spring_bones_components(r, fs);      // fa/scene/spring_bones.h (M82)
+    register_puppet2d_components(r);              // fa/scene/puppet2d.h (M106)
+    register_character_appearance_components(r);  // fa/scene/character_appearance.h (M106.4)
 
     // ------------------------------------------------------------ Scene ---
     r.add<SceneSettings>("SceneSettings",

@@ -184,6 +184,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     view.push_back(
         with(toggle("Level generator", showLevelGen_), "menu:levelgen",
              "Make a level from a sample you drew: pick a seed, regenerate, preview it and keep the one you like"));
+    view.push_back(
+        with(toggle("Dress-up", showDressup_), "menu:dressup",
+             "Dress the selected character: pick an item and a colour ramp for each slot of its kit, see what a "
+             "helmet or a coat hides, roll a random character, and bake it to a sprite sheet or a prefab"));
     view.push_back(with(toggle("Review", review_.show), "menu:review",
                         "The review sheets: N candidates (images, levels, scenes...) as numbered thumbnails; pick one "
                         "by its number and the others move to a drop folder"));

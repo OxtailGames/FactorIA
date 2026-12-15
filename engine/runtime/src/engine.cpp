@@ -37,6 +37,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
+#include "fa/runtime/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
@@ -728,6 +729,9 @@ void Engine::Impl::settle_visuals(bool stepped) {
     // A clip a script changed, a burst it asked for, an emitter it spawned: shown from the next draw on, whatever the next fixed step
     // does. Time does not move (dt 0), so this fires no frame event and ages no particle; it is the same with and without a renderer.
     update_sprite_animators(world, 0.0f);
+    // The layers of a CharacterAppearance take the frame the animators just settled; once per frame the kit and the recoloured
+    // pictures are looked at again.
+    update_character_appearance(world, &characterAppearance, true);
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
@@ -1016,6 +1020,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // a frame event or clipEnded sends reaches the scripts in this same step.
             ProfSystemScope prof(ProfSystem::Animation);
             update_sprite_animators(world, float(fixedDt * scale));
+            // The layers of a CharacterAppearance (docs/animation/ANIMATION_KITS.md, "At runtime") take the clip frame the animators
+            // chose just now, so what is drawn after this step never mixes frames.
+            update_character_appearance(world, &characterAppearance, false);
             world.particles().update(world, float(fixedDt * scale));
             // The timed reveal of world-space Text (Text.revealSpeed) runs on the game clock; its events reach the scripts below.
             update_text_reveal(world, float(fixedDt * scale), RenderSpace::World);

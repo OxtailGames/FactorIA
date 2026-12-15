@@ -8,6 +8,7 @@
 #include "asset_test.h"
 #include "fa/ai/asset_cost.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/review.h"
 
@@ -526,4 +527,21 @@ TEST_CASE("assets.generate_image count and assets.pick in a project folder with 
     CHECK(Json::parse(read_file(
               (project / "assets.json").string()))["assets"]["assets/hero.png"]["provenance"]["candidates"]["picked"] ==
           1);
+}
+
+TEST_CASE(
+    "assets.pick: a sprite.generate variant is picked (not superseded) and the slot is byte for byte the candidate") {
+    Game game(fake_config());
+    register_asset_commands(game.registry, game.dir.str());
+    game.ok("sprite.generate", {{"kind", "creature"},
+                                {"seed", 5},
+                                {"count", 3},
+                                {"out", "assets/sprites/slime.png"},
+                                {"params", {{"size", 16}}}});
+    const std::string chosen = game.file("assets/sprites/slime.candidate-2.png");
+    REQUIRE_FALSE(chosen.empty());
+    const auto r = game.call("assets.pick", {{"slot", "assets/sprites/slime.png"}, {"n", 2}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK_FALSE(has(r.result.dump(), "superseded"));
+    CHECK(game.file("assets/sprites/slime.png") == chosen);
 }

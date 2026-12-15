@@ -1513,6 +1513,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_world_indexes(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_model_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_rig_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_kit_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_song_documents(c.dir, c.report.errors, c.report.warnings);
 
     std::set<std::string> scripts;

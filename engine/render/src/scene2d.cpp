@@ -5,6 +5,7 @@
 #include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/character_appearance.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/text_fit.h"
@@ -26,6 +27,30 @@ namespace fa::render {
 bool entity_active(const World& w, Entity e) { return w.active_in_hierarchy(e) && !w.pending_destroy(e); }
 
 bool entity_active(const World& w, const Frame& f, Entity e) { return entity_active_in_scope(w, f.scopeRoot, e); }
+
+// The Sprite of a CharacterAppearance that is dressed only drives its SpriteAnimator: its layers (children) are what shows. In mode
+// `rig` the prefab's own `<bone>_art` of a bone that a layer gives a picture to is not drawn either (the field is never touched:
+// the store of the World says so, character_rig_hidden).
+static bool is_dressed_driver(const World& world, Entity e) { return character_sprite_hidden(world, e); }
+
+// The sort block of a Sprite that is a layer of a dressed CharacterAppearance (QuadItem::block), else 0. The layers are children at the
+// owner's position, so they share the owner's secondary key; the block keeps one character's layers together (a character at the same
+// y never interleaves) and in the order of their slots, which a position or a rotated or mirrored parent cannot change. The layers of a
+// rig kit hang from their bone, not from the owner: their block comes from the store (the owner and the rank of the slot), and they
+// sit on the same position of the y sort as the `<bone>_art` they replace, so only a tie there is broken by it.
+static std::uint64_t dressed_layer_block(const World& world, Entity e) {
+    const Entity owner = world.parent(e);
+    if (owner != kNullEntity) {
+        const CharacterAppearance* c = world.get<CharacterAppearance>(owner);
+        if (c && c->rt->dressed) {
+            const auto& layers = c->rt->layers;
+            for (std::size_t i = 0; i < layers.size(); ++i)
+                if (layers[i].entity == e) return (std::uint64_t(owner.index) + 1) << 32 | std::uint64_t(i + 1);
+            return 0;
+        }
+    }
+    return character_rig_block(world, e);
+}
 
 Color inherited_tint(const World& world, const Frame& f, Entity e) {
     if (!f.anyTint) return Color{1, 1, 1, 1};
@@ -434,6 +459,7 @@ struct SpritePrep {
         0;  // > 0: a material with buffers draws the sprite's one quad this many times (sprite_buffer_draw.h)
     std::uint32_t slotIndex = 0;  // the Scene2D slot of the entity (Entity::index)
     bool share = false;           // the first drawing of a shareable Sprite: Scene2D keeps where its items end up
+    std::uint64_t block = 0;      // QuadItem::block: the layer of a dressed CharacterAppearance
 };
 
 // What drawing a Sprite had to report: gather_2d logs it afterwards, in the order of the sprites, so the warnings (each
@@ -476,6 +502,7 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     notes.pos = m.translation();
     list.begin_item(s.layer, secondary_key(f, m, !screen), tex, s.pixelArt ? SamplerKind::Nearest : SamplerKind::Linear,
                     s.blend, prep.clip);
+    if (prep.block) list.set_block(prep.block);
     if (!screen)
         list.set_motion_source(e.bits(),
                                m);  // M76-P1d: the velocity image follows the sprite's translation, rotation and scale
@@ -1192,7 +1219,8 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
     world.each<Sprite>([&](Entity e, Sprite& s) {
         Slot& sl = slot_of(sprites_, world, e);
         if (sl.state == State::Skip) return;
-        if (sl.state == State::Todo && (!entity_active(world, f, e) || s.color.a <= 0.0f)) {
+        if (sl.state == State::Todo &&
+            (!entity_active(world, f, e) || s.color.a <= 0.0f || is_dressed_driver(world, e))) {
             sl.state = State::Skip;
             return;
         }
@@ -1254,6 +1282,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
         if (const SpriteAnimator* anim = world.get<SpriteAnimator>(e))
             p.pivot = sprite_effective_pivot(s, *anim, animator_plan(f, *anim, s.texture));
         p.slotIndex = e.index;
+        p.block = dressed_layer_block(world, e);
         if (sl.state == State::Todo) {
             if (camera_independent(world, e, screen, s.texture, p.lit ? s.normalMap : std::string(),
                                    s.materialParams) &&

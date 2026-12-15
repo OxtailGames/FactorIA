@@ -1137,6 +1137,8 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_anim3d_extra_commands(registry, projectDir);
     register_rig2d_commands(registry, projectDir);
     register_anim2d_commands(registry, projectDir);
+    register_kit_commands(registry, projectDir);
+    register_sprite_commands(registry, projectDir);
     register_music_commands(registry, projectDir);
     register_texture_command(registry, projectDir);
     register_svg_command(registry, projectDir);

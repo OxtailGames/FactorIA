@@ -132,7 +132,7 @@ void register_inspect_command(CommandRegistry& registry, const std::string& proj
         "A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, "
         "assets.rasterize_svg, "
         "assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, "
-        "image.tileset.extract or vector.to_rig carries its "
+        "image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its "
         "recipe "
         "(the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk "
         "(\"factoria.recipe\"), so the picture says how it was made even when it was copied to another project. This "

@@ -318,6 +318,14 @@ Vec2 sprite_effective_pivot(const Sprite& s, const SpriteAnimator& a, const Spri
     return s.pivot;
 }
 
+bool sprite_texture_size(const std::string& texture, int& width, int& height) {
+    const TexDims d = cpu_texture_dims(texture);
+    if (!d.known) return false;
+    width = d.w;
+    height = d.h;
+    return true;
+}
+
 void update_sprite_animators(World& world, float dt) {
     // The settle pass (dt 0) ends a frame: it answers from what the frame's steps looked at, and file sizes are looked at again from
     // the next frame on. So a texture's file is looked at once per frame, however many fixed steps the frame has. The

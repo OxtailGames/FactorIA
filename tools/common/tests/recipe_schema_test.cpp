@@ -227,6 +227,34 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     }
     run(p, "anim2d.generate",
         {{"rig", "prefabs/doll.prefab.json"}, {"kind", "idle"}, {"out", "anim/doll_idle.anim.json"}});
+    run(p, "sprite.generate", {{"kind", "creature"}, {"seed", 1}, {"out", "assets/sprites/x.png"}});
+    {  // a kit of two layers baked to one sheet
+        write_png(p.file("assets/kit_body.png"), make_image(8, 4, {200, 150, 100, 255}));
+        write_png(p.file("assets/kit_hat.png"), make_image(8, 4, {128, 128, 128, 255}));
+        write_all(p.file("assets/kits/hero.kit.json"),
+                  R"({"format":"factoria.kit/1","mode":"frames","sheet":"assets/kit_body.png",
+  "slots":[{"id":"body","required":true},{"id":"hat"}],
+  "items":[{"id":"body_a","slot":"body","sheet":"assets/kit_body.png"},
+           {"id":"cap","slot":"hat","sheet":"assets/kit_hat.png","ramps":{"red":["#200000","#ff8080"]}}]})");
+        Json manifest = p.manifest();
+        for (const char* name : {"assets/kit_body.png", "assets/kit_hat.png"})
+            manifest["assets"][name]["sheet"] =
+                Json::parse(R"({"columns":2,"rows":1,"frameWidth":4,"frameHeight":4,"frames":2})");
+        write_all(p.file("assets.json"), manifest.dump(2));
+        run(p, "kit.compose",
+            {{"kit", "assets/kits/hero.kit.json"},
+             {"items", {{"hat", "cap"}}},
+             {"ramps", {{"hat", "red"}}},
+             {"out", "assets/kit_hero.png"}});
+        // the same kit baked to a prefab: every file written carries the recipe
+        run(p, "kit.compose",
+            {{"kit", "assets/kits/hero.kit.json"},
+             {"items", {{"hat", "cap"}}},
+             {"ramps", {{"hat", "red"}}},
+             {"as", "prefab"},
+             {"out", "prefabs/kit_hero.prefab.json"}});
+    }
+    run(p, "sprite.generate", {{"kind", "creature_parts"}, {"seed", 1}, {"out", "assets/creatures/beetle"}});
 
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;

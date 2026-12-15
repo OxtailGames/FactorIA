@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/kit.schema.json",
+  "title": "FactorIA character kit (*.kit.json)",
+  "description": "A character made of layers. The kit declares SLOTS (body, hair, top, legs, hat, weapon...) with a draw order, and ITEMS that each fill one slot. All items share the animation of the kit: in mode \"frames\" each item is a sprite sheet with the same grid and clips as the kit's base sheet; in mode \"rig\" each item gives a picture per bone of the kit's rig2d prefab. Items may offer named colour ramps and may hide other slots (a helmet hides the hair). A CharacterAppearance component or the kit.* commands pick one item per slot. Errors name the file and the JSON pointer; docs/animation/ANIMATION_KITS.md explains the format.",
+  "type": "object",
+  "required": [
+    "format",
+    "mode",
+    "slots",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.kit/1",
+      "description": "File format identifier. Always \"factoria.kit/1\"."
+    },
+    "doc": {
+      "type": "string",
+      "description": "What the kit is: which character family it dresses and where it is used."
+    },
+    "mode": {
+      "enum": [
+        "frames",
+        "rig"
+      ],
+      "description": "\"frames\": the kit names a base sprite sheet (`sheet`) and every item is a sprite sheet with the same grid and clips. \"rig\": the kit names a rig2d prefab (`rig`) and every item gives a picture per bone (`parts`)."
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Mode \"frames\" only (required there): the base sprite sheet picture, project-relative. Its `sheet` entry in assets.json has the grid and the clips every item must have too (kit.check compares them)."
+    },
+    "rig": {
+      "type": "string",
+      "description": "Mode \"rig\" only (required there): the rig prefab written by rig2d.create, project-relative. Its bones are the names an item's `parts` may use."
+    },
+    "slots": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The layers of the character. Ids are unique.",
+      "items": {
+        "$ref": "#/$defs/slot"
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The pieces a character can wear. Ids are unique across the kit. A required slot needs at least one.",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "description": "A short name: letters, digits, '_', '-' and '.'."
+    },
+    "slot": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "The slot's name, for example \"hair\". Unique in the kit."
+        },
+        "doc": {
+          "type": "string",
+          "description": "What goes in this slot."
+        },
+        "order": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000,
+          "description": "Draw order, an integer (negative allowed): lower numbers are drawn first (behind), higher ones in front; equal orders are drawn in file order. Default: the slot's position in `slots`."
+        },
+        "required": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: a character always wears an item here (an appearance that leaves the slot empty gets `default`, or the slot's first item). false: the slot may stay empty."
+        },
+        "default": {
+          "type": "string",
+          "description": "The id of the item a required slot takes when the appearance names none. Must be an item of this slot. Default: the slot's first item."
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "slot"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "The item's name, for example \"hair_short\". Unique in the kit."
+        },
+        "doc": {
+          "type": "string",
+          "description": "What the item looks like."
+        },
+        "slot": {
+          "type": "string",
+          "description": "The id of the slot the item fills. It must be declared in `slots`."
+        },
+        "sheet": {
+          "type": "string",
+          "description": "Mode \"frames\" only (required there): the item's sprite sheet picture, project-relative, with the same grid and clips as the kit's base sheet."
+        },
+        "parts": {
+          "type": "object",
+          "description": "Mode \"rig\" only (required there): bone name -> picture, project-relative. While the item is worn and visible it adds a sprite `<bone>_art_<slotId>` under that bone, drawn in slot `order` over the other layers of the bone, and the prefab's own `<bone>_art` is hidden. Layers stack: they do not replace each other.",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ramps": {
+          "type": "object",
+          "description": "Colour choices of this item: ramp name -> colours from dark to light. A character picks one by name (CharacterAppearance.ramps, kit.compose `ramps`) and every pixel of the item's art takes the ramp colour at index round(lightness * (n - 1)), lightness being OKLab L (0..1), with no blending; alpha is kept. Draw recolourable art in greys or in the tones of one ramp.",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "pattern": "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$",
+              "description": "An sRGB colour: \"#rrggbb\" or \"#rgb\"."
+            }
+          }
+        },
+        "hides": {
+          "type": "array",
+          "description": "Slots this item covers while it is worn and visible: a helmet hides [\"hair\"]. The ids must be declared slots other than the item's own. An item that is itself hidden hides nothing, in front or behind; when items hide each other in a cycle, the slot with the higher `order` (an equal `order`: the one first in `slots`) stays visible.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

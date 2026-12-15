@@ -187,7 +187,9 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
     World& w = world();
     const std::string id = w.id_of(e);
     const EntityInfo& info = w.info(e);
-    const std::vector<Entity> kids = w.children(e);  // a copy: a command below may change the tree
+    std::vector<Entity> kids = w.children(e);  // a copy: a command below may change the tree
+    // The layers of a CharacterAppearance (EntityInfo::streamedProxy, made by the engine, never saved) are not listed.
+    std::erase_if(kids, [&](Entity c) { return std::as_const(w).info(c).streamedProxy; });
     const bool filtered = !filter.empty();
     const bool leaf = filtered || kids.empty();
     const bool isSelected = selection_.contains(id);  // selection_peek(): no pruning while drawing

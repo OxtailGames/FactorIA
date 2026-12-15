@@ -200,6 +200,9 @@ const std::vector<DocManifestEntry>& manifest() {
          "Animation pages: *.timeline.json documents (the Timeline component): tracks, items, the format and its "
          "errors.",
          aud({kGameAi})},
+        {"animation-kits",
+         "Animation pages: character kits (*.kit.json), a character of layers with colour ramps and hides rules.",
+         aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
          aud({kGameAi, kUser})},
@@ -208,6 +211,9 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-bake-directions",
          "assets.bake_directions: a 3D model drawn from 1 to 16 directions into sprite sheets.", aud({kGameAi, kUser})},
         {"assets-review", "Checking and choosing assets: sheets, candidates, art checks, the icon and store capsules.",
+         aud({kGameAi, kUser})},
+        {"assets-sprites",
+         "sprite.generate: creatures, fish, ships, plants, faces and creature_parts (a 2D rig's parts) from a seed.",
          aud({kGameAi, kUser})},
         {"assets-import", "Import settings, importing files and the asset checks.", aud({kGameAi, kUser})},
         {"assets-import-limits", "The size limits every importer checks before it allocates, and how to raise them.",
@@ -236,6 +242,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"editor-panels-world", "Editor pages: the lightmap, terrain, cells, scene settings and graph panels.",
          aud({kUser, kEngineDev})},
         {"editor-foliage", "Editor pages: the foliage tool, a brush that paints and erases the instances of a Foliage.",
+         aud({kUser, kEngineDev})},
+        {"editor-dressup", "Editor pages: the Dress-up window, dressing an entity from a character kit.",
          aud({kUser, kEngineDev})},
         {"editor-tilemap",
          "Editor pages: the Tilemap tool, painting tiles and logic values with a brush, line, rectangle, fill or "

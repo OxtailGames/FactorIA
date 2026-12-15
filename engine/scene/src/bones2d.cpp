@@ -11,6 +11,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/bounds.h"
+#include "fa/scene/character_appearance.h"
 
 namespace fa {
 
@@ -494,7 +495,8 @@ bool setup_skin(const World& w, Entity e, const Sprite& s, const SkinBox& box, S
     if (!skin) return false;
     if (skin->outline) {
         skin_outline_dimensions(box, skin->outlineDetail, out.columns, out.rows);
-        out.outline = sprite_outline_grid(s.texture, s.region, out.columns, out.rows, w.import_limits());
+        out.outline = sprite_outline_grid(character_texture_source(w, s.texture), s.region, out.columns, out.rows,
+                                          w.import_limits());
         if (!out.outline->traced)
             out.problem = "SpriteSkin.outline on '" + label_of(w, e) + "': " + out.outline->problem +
                           ". The full grid is drawn instead.";

@@ -16,6 +16,7 @@
 #include "fa/tooling/asset_source.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
+#include "sprite_gen_internal.h"
 #include "util.h"
 #include "fa/tooling/style_guide.h"
 
@@ -284,6 +285,20 @@ std::string checked_assets_png(const std::string& path, const char* command, con
     return *norm;
 }
 
+std::string checked_assets_folder(const std::string& path, const char* command, const char* what, const char* example) {
+    auto norm = fs::normalize_checked(path);
+    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/") || norm->size() <= 7)
+        fail("invalid_argument",
+             std::string("The ") + what + " goes in a folder under assets/, and '" + path + "' is not one.",
+             std::string("Use a path such as \"") + example + "\".");
+    if (to_lower(fs::extension(*norm)) == ".png")
+        fail("invalid_argument",
+             std::string(command) + " writes a set of pictures into a folder, and '" + *norm +
+                 "' ends in .png like a file.",
+             std::string("Use a folder such as \"") + example + "\"; each picture is <folder>/<name>.png.");
+    return *norm;
+}
+
 PngRecipeKeys png_recipe_keys(std::string_view command) {
     // the arguments of each command (its input schema), minus the ones that write other files
     if (command == "assets.bake_sheet")
@@ -312,6 +327,11 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
                  "ramp",       "rampIndex",   "rampMap", "style",  "styleStrength", "padding", "timeLimitMs",
                  "overwrite",  "ai",          "author",  "license"},
                 {"layers", "prefab"}};
+    if (command == "sprite.generate")
+        return {{"kind", "seed", "params", "out", "scale", "author", "generatorVersion"},
+                {"seeds", "count", "overwrite"}};
+    // `as` "prefab" is judged by files_written (it writes the prefab and pictures a picture cannot name)
+    if (command == "kit.compose") return {{"kit", "out", "as", "items", "ramps", "random", "seed", "overwrite"}, {}};
     if (command == "assets.draw_icon") return {{"background", "layers", "path", "foreground"}, {}};
     if (command == "image.bake") return {{"path", "onlyIfNeeded"}, {}};
     // `prefab` writes one more file, which files_written lists (so a picture cannot make it replace a file that exists)
@@ -330,9 +350,9 @@ namespace {
 
 // The keys of a maker's arguments that name a project file, at any depth (a text layer's font, a logo's image).
 bool is_path_key(const std::string& key) {
-    static const char* const keys[] = {"path",    "source", "prefab", "scene",  "keyArt", "foreground",
-                                       "folder",  "out",    "table",  "atlas",  "image",  "font",
-                                       "palette", "ramp",   "model",  "tilemap"};
+    static const char* const keys[] = {"path",    "source", "prefab", "scene",   "keyArt", "foreground",
+                                       "folder",  "out",    "table",  "atlas",   "image",  "font",
+                                       "palette", "ramp",   "model",  "tilemap", "kit"};
     return std::find_if(std::begin(keys), std::end(keys), [&](const char* k) { return key == k; }) != std::end(keys);
 }
 
@@ -361,6 +381,16 @@ struct Written {
     std::string pointer, path;
 };
 
+// A file of the same set (the folder of sprite.generate kind creature_parts): the recipe in its own picture is this very call, so
+// running it makes the set again, not a file nobody asked for.
+bool is_own_sibling(const std::string& projectDir, const std::string& command, const Json& args,
+                    const std::string& path) {
+    if (command != "sprite.generate") return false;
+    const Json mine = recipe_from_png_file(projectDir, path);
+    return mine.is_object() && mine.value("command", std::string()) == "sprite.generate" && mine.contains("args") &&
+           mine["args"].is_object() && mine["args"].value("out", std::string()) == args.value("out", std::string());
+}
+
 // Every file the maker `command` writes for `args`, with the maker's own defaults (the helpers it calls itself).
 std::vector<Written> files_written(const std::string& projectDir, const std::string& command, const Json& args) {
     auto str = [&](const char* key) {
@@ -376,6 +406,31 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
     if (command == "assets.animate_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.animate_svg", "sheet", "assets/art/coin_spin.png")}};
+    if (command == "sprite.generate") {
+        const SpriteFamily* family = find_sprite_family(str("kind"));
+        if (family && family->makeParts) {  // a set: one file per part, in the folder `out`
+            const std::string folder =
+                checked_assets_folder(need("out"), "sprite.generate", "pictures", "assets/creatures/beetle");
+            const Json given = args.contains("params") && args["params"].is_object() ? args["params"] : Json::object();
+            std::vector<Written> out;
+            for (const std::string& name :
+                 sprite_part_names(*family, sprite_resolve_params("sprite.generate", *family, given)))
+                out.push_back({"/args/out", folder + "/" + name + ".png"});
+            return out;
+        }
+        return {
+            {"/args/out", checked_assets_png(need("out"), "sprite.generate", "picture", "assets/sprites/slime.png")}};
+    }
+    if (command == "kit.compose") {
+        if (str("as") == "prefab")
+            throw CommandError(
+                "invalid_argument",
+                "kit.compose with as \"prefab\" writes a prefab and pictures next to it that a picture "
+                "cannot name",
+                "Run assets.regenerate on the prefab file (assets.json holds its recipe), or kit.compose "
+                "by hand");
+        return {{"/args/out", checked_assets_png(need("out"), "kit.compose", "picture", "assets/hero_red.png")}};
+    }
     if (command == "assets.rasterize_svg")
         return {{"/args/path",
                  checked_assets_png(need("path"), "assets.rasterize_svg", "picture", "assets/art/crest.png")}};
@@ -488,7 +543,7 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
     try {
         files = files_written(projectDir, command, args);
     } catch (const CommandError& e) {
-        return {std::string("the files it would write cannot be worked out: ") + e.what(), "/args", ""};
+        return {std::string("the files it would write cannot be worked out: ") + e.what(), "/args", e.hint};
     }
     // a picture's recipe only writes game assets: nothing outside assets/ (settings, sources, hidden folders).
     // image.bake is the exception: its output is the one the project's own .image.json names, not the recipe
@@ -512,7 +567,7 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
         std::error_code ec;
         auto p = resolve_project_path(projectDir, w.path);
         if (!p.ok()) return {"the path '" + w.path + "' is not inside the project", w.pointer, ""};
-        if (stdfs::exists(*p, ec))
+        if (stdfs::exists(*p, ec) && !is_own_sibling(projectDir, command, args, w.path))
             return {"it also writes '" + w.path + "', which already exists and is not the file you asked for",
                     w.pointer, ""};
     }
