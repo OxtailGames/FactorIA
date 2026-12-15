@@ -421,9 +421,11 @@ std::vector<FeatureDef> build_table() {
          "docs/rendering/RENDERING_3D_WATER.md): a grid, a ribbon along a Spline or a model, displaced in the vertex "
          "shader by the Gerstner waves of the CPU model, shaded with the colour from the view angle, the sky and "
          "probe reflection, the sun glint and foam, blended in the transparent phase of the mesh pass, and lit, "
-         "fogged and shadowed like a mesh. The grid density follows the quality's waterDetail. Every backend (the "
-         "waves are plain vertex and fragment shader maths: no compute, no extra textures). The shape ocean is not "
-         "drawn yet.",
+         "fogged and shadowed like a mesh. With the scene depth and the copy of the opaque picture it also shades "
+         "what is under the surface: the depth colour and absorption, refraction, shore foam and caustics; the "
+         "quality's waterDepth turns that off (the plain blended look), and waterDetail sets the grid density. Every "
+         "backend (plain vertex and fragment shader maths: no compute). The shape ocean and the view from under the "
+         "surface are not drawn yet.",
          nullptr},
         {"billboards", "",
          "Sprites in a 3D scene (Billboard on the entity of a Sprite; M109): the sprite is a quad with an alpha cutout "

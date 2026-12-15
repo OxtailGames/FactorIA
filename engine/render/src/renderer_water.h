@@ -5,9 +5,12 @@
 // evaluated in the vertex shader from the pack of pack_water_waves() (engine/scene/include/fa/scene/water.h) and again in the fragment shader
 // for the normal and the foam.
 //
-// Not here: what the water shows of what is under it (depth colour, refraction, caustics, the underwater view), screen-space reflections
-// and the shape ocean. The place for the first ones is the blended phase of Renderer::Impl::draw_meshes (renderer_draw.cpp), where the
-// transmission copy of the opaque picture is made.
+// What the water does with what is under it (W2a: depth colour and absorption, refraction, shore foam, caustics) is done by the fragment shader
+// from the scene depth (the depth prepass, bound at the first material texture slot of the blended phase) and the transmission copy of the opaque
+// picture (view 28): Renderer::Impl::plan_water3d and plan_transmission ask for both, fill_fs and bind_textures hand them to the draw. A frame
+// that has no depth (QualityLimits.waterDepth off, a GPU that cannot make the prepass) draws the surface without them.
+//
+// Not here: the underwater view, screen-space reflections and the shape ocean.
 #pragma once
 
 #include <cstdint>
@@ -28,8 +31,14 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the five vec4 the file documents.
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 5;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the nine vec4 the file documents (fa_w0 .. fa_w8).
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 9;
+// The rows after the five of the look (fa_w0 .. fa_w4): fa_w5 = absorption rgb and clarity, fa_w6 = shoreFoamWidth, refraction, caustics,
+// fa_w7 = the direction toward the sun (xyz), fa_w8 = the colour of the sun's light (rgb, times its intensity; black = no sun).
+inline constexpr int kWaterRowAbsorption = kWaterPackMaxVec4 + 5;
+inline constexpr int kWaterRowShore = kWaterPackMaxVec4 + 6;
+inline constexpr int kWaterRowSunDir = kWaterPackMaxVec4 + 7;
+inline constexpr int kWaterRowSunColor = kWaterPackMaxVec4 + 8;
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
 inline constexpr int kWaterChunkCells = 32;
 // The vertices of one Water at waterDetail 1; the budget is this times waterDetail squared (a chunk is never split further: at least one).

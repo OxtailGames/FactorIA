@@ -623,6 +623,13 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             set_color_row(d.params[row + 2], w.shallowColor, v.linear);
             set_color_row(d.params[row + 3], w.deepColor, v.linear);
             set_color_row(d.params[row + 4], w.foamColor, v.linear);
+            d.params[kWaterRowAbsorption][0] = std::clamp(finite_or(w.absorption.x, 0.0f), 0.0f, 100.0f);
+            d.params[kWaterRowAbsorption][1] = std::clamp(finite_or(w.absorption.y, 0.0f), 0.0f, 100.0f);
+            d.params[kWaterRowAbsorption][2] = std::clamp(finite_or(w.absorption.z, 0.0f), 0.0f, 100.0f);
+            d.params[kWaterRowAbsorption][3] = std::clamp(finite_or(w.clarity, 8.0f), 0.05f, 1000.0f);
+            d.params[kWaterRowShore][0] = std::clamp(finite_or(w.shoreFoamWidth, 0.6f), 0.0f, 20.0f);
+            d.params[kWaterRowShore][1] = std::clamp(finite_or(w.refraction, 0.6f), 0.0f, 1.0f);
+            d.params[kWaterRowShore][2] = std::clamp(finite_or(w.caustics, 0.5f), 0.0f, 1.0f);
             std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, j.entity.bits());
             for (const auto& r4 : d.params)
                 for (float f : r4) hash = mix_float(hash, f);
