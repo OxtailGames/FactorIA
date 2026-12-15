@@ -342,7 +342,7 @@ void register_spline_mesh_components(TypeRegistry& r) {
         .field("referenceWidth", &SplineMesh::referenceWidth,
                "The spline width at which the profile has exactly the size it was drawn with, metres. Default 4 (the "
                "presets are drawn for 4 m and the Spline's default width is 4). Only used when `useWidth` is on.")
-        .range(0.001, kSplineMaxWidth)
+        .range(0.001f, kSplineMaxWidth)
         .field(
             "caps", &SplineMesh::caps,
             "extrude with a closed profile on a curve that is not a loop: close both ends of the solid (a wall ends in "
@@ -383,7 +383,7 @@ void register_spline_mesh_components(TypeRegistry& r) {
         .range(0, 180)
         .field("jitterScale", &SplineMesh::jitterScale,
                "repeat with repeatMode place: each piece is scaled by 1 plus or minus up to this (0.2 = 80% to 120%).")
-        .range(0, 0.99)
+        .range(0, 0.99f)
         .field("sag", &SplineMesh::sag,
                "cable: how far the lowest point hangs below the middle of the straight line between two anchors, "
                "metres (or "
@@ -392,7 +392,7 @@ void register_spline_mesh_components(TypeRegistry& r) {
         .field("sagIsRatio", &SplineMesh::sagIsRatio,
                "cable: `sag` is a fraction of the span (0.05 = 5%) instead of metres.")
         .field("radius", &SplineMesh::radius, "cable: radius of the tube in metres. Default 0.02.")
-        .range(0.0001, 100)
+        .range(0.0001f, 100)
         .field("sides", &SplineMesh::sides, "cable: sides of the tube, 3 to 64. Default 6.")
         .range(3, 64)
         .field("segments", &SplineMesh::segments, "cable: pieces each cable is cut into, 1 to 256. Default 12.")
@@ -421,18 +421,18 @@ void register_spline_mesh_components(TypeRegistry& r) {
             "at most. The rings do not depend on the profile, so a road and its kerb with the same settings share "
             "them.")
         .field("maxStep", &SplineMesh::maxStep, "adaptive sampling: the most metres between two rings. Default 2.")
-        .range(0.01, 10000)
+        .range(0.01f, 10000)
         .field("maxAngleDeg", &SplineMesh::maxAngleDeg,
                "adaptive sampling: the most degrees the curve may turn between two rings. Default 10.")
-        .range(0.01, 180)
+        .range(0.01f, 180)
         .field("step", &SplineMesh::step, "fixed sampling: metres between rings. Default 1.")
-        .range(0.01, 10000)
+        .range(0.01f, 10000)
         .field("rangeStart", &SplineMesh::rangeStart,
                "extrude and repeat: the mesh starts this many metres along the spline. Default 0.")
-        .range(0, 1.0e7)
+        .range(0, 1.0e7f)
         .field("rangeEnd", &SplineMesh::rangeEnd,
                "extrude and repeat: the mesh ends this many metres along the spline. -1 (default) = the end of it.")
-        .range(-1, 1.0e7)
+        .range(-1, 1.0e7f)
         .enum_field(
             "collider", &SplineMesh::collider, {"none", "mesh", "pieces", "segments"},
             "none (default): the mesh has no physics. mesh: one static mesh collider of the whole mesh (exact; a "
@@ -448,7 +448,7 @@ void register_spline_mesh_components(TypeRegistry& r) {
                "collider pieces and segments: metres of the spline one collider covers. Default 4. Raised when the "
                "spline is "
                "longer than 64 pieces (128 segments) would cover.")
-        .range(0.1, 10000)
+        .range(0.1f, 10000)
         .field("castShadows", &SplineMesh::castShadows, "false: the mesh casts no shadow. Default true.");
 }
 
