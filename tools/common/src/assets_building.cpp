@@ -744,9 +744,9 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                 if (!starts_with(name, slug + "_v") && !starts_with(name, slug + "_end_v")) continue;
                 const std::string rel = folder + "/" + name;
                 if (plannedPaths.count(rel)) continue;
-                const auto text = tooling_detail::read_file(it->path());
-                if (!text) continue;
-                auto j = parse_json(*text, rel);
+                const auto docText = tooling_detail::read_file(it->path());
+                if (!docText) continue;
+                auto j = parse_json(*docText, rel);
                 if (!j.ok() || !same_street_owner(street_owner_of(*j), owner)) continue;
                 found.emplace_back(rel, std::move(*j));
             }

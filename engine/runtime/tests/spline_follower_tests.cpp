@@ -47,6 +47,7 @@ struct Rig {
         EngineConfig c;
         c.projectDir = dir.generic_string();
         c.headless = true;
+        c.graphics = false;  // pure logic: no GPU (two headless GL engines alive at once on one thread fail on Mesa)
         c.hotReload = false;
         std::string err;
         REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
