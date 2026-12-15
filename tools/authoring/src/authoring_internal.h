@@ -31,6 +31,8 @@ void register_timeline_authoring_commands(
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
 void register_daycycle_authoring_commands(Engine& engine,
                                           Engine::Impl& impl);  // daycycle_commands.cpp: daycycle.create
+void register_weather_authoring_commands(Engine& engine,
+                                         Engine::Impl& impl);  // weather_commands.cpp: weather.create
 void register_dialogue_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.check, dialogue.fix_ids, dialogue.restore

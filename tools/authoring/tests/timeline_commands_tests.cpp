@@ -11,6 +11,7 @@
 #include "fa/runtime/project.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/timeline.h"
+#include "fa/scene/weather.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -613,4 +614,50 @@ TEST_CASE("daycycle.create writes a document from every preset that loads and ev
     REQUIRE_FALSE(r.ok);
     CHECK(r.error.dump().find(".daycycle.json") != std::string::npos);
     CHECK_FALSE(file_exists(p, "assets/cycles/x.daycycle.json"));
+}
+
+TEST_CASE("weather.create writes a document from every built-in state that parses; it teaches on a wrong name") {
+    TempProject p("weather");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const CommandInfo* info = c.info("weather.create");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("Example") != std::string::npos);
+    CHECK(info->inputSchema["additionalProperties"] == false);
+    for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
+        CHECK_MESSAGE(it.value().contains("description"), it.key());
+    for (const std::string& preset : builtin_weather_state_names()) {
+        INFO(preset);
+        const std::string rel = "assets/weather/" + preset + ".weather.json";
+        auto r = c.call("weather.create", Json{{"path", rel}, {"preset", preset}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        REQUIRE(file_exists(p, rel));
+        auto loaded = load_weather_state((p.dir / rel).generic_string());
+        REQUIRE_MESSAGE(loaded.ok(), (loaded.ok() ? "" : loaded.error().message));
+        const auto builtin = builtin_weather_state(preset);
+        CHECK((*loaded)->precipitationKind == builtin->precipitationKind);
+        CHECK((*loaded)->precipitation == doctest::Approx(builtin->precipitation));
+        CHECK((*loaded)->lightning == doctest::Approx(builtin->lightning));
+        CHECK((*loaded)->cloudCoverage.has_value());
+    }
+    // the default preset is rain; refusing to replace; overwrite
+    auto r = c.call("weather.create", Json{{"path", "assets/weather/w.weather.json"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["preset"] == "rain");
+    r = c.call("weather.create", Json{{"path", "assets/weather/w.weather.json"}, {"preset", "snow"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("overwrite") != std::string::npos);
+    r = c.call("weather.create",
+               Json{{"path", "assets/weather/w.weather.json"}, {"preset", "snow"}, {"overwrite", true}});
+    CHECK(r.ok);
+    // errors that teach
+    r = c.call("weather.create", Json{{"path", "assets/weather/x.weather.json"}, {"preset", "strom"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("storm") != std::string::npos);
+    r = c.call("weather.create", Json{{"path", "assets/weather/x.json"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find(".weather.json") != std::string::npos);
+    CHECK_FALSE(file_exists(p, "assets/weather/x.weather.json"));
 }

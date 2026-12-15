@@ -506,6 +506,11 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // join up at midnight are warnings.
 void check_daycycle_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.weather.json (docs/OUTDOORS.md, "Weather"): unknown keys (did you mean), a value of the wrong type or out of
+// range, a bad precipitationKind, an ambience or thunder clip that is not in the project and anything the game's parser refuses are
+// errors (file, JSON pointer, fix); a precipitation that falls nothing and thunder without lightning are warnings.
+void check_weather_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                             std::vector<ValidationIssue>& warnings);
 // project.validate: every *.dialogue under assets/: the parser's and the checker's errors and warnings (line, column, fix), two files with the
 // same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
 void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
