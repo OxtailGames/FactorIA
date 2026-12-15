@@ -7,7 +7,7 @@
 // passes it to sokol-shdc).
 // shdc-defines: FA_HAS_VERTEX
 //
-// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 12 vec4):
+// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 15 vec4):
 //   fa_water_pack[65]  the waves, as pack_water_waves() writes them (water_waves.glsl). The phase of each wave is already moved to the
 //                      anchor of the draw (below), and the level (vec4 0, w) is 0: the still level is the vertex's own height
 //   fa_w0              x = the clock (water_wrap_time), y = 1 when the surface is flat at the level z (a Water of shape mesh: the model's heights are
@@ -25,6 +25,9 @@
 //                      of the patch; fa_w10 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance
 //                      of the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
 //                      fa_w11.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
+//   fa_w12, fa_w13     other parts of the water (declared here so that fa_w14 is at its row)
+//   fa_w14             the ripples (water_ripples.glsl, renderer_water.h kWaterRowRipples): xy = the corner of the region of the ripple image in
+//                      world metres, z = its size, w = 1 when the image is bound (0 = no ripples)
 //
 // What is under the water (W2a). The frame gives the fragment stage, only when it could make them (fa_tr_a.w, fa_tr_b.w, below):
 //   fa_water_depth_tex (view 6, the first material texture)  the depth prepass: r = the view depth along the camera's axis, a = 1 on a mesh
@@ -36,22 +39,27 @@
 @module water3d
 
 @include water_waves.glsl
+@include water_ripples.glsl
 
 @block fa_user
 #ifdef GL_VERTEX_SHADER
 layout(binding=4) uniform fa_material_vs {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12; vec4 fa_w13; vec4 fa_w14;
 };
 #else
 layout(binding=5) uniform fa_material {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12; vec4 fa_w13; vec4 fa_w14;
 };
 layout(binding=6) uniform texture2D fa_water_depth_tex;
 @image_sample_type fa_water_depth_tex unfilterable_float
+// The ripples of the bodies (view 8, the third material texture; view 7 is another part's): the white texture when there are none (fa_w14.w = 0)
+layout(binding=8) uniform texture2D fa_ripple_tex;
+@image_sample_type fa_ripple_tex unfilterable_float
+@include_block fa_water_ripples
 #endif
 @include_block fa_water_waves
 
@@ -183,6 +191,7 @@ void surface(in SurfaceInput i, inout Surface s) {
         n = normalize(mix(n, vec3(0.0, 1.0, 0.0), flatten));
         oceanRough *= 1.0 - flatten;  // and the spread of the waves that were left out is not seen there either: the mirror gets the sky whole
     }
+    n = fa_ripple_normal(n, i.world_pos.xz, fa_w14);  // the ripples of the bodies bend the normal (nothing when fa_w14.w = 0)
     if (!i.front_facing) n = -n;
     float ndv = clamp(dot(n, normalize(i.view_dir)), 0.0, 1.0);
     // Looking down through the water shows its shallow colour, along the surface the deep one; the sky and the sun come from the

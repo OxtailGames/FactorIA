@@ -307,7 +307,44 @@ void WaterRenderer::retire(std::unique_ptr<MeshAsset> mesh, std::uint64_t serial
     if (mesh) retired_.push_back({std::move(mesh), serial});
 }
 
+void WaterRenderer::set_ripple_row(WaterDraw& d, const Water& w, const World& world) const {
+    float* r = d.params[kWaterRowRipples];
+    r[0] = r[1] = r[2] = r[3] = 0.0f;
+    if (!ripplesOn_ || !w.ripples || !ripples_.placed()) return;
+    const DVec3 o = world.origin();
+    r[0] = float(ripples_.origin_x() - o.x);
+    r[1] = float(ripples_.origin_z() - o.z);
+    r[2] = float(double(kRippleCells) * double(kRippleCellSize));
+    r[3] = 1.0f;
+}
+
+// Advances the ripple field to this frame, once per frame (the first camera's gather): the region follows that camera, the bodies
+// push, the field steps. `wanted`: some Water this camera draws has ripples and the quality draws them; otherwise nothing is simulated or kept.
+void WaterRenderer::step_ripples(const View& v, bool wanted) {
+    if (rippleSerial_ == v.serial) return;
+    rippleSerial_ = v.serial;
+    World& world = *v.world;
+    rippleSplashes_ = 0;
+    if (!wanted) {
+        ripplesOn_ = false;
+        if (ripples_.active()) ripples_.clear();
+        rippleSources_.clear();
+        return;
+    }
+    const DVec3 o = world.origin();
+    ripples_.follow(o.x + double(v.camera.x), o.z + double(v.camera.z));
+    const double time = world.time();
+    rippleSplashes_ = rippleSources_.emit(world, rippleCache_, ripples_, time);
+    ripples_.run_to(time);
+    ripplesOn_ = ripples_.active();
+}
+
 void WaterRenderer::destroy() {
+    ripples_ = WaterRippleField();
+    rippleSources_.clear();
+    rippleCache_.clear();
+    rippleSerial_ = ~std::uint64_t(0);
+    ripplesOn_ = false;
     for (auto& [bits, r] : ribbons_)
         if (r.mesh) free_mesh(*r.mesh);
     ribbons_.clear();
@@ -563,6 +600,7 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
     set_color_row(d.params[row + 3], w.deepColor, v.linear);
     set_color_row(d.params[row + 4], w.foamColor, v.linear);
     set_water_depth_rows(d, w);
+    set_ripple_row(d, w, *v.world);
     d.params[kWaterRowOceanCamera][0] = v.camera.x;
     d.params[kWaterRowOceanCamera][1] = v.camera.y;
     d.params[kWaterRowOceanCamera][2] = v.camera.z;
@@ -616,6 +654,11 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             ribbons_.clear();
             worldLife_ = world.lifetime();
             sceneGeneration_ = world.scene_generation();
+            ripples_ = WaterRippleField();
+            rippleSources_.clear();
+            rippleCache_.clear();
+            rippleSerial_ = ~std::uint64_t(0);
+            ripplesOn_ = false;
         }
     }
     if (pruned_ != v.serial) {
@@ -658,6 +701,12 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
         if (w.shape == WaterShape::Ocean) j.coverage = water_whitecap_coverage(w, wind);
         jobs.push_back(std::move(j));
     });
+    {
+        bool any = false;
+        if (v.ripples)
+            for (const Job& j : jobs) any = any || j.water->ripples;
+        step_ripples(v, any);
+    }
     if (jobs.empty()) return 0;
     MaterialAsset* mat = material(*device_);
     MeshAsset* unit = mat ? grid(*device_) : nullptr;
@@ -772,6 +821,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             set_color_row(d.params[row + 3], w.deepColor, v.linear);
             set_color_row(d.params[row + 4], w.foamColor, v.linear);
             set_water_depth_rows(d, w);
+            set_ripple_row(d, w, world);
             std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, j.entity.bits());
             for (const auto& r4 : d.params)
                 for (float f : r4) hash = mix_float(hash, f);

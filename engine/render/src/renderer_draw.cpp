@@ -224,6 +224,9 @@ struct Renderer::Impl::DrawContext {
     // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
     // skins of an animator are one after the other (skin s is `s * kPrevPaletteTexels` after skin 0), or none of them is there.
     gpu::View skinPalView{};
+    // upload_water_ripples (M109 W2d): the height field of the ripples (water_ripples.h) as an RGBA32F image the water's shader reads at the third
+    // material texture (empty = none: the white texture is bound and the draws' fa_w14.w is 0).
+    gpu::View rippleView{};
     // build_quad_stream: the SpriteFx rows of the job's quads in one RGBA32F image (sprite_fx.h; empty = none, the white texture is bound).
     gpu::View fxView{};
     std::unordered_map<std::uint64_t, int> skinPalBase;
@@ -1828,6 +1831,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         wv.serial = frameSerial;
         wv.device = &gpu.device();
         if (qualityOn) wv.detail = quality.waterDetail;
+        // the cheap tiers draw no ripples (nor the water's depth look), and a GPU that cannot sample RGBA32F has no image to put them in
+        wv.ripples = (!qualityOn || quality.waterDepth) && !noPaletteSampling &&
+                     gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
         wv.viewProj = fr.cam.viewProj;
         wv.z01 = z01;
         wv.hasFrustum = true;
@@ -2940,6 +2946,19 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.skinPalView = gpu.write_palette_image(rows, texels.data()).view;
 }
 
+// The ripples of the water (M109 W2d, water_ripples.h) as one RGBA32F image (a texel per cell of the field, 16 rows of kLightTextureWidth), bound as the
+// third material texture of the Water draws. Only when a Water of the job is drawn and the field holds waves; otherwise the draws' fa_w14.w is 0 and the
+// white image is bound. Reads: waters (the field), ctx.waterDraws. Writes: ctx.rippleView, Impl::rippleTexels.
+void Renderer::Impl::upload_water_ripples(DrawContext& ctx) {
+    static_assert(kRippleCells * kRippleCells == kRippleTexelRows * kLightTextureWidth,
+                  "the field fills whole rows of the palette image");
+    ctx.rippleView = {};
+    if (ctx.waterDraws.empty() || !waters.ripples_active()) return;
+    if (noPaletteSampling || !gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample) return;
+    waters.ripple_field().pack(rippleTexels);
+    ctx.rippleView = gpu.write_palette_image(kRippleTexelRows, rippleTexels.data()).view;
+}
+
 // ---- flatten quads into one vertex stream ----
 // Reads: fr (world, debugWorld, screen, debugScreen quad lists, debugLines, camera clear colour), ctx.clearByQuad, targetW/H.
 // Writes: `stream`, `instStream`, ctx.gClear / gWorld / gDebugWorld / gScreen / gDebugScreen, ctx.lineFirst, ctx.vbuf,
@@ -3085,6 +3104,7 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
     if (mesh3d_on()) {
         upload_prev_palettes(ctx);
         upload_skin_palettes(ctx);
+        upload_water_ripples(ctx);
     }
     ctx.write_instance_rows();
     ctx.mainInst = upload(ctx.mainMats.data(), ctx.mainMats.size() * kMeshInstanceBytes);
@@ -4160,6 +4180,8 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     if (in.water)
         b.views[kMaterialFirstView] =
             (!shadowPass && !opaquePhase && ctx.water3d.on && ctx.screenView.id) ? ctx.screenView : white->view;
+    // ... and the ripples at the third (the second is another part's): the white image where the job made none.
+    if (in.water) b.views[kMaterialFirstView + 2] = ctx.rippleView.id ? ctx.rippleView : white->view;
     if (d.mat)
         for (std::size_t i = 0; i < d.mat->textures.size(); ++i) {
             b.views[kMaterialFirstView + int(i)] = in.textures[i]->gpu_view();
