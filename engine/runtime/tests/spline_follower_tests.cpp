@@ -8,6 +8,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spline.h"
 
@@ -22,15 +23,17 @@ const char* kProject = R"({
 })";
 
 // The rail: 100 m along +X at the origin (the spline entity may be moved with `railTransform`). `rider` is the follower.
-std::string scene_of(const std::string& follower, const std::string& riderExtra = "",
-                     const std::string& railComponents = R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })",
-                     const std::string& railTransform = R"({})", const std::string& gravity = "[0, 0, 0]",
-                     const std::string& more = "") {
+std::string
+scene_of(const std::string& follower, const std::string& riderExtra = "",
+         const std::string& railComponents = R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })",
+         const std::string& railTransform = R"({})", const std::string& gravity = "[0, 0, 0]",
+         const std::string& more = "") {
     return R"({ "format": "factoria.scene/1", "settings": { "gravity3D": )" + gravity + R"( },
   "entities": [
-    { "id": "rail", "components": { "Transform": )" + railTransform + R"(, )" + railComponents + R"( } },
-    { "id": "rider", "components": { "Transform": { "position": [0, 5, 0] }, "SplineFollower": )" + follower + R"( )" + riderExtra +
-           R"( } })" + more + R"(
+    { "id": "rail", "components": { "Transform": )" +
+           railTransform + R"(, )" + railComponents + R"( } },
+    { "id": "rider", "components": { "Transform": { "position": [0, 5, 0] }, "SplineFollower": )" +
+           follower + R"( )" + riderExtra + R"( } })" + more + R"(
   ] })";
 }
 
@@ -82,7 +85,7 @@ TEST_CASE("spline follower: once moves speed*dt per step, takes startDistance on
     CHECK(r.follower().distance == doctest::Approx(30.0f));
     CHECK(r.pos().x == doctest::Approx(30.0f).epsilon(1e-4));
     CHECK(r.pos().y == doctest::Approx(0.0f).epsilon(1e-4));  // the Transform's own y is replaced by the spline's
-    r.e.step(60);  // one second at 6 m/s
+    r.e.step(60);                                             // one second at 6 m/s
     CHECK(r.follower().distance == doctest::Approx(36.0f).epsilon(1e-4));
     CHECK(r.pos().x == doctest::Approx(36.0f).epsilon(1e-4));
     r.e.step(1200);  // far past the end: stops there and is not playing
@@ -98,8 +101,9 @@ TEST_CASE("spline follower: loop wraps on an open spline and on a closed one") {
         r.e.step(1);
         CHECK(r.follower().distance == doctest::Approx(float(std::fmod(10.0 * i, 100.0))).epsilon(1e-3).scale(1.0f));
     }
-    Rig c(scene_of(R"({ "spline": "rail", "speed": 12, "mode": "loop" })", "",
-                   R"("Spline": { "closed": true, "points": [{"position":[0,0,0],"mode":"corner"},{"position":[10,0,0],"mode":"corner"},{"position":[10,0,10],"mode":"corner"},{"position":[0,0,10],"mode":"corner"}] })"));
+    Rig c(scene_of(
+        R"({ "spline": "rail", "speed": 12, "mode": "loop" })", "",
+        R"("Spline": { "closed": true, "points": [{"position":[0,0,0],"mode":"corner"},{"position":[10,0,0],"mode":"corner"},{"position":[10,0,10],"mode":"corner"},{"position":[0,0,10],"mode":"corner"}] })"));
     c.e.step(1);
     c.e.step(300);  // 60 m on a loop of 40 m
     CHECK(c.follower().distance == doctest::Approx(20.0f).epsilon(1e-3));
@@ -129,7 +133,8 @@ TEST_CASE("spline follower: a negative speed goes backwards, and playing false s
 }
 
 TEST_CASE("spline follower: orient none keeps the rotation, tangent faces the curve, tangentAndRoll banks it") {
-    const std::string rolled = R"("Spline": { "points": [{"position":[0,0,0],"roll":90},{"position":[100,0,0],"roll":90}] })";
+    const std::string rolled =
+        R"("Spline": { "points": [{"position":[0,0,0],"roll":90},{"position":[100,0,0],"roll":90}] })";
     {
         Rig r(scene_of(R"({ "spline": "rail", "speed": 1, "orient": "none" })", "", rolled));
         r.e.world().get<Transform>(r.rider())->rotation = {0, 33, 0};
@@ -174,12 +179,14 @@ TEST_CASE("spline follower: a 2D spline turns the rotation about Z only and keep
 }
 
 TEST_CASE("spline follower: a kinematic body is driven by velocity (not teleported) and carries what stands on it") {
-    const std::string body = R"(, "RigidBody3D": { "type": "kinematic" }, "Collider3D": { "shape": "box", "size": [4, 0.5, 4] })";
+    const std::string body =
+        R"(, "RigidBody3D": { "type": "kinematic" }, "Collider3D": { "shape": "box", "size": [4, 0.5, 4] })";
     const std::string crate =
         R"(,{ "id": "crate", "components": { "Transform": { "position": [0, 0.8, 0] }, "RigidBody3D": { "type": "dynamic" },
                                              "Collider3D": { "shape": "box", "size": [1, 1, 1] } } })";
-    Rig r(scene_of(R"({ "spline": "rail", "speed": 6 })", body, R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })",
-                   "{}", "[0, -9.8, 0]", crate));
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 6 })", body,
+                   R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })", "{}", "[0, -9.8, 0]",
+                   crate));
     r.e.step(2);  // the first step teleports to the start, the next ones drive
     const RigidBody3D& rb = *r.e.world().get<RigidBody3D>(r.rider());
     CHECK(rb.velocity.x == doctest::Approx(6.0f).epsilon(0.02));
@@ -192,7 +199,8 @@ TEST_CASE("spline follower: a kinematic body is driven by velocity (not teleport
 }
 
 TEST_CASE("spline follower: the same scene gives the same state hash, and the follower state is part of it") {
-    const std::string scene = scene_of(R"({ "spline": "rail", "speed": 7.3, "mode": "pingPong", "orient": "tangentAndRoll" })");
+    const std::string scene =
+        scene_of(R"({ "spline": "rail", "speed": 7.3, "mode": "pingPong", "orient": "tangentAndRoll" })");
     Rig a(scene), b(scene);
     a.e.step(200);
     b.e.step(200);
@@ -207,9 +215,10 @@ TEST_CASE("spline follower: a spline edited mid-run is followed again, a destroy
     r.e.step(10);
     CHECK(r.pos().x > 5.0f);
     CHECK(r.call("spline.info", Json{{"entity", "rail"}})["length"].get<double>() == doctest::Approx(100.0));
-    r.call("scene.set_component", Json{{"id", "rail"},
-                                       {"component", "Spline"},
-                                       {"fields", Json{{"points", Json::parse(R"([{"position":[0,0,0]},{"position":[0,0,40]}])")}}}});
+    r.call("scene.set_component",
+           Json{{"id", "rail"},
+                {"component", "Spline"},
+                {"fields", Json{{"points", Json::parse(R"([{"position":[0,0,0]},{"position":[0,0,40]}])")}}}});
     CHECK(r.call("spline.info", Json{{"entity", "rail"}})["length"].get<double>() == doctest::Approx(40.0));
     r.e.step(5);
     CHECK(r.pos().x == doctest::Approx(0.0f).epsilon(1e-3));  // the new curve runs along +Z
@@ -223,15 +232,70 @@ TEST_CASE("spline follower: a spline edited mid-run is followed again, a destroy
     CHECK(r.pos() == stopped);
 }
 
-TEST_CASE("spline follower: a follower whose spline is missing does nothing, and a scene load starts it from startDistance") {
+TEST_CASE(
+    "spline follower: a follower whose spline is missing does nothing, and a scene load starts it from startDistance") {
     Rig r(scene_of(R"({ "spline": "nobody", "speed": 6 })"));
     r.e.step(5);
     CHECK(r.pos().y == doctest::Approx(5.0f));
     CHECK(r.follower().distance == 0.0f);
 }
 
+TEST_CASE(
+    "spline follower: a once follower that stands (speed 0) keeps playing, and starts when a script raises the speed") {
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 0 })"));
+    r.e.step(10);
+    CHECK(r.follower().playing);
+    CHECK(r.follower().distance == 0.0f);
+    r.e.world().get<SplineFollower>(r.rider())->speed = 6.0f;
+    r.e.step(60);
+    CHECK(r.follower().distance == doctest::Approx(6.0f).epsilon(0.02));
+    CHECK(r.follower().playing);
+    // at the end it stops only when it moves into it
+    Rig end(scene_of(R"({ "spline": "rail", "speed": 0, "startDistance": 100 })"));
+    end.e.step(5);
+    CHECK(end.follower().playing);
+    end.e.world().get<SplineFollower>(end.rider())->speed = 5.0f;
+    end.e.step(2);
+    CHECK_FALSE(end.follower().playing);
+}
+
+TEST_CASE("spline follower: a scene reload starts a follower mid-path again from startDistance") {
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 6, "startDistance": 10 })"));
+    r.e.step(31);
+    CHECK(r.follower().distance > 12.0f);
+    r.e.reload_scene();
+    r.e.step(1);
+    CHECK(r.follower().distance == doctest::Approx(10.0f).epsilon(1e-3));  // the first step: startDistance, no movement
+    CHECK(r.pos().x == doctest::Approx(10.0f).epsilon(1e-3));
+    r.e.step(10);
+    CHECK(r.follower().distance == doctest::Approx(11.0f).epsilon(0.02));
+    // the curve cache of the old world is gone with it
+    CHECK(r.e.world().get<SplineFollower>(r.rider())->direction == 1);
+}
+
+TEST_CASE("spline follower: more splines in use than the cache keeps are all kept, never built again and again") {
+    std::string more;  // 70 rails and, on other entities, a follower for each (a follower writes its own Transform)
+    for (int i = 0; i < 70; ++i) {
+        const std::string n = std::to_string(i);
+        more +=
+            R"(,{ "id": "r)" + n +
+            R"(", "components": { "Transform": {}, "Spline": { "points": [{"position":[0,0,0]},{"position":[10,0,)" +
+            n + R"(]}] } } },{ "id": "f)" + n +
+            R"(", "components": { "Transform": {}, "SplineFollower": { "spline": "r)" + n + R"(", "speed": 1 } } })";
+    }
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 1 })", "",
+                   R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })", "{}", "[0, 0, 0]",
+                   more));
+    r.e.step(3);
+    const std::uint64_t built = r.e.runtime_impl().splines.builds();
+    CHECK(r.e.runtime_impl().splines.cached_curves() >= 70);
+    r.e.step(30);
+    CHECK(r.e.runtime_impl().splines.builds() == built);
+}
+
 TEST_CASE("spline commands: info, sample by distance, list and step, in local and world space") {
-    Rig r(scene_of(R"({ "spline": "rail", "speed": 0 })", "", R"("Spline": { "points": [{"position":[0,0,0],"width":6},{"position":[100,0,0]}] })",
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 0 })", "",
+                   R"("Spline": { "points": [{"position":[0,0,0],"width":6},{"position":[100,0,0]}] })",
                    R"({ "position": [10, 0, 0], "rotation": [0, 90, 0] })"));
     Json info = r.call("spline.info", Json{{"entity", "rail"}});
     CHECK(info["length"].get<double>() == doctest::Approx(100.0));
@@ -247,7 +311,8 @@ TEST_CASE("spline commands: info, sample by distance, list and step, in local an
     REQUIRE(s["samples"].size() == 1);
     CHECK(s["samples"][0]["position"][0].get<double>() == doctest::Approx(25.0));
     CHECK(s["samples"][0]["tangent"][0].get<double>() == doctest::Approx(1.0));
-    CHECK(s["samples"][0]["width"].get<double>() == doctest::Approx(5.5));  // 6 -> 4 over the curve, a quarter of the way
+    CHECK(s["samples"][0]["width"].get<double>() ==
+          doctest::Approx(5.5));  // 6 -> 4 over the curve, a quarter of the way
     Json w = r.call("spline.sample", Json{{"entity", "rail"}, {"distance", 25}, {"space", "world"}});
     CHECK(w["samples"][0]["position"][0].get<double>() == doctest::Approx(10.0));
     CHECK(w["samples"][0]["position"][2].get<double>() == doctest::Approx(-25.0));
@@ -264,17 +329,20 @@ TEST_CASE("spline commands: info, sample by distance, list and step, in local an
 }
 
 TEST_CASE("spline commands: nearest in local and world space, with a window") {
-    Rig r(scene_of(R"({ "spline": "rail", "speed": 0 })", "", R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })",
+    Rig r(scene_of(R"({ "spline": "rail", "speed": 0 })", "",
+                   R"("Spline": { "points": [{"position":[0,0,0]},{"position":[100,0,0]}] })",
                    R"({ "position": [0, 0, 50] })"));
     Json n = r.call("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[30, 4, 3]")}});
     CHECK(n["distance"].get<double>() == doctest::Approx(30.0));
     CHECK(n["squaredDistance"].get<double>() == doctest::Approx(25.0));
     CHECK(n["position"][0].get<double>() == doctest::Approx(30.0));
-    Json w = r.call("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[30, 4, 53]")}, {"space", "world"}});
+    Json w =
+        r.call("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[30, 4, 53]")}, {"space", "world"}});
     CHECK(w["distance"].get<double>() == doctest::Approx(30.0));
     CHECK(w["squaredDistance"].get<double>() == doctest::Approx(25.0));
     CHECK(w["position"][2].get<double>() == doctest::Approx(50.0));
-    Json win = r.call("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[30, 0, 0]")}, {"from", 60}, {"to", 80}});
+    Json win = r.call("spline.nearest",
+                      Json{{"entity", "rail"}, {"point", Json::parse("[30, 0, 0]")}, {"from", 60}, {"to", 80}});
     CHECK(win["distance"].get<double>() == doctest::Approx(60.0));
 }
 
@@ -286,11 +354,18 @@ TEST_CASE("spline commands: errors say what is wrong and how to fix it") {
     Json missing = r.fail("spline.info", Json{{"entity", "ral"}});
     CHECK(missing.dump().find("rail") != std::string::npos);
     CHECK(r.fail("spline.sample", Json{{"entity", "rail"}}).dump().find("one of") != std::string::npos);
-    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"distance", 1}, {"step", 1}}).dump().find("alternatives") != std::string::npos);
-    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"step", 0.001}}).dump().find("samples") != std::string::npos);
-    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"distance", 1}, {"space", "global"}}).dump().find("local") != std::string::npos);
-    CHECK(r.fail("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[1]")}}).dump().find("point") != std::string::npos);
-    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"distances", Json::parse("[1, \"x\"]")}}).dump().find("/distances/1") != std::string::npos);
+    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"distance", 1}, {"step", 1}}).dump().find("alternatives") !=
+          std::string::npos);
+    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"step", 0.001}}).dump().find("samples") !=
+          std::string::npos);
+    CHECK(
+        r.fail("spline.sample", Json{{"entity", "rail"}, {"distance", 1}, {"space", "global"}}).dump().find("local") !=
+        std::string::npos);
+    CHECK(r.fail("spline.nearest", Json{{"entity", "rail"}, {"point", Json::parse("[1]")}}).dump().find("point") !=
+          std::string::npos);
+    CHECK(r.fail("spline.sample", Json{{"entity", "rail"}, {"distances", Json::parse("[1, \"x\"]")}})
+              .dump()
+              .find("/distances/1") != std::string::npos);
     for (const char* name : {"spline.info", "spline.sample", "spline.nearest"}) {
         const CommandInfo* info = r.e.commands().info(name);
         REQUIRE(info != nullptr);

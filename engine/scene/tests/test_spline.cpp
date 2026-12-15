@@ -651,7 +651,11 @@ TEST_CASE("spline_nearest: a million queries on a 1024-point spline (timing is p
     Lcg r;
     const auto t0 = std::chrono::steady_clock::now();
     double sink = 0.0;
+#ifdef NDEBUG
     const int n = 1000000;
+#else
+    const int n = 100000;  // an unoptimized build (MSVC /Od on a small VM) takes tens of seconds for a million
+#endif
     for (int i = 0; i < n; ++i) {
         const Vec3 q{float(r.next() * 3000.0), float(r.next() * 40.0 - 10.0), float(r.next() * 60.0 - 30.0)};
         sink += spline_nearest(c, q).squaredDistance;

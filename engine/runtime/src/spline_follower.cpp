@@ -59,18 +59,21 @@ float angle_of_x_axis(const Mat4& m) {  // the 2D rotation (degrees) of a world 
 
 // Where the distance goes after `dist` + a step, by mode. Returns the new distance; `direction` is flipped by a ping-pong
 // reflection and `playing` cleared by the end of a `once`.
-double advance(const SplineFollower& f, const SplineCurve& c, double dist, double step, std::int32_t& direction, bool& playing) {
+double advance(const SplineFollower& f, const SplineCurve& c, double dist, double step, std::int32_t& direction,
+               bool& playing) {
     const double len = c.length;
     if (!(len > 0.0)) return 0.0;
     double d = dist + step;
     switch (f.mode) {
         case SplineFollowMode::Once:
+            // Stops only when it moves into an end: a follower that stands (speed 0) keeps `playing`, so a script
+            // that raises `speed` later still starts it.
             if (d >= len) {
                 d = len;
-                playing = false;
+                if (step > 0.0) playing = false;
             } else if (d <= 0.0) {
                 d = 0.0;
-                playing = false;
+                if (step < 0.0) playing = false;
             }
             return d;
         case SplineFollowMode::Loop: return d - std::floor(d / len) * len;
@@ -93,25 +96,43 @@ const SplineCurve* SplineRuntime::curve(const World& world, Entity spline) {
     if (!s) return nullptr;
     const std::uint64_t key = spline.bits();
     auto it = curves_.find(key);
-    if (it == curves_.end()) {
-        if (curves_.size() >= kMaxCurves) {  // drop the one asked for longest ago (the smaller key on a tie)
-            auto oldest = curves_.begin();
-            for (auto i = curves_.begin(); i != curves_.end(); ++i)
-                if (i->second.used < oldest->second.used || (i->second.used == oldest->second.used && i->first < oldest->first))
-                    oldest = i;
-            curves_.erase(oldest);
-        }
-        it = curves_.emplace(key, Entry{}).first;
-    }
+    if (it == curves_.end()) it = curves_.emplace(key, Entry{}).first;
     Entry& e = it->second;
     const std::uint64_t rev = world.entity_revision(spline);
     if (!e.curve || e.revision != rev) {
+        bytes_ -= e.bytes;
         e.curve = std::make_unique<SplineCurve>(build_spline_curve(*s));
         e.revision = rev;
+        e.bytes = curve_bytes(*e.curve);
+        bytes_ += e.bytes;
         ++builds_;
     }
     e.used = step_;
-    return e.curve.get();
+    // Over a limit: drop the ones asked for longest ago, never one asked for in this step or the one before (the smaller key on a tie).
+    while (curves_.size() > kMaxCurves || bytes_ > kMaxBytes) {
+        auto oldest = curves_.end();
+        for (auto i = curves_.begin(); i != curves_.end(); ++i) {
+            if (i->second.used + 1 >= step_) continue;  // asked for in this step or the one before: still in use
+            if (oldest == curves_.end() || i->second.used < oldest->second.used ||
+                (i->second.used == oldest->second.used && i->first < oldest->first))
+                oldest = i;
+        }
+        if (oldest == curves_.end()) break;
+        bytes_ -= oldest->second.bytes;
+        curves_.erase(oldest);
+    }
+    return curves_.find(key)->second.curve.get();  // asked for in this step: never one of those dropped above
+}
+
+std::size_t SplineRuntime::curve_bytes(const SplineCurve& c) {
+    return sizeof(SplineCurve) + c.points.capacity() * sizeof(SplinePoint) + c.spans.capacity() * sizeof(SplineSpan) +
+           c.table.capacity() * sizeof(SplineTableEntry) + c.boxes.capacity() * sizeof(SplineBox);
+}
+
+void SplineRuntime::clear() {
+    curves_.clear();
+    followers_.clear();
+    bytes_ = 0;
 }
 
 void update_spline_followers(World& world, SplineRuntime& rt, double dt) {
@@ -122,7 +143,12 @@ void update_spline_followers(World& world, SplineRuntime& rt, double dt) {
     for (auto it = rt.curves_.begin(); it != rt.curves_.end();) {
         const Entity e = Entity::from_bits(it->first);
         const bool dead = !world.alive(e) || world.pending_destroy(e);
-        it = dead || it->second.used + SplineRuntime::kIdleSteps < rt.step_ ? rt.curves_.erase(it) : std::next(it);
+        if (dead || it->second.used + SplineRuntime::kIdleSteps < rt.step_) {
+            rt.bytes_ -= it->second.bytes;
+            it = rt.curves_.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
 
@@ -143,10 +169,13 @@ void update_spline_followers(World& world, SplineRuntime& rt, double dt) {
                 seen.warned = true;
                 const std::string id = cw.id_of(e);
                 if (f->spline == e)
-                    FA_WARN("spline", "SplineFollower on '{}' names itself as its spline; give it the entity that has the Spline", id);
+                    FA_WARN("spline",
+                            "SplineFollower on '{}' names itself as its spline; give it the entity that has the Spline",
+                            id);
                 else
                     FA_WARN("spline",
-                            "SplineFollower on '{}': its `spline` is {}, so it does not move; set SplineFollower.spline to the id "
+                            "SplineFollower on '{}': its `spline` is {}, so it does not move; set "
+                            "SplineFollower.spline to the id "
                             "of an entity that has a Spline component",
                             id, f->spline.is_null() ? std::string("not set") : "not an alive entity with a Spline");
             }
@@ -233,7 +262,8 @@ void update_spline_followers(World& world, SplineRuntime& rt, double dt) {
             }
         } else if (kin2) {
             rb2->velocity = Vec2{target.x - current.x, target.y - current.y} * inv;
-            if (turn && curve->twoD) rb2->angularVelocity = wrap_degrees(targetAngle2D - angle_of_x_axis(selfMatrix)) * inv;
+            if (turn && curve->twoD)
+                rb2->angularVelocity = wrap_degrees(targetAngle2D - angle_of_x_axis(selfMatrix)) * inv;
         } else {
             // the rotation first (it needs the parent's matrix as it is now), then the position
             Vec3 rotation;
@@ -244,7 +274,8 @@ void update_spline_followers(World& world, SplineRuntime& rt, double dt) {
                     rotation = {0.0f, 0.0f, wrap_degrees(targetAngle2D - parentAngle)};
                     writeRotation = true;
                 } else {
-                    const Quat local3 = parent.is_null() ? targetRot : rotation_of(cw.world_matrix(parent)).conjugate() * targetRot;
+                    const Quat local3 =
+                        parent.is_null() ? targetRot : rotation_of(cw.world_matrix(parent)).conjugate() * targetRot;
                     rotation = normalize(local3).to_euler_deg();
                     writeRotation = true;
                 }

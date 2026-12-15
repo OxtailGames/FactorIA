@@ -441,6 +441,8 @@ case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes a
 case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
 case: render.probe_refresh: an on-demand probe captures again when asked, and the errors say what to do
 case: render.pick: lists what draws a pixel, topmost first
+# spline_follower_tests.cpp: 1 of 17 cases
+case: spline follower: a kinematic body is driven by velocity (not teleported) and carries what stands on it
 # timeline_commands_tests.cpp: 2 of 15 cases
 case: timeline: a play from and a seek into a song music item start the song at that position
 case: timeline: a song that is missing when the music item starts is tried again by the next step, not given up

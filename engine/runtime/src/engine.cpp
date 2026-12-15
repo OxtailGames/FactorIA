@@ -580,6 +580,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
+    splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();

@@ -69,7 +69,7 @@ Add a `SplineFollower` to the entity that moves, and set `spline` to the id of t
 |---|---|
 | `spline` | The entity with the Spline (not the follower itself). |
 | `speed` | Metres per second along the curve; negative goes backwards. Scripts change it to accelerate or stop. |
-| `mode` | `once` (default): stop at the end and set `playing` to false. `loop`: start again (round and round on a closed spline; an open one jumps back to its start). `pingPong`: turn back at each end, keeping the distance it went past. |
+| `mode` | `once` (default): stop at the end and set `playing` to false (a follower with speed 0 stands and stays `playing`, so a script that raises `speed` later starts it). `loop`: start again (round and round on a closed spline; an open one jumps back to its start). `pingPong`: turn back at each end, keeping the distance it went past. |
 | `orient` | `none` (default) keeps the rotation. `tangent`: the entity faces along the curve (its forward, -Z, along the travel direction) with the level frame. `tangentAndRoll`: the same, banked by the roll of the points. On a 2D spline `tangent` turns the entity about Z so its +X points along the curve. |
 | `offset` | Metres in the frame of the curve: x right, y up, z along. A lane is `[1.8, 0, 0]`. On a 2D spline y is ignored and the entity keeps its own z (its layer). |
 | `startDistance` | Where it starts. |
@@ -78,8 +78,9 @@ Add a `SplineFollower` to the entity that moves, and set `spline` to the id of t
 
 How it runs. Every fixed step, before physics, `distance` grows by `speed * direction * dt`; the end is handled by `mode`;
 then the entity is put at the place, the spline entity's own Transform included (a spline on a moving parent carries its
-followers). The first step a follower runs (a new entity, a scene just loaded) it takes `startDistance` and is written
-there with its Transform, a teleport. A follower whose `spline` is missing logs one warning and does nothing. A
+followers). The first step a follower runs (a new entity, or any follower after a scene load, a reload or a hot reload) it
+takes `startDistance` and is written there with its Transform, a teleport. `distance` and `direction` are not saved in a
+scene file, so a follower never keeps its place across a load: it starts again from `startDistance`. A follower whose `spline` is missing logs one warning and does nothing. The engine keeps the built curve of every spline in use (up to 64 curves and 256 MB of tables; a curve of 1024 points is about 21 MB; the ones idle for 10 s or asked for longest ago go first, and one used in the last two steps never does, so more splines in use than that are all kept). A
 spline whose points change (revision) is followed on the new curve from the same `distance`.
 
 A follower with a kinematic `RigidBody3D` (or `RigidBody2D`) is moved through the body's `velocity` and `angularVelocity`
