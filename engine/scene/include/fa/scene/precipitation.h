@@ -1,0 +1,107 @@
+// Precipitation (M109 P6, docs/OUTDOORS.md, "Precipitation"): the rain, snow and dust a Weather lets fall, drawn with the ordinary
+// particle system, and the COVER MAP that keeps them off what is under a roof.
+//
+// ---- The emitter ----
+// update_precipitation() runs once per fixed step, right after update_weather(). While weather_output() says something falls it makes
+// ONE ParticleEmitter entity (named "Precipitation", EntityInfo::streamedProxy: never saved, never listed, rebuilt from the Weather
+// after a load), moves it with the active camera and sets its rate to the look's rate times `precipitation`. The particles live in
+// world space, so a moving camera does not drag the falling drops; the global wind pushes them (the emitter's `sceneWind`, through
+// drag). The look of each kind is built in (rain, snow and dust) or a prefab named by Weather.precipitationLooks. With a perspective
+// camera the drops are born in a box above the camera (3D); with an orthographic one in a strip above the view (2D). A Weather with
+// precipitationParticles off, or with nothing falling, makes no emitter; an emitter that exists stops emitting and ends itself
+// (autoDestroy) when its last drop is gone.
+//
+// ---- The cover map ----
+// A grid of kPrecipGridSide x kPrecipGridSide cells of kPrecipCellSize metres around the 3D camera. A cell is COVERED when a ray cast
+// straight up from the camera's height at the cell's centre hits a static collider within kPrecipHeight metres; the cell then keeps
+// the height of the hit (the roof). The runtime (fa/runtime/weather_cover.h) casts kPrecipRaysPerStep rays a step, walking the whole
+// grid in order, so a full refresh takes kPrecipGridSide^2 / kPrecipRaysPerStep steps (16) and what moved is seen again within that.
+// The grid is anchored to the world (a cell is an absolute integer position), so moving the camera only shows the cells that
+// enter the window as unknown until their ray is cast. Nothing here reads a clock or a random number: the same scene and steps give
+// the same map. The map is empty (every query unknown) in a 2D scene: see docs/OUTDOORS.md for why.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include "fa/core/math.h"
+#include "fa/core/types.h"
+#include "fa/scene/components.h"
+
+namespace fa {
+
+class World;
+
+inline constexpr int kPrecipGridSide = 32;       // cells along x and z
+inline constexpr float kPrecipCellSize = 1.0f;   // metres
+inline constexpr float kPrecipHeight = 12.0f;    // metres above the camera: the length of a cover ray and where 3D drops are born
+inline constexpr int kPrecipRaysPerStep = 64;    // rays cast in one fixed step
+inline constexpr int kPrecipMaxParticles = 4000; // live drops of the emitter, whatever the look says (the engine's own cap is 10000)
+
+// What the cover map knows about one point.
+enum class CoverState : std::uint8_t { Unknown, Open, Covered };
+
+class PrecipitationCover {
+public:
+    // True while the map is kept up to date (a 3D camera and something that wants it). Every query is Unknown otherwise.
+    bool active() const { return active_; }
+
+    // The scene side: moves the window to `camera` (metres, world) and keeps the map while `rebaseCount` (World::rebase_count()) is the
+    // same: a floating-origin rebase empties it. Call deactivate() when the map is not wanted.
+    void begin(Vec3 camera, std::uint64_t rebaseCount);
+    void deactivate();
+
+    // The cast side (the runtime): the next cell to measure. Returns its centre at the camera's height, and the cell for record().
+    // Call kPrecipRaysPerStep times a step while active().
+    Vec3 next_origin(int& ix, int& iz);
+    // The result of the ray of cell (ix, iz): `roofY` is the height of the first static collider above it, or NaN when there was none.
+    void record(int ix, int iz, float roofY);
+
+    // The state of the cell that holds `p` (Unknown outside the window, for a cell not measured yet and while not active()). Open and
+    // Covered are about the cell; `covered_at` also tests the height.
+    CoverState state_at(Vec3 p, float* roofY = nullptr) const;
+    // True when `p` is in a covered cell and below its roof. False for unknown cells.
+    bool covered_at(Vec3 p) const;
+
+    // Tests: how many cells hold a measurement of the window now.
+    int known_cells() const;
+
+private:
+    struct Cell {
+        std::int32_t ix = 0, iz = 0;
+        float roof = 0.0f;
+        CoverState state = CoverState::Unknown;
+    };
+    static int slot_of(int ix, int iz);
+    bool in_window(int ix, int iz) const { return ix >= ox_ && ix < ox_ + kPrecipGridSide && iz >= oz_ && iz < oz_ + kPrecipGridSide; }
+
+    std::array<Cell, std::size_t(kPrecipGridSide) * std::size_t(kPrecipGridSide)> cells_{};
+    bool active_ = false;
+    std::int32_t ox_ = 0, oz_ = 0;  // the lowest cell of the window
+    float refY_ = 0.0f;             // the camera's height: where the rays start
+    std::uint32_t cursor_ = 0;      // the next cell of the window to measure
+    std::uint64_t rebase_ = 0;
+};
+
+// What the driver keeps for the world (WeatherStore::precip): the map, the emitter and the look it was built for.
+struct PrecipitationState {
+    PrecipitationCover cover;
+    Entity emitter = kNullEntity;
+    std::string key;           // what the emitter was built for (kind, 2D or 3D, look, size of the view): a change rebuilds it
+    float fullRate = 0.0f;     // particles per second at precipitation 1
+    // The prefab looks read so far, by kind (0 none/rain, 1 snow, 2 dust): the path they were read from and what was read.
+    struct Look {
+        std::string path;
+        bool tried = false, ok = false;
+        ParticleEmitter emitter;
+    };
+    Look looks[3];
+};
+
+// Drives the precipitation emitter and the cover map from weather_output(), see the top of this file. `design` is the size of the game
+// target in pixels (a 2D camera with orthoSize 0 shows its height). Call once per fixed step after update_weather(); it costs one
+// branch while no Weather drives the world.
+void update_precipitation(World& world, Vec2 design);
+
+}  // namespace fa

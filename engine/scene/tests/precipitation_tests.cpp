@@ -1,0 +1,339 @@
+// The precipitation of a Weather (fa/scene/precipitation.h): the emitter that follows the camera, its rate, the cover map, the drops
+// that die under a roof, the 2D form, and a world with no Weather left alone.
+#include <doctest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/scene/components.h"
+#include "fa/scene/particle_store.h"
+#include "fa/scene/precipitation.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/weather.h"
+#include "fa/scene/world.h"
+
+using namespace fa;
+
+namespace {
+
+constexpr Vec2 kDesign{1280, 720};
+
+struct Scene {
+    World w;
+    Entity cam, sky;
+    Weather* weather = nullptr;
+    explicit Scene(bool perspective = true, const char* state = "rain") {
+        cam = w.create("cam", "cam");
+        w.get<Transform>(cam)->position = {0, 2, 0};
+        Camera& c = w.add<Camera>(cam);
+        c.projection = perspective ? Projection::Perspective : Projection::Orthographic;
+        if (state) {
+            sky = w.create("sky", "sky");
+            weather = &w.add<Weather>(sky);
+            weather->state = state;
+            weather->transition = 0.0f;
+        }
+    }
+    // One fixed step of the engine: weather, precipitation, particles.
+    void step(float dt = 0.05f) {
+        update_weather(w, dt);
+        update_precipitation(w, kDesign);
+        w.particles().update(w, dt);
+    }
+    void run(int n, float dt = 0.05f) {
+        for (int i = 0; i < n; ++i) step(dt);
+    }
+    PrecipitationState& precip() { return weather_store(w).precip; }
+    Entity emitter() { return precip().emitter; }
+    ParticleEmitter* em() { return emitter().is_null() ? nullptr : w.get<ParticleEmitter>(emitter()); }
+    std::size_t drops() const {
+        const ParticleStore& ps = w.particles();
+        return ps.particle_count();
+    }
+    void set_camera(Vec3 p) { w.get<Transform>(cam)->position = p; }
+};
+
+// Marks every cell of the window covered by a roof at `roofY` (what the rays of the runtime do for a big roof).
+void cover_all(PrecipitationCover& cover, float roofY) {
+    for (int i = 0; i < kPrecipGridSide * kPrecipGridSide; ++i) {
+        int ix = 0, iz = 0;
+        cover.next_origin(ix, iz);
+        cover.record(ix, iz, roofY);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("precipitation: a world with no Weather is left alone") {
+    Scene s(true, nullptr);
+    const std::size_t entities = s.w.entity_count();
+    s.run(40);
+    CHECK(s.w.entity_count() == entities);
+    CHECK(s.emitter().is_null());
+    CHECK(s.drops() == 0);
+    CHECK_FALSE(s.precip().cover.active());
+}
+
+TEST_CASE("precipitation: nothing falls at precipitation 0, and the opt-out makes no emitter") {
+    Scene clear(true, "clear");
+    clear.run(20);
+    CHECK(clear.emitter().is_null());
+    CHECK(clear.drops() == 0);
+
+    Scene off(true, "rain");
+    off.weather->precipitationParticles = false;
+    off.run(40);
+    CHECK(off.emitter().is_null());
+    CHECK(off.drops() == 0);
+    CHECK_FALSE(off.precip().cover.active());  // no cover rays either
+}
+
+TEST_CASE("precipitation: the emitter follows the camera, is never saved, and its rate follows the precipitation") {
+    Scene s(true, "rain");  // precipitation 0.6
+    s.run(2);
+    REQUIRE_FALSE(s.emitter().is_null());
+    const ParticleEmitter* em = s.em();
+    REQUIRE(em != nullptr);
+    CHECK(em->emitting);
+    CHECK(em->is3D);
+    CHECK(em->worldSpace);
+    CHECK(s.w.info(s.emitter()).streamedProxy);
+    CHECK(em->maxParticles <= kPrecipMaxParticles);
+    const float rainRate = em->rate;
+    CHECK(rainRate > 0.0f);
+    const Vec3 at0 = s.w.world_matrix(s.emitter()).translation();
+    CHECK(at0.y > 2.0f + 5.0f);  // born above the camera
+
+    s.set_camera({40, 2, -25});
+    s.step();
+    const Vec3 at1 = s.w.world_matrix(s.emitter()).translation();
+    CHECK(at1.x - at0.x == doctest::Approx(40.0f).epsilon(0.5));  // the wind's offset is small next to it
+    CHECK(at1.z - at0.z == doctest::Approx(-25.0f).epsilon(0.5));
+
+    // The scene file does not hold it.
+    const Json saved = save_scene(s.w);
+    CHECK(saved.dump().find("ParticleEmitter") == std::string::npos);
+
+    // storm = precipitation 1: the rate follows 1 / 0.6.
+    s.weather->state = "storm";
+    s.run(2);
+    CHECK(s.em()->rate == doctest::Approx(rainRate / 0.6f).epsilon(0.01));
+}
+
+TEST_CASE("precipitation: the drops stay where they fall when the camera moves, and they are capped") {
+    Scene s(true, "storm");
+    s.run(60);  // three seconds
+    const ParticleEmitterState* st = s.w.particles().find(s.emitter());
+    REQUIRE(st != nullptr);
+    REQUIRE(st->sim.particles.size() > 100);
+    CHECK(st->sim.particles.size() <= std::size_t(kPrecipMaxParticles));
+    const Vec3 first = st->sim.particles.front().pos;
+    s.set_camera({100, 2, 0});
+    s.w.particles().update(s.w, 0.0f);
+    CHECK(s.w.particles().find(s.emitter())->sim.particles.front().pos.x == doctest::Approx(first.x));
+    // 20 seconds later the number of live drops is still under the cap
+    s.run(400);
+    CHECK(s.drops() <= std::size_t(kPrecipMaxParticles));
+}
+
+TEST_CASE("precipitation: stopping the rain ends the emitter once its last drop is gone") {
+    Scene s(true, "storm");
+    s.run(30);
+    const Entity e = s.emitter();
+    REQUIRE_FALSE(e.is_null());
+    s.weather->state = "clear";
+    s.run(2);
+    CHECK_FALSE(s.em()->emitting);
+    s.run(100);  // five seconds: the rain's drops live under two
+    s.w.flush();
+    CHECK_FALSE(s.w.alive(e));
+    CHECK(s.drops() == 0);
+}
+
+TEST_CASE("precipitation: the cover map marks a cell under a box and not one in the open") {
+    PrecipitationCover cover;
+    CHECK_FALSE(cover.active());
+    CHECK(cover.state_at({0, 0, 0}) == CoverState::Unknown);
+    cover.begin({0.5f, 2.0f, 0.5f}, 0);
+    CHECK(cover.active());
+    CHECK(cover.state_at({0.2f, 1, 0.2f}) == CoverState::Unknown);  // not measured yet
+    // The walk visits every cell of the window once in kPrecipGridSide^2 / kPrecipRaysPerStep steps of kPrecipRaysPerStep rays.
+    constexpr int kFullPass = kPrecipGridSide * kPrecipGridSide / kPrecipRaysPerStep;
+    for (int step = 0; step < kFullPass; ++step)
+        for (int i = 0; i < kPrecipRaysPerStep; ++i) {
+            int ix = 0, iz = 0;
+            const Vec3 o = cover.next_origin(ix, iz);
+            CHECK(o.y == doctest::Approx(2.0f));
+            // a box roof at 6 m over x, z in [0, 3)
+            const bool under = o.x > 0.0f && o.x < 3.0f && o.z > 0.0f && o.z < 3.0f;
+            cover.record(ix, iz, under ? 6.0f : std::nanf(""));
+        }
+    CHECK(cover.known_cells() == kPrecipGridSide * kPrecipGridSide);
+    CHECK(cover.state_at({1.5f, 1.0f, 1.5f}) == CoverState::Covered);
+    CHECK(cover.covered_at({1.5f, 1.0f, 1.5f}));
+    CHECK_FALSE(cover.covered_at({1.5f, 7.0f, 1.5f}));  // above the roof
+    CHECK(cover.state_at({10.5f, 1.0f, 10.5f}) == CoverState::Open);
+    CHECK_FALSE(cover.covered_at({10.5f, 1.0f, 10.5f}));
+    CHECK(cover.state_at({40.0f, 1.0f, 0.0f}) == CoverState::Unknown);  // outside the window
+    float roof = 0.0f;
+    cover.state_at({1.5f, 1.0f, 1.5f}, &roof);
+    CHECK(roof == doctest::Approx(6.0f));
+
+    // The camera moves 5 cells: the cells that stay are known, the ones that came in are not until measured.
+    cover.begin({5.5f, 2.0f, 0.5f}, 0);
+    CHECK(cover.state_at({1.5f, 1.0f, 1.5f}) == CoverState::Covered);
+    CHECK(cover.state_at({20.5f, 1.0f, 0.5f}) == CoverState::Unknown);
+    CHECK(cover.known_cells() < kPrecipGridSide * kPrecipGridSide);
+    // A floating-origin rebase empties the map (its cells are positions of the old origin).
+    cover.begin({5.5f, 2.0f, 0.5f}, 1);
+    CHECK(cover.known_cells() == 0);
+    cover.deactivate();
+    CHECK(cover.state_at({1.5f, 1.0f, 1.5f}) == CoverState::Unknown);
+}
+
+TEST_CASE("precipitation: a camera far from the origin and a non-finite one do not break the map") {
+    PrecipitationCover cover;
+    cover.begin({-1.0e7f, 3.0f, 2.5e7f}, 0);
+    int ix = 0, iz = 0;
+    const Vec3 o = cover.next_origin(ix, iz);
+    cover.record(ix, iz, 8.0f);
+    CHECK(cover.state_at({o.x, 1.0f, o.z}) == CoverState::Covered);
+    cover.begin({std::nanf(""), 0.0f, 0.0f}, 0);
+    CHECK_FALSE(cover.active());
+}
+
+TEST_CASE("precipitation: the drops die under a roof, deterministically") {
+    auto run_world = [](bool roof) {
+        Scene s(true, "storm");
+        s.step();  // the first step activates the map
+        if (roof) cover_all(s.precip().cover, 7.0f);
+        s.run(80);
+        std::vector<Vec3> out;
+        const ParticleEmitterState* st = s.w.particles().find(s.emitter());
+        for (const Particle& p : st->sim.particles) out.push_back(p.pos);
+        return out;
+    };
+    const std::vector<Vec3> open = run_world(false);
+    const std::vector<Vec3> roofed = run_world(true);
+    REQUIRE_FALSE(open.empty());
+    REQUIRE_FALSE(roofed.empty());
+    float lowestOpen = 1e9f, lowestRoofed = 1e9f;
+    for (const Vec3& p : open) lowestOpen = std::min(lowestOpen, p.y);
+    for (const Vec3& p : roofed)
+        if (std::fabs(p.x) < 14.0f && std::fabs(p.z) < 14.0f) lowestRoofed = std::min(lowestRoofed, p.y);  // inside the map's window
+    CHECK(lowestOpen < 7.0f);     // in the open they fall past the roof's height
+    CHECK(lowestRoofed >= 7.0f);  // under the roof every one of them died on it
+    // Same scene, same steps: the same drops, bit for bit.
+    const std::vector<Vec3> again = run_world(true);
+    REQUIRE(again.size() == roofed.size());
+    for (std::size_t i = 0; i < again.size(); ++i) {
+        CHECK(again[i].x == roofed[i].x);
+        CHECK(again[i].y == roofed[i].y);
+        CHECK(again[i].z == roofed[i].z);
+    }
+}
+
+TEST_CASE("precipitation: a cell the map has not measured, or an uncovered one, lets the drops through") {
+    Scene s(true, "storm");
+    s.step();
+    cover_all(s.precip().cover, 7.0f);
+    // Open the cells of the strip x in [-16, 0): half of the window.
+    PrecipitationCover& cover = s.precip().cover;
+    for (int i = 0; i < kPrecipGridSide * kPrecipGridSide; ++i) {
+        int ix = 0, iz = 0;
+        cover.next_origin(ix, iz);
+        if (ix < 0) cover.record(ix, iz, std::nanf(""));
+    }
+    s.run(80);
+    const ParticleEmitterState* st = s.w.particles().find(s.emitter());
+    REQUIRE(st != nullptr);
+    bool openLow = false;
+    for (const Particle& p : st->sim.particles) {
+        if (p.pos.x >= 0.0f && p.pos.x < float(kPrecipGridSide / 2) && std::fabs(p.pos.z) < 15.0f)
+            CHECK(p.pos.y >= 7.0f);  // under the roof
+        if (p.pos.x < -1.0f && p.pos.y < 7.0f) openLow = true;
+    }
+    CHECK(openLow);
+}
+
+TEST_CASE("precipitation: the 2D form fills the view, follows the 2D camera and has no cover map") {
+    Scene s(false, "storm");
+    s.run(2);
+    REQUIRE_FALSE(s.emitter().is_null());
+    const ParticleEmitter* em = s.em();
+    REQUIRE(em != nullptr);
+    CHECK_FALSE(em->is3D);
+    CHECK(em->worldSpace);
+    CHECK(em->shape == ParticleShape::Box);
+    CHECK(em->shapeSize.x >= 1280.0f);  // as wide as the view (design 1280 x 720, orthoSize 0)
+    CHECK_FALSE(s.precip().cover.active());
+    Vec3 at = s.w.world_matrix(s.emitter()).translation();
+    CHECK(at.y > 2.0f + 360.0f);  // above the top edge of the view
+    s.set_camera({500, 100, 0});
+    s.step();
+    const Vec3 at2 = s.w.world_matrix(s.emitter()).translation();
+    CHECK(at2.x - at.x == doctest::Approx(500.0f).epsilon(0.2));
+    CHECK(at2.y - at.y == doctest::Approx(98.0f).epsilon(0.05));
+    s.run(100);
+    CHECK(s.drops() > 100);
+    CHECK(s.drops() <= std::size_t(kPrecipMaxParticles));
+    // Zooming (orthoSize) changes the area it covers
+    s.w.get<Camera>(s.cam)->orthoSize = 100.0f;
+    s.step();
+    CHECK(s.em()->shapeSize.x < 1280.0f);
+}
+
+TEST_CASE("precipitation: a look from a prefab keeps its appearance, the system keeps the place and the cap") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fs::make_temp_dir("fa_precip_look").value();
+    const stdfs::path file = dir / "rain.prefab.json";
+    std::ofstream(file, std::ios::binary)
+        << R"({"format":"factoria.prefab/1","entity":{"id":"r","components":{"ParticleEmitter":{
+            "rate":500,"texture":"assets/drop.png","startSize":0.5,"lifetime":2,"maxParticles":99999,"worldSpace":false,
+            "shape":"point","emitting":false,"is3D":false}}}})";
+    {
+        Scene s(true, "rain");
+        s.weather->precipitationLooks = Json::object({{"rain", file.generic_string()}});
+        s.run(2);
+        const ParticleEmitter* em = s.em();
+        REQUIRE(em != nullptr);
+        CHECK(em->texture == "assets/drop.png");
+        CHECK(em->startSize == doctest::Approx(0.5f));
+        CHECK(em->rate == doctest::Approx(500.0f * 0.6f).epsilon(0.01));  // 500 at precipitation 1
+        CHECK(em->maxParticles == kPrecipMaxParticles);
+        CHECK(em->worldSpace);
+        CHECK(em->is3D);
+        CHECK(em->emitting);
+        CHECK(em->shape == ParticleShape::Box);
+    }
+    {
+        // A prefab that cannot be read falls back to the built-in look
+        Scene s(true, "rain");
+        s.weather->precipitationLooks = Json::object({{"rain", (dir / "missing.prefab.json").generic_string()}});
+        s.run(2);
+        REQUIRE(s.em() != nullptr);
+        CHECK(s.em()->texture.empty());
+        CHECK(s.em()->rate > 0.0f);
+    }
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}
+
+TEST_CASE("precipitation: every kind has a look, and the kind follows the weather") {
+    Scene s(true, "snow");
+    s.run(2);
+    REQUIRE(s.em() != nullptr);
+    const float snowLife = s.em()->lifetime;
+    CHECK(snowLife > 5.0f);  // snow floats down slowly
+    s.weather->state = "sandstorm";
+    s.run(2);
+    CHECK(s.em()->lifetime < snowLife);
+    CHECK(s.em()->startColor.r > s.em()->startColor.b);  // sand is warm
+    s.weather->state = "rain";
+    s.run(2);
+    CHECK(s.em()->lifetime < 3.0f);
+}

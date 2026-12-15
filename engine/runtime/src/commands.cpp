@@ -834,6 +834,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_postprocess_commands(engine, I);  // postprocess.get, .set, .presets, .apply_preset
     register_timeline_commands(engine, I);     // timeline.play, .stop, .seek, .state; fills Impl::timelineHost
     register_timeofday_commands(engine, I);    // timeofday.evaluate
+    register_weather_commands(engine, I);      // weather.covered
     register_dialogue_commands(engine, I);     // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);         // data.list, data.get, data.query; fills Impl::dataFilesChanged
     register_vfx_commands(engine, I);          // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost

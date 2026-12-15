@@ -116,6 +116,8 @@ struct Particle {
 static_assert(std::is_trivially_copyable_v<Particle>, "a particle owns nothing: no allocation per particle");
 
 // What the sim needs to know about the world around the emitter for one step. Everything may stay empty.
+class PrecipitationCover;  // fa/scene/precipitation.h
+
 struct ParticleEnv {
     Mat4 emitter;       // the emitter's world matrix
     bool is3D = false;  // = em.is3D
@@ -132,6 +134,8 @@ struct ParticleEnv {
     WindField wind;
     // The ParticleEmitter of the entity with this id (a sub-emitter given as {"entity": id}); null when there is none.
     std::function<const ParticleEmitter*(std::string_view id)> findEmitter;
+    // The cover map of the precipitation emitter (null for every other emitter): a particle that is under a roof of it dies.
+    const PrecipitationCover* cover = nullptr;
 };
 
 class ParticleSim {

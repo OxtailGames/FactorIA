@@ -5675,6 +5675,24 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "(at most 16). Not empty: it replaces the `thunder` list of the state's document. The clip is picked and "
             "the delay (up to 6 seconds, the farther the strike the later and quieter) is derived from the Weather's "
             "seeded lightning stream, so a seed gives the same storm every run. Default [] (the document's list).")
+        .field(
+            "precipitationParticles", &Weather::precipitationParticles,
+            "true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the "
+            "engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip "
+            "above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and "
+            "keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 "
+            "drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. "
+            "Read from the first Weather by priority. Docs/OUTDOORS.md, \"Precipitation\".")
+        .field(
+            "precipitationLooks", &Weather::precipitationLooks,
+            "Object {kind: prefab}: your own particles for what falls, e.g. {\"rain\": \"prefabs/rain.prefab.json\", "
+            "\"snow\": \"prefabs/snow.prefab.json\"}. The kinds are rain, snow and dust; the prefab is an entity with "
+            "a "
+            "ParticleEmitter (its first one is used). Its look (texture, colours, sizes, lifetime, gravity, drag, "
+            "turbulence, material, trails...) is kept and `rate` is the rate at precipitation 1; the engine decides "
+            "where the drops are born (a box around the camera), that they live in world space, that they follow the "
+            "scene's wind and that at most 4000 live. A kind with no entry, or a prefab that cannot be read (warned "
+            "once), uses the built-in look. Read once per path. Default {}.")
         .field("wetnessRise", &Weather::wetnessRise,
                "How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from "
                "dry to wet). Default 0.1.")

@@ -609,6 +609,7 @@ void release_store(World& world, WeatherStore& st) {
     st.outdoor.clear();
     st.output = WeatherOutput{};
     st.sun = st.moon = kNullEntity;
+    st.base = kNullEntity;
     st.applied = false;
 }
 
@@ -1193,6 +1194,7 @@ void update_weather(World& world, float dt) {
 
     // The lights this frame (the first Weather's `sun` and `moon`, else the TimeOfDay's).
     lights_of(world, *items[0].w, store.sun, store.moon);
+    store.base = items[0].entity;
     Targets t = targets_of(world, store);
     float in[kFields][4] = {};
     int count[kFields] = {};

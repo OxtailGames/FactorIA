@@ -8,6 +8,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
+#include "fa/scene/precipitation.h"
 
 namespace fa {
 
@@ -1158,6 +1159,8 @@ void ParticleSim::step(const ParticleEmitter& em, const ParticleEnv& env, float 
             const ParticleEmitter& c = cfg(p.group);
             p.age += dt;
             move(p, c, groups_[p.group].style, dt);
+            if (env.cover && env.cover->covered_at(p.pos))
+                p.age = p.life;  // under a roof: the weather's drops end here
             if (c.trail == ParticleTrail::Particle) record_trail(p, c);
         }
         for (Particle& p : particles) {

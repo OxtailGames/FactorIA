@@ -8,7 +8,9 @@
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/precipitation.h"
 #include "fa/scene/tilemap.h"
+#include "fa/scene/weather.h"
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 
@@ -74,6 +76,11 @@ ParticleEnv make_env(World& world, Entity e, const ParticleEmitter& em, Particle
             st.meshLimitsGen = world.import_limits_generation();
         }
         env.mesh = st.mesh.get();
+    }
+    {
+        // The drops of the weather stop under a roof.
+        const PrecipitationState& precip = weather_store(std::as_const(world)).precip;
+        if (precip.emitter == e && precip.cover.active()) env.cover = &precip.cover;
     }
     env.findEmitter = [&world](std::string_view id) -> const ParticleEmitter* {
         const Entity t = world.find_by_id(id);

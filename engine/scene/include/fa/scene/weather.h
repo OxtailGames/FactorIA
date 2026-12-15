@@ -39,6 +39,10 @@
 // The level of a bed is the document's ambienceVolume * Weather.ambienceVolume * (0.35 + 0.65 * how hard it falls or blows, when the
 // state has a precipitation or a windSpeed) * the strength of the blend.
 //
+// ---- Precipitation ----
+// What falls is drawn with the particle system and kept off roofs by a cover map: fa/scene/precipitation.h, docs/OUTDOORS.md,
+// "Precipitation". The settings are those of the first Weather by priority (the base).
+//
 // ---- Game events (world.events().game; the source entity is the Weather's) ----
 //   "weather.changed"    a new state starts blending. data {state, previous, transition (seconds), region (the Weather has a shape)}
 //   "weather.settled"    the blend reached its state. data {state}
@@ -58,6 +62,7 @@
 #include "fa/core/types.h"
 #include "fa/scene/outdoor.h"
 #include "fa/scene/postprocess.h"
+#include "fa/scene/precipitation.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -212,6 +217,8 @@ struct Weather {
     std::string ambienceBus = "sfx";
     Json ambienceClips = Json::object();
     Json thunder = Json::array();
+    bool precipitationParticles = true;
+    Json precipitationLooks = Json::object();
     float wetnessRise = 0.1f, wetnessFall = 0.01f;
     float snowRise = 0.02f, snowFall = 0.004f;
     float puddleRise = 0.05f, puddleFall = 0.005f;
@@ -233,6 +240,8 @@ public:
     bool applied = false;  // the world holds Weather's values (weather_undo_frame puts them back)
     bool justLoaded = false;
     Entity sun = kNullEntity, moon = kNullEntity;  // the lights it dimmed
+    Entity base = kNullEntity;  // the Weather the precipitation reads its settings from (the first by priority)
+    PrecipitationState precip;  // the emitter of the falling drops and the cover map (fa/scene/precipitation.h)
     void clear() { *this = WeatherStore{}; }
 };
 WeatherStore& weather_store(World& world);
