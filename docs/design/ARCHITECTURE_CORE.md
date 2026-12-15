@@ -245,8 +245,8 @@ one definition of that, shared by the player, the CLI's export checks and the te
   profile (`set_player_features`) leaves the rows out and keeps the rest. The per-frame systems of a cut feature (`update_ik3d`,
   `update_spring_bones`, `update_videos`, `update_spline_meshes` (Mesh3D: it reaches the whole model evaluator, about 1.4 MB of the
   native player), `terrain_splines_refresh` (Terrain), the world streamer, `auto_rebase_origin`, native plugins, the validator
-  gates) are guarded in `Engine::run_frame` and `Engine::init` with `player_features().has(F)`; so are the checks of a 3D
-  component in the scene validator (`serialize.cpp`). A new system that only a 3D component uses gets the same guard where the
+  gates) are guarded in `Engine::run_frame` and `Engine::init` with `player_features().has(F)`; so are the scene
+  validator's checks of `SplineMesh` and `SplineJunction` (`serialize.cpp`; the older 3D checks there are not guarded yet). A new system that only a 3D component uses gets the same guard where the
   engine calls it, not inside: measure it (a playable tree built with `-DFA_PLAYER_LINK_MAP=ON`, `scripts/player-size.sh measure`)
   because a call that is not guarded keeps its whole subtree in the small player. `scene.set_component` and the other commands that take a
   component name answer `feature_unavailable` for a component the scene table marks unavailable.
