@@ -62,14 +62,14 @@ void register_footprints_components(TypeRegistry& r) {
         .field("stride", &Footprints::stride,
                "Metres of horizontal travel between two marks (feet) or the length of a track segment (tracks). In a "
                "2D scene metres are pixelsPerMeter world units. Default 0.7.")
-        .range(0.05, 20)
+        .range(0.05f, 20)
         .field("spacing", &Footprints::spacing,
                "Metres between the left and right mark (feet), or between the two tracks (tracks). Default 0.3.")
         .range(0, 20)
         .field("size", &Footprints::size,
                "Metres: the width of a mark. A foot is twice as long as wide; a track segment is `stride` long. "
                "Default 0.25.")
-        .range(0.01, 20)
+        .range(0.01f, 20)
         .asset_field(
             "texture", &Footprints::texture, "texture",
             "A picture of your own for the mark, its alpha the shape, the top of the picture the way the "
