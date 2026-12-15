@@ -57,7 +57,8 @@ private:
 
     const World* world_ = nullptr;
     WaterCache cache_;
-    std::map<std::string, std::optional<std::pair<Vec3, Vec3>>> bounds_;  // a model's local bounds, read once (a failed read too)
+    std::map<std::string, std::optional<std::pair<Vec3, Vec3>>>
+        bounds_;  // a model's local bounds, read once (a failed read too)
     std::size_t floating_ = 0;
 };
 

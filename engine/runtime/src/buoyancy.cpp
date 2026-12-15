@@ -5,6 +5,7 @@
 #include <cctype>
 #include <vector>
 
+#include "fa/core/det_math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/gltf_mesh.h"
 
@@ -55,10 +56,12 @@ bool BuoyancySystem::bounds_of(const std::string& path, Vec3& lo, Vec3& hi) {
     if (it == bounds_.end()) {
         std::optional<std::pair<Vec3, Vec3>> found;
         std::string lower = path;
-        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
         if (lower.ends_with(".glb") || lower.ends_with(".gltf")) {
             auto g = read_gltf_mesh(path, world_ ? world_->import_limits() : ImportLimits{});
-            if (g.ok() && !g.value().data.positions.empty()) found = std::make_pair(g.value().data.bmin, g.value().data.bmax);
+            if (g.ok() && !g.value().data.positions.empty())
+                found = std::make_pair(g.value().data.bmin, g.value().data.bmax);
         }
         it = bounds_.emplace(path, found).first;
     }
@@ -77,7 +80,8 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
     std::sort(bodies.begin(), bodies.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });  // a stable order
     cache(world);
     const World& cw = world;
-    if (cw.entities_with<Water>().empty()) return;  // water_sample_at lists the waters on every call: not once per point of every body
+    if (cw.entities_with<Water>().empty())
+        return;  // water_sample_at lists the waters on every call: not once per point of every body
     const float fdt = float(dt);
     const float g = length(cw.settings().gravity3D);
     if (!(g > 0.0f) || !std::isfinite(g)) return;  // no gravity, nothing to hold up
@@ -87,7 +91,8 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
         const Buoyancy* bu = cw.get<Buoyancy>(e);
         const RigidBody3D* rb = cw.get<RigidBody3D>(e);
         if (!bu || !rb || rb->type != BodyType::Dynamic) continue;
-        if (!(rb->mass > 0.0f) || !std::isfinite(rb->mass) || !(bu->waterDensity > 0.0f) || !(bu->buoyancyScale > 0.0f)) continue;
+        if (!(rb->mass > 0.0f) || !std::isfinite(rb->mass) || !(bu->waterDensity > 0.0f) || !(bu->buoyancyScale > 0.0f))
+            continue;
         const Collider3D* col = cw.get<Collider3D>(e);
         if (col && !col->enabled) col = nullptr;
         const Mat4 m = cw.world_matrix(e);
@@ -141,19 +146,21 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
         float draft = boxSize.y * sy;
         fb.extent = {std::fabs(boxSize.x) * sx, std::fabs(boxSize.y) * sy, std::fabs(boxSize.z) * sz};
         if (sphere) draft = boxSize.y * std::max({sx, sy, sz});
-        if (!(draft > 1e-4f)) draft = std::cbrt(std::max(volume, 0.0f));
+        if (!(draft > 1e-4f)) draft = det::cbrt(std::max(volume, 0.0f));
         if (!(volume > 0.0f) || !std::isfinite(volume) || !(draft > 1e-4f)) continue;
         if (volume > 1.0e7f) volume = 1.0e7f;
 
         if (!bu->points.empty() && bu->points.is_array()) {
             for (std::size_t i = 0; i < bu->points.size() && fb.points.size() < std::size_t(kBuoyancyMaxPoints); ++i) {
                 const Json& p = bu->points[i];
-                if (!p.is_array() || p.size() != 3 || !p[0].is_number() || !p[1].is_number() || !p[2].is_number()) continue;
+                if (!p.is_array() || p.size() != 3 || !p[0].is_number() || !p[1].is_number() || !p[2].is_number())
+                    continue;
                 const Vec3 local{float(p[0].get<double>()), float(p[1].get<double>()), float(p[2].get<double>())};
                 if (finite3(local)) fb.points.push_back(m.transform_point(local));
             }
         } else if (col && sphere) {
-            fb.points.push_back(fb.center - Vec3{0, 0.5f * draft, 0});  // the bottom pole, in world axes: a rolling sphere keeps it
+            fb.points.push_back(fb.center -
+                                Vec3{0, 0.5f * draft, 0});  // the bottom pole, in world axes: a rolling sphere keeps it
         } else if (col && boxSize.y > 0.0f) {
             const Vec3 h = boxSize * 0.5f;
             for (const float dx : {-1.0f, 1.0f})

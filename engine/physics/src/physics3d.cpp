@@ -981,7 +981,8 @@ void Physics3D::sync(World& world) {
         }
         b.enabled = world.active_in_hierarchy(e);
         if (!b.enabled)
-            b.force = b.torque = {};  // (the step clears the force of the awake bodies only: none piles up while disabled)
+            b.force =
+                b.torque = {};  // (the step clears the force of the awake bodies only: none piles up while disabled)
         if (!existed) b.moved = true;  // a new body wakes what it appears in, like a teleported one
         // Sleeping bodies must follow everything gameplay does to them or to what they rest on: a changed body or collider
         // (including enabling and disabling) and a teleport wake the body and the bodies touching it; a written velocity
@@ -2155,7 +2156,8 @@ void Physics3D::step(World& world, float dt) {
             Body& b = bodies_[i];
             if (!b.enabled || !live_dyn(b)) continue;
             b.vel += (g * b.gravityScale + b.force * b.invMass) * h;
-            if (b.torque != Vec3{}) b.angVel += inv_inertia_mul(b, b.torque) * (kRadToDeg * h);  // (nothing for a body that does not turn)
+            if (b.torque != Vec3{})
+                b.angVel += inv_inertia_mul(b, b.torque) * (kRadToDeg * h);  // (nothing for a body that does not turn)
             if (b.damping + b.chainDrag > 0.0f) b.vel *= 1.0f / (1.0f + h * (b.damping + b.chainDrag));
             if (b.angDamping + b.chainDrag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + b.chainDrag));
             if (b.rotDyn && b.kind != Body::Kind::Sphere &&

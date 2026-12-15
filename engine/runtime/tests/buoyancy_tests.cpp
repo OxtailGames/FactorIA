@@ -23,13 +23,19 @@ const char* kProject = R"({
 })";
 
 // A still lake (no waves) of `water` fields at y = 0 and one box 2 x 1 x 2 m (4 m^3) with the given body, Buoyancy and start.
-std::string scene(const std::string& water, const std::string& body, const std::string& buoyancy, const std::string& start) {
+std::string scene(const std::string& water, const std::string& body, const std::string& buoyancy,
+                  const std::string& start) {
     return std::string(R"({ "format": "factoria.scene/1", "settings": { "gravity3D": [0, -9.81, 0] }, "entities": [
-      { "id": "lake", "components": { "Transform": { "position": [0, 0, 0] }, "Water": { "shape": "plane", )") + (water.find("waveHeight") == std::string::npos ? R"("waveHeight": 0, )" : "") +
-           water + R"( } } },
-      { "id": "box", "components": { "Transform": { )" + start + R"( },
-          "RigidBody3D": { "type": "dynamic", )" + body + R"( }, "Collider3D": { "shape": "box", "size": [2, 1, 2] },
-          "Buoyancy": { )" + buoyancy + R"( } } } ] })";
+      { "id": "lake", "components": { "Transform": { "position": [0, 0, 0] }, "Water": { "shape": "plane")") +
+           (water.find("waveHeight") == std::string::npos ? R"(, "waveHeight": 0)" : "") +
+           (water.empty() ? "" : ", " + water) +
+           R"( } } },
+      { "id": "box", "components": { "Transform": { )" +
+           start + R"( },
+          "RigidBody3D": { "type": "dynamic", )" +
+           body + R"( }, "Collider3D": { "shape": "box", "size": [2, 1, 2] },
+          "Buoyancy": { )" +
+           buoyancy + R"( } } } ] })";
 }
 
 struct TempProject {
@@ -87,10 +93,11 @@ TEST_CASE("buoyancy: a box of half the water's density floats at half its height
     CHECK(std::fabs(light.pos.x) < 0.01f);
     const BoxPose dense = run(scene("", mass_of(1500), b, R"("position": [0, 3, 0])"), 60 * 4);
     CHECK(dense.pos.y < -2.0f);  // it falls on, slowed by the water (drag) but never held up
-    // A body that is exactly as dense as the water hangs just under the surface (the top face at about the level).
+    // A body exactly as dense as the water is neutral once it is fully under: it carries its momentum in, the drag stops it and it stays.
     const BoxPose same = run(scene("", mass_of(1000), b, R"("position": [0, 3, 0])"), 60 * 14);
     CHECK(same.pos.y < 0.1f);
-    CHECK(same.pos.y > -1.5f);
+    CHECK(same.pos.y > -3.0f);
+    CHECK(std::fabs(same.vel.y) < 0.1f);
 }
 
 TEST_CASE("buoyancy: no lift without a buoyancyScale, and nothing outside the water") {
@@ -110,7 +117,8 @@ TEST_CASE("buoyancy: a tilted box rights itself") {
     const std::string b = R"("linearDrag": 4, "angularDrag": 4)";
     const BoxPose tilted = run(scene("", mass_of(500), b, R"("position": [0, 0.2, 0], "rotation": [0, 0, 25])"), 1);
     CHECK(std::fabs(tilted.rot.z) > 15.0f);  // (it starts tilted)
-    const BoxPose later = run(scene("", mass_of(500), b, R"("position": [0, 0.2, 0], "rotation": [0, 0, 25])"), 60 * 12);
+    const BoxPose later =
+        run(scene("", mass_of(500), b, R"("position": [0, 0.2, 0], "rotation": [0, 0, 25])"), 60 * 12);
     CHECK(std::fabs(later.rot.z) < 3.0f);
     CHECK(std::fabs(later.rot.x) < 3.0f);
     CHECK(std::fabs(later.pos.y) < 0.1f);
@@ -123,13 +131,15 @@ TEST_CASE("buoyancy: the current pushes a floating body downstream, flowForce 0 
     CHECK(pushed.pos.z > 8.0f);
     CHECK(pushed.vel.z == doctest::Approx(2.0f).epsilon(0.1));
     CHECK(std::fabs(pushed.pos.x) < 0.1f);
-    const BoxPose held = run(scene(water, mass_of(500), b + R"(, "flowForce": 0)", R"("position": [0, 0, 0])"), 60 * 10);
+    const BoxPose held =
+        run(scene(water, mass_of(500), b + R"(, "flowForce": 0)", R"("position": [0, 0, 0])"), 60 * 10);
     CHECK(std::fabs(held.pos.z) < 0.1f);
 }
 
 TEST_CASE("buoyancy: the same scene twice gives the same bits, with waves and a tilted body") {
     const std::string water = R"("waveHeight": 0.6, "waveLength": 8, "seed": 5, "flowSpeed": 1)";
-    const std::string text = scene(water, mass_of(400), R"("linearDrag": 1)", R"("position": [1, 1, 0], "rotation": [10, 0, 15])");
+    const std::string text =
+        scene(water, mass_of(400), R"("linearDrag": 1)", R"("position": [1, 1, 0], "rotation": [10, 0, 15])");
     const BoxPose a = run(text, 60 * 6);
     const BoxPose b = run(text, 60 * 6);
     CHECK(std::memcmp(&a, &b, sizeof(BoxPose)) == 0);
@@ -141,7 +151,8 @@ TEST_CASE("buoyancy: water.sample reports the footprint of a Water mesh, read fr
     // A triangle model 20 m wide (x -10..10) and 10 m deep (z -5..5): the default `size` plane would cover 100 x 100.
     TempProject p(R"({ "format": "factoria.scene/1", "entities": [
       { "id": "pond", "components": { "Transform": {}, "Water": { "shape": "mesh", "mesh": "pond.gltf" } } } ] })");
-    p.put("pond.gltf", R"({ "asset": { "version": "2.0" }, "scene": 0, "scenes": [ { "nodes": [0] } ], "nodes": [ { "mesh": 0 } ],
+    p.put("pond.gltf",
+          R"({ "asset": { "version": "2.0" }, "scene": 0, "scenes": [ { "nodes": [0] } ], "nodes": [ { "mesh": 0 } ],
       "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 } } ] } ],
       "buffers": [ { "byteLength": 36, "uri": "data:application/octet-stream;base64,AAAgwQAAAAAAAKDAAAAgQQAAAAAAAKDAAAAAAAAAAAAAAKBA" } ],
       "bufferViews": [ { "buffer": 0, "byteLength": 36 } ],

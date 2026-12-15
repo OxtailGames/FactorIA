@@ -325,7 +325,7 @@ TEST_CASE("physics3d: a force at a point pushes and turns the body, a torque onl
     const Entity c = add_box(s.world, "c", {20, 0, 0}, {1, 1, 1}, true);
     s.world.get<RigidBody3D>(c)->lockRotation = true;
     const Entity wall = add_box(s.world, "wall", {30, 0, 0}, {1, 1, 1}, false);
-    s.physics.sync(s.world);
+    s.run(2);  // (the bodies exist and rest)
     // +y at half a metre to the +x side: the torque is cross((0.5, 0, 0), (0, 10, 0)) = (0, 0, 5), counter-clockwise around +z.
     s.physics.apply_force_at_point(s.world, a, {0, 10, 0}, {0.5f, 0, 0});
     s.physics.apply_torque(s.world, b, {0, 6, 0});
