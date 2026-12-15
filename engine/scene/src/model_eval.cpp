@@ -271,10 +271,12 @@ bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMe
         q.roof = BuildingRoof::Flat;
     else if (roof == "shed")
         q.roof = BuildingRoof::Shed;
+    else if (roof == "hipped")
+        q.roof = BuildingRoof::Hipped;
     else if (roof == "gabled")
         q.roof = BuildingRoof::Gabled;
     else {
-        fail(eval, n, "unknown roof '" + roof + "'", "Use \"flat\", \"gabled\" or \"shed\".");
+        fail(eval, n, "unknown roof '" + roof + "'", "Use \"flat\", \"gabled\", \"shed\" or \"hipped\".");
         return false;
     }
     q.roofPitch = f(p, "roofPitch");

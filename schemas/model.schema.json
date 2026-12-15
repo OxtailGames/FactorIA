@@ -5849,7 +5849,7 @@
     },
     "building": {
       "type": "object",
-      "description": "A building from its footprint: walls of real thickness with window and door openings cut through them (reveals included), a glass pane recessed in each window, a door leaf, window sills, floors with their heights, and a flat, gabled or shed roof. The footprint is in metres on the ground (y = 0) with the walls rising along +Y. The result has the parts `wall`, `roof`, `window`, `door` and `trim` (sills and the coping of a parapet), uvs in metres (a texture tiles at world scale), and the walls and the inside are one closed shell. The same document gives the same building: `seed` only picks which windows are left blind. Put the numbers in knobs (floors, floorHeight, roof, roofPitch, windowSpacing, seed) and model.variants draws buildings from them. It is a primitive: `align` places it vertically (the footprint's own x and z stay).",
+      "description": "A building from its footprint: walls of real thickness with window and door openings cut through them (reveals included), a glass pane recessed in each window, a door leaf, window sills, floors with their heights, and a flat, gabled, shed or hipped roof. The footprint is in metres on the ground (y = 0) with the walls rising along +Y. The result has the parts `wall`, `roof`, `window`, `door` and `trim` (sills and the coping of a parapet), uvs in metres (a texture tiles at world scale), and the walls and the inside are one closed shell. The same document gives the same building: `seed` only picks which windows are left blind. Put the numbers in knobs (floors, floorHeight, roof, roofPitch, windowSpacing, seed) and model.variants draws buildings from them. It is a primitive: `align` places it vertically (the footprint's own x and z stay).",
       "required": [
         "op",
         "footprint"
@@ -6136,14 +6136,15 @@
               "enum": [
                 "flat",
                 "gabled",
-                "shed"
+                "shed",
+                "hipped"
               ]
             },
             {
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side) or \"shed\" (one slope, falling towards the first of the longest walls). Gabled and shed are built on a rectangle (4 square corners, any turn); any other footprint gets a flat roof and a warning.",
+          "description": "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side), \"shed\" (one slope, falling towards the first of the longest walls) or \"hipped\" (a slope over every wall, meeting the others in hips, valleys and a ridge: any footprint, an L, a U or a star too). Gabled and shed are built on a rectangle (4 square corners, any turn); any other footprint gets a flat roof and a warning that names \"hipped\".",
           "default": "gabled"
         },
         "roofPitch": {
@@ -6157,7 +6158,7 @@
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "Slope of a gabled or shed roof in degrees.",
+          "description": "Slope of a gabled, shed or hipped roof in degrees.",
           "default": 30.0
         },
         "roofOverhang": {
@@ -6171,7 +6172,7 @@
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "How far a gabled or shed roof reaches past the walls on every side, in metres. 0 sits flush on the walls.",
+          "description": "How far a gabled, shed or hipped roof reaches past the walls on every side, in metres. 0 sits flush on the walls.",
           "default": 0.4
         },
         "parapet": {
