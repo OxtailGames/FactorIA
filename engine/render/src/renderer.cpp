@@ -740,6 +740,7 @@ void Renderer::shutdown() {
         im.ssr.release();
         im.xmit.release();
         im.waterFx.release();
+        im.oceanFft.release(im.gpu);
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
@@ -1492,6 +1493,7 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
     render::TransientPoolStats out;

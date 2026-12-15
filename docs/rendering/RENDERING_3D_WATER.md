@@ -13,7 +13,8 @@ of the scene being drawn) is not drawn.
 ```
 
 The water is a feature of the mesh pipeline (a player built without 3D meshes draws none): the `water3d` row of `render.supports` tells it. It uses
-vertex and fragment shaders only (no compute, no texture of its own: it reads the frame's depth and opaque picture), so every backend draws it: OpenGL 3.3, GLES 3 and WebGL 2, Direct3D 11 and Metal.
+vertex and fragment shaders only (no texture of its own: it reads the frame's depth and opaque picture), so every backend draws it: OpenGL 3.3, GLES 3 and WebGL 2, Direct3D 11 and Metal. Only the ocean's optional
+fine detail (see "FFT detail" below) uses compute shaders, where the backend has them.
 
 ## What it draws
 
@@ -124,13 +125,45 @@ of its entity (the entity's x, z, turn and scale do not matter). The renderer pi
 - **Cost and quality.** The patch is built once per `waterDetail` and kept (a moving camera builds nothing: `WaterRenderer::ocean_patch_builds()`); the
   selection is 250 to 600 nodes for a far plane of 300 m to 1.5 km and about 1000 at 20 km, before the frustum drops those behind the camera (a safety net of 4096 nodes), and a count of nodes, not a time, decides it, so it is the same on every machine. The vertex stage sums every wave of
   the pack (up to 32) with its fade; the fragment stage the first `water_fragment_waves(waterDetail)` ones. The ocean uses the same program and the same
-  blended draw as the other shapes: it needs no compute. Like them it reads the depth prepass and the opaque picture when the frame has them (the depth colour,
+  blended draw as the other shapes: the Gerstner sum needs no compute (the FFT detail below is an extra for the backends that have it). Like them it reads the depth prepass and the opaque picture when the frame has them (the depth colour,
   the refraction, the shore foam where the sea meets the land and the caustics on the bottom of a shallow sea); the horizon fade comes after, so those too melt into
   the sky with the distance.
 - **The CPU.** The big waves are the ones of `water.sample`: the vertices of the finest nodes sit at the height `water.sample` gives at their
   position, to a few millimetres (the test `ocean lod: the vertex stage's twin ...` compares the CPU twin of the vertex shader with the waves, near
   and 20 km from the origin). The GPU's own vertex heights cannot be read back, so the test of the shader is the picture: the foam, the horizon and the
   nodes in `water3d_tests.cpp`.
+
+### FFT detail
+
+Where the backend has compute shaders (`render.supports computeShaders`: Direct3D 11, Vulkan, Metal, OpenGL 4.3 and later) the ocean gets the short
+waves the Gerstner sum does not carry (it has none under 1 m), from a Tessendorf FFT tile. It is visual only: `water.sample`, the buoyancy and the
+Gerstner waves are exactly what they were.
+
+- **What it is.** The band of wavelengths from 1 m down to 0.25 m (a smooth weight at both ends), drawn from the SAME JONSWAP spectrum and wind
+  direction as the Gerstner waves (`water_spectrum`: the wind, the fetch and the formula `water_wave_set` reads), only the half toward the wind, with a
+  `cos^2` spread. A compute pass makes a periodic tile of `N x N` texels of 0.125 m (`N` = 256 at `waterDetail` 1, 128 from 0.7, 64 from 0.55: the tile is
+  32, 16 or 8 m a side), from a fixed seed (an integer hash of the mode and a constant: no random numbers, the same tile on every machine) and the
+  water's clock (every frequency rounded to a whole number of turns of the one-hour period, so the wrap of the clock is seamless). The image holds the
+  height, the horizontal displacement (the choppiness), the slope and the sums of the jacobian. The tile's pattern is fixed to the world (the camera's
+  anchor is a whole number of metres, so it never swims when the camera moves).
+- **What the shaders do.** The vertex stage adds the tile's displacement near the camera (it fades from 4 to 12 m for the finest 16-cell patch: the
+  geometry is 0.5 m a cell, so it is only a few millimetres of ripple on the nearest nodes). The fragment stage adds the tile's slope to the normal at two scales (the second one, 2.8 times as fine and not a multiple of the first, breaks the repetition
+  of the tile) and the tile's jacobian (first scale) to the foam's; it fades out between 15 and 60 m from the camera, and the slope the tile had becomes roughness (the same as for the faded Gerstner
+  waves), so the far sea does not look different from the one before it.
+- **How far it can differ from `water.sample`.** At most 5 cm (`kOceanFftMaxHeight`): the tile is scaled so that four standard deviations of its height
+  are within 5 cm (never scaled up: the band's height is about 5 mm from 4 m/s of wind to 7 mm at 40 m/s, so the scale stays 1 for any sea the model makes) and
+  the shader clamps the height and the displacement to 5 cm. The
+  horizontal displacement is also scaled by the Water's `choppiness`, so the drawn surface is within 5 cm of the Gerstner surface `water.sample`
+  answers, in height and in horizontal position. The slope and the foam are the part that changes how it looks; the CPU twin of the vertex shader
+  (`ocean_vertex_position` in `ocean_lod.h`) has no FFT.
+- **Cost.** ONE tile a frame, whatever the number of oceans and cameras (two compute passes: the rows of 4 packed spectra, then the columns, which write the
+  image; the first ocean's wind decides it when a scene has more than one), and nothing at all when no ocean is in view. The work is `4 N^2 log N`
+  butterflies on the GPU, a tile of `N x 2N` rgba16f texels (64 KB at 64, 256 KB at 128, 1 MB at 256) and a storage buffer of `32 N^2` bytes (128 KB, 512 KB
+  and 2 MB).
+- **Fallback.** Without compute shaders (GLES 3, WebGL 2, OpenGL 4.1 as on macOS, a driver that refuses the programs) or at a quality tier with
+  `waterDetail` under 0.55 (the Low preset), no tile is made and the ocean is exactly what it was without the feature: the same program, with the
+  tile's row (`fa_w13`) zero, so the shader skips it; the picture is the same. `render.supports computeShaders` says which; the first frame says in the log
+  why a GPU has none.
 
 ## Far from the origin
 

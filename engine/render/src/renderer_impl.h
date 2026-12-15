@@ -42,6 +42,7 @@
 #include "renderer_impostor.h"
 #include "renderer_terrain.h"
 #include "renderer_water.h"
+#include "renderer_ocean_fft.h"
 #include "renderer_probes.h"
 #include "renderer_ssr.h"
 #include "renderer_xmit.h"
@@ -194,11 +195,21 @@ struct Renderer::Impl {
     ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
     WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)
-    FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
-    GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
-    double fxClock = -1.0;       // Renderer::set_fx_clock
-    float textScale = 1.0f;      // Renderer::set_text_scale
-    float uiScale = 1.0f;        // Renderer::set_ui_scale
+    // The ocean's FFT detail (renderer_ocean_fft.h): one tile a frame. The job that planned it first claims the frame (oceanFftFrame) and records
+    // the passes; `oceanFftPlan` is what it records (the spectrum of the first ocean it found, the water clock, the scale of the tile).
+    render::OceanFft oceanFft;
+    std::uint64_t oceanFftFrame = 0;
+    struct OceanFftPlan {
+        int n = 0;
+        render::OceanFftSpectrum spectrum;
+        double seconds = 0.0;
+        float scale = 1.0f;
+    } oceanFftPlan;
+    FoliageRenderer foliage;  // the Foliage components: instances file, chunks and items (renderer_foliage.h)
+    GradientRamps ramps;      // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
+    double fxClock = -1.0;    // Renderer::set_fx_clock
+    float textScale = 1.0f;   // Renderer::set_text_scale
+    float uiScale = 1.0f;     // Renderer::set_ui_scale
 
     // The game target (make_target): gameTarget.colorAtt / resolveAtt / depthAtt are what the passes draw into, gameTarget.texView what
     // bloom, the colour filter and present() sample; gameTarget.resolveColorAtt (MSAA) is the resolved image as a colour
@@ -1326,6 +1337,7 @@ struct Renderer::Impl {
     void cull_and_batch(DrawContext& ctx);
     void plan_transmission(DrawContext& ctx);
     void plan_water3d(DrawContext& ctx, bool draws);
+    void plan_ocean_fft(DrawContext& ctx);
     void build_quad_stream(DrawContext& ctx);
     void upload_instances(DrawContext& ctx);
     void scene_uniforms(DrawContext& ctx);

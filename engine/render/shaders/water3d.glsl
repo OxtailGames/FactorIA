@@ -7,7 +7,7 @@
 // passes it to sokol-shdc).
 // shdc-defines: FA_HAS_VERTEX
 //
-// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 12 vec4):
+// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 14 vec4):
 //   fa_water_pack[65]  the waves, as pack_water_waves() writes them (water_waves.glsl). The phase of each wave is already moved to the
 //                      anchor of the draw (below), and the level (vec4 0, w) is 0: the still level is the vertex's own height
 //   fa_w0              x = the clock (water_wrap_time), y = 1 when the surface is flat at the level z (a Water of shape mesh: the model's heights are
@@ -25,6 +25,10 @@
 //                      of the patch; fa_w10 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance
 //                      of the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
 //                      fa_w11.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
+//   fa_w12             not used by this file's own code (the row between the ocean's three and the FFT detail's)
+//   fa_w13             the ocean's FFT detail (water_fft.glsl): x = the side of the tile in metres (0 = none: the ocean is the Gerstner sum alone),
+//                      y = its texels, z = the steepness of its displacement, w = the slope variance of its band. The tile is the second material
+//                      texture: view 7 in the fragment stage, view 11 in the vertex stage (sampler 7)
 //
 // What is under the water (W2a). The frame gives the fragment stage, only when it could make them (fa_tr_a.w, fa_tr_b.w, below):
 //   fa_water_depth_tex (view 6, the first material texture)  the depth prepass: r = the view depth along the camera's axis, a = 1 on a mesh
@@ -36,24 +40,32 @@
 @module water3d
 
 @include water_waves.glsl
+@include water_fft.glsl
 
 @block fa_user
 #ifdef GL_VERTEX_SHADER
 layout(binding=4) uniform fa_material_vs {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12; vec4 fa_w13;
 };
+layout(binding=11) uniform texture2D fa_fft_vs_tex;
+layout(binding=7) uniform sampler fa_fft_vs_smp;
+@image_sample_type fa_fft_vs_tex unfilterable_float
+@sampler_type fa_fft_vs_smp nonfiltering
 #else
 layout(binding=5) uniform fa_material {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12; vec4 fa_w13;
 };
 layout(binding=6) uniform texture2D fa_water_depth_tex;
 @image_sample_type fa_water_depth_tex unfilterable_float
+layout(binding=7) uniform texture2D fa_fft_tex;
+@image_sample_type fa_fft_tex unfilterable_float
 #endif
 @include_block fa_water_waves
+@include_block fa_water_fft
 
 #ifdef GL_VERTEX_SHADER
 // The ocean: a vertex of a patch of a node (the patch is [0, 1] x [0, 1] with fa_w9.w cells a side, its model matrix scales it to the node, so the
@@ -62,6 +74,7 @@ layout(binding=6) uniform texture2D fa_water_depth_tex;
 vec3 fa_ocean_point(vec2 xz) {
     float dist = distance(vec3(xz.x, fa_w0.z, xz.y), fa_w9.xyz);
     vec3 d = fa_water_disp_fade(xz - fa_w1.xy, fa_w0.x, dist, fa_w9.w);
+    d += fa_fft_disp(xz - fa_w1.xy, dist);  // the FFT detail (water_fft.glsl), nothing where the frame has no tile
     return vec3(xz.x + d.x, fa_w0.z + d.y, xz.y + d.z);
 }
 
@@ -112,6 +125,7 @@ FaWaterSum fa_ocean_fragment(vec2 rest, vec3 world_pos, out float foam, out floa
     float lostVar;
     float keptVar;
     FaWaterSum w = fa_water_waves_fade(rest, fa_w0.x, int(fa_w0.w), distance(world_pos, fa_w9.xyz), lostVar, keptVar);
+    fa_fft_add(w, rest, distance(world_pos, fa_w9.xyz), lostVar);  // the FFT detail's slope and jacobian (water_fft.glsl)
     float lostFrac = clamp(1.0 - keptVar / max(fa_w10.w, 1e-9), 0.0, 1.0);
     float local = clamp((fa_w10.x - fa_water_jacobian(w)) / max(fa_w10.y, 1e-4), 0.0, 1.0);
     local = local * local * (3.0 - 2.0 * local);

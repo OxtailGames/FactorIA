@@ -29,6 +29,7 @@
 #include "shaders/mesh_clip.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
+#include "shaders/ocean_fft.glsl.h"
 #include "shaders/post.glsl.h"
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/probe.glsl.h"
@@ -88,6 +89,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &motion_blur_glsl430_pack_texts,
     &motion_object_glsl300es_pack_texts,
     &motion_object_glsl430_pack_texts,
+    &ocean_fft_glsl430_pack_texts,
     &post_glsl300es_pack_texts,
     &post_glsl430_pack_texts,
     &prepass_view_glsl300es_pack_texts,
@@ -217,6 +219,8 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,
     &motion_object_vel_shader_desc,
+    &ocean_fft_cols_shader_desc,
+    &ocean_fft_rows_shader_desc,
     &post_post_shader_desc,
     &prepass_view_prepass_view_shader_desc,
     &probe_blit_shader_desc,

@@ -331,6 +331,12 @@ struct Renderer::Impl::DrawContext {
     struct {
         bool want = false, copy = false, on = false;
     } water3d;
+    // M109-W4b: the ocean's FFT detail. plan_ocean_fft sets `on` (a visible ocean carries the tile's rows and the tile exists) and `record` (this
+    // job is the first of the frame to plan it: its graph declares the "ocean-fft" pass). `view` is the tile bind_textures hands to the water.
+    struct {
+        bool on = false, record = false;
+        gpu::View view{};
+    } oceanFft;
     // M74.4: the picture drawn so far, which Water2D, DistortionZone2D and the sprite materials that call fa_scene_color() read (water2d.h).
     // main_pass plans the copies before the pass begins (`copyAt`: the batches of the world group a copy is made before); draw_group makes
     // them, and `view` is the latest copy while the world group is drawn (`live`). Nothing is planned, copied or held without such a batch.
@@ -1292,6 +1298,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // The Water surfaces' depth colour, refraction, shore foam and caustics read the prepass depth too.
     plan_water3d(ctx, draws);
     if (ctx.water3d.want) ctx.postPlan.needsDepth = true;
+    plan_ocean_fft(ctx);
     // Ray traced hard shadows (M79-P2a-1) read the prepass too: the camera whose meshes are the ray tracing scene's, with a sun that casts.
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
@@ -1828,6 +1835,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         wv.serial = frameSerial;
         wv.device = &gpu.device();
         if (qualityOn) wv.detail = quality.waterDetail;
+        if (oceanFft.available(gpu)) wv.fftSize = render::ocean_fft_size(qualityOn ? quality.waterDetail : 1.0f);
         wv.viewProj = fr.cam.viewProj;
         wv.z01 = z01;
         wv.hasFrustum = true;
@@ -4157,9 +4165,16 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     if (!prog) return;
     // A Water surface (M109-W2a) reads the scene depth in its blended draw: the prepass image at the first material texture, the white image
     // (that fill_fs does not announce: fa_tr_b.w = 0) where there is none.
-    if (in.water)
+    if (in.water) {
         b.views[kMaterialFirstView] =
             (!shadowPass && !opaquePhase && ctx.water3d.on && ctx.screenView.id) ? ctx.screenView : white->view;
+        // The ocean's FFT tile (the second material texture, read by the fragment and, at the vertex copy of the slot, the vertex stage: in the
+        // shadow pass too, the casters move with it); a frame without one binds the white image, which a draw with fa_w13 = 0 never reads.
+        const gpu::View fft = ctx.oceanFft.on && ctx.oceanFft.view.id ? ctx.oceanFft.view : white->view;
+        b.views[kMaterialFirstView + 1] = fft;
+        b.views[kMaterialVsFirstView + 1] = fft;
+        b.samplers[kMaterialVsFirstSampler + 1] = gpu.sampler(SamplerKind::Nearest);
+    }
     if (d.mat)
         for (std::size_t i = 0; i < d.mat->textures.size(); ++i) {
             b.views[kMaterialFirstView + int(i)] = in.textures[i]->gpu_view();
@@ -4868,6 +4883,44 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
         d.params[kWaterRowSunColor][1] = std::clamp(colour.y, 0.0f, 16.0f);
         d.params[kWaterRowSunColor][2] = std::clamp(colour.z, 0.0f, 16.0f);
     }
+}
+
+// M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h). gather_meshes gave every ocean of the job the rows of the tile (kWaterRowOceanFft: all zero
+// where the frame makes none: no compute shaders, a quality tier under the smallest tile, no ocean in view), so this only has to make the tile exist and
+// say who records it: the first job of the frame that comes here (its spectrum, the water clock) declares the "ocean-fft" pass, the later ones read
+// the same image. A job that wants another size than the one recorded (another quality tier in the same frame) or a tile the driver refuses gets its
+// rows cleared and draws the Gerstner sum alone.
+// Reads: ctx.waterDraws. Writes: ctx.oceanFft, the FFT rows of ctx.waterDraws (cleared on failure), oceanFft, oceanFftFrame, oceanFftPlan.
+void Renderer::Impl::plan_ocean_fft(DrawContext& ctx) {
+    ctx.oceanFft = {};
+    WaterDraw* first = nullptr;
+    for (WaterDraw& d : ctx.waterDraws)
+        if (d.params[kWaterRowOceanFft][0] > 0.0f) {
+            first = &d;
+            break;
+        }
+    if (!first) return;
+    const int n = int(first->params[kWaterRowOceanFft][1] + 0.5f);
+    auto clear_rows = [&]() {
+        for (WaterDraw& d : ctx.waterDraws)
+            for (float& f : d.params[kWaterRowOceanFft]) f = 0.0f;
+    };
+    const bool claimed = oceanFftFrame == frameSerial;
+    if ((claimed && oceanFftPlan.n != n) || !oceanFft.prepare(gpu, n)) {
+        clear_rows();
+        return;
+    }
+    if (!claimed) {
+        const render::OceanFftSpectrum spectrum = render::ocean_fft_spectrum(first->spectrum);
+        oceanFftFrame = frameSerial;
+        oceanFftPlan.n = n;
+        oceanFftPlan.spectrum = spectrum;
+        oceanFftPlan.seconds = double(first->params[kWaterPackMaxVec4][0]);
+        oceanFftPlan.scale = render::ocean_fft_amp_scale(render::ocean_fft_height_sigma(spectrum));
+        ctx.oceanFft.record = true;
+    }
+    ctx.oceanFft.on = true;
+    ctx.oceanFft.view = oceanFft.view();
 }
 
 // The image the outline reads. Depth mode needs the prepass (plan_prepass made it or said why not, once); sprite mode needs a coverage
@@ -6433,6 +6486,16 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             "rt-accel", {}, {},
             [this](const PassContext& c) {
                 if (gpu::CommandList* list = c.commands()) rtScene.record(*list);
+            },
+            true);
+    // The ocean's FFT tile (M109-W4b): made before any pass that draws the water (the shadow map's casters read it in the vertex stage too). Only the
+    // first job of the frame that planned one declares the pass; the later ones read the same image.
+    if (ctx.oceanFft.record)
+        add(
+            "ocean-fft", {}, {},
+            [this](const PassContext& c) {
+                if (gpu::CommandList* list = c.commands())
+                    oceanFft.record(gpu, *list, oceanFftPlan.spectrum, oceanFftPlan.seconds, oceanFftPlan.scale);
             },
             true);
     // The GI probes updated by rays (renderer_gi.cpp, gi_plan, after the jobs) order their pass after this one and shade a hit with this job's sun.

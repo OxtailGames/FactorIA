@@ -13,6 +13,7 @@
 #include "fa/scene/spline.h"
 #include "fa/scene/water.h"
 #include "render_internal.h"
+#include "renderer_ocean_fft.h"
 #include "renderer_test_access.h"
 #include "renderer_water.h"
 
@@ -555,6 +556,104 @@ TEST_CASE("water3d: more wind gives more foam, a calm sea gives none, and the sa
     CHECK(storm > gale + 0.01f);
     CHECK(storm > stormNoCaps + 0.05f);                        // whitecaps 0 gives no foam even at a gale
     CHECK(mean_luminance(foam_picture(16.0f, 1.0f)) == gale);  // deterministic
+}
+
+// ---- M109 W4b: the ocean's FFT detail ----
+
+namespace {
+
+// The mean over the box of the squared difference of the luminance of neighbouring pixels (along x and along y): the detail the eye finds in it.
+float local_variance(const Image& img, int x0, int y0, int x1, int y1) {
+    double sum = 0.0;
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            const float c = luminance(img.pixel(x, y));
+            const float dx = c - luminance(img.pixel(x + 1, y)), dy = c - luminance(img.pixel(x, y + 1));
+            sum += double(dx) * double(dx) + double(dy) * double(dy);
+            n += 2;
+        }
+    return float(sum / double(n));
+}
+
+// A sea seen from 2 m over the water, wind 10 m/s, the surface rows of the lower third of the picture (5 to 20 m away).
+Image fft_picture(Gfx& g, bool fftOff, double time = 3.0) {
+    World w;
+    add_sea_camera(w, 2.0f, 2000.0f);
+    w.advance_clock(time);
+    add_sea(w, 10.0f, 0.5f);
+    RendererTestAccess::ocean_fft(g.renderer)->set_disabled(fftOff);
+    const Image img = g.render(w);
+    RendererTestAccess::ocean_fft(g.renderer)->set_disabled(false);
+    return img;
+}
+
+}  // namespace
+
+TEST_CASE("water3d fft: where the GPU has compute shaders the near sea has more fine detail, and the tile is made once "
+          "a frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    OceanFft* fft = RendererTestAccess::ocean_fft(g.renderer);
+    REQUIRE(fft != nullptr);
+    const std::uint64_t before = fft->runs();
+    const Image on = fft_picture(g, false);
+    const Image off = fft_picture(g, true);
+    if (!fft->available(*RendererTestAccess::gpu(g.renderer))) {
+        // No compute shaders (GLES3, WebGL2, GL 4.1): the sea is the Gerstner sum alone, which the switch of the test gives too.
+        MESSAGE("this backend has no compute shaders: ", fft->why());
+        CHECK(fft->runs() == before);
+        CHECK(count_diff(on, off, 0, 0, 320, 180, 0.0f) == 0);
+        return;
+    }
+    CHECK(fft->runs() == before + 1);  // one tile for the frame with it on, none for the frame with it off
+    CHECK(fft->size() == 256);
+    const float vOn = local_variance(on, 20, 125, 300, 175), vOff = local_variance(off, 20, 125, 300, 175);
+    CHECK(vOff > 0.0f);
+    CHECK(vOn > 2.0f * vOff);  // measured ten times on Metal: the tile's normals and foam add detail under 1 m
+    // the sky above the horizon is not touched
+    CHECK(count_diff(on, off, 0, 0, 320, 80, 0.01f) == 0);
+    // the same frame again gives the same picture, a later one moves the detail
+    CHECK(count_diff(on, fft_picture(g, false), 0, 90, 320, 178, 0.005f) == 0);
+    CHECK(count_diff(on, fft_picture(g, false, 3.4), 20, 125, 300, 175, 0.01f) > 200);
+}
+
+TEST_CASE(
+    "water3d fft: a quality tier picks the size of the tile or none, and a frame without a tile is the sea as it was") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    OceanFft* fft = RendererTestAccess::ocean_fft(g.renderer);
+    REQUIRE(fft != nullptr);
+    if (!fft->available(*RendererTestAccess::gpu(g.renderer))) return;  // nothing to choose where there is no compute
+    auto runs_at = [&](float detail) {
+        QualityLimits q;
+        q.waterDetail = detail;
+        g.renderer.set_quality(q);
+        const std::uint64_t before = fft->runs();
+        fft_picture(g, false);
+        return fft->runs() - before;
+    };
+    CHECK(runs_at(0.75f) == 1);
+    CHECK(fft->size() == 128);
+    CHECK(runs_at(0.6f) == 1);
+    CHECK(fft->size() == 64);
+    CHECK(runs_at(0.5f) == 0);  // the low tier: no tile
+    CHECK(runs_at(1.0f) == 1);
+    CHECK(fft->size() == 256);
+    g.renderer.set_quality(QualityLimits{});
+    // no ocean in view: nothing is made
+    World w;
+    add_sea_camera(w, 2.0f, 2000.0f);
+    const std::uint64_t before = fft->runs();
+    g.render(w);
+    CHECK(fft->runs() == before);
+    // two oceans in one frame still cost one tile
+    World two;
+    add_sea_camera(two, 2.0f, 2000.0f);
+    add_sea(two, 10.0f, 0.5f);
+    add_sea(two, 6.0f, 0.5f);
+    g.render(two);
+    CHECK(fft->runs() == before + 1);
 }
 
 TEST_CASE("water3d: the ocean's patch is built once, and a camera that moves builds nothing") {
