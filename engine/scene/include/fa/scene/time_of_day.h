@@ -169,6 +169,8 @@ struct TimeOfDayRuntime {
                  cycleSize = -1;  // of the file last read (or that failed to read): a change reads it again
     bool warnedSecond = false, warnedSun = false, warnedMoon = false;
     OutdoorState outdoor;
+    std::uint64_t outdoorSig = 0;  // of the slots as last stored in TimeOfDay.outdoorBase
+    bool outdoorSigSet = false;
 };
 
 // The component. One per world: the first active one drives, a second one is ignored with a warning.

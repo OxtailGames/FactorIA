@@ -55,7 +55,8 @@ void register_weather_authoring_commands(Engine& engine, Engine::Impl& I) {
          "The document is checked with the game's own parser and nothing is written if it fails. It refuses to replace "
          "a file unless `overwrite` is true. Result: {path, preset, keys}. Then edit the values with fs.edit (an "
          "`ambience` clip, `ambienceVolume` and `thunder` clips can be added), set Weather.state to the path and run "
-         "project.validate. Example: weather.create {\"path\":\"assets/weather/monsoon.weather.json\",\"preset\":\"storm\"}",
+         "project.validate. Example: weather.create "
+         "{\"path\":\"assets/weather/monsoon.weather.json\",\"preset\":\"storm\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
                "path":{"type":"string","x-fa-path":"write","description":"The weather state file (.weather.json), inside the project (absolute paths need writeAnywhere)."},
                "preset":{"type":"string","enum":["clear","cloudy","rain","storm","snow","fog","sandstorm"],"default":"rain","description":"The built-in state whose values the file starts with."},
@@ -67,10 +68,19 @@ void register_weather_authoring_commands(Engine& engine, Engine::Impl& I) {
                                    "Pass the file, e.g. \"assets/weather/monsoon.weather.json\".");
             const std::string path = resolve_caller_project_path(a["path"].get<std::string>(), "weather.create");
             if (!ends_with(to_lower(path), ".weather.json"))
-                throw CommandError("invalid_argument", "'" + path + "' is not a weather state file name.",
-                                   "Weather state files end in .weather.json, e.g. assets/weather/monsoon.weather.json.");
-            const std::string name = a.contains("preset") && a["preset"].is_string() ? a["preset"].get<std::string>()
-                                                                                     : std::string("rain");
+                throw CommandError(
+                    "invalid_argument", "'" + path + "' is not a weather state file name.",
+                    "Weather state files end in .weather.json, e.g. assets/weather/monsoon.weather.json.");
+            std::string name = "rain";
+            if (a.contains("preset") && !a["preset"].is_null()) {
+                if (!a["preset"].is_string())
+                    throw CommandError("invalid_argument",
+                                       "'preset' must be the name of a built-in state, got " +
+                                           describe_json_value(a["preset"]) + ".",
+                                       did_you_mean(a["preset"].dump(), builtin_weather_state_names()) +
+                                           " The presets are: " + join(builtin_weather_state_names(), ", ") + ".");
+                name = a["preset"].get<std::string>();
+            }
             const auto state = builtin_weather_state(name);
             if (!state)
                 throw CommandError("invalid_argument", "'" + name + "' is not a built-in weather state.",

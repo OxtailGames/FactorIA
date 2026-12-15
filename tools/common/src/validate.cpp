@@ -375,7 +375,7 @@ void check_weather_state_name(Ctx& c, const std::string& file, const std::string
     const std::string name = value.get<std::string>();
     if (name.empty() || builtin_weather_state(name)) return;
     const bool looksLikeFile = name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
-                               (name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0);
+                               ends_with(to_lower(name), ".json");
     if (!looksLikeFile) {
         c.error(file, pointer, "'" + name + "' is not a weather state: it is neither a built-in state nor a file.",
                 did_you_mean(name, builtin_weather_state_names()) +
@@ -384,15 +384,31 @@ void check_weather_state_name(Ctx& c, const std::string& file, const std::string
                     "writes one).");
         return;
     }
-    if (!stdfs::exists(stdfs::path(c.dir) / name)) {
+    if (name.find('\\') != std::string::npos) {
+        c.error(file, pointer, "'" + name + "' has a backslash: project paths are written with forward slashes.",
+                "Write the path with '/', e.g. \"assets/weather/monsoon.weather.json\".");
+        return;
+    }
+    if (!assets_detail::path_inside_project(name)) {
+        c.error(file, pointer, "'" + name + "' is not a path inside the project.",
+                "Write a project-relative path with forward slashes, e.g. \"assets/weather/monsoon.weather.json\"; an "
+                "absolute path or one with '..' leaves the project and is not exported with it.");
+        return;
+    }
+    const stdfs::path full = fs::os_path(fs::path_from_utf8(c.dir) / fs::path_from_utf8(name));
+    std::error_code ec;
+    if (!stdfs::exists(full, ec)) {
         std::string hint = "Create the file with weather.create or fix the path (project-relative, forward slashes).";
-        stdfs::path parent = (stdfs::path(c.dir) / name).parent_path();
-        std::error_code ec;
+        const stdfs::path parent = full.parent_path();
         if (stdfs::is_directory(parent, ec)) {
             std::vector<std::string> names;
-            for (const auto& e : stdfs::directory_iterator(parent, ec)) names.push_back(e.path().filename().string());
-            const std::string m = closest_match(stdfs::path(name).filename().string(), names);
-            if (!m.empty()) hint = "Did you mean '" + (stdfs::path(name).parent_path() / m).generic_string() + "'?";
+            for (const auto& e : stdfs::directory_iterator(parent, ec))
+                names.push_back(fs::path_to_utf8(e.path().filename()));
+            const std::size_t slash = name.find_last_of('/');
+            const std::string leaf = slash == std::string::npos ? name : name.substr(slash + 1);
+            const std::string m = closest_match(leaf, names);
+            if (!m.empty())
+                hint = "Did you mean '" + (slash == std::string::npos ? m : name.substr(0, slash + 1) + m) + "'?";
         }
         c.error(file, pointer, "The weather state file '" + name + "' does not exist.", hint);
         return;

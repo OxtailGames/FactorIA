@@ -124,3 +124,29 @@ TEST_CASE("timeofday.evaluate: errors say what to change") {
     CHECK(r.error.dump().find("sunIntensty") != std::string::npos);
     CHECK(r.error.dump().find("sunIntensity") != std::string::npos);
 }
+
+TEST_CASE("timeofday.evaluate: a point or spot Light named as the sun is ignored, as in the game") {
+    // No sunIntensity curve: the built-in one scales the sun's base, which is the directional Light's intensity (2) or, when the
+    // entity is ignored, the default (1).
+    for (const char* type : {"directional", "point", "spot"}) {
+        INFO("light type " << type);
+        TempProject p;
+        p.put("assets/day.daycycle.json", R"({"version":1})");
+        p.put("scenes/main.scene.json", std::string(R"({"format": "factoria.scene/1", "entities": [
+                { "id": "sun", "components": { "Transform": {}, "Light": { "type": ")") +
+                                            type + R"(", "intensity": 2 } } },
+                { "id": "sky", "components": { "TimeOfDay": { "sun": "sun", "time": 12, "latitude": 40, "dayOfYear": 172, "cycle": "assets/day.daycycle.json" } } }
+              ]})");
+        EngineConfig c;
+        c.projectDir = p.dir.generic_string();
+        c.headless = true;
+        c.hotReload = false;
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        auto r = e.commands().call("timeofday.evaluate", Json{{"time", 12.0}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["sunIntensity"].get<double>() ==
+              doctest::Approx(std::string(type) == "directional" ? 2.0 : 1.0).epsilon(0.001));
+    }
+}

@@ -661,3 +661,36 @@ TEST_CASE("weather.create writes a document from every built-in state that parse
     CHECK(r.error.dump().find(".weather.json") != std::string::npos);
     CHECK_FALSE(file_exists(p, "assets/weather/x.weather.json"));
 }
+
+TEST_CASE("weather.create and daycycle.create refuse a path that leaves the project, and a preset that is not text") {
+    TempProject p("create_outside");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const std::filesystem::path outside = p.dir.parent_path() / "fa_weather_escape.weather.json";
+    std::error_code ec;
+    std::filesystem::remove(outside, ec);
+    auto r = c.call("weather.create", Json{{"path", "../fa_weather_escape.weather.json"}});
+    CHECK_FALSE(r.ok);
+    // (An absolute path is the caller's business: a call from C++ is trusted; the MCP and CLI callers need writeAnywhere.)
+    CHECK_FALSE(std::filesystem::exists(outside));
+    const std::filesystem::path outsideCycle = p.dir.parent_path() / "fa_cycle_escape.daycycle.json";
+    r = c.call("daycycle.create", Json{{"path", "../fa_cycle_escape.daycycle.json"}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(std::filesystem::exists(outsideCycle));
+
+    // A preset that is not text is an error, not the default one.
+    for (const Json& bad : {Json(5), Json(true), Json::array({"storm"}), Json::object()}) {
+        INFO(bad.dump());
+        r = c.call("weather.create", Json{{"path", "assets/weather/np.weather.json"}, {"preset", bad}});
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.dump().find("preset") !=
+              std::string::npos);  // the schema names the field (the handler lists the presets)
+        CHECK_FALSE(file_exists(p, "assets/weather/np.weather.json"));
+        r = c.call("daycycle.create", Json{{"path", "assets/cycles/np.daycycle.json"}, {"preset", bad}});
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.dump().find("temperate") != std::string::npos);
+        CHECK_FALSE(file_exists(p, "assets/cycles/np.daycycle.json"));
+    }
+}

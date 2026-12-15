@@ -235,32 +235,32 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
             continue;  // an HLOD proxy is the streamer's, never picked
         std::vector<Vec2> pts;
         std::array<Vec3, 4> bbQuad;
-        if (!ortho && !w.has<MeshRenderer>(e) && w.has<Billboard>(e) &&
-            billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad)) {
+        // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
+        const bool quad =
+            !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad);
+        const bool box = !ortho && w.has<MeshRenderer>(e);
+        if (quad || box) {
             if (!mask.draws(w, e)) continue;
             bool behind = false;
-            for (const Vec3& corner : bbQuad) {
-                if (dot(corner - eye, forward) <= 1e-3f)
-                    behind = true;
-                else
-                    pts.push_back(r->world_to_screen(corner, cam));
+            if (quad) {
+                if (!quad_in_front(bbQuad, eye, forward)) behind = true;
+                for (const Vec3& corner : bbQuad)
+                    if (!behind) pts.push_back(r->world_to_screen(corner, cam));
             }
-            if (behind) continue;
-        } else if (w.has<MeshRenderer>(e) && !ortho) {
-            if (!mask.draws(w, e)) continue;
-            Vec3 lo, hi;
-            mesh_local_box(e, lo, hi);
-            const Mat4 m = w.world_matrix(e);
-            bool behind = false;
-            for (int i = 0; i < 8 && !behind; ++i) {
-                const Vec3 corner =
-                    m.transform_point(Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
-                // A corner at or behind the camera has no screen point (the projection divides by w <= 0): the box is not
-                // wholly inside any rectangle, so the entity is not picked.
-                if (dot(corner - eye, forward) <= 1e-3f)
-                    behind = true;
-                else
-                    pts.push_back(r->world_to_screen(corner, cam));
+            if (box && !behind) {
+                Vec3 lo, hi;
+                mesh_local_box(e, lo, hi);
+                const Mat4 m = w.world_matrix(e);
+                for (int i = 0; i < 8 && !behind; ++i) {
+                    const Vec3 corner =
+                        m.transform_point(Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
+                    // A corner at or behind the camera has no screen point (the projection divides by w <= 0): the box is not
+                    // wholly inside any rectangle, so the entity is not picked.
+                    if (dot(corner - eye, forward) <= 1e-3f)
+                        behind = true;
+                    else
+                        pts.push_back(r->world_to_screen(corner, cam));
+                }
             }
             if (behind) continue;
         } else {
@@ -495,6 +495,14 @@ void Editor::draw_viewport() {
     draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.
+    // The camera that draws the viewport centre: the one a billboard is turned toward and projected by.
+    const Entity bbCam = r->camera_at(Vec2{tw * 0.5f, th * 0.5f});
+    Vec3 bbEye{0, 0, 0}, bbForward{0, 0, -1};
+    if (!bbCam.is_null()) {
+        const Mat4 cm = w.world_matrix(bbCam);
+        bbEye = cm.transform_point(Vec3{0, 0, 0});
+        bbForward = normalize(cm.transform_dir(Vec3{0, 0, -1}));
+    }
     auto draw_outline = [&](Entity sel, bool isPrimary) {
         const ImU32 col = isPrimary ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 135, 40, 235);
         if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp && !primary_is_ortho()) {
@@ -517,7 +525,11 @@ void Editor::draw_viewport() {
             r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
         }
+        // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
+        // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
+        bool outlined = false;
         if (w.has<MeshRenderer>(sel) && !primary_is_ortho()) {
+            outlined = true;
             ImVec2 c8[8];
             Vec3 lo, hi;
             mesh_local_box(sel, lo, hi);
@@ -526,19 +538,22 @@ void Editor::draw_viewport() {
             static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : edges) dl->AddLine(c8[ed[0]], c8[ed[1]], col, 2.0f);
-        } else if (std::array<Vec3, 4> bbQuad;
-                   !primary_is_ortho() && w.has<Billboard>(sel) &&
-                   billboard_quad(w, sel, visual_measure(),
-                                  billboard_view_of(w, r->camera_at(Vec2{tw * 0.5f, th * 0.5f})), bbQuad)) {
+        }
+        if (std::array<Vec3, 4> bbQuad; !primary_is_ortho() && w.has<Billboard>(sel) &&
+                                        billboard_quad(w, sel, visual_measure(), billboard_view_of(w, bbCam), bbQuad)) {
+            outlined = true;
             // A billboard sprite is outlined by the quad the renderer draws for the camera, and its origin by a dot.
-            ImVec2 p[4];
-            for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->world_to_screen(bbQuad[i]));
-            dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
-            for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
-            const ImVec2 o = to_vp(r->world_to_screen(w.world_position(sel)));
-            dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
-            dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
-        } else {
+            if (quad_in_front(bbQuad, bbEye, bbForward)) {
+                ImVec2 p[4];
+                for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->world_to_screen(bbQuad[i], bbCam));
+                dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
+                for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
+                const ImVec2 o = to_vp(r->world_to_screen(w.world_position(sel), bbCam));
+                dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
+                dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
+            }
+        }
+        if (!outlined) {
             // The engine's own footprint of the entity's visuals: one oriented box per visual (rotation and scale included),
             // and for a diamond also its tips. Screen-space (HUD) entities are outlined in design pixels.
             const PickBounds b = bounds_of(sel);

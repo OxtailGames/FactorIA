@@ -220,6 +220,8 @@ bool pick_hit(const World& w, Entity e, const PickBounds& b, Vec2 point, Vec2 de
 BillboardView billboard_view_of(const World& w, Entity camera);
 bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, const BillboardView& view,
                     std::array<Vec3, 4>& corners);
+// True when every corner is in front of the camera at `eye` looking along `forward` (a corner at or behind it has no screen point).
+bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward);
 // The ray's distance to the quad (both sides hit); false for a miss.
 bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
 

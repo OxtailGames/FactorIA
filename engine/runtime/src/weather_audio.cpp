@@ -6,10 +6,11 @@
 namespace fa {
 
 namespace {
-constexpr float kFadeIn = 0.75f;    // seconds a new bed takes to come up
-constexpr float kFadeMove = 0.3f;   // seconds a change of level takes (the steps of a blend are smoothed by it)
-constexpr float kFadeOut = 1.0f;    // seconds a bed that is no longer wanted takes to fade out before it stops
-constexpr float kLevelStep = 0.004f;  // a change below this is not sent to the mixer
+constexpr float kFadeIn = 0.75f;       // seconds a new bed takes to come up
+constexpr float kFadeMove = 0.3f;      // seconds a change of level takes (the steps of a blend are smoothed by it)
+constexpr float kFadeOut = 1.0f;       // seconds a bed that is no longer wanted takes to fade out before it stops
+constexpr float kLevelStep = 0.004f;   // a change below this is not sent to the mixer
+constexpr float kRetrySeconds = 5.0f;  // a wanted bed whose voice was stopped from outside starts again after this long
 constexpr double kSampleRate = 44100.0;
 }  // namespace
 
@@ -48,13 +49,33 @@ void WeatherAudio::update(World& world, Audio& audio, float dt) {
             *slot = Slot{};
             slot->used = true;
             slot->clip = bed.clip;
+            slot->bus = bed.bus;
         }
         slot->wanted = true;
         slot->idle = 0.0f;
-        if (slot->dead) continue;
+        if (slot->bus != bed.bus) {
+            // The Weather's `ambienceBus` changed while the bed plays: the bus is chosen when a voice starts, so it starts again.
+            if (slot->voice != 0) audio.stop(slot->voice);
+            const std::string bus = bed.bus;
+            *slot = Slot{};
+            slot->used = true;
+            slot->clip = bed.clip;
+            slot->bus = bus;
+            slot->wanted = true;
+        }
+        if (slot->dead) {
+            if (!slot->stopped) continue;  // it could not start: not asked again until the clip is not wanted any more
+            // Its voice was stopped from outside (a script's audio.stop_all, voice stealing): asked again every few seconds.
+            slot->retry += dt;
+            if (slot->retry < kRetrySeconds) continue;
+            slot->dead = slot->stopped = false;
+            slot->retry = 0.0f;
+        }
         if (slot->voice != 0 && !audio.is_playing(slot->voice)) {
             slot->voice = 0;
-            slot->dead = true;
+            slot->level = 0.0f;
+            slot->dead = slot->stopped = true;
+            slot->retry = 0.0f;
             continue;
         }
         if (slot->voice == 0) {
@@ -122,12 +143,14 @@ void WeatherAudio::play_thunder(World& world, Audio& audio, std::size_t from) {
                 if (c.is_string() && !c.get_ref<const std::string&>().empty() && int(clips.size()) < kWeatherMaxThunder)
                     clips.push_back(c.get<std::string>());
         if (clips.empty())
-            if (auto doc = resolve_weather_state(stateName))
-                clips = (*doc)->thunder;
+            if (auto doc = resolve_weather_state(stateName)) clips = (*doc)->thunder;
         if (clips.empty()) continue;
         PlayParams p;
         p.bus = w->ambienceBus;
-        p.volume = float(std::clamp(strength, 0.0, 1.0) * (1.0 - 0.6 * distance) * std::clamp(double(w->ambienceVolume), 0.0, 1.0));
+        // Like the beds, it follows the strength of this Weather at the camera (a regional Weather far away is quiet).
+        const double regional = std::clamp(double(w->rt.strength), 0.0, 1.0);
+        p.volume = float(std::clamp(strength, 0.0, 1.0) * (1.0 - 0.6 * distance) *
+                         std::clamp(double(w->ambienceVolume), 0.0, 1.0) * regional);
         p.delayFrames = std::int64_t(std::llround(distance * double(kWeatherThunderMaxDelay) * kSampleRate));
         p.priority = 220;
         audio.play(clips[std::size_t(pick * double(clips.size()))], p);

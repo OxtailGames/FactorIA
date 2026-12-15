@@ -1049,7 +1049,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             const std::size_t eventsBefore = world.events().game.size();
             update_weather(world, float(fixedDt * scale));
             // Its sound (the looping beds and the thunder of this step's flashes), see fa/runtime/weather_audio.h.
-            weatherAudio.update(world, audio, float(fixedDt * scale));
+            // The real step time: the mixer fades in real time, so a bed fades out and stops also at time.scale 0.
+            weatherAudio.update(world, audio, float(fixedDt));
             weatherAudio.play_thunder(world, audio, eventsBefore);
         }
         // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
