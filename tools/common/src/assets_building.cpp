@@ -2,6 +2,7 @@
 // and the sizes of a building. The settings that make buildings differ are knobs the node refers to, so model.variants draws buildings
 // from the same document and model.edit / the editor change them without touching the node.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
@@ -220,10 +222,20 @@ std::optional<std::string> street_owner_of(const Json& doc) {
     if (!doc.is_object() || !doc.contains("doc") || !doc["doc"].is_string()) return std::nullopt;
     const std::string text = doc["doc"].get<std::string>();
     const std::size_t at = text.find(kStreetOwnerOpen);
-    const std::size_t close = text.rfind(").");
+    const std::size_t close =
+        at == std::string::npos ? at : text.find(").", at);  // the marker's own end, not later text
     if (at == std::string::npos || close == std::string::npos || close < at + std::strlen(kStreetOwnerOpen))
         return std::nullopt;
     return text.substr(at + std::strlen(kStreetOwnerOpen), close - at - std::strlen(kStreetOwnerOpen));
+}
+
+// Owners compare without case: on Windows "Scenes/Main.scene.json" and "scenes/main.scene.json" are one file.
+bool same_street_owner(const std::optional<std::string>& a, const std::string& b) {
+    if (!a || a->size() != b.size()) return false;
+    for (std::size_t i = 0; i < b.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>((*a)[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    return true;
 }
 
 bool contains_entity(const Json& root, const Json* target) {
@@ -695,7 +707,7 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                 std::optional<std::string> by;
                 if (existing)
                     if (auto j = parse_json(*existing, p.rel); j.ok()) by = street_owner_of(*j);
-                if (!by || *by != owner)
+                if (!same_street_owner(by, owner))
                     fail("invalid_argument",
                          "building.street: '" + p.rel + "' already exists and " +
                              (by ? "belongs to the street '" + *by + "', not to '" + owner + "'."
@@ -718,7 +730,7 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
         Json stale = Json::array();
         {
             std::error_code ec;
-            std::vector<std::string> found;
+            std::vector<std::pair<std::string, Json>> found;  // path and the document already read
             for (stdfs::directory_iterator it(project_file(projectDir, folder), ec), end; !ec && it != end;
                  it.increment(ec)) {
                 const std::u8string u8 = it->path().filename().u8string();
@@ -733,16 +745,13 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                 const auto text = tooling_detail::read_file(it->path());
                 if (!text) continue;
                 auto j = parse_json(*text, rel);
-                if (!j.ok() || street_owner_of(*j) != std::optional<std::string>(owner)) continue;
-                found.push_back(rel);
+                if (!j.ok() || !same_street_owner(street_owner_of(*j), owner)) continue;
+                found.emplace_back(rel, std::move(*j));
             }
-            std::sort(found.begin(), found.end());
-            for (const std::string& rel : found) {
+            std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [rel, docJson] : found) {
                 Json entry = Json::object({{"path", rel}});
-                if (auto d = parse_model_doc(
-                        *parse_json(*tooling_detail::read_file(project_file(projectDir, rel)), rel), rel);
-                    d.ok())
-                    entry["output"] = model_document_output(*d, rel);
+                if (auto d = parse_model_doc(docJson, rel); d.ok()) entry["output"] = model_document_output(*d, rel);
                 stale.push_back(std::move(entry));
             }
             if (!stale.empty())
