@@ -33,7 +33,7 @@ vertex and fragment shaders only (no compute, no texture of its own: it reads th
 - **The colour.** `shallowColor` looking down, `deepColor` along the surface, mixed by the angle between the view and the wave's normal; the opacity
   grows from about 0.7 to 0.97 along the same angle. The sky, the reflection probes, the fog and the lights come from the
   engine's own lighting, as for any mesh (a smooth dielectric of index 1.33, so the mirror grows towards the horizon by itself). `reflection` (0..1)
-  scales the specular reflection and the sun's glint. `foamAmount` times the foam from the wave's jacobian (where the horizontal map folds, so
+  scales the specular reflection, the sun's glint and the scene seen in the surface ([Reflections](#reflections)). `foamAmount` times the foam from the wave's jacobian (where the horizontal map folds, so
   the crests of a choppy sea) mixes `foamColor` into the surface and makes it opaque and rough there.
 - **Blending.** The surface is a blended mesh (straight alpha, both faces, no depth write) drawn after the opaque meshes and sorted far to near with the
   other blended meshes, one chunk or ribbon at a time by its distance to the camera.
@@ -51,7 +51,7 @@ the distance along the view ray from the surface to the opaque mesh behind it. A
 - **Refraction.** The opaque picture behind the water (the Transmission copy, `renderer_xmit.h`, [RENDERING_TRANSMISSION.md](RENDERING_TRANSMISSION.md)) is read where the bottom is, displaced sideways by the
   slope of the wave times `refraction` times the thickness (at most 4 m, stylised: not Snell's law). A displaced sample that lands on something in front of the water,
   outside the picture or on another kind of pixel than the straight one keeps the straight sample. A visible water with `refraction`, `caustics` or an `absorption` above 0 asks for the
-  copy; the copy is made once per frame whoever asks (one with all three at 0 costs none). If the copy cannot be made the surface is a plain blend whose opacity follows the depth
+  copy; the copy is made once per frame whoever asks (one with all three at 0 and no reflection walk, below, costs none). If the copy cannot be made the surface is a plain blend whose opacity follows the depth
   colour (no refraction and no caustics).
 - **Shore foam.** A band of `shoreFoamWidth` metres where the water above the bottom gets thinner than that, `foamColor`, pulsing with the waves and the clock; it joins the foam of the crests.
   The edge where the water meets the ground also fades the surface out over the first 8 cm. 0 = none.
@@ -67,6 +67,26 @@ blended phase has the opaque picture's atlas at the screen slot. An orthographic
 and the screen-space effects share, so a scene already using them pays nothing more for it.
 
 The effects look at what the opaque meshes show: another water or a blended mesh behind this surface does not count as a bottom, and does not show through it refracted.
+
+## Reflections
+
+The mirror shows, in this order of what is known for each pixel:
+
+- **The scene.** The fragment shader walks a ray reflected by the wave's normal across the screen against the depth prepass (the walk of the screen-space reflection effect, `ssr.glsl`: steps of equal
+  length on the screen, five bisections to find the hit) and, where it hits an opaque mesh, shows the colour of the opaque picture (the Transmission copy) there. The walk is in the water's own shader: the
+  surface is not in the prepass, so the post effect cannot reflect it. How sure the hit is (rays that go back toward the camera, dive under the level or end at the border of the picture fade out; so does
+  a hit that went behind an edge) decides how much of the mirror it takes. A ray that finds nothing (the sky, off the picture) leaves the rest to the lighting.
+- **The reflection probes, then the sky.** What the lighting adds for any mesh: the (at most two) reflection probes that reach the surface, picked once per `Water` at the centre of its piece nearest the camera,
+  and the sky for the rest ([RENDERING_PROBES.md](RENDERING_PROBES.md)). Where the walk hits, its share replaces the same share of this reflection, sun glint included (the sun is behind what the ray found).
+
+`reflection` (0..1) scales all of it; the strength follows the same Fresnel weight as the sky's (a smooth dielectric of index 1.33: about 2% looking down, most of it along the surface). The foam is not a mirror.
+Wave normals decide the picture: a calm lake shows a sharp image of the tower on its shore, a choppy one a broken one. The walk sees what the opaque meshes show: another water, a blended mesh, a mesh behind the
+camera or one off the picture is not in the mirror (the probes and the sky stand in).
+
+**Cost and quality.** The walk is `QualityLimits.ssr` and `ssrSteps` of the graphics presets (docs/UPSCALING_PRESETS.md): off on `low` and `medium` (the mirror is the probes and the sky), 48 steps on `high`, up to 64 on
+`ultra` (the shader's loop holds 64, a constant bound, so it compiles for GLES 3 and WebGL 2 as for the rest; a step is at least 2 pixels, so a short ray makes fewer). It needs what the depth effects need (`waterDepth`: no
+walk without the prepass) and the copy of the opaque picture, which a water with `reflection` above 0 now asks for whenever the walk is on (before, only `refraction`, `caustics` or an `absorption` above 0 did). A pixel that looks
+down at a steep angle starts no walk (the ray would go behind the camera). The steps are jittered by a fixed noise of the pixel, so the picture does not change between runs.
 
 ## Grid density and cost
 
@@ -147,5 +167,5 @@ world has the same height before and after, and nothing jumps. The surface's own
 ## Not drawn yet
 
 Ripples and the camera under the surface (the look fields `underwaterColor`, `underwaterFogDensity` and
-`ripples` do nothing in the picture); reflections of the scene's meshes (only the sky, the probes and the sun are reflected); the water in ray
+`ripples` do nothing in the picture); reflections of the scene's meshes traced with rays and the water in ray
 traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.

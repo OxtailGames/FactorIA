@@ -514,10 +514,12 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Look: 0..1, how much what is under the water is bent by the slope of the waves (0 = seen straight "
                    "through). Needs the scene depth and the copy of the opaque picture. Default 0.6.")
             .range(0, 1)
-            .field("reflection", &Water::reflection,
-                   "Look: 0..1, the strength of the mirror: the sky, the reflection probes and the sun's glint "
-                   "(at grazing angles most of it); 0 = no specular reflection. Screen-space reflections of the scene "
-                   "are not drawn yet. Default 1.")
+            .field(
+                "reflection", &Water::reflection,
+                "Look: 0..1, the strength of the mirror: the scene's meshes seen in the surface (a screen-space "
+                "reflection of the opaque picture, where the quality's ssr is on and the frame has the depth), else "
+                "the reflection probes that reach the water and the sky, and the sun's glint (at grazing angles most "
+                "of it); 0 = no specular reflection. Default 1.")
             .range(0, 1)
             .field("caustics", &Water::caustics,
                    "Look: 0..1, the strength of the light patterns the waves throw on the bottom; they follow the "

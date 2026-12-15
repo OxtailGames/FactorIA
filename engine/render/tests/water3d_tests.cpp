@@ -719,3 +719,145 @@ TEST_CASE("water3d depth: without the depth the water draws as before and the ef
     const Image c = render(0.0f, 0.0f, 0.0f, {0.4f, 0.08f, 0.04f});
     CHECK(count_diff(a, c, 120, 50, 200, 130, 0.03f) > 1000);
 }
+
+// ---- W2b: reflections in the surface ----
+
+namespace {
+
+// A perspective camera 3 m over a calm lake looking a little down along -z (the camera's forward), with a white unlit tower floating 0.5 m over the water 6 m past the origin.
+// The tower's mirror image is under it in the picture (about columns 145..175, rows 95..145 of the 320 x 180 frame); the sky is red.
+void add_tower_scene(World& w, float reflection) {
+    Entity cam = make(w, "cam", {0, 3, 16});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60.0f;
+    c.farPlane = 300.0f;
+    w.get<Transform>(cam)->rotation = {-8, 0, 0};
+    Entity sun = make(w, "sun", {0, 50, 0});
+    w.get<Transform>(sun)->rotation = {-60, 30, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.0f;
+    l.castShadows = false;
+    w.settings().skyColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().horizonColor = Color{0.9f, 0.1f, 0.1f, 1};
+    w.settings().ambientLight = Color{0.4f, 0.4f, 0.4f, 1};
+    Entity lake = add_plane(w, 240.0f);
+    auto* water = w.get<Water>(lake);
+    water->waveHeight = 0.02f;
+    water->foamAmount = 0.0f;
+    water->shoreFoamWidth = 0.0f;
+    water->caustics = 0.0f;
+    water->reflection = reflection;
+    add_bottom(w, -8.0f, Color{0.1f, 0.1f, 0.1f, 1});
+    Entity tower = make(w, "tower", {0, 4.0f, -6});
+    w.get<Transform>(tower)->scale = {3, 7, 3};
+    auto& m = w.add<MeshRenderer>(tower);
+    m.mesh = "cube";
+    m.color = Color{1, 1, 1, 1};
+    m.unlit = true;
+    m.castShadows = false;
+}
+
+}  // namespace
+
+TEST_CASE("water3d reflections: a bright tower is mirrored in the surface, and reflection 0 shows none") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.set_quality(QualityLimits{});
+    auto render = [&](float reflection, bool ssr) {
+        QualityLimits q;
+        q.ssr = ssr;
+        g.renderer.set_quality(q);
+        World w;
+        add_tower_scene(w, reflection);
+        return g.render(w);
+    };
+    const Image on = render(1.0f, true);
+    const float mirrored = luminance(mean_color(on, 160, 118, 6));
+    const Image flat = render(0.0f, true);
+    const Image env = render(1.0f, false);  // the same lake without the walk: the sky and the probes only
+    CHECK(mirrored > luminance(mean_color(flat, 160, 118, 6)) + 0.05f);
+    CHECK(mirrored > luminance(mean_color(env, 160, 118, 6)) + 0.05f);
+    // The tower itself is the same in the three pictures, and so is the water far from its image.
+    CHECK(diff_from(on.pixel(160, 40), env.pixel(160, 40)) < 0.01f);
+    CHECK(count_diff(on, env, 20, 100, 90, 160, 0.03f) < 100);
+    // The same scene is the same picture.
+    CHECK(count_diff(on, render(1.0f, true), 0, 0, 320, 180, 0.005f) == 0);
+    g.renderer.set_quality(QualityLimits{});
+}
+
+TEST_CASE(
+    "water3d reflections: the quality's ssr and the depth switch the walk off, the surface keeps drawing the sky") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](const QualityLimits& q, float absorption, float refraction) {
+        g.renderer.set_quality(q);
+        World w;
+        add_tower_scene(w, 1.0f);
+        auto* water = w.get<Water>(w.entities_with<Water>().front());
+        water->absorption = Vec3{absorption, absorption, absorption};
+        water->refraction = refraction;
+        return g.render(w);
+    };
+    QualityLimits noSsr;
+    noSsr.ssr = false;
+    QualityLimits noDepth;
+    noDepth.waterDepth = false;
+    QualityLimits few;
+    few.ssrSteps = 12;
+    // With absorption, refraction and caustics at 0 only the mirror asks for the picture behind the water, and only with the walk on.
+    render(noSsr, 0.0f, 0.0f);
+    CHECK(g.renderer.stats().transmissionCopies == 0);
+    const Image sky = render(noDepth, 0.0f, 0.0f);
+    CHECK(g.renderer.stats().transmissionCopies == 0);
+    render(QualityLimits{}, 0.0f, 0.0f);
+    CHECK(g.renderer.stats().transmissionCopies >= 1);
+    // No depth at all: the plain blended look, which still draws (the picture over the lake is not the background of the same frame without it).
+    World bare;
+    add_tower_scene(bare, 1.0f);
+    bare.destroy_immediate(bare.entities_with<Water>().front());
+    const Image ground = g.render(bare);
+    CHECK(count_diff(sky, ground, 20, 100, 300, 170, 0.03f) > 2000);
+    // The walk finds the tower's image with the full steps and with few of them; without it (the preset's ssr off) the same lake shows no tower.
+    const Image none = render(noSsr, 0.4f, 0.6f);
+    const Image fewSteps = render(few, 0.4f, 0.6f);
+    const Image full = render(QualityLimits{}, 0.4f, 0.6f);
+    const float lNone = luminance(mean_color(none, 160, 118, 6));
+    CHECK(luminance(mean_color(fewSteps, 160, 118, 6)) > lNone + 0.04f);
+    CHECK(luminance(mean_color(full, 160, 118, 6)) > lNone + 0.04f);
+    g.renderer.set_quality(QualityLimits{});
+}
+
+TEST_CASE("water3d reflections: where the walk finds nothing the surface shows the reflection probe, then the sky") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    QualityLimits noSsr;
+    noSsr.ssr = false;
+    g.renderer.set_quality(noSsr);
+    auto render = [&](bool probe) {
+        World w;
+        add_tower_scene(w, 1.0f);
+        if (probe) {
+            Entity e = make(w, "probe", {0, 20, 0});
+            auto& rp = w.add<ReflectionProbe>(e);
+            rp.mode = ProbeMode::Realtime;
+            rp.update = ProbeUpdate::EveryFrame;
+            rp.resolution = 64;
+            rp.boxSize = {400, 100, 400};
+            rp.boxProjection = false;
+            rp.clear = ProbeClear::Color;
+            rp.clearColor = Color{0.0f, 1.0f, 0.0f, 1};
+        }
+        Image img = g.render(w);
+        for (int k = 0; k < 3; ++k) img = g.render(w);  // the probe's capture takes a frame or two
+        return img;
+    };
+    const Image sky = render(false);
+    const Image probe = render(true);
+    // Far from the tower's image the mirror shows what the lighting reflects: the sky's red, or the probe's green where one reaches the draw.
+    const Color s = mean_color(sky, 40, 110, 8), p = mean_color(probe, 40, 110, 8);
+    CHECK(s.r > s.g + 0.05f);
+    CHECK(p.g > s.g + 0.1f);
+    g.renderer.set_quality(QualityLimits{});
+}

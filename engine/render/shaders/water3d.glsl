@@ -7,7 +7,7 @@
 // passes it to sokol-shdc).
 // shdc-defines: FA_HAS_VERTEX
 //
-// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 12 vec4):
+// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 13 vec4):
 //   fa_water_pack[65]  the waves, as pack_water_waves() writes them (water_waves.glsl). The phase of each wave is already moved to the
 //                      anchor of the draw (below), and the level (vec4 0, w) is 0: the still level is the vertex's own height
 //   fa_w0              x = the clock (water_wrap_time), y = 1 when the surface is flat at the level z (a Water of shape mesh: the model's heights are
@@ -25,6 +25,7 @@
 //                      of the patch; fa_w10 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance
 //                      of the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
 //                      fa_w11.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
+//   fa_w12             x = the steps of the screen-space reflection (the preset's ssrSteps, set per frame by the renderer; 0 = none), see water_reflect.glsl
 //
 // What is under the water (W2a). The frame gives the fragment stage, only when it could make them (fa_tr_a.w, fa_tr_b.w, below):
 //   fa_water_depth_tex (view 6, the first material texture)  the depth prepass: r = the view depth along the camera's axis, a = 1 on a mesh
@@ -36,19 +37,20 @@
 @module water3d
 
 @include water_waves.glsl
+@include water_reflect.glsl
 
 @block fa_user
 #ifdef GL_VERTEX_SHADER
 layout(binding=4) uniform fa_material_vs {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12;
 };
 #else
 layout(binding=5) uniform fa_material {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4; vec4 fa_w5; vec4 fa_w6; vec4 fa_w7; vec4 fa_w8;
-    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11;
+    vec4 fa_w9; vec4 fa_w10; vec4 fa_w11; vec4 fa_w12;
 };
 layout(binding=6) uniform texture2D fa_water_depth_tex;
 @image_sample_type fa_water_depth_tex unfilterable_float
@@ -153,6 +155,8 @@ vec3 fa_wt_picture(vec2 uv) {
     return mix(mix(a0, a1, f.x), mix(a2, a3, f.x), f.y);
 }
 
+@include_block fa_water_reflect
+
 // The light patterns the waves throw on the bottom: a network of bright lines that drifts with the water's clock. 0..1, about 0.13 on average.
 float fa_wt_caustics(vec2 p, float t) {
     vec2 q = p * 0.8;
@@ -192,6 +196,7 @@ void surface(in SurfaceInput i, inout Surface s) {
     float alpha = mix(0.7, 0.97, t);
     float foam = ocean ? oceanFoam : fa_water_foam(fa_water_jacobian(w)) * fa_w1.w;
     vec3 emission = vec3(0.0);
+    vec4 refl = vec4(0.0);  // the scene seen in the surface (water_reflect.glsl)
     // With the scene depth (the frame made the prepass; from below the surface the depth says nothing about the water).
     if (fa_tr_b.w > 0.5 && i.front_facing) {
         vec3 p = i.world_pos;
@@ -234,6 +239,7 @@ void surface(in SurfaceInput i, inout Surface s) {
                 bool inFront = sr.a > 0.5 && sr.r < zs - 0.05;
                 if (!inFront && (sr.a > 0.5) == hit) uv = uvr.xy;
             }
+            refl = fa_wr_reflect(p, n, rd, ortho);
             vec3 bottom = fa_wt_picture(uv);
             // Caustics: light patterns on the bottom, from the sun through the waves; they fade with the depth.
             float sunUp = clamp(fa_w7.y, 0.0, 1.0);
@@ -260,6 +266,7 @@ void surface(in SurfaceInput i, inout Surface s) {
     s.metallic = 0.0;
     s.roughness = clamp(mix(0.05, 0.7, foam) + oceanRough, 0.0, 1.0);
     s.specular = clamp(fa_w1.z, 0.0, 1.0) * (1.0 - foam);
+    fa_wr_apply(s, refl, ndv, foam);
     s.ior = 1.33;
     s.occlusion = 1.0;
     s.normal = n;
