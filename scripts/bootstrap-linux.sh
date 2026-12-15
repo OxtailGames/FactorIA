@@ -61,7 +61,9 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 echo "==> apt: installing build dependencies"
-"${SUDO[@]}" apt-get update
+# One unreachable or unsigned third-party repository (a CI image lists several) must not stop the install: the distribution's own
+# lists still update, and the packages come from them.
+"${SUDO[@]}" apt-get update -o Acquire::Retries=3 || echo "warning: apt-get update failed for some repository; installing from the lists it could read" >&2
 "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${APT_PACKAGES[@]}"
 
 # CMake 3.24 is the minimum. Older Debian/Ubuntu releases ship older CMake.
