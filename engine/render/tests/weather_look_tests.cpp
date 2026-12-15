@@ -701,11 +701,13 @@ TEST_CASE("weather look: puddles and ripples stay where they are when the world 
     const Image after = g.render(s.w);
     INFO("after a rebase of (384, 0, -640): " << differing(before, after) << " of the pixels differ, at most "
                                               << max_diff(before, after));
-    CHECK(differing(before, after) < 0.002f);
+    // Away from the origin the float positions round differently, so a few edge pixels of the rings change (0.4% of them on
+    // Mesa's Vulkan llvmpipe): 1% still catches puddles that moved, which change far more than 10% of the picture.
+    CHECK(differing(before, after) < 0.01f);
     s.w.rebase(Vec3{-1024, 0, 256});
     const Image again = g.render(s.w);
     INFO("after a second rebase: " << differing(before, again) << " of the pixels differ");
-    CHECK(differing(before, again) < 0.002f);
+    CHECK(differing(before, again) < 0.01f);
     // Back at the origin (0, 0, 0): the local positions are the first ones again.
     s.w.rebase(Vec3{640, 0, 384});
     REQUIRE(s.w.origin().x == 0.0);

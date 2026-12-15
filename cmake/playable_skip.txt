@@ -17,6 +17,8 @@
 file: test_video.cpp
 
 # ---- engine scene (engine/scene/tests)
+# billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
+file: billboard_component_tests.cpp
 # components_world_m75_tests.cpp: 7 of 8 cases
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
@@ -75,10 +77,12 @@ case: retro3d fields: a value out of range or a wrong name is a teaching error a
 case: skins: every mesh keeps its own skin and the Animator writes one palette per skin
 # test_serialize.cpp: 1 of 27 cases
 case: scene: errors carry pointers and suggestions, loading continues
-# test_spring_bones.cpp: 15 of 18 cases
+# test_spring_bones.cpp: 17 of 20 cases
 case: spring bones: both components are registered, every field has a doc string
 case: spring bones: defaults, ranges and adding one to an entity
 case: spring bones: a chain with no stiffness sags to hang under gravity and then sleeps
+case: spring bones: the scene wind bends the chain downwind, a calm scene or sceneWind 0 leaves it as it was
+case: spring bones: a sleeping chain wakes when the scene wind starts, and sleeps again when it stops
 case: spring bones: an Animator copies its solved pose only for an entity with SpringBones
 case: spring bones: a reset Animator runtime never repeats an old pose serial, so asleep springs wake
 case: spring bones: a still clip keeps the palette moving until the chain has settled
@@ -370,6 +374,8 @@ case: floating origin engine: world.origin, world.rebase and world.absolute_posi
 case: floating origin engine: world.rebase fails with a hint when the project does not enable it
 case: floating origin engine: two identical runs rebase identically
 case: floating origin engine: the running scene saves its origin and loads it back
+# footprints_tests.cpp: the marks are Decals, a 3D component (Feature::Mesh3D)
+file: footprints_tests.cpp
 # input_recorder_tests.cpp: 1 of 13 cases
 case: input.record: start, stop returns the replay, path writes it, stop without start teaches
 # jobs_engine_tests.cpp: 1 of 9 cases
