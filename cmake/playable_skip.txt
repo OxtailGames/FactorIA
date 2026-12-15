@@ -97,6 +97,8 @@ case: encode_terrain_heightmap and save_terrain_files: the files hold the planes
 case: terrain_local_sample, terrain_sample and terrain_height_at: no ground in a hole
 case: terrain_layer_weights: through the transform of the entity, nothing outside the terrain
 case: TerrainStore: the heightmap is read with no lock held, and reload() replaces it only when the file changed and nothing is unsaved
+# test_terrain_spline.cpp: builds a Terrain component, which the playable profile leaves out
+file: test_terrain_spline.cpp
 # test_timeline.cpp: 3 of 38 cases
 case: timeline: a document with every track kind parses, items sorted, markers sorted
 case: timeline: errors name the file, the JSON pointer, and say how to fix it

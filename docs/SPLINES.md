@@ -132,3 +132,7 @@ distances stay in the spline's own metres.
   or every frame.
 
 Errors name the entity that has no Spline, with the entities that do.
+
+A spline can also shape the terrain: `terrain.apply_spline` flattens it for a road or carves a river bed, clears the
+foliage and paints a layer along the band, and `terrain.remove_spline` gives the ground back
+([Terrain under a spline](BIG_WORLDS_TERRAIN.md#terrain-under-a-spline)).

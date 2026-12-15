@@ -34,6 +34,7 @@
 namespace fa {
 
 class World;
+struct TerrainSplineState;  // fa/scene/terrain_spline.h
 
 inline constexpr int kTerrainMinSamples = 33;  // samples per side: one tile (32 cells) of the drawn grid
 inline constexpr int kTerrainMaxSamples =
@@ -165,6 +166,8 @@ struct TerrainHeights {
     bool heightsUnsaved = false;  // edited since loaded or written (the files are written by save_terrain_files)
     bool holesUnsaved = false;
     std::string planesProblem;  // why the holes or the splat maps could not be loaded ("" = fine)
+    // The spline modifiers of this terrain and the pristine samples under them (fa/scene/terrain_spline.h); null = none. clone() copies it.
+    std::shared_ptr<TerrainSplineState> splines;
 
     bool any_unsaved() const { return heightsUnsaved || holesUnsaved || splat[0].unsaved || splat[1].unsaved; }
     // Applies the patches of `step` (their `after` data) and keeps the step for undo, clearing the redo list. False, changing
