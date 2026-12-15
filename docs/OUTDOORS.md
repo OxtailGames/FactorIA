@@ -204,6 +204,24 @@ checked for edits every 60 steps: a good edit is picked up while the game runs, 
 says why). A name that is neither a built-in state nor a readable file is refused when a script asks for it and `state` goes back to the state
 that was current.
 
+#### Weather schema, checks and commands
+
+- `schemas/weather.schema.json` describes the file (every key, its range and what it does; unknown keys are refused, as the game's parser
+  does). It also lists the optional ambience keys `ambience` (the project path of an audio clip), `ambienceVolume` (0..1) and `thunder`
+  (a list of audio clip paths).
+- `project.validate` checks every `*.weather.json`. Errors, each with its JSON pointer and the fix: an unknown key (with a "did you
+  mean"), a value of the wrong type or outside its range, a `precipitationKind` that is not `none`, `rain`, `snow` or `dust`, an
+  `ambience` or `thunder` clip that is not an audio file of the project, and anything the game's parser refuses. Warnings: a
+  `precipitation` above 0 with kind `none`, a kind with no `precipitation`, `thunder` clips with no `lightning`, an `ambienceVolume`
+  with no `ambience`, a state that sets nothing.
+- The same check reads every `Weather` in the scenes and prefabs: `state`, and the `state` of each `schedule` and `pool` entry, must be a
+  built-in name or an existing file (an error with a "did you mean" for a name, or the folder's nearest file for a path).
+- `project.graph` shows a weather document as kind `weather`: the scenes that use it (through `Weather.state`, `schedule` and `pool`),
+  the audio clips it names, and it lists a document no scene reaches under `unused`.
+- `weather.create {path, preset?, overwrite?}` writes a document that starts from a built-in state (`preset`: `rain` by default, or
+  `clear`, `cloudy`, `storm`, `snow`, `fog`, `sandstorm`). The document is parsed with the game's parser before it is written, and an
+  existing file is only replaced with `overwrite`. Then set `Weather.state` to the path and run `project.validate`.
+
 ### The component
 
 | Field | Meaning |
@@ -314,5 +332,5 @@ of the editor's viewport, by running the same `TimeOfDay` evaluation as the game
 ## Not here yet
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them), the
-JSON schema and project checks for `*.weather.json` (and the editor's browser of weather states), the particles that fall
-with the weather, the roofs that keep them off and the wet or snowy look of materials.
+editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not open
+them), the particles that fall with the weather, the roofs that keep them off and the wet or snowy look of materials.
