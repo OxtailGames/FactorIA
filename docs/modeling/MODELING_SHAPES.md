@@ -114,6 +114,12 @@ and `seed` (the node refers to them with `{"$knob": ...}`); the other fields and
 works as in `model.create`, and it checks and bakes like it. Then `model.variants {"path": ..., "vary": ["floors", "roof", "seed"]}`
 draws a street of different buildings from it.
 
+## Mesh along a spline: `spline`
+
+A primitive that makes what a `SplineMesh` component makes (a profile swept along a curve, a piece repeated along it, or cables) from the
+points and settings it holds, so a model can ship the mesh without the live component. `spline.bake_mesh` writes it from an entity of a
+scene; the fields, the local space and the options are in [Modeling: meshes along a spline](MODELING_SPLINES.md), "Baking".
+
 ## Modifiers
 
 A modifier is a node that takes the mesh of its `children`, changes it and passes the result up, with the node's own transform

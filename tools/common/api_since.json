@@ -2158,6 +2158,7 @@
     "terrain.sculpt": "0.35.0",
     "terrain.save": "0.35.0",
     "terrain.undo": "0.35.0",
+    "spline.bake_mesh": "unreleased",
     "spline.info": "unreleased",
     "spline.nearest": "unreleased",
     "spline.sample": "unreleased",

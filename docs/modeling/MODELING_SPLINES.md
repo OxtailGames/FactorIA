@@ -103,3 +103,40 @@ released once the entities are gone. Loading another scene removes everything wi
 
 The kernels are plain C++ over the spline's table. A 2 km road (about 2000 vertices, with a mesh collider) is rebuilt in about a
 millisecond on a laptop; the runtime test "a loop, a range and a 2 km road" prints the measure for it and for a 2 km wall with convex pieces.
+
+### Baking
+
+A `SplineMesh` is rebuilt every time the scene loads. To ship it as a file (a model with LODs and a collider that no longer depends on
+the spline), bake it: the model operation `spline` holds the points of a `Spline` and the settings of a `SplineMesh`, and runs the same
+kernels as the live component, so the document gives the live mesh vertex for vertex (a test compares positions, uvs and indices).
+
+```json
+{"op": "spline", "id": "road", "points": [{"position": [0, 0, 0], "mode": "smooth"}, {"position": [40, 0, 10], "mode": "smooth"}],
+ "width": 6, "profile": "road", "vScale": 0.25}
+```
+
+The fields are named like the components' (`points`, `closed`, `space`, `width`, `up` of the `Spline`; `kind`, `profile`, `profilePoints`,
+`closedProfile`, `useWidth`, `referenceWidth`, `caps`, `flipFaces`, `piece`, `axis`, `repeatMode`, `fit`, `spacing`, `centered`, `seed`,
+`jitter*`, `sag`, `sagIsRatio`, `radius`, `sides`, `segments`, `everyMetres`, `cableShape`, `uScale`, `vScale`, `sampling`, `maxStep`,
+`maxAngleDeg`, `step`, `rangeStart`, `rangeEnd` of the `SplineMesh`), and a bad value is reported with its pointer inside the node
+(`/nodes/0/profile`) and a "did you mean". `piece` must be a `.glb`, `.gltf` or `*.model.json` file (a `mesh:N` id of a running scene does
+not exist in a file). `material`, `texture`, `color`, `castShadows` and `collider` are not in the document: they belong to the
+`MeshRenderer` and the collider of the entity.
+
+`spline.bake_mesh {"scene": "scenes/main.scene.json", "entity": "road", "output": "assets/models/road.model.json"}` reads the entity (its id or
+name) from the scene file, writes the document and bakes it to `road.glb`. The mesh is in the LOCAL space of the entity with the `Spline`,
+because the live mesh is a child of that entity: its own Transform keeps placing it, so the baked model draws where the live one did and
+serves a copy of the entity too. An entity with no `SplineMesh`, or whose `Spline` is missing, is an error that says which component to add;
+an entity name that is not in the scene suggests the closest one.
+
+- `lods`: 1 to 8 lower-detail levels, made like `model.generate_lods` (`road.lod1.glb`, ... and `road.prefab.json`). A mesh with too few
+  triangles makes none, and the result says so.
+- `replace`: the entity in the scene file loses its `SplineMesh` and gets a `MeshRenderer` of the `.glb` with the `material`, `texture`,
+  `color` and `castShadows` of the `SplineMesh` (and `lods` and `lodMode` when `lods` was asked). It keeps its `Spline`. The scene is
+  written last: when the bake fails nothing in the scene changes. A second run finds the entity already drawing the model and changes
+  nothing (`alreadyReplaced`). A `SplineMesh` whose `spline` names another entity is not replaced (the mesh is in the space of that
+  entity), and a prefab instance is not edited (bake the entity in the prefab).
+- `collider`: `"mesh"` (with `replace`) adds a static `RigidBody3D` and a `Collider3D` with shape `mesh` on the baked `.glb`; one the entity
+  already has is kept. Convex `pieces` colliders are not baked: fit one to the model with `model.game_ready`.
+- `dryRun`: checks the document, builds it and returns the vertex and triangle counts; nothing is written, not the document, the `.glb` or
+  the scene. `overwrite` replaces an existing document and `.glb`.

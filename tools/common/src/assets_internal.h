@@ -183,6 +183,9 @@ void register_model_commands(
 void register_building_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // building.generate (assets_building.cpp, docs/modeling/MODELING_SHAPES.md)
+void register_spline_bake_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // spline.bake_mesh (assets_spline_bake.cpp, docs/modeling/MODELING_SPLINES.md)
 void register_rig_commands(
     CommandRegistry& registry,
     const std::string&
