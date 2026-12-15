@@ -64,7 +64,7 @@ Color mix(Color a, Color b, float t) {
 SkyBodies evaluate_sky_bodies(const SkyInput& in) {
     const double lat = clamp_lat(in.latitude);
     const double hour = wrap24(in.hour);
-    const double doy = in.dayOfYear == in.dayOfYear ? in.dayOfYear : 1.0;
+    const double doy = std::isnan(in.dayOfYear) ? 1.0 : in.dayOfYear;
     SkyBodies out;
     const double decl = solar_declination_deg(doy);
     const double ha = 15.0 * (hour - 12.0);
