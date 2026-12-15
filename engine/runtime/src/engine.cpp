@@ -579,7 +579,8 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
-    tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
+    tileRules.clear();  // the new world's entities may reuse the ids (and revisions) of the old one's
+    splineMeshes.clear();
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();
@@ -739,6 +740,8 @@ void Engine::Impl::settle_visuals(bool stepped) {
     // The layers of a CharacterAppearance take the frame the animators just settled; once per frame the kit and the recoloured
     // pictures are looked at again.
     update_character_appearance(world, &characterAppearance, true);
+    update_spline_meshes(world, splineMeshes,
+                         cfg.editorMode && paused);  // the meshes along splines follow an edit at once
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
@@ -948,6 +951,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
+        update_spline_meshes(world, splineMeshes,
+                             false);  // a SplineMesh edited since the last step: its mesh and colliders now
         {
             ProfSystemScope prof(ProfSystem::Physics);
             physics.sync(world);  // entities spawned since the last step get bodies before scripts query physics

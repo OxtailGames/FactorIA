@@ -318,6 +318,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"modeling-editing", "3D models: selections and edits, UVs, parts, materials and texturing.", aud({kGameAi})},
         {"modeling-game", "3D models: game-ready models, preview and check, cleaning an imported mesh.",
          aud({kGameAi})},
+        {"modeling-splines", "3D models: roads, rails, walls, fences, pipes and cables along a Spline (SplineMesh).",
+         aud({kGameAi})},
         {"music", "Music as data: song documents (*.song.json), stems and playback.", aud({kGameAi})},
         {"music-songs",
          "Music pages: the song document, notes, swing, instruments, the mixer, SoundFonts, layers and stems.",

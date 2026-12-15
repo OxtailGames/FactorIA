@@ -184,7 +184,7 @@ std::vector<double> ring_distances(const SplineCurve& curve, const SplineExtrude
     const double span = d1 - d0;
     if (o.sampling == SplineSampling::Fixed) {
         const double n = std::ceil(span / double(o.step));
-        if (!(n <= double(maxRings))) {
+        if (!(n + 1.0 <= double(maxRings))) {  // n spans make n + 1 rings
             tooMany = true;
             return out;
         }
@@ -255,7 +255,8 @@ std::vector<double> spline_extrude_distances(const SplineCurve& curve, const Spl
     return tooMany ? std::vector<double>{} : r;
 }
 
-Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOptions& o) {
+Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOptions& o,
+                                std::vector<double>* vertexDistance) {
     if (auto ok = check_extrude_options(curve, o); !ok.ok()) return ok.error();
     auto prof = prepare_profile(o);
     if (!prof.ok()) return prof.error();
@@ -288,14 +289,17 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
     std::vector<SplineSample> samples;
     samples.reserve(R);
     std::vector<float> sxs(R);
+    std::vector<double> vdist;  // the ring distance of every vertex, for vertexDistance
+    if (vertexDistance) vdist.reserve(R * V + capVerts);
     for (std::size_t j = 0; j < R; ++j) {
-        // the last ring of a closed whole loop sits on the first one: sample just inside the seam so it is the same frame
+        // the last ring of a closed whole loop is sampled at the length: the frame there is the one of the start (spline.h, wrapping)
         SplineSample s = spline_sample(curve, dist[j]);
         samples.push_back(s);
         float sx = 1.0f;
         if (o.useWidth) sx = std::max(0.0f, s.width / o.referenceWidth);
         if (!finite(sx)) sx = 1.0f;
         sxs[j] = sx;
+        if (vertexDistance) vdist.insert(vdist.end(), V, dist[j]);
         const float sxInv = 1.0f / std::max(sx, 1e-4f);
         for (const ProfileVertex& v : pr.verts) {
             push3(pos, s.position + s.right * (v.pos.x * sx) + s.up * v.pos.y);
@@ -334,6 +338,7 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
                 push3(nrm, s.tangent * ((end == 0) != o.flipFaces ? -1.0f : 1.0f));
                 uv.push_back(p.x * o.uScale);
                 uv.push_back(p.y * o.uScale);
+                if (vertexDistance) vdist.push_back(dist[j]);
             }
             for (std::size_t t = 0; t + 2 < tri.size(); t += 3) {
                 // counter-clockwise in (right, up) faces -tangent: right for the start cap
@@ -346,6 +351,7 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
         return make_error(std::format("the extrusion would have {} indices, more than the {} a mesh may have",
                                       idx.size(), kMaxProceduralIndices),
                           "Raise `maxStep` / `step`, extrude a shorter `range` or use fewer profile points.");
+    if (vertexDistance) *vertexDistance = std::move(vdist);
     return finish(std::move(pos), std::move(nrm), std::move(uv), {}, {}, std::move(idx), {});
 }
 
@@ -358,7 +364,8 @@ struct Instance {
 };
 }  // namespace
 
-Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, const SplineRepeatOptions& o) {
+Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, const SplineRepeatOptions& o,
+                               std::vector<double>* vertexDistance) {
     if (curve.table.empty() || !(curve.length > 0.0)) return no_length_error();
     const std::size_t pv = piece.vertex_count();
     if (pv == 0 || piece.indices.size() < 3 || piece.normals.size() != pv * 3 || piece.uvs.size() != pv * 2 ||
@@ -465,6 +472,8 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
     T.reserve(N * pv * 4);
     U.reserve(N * pv * 2);
     if (!piece.colors.empty()) C.reserve(N * pv * 4);
+    std::vector<double> vdist;
+    if (vertexDistance) vdist.reserve(N * pv);
     const bool hasColors = piece.colors.size() == pv * 4;
     const float acenter = (amin + amax) * 0.5f;
     for (std::size_t i = 0; i < N; ++i) {
@@ -488,6 +497,9 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
             const float* t = &piece.tangents[v * 4];
             // local components: side (left of travel), up, along
             const float ps = p[is], pu = p[iu], pa = p[ia];
+            if (vertexDistance)
+                vdist.push_back(o.mode == SplineRepeatMode::Bend ? in.at + double(pa - amin) * double(in.scale)
+                                                                 : in.at);
             if (o.mode == SplineRepeatMode::Bend) {
                 F = spline_sample(curve, in.at + double(pa - amin) * double(in.scale));
                 push3(P, F.position - F.right * ps + F.up * pu + F.right * jr + F.up * ju);
@@ -535,6 +547,7 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
             subs.push_back(std::move(sm));
         }
     }
+    if (vertexDistance) *vertexDistance = std::move(vdist);
     return finish(std::move(P), std::move(Nn), std::move(U), std::move(T), std::move(C), std::move(idx),
                   std::move(subs));
 }
@@ -736,28 +749,39 @@ ModelHull box_hull(const SplineCurve& curve, const std::vector<Vec3>& pts, doubl
 
 }  // namespace
 
-Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCurve& curve, const MeshData& mesh,
-                                                                  const SplineCollisionOptions& o) {
+namespace {
+
+// `vertexDistance` (optional): the distance along the curve of every vertex; without it the distance of a triangle is the one of the
+// curve point nearest to its centroid.
+Result<std::vector<SplineCollisionPiece>> collision_pieces(const SplineCurve& curve, const MeshData& mesh,
+                                                           const SplineCollisionOptions& o,
+                                                           const std::vector<double>* vertexDistance) {
     if (curve.table.empty() || !(curve.length > 0.0)) return no_length_error();
     if (!(o.maxLength > 0.0) || !std::isfinite(o.maxLength))
         return make_error(std::format("`maxLength` is {}, it must be a positive number of metres", o.maxLength),
                           "Use e.g. 4.");
     if (mesh.indices.size() < 3 || mesh.positions.size() < 9)
         return make_error("the mesh has no triangles", "Make the road, fence or wall mesh first.");
+    if (vertexDistance && vertexDistance->size() != mesh.vertex_count())
+        return make_error(std::format("`vertexDistance` has {} entries but the mesh has {} vertices",
+                                      vertexDistance->size(), mesh.vertex_count()),
+                          "Pass the distances spline_extrude or spline_repeat gave for this very mesh.");
     std::map<long long, std::vector<std::uint32_t>> buckets;  // piece number -> vertices
+    const double total = std::max(0.0, curve.length - o.startDistance) / o.maxLength;
     for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
         Vec3 c{0, 0, 0};
+        double dsum = 0.0;
         for (int k = 0; k < 3; ++k) {
             const std::uint32_t v = mesh.indices[t + std::size_t(k)];
             if (v >= mesh.vertex_count())
                 return make_error("the mesh has an index outside its vertices", "Fix the mesh.");
             c = c + Vec3{mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]} * (1.0f / 3.0f);
+            if (vertexDistance) dsum += (*vertexDistance)[v];
         }
-        const double d = spline_nearest(curve, c).distance;
+        const double d = vertexDistance ? dsum / 3.0 : spline_nearest(curve, c).distance;
         const double rel = std::max(0.0, d - o.startDistance) / o.maxLength;
         long long piece = rel > 1e9 ? 1000000000ll : (long long)std::floor(rel);
         // a triangle at the very end of the curve belongs to the last piece, not to a piece of zero length
-        const double total = std::max(0.0, curve.length - o.startDistance) / o.maxLength;
         if (total < 1e9) piece = std::min(piece, std::max(0ll, (long long)std::ceil(total - 1e-9) - 1));
         auto& vs = buckets[piece];
         for (int k = 0; k < 3; ++k) vs.push_back(mesh.indices[t + std::size_t(k)]);
@@ -785,6 +809,19 @@ Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCu
         out.push_back(std::move(p));
     }
     return out;
+}
+
+}  // namespace
+
+Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCurve& curve, const MeshData& mesh,
+                                                                  const SplineCollisionOptions& options) {
+    return collision_pieces(curve, mesh, options, nullptr);
+}
+
+Result<std::vector<SplineCollisionPiece>> spline_collision_pieces(const SplineCurve& curve, const MeshData& mesh,
+                                                                  const SplineCollisionOptions& options,
+                                                                  const std::vector<double>& vertexDistance) {
+    return collision_pieces(curve, mesh, options, &vertexDistance);
 }
 
 }  // namespace fa
