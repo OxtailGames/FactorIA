@@ -335,6 +335,7 @@ struct Builder {
     // The edge kind of a JSON document with no special reader.
     static std::string json_kind(const std::string& lower) {
         if (ends_with(lower, ".timeline.json")) return "timeline";
+        if (ends_with(lower, ".daycycle.json")) return "daycycle";
         if (ends_with(lower, kTableSuffix)) return "table";
         if (ends_with(lower, ".song.json")) return "song";
         if (ends_with(lower, ".material.json")) return "material";
@@ -696,8 +697,8 @@ bool plain_candidate(const std::string& path) {
     const std::string type = asset_type_of(path);
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
-    return ends_with(lower, ".timeline.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
-           ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
+    return ends_with(lower, ".timeline.json") || ends_with(lower, ".daycycle.json") || ends_with(lower, kTableSuffix) ||
+           ends_with(lower, ".song.json") || ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
 

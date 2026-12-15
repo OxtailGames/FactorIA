@@ -30,6 +30,7 @@ std::string asset_type_of(std::string_view path) {
     if (ends_with(p, ".material.json")) return "material";
     if (ends_with(p, ".vfx.json")) return "vfx";
     if (ends_with(p, ".timeline.json")) return "timeline";
+    if (ends_with(p, ".daycycle.json")) return "daycycle";
     if (ends_with(p, ".table.json")) return "table";
     if (ends_with(p, ".dialogue")) return "dialogue";
     const auto dot = p.rfind('.');
