@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/scene/precipitation.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
@@ -143,6 +144,29 @@ float differing(const Image& a, const Image& b) {
         for (int x = 0; x < a.width; ++x)
             if (std::fabs(luma(a.pixel(x, y)) - luma(b.pixel(x, y))) > 0.01f) ++n;
     return float(n) / float(a.width * a.height);
+}
+
+// The cover map filled by hand, as the runtime's rays would (no physics): a window around `camera` whose cells `under(ix, iz)` holds are
+// covered by a roof at `roofY`, the others are open. Nothing in Look::run or in a render clears it.
+template <class Under>
+void fill_cover(World& w, Vec3 camera, Under under, float roofY) {
+    PrecipitationCover& c = weather_store(w).precip.cover;
+    c.begin(camera, w.rebase_count());
+    for (int i = 0; i < kPrecipGridSide * kPrecipGridSide; ++i) {
+        int ix = 0, iz = 0;
+        c.next_origin(ix, iz);
+        c.record(ix, iz, under(ix, iz) ? roofY : std::nanf(""));
+    }
+    REQUIRE(c.known_cells() == kPrecipGridSide * kPrecipGridSide);
+}
+
+// The share of the pixels of the columns [x0, x1) whose luminance differs by more than 0.01.
+float differing_in(const Image& a, const Image& b, int x0, int x1) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = x0; x < x1; ++x)
+            if (std::fabs(luma(a.pixel(x, y)) - luma(b.pixel(x, y))) > 0.01f) ++n;
+    return float(n) / float(a.height * (x1 - x0));
 }
 
 }  // namespace
@@ -410,4 +434,131 @@ TEST_CASE("weather look: the rings do not jump when the rain changes, late in th
     INFO("rain 0.99 against 1.0: " << apart << " of the pixels differ; the same rain half a second later: " << moved);
     CHECK(moved > 0.02f);
     CHECK(apart < 0.01f);
+}
+
+// The pond of make_pond seen from (0, 3, 0): the ground from x = -7 to 7 in view, the middle of the picture is x = 0 (column 160 of 320). The
+// cells with ix < 0 are the left half. 45 columns (0.35 m at the near edge) are left out around the middle, where the 1 m cells blend.
+TEST_CASE("weather look: a roof keeps the puddles off the ground under it and only there") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_shelter_pond.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    make_pond(s);
+    s.run(40);
+    REQUIRE(weather_output(s.w).puddles > 0.95f);
+    s.w.settings().skyColor = Color{3, 3, 3, 1};
+    s.w.settings().horizonColor = Color{3, 3, 3, 1};
+    MeshRenderer& ground = *s.w.get<MeshRenderer>(s.ball);
+    ground.weatherResponse = 0.0f;
+    const Image dry = g.render(s.w);
+    ground.weatherResponse = 1.0f;
+    const Image open = g.render(s.w);  // no cover map at all
+    // The pond has puddles in both halves.
+    REQUIRE(differing_in(dry, open, 0, 115) > 0.05f);
+    REQUIRE(differing_in(dry, open, 205, 320) > 0.05f);
+    // The left half under a roof 2 m above the ground (1 m below the camera's rays' start does not matter: the roof is a cell value).
+    fill_cover(s.w, Vec3{0, 3, 0}, [](int ix, int) { return ix < 0; }, 2.0f);
+    const Image half = g.render(s.w);
+    INFO("covered half: " << differing_in(dry, half, 0, 115) << " of its pixels differ from the dry ground; open half: "
+                          << differing_in(open, half, 205, 320) << " differ from the pond without a map");
+    CHECK(differing_in(dry, half, 0, 115) == 0.0f);     // as if there was no weather there
+    CHECK(differing_in(open, half, 205, 320) == 0.0f);  // the open half is what it was
+    CHECK(differing_in(dry, half, 205, 320) > 0.05f);
+    // The map with nothing covered, and the map dropped, are the pond as it is.
+    fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return false; }, 2.0f);
+    CHECK(g.render(s.w).rgba == open.rgba);
+    weather_store(s.w).precip.cover.deactivate();
+    CHECK(g.render(s.w).rgba == open.rgba);
+    // A map that is there while the weather has nothing to show changes nothing either.
+    Look none(write_state(g, "wl_shelter_dry.weather.json", 0.0f, 0.0f, 0.8f).c_str());
+    make_pond(none);
+    none.run(40);
+    none.w.settings().skyColor = Color{3, 3, 3, 1};
+    none.w.settings().horizonColor = Color{3, 3, 3, 1};
+    const Image plain = g.render(none.w);
+    fill_cover(none.w, Vec3{0, 3, 0}, [](int ix, int) { return ix < 0; }, 2.0f);
+    CHECK(g.render(none.w).rgba == plain.rgba);
+}
+
+TEST_CASE("weather look: ground above the roof of its cell is not sheltered") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_shelter_above.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    make_pond(s);
+    s.run(40);
+    s.w.settings().skyColor = Color{3, 3, 3, 1};
+    s.w.settings().horizonColor = Color{3, 3, 3, 1};
+    const Image open = g.render(s.w);
+    // A roof at 0.2 m: the ground (y = 0, tested 0.3 m up along its normal) is above it. Every cell is covered and nothing is spared.
+    fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return true; }, 0.2f);
+    CHECK(g.render(s.w).rgba == open.rgba);
+    // The same cells with the roof 2 m up shelter all of it: the ground is what the dry one is.
+    fill_cover(s.w, Vec3{0, 3, 0}, [](int, int) { return true; }, 2.0f);
+    const Image under = g.render(s.w);
+    MeshRenderer& ground = *s.w.get<MeshRenderer>(s.ball);
+    ground.weatherResponse = 0.0f;
+    const Image dry = g.render(s.w);
+    CHECK(differing(dry, under) == 0.0f);
+    CHECK(differing(dry, open) > 0.05f);
+}
+
+TEST_CASE("weather look: the inner face of a wall under the roof stays dry and its outer face gets wet") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s("rain");
+    s.run(20);
+    REQUIRE(weather_output(s.w).wetness > 0.85f);
+    // A slab 8 m wide, 8 m tall and 0.2 m thick in the plane z = 0, a roof over everything behind it (z < 0).
+    s.mesh().mesh = "cube";
+    s.w.get<Transform>(s.ball)->scale = {8, 8, 0.2f};
+    s.mesh().color = Color{0.6f, 0.6f, 0.6f, 1};
+    auto look_from = [&](float z, float yaw) {
+        s.w.get<Transform>(s.cam)->position = Vec3{0, 0, z};
+        s.w.get<Transform>(s.cam)->rotation = Vec3{0, yaw, 0};
+    };
+    auto dry_and_wet = [&](Image& dry, Image& wet) {
+        s.mesh().weatherResponse = 0.0f;
+        dry = g.render(s.w);
+        s.mesh().weatherResponse = 1.0f;
+        wet = g.render(s.w);
+    };
+    Image dryFront, wetFront, dryBack, wetBack;
+    look_from(4, 0);
+    fill_cover(s.w, Vec3{0, 0, 4}, [](int, int iz) { return iz < 0; }, 6.0f);
+    dry_and_wet(dryFront, wetFront);
+    look_from(-4, 180);
+    fill_cover(s.w, Vec3{0, 0, -4}, [](int, int iz) { return iz < 0; }, 6.0f);
+    dry_and_wet(dryBack, wetBack);
+    INFO("outer face: " << differing(dryFront, wetFront)
+                        << " of the pixels wet; inner face: " << differing(dryBack, wetBack));
+    CHECK(differing(dryFront, wetFront) > 0.1f);  // the face on the open side
+    CHECK(differing(dryBack, wetBack) == 0.0f);   // the face under the roof
+    // Without the map the inner face is wet too.
+    weather_store(s.w).precip.cover.deactivate();
+    Image dryNone, wetNone;
+    dry_and_wet(dryNone, wetNone);
+    CHECK(differing(dryNone, wetNone) > 0.1f);
+}
+
+TEST_CASE("weather look: the roof map is a window of 32 cells: it follows its origin and what is outside it is open") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Look s(write_state(g, "wl_shelter_window.weather.json", 1.0f, 0.0f, 0.8f).c_str());
+    make_pond(s);
+    s.run(40);
+    s.w.settings().skyColor = Color{3, 3, 3, 1};
+    s.w.settings().horizonColor = Color{3, 3, 3, 1};
+    const Image open = g.render(s.w);
+    auto left = [](int ix, int) { return ix < 0; };
+    fill_cover(s.w, Vec3{0, 3, 0}, left, 2.0f);  // the window is x in [-16, 16)
+    const Image centred = g.render(s.w);
+    CHECK(differing_in(open, centred, 0, 115) > 0.05f);  // the covered half is spared
+    // The window moves 8 cells right (x in [-8, 24)): the cells wrap around the ring and the left half is covered the same.
+    fill_cover(s.w, Vec3{8, 3, 0}, left, 2.0f);
+    CHECK(g.render(s.w).rgba == centred.rgba);
+    // ... and 13 cells left (x in [-29, 3)), the other way round.
+    fill_cover(s.w, Vec3{-13, 3, 0}, left, 2.0f);
+    CHECK(g.render(s.w).rgba == centred.rgba);
+    // A window that does not hold the pond (x in [24, 56)) spares nothing: the same cells as the first time are not there.
+    fill_cover(s.w, Vec3{40, 3, 0}, left, 2.0f);
+    CHECK(g.render(s.w).rgba == open.rgba);
 }

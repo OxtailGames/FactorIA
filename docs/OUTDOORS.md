@@ -388,6 +388,9 @@ until their ray is cast. A floating-origin rebase empties the map. The map only 
 in the scene (precipitation, wet ground, snow or puddles above 0) with a perspective camera, and its memory is a fixed
 array of about 20 KB.
 
+The same map keeps the weather look of the lit shader (wetness, snow cover, puddles and their ripples; see "The weather
+look") off a surface under a roof.
+
 Limits, so you know what it does not do: the rays start at the camera's height, so a roof BELOW the camera (the camera
 on a balcony over a porch) does not count, a roof further than 12 m above it does not count, and the rain falls straight
 down for the cover test even where the wind slants it. Only the 3D physics is asked; a scene with no 3D colliders is all
@@ -430,6 +433,17 @@ decals are known:
 | Puddles | Only on flat ground: where the geometric normal is within about 20 degrees of up (a wall or a slope has none, and neither has a sphere's side). The ground's own noise (value noise of the world x and z, no texture, the same spots every frame) is the depth: the water stands where it is below `puddles * 0.5`, so the low spots fill first and about half of the flat ground is under water at 1. A puddle darkens the albedo by up to 45%, has no metal, roughness 0.02, a normal flattened towards up and a full clear coat (roughness 0.03), so it mirrors the sky and the lights. Snow covers it. |
 | Ripples | While the weather rains (`precipitationKind` `rain`, `fa_weather2.x` the rate), the water of a puddle shows rings that grow from the drops: one drop per 0.33 m cell, each cell with its own phase and its own spot, so no two rings run together. A ring takes 4/3 of a second to grow (a speed that does not depend on the rain, so a rain that changes never makes the rings jump) and fades out at the edge of its cell. The rate only decides how many cells have a drop: 30% of them in a drizzle, all in a downpour; snow, dust and dry weather show still water. Deterministic: a function of the world position and the game clock. |
 | Lightning | `lightningFlash` brightens the ambient light, the sky colour the meshes reflect and the visible sky by `1 + 3 * flash` (a full flash is four times as bright), through the same value on every rasterized mesh (the ray-traced hit shading and the baked probes do not add it), so a flash needs no light of its own and a frame is a function of the value only. The flash falls from 1 to 0 in `kWeatherFlashSeconds`, a quarter of a second. |
+
+Under a roof none of it shows. The renderer sends the cover map (see "Roofs: the cover map") to the lit shader, which
+takes a point 0.3 m out of the surface along its geometric normal (the inner face of a wall lands in the covered cell,
+its outer face in the open one) and spares the surface when that point is below the roof of its cell. The wetness, the
+snow cover and the puddles (and so the ripples) are then scaled by how sheltered the surface is; the edge of a covered
+cell is blended over about half a metre so the 1 m cells do not show as steps. The lightning flash is not affected.
+Limits: only the 32 x 32 m window around the camera is sheltered (outside it the look is as in the open), the rays
+that build the map start at the camera's height (a floor under a roof that is lower than the camera, seen from a tower,
+is not found) and find roofs within 12 m above it, the map exists only while `precipitationParticles` is on and a 3D
+perspective camera draws, and a project with 3D lighting off has no shelter (the roof map travels in the light data
+texture).
 
 `MeshRenderer.weatherResponse` and `Terrain.weatherResponse` (0..1, default 1) scale the wetness, the snow cover and the
 puddles of one mesh or terrain: 0 turns the look off (an indoor prop, water, glass, a mesh whose colours must not
@@ -549,7 +563,6 @@ the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay
 
 ## Not here yet
 
-An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them), the
-editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not open
-them) and the roofs that keep the wet, the snow and the puddles off the ground under them (a puddle forms under a roof
-like anywhere else).
+An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them) and
+the editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not
+open them).

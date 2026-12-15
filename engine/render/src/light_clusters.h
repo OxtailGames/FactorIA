@@ -34,7 +34,10 @@ inline constexpr int kDecalTexels = 7;  // texels of one decal in the decal regi
 inline constexpr int kDecalHeaderTexels = 2;     // the region starts with two header texels
 inline constexpr int kLightTextureWidth = 1024;  // texels per row of the data texture (shaders/light_data.glsl)
 inline constexpr int kLightTexels = 4;           // texels of one light in the table
-inline constexpr int kLightTexelsExt = 8;        // ... in a view where a light has an area, a cookie or an IES profile
+inline constexpr int kCoverCells =
+    32 * 32;  // the cells of the weather look's roof map (PrecipitationCover), four to a texel
+inline constexpr int kCoverTexels = kCoverCells / 4;
+inline constexpr int kLightTexelsExt = 8;  // ... in a view where a light has an area, a cookie or an IES profile
 
 // The camera of a view as the clusters need it. `viewProj` is the matrix the vertex stage multiplies with (so the tile of a fragment
 // is found with the same numbers on every backend, whatever its window or depth conventions); depths are distances along `forward`.
@@ -149,17 +152,21 @@ struct LightTexture {
     long long shadowBase = -1;
     // The first texel of the realtime GI records (fa_gi.x; gi.h, gi_pack_record: four texels a grid), after everything else; -1 = none.
     long long giBase = -1;
+    // The first texel of the roof map of the weather look (kCoverTexels texels, the roof height of ring slot s in component s & 3 of texel s >> 2,
+    // -1e30 = open; fa_weather3.x), after the GI records; -1 = none.
+    long long coverBase = -1;
 };
 // Packs the light table (`lights`, directional first: `directional` of them), and when `lists` is not null the cluster table and the
 // lists after it, then (when `shadows` is not null and not empty) the shadow region of the local lights, then (when `decals` is not null)
-// the decal region, then (when `gi` is not null and `giCount` > 0) the records of the ready realtime GI grids, kGiRecordFloats floats each.
+// the decal region, then (when `gi` is not null and `giCount` > 0) the records of the ready realtime GI grids, kGiRecordFloats floats each,
+// then (when `cover` is not null) the roof map: kCoverCells floats, copied as they are.
 // `camera` supplies the matrix rows and the forward axis. Sets height to the rows needed (at least 1). `decals` (only
 // with `lists`, on the same grid) adds the decal slots in z and w of each cluster texel; a view without decals has the same texels as
 // before M73.5b (z and w of a cluster texel are 0).
 void pack_light_texture(const std::vector<LightData>& lights, int directional, const ClusterCamera& camera,
                         const ClusterLists* lists, LightTexture& out,
                         const std::vector<LocalShadowRecord>* shadows = nullptr, const DecalPack* decals = nullptr,
-                        const float* gi = nullptr, int giCount = 0);
+                        const float* gi = nullptr, int giCount = 0, const float* cover = nullptr);
 
 // The rows (a power of two) a texture of `texels` texels needs.
 int light_texture_rows(std::size_t texels);

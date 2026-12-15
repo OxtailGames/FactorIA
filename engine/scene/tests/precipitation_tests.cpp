@@ -195,6 +195,43 @@ TEST_CASE("precipitation: the cover map marks a cell under a box and not one in 
     CHECK(cover.state_at({1.5f, 1.0f, 1.5f}) == CoverState::Unknown);
 }
 
+TEST_CASE("precipitation: export_window gives the roof of the covered cells in ring slots, -1e30 elsewhere") {
+    PrecipitationCover cover;
+    std::vector<float> out(std::size_t(kPrecipGridSide) * kPrecipGridSide, -1.0f);
+    int ox = 99, oz = 99;
+    CHECK_FALSE(cover.export_window(out.data(), ox, oz));
+    CHECK(ox == 99);  // untouched while not active
+    CHECK(out[0] == -1.0f);
+    cover.begin({0.5f, 2.0f, 0.5f}, 0);
+    REQUIRE(cover.export_window(out.data(), ox, oz));
+    CHECK(ox == -16);
+    CHECK(oz == -16);
+    for (const float v : out) CHECK(v == -1.0e30f);  // nothing measured yet
+    cover.record(2, 3, 6.5f);                        // covered
+    cover.record(-4, -5, std::nanf(""));             // open
+    cover.record(-16, 15, 4.0f);                     // the corners of the window
+    cover.record(15, -16, 5.0f);
+    cover.record(16, 0, 7.0f);  // outside the window: not kept
+    REQUIRE(cover.export_window(out.data(), ox, oz));
+    auto slot = [](int ix, int iz) { return ((ix % 32 + 32) % 32) * 32 + ((iz % 32 + 32) % 32); };
+    CHECK(out[std::size_t(slot(2, 3))] == 6.5f);
+    CHECK(out[std::size_t(slot(-4, -5))] == -1.0e30f);
+    CHECK(out[std::size_t(slot(-16, 15))] == 4.0f);
+    CHECK(out[std::size_t(slot(15, -16))] == 5.0f);
+    int covered = 0;
+    for (const float v : out) covered += v > -1.0e29f ? 1 : 0;
+    CHECK(covered == 3);
+    // The window slides 4 cells in x: the cell (-16, 15) left it and its slot is the one of (16, 15), unmeasured: -1e30, not a stale roof.
+    cover.begin({4.5f, 2.0f, 0.5f}, 0);
+    REQUIRE(cover.export_window(out.data(), ox, oz));
+    CHECK(ox == -12);
+    CHECK(out[std::size_t(slot(-16, 15))] == -1.0e30f);
+    CHECK(out[std::size_t(slot(2, 3))] == 6.5f);
+    CHECK(out[std::size_t(slot(15, -16))] == 5.0f);
+    cover.deactivate();
+    CHECK_FALSE(cover.export_window(out.data(), ox, oz));
+}
+
 TEST_CASE("precipitation: a camera far from the origin and a non-finite one do not break the map") {
     PrecipitationCover cover;
     cover.begin({-1.0e7f, 3.0f, 2.5e7f}, 0);
@@ -224,9 +261,10 @@ TEST_CASE("precipitation: the drops die under a roof, deterministically") {
     float lowestOpen = 1e9f, lowestRoofed = 1e9f;
     for (const Vec3& p : open) lowestOpen = std::min(lowestOpen, p.y);
     for (const Vec3& p : roofed)
-        if (std::fabs(p.x) < 14.0f && std::fabs(p.z) < 14.0f) lowestRoofed = std::min(lowestRoofed, p.y);  // inside the map's window
-    CHECK(lowestOpen < 7.0f);     // in the open they fall past the roof's height
-    CHECK(lowestRoofed >= 7.0f);  // under the roof every one of them died on it
+        if (std::fabs(p.x) < 14.0f && std::fabs(p.z) < 14.0f)
+            lowestRoofed = std::min(lowestRoofed, p.y);  // inside the map's window
+    CHECK(lowestOpen < 7.0f);                            // in the open they fall past the roof's height
+    CHECK(lowestRoofed >= 7.0f);                         // under the roof every one of them died on it
     // Same scene, same steps: the same drops, bit for bit.
     const std::vector<Vec3> again = run_world(true);
     REQUIRE(again.size() == roofed.size());

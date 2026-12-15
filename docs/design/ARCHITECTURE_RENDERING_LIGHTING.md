@@ -63,7 +63,7 @@ under it.
 | 6..9 (samplers 2..5) | the four textures of a custom material | 0, 1, 2 |
 | 14 `fa_probe_atlas` (sampler 10) | M73-P3c: ONE 2D atlas, octahedral: entry 0 the baked sky, the others the reflection probes (prefiltered by roughness, an SH row each); the meshes no longer read the sky's cube | 0, 1, 2 |
 | 15 | free: the irradiance cube is retired (its unit is the screen slot, 28) | 0 |
-| 24 `fa_light_data` (sampler 1, nearest, `texelFetch`) | M73.1a, RGBA32F: the lights and the clusters' light lists, M73.5b the decal records and their cluster lists (landed) | 1, 2 |
+| 24 `fa_light_data` (sampler 1, nearest, `texelFetch`) | M73.1a, RGBA32F: the lights and the clusters' light lists, M73.5b the decal records and their cluster lists (landed), the realtime GI records, M109 the roof map of the weather look (256 texels after them) | 1, 2 |
 | 25 `fa_light_atlas` (sampler 10) | M73.1b: ONE RGBA16F atlas: the LTC tables, the cookies and the IES profiles ("The light atlas") | 1, 2 |
 | 26 `fa_lightmap` (sampler 10) | M73.4a: the lightmap page of the entity drawn (RGBA16F, one page per draw; a white texel when it has none), read at its lightmap UV | 1, 2 |
 | 27 `fa_decal_atlas` (sampler 10) | M73.5b (landed): decal textures, RGBA8 with mips (their transforms are in `fa_light_data`); the white image while a view has no decals | 1, 2 |
@@ -108,8 +108,18 @@ same on GL, GLES3, WebGL2, D3D11 and Metal. No compute shader, no storage buffer
   its first light index, how many lights, and since M73.5b the slot of its first decal index and how many decals: 0, 0
   without decals), slice-major, then row, then column; then the light indices, four to a texel; then the shadow region
   of the local lights (M73.2b and M73.2c: with local shadows or with a contact shadow), then the decal region (only when
-  the view has decals, see "Decals"). Light n is at texel `fa_light_base(n)` (`n * stride`); every reader of a light's
-  texels goes through it.
+  the view has decals, see "Decals"), the realtime GI records (`LightTexture::giBase`, `fa_gi.x`) and last the roof map
+  of the weather look (M109, `LightTexture::coverBase`, `fa_weather3.x`, -1 = none). The roof map is 256 texels: the
+  32 x 32 cells of `PrecipitationCover` (one metre each, a window around the camera), four to a texel, the cell of ring
+  slot `s = (ix & 31) * 32 + (iz & 31)` in component `s & 3` of texel `s >> 2` as the height of the roof over it (-1e30:
+  open, unknown or outside the window), and `fa_weather3.yz` is the window's lowest cell. `fa_shelter`
+  (mesh_common.glsl) reads it with four unrolled `texelFetch`es, straight from the texture (not through
+  `fa_light_texel`, whose block is not in every program that has `fa_apply_weather`), and keeps the wet, the snow and
+  the puddles off a surface under a roof.
+  `Renderer::Impl::setup_frame` copies the map into the `Frame` (the render jobs never read the World) only while the
+  weather has something to show, and `upload_lights` packs it, so it needs 3D lighting (`lighting3d_on()`): with it off
+  there is no light texture and no shelter. Light n is at texel `fa_light_base(n)` (`n * stride`); every reader of a
+  light's texels goes through it.
 - **Who is in the table.** The directional lights come first (at most 32, `kMaxDirectionalLights`; the shadow caster is
   light 0) and belong to every cluster, they are not in the lists. Then the local lights in the order of `select_lights`
   (at most 1024 in all, `kMaxLights`). A light list is in ascending table order, so a loop over "the directional lights,

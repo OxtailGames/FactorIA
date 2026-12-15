@@ -42,6 +42,12 @@
 //                                      far plane). Written by local_shadows.cpp, read by fa_shadow_local.
 //   from fa_counts.y (0 = none)      (after the shadow region when there is one) the decals of the view (M73.5b, block fa_decals below): two header texels, 7 texels per decal, the
 //                                    decal indices four to a texel
+//   after the decals (or after the        the realtime GI records (M79, four texels a grid, fa_gi.x is the first) and, after them, the roof map of
+//   light indices when there are none)    the weather look (M109): 256 texels, four cells to a texel. The 32 x 32 cells of PrecipitationCover
+//                                         (a window of one metre cells around the camera; fa_weather3.yz = its lowest cell, fa_weather3.x = this
+//                                         region's first texel, -1 = none): ring slot s = (ix & 31) * 32 + (iz & 31) is component s & 3 of
+//                                         texel s >> 2, its value the height of the roof over the cell, -1e30 = open or unknown. Read by
+//                                         fa_shelter (mesh_common.glsl) with texelFetch straight from the texture.
 // The directional lights come first in the light table (at most 32) and belong to every cluster; the local lights of a cluster are
 // in ascending index order, so a loop over "directional, then the cluster's list" adds the lights up in the order of the table.
 @block fa_light_data
