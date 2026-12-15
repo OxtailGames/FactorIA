@@ -1842,8 +1842,34 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             }
             if (farDistance > 1.0f) wv.farDistance = farDistance;
         }
+        const std::size_t waterFrom = meshes.size();
         waters.gather(wv, ctx.waterDraws, meshes);
         meshBlended.resize(meshes.size(), 1);  // every item the call appended is blended
+        // The reflection probes of a surface (W2b): one pick per Water, at the centre of its item nearest the camera (a pure function of the
+        // scene and the camera), so its chunks or nodes stay one batch. The scene's own meshes pick theirs in RenderScene::build.
+        if (!probeVolumes.empty() && !fr.noProbes) {
+            std::unordered_map<const WaterDraw*, std::pair<float, Vec3>> nearest;
+            for (std::size_t i = waterFrom; i < meshes.size(); ++i) {
+                const MeshItem& mi = meshes[i];
+                if (!mi.water) continue;
+                const Vec3 at = mi.model.transform_point((mi.bmin + mi.bmax) * 0.5f);
+                const float d = length(at - fr.cam.position);
+                auto [it, fresh] = nearest.try_emplace(mi.water, d, at);
+                if (!fresh && d < it->second.first) it->second = {d, at};
+            }
+            for (std::size_t i = waterFrom; i < meshes.size(); ++i) {
+                MeshItem& mi = meshes[i];
+                const auto it = mi.water ? nearest.find(mi.water) : nearest.end();
+                if (it == nearest.end()) continue;
+                mi.refl = pick_probes(probeVolumes, it->second.second);
+                if (mi.refl.any()) {
+                    std::uint64_t k = std::uint64_t(mi.refl.key()) * 0x9e3779b97f4a7c15ull;
+                    k ^= k >> 31;
+                    mi.probeKey = (mi.probeKey ^ k) * 0xff51afd7ed558ccdull + mi.refl.key();
+                    if (mi.probeKey == 0) mi.probeKey = 1;
+                }
+            }
+        }
     }
     const rjobs::Split meshSplit = rjobs::split(meshes.size(), kMeshGrain, kParallelMeshes);
     rjobs::run("render.mesh_frustum", meshSplit, [&](const jobs::Chunk& c) {
@@ -4837,11 +4863,14 @@ void Renderer::Impl::plan_transmission(DrawContext& ctx) {
 // Water surfaces (M109-W2a, shaders/water3d.glsl): when the job draws one and the quality allows the depth effects (QualityLimits.waterDepth),
 // the prepass is asked for (ctx.water3d.want; plan_job turns it into needsDepth before plan_prepass) and, when a visible surface bends or tints
 // what is under it (refraction, absorption or caustics above 0), so is the transmission copy of the opaque picture (ctx.water3d.copy, read by
-// plan_transmission). It also writes the sun into the rows of every surface (kWaterRowSunDir, kWaterRowSunColor): the caustics follow it.
+// plan_transmission). It also writes the sun into the rows of every surface (kWaterRowSunDir, kWaterRowSunColor): the caustics follow it, and the
+// steps of the reflection walk (kWaterRowReflect; a surface with `reflection` above 0 and steps asks for the copy too: the mirror shows that picture).
 // Reads: ctx.blendedBatches, ctx.blended, ctx.lights, ctx.waterDraws. Writes: ctx.water3d, ctx.waterDraws' sun rows.
 void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
     ctx.water3d = {};
     if (!mesh3d_on() || !draws || ctx.fr.cam.studio || !postfx3d_on() || (qualityOn && !quality.waterDepth)) return;
+    // The steps of the reflection walk: the quality's ssr (off on low and medium: the probes and the sky only), at most what the shader's loop holds.
+    const int reflectSteps = quality.ssr ? std::clamp(quality.ssrSteps, 0, 64) : 0;
     for (const MeshBatch& b : ctx.blendedBatches) {
         if (b.mainCount == 0) continue;
         const MeshItem& mi = ctx.blended[b.rep];
@@ -4850,6 +4879,8 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
         const float* a = mi.water->params[kWaterRowAbsorption];
         const float* s = mi.water->params[kWaterRowShore];
         if (s[1] > 0.0f || s[2] > 0.0f || a[0] > 0.0f || a[1] > 0.0f || a[2] > 0.0f) ctx.water3d.copy = true;
+        if (reflectSteps > 0 && mi.water->params[kWaterPackMaxVec4 + 1][2] >= 0.01f)
+            ctx.water3d.copy = true;  // the picture the mirror shows
     }
     if (!ctx.water3d.want) return;
     Vec3 sun{0.0f, 1.0f, 0.0f}, colour{0.0f, 0.0f, 0.0f};
@@ -4867,6 +4898,7 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
         d.params[kWaterRowSunColor][0] = std::clamp(colour.x, 0.0f, 16.0f);
         d.params[kWaterRowSunColor][1] = std::clamp(colour.y, 0.0f, 16.0f);
         d.params[kWaterRowSunColor][2] = std::clamp(colour.z, 0.0f, 16.0f);
+        d.params[kWaterRowReflect][0] = float(reflectSteps);
     }
 }
 

@@ -16,7 +16,10 @@
 //
 // The ocean gets all of it too (its items point at their draw like any other surface).
 //
-// Not here: the underwater view and screen-space reflections.
+// The reflection of the scene (W2b): the fragment shader walks a reflected ray on the screen against the same depth and picks the colour from the same
+// picture (shaders/water_reflect.glsl); plan_water3d gives it the steps of the quality's ssr, and asks for the picture when a surface reflects.
+//
+// Not here: the underwater view and reflections traced with rays.
 #pragma once
 
 #include <cstdint>
@@ -37,9 +40,9 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the twelve vec4 the file documents (fa_w0 .. fa_w11; the last
-// three are the ocean's).
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 12;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the thirteen vec4 the file documents (fa_w0 .. fa_w12; fa_w9 ..
+// fa_w11 are the ocean's).
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 13;
 // The rows after the five of the look (fa_w0 .. fa_w4): fa_w5 = absorption rgb and clarity, fa_w6 = shoreFoamWidth, refraction, caustics,
 // fa_w7 = the direction toward the sun (xyz), fa_w8 = the colour of the sun's light (rgb, times its intensity; black = no sun).
 inline constexpr int kWaterRowAbsorption = kWaterPackMaxVec4 + 5;
@@ -51,6 +54,8 @@ inline constexpr int kWaterRowSunColor = kWaterPackMaxVec4 + 8;
 inline constexpr int kWaterRowOceanCamera = kWaterPackMaxVec4 + 9;
 inline constexpr int kWaterRowOceanFoam = kWaterPackMaxVec4 + 10;
 inline constexpr int kWaterRowOceanFar = kWaterPackMaxVec4 + 11;
+// fa_w12 (W2b): x = the steps of the screen-space reflection, set per frame by plan_water3d from the quality (0 = none: the probes and the sky only).
+inline constexpr int kWaterRowReflect = kWaterPackMaxVec4 + 12;
 static_assert(kWaterBlockRows <= kMaterialBlockRows,
               "the material block of the water must fit the rows of a material block");
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
