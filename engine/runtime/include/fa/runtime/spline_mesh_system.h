@@ -9,7 +9,9 @@
 //
 // A rebuild is one kernel run and one MeshStore::update of the SAME mesh id (its `version` grows; the renderer re-uploads). A build that
 // fails (a spline with no length, a piece that cannot be read, too many vertices) keeps the last good mesh and records the teaching error
-// in State::error (and logs it once); the next edit tries again.
+// in State::error (and logs it once); the next edit tries again, and so does the moment a repeat `piece` that is a "mesh:N" which did not
+// exist yet comes to exist (a script that makes its piece after the scene loaded). The same failed data is never run through the kernels
+// again every frame.
 //
 // Colliders (SplineMesh.collider): "mesh" gives the child a static RigidBody3D and a Collider3D of shape mesh over a SECOND store mesh that
 // holds only the triangles; "pieces" gives it children, one static body with a convex Collider3D each, over hull meshes of the store. Both
@@ -45,7 +47,8 @@
 
 namespace fa {
 
-inline constexpr int kSplineMeshColliderEvery = 12;  // edit view: calls between two collider rebuilds while edits keep coming
+inline constexpr int kSplineMeshColliderEvery =
+    12;  // edit view: calls between two collider rebuilds while edits keep coming
 
 // What the cache keeps for one SplineJunction.
 struct SplineJunctionState {
@@ -57,8 +60,8 @@ struct SplineJunctionState {
     Entity owner = kNullEntity;  // the entity with the SplineJunction
     Entity child = kNullEntity;  // the derived entity that draws the surface
     std::string meshId, colliderMeshId;
-    std::string key;        // what the last look found (revisions and matrices of every member): a cheap "did anything move"
-    std::string signature;  // the data of the last build
+    std::string key;  // what the last look found (revisions and matrices of every member): a cheap "did anything move"
+    std::string signature;       // the data of the last build
     std::vector<ArmTrim> trims;  // empty while the junction is not built
     std::string error;           // why the last build failed ("" = it did not)
     int rebuilds = 0;
@@ -77,17 +80,23 @@ public:
         std::vector<std::string> pieceMeshIds;  // their hulls
         std::uint64_t ownerRevision = 0, splineRevision = 0;
         std::string signature;  // the data of the last build (what a rebuild compares)
+        bool failed =
+            false;  // the last build failed: it is not tried again until an edit (or waitPiece's mesh appears)
+        bool waitPiece = false;  // it failed because the "mesh:N" piece is not in the store yet
         bool colliderDirty = false;
         std::uint64_t lastColliderCall = 0;
-        SplineMeshCollider pieceKind = SplineMeshCollider::None;  // what pieceEntities hold now (convex "pieces" or mesh "segments")
-        double trimStart = 0.0, trimEnd = 0.0;  // metres of the spline's two ends the junctions cut away, as of the last build
+        SplineMeshCollider pieceKind =
+            SplineMeshCollider::None;  // what pieceEntities hold now (convex "pieces" or mesh "segments")
+        double trimStart = 0.0,
+               trimEnd = 0.0;  // metres of the spline's two ends the junctions cut away, as of the last build
         std::string pieceKey;  // repeat: the piece read (path and file time), so an unchanged file is not read again
         MeshData piece;
         // What a test or a tool can read:
-        std::string error;       // why the last build failed ("" = it did not)
-        int rebuilds = 0;        // render meshes made since the component appeared
+        std::string error;  // why the last build failed ("" = it did not)
+        int rebuilds = 0;   // render meshes made since the component appeared
         int colliderRebuilds = 0;
-        double lastBuildMs = 0;  // milliseconds the last render rebuild took (the kernel and the store; a measure, never a decision)
+        double lastBuildMs =
+            0;  // milliseconds the last render rebuild took (the kernel and the store; a measure, never a decision)
         std::size_t vertices = 0, triangles = 0;
     };
 

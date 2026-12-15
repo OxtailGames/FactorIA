@@ -175,6 +175,10 @@ Entity Editor::pick_at(Vec2 design) {
                 best = e;
             }
         }
+        // A Spline has no mesh: a click within a few pixels of its curve picks it, unless a mesh is nearer along the ray.
+        float splineDepth = 0.0f;
+        const Entity sp = spline_pick(*r, design, true, &splineDepth);
+        if (!sp.is_null() && (best.is_null() || splineDepth < bestT)) best = sp;
         return best;
     }
     const Vec3 wp = r->screen_to_world(design, 0.0f);
@@ -199,6 +203,8 @@ Entity Editor::pick_at(Vec2 design) {
             best = e;
         }
     }
+    // A Spline's curve (a few pixels wide) wins over the sprites under it.
+    if (const Entity sp = spline_pick(*r, design, false, nullptr); !sp.is_null()) best = sp;
     return best;
 }
 
@@ -355,6 +361,9 @@ void Editor::draw_viewport() {
         terrain_stroke_end();  // the tool went away mid-stroke: as the release
     if (foliage_.stroke.active() && !foliage_tool_active()) foliage_stroke_end();
     if (tilemap_.stroke.active && !tilemap_tool_active()) tilemap_stroke_end();
+    if (spline_.drag.active && !spline_tool_active())
+        spline_end_drag(false);  // the tool went away mid-drag: as the release
+    spline_tool_keys();
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
@@ -378,6 +387,12 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = tilemap_tool_frame(*r, imgMin, sz, hovered);
+        } else if (
+            spline_tool_active()) {  // and the spline tool: the click drags a point or a handle, Ctrl+click inserts
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = spline_tool_frame(*r, imgMin, sz, hovered);
         } else {
             onHandle = gizmo_frame(*r, imgMin, sz, hovered);
         }
@@ -613,6 +628,7 @@ void Editor::draw_viewport() {
     terrain_tool_draw(dl, *r, imgMin, sz);
     foliage_tool_draw(dl, *r, imgMin, sz);
     tilemap_tool_draw(dl, *r, imgMin, sz);
+    spline_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
     if (marquee_.active) {
         dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));

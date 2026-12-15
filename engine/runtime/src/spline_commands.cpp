@@ -1,17 +1,19 @@
-// spline.connect (docs/modeling/MODELING_SPLINES.md, "Junctions"): snaps the ends of several splines to one point and adds the SplineJunction
-// that fills the gap. The roads are cut back and the surface is built by the system of fa/runtime/spline_mesh_system.h.
+// The read commands of a Spline a game can call (fa.call): spline.info, spline.sample, spline.nearest. They share the curve cache of
+// the SplineFollower system (fa/runtime/spline_follower.h), so asking for a curve every frame builds it once. Editing a spline
+// (add_point, bake_mesh, ...) is authoring and lives in tools/authoring.
 #include <algorithm>
 #include <cmath>
-#include <format>
+#include <vector>
 
 #include "engine_impl.h"
 #include "fa/core/strings.h"
 #include "fa/scene/spline.h"
-#include "fa/scene/spline_junction.h"
 
 namespace fa {
 
 namespace {
+
+constexpr std::size_t kMaxSamplesPerCall = 5000;  // a call answers at most this many samples (the reply is JSON)
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -19,175 +21,236 @@ Json parse_schema(const char* text) {
     return r.value();
 }
 
-double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
-
-struct ConnectArm {
-    Entity entity = kNullEntity;
-    std::string id;
-    bool atEnd = false;
-    bool autoEnd = false;
-    std::size_t index = 0;  // the point that moves
-    Vec3 world{};           // where it is now
-};
-
-[[noreturn]] void fail(const std::string& message, const std::string& hint) {
+[[noreturn]] void bad_arg(const std::string& message, const std::string& hint = {}) {
     throw CommandError("invalid_argument", message, hint);
 }
 
-Vec3 read_point(const Json& j, const char* what) {
-    if (!j.is_array() || j.size() != 3 || !j[0].is_number() || !j[1].is_number() || !j[2].is_number())
-        fail(std::string("`") + what + "` must be [x, y, z] in world metres", "Example: \"point\": [10, 0, 5].");
-    return {float(j[0].get<double>()), float(j[1].get<double>()), float(j[2].get<double>())};
+// Rounded to 0.1 mm / 1e-4: the last digit of a float differs between machines.
+double round4(double v) { return std::round(v * 1e4) / 1e4; }
+Json vec_json(Vec3 v) { return Json::array({round4(v.x), round4(v.y), round4(v.z)}); }
+
+Json sample_json(const SplineSample& s, bool twoD) {
+    Json o = Json::object({{"distance", round4(s.distance)},
+                           {"position", vec_json(s.position)},
+                           {"tangent", vec_json(s.tangent)},
+                           {"up", vec_json(s.up)},
+                           {"right", vec_json(s.right)},
+                           {"width", round4(s.width)}});
+    o["roll"] = twoD ? 0.0 : round4(s.roll);
+    return o;
+}
+
+struct Target {
+    Entity entity;
+    const SplineCurve* curve = nullptr;
+    bool world = false;
+    Mat4 matrix;
+};
+
+bool read_space(const Json& a) {
+    if (!a.contains("space")) return false;
+    if (!a["space"].is_string() ||
+        (a["space"].get<std::string>() != "local" && a["space"].get<std::string>() != "world"))
+        bad_arg("space is " + describe_json_value(a["space"]) + ", which is not a space",
+                "Use \"local\" (the spline's own space, default) or \"world\" (through the entity's Transform).");
+    return a["space"].get<std::string>() == "world";
+}
+
+Target need_spline(Engine::Impl& I, const Json& a) {
+    Target t;
+    t.entity = need_entity(I.world, a, "entity");
+    if (!I.world.get<Spline>(t.entity)) {
+        std::vector<std::string> withSpline;
+        I.world.each<Spline>([&](Entity e, Spline&) { withSpline.push_back(I.world.id_of(e)); });
+        std::string hint = withSpline.empty()
+                               ? "No entity of the scene has a Spline component; add one with scene.set_component."
+                               : did_you_mean(a["entity"].get<std::string>(), withSpline);
+        throw CommandError("invalid_argument", "Entity '" + I.world.id_of(t.entity) + "' has no Spline component",
+                           hint);
+    }
+    t.world = read_space(a);
+    t.curve = I.splines.curve(I.world, t.entity);
+    if (!t.curve)
+        throw CommandError("unavailable", "The Spline of '" + I.world.id_of(t.entity) + "' could not be read", "");
+    if (t.world) t.matrix = I.world.world_matrix(t.entity);
+    return t;
+}
+
+double number_arg(const Json& v, const std::string& pointer) {
+    if (!v.is_number() || !std::isfinite(v.get<double>()))
+        bad_arg(pointer + " must be a finite number of metres, got " + describe_json_value(v), "Example: 12.5.");
+    return v.get<double>();
 }
 
 }  // namespace
 
-void register_spline_commands(Engine& /*engine*/, Engine::Impl& I) {
+void register_spline_commands(Engine&, Engine::Impl& I) {
+    I.commands.add({"spline.info", "The length, shape and bounds of the Spline on an entity.",
+                    "Returns {entity, length, closed, space (\"3d\" or \"2d\"), points (how many are used), bounds "
+                    "{min, max}} for the "
+                    "Spline component of `entity`. `length` is in the spline's own metres (a scaled entity is longer "
+                    "or shorter in the "
+                    "world); `bounds` is the box around the centreline, in `space` \"local\" (default) or \"world\" "
+                    "(the box of the "
+                    "world-space curve's corners: a rotated spline gets a looser box). Use it before spline.sample to "
+                    "know the range of "
+                    "`distance`. Example: spline.info {\"entity\":\"road\"}",
+                    parse_schema(R"json({"type":"object","required":["entity"],"properties":{
+               "entity":{"type":"string","description":"Id (or name) of the entity that has the Spline."},
+               "space":{"type":"string","enum":["local","world"],"default":"local","description":"The space of bounds."}}})json"),
+                    true, "scene"},
+                   [&I](const Json& a) {
+                       const Target t = need_spline(I, a);
+                       SplineBounds b = spline_bounds(*t.curve);
+                       if (t.world) {
+                           Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                           for (int i = 0; i < 8; ++i) {
+                               const Vec3 p = t.matrix.transform_point(
+                                   {i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z});
+                               lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                               hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+                           }
+                           b = {lo, hi};
+                       }
+                       return Json::object(
+                           {{"entity", I.world.id_of(t.entity)},
+                            {"length", round4(t.curve->length)},
+                            {"closed", t.curve->closed},
+                            {"space", t.curve->twoD ? "2d" : "3d"},
+                            {"points", t.curve->pointCount},
+                            {"bounds", Json::object({{"min", vec_json(b.min)}, {"max", vec_json(b.max)}})}});
+                   });
+
     I.commands.add(
-        {"spline.connect", "Join the ends of 2 to 6 splines at one point and add the junction that fills the gap.",
-         "Moves one end of each named spline (the first or the last point) to one point, creates an entity with a SplineJunction that names them "
-         "(the engine then builds the rounded surface and cuts every SplineMesh on those splines back, docs/modeling/MODELING_SPLINES.md, "
-         "\"Junctions\"). `splines`: a list of ids or names, or of {\"spline\", \"end\": \"start\"|\"end\"|\"auto\"}. `end` auto (default) takes "
-         "the end nearest to `point`; without `point` every end must be named, and the point is the mean of the named ends. A spline end that "
-         "is more than `maxMove` metres (default 20) from the point is refused, so a wrong name does not drag a road across the map. "
-         "Result: {junction, point, arms:[{spline, end, moved}]}. Example: spline.connect {\"splines\": [{\"spline\": \"north\", \"end\": "
-         "\"end\"}, {\"spline\": \"east\", \"end\": \"start\"}, \"south\"], \"point\": [0, 0, 0], \"cornerRadius\": 3}",
-         parse_schema(R"({"type":"object","required":["splines"],"properties":{
-               "splines":{"type":"array","description":"2 to 6 roads: ids or names of entities with a Spline, or {\"spline\": id, \"end\": \"start\"|\"end\"|\"auto\"}."},
-               "point":{"type":"array","description":"[x, y, z] world position of the junction. Default: the mean of the named ends (every end must then be named)."},
-               "maxMove":{"type":"number","minimum":0,"description":"The farthest, in metres, an end may be moved. Default 20."},
-               "cornerRadius":{"type":"number","minimum":0,"description":"Radius of the rounded corners, metres. Default 2."},
-               "id":{"type":"string","description":"Id of the junction entity. Default: Junction, Junction2, ..."}}})"),
-         false, "scene"},
+        {"spline.sample", "Places and frames along a Spline: by distance, a list of distances, or every `step` metres.",
+         "Give exactly one of `distance` (a number), `distances` (a list) or `step` (metres between samples, from 0 to "
+         "the "
+         "end). Returns {entity, length, closed, space, samples: [{distance, position, tangent, up, right, roll, "
+         "width}]}: "
+         "the place, the unit direction of travel, the frame (`up` has the roll of the points applied, `right` is "
+         "cross(tangent, up); in a 2d spline `up` is +Z) and the width there. A distance past the end of an open "
+         "spline "
+         "clamps to it, on a closed one wraps. `space` \"local\" (default) is the spline's own space; \"world\" "
+         "applies the "
+         "entity's Transform (the distance stays in the spline's own metres). At most 5000 samples a call. Errors name "
+         "the entity that has no Spline. Example: spline.sample "
+         "{\"entity\":\"road\",\"distance\":12.5,\"space\":\"world\"}",
+         parse_schema(R"json({"type":"object","required":["entity"],"properties":{
+               "entity":{"type":"string","description":"Id (or name) of the entity that has the Spline."},
+               "distance":{"type":"number","description":"One distance along the curve, metres."},
+               "distances":{"type":"array","items":{"type":"number"},"description":"Several distances, metres."},
+               "step":{"type":"number","exclusiveMinimum":0,"description":"Samples every step metres from 0 (an open curve also at its end)."},
+               "space":{"type":"string","enum":["local","world"],"default":"local","description":"The space of the results."}}})json"),
+         true, "scene"},
         [&I](const Json& a) {
-            World& w = I.world;
-            const TypeInfo* sjType = &World::type_of<SplineJunction>();
-            const Json& list = a["splines"];
-            if (!list.is_array() || list.size() < 2 || list.size() > std::size_t(kSplineJunctionMaxArms))
-                fail(std::format("`splines` has {} entries, a junction joins 2 to {} splines",
-                                 list.is_array() ? list.size() : 0, kSplineJunctionMaxArms),
-                     "Name at least two splines, e.g. {\"splines\": [\"roadA\", \"roadB\"], \"point\": [0, 0, 0]}.");
-
-            std::vector<std::string> names;
-            for (Entity e : w.entities_with(&World::type_of<Spline>()))
-                if (w.alive(e)) names.push_back(w.id_of(e));
-
-            bool havePoint = a.contains("point") && !a["point"].is_null();
-            Vec3 point{};
-            if (havePoint) point = read_point(a["point"], "point");
-            const double maxMove = a.contains("maxMove") && a["maxMove"].is_number() ? a["maxMove"].get<double>() : 20.0;
-
-            std::vector<ConnectArm> arms;
-            for (std::size_t i = 0; i < list.size(); ++i) {
-                const std::string at = "/splines/" + std::to_string(i);
-                const Json& item = list[i];
-                std::string id, end = "auto";
-                if (item.is_string()) {
-                    id = item.get<std::string>();
-                } else if (item.is_object() && item.contains("spline") && item["spline"].is_string()) {
-                    id = item["spline"].get<std::string>();
-                    if (item.contains("end")) {
-                        if (!item["end"].is_string()) fail(at + "/end must be \"start\", \"end\" or \"auto\"", "Which end of the spline meets the junction.");
-                        end = item["end"].get<std::string>();
-                    }
-                } else {
-                    fail(at + " is not an id or {\"spline\", \"end\"}", "Example: \"roadA\" or {\"spline\": \"roadA\", \"end\": \"end\"}.");
-                }
-                if (end != "start" && end != "end" && end != "auto")
-                    fail(std::format("{}/end is '{}', not \"start\", \"end\" or \"auto\"", at, end),
-                         did_you_mean(end, std::vector<std::string>{"start", "end", "auto"}));
-                ConnectArm arm;
-                arm.entity = w.find(id);
-                if (arm.entity.is_null() || !w.alive(arm.entity))
-                    throw CommandError("not_found", std::format("{}: no entity '{}'. {}", at, id, did_you_mean(id, names)),
-                                       "Use scene.list_entities to see the ids; the entity needs a Spline component.");
-                const Spline* sp = w.get<Spline>(arm.entity);
-                if (!sp)
-                    fail(std::format("{}: '{}' has no Spline component", at, id),
-                         "Add one: scene.add_component {\"id\": \"" + w.id_of(arm.entity) + "\", \"component\": \"Spline\"}.");
-                if (sp->closed)
-                    fail(std::format("{}: '{}' is a closed loop, it has no ends to join", at, id), "Open it first (closed false) or join a spline that is open.");
-                for (const WorldProblem& p : spline_problems(*sp))
-                    if (p.error) fail(std::format("{}: the Spline of '{}' is invalid: {}{} ({})", at, id, "/points", p.pointer, p.message), p.hint);
-                if (!sp->points.is_array() || sp->points.size() < 2)
-                    fail(std::format("{}: the Spline of '{}' has fewer than 2 points", at, id), "Add points first; a road needs a start and an end.");
-                arm.id = w.id_of(arm.entity);
-                arm.autoEnd = end == "auto";
-                arm.atEnd = end == "end";
-                if (arm.autoEnd && !havePoint)
-                    fail(std::format("{}: the end of '{}' is \"auto\" and there is no `point` to measure from", at, id),
-                         "Name the end (\"start\" or \"end\") of every spline, or pass `point`.");
-                arms.push_back(arm);
-            }
-
-            auto end_world = [&](const ConnectArm& arm, bool atEnd) {
-                const Spline* sp = w.get<Spline>(arm.entity);
-                const Json& pts = sp->points;
-                const Json& p = pts[atEnd ? pts.size() - 1 : 0]["position"];
-                const Vec3 local{float(p[0].get<double>()), float(p[1].get<double>()), p.size() > 2 ? float(p[2].get<double>()) : 0.0f};
-                return w.world_matrix(arm.entity).transform_point(local);
+            const int given = int(a.contains("distance")) + int(a.contains("distances")) + int(a.contains("step"));
+            if (given != 1)
+                bad_arg(given == 0 ? "Give one of `distance`, `distances` or `step`"
+                                   : "`distance`, `distances` and `step` are alternatives: give only one",
+                        "Example: {\"entity\":\"road\",\"distance\":12.5} or {\"entity\":\"road\",\"step\":2}.");
+            const Target t = need_spline(I, a);
+            std::vector<SplineSample> samples;
+            auto one = [&](double d) {
+                samples.push_back(t.world ? spline_sample_world(*t.curve, t.matrix, d) : spline_sample(*t.curve, d));
             };
-            for (ConnectArm& arm : arms) {
-                if (arm.autoEnd) arm.atEnd = length(end_world(arm, true) - point) < length(end_world(arm, false) - point);
-                arm.world = end_world(arm, arm.atEnd);
-                arm.index = arm.atEnd ? w.get<Spline>(arm.entity)->points.size() - 1 : 0;
+            if (a.contains("distance")) {
+                one(number_arg(a["distance"], "/distance"));
+            } else if (a.contains("distances")) {
+                if (!a["distances"].is_array())
+                    bad_arg("distances must be a list of numbers, got " + describe_json_value(a["distances"]),
+                            "Example: \"distances\": [0, 5, 10].");
+                if (a["distances"].size() > kMaxSamplesPerCall)
+                    bad_arg("distances has " + std::to_string(a["distances"].size()) +
+                                " entries, but a call answers at most " + std::to_string(kMaxSamplesPerCall),
+                            "Ask in several calls, or use `step`.");
+                for (std::size_t i = 0; i < a["distances"].size(); ++i)
+                    one(number_arg(a["distances"][i], "/distances/" + std::to_string(i)));
+            } else {
+                const double step = number_arg(a["step"], "/step");
+                if (!(step > 0.0))
+                    bad_arg("step must be greater than 0, got " + std::to_string(step), "Example: \"step\": 2.");
+                if (t.curve->length / step > double(kMaxSamplesPerCall))
+                    bad_arg(
+                        "A step of " + std::to_string(step) + " m over " + std::to_string(t.curve->length) +
+                            " m is more than " + std::to_string(kMaxSamplesPerCall) + " samples",
+                        "Use a step of at least " +
+                            std::to_string(std::ceil(t.curve->length / double(kMaxSamplesPerCall) * 100.0) / 100.0) +
+                            " m, or ask for a part of the curve with `distances`.");
+                for (const SplineSample& s : spline_samples_uniform(*t.curve, step))
+                    samples.push_back(t.world ? transform_spline_sample(s, t.matrix) : s);
             }
-            for (std::size_t i = 0; i < arms.size(); ++i)
-                for (std::size_t j = i + 1; j < arms.size(); ++j)
-                    if (arms[i].entity == arms[j].entity && arms[i].atEnd == arms[j].atEnd)
-                        fail(std::format("the {} of '{}' is named twice (/splines/{} and /splines/{})", arms[i].atEnd ? "end" : "start", arms[i].id, i, j),
-                             "Each end of a spline meets a junction once. Name its other end, or remove the entry.");
-            if (!havePoint) {
-                for (const ConnectArm& arm : arms) point = point + arm.world;
-                point = point * (1.0f / float(arms.size()));
-            }
-            // An end that already belongs to a junction is not stolen.
-            for (Entity e : w.entities_with(sjType)) {
-                const SplineJunction* sj = w.alive(e) ? w.get<SplineJunction>(e) : nullptr;
-                if (!sj || !sj->arms.is_array()) continue;
-                for (const Json& other : sj->arms)
-                    for (const ConnectArm& arm : arms)
-                        if (other.is_object() && other.contains("spline") && other["spline"].is_string() &&
-                            w.find(other["spline"].get<std::string>()) == arm.entity &&
-                            other.value("end", std::string()) == (arm.atEnd ? "end" : "start"))
-                            fail(std::format("the {} of '{}' already meets the junction '{}'", arm.atEnd ? "end" : "start", arm.id, w.id_of(e)),
-                                 "Edit that junction's `arms` with scene.set_component, or destroy it first.");
-            }
-            for (const ConnectArm& arm : arms) {
-                const double d = double(length(arm.world - point));
-                if (d > maxMove)
-                    fail(std::format("the {} of '{}' is {:.1f} m from the junction point, more than maxMove {} m", arm.atEnd ? "end" : "start", arm.id, d, maxMove),
-                         "Check the name and the end (\"start\" or \"end\"), or raise maxMove if the road really must move that far.");
-            }
-
-            // ---- the junction entity, then the moves
-            std::string jid = a.contains("id") && a["id"].is_string() ? a["id"].get<std::string>() : std::string();
-            if (jid.empty()) {
-                jid = "Junction";
-                for (int n = 2; !w.find(jid).is_null(); ++n) jid = "Junction" + std::to_string(n);
-            } else if (!w.find(jid).is_null()) {
-                fail(std::format("an entity '{}' already exists", jid), "Pick another `id`, or leave it out.");
-            }
-            const Entity je = w.create(jid, jid);
-            w.get<Transform>(je)->position = point;
-            SplineJunction& sj = w.add<SplineJunction>(je);
-            if (a.contains("cornerRadius") && a["cornerRadius"].is_number()) sj.cornerRadius = float(a["cornerRadius"].get<double>());
-            sj.arms = Json::array();
-            Json out_arms = Json::array();
-            for (const ConnectArm& arm : arms) {
-                Spline& sp = *w.get<Spline>(arm.entity);
-                const Vec3 local = w.world_matrix(arm.entity).inverse().transform_point(point);
-                Json& pos = sp.points[arm.index]["position"];
-                pos = Json::array({round3(local.x), round3(local.y), pos.size() > 2 ? round3(local.z) : round3(0.0)});
-                if (sp.space == SplineSpace::Space2D) pos = Json::array({round3(local.x), round3(local.y), 0.0});
-                w.bump_revision(arm.entity);
-                sj.arms.push_back(Json::object({{"spline", arm.id}, {"end", arm.atEnd ? "end" : "start"}}));
-                out_arms.push_back(Json::object({{"spline", arm.id}, {"end", arm.atEnd ? "end" : "start"}, {"moved", round3(double(length(arm.world - point)))}}));
-            }
-            w.bump_revision(je);
-            return Json::object({{"junction", w.id_of(je)}, {"point", Json::array({round3(point.x), round3(point.y), round3(point.z)})}, {"arms", out_arms}});
+            Json list = Json::array();
+            for (const SplineSample& s : samples) list.push_back(sample_json(s, t.curve->twoD));
+            return Json::object({{"entity", I.world.id_of(t.entity)},
+                                 {"length", round4(t.curve->length)},
+                                 {"closed", t.curve->closed},
+                                 {"space", t.curve->twoD ? "2d" : "3d"},
+                                 {"samples", list}});
         });
-    declare_command_capabilities(I.commands, {{"spline.connect", capability_sets::changes_state()}});
+
+    I.commands.add(
+        {"spline.nearest", "The point of a Spline nearest to a point.",
+         "Returns {entity, distance, position, squaredDistance} for the point of the curve nearest to `point` ([x, y, "
+         "z], or "
+         "[x, y] with z = 0; a 2d spline ignores z): `distance` along the curve, `position` on it and the squared "
+         "metres "
+         "between them, all in `space` \"local\" (default) or \"world\" (the point is given in the world and the "
+         "Transform of "
+         "the entity applied; `distance` stays in the spline's own metres). `from` and `to` (distances) look only at "
+         "that "
+         "part of the curve. Cheap: about log(table) steps, so call it per texel or per frame. Example: spline.nearest "
+         "{\"entity\":\"road\",\"point\":[3,0,4],\"space\":\"world\"}",
+         parse_schema(R"json({"type":"object","required":["entity","point"],"properties":{
+               "entity":{"type":"string","description":"Id (or name) of the entity that has the Spline."},
+               "point":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":3,"description":"The query point [x, y, z]."},
+               "space":{"type":"string","enum":["local","world"],"default":"local","description":"The space of point and results."},
+               "from":{"type":"number","description":"Look only at the curve from this distance on (metres)."},
+               "to":{"type":"number","description":"Look only at the curve up to this distance (metres)."}}})json"),
+         true, "scene"},
+        [&I](const Json& a) {
+            const Json& p = a["point"];
+            if (!p.is_array() || (p.size() != 2 && p.size() != 3))
+                bad_arg("point must be [x, y, z] (or [x, y]), got " + describe_json_value(p),
+                        "Example: \"point\": [3, 0, 4].");
+            float v[3] = {0, 0, 0};
+            for (std::size_t i = 0; i < p.size(); ++i) {
+                const double d = number_arg(p[i], "/point/" + std::to_string(i));
+                if (std::fabs(d) > 1e7)
+                    bad_arg("/point/" + std::to_string(i) + " is " + std::to_string(d) + ", beyond +-10000000",
+                            "Use metres.");
+                v[i] = float(d);
+            }
+            double from = 0.0, to = 0.0;
+            const bool hasFrom = a.contains("from"), hasTo = a.contains("to");
+            if (hasFrom) from = number_arg(a["from"], "/from");
+            if (hasTo) to = number_arg(a["to"], "/to");
+            const Target t = need_spline(I, a);
+            Vec3 q{v[0], v[1], v[2]};
+            if (t.world) {
+                q = t.matrix.inverse().transform_point(q);
+                if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z))
+                    bad_arg("The Transform of '" + I.world.id_of(t.entity) + "' cannot be inverted (a scale of 0)",
+                            "Use space \"local\", or give the entity a non-zero scale.");
+            }
+            SplineNearest n = spline_nearest(*t.curve, q, hasFrom ? from : 0.0, hasTo ? to : t.curve->length);
+            double sq = n.squaredDistance;
+            if (t.world) {
+                n.position = t.matrix.transform_point(n.position);
+                const Vec3 d{float(v[0]) - n.position.x, float(v[1]) - n.position.y, float(v[2]) - n.position.z};
+                sq = double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z;
+                if (t.curve->twoD) sq = double(d.x) * d.x + double(d.y) * d.y;
+            }
+            return Json::object({{"entity", I.world.id_of(t.entity)},
+                                 {"distance", round4(n.distance)},
+                                 {"position", vec_json(n.position)},
+                                 {"squaredDistance", round4(sq)}});
+        });
+
+    declare_command_capabilities(I.commands, {
+                                                 {"spline.info", capability_sets::reads()},
+                                                 {"spline.sample", capability_sets::reads()},
+                                                 {"spline.nearest", capability_sets::reads()},
+                                             });
 }
 
 }  // namespace fa

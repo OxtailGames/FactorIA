@@ -2044,7 +2044,7 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_};
+        showTable_,       showDressup_,   showSplineTool_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2058,7 +2058,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_};
+        &showTable_,       &showDressup_,   &showSplineTool_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2297,6 +2297,10 @@ void Editor::build_ui() {
             draw_tilemap_tool_panel();
         else if (tilemap_.stroke.active)
             tilemap_stroke_end();
+        if (showSplineTool_)
+            draw_spline_tool_panel();
+        else
+            spline_end_drag(false);
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

@@ -94,6 +94,44 @@ the scene; Stop the game first). The tool is the editor's face of `terrain.sculp
 The brush itself (settings, stamps along the mouse path, the ring, the ray to the ground) is the editor's shared
 `brush.h`, which the other viewport brush tools use too.
 
+## Spline tool
+
+View > Spline tool opens a panel and turns on the viewport editing of the selected entity's `Spline` component (`fa/scene/spline.h`;
+the maths is `tools/editor/src/spline_tool_model.h`, the viewport and the panel `spline_tool.cpp`). It works in 2D (orthographic
+camera, `space: "2d"`: points drag in x and y, positions keep two numbers) and in 3D (a point drags on the plane through it that
+faces the camera). Everything is written with `scene.set_component` on `Spline.points` (or `closed` / `space`) through the editor's
+command path, so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
+edits only in Edit mode (stop the game first: the panel says so); while the game is paused the curves are still drawn but no handle
+can be grabbed, and while it plays nothing is drawn.
+
+What is drawn (Edit and Paused, View > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
+orange and the primary in yellow with its **width** as two side lines (the frame's right in 3D, the clockwise in-plane normal in 2D), small arrows
+for the **direction**, a green dot at the start and a red one at the end of an open curve, and for a closed one a magenta tick at the
+**seam** (point 0) and the closing piece back to it. With the tool on, the primary's points are markers (a circle for `smooth`, a
+diamond for `bezier`, a square for `corner`; the picked one is bigger and yellow) and the **tangent handles** of the picked point and
+of every bezier point are circles joined to their point (blue arriving, orange leaving). A curve piece with an end behind the camera is
+not drawn.
+
+| Input | What it does |
+| --- | --- |
+| Drag a point | Moves it. **X, Y or Z held** moves it along that axis of the entity (2D: X and Y), **Ctrl (Cmd on macOS)** snaps its local position to 0.25 (3D) or 1.0 (2D). |
+| Drag a tangent handle | Turns the point into a **bezier** point (with the handles it had on screen, so the shape does not jump) and drags that handle. The other handle follows on the same line, opposite, keeping its own length: the point stays smooth. **Alt held** moves only the dragged handle (a cusp). The ends of an open curve have one handle. |
+| Ctrl+click on the curve | Inserts a point there and picks it. Between two corners it is a corner (the curve is unchanged); between two smooth points it is a smooth point on the curve (its neighbours refit, a few millimetres at most); next to a bezier point the span is split exactly and the new point and its neighbours become bezier points, so the curve does not change. |
+| Ctrl+click elsewhere | Adds a smooth point after the last one, on the plane through it that faces the camera (2D: the z of the plane). |
+| Delete or Backspace | Removes the picked point; a spline keeps at least two points (a notice says so). |
+| M | Cycles the picked point's mode smooth, bezier, corner. To bezier the handles it had are written; leaving bezier removes `tangentIn` / `tangentOut`, which the other modes ignore. |
+| Esc | While dragging: puts the start back with no undo step. Otherwise lets go of the picked point. |
+| P | Turns the viewport editing off and on (the panel's "Edit points in the viewport" box); W, E, R or Q turn it off and give the viewport to the transform gizmos. |
+
+A drag is ONE undo step however many mouse moves it takes; an insert, a delete, a mode change and a point added at the end are one step
+each. A click that is not on a handle (or Ctrl+click) does what a click does anywhere in the viewport: it selects what is under the
+cursor, which includes a Spline by its curve, or starts a marquee.
+
+The panel shows the point count, the length and whether the curve is closed, a **Closed** box and a 3D / 2D combo (each one undo step),
+the list of points (click a row to pick it) and, for the picked point, its position, **Mode**, the two handles (bezier only), **Roll**
+(3D, degrees) and **Width** (metres), and a Delete button. Edits of one field in a row (a drag in the panel) merge into one undo step. A `Spline.points` list with an
+entry that has no position, or more than 1024 entries, is not edited here (the panel says so): fix it in the Inspector.
+
 ## Cells panel
 
 View > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works

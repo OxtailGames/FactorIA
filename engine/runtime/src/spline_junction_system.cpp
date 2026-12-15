@@ -40,7 +40,9 @@ struct SplineJunctionSystem {
         return nullptr;
     }
 
-    static void append(std::string& key, const void* data, std::size_t n) { key.append(static_cast<const char*>(data), n); }
+    static void append(std::string& key, const void* data, std::size_t n) {
+        key.append(static_cast<const char*>(data), n);
+    }
 
     // Everything the surface depends on, as bytes: compared with the last look, so a world that does not change costs a few lookups.
     static std::string key_of(const World& world, Entity owner, const std::vector<Member>& members) {
@@ -93,12 +95,18 @@ struct SplineJunctionSystem {
             const Entity e = world.find(id);
             const std::string at = "/arms/" + std::to_string(i);
             if (e.is_null() || !alive(world, e))
-                return std::format("SplineJunction{}/spline: there is no entity '{}' (hint: use the id or name of the entity with the Spline)", at, id);
+                return std::format("SplineJunction{}/spline: there is no entity '{}' (hint: use the id or name of the "
+                                   "entity with the Spline)",
+                                   at, id);
             const Spline* sp = world.get<Spline>(e);
             if (!sp)
-                return std::format("SplineJunction{}/spline: '{}' has no Spline component (hint: add one, or name another entity)", at, id);
+                return std::format(
+                    "SplineJunction{}/spline: '{}' has no Spline component (hint: add one, or name another entity)", at,
+                    id);
             if (sp->closed)
-                return std::format("SplineJunction{}/spline: '{}' is a closed loop and has no ends (hint: open it, or split it with a second spline)", at, id);
+                return std::format("SplineJunction{}/spline: '{}' is a closed loop and has no ends (hint: open it, or "
+                                   "split it with a second spline)",
+                                   at, id);
             Member m;
             m.spline = e;
             m.atEnd = a["end"].get<std::string>() == "end";
@@ -121,9 +129,13 @@ struct SplineJunctionSystem {
             }
             return;
         }
-        const std::string key = key_of(world, st.owner, members) + sj.arms.dump() + "|" + object_to_json(*World::type_of_or_null<SplineJunction>(), &sj).dump();
-        if (key == st.key && st.error.empty() && !st.child.is_null() && alive(world, st.child) && world.meshes().find(st.meshId)) return;
-        if (key == st.key && !st.error.empty()) return;  // the same data failed the same way: not tried again until something changes
+        const std::string key = key_of(world, st.owner, members) + sj.arms.dump() + "|" +
+                                object_to_json(*World::type_of_or_null<SplineJunction>(), &sj).dump();
+        if (key == st.key && st.error.empty() && !st.child.is_null() && alive(world, st.child) &&
+            world.meshes().find(st.meshId))
+            return;
+        if (key == st.key && !st.error.empty())
+            return;  // the same data failed the same way: not tried again until something changes
         st.key = key;
 
         // ---- the ends of the roads
@@ -149,7 +161,9 @@ struct SplineJunctionSystem {
                         lo = std::min(lo, p.x);
                         hi = std::max(hi, p.x);
                     }
-                    const double scale = opts.value().extrude.useWidth ? double(end.width) / double(opts.value().extrude.referenceWidth) : 1.0;
+                    const double scale = opts.value().extrude.useWidth
+                                             ? double(end.width) / double(opts.value().extrude.referenceWidth)
+                                             : 1.0;
                     half = 0.5 * double(hi - lo) * scale;
                 }
             }
@@ -170,8 +184,10 @@ struct SplineJunctionSystem {
             fail(world, cache, st, "SplineJunction: " + err);
             return;
         }
-        if (!alive(world, st.child)) st.child = new_proxy_entity(world, "SplineJunction", st.owner);
-        else if (world.parent(st.child) != st.owner) world.set_parent(st.child, st.owner);
+        if (!alive(world, st.child))
+            st.child = new_proxy_entity(world, "SplineJunction", st.owner);
+        else if (world.parent(st.child) != st.owner)
+            world.set_parent(st.child, st.owner);
         MeshRenderer& mr = world.add<MeshRenderer>(st.child);
         mr.mesh = st.meshId;
         const SplineMesh* first = mesh_of(world, members[0].spline);
@@ -180,7 +196,7 @@ struct SplineJunctionSystem {
         mr.color = sj.color;
         mr.castShadows = sj.castShadows;
         world.bump_revision(st.child);
-        if (sj.collider) {
+        if (sj.collider && World::type_of_or_null<RigidBody3D>() && World::type_of_or_null<Collider3D>()) {
             err = put_mesh(world, st.colliderMeshId, collision_input(r.mesh));
             if (!err.empty()) {
                 fail(world, cache, st, "SplineJunction collider: " + err);
@@ -201,7 +217,8 @@ struct SplineJunctionSystem {
         }
 
         st.trims.clear();
-        for (std::size_t i = 0; i < members.size(); ++i) st.trims.push_back({members[i].spline, members[i].atEnd, r.arms[i].trim});
+        for (std::size_t i = 0; i < members.size(); ++i)
+            st.trims.push_back({members[i].spline, members[i].atEnd, r.arms[i].trim});
         st.vertices = r.mesh.vertex_count();
         st.triangles = r.mesh.triangle_count();
         ++st.rebuilds;
@@ -211,7 +228,8 @@ struct SplineJunctionSystem {
 
 void update_spline_junctions(World& world, SplineMeshCache& cache) {
     const TypeInfo* type = World::type_of_or_null<SplineJunction>();
-    if (!type) return;
+    if (!type || !World::type_of_or_null<MeshRenderer>())
+        return;  // not in this player (the playable profile has no 3D meshes)
     if (cache.junctions_.empty() && world.count(type) == 0) return;
 
     for (std::size_t i = 0; i < cache.junctions_.size();) {

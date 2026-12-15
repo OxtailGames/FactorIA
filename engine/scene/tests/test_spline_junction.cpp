@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 
+#include "fa/core/features.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/model_spline.h"
 #include "fa/scene/serialize.h"
@@ -22,10 +23,13 @@ SplinePoint pt(float x, float y, float z, float width = 6.0f) {
     return p;
 }
 SplineCurve line(Vec3 a, Vec3 b, float width = 6.0f) {
-    return build_spline_curve({pt(a.x, a.y, a.z, width), pt(b.x, b.y, b.z, width)}, false, SplineSpace::Space3D, Vec3{0, 1, 0});
+    return build_spline_curve({pt(a.x, a.y, a.z, width), pt(b.x, b.y, b.z, width)}, false, SplineSpace::Space3D,
+                              Vec3{0, 1, 0});
 }
 
-Vec3 vpos(const MeshData& m, std::size_t i) { return {m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]}; }
+Vec3 vpos(const MeshData& m, std::size_t i) {
+    return {m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]};
+}
 
 bool has_vertex(const MeshData& m, Vec3 p, float tol = 1e-4f) {
     for (std::size_t i = 0; i < m.vertex_count(); ++i)
@@ -84,7 +88,9 @@ std::vector<std::pair<Vec3, Vec3>> boundary(const MeshData& m) {
 
 bool has_edge(const std::vector<std::pair<Vec3, Vec3>>& edges, Vec3 a, Vec3 b, float tol = 1e-4f) {
     for (const auto& e : edges)
-        if ((length(e.first - a) <= tol && length(e.second - b) <= tol) || (length(e.first - b) <= tol && length(e.second - a) <= tol)) return true;
+        if ((length(e.first - a) <= tol && length(e.second - b) <= tol) ||
+            (length(e.first - b) <= tol && length(e.second - a) <= tol))
+            return true;
     return false;
 }
 
@@ -101,7 +107,8 @@ void check_junction(Net& net, double expectedTrim) {
     for (float f : j.mesh.positions) REQUIRE(std::isfinite(f));
     double area = 0;
     for (std::size_t t = 0; t + 2 < j.mesh.indices.size(); t += 3) {
-        const Vec3 a = vpos(j.mesh, j.mesh.indices[t]), b = vpos(j.mesh, j.mesh.indices[t + 1]), c = vpos(j.mesh, j.mesh.indices[t + 2]);
+        const Vec3 a = vpos(j.mesh, j.mesh.indices[t]), b = vpos(j.mesh, j.mesh.indices[t + 1]),
+                   c = vpos(j.mesh, j.mesh.indices[t + 2]);
         const Vec3 g = cross(b - a, c - a);
         CHECK(g.y >= -1e-6f);
         area += 0.5 * double(g.y);
@@ -120,7 +127,8 @@ void check_junction(Net& net, double expectedTrim) {
 
 }  // namespace
 
-TEST_CASE("spline junction: a T is watertight with its trimmed roads and each road is cut by half the width plus the radius") {
+TEST_CASE("spline junction: a T is watertight with its trimmed roads and each road is cut by half the width plus the "
+          "radius") {
     Net net;
     net.add({-1, 0, 0});
     net.add({1, 0, 0});
@@ -154,7 +162,8 @@ TEST_CASE("spline junction: an X, a Y and a bend") {
     for (const auto& a : r.value().arms) CHECK(a.trim == doctest::Approx(1.732 + 1.155).epsilon(1e-2));
 }
 
-TEST_CASE("spline junction: two straight roads leave a surface of minTrim on each side, and sharp corners need no radius") {
+TEST_CASE(
+    "spline junction: two straight roads leave a surface of minTrim on each side, and sharp corners need no radius") {
     Net net;
     net.add({-1, 0, 0});
     net.add({1, 0, 0});
@@ -229,6 +238,7 @@ TEST_CASE("spline junction: errors say what is wrong and what to do") {
 }
 
 TEST_CASE("spline junction: the component is reflected, round trips and its problems carry a pointer") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no SplineJunction (it draws a 3D mesh)
     ensure_builtin_components();
     const TypeInfo* t = TypeRegistry::global().find("SplineJunction");
     REQUIRE(t != nullptr);

@@ -34,24 +34,27 @@ inline constexpr int kSplineJunctionMaxArms = 6;
 struct SplineJunctionArm {
     const SplineCurve* curve = nullptr;  // the road's centreline (spline local space)
     bool atEnd = false;                  // the road meets the junction at the END of its curve (false: at its start)
-    float halfWidth = 2.0f;              // half the width of the road's surface at that end, in the spline's local units
-    Mat4 toJunction;                     // the spline's local space -> the junction's space (identity by default)
+    float halfWidth = 2.0f;  // half the width of the road's surface at that end, in the spline's local units
+    Mat4 toJunction;         // the spline's local space -> the junction's space (identity by default)
 };
 
 struct SplineJunctionOptions {
     float cornerRadius = 2.0f;  // metres: the radius of the rounded corners (0 = sharp corners)
     int cornerSegments = 6;     // lines per rounded corner, 1..32
-    float minTrim = 0.25f;      // metres: a road is cut back at least this far (so two straight roads still leave a surface)
-    float maxGap = 0.5f;        // metres: the most the road ends may be apart from the centre (spline.connect puts them together)
-    float uScale = 1.0f;        // UV in metres: planar, u along the first arm's right, v along its direction, times these
+    float minTrim =
+        0.25f;  // metres: a road is cut back at least this far (so two straight roads still leave a surface)
+    float maxGap =
+        0.5f;  // metres: the most the road ends may be apart from the centre (spline.connect puts them together)
+    float uScale = 1.0f;  // UV in metres: planar, u along the first arm's right, v along its direction, times these
     float vScale = 1.0f;
 };
 
 struct SplineJunctionArmResult {
     double trim = 0.0;      // metres along the road's curve to cut away at its junction end (curve units)
     double distance = 0.0;  // the distance along the curve where the road now ends (length - trim, or trim)
-    Vec3 mouthA{};          // the two edge points of the cut end, junction space: A on the counter-clockwise side seen from above
-    Vec3 mouthB{};          // and B on the clockwise side. They are vertices of the junction mesh.
+    Vec3
+        mouthA{};  // the two edge points of the cut end, junction space: A on the counter-clockwise side seen from above
+    Vec3 mouthB{};  // and B on the clockwise side. They are vertices of the junction mesh.
 };
 
 struct SplineJunctionResult {
@@ -64,7 +67,8 @@ struct SplineJunctionResult {
 // Builds the junction. Errors teach: fewer than 2 or more than 6 arms, a missing curve, a road end farther than maxGap from the others (it
 // names the arm and says to run spline.connect), two arms that leave in the same direction, a road shorter than the trim it needs (it says how
 // long the trim is and what to lower: cornerRadius, or the width), NaN.
-Result<SplineJunctionResult> spline_junction(const std::vector<SplineJunctionArm>& arms, const SplineJunctionOptions& options);
+Result<SplineJunctionResult> spline_junction(const std::vector<SplineJunctionArm>& arms,
+                                             const SplineJunctionOptions& options);
 
 // ---- the component -------------------------------------------------------------------------------------------------------------------
 

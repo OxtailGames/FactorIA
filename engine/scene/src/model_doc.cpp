@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_game_ready.h"
 
@@ -294,6 +295,88 @@ std::vector<ModelOpInfo> build_ops() {
              boolean("cap", "Close the first and last section with a flat face (loops only).", true),
              number("creaseAngle", "Degrees: edges turning more than this stay hard, smaller ones are shaded smooth.",
                     50, 0, 180)}));
+    }
+
+    {
+        ModelFieldInfo footprint = list_field(
+            "footprint", "points2",
+            "The outline of the building seen from above, [x, z] points in metres (the XZ plane, y is up), at least 3 "
+            "and "
+            "at most 64, in order round it, clockwise or anticlockwise. Edge k runs from point k to point k + 1 (the "
+            "last "
+            "to the first). A simple outline: no edge crosses or touches another. Keep 180 degree points out.",
+            3, kBuildingMaxFootprint, -kMaxSize, kMaxSize);
+        ModelFieldInfo roof = choice(
+            "roof",
+            "\"flat\" (a slab with a parapet), \"gabled\" (two slopes meeting at a ridge along the longer side) or "
+            "\"shed\" (one slope, falling towards the first of the longest walls). Gabled and shed are built on a "
+            "rectangle (4 square corners, any turn); any other footprint gets a flat roof and a warning.",
+            {"flat", "gabled", "shed"}, "gabled");
+        auto part_material = [](const char* slot) {
+            return field(std::string(slot) + "Material", "string",
+                         std::string("A key of the document's `materials` for the `") + slot +
+                             "` part. Left out: the node's own `material`.");
+        };
+        ops.push_back(prim(
+            "building",
+            "A building from its footprint: walls of real thickness with window and door openings cut through them "
+            "(reveals included), a glass pane recessed in each window, a door leaf, window sills, floors with their "
+            "heights, and a flat, gabled or shed roof. The footprint is in metres on the ground (y = 0) with the walls "
+            "rising along +Y. The result has the parts `wall`, `roof`, `window`, `door` and `trim` (sills and the "
+            "coping "
+            "of a parapet), uvs in metres (a texture tiles at world scale), and the walls and the inside are one "
+            "closed "
+            "shell. The same document gives the same building: `seed` only picks which windows are left blind. Put the "
+            "numbers in knobs (floors, floorHeight, roof, roofPitch, windowSpacing, seed) and model.variants draws "
+            "buildings from them. It is a primitive: `align` places it vertically (the footprint's own x and z stay).",
+            {footprint,
+             integer("floors", "Storeys.", 2, 1, kBuildingMaxFloors),
+             number("floorHeight",
+                    "Height of one storey in metres, floor to floor. The ground floor has a 0.2 m slab, the ceiling "
+                    "under the roof another 0.2 m.",
+                    3, 2.2, 8),
+             number("wallThickness", "Thickness of the walls in metres.", 0.3, 0.05, 2),
+             roof,
+             number("roofPitch", "Slope of a gabled or shed roof in degrees.", 30, 1, 75),
+             number(
+                 "roofOverhang",
+                 "How far a gabled or shed roof reaches past the walls on every side, in metres. 0 sits flush on the "
+                 "walls.",
+                 0.4, 0, 5),
+             number("parapet", "Height of the wall round a flat roof, in metres. 0: no parapet.", 0.3, 0, 3),
+             number("windowWidth", "Width of a window in metres. 0: no windows.", 1.2, 0, 10),
+             number("windowHeight", "Height of a window in metres.", 1.4, 0.1, 10),
+             number("sillHeight",
+                    "Height of the bottom of the windows above the floor of their storey, in metres (the ground floor "
+                    "is the top of its 0.2 m slab).",
+                    0.9, 0.2, 10),
+             number(
+                 "windowSpacing",
+                 "Distance from the centre of one window to the next along a wall, in metres, at least `windowWidth` "
+                 "+ 0.2. The windows of a wall form one group centred on it, 0.3 m of wall is left at each corner, "
+                 "and a wall that cannot hold one window has none.",
+                 2.4, 0.2, 100),
+             integer("door",
+                     "The wall with the door on the ground floor: edge k runs from footprint point k to point k + 1, "
+                     "numbered as you wrote the points. -1: no door. The door is centred on the wall and a window that "
+                     "would touch it is left out.",
+                     0, -1, kBuildingMaxFootprint - 1),
+             number("doorWidth", "Width of the door in metres.", 1, 0.3, 5),
+             number("doorHeight", "Height of the door in metres, above a 5 cm threshold.", 2.1, 0.5, 8),
+             number("blindChance",
+                    "Share of the windows (0 to 1) that stay plain wall with only their sill, picked by `seed`: it "
+                    "breaks the regularity of a facade.",
+                    0.1, 0, 1),
+             boolean(
+                 "floorSlabs",
+                 "Add a slab of 15 cm inside at every upper floor (a separate closed solid, 2 cm inside the walls).",
+                 false),
+             integer("seed", "Picks the blind windows. The same seed gives the same building.", 1, 0, 2147483647),
+             part_material("wall"),
+             part_material("roof"),
+             part_material("window"),
+             part_material("door"),
+             part_material("trim")}));
     }
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
@@ -1202,7 +1285,41 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
     if (n.op == "assign_faces" && !p.contains("toPart") && !p.contains("toMaterial"))
         r.err(at, "assign_faces changes nothing without `toPart` or `toMaterial`",
               "Say where the faces go, e.g. \"toPart\": \"lid\" or \"toMaterial\": \"glass\".");
-    for (const char* key : {"newMaterial", "toMaterial"})
+    if (n.op == "building") {
+        const Json& fp = p["footprint"];
+        std::vector<Vec2> pts;
+        for (const Json& pt : fp) pts.push_back({pt[0].get<float>(), pt[1].get<float>()});
+        if (Error e = model_building_footprint_problem(pts); !e.message.empty())
+            r.err(at + "/footprint", e.message, e.hint);
+        if (num("windowWidth") > 0 && num("windowSpacing") < num("windowWidth") + 0.2 - 1e-9)
+            r.err(at + "/windowSpacing",
+                  std::format("windowSpacing {} is less than windowWidth {} plus 0.2: the windows would touch",
+                              num_text(num("windowSpacing")), num_text(num("windowWidth"))),
+                  "Raise `windowSpacing` to at least " + num_text(num("windowWidth") + 0.2) +
+                      ", or narrow the windows.");
+        const double storey = num("floorHeight") - 0.45;
+        if (num("sillHeight") + num("windowHeight") > storey + 1e-9)
+            r.err(at + "/windowHeight",
+                  std::format(
+                      "a window from {} m to {} m does not fit in a storey of {} m (0.25 m of wall stays above it, "
+                      "and the ground floor starts at 0.2 m)",
+                      num_text(num("sillHeight")), num_text(num("sillHeight") + num("windowHeight")),
+                      num_text(num("floorHeight"))),
+                  "Lower `windowHeight` or `sillHeight` (together at most " + num_text(storey) +
+                      "), or raise `floorHeight`.");
+        if (num("doorHeight") + 0.05 > num("floorHeight") - 0.5 + 1e-9)
+            r.err(at + "/doorHeight",
+                  std::format("a door of {} m does not fit in a ground floor of {} m", num_text(num("doorHeight")),
+                              num_text(num("floorHeight"))),
+                  "Lower `doorHeight` to at most " + num_text(num("floorHeight") - 0.55) + ", or raise `floorHeight`.");
+        if (p["door"].get<int>() >= int(pts.size()))
+            r.err(at + "/door",
+                  std::format("door {} is not an edge of the footprint (it has {} edges, 0 to {})",
+                              p["door"].get<int>(), pts.size(), pts.size() - 1),
+                  "Edge k runs from footprint point k to point k + 1. Use -1 for no door.");
+    }
+    for (const char* key : {"newMaterial", "toMaterial", "wallMaterial", "roofMaterial", "windowMaterial",
+                            "doorMaterial", "trimMaterial"})
         if (p.contains(key)) {
             const std::string m = p[key].get<std::string>();
             if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())

@@ -1108,6 +1108,10 @@ Json model_generate_lods_command(const std::string& projectDir, const Json& a) {
 
 }  // namespace
 
+Json create_model_document(const std::string& projectDir, const Json& args) {
+    return model_create_command(projectDir, args);
+}
+
 ModelKnobValues model_knobs_arg(const char* command, const Json& a) {
     if (!a.contains("knobs") || a["knobs"].is_null()) return {};
     auto values = model_knob_values_from_json(a["knobs"], "/knobs");
@@ -1146,7 +1150,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         info.description =
             "A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: "
             "primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, "
-            "lathe, sweep, loft), groups, "
+            "lathe, sweep, loft, building), groups, "
             "modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, "
             "subdivide, solidify, bend and more: the catalog lists them), "
             "edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, "
@@ -1563,6 +1567,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             return model_game_ready_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
+    register_building_commands(registry, projectDir);
     // Capabilities (capability.h): the documents and the .glb files they bake to are project files; info and select only look.
     using namespace capability_sets;
     declare_command_capabilities(registry,

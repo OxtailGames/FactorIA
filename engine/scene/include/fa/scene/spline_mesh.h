@@ -23,8 +23,10 @@ enum class SplineMeshRepeatMode : std::int32_t { Bend, Place };
 enum class SplineMeshCollider : std::int32_t { None, Mesh, Pieces, Segments };
 enum class SplineMeshWidth : std::int32_t { Auto, On, Off };
 
-inline constexpr int kSplineMeshMaxPieces = 64;  // SplineMesh collider "pieces": at most this many convex pieces per component
-inline constexpr int kSplineMeshMaxSegments = 128;  // collider "segments": at most this many mesh colliders per component
+inline constexpr int kSplineMeshMaxPieces =
+    64;  // SplineMesh collider "pieces": at most this many convex pieces per component
+inline constexpr int kSplineMeshMaxSegments =
+    128;  // collider "segments": at most this many mesh colliders per component
 
 struct SplineMesh {
     bool enabled = true;
@@ -32,10 +34,11 @@ struct SplineMesh {
     SplineMeshKind kind = SplineMeshKind::Extrude;
 
     // ---- extrude
-    std::string profile = "road";           // a preset of spline_mesh_profile_names()
-    Json profilePoints = Json::array();     // [[x, y], ...] in metres; not empty = replaces the preset
-    bool closedProfile = false;             // custom profile only: the outline is a solid
-    SplineMeshWidth useWidth = SplineMeshWidth::Auto;  // scale the profile by the spline's width: auto = presets road and path
+    std::string profile = "road";        // a preset of spline_mesh_profile_names()
+    Json profilePoints = Json::array();  // [[x, y], ...] in metres; not empty = replaces the preset
+    bool closedProfile = false;          // custom profile only: the outline is a solid
+    SplineMeshWidth useWidth =
+        SplineMeshWidth::Auto;  // scale the profile by the spline's width: auto = presets road and path
     float referenceWidth = 4.0f;
     bool caps = true;
     bool flipFaces = false;
@@ -84,7 +87,7 @@ struct SplineMeshProfile {
     std::string name;
     std::vector<Vec2> points;
     bool closed = false;
-    std::string what;  // one line for the doc string
+    std::string what;           // one line for the doc string
     bool followsWidth = false;  // useWidth "auto" turns the width on for it (the ribbons)
 };
 const std::vector<SplineMeshProfile>& spline_mesh_profiles();

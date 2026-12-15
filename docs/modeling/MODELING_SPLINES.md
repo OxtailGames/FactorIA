@@ -7,7 +7,8 @@
 A `SplineMesh` component turns a `Spline` into geometry that lives in the scene: a road, a path, a rail, a wall, a fence, a pipe, a row of
 posts, a hanging cable. The mesh is made when the scene runs (in the game and in the editor) and again whenever the spline or the component
 is edited, so moving a point in the editor moves the road with its collider. The scene file keeps the spline and the settings, not the
-vertices.
+vertices. `SplineMesh` is a 3D mesh component: a player built without 3D meshes (the playable profile) refuses a scene that names it, and without 3D
+physics a `collider` is ignored and only the mesh is made.
 
 ```json
 {"id": "road", "components": {
@@ -61,7 +62,7 @@ on every machine, and `jitterYaw` and `jitterScale` need `place`. The piece need
 have them.
 
 **Cable.** Each cable hangs between two anchors, the spline's points or one every `everyMetres`. `sag` is how far the lowest point hangs
-below the straight line in metres, or a fraction of the span with `sagIsRatio`. `cableShape` is `catenary` (a hanging chain) or `parabola`.
+below the straight line in metres, or a fraction of the span with `sagIsRatio`. `cableShape` is `catenary` (a hanging chain) or `parabola`: the middle of the span hangs exactly `sag` below the chord in both (for a level span that is the lowest point; the catenary is scaled to hang that far). The curves use only `+ - * /`, `sqrt` and the engine's deterministic `cosh`, so two builds are byte-identical.
 
 ### Colliders (`collider`)
 
@@ -70,13 +71,21 @@ below the straight line in metres, or a fraction of the span with `sagIsRatio`. 
 | `none` (default) | No physics. |
 | `mesh` | A static body with a mesh collider of the whole mesh: exact, and a static body only. |
 | `pieces` | One static body with a convex collider for each `pieceLength` metres of the spline, as children of the mesh. |
+| `segments` | One static body with an exact (concave) mesh collider for each `pieceLength` metres of the spline, as children of the mesh: a road with kerbs, a bridge, a cable. |
 
 At most 64 convex pieces are made: a longer spline gets longer pieces (`pieceLength` is raised). A piece is cut by the distance along the
 spline of each triangle's vertices, so a hairpin whose two legs lie close together is cut leg by leg. A repeat or an extrusion gives the
 distances exactly; a cable falls back to a search for the nearest point of the curve, which is slower on a long cable and can pick the wrong
 leg where the curve doubles back.
 
-A scene holds 256 procedural meshes: one per `SplineMesh`, two with `mesh`, and one for each convex piece. The error says so when it is full.
+`segments` makes at most 128 bodies (a longer spline gets longer segments). Every triangle goes to the segment of the mean distance of its
+three vertices, so a triangle is in exactly one. A segment whose triangles did not change in an edit keeps its mesh and is not rebuilt (the
+mesh version of the others grows), so editing the end of a long road leaves the rest alone. The physics only looks at the bodies near a
+moving body, so many small bodies cost less than one huge mesh. A cable gets its segments the same way (distances by the nearest-point
+search, as for `pieces`). There is one collider per N metres (`pieceLength`); one per span of a cable is `pieceLength` set to the span.
+Changing `collider` between `pieces` and `segments` removes the bodies of the old kind first.
+
+A scene holds 256 procedural meshes: one per `SplineMesh`, two with `mesh`, and one for each convex piece or segment. The error says so when it is full.
 
 ### When it is made again
 
@@ -86,9 +95,10 @@ the `SplineMesh` really differs from the last build: moving the entity or editin
 change does no work. A C++ caller that writes a `Spline` through a reference calls `World::bump_revision` as for any edit.
 
 The same mesh id is updated (its version grows), so nothing that holds the id breaks and physics keeps its bodies. A build that fails (a
-spline with no length, a `piece` that cannot be read, too many vertices) keeps the last good mesh, logs the message once and tries again at
-the next edit. A `piece` file that changed on disk is read again at the next rebuild; a change of the file alone does not start one, so touch
-a field.
+spline with no length, a `piece` that cannot be read, too many vertices) keeps the last good mesh, logs the message once and is not run again
+until the entity or the spline is edited. The one exception: when `piece` is a `"mesh:N"` that is not in the store yet (a script makes it
+after the scene loaded), the build is tried again as soon as that mesh exists. A `piece` file that changed on disk is read again at the next
+rebuild; a change of the file alone does not start one, so touch a field.
 
 **In the editor.** While you drag a point the render mesh follows every change; the colliders are rebuilt at most about five times a second
 (every 12 frames, counted in frames, not read from a clock) and once more as soon as the edits stop. In the game the colliders are made with
@@ -101,3 +111,26 @@ released once the entities are gone. Loading another scene removes everything wi
 
 The kernels are plain C++ over the spline's table. A 2 km road (about 2000 vertices, with a mesh collider) is rebuilt in about a
 millisecond on a laptop; the runtime test "a loop, a range and a 2 km road" prints the measure for it and for a 2 km wall with convex pieces.
+
+### Junctions (`SplineJunction`)
+
+A road that ends where other roads end needs a surface where they meet. A `SplineJunction` is a component on its own entity that names 2 to 6
+road ends in `arms`, a JSON array of `{"spline": "<id or name>", "end": "start" | "end", "width": metres?}`. The engine
+
+- builds one flat surface (a mesh under the junction's entity, never saved, in the junction's space) with a rounded corner (`cornerRadius`,
+  default 2 m, `cornerSegments` per corner) between each pair of neighbouring roads;
+- cuts every `SplineMesh` on the named splines back so it ends where the corner starts, for a road of half width `h` meeting another at the angle
+  `phi` this is `h` plus `R / tan(phi / 2)` for a right angle (a T of 6 m roads and radius 2: 5 m), at least `minTrim`; the mesh the road makes
+  and its colliders stop there, and a kerb on the same spline is cut too.
+
+The half width of a road is the `width` of the arm, or else the profile of its `SplineMesh` times the width of the spline, or else half the
+spline width. The edge points of the cut end are the same points as the junction's mouth, so the junction and the roads share vertices (at 1e-4
+m) and there is no crack. The ends must be within `maxGap` metres (default 0.5) of one another: `spline.connect` puts them there. Two roads that
+leave in the same direction, a road shorter than its cut, or a surface that would have no area are reported with the field to change, and then
+the junction has no surface and the roads are not cut. Turn `enabled` off or destroy the junction and the roads are whole again.
+
+`material` and `texture` default to those of the first road's `SplineMesh`; `collider` adds a static mesh collider of the surface. The
+junction is made again when a member spline, a member `SplineMesh` or the junction changes. The maths uses `+ - * / sqrt` and the engine's
+deterministic trigonometry, so the same input gives the same bytes.
+
+`spline.connect` ("Commands" in [SPLINES.md](../SPLINES.md)) moves the ends to one point and adds the component.

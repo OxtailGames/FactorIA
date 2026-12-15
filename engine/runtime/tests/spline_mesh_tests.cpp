@@ -27,7 +27,8 @@ namespace {
 Json line_points(int n, float spacing, float y = 0.0f, float zig = 0.0f) {
     Json pts = Json::array();
     for (int i = 0; i < n; ++i)
-        pts.push_back(Json{{"position", Json::array({spacing * float(i), y, (i % 2) ? zig : 0.0f})}, {"mode", "smooth"}});
+        pts.push_back(
+            Json{{"position", Json::array({spacing * float(i), y, (i % 2) ? zig : 0.0f})}, {"mode", "smooth"}});
     return pts;
 }
 
@@ -199,7 +200,8 @@ TEST_CASE("spline mesh: collider \"mesh\" is a static body on the road that foll
     CHECK(s.ground_y(20.0f) == -1000.0f);
 }
 
-TEST_CASE("spline mesh: collider \"pieces\" are convex children, refreshed in place and trimmed when the road shortens") {
+TEST_CASE(
+    "spline mesh: collider \"pieces\" are convex children, refreshed in place and trimmed when the road shortens") {
     Sim s;
     SplineMesh sm;
     sm.profile = "wall";
@@ -261,7 +263,8 @@ TEST_CASE("spline mesh: a long road has at most kSplineMeshMaxPieces convex piec
     CHECK(s.world.meshes().size() <= kMaxProceduralMeshes);
 }
 
-TEST_CASE("spline mesh: destroying the spline, removing the component or switching it off removes the child and the meshes") {
+TEST_CASE(
+    "spline mesh: destroying the spline, removing the component or switching it off removes the child and the meshes") {
     SplineMesh pieces;
     pieces.profile = "wall";
     pieces.collider = SplineMeshCollider::Pieces;
@@ -348,7 +351,8 @@ TEST_CASE("spline mesh: repeat with a piece (a mesh of the store) in both modes,
             in.normals.insert(in.normals.end(), {0.0f, 1.0f, 0.0f});
             in.uvs.insert(in.uvs.end(), {float(xi), 0.5f * float(zi)});
         }
-    for (std::uint32_t i = 0; i < 2; ++i) in.indices.insert(in.indices.end(), {i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3});
+    for (std::uint32_t i = 0; i < 2; ++i)
+        in.indices.insert(in.indices.end(), {i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3});
     in.hasIndices = true;
     auto piece = s.world.meshes().create(in);
     REQUIRE(piece.ok());
@@ -438,7 +442,8 @@ TEST_CASE("spline mesh: a loop, a range and a 2 km road (the time to rebuild it 
     Json ring = Json::array();
     for (int i = 0; i < 12; ++i) {
         const double a = 6.283185307179586 * i / 12.0;
-        ring.push_back(Json{{"position", Json::array({30.0 * std::cos(a), 0.0, 30.0 * std::sin(a)})}, {"mode", "smooth"}});
+        ring.push_back(
+            Json{{"position", Json::array({30.0 * std::cos(a), 0.0, 30.0 * std::sin(a)})}, {"mode", "smooth"}});
     }
     SplineMesh wall;
     wall.profile = "wall";
@@ -475,7 +480,8 @@ TEST_CASE("spline mesh: a loop, a range and a 2 km road (the time to rebuild it 
     const auto t2 = std::chrono::steady_clock::now();
     big.tick(true);  // in the edit view: the render mesh only
     const double editView = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count();
-    std::printf("[spline mesh] 2 km road (%zu vertices, %zu triangles): first build + physics sync %.1f ms, edit (render + mesh collider + sync) "
+    std::printf("[spline mesh] 2 km road (%zu vertices, %zu triangles): first build + physics sync %.1f ms, edit "
+                "(render + mesh collider + sync) "
                 "%.1f ms, edit in the edit view (render mesh only) %.1f ms; state says %.1f ms\n",
                 verts, big.state(road).triangles, first, edit, editView, big.state(road).lastBuildMs);
     // the same 2 km as a wall with convex pieces (at most kSplineMeshMaxPieces of them)
@@ -492,7 +498,8 @@ TEST_CASE("spline mesh: a loop, a range and a 2 km road (the time to rebuild it 
     const auto t4 = std::chrono::steady_clock::now();
     wall2.settle();
     const double wallEdit = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t4).count();
-    std::printf("[spline mesh] 2 km wall (%zu vertices) with %zu convex pieces: first build + physics sync %.1f ms, edit %.1f ms\n",
+    std::printf("[spline mesh] 2 km wall (%zu vertices) with %zu convex pieces: first build + physics sync %.1f ms, "
+                "edit %.1f ms\n",
                 wall2.state(wallRoad).vertices, wall2.state(wallRoad).pieceEntities.size(), wallFirst, wallEdit);
     CHECK(wall2.state(wallRoad).pieceEntities.size() <= std::size_t(kSplineMeshMaxPieces));
     // a safety net far above any machine's speed, not a budget
@@ -527,7 +534,8 @@ const char* kPost = R"({"format":"factoria.model/1","nodes":[{"op":"box","size":
 
 }  // namespace
 
-TEST_CASE("spline mesh: through the engine - the mesh follows a command, is never saved, a model file is a piece, a new scene clears it") {
+TEST_CASE("spline mesh: through the engine - the mesh follows a command, is never saved, a model file is a piece, a "
+          "new scene clears it") {
     const stdfs::path dir = fs::make_temp_dir("fa_splinemesh_test").value();
     struct Cleanup {
         stdfs::path dir;
@@ -578,12 +586,14 @@ TEST_CASE("spline mesh: through the engine - the mesh follows a command, is neve
     CHECK(w.meshes().find(roadMesh)->version == 1);
 
     // an edit through the command: the mesh is rebuilt in place and the collider follows
-    auto r = e.commands().call("scene.set_component",
-                               Json{{"id", "road"},
-                                    {"component", "Spline"},
-                                    {"fields", Json{{"points", Json::array({Json{{"position", Json::array({0, 0, 0})}, {"mode", "smooth"}},
-                                                                            Json{{"position", Json::array({20, 3, 0})}, {"mode", "smooth"}},
-                                                                            Json{{"position", Json::array({40, 0, 0})}, {"mode", "smooth"}}})}}}});
+    auto r = e.commands().call(
+        "scene.set_component",
+        Json{{"id", "road"},
+             {"component", "Spline"},
+             {"fields",
+              Json{{"points", Json::array({Json{{"position", Json::array({0, 0, 0})}, {"mode", "smooth"}},
+                                           Json{{"position", Json::array({20, 3, 0})}, {"mode", "smooth"}},
+                                           Json{{"position", Json::array({40, 0, 0})}, {"mode", "smooth"}}})}}}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     e.step(2);
     CHECK(w.get<MeshRenderer>(roadChild)->mesh == roadMesh);
@@ -594,7 +604,8 @@ TEST_CASE("spline mesh: through the engine - the mesh follows a command, is neve
         CHECK(hit->point.y == doctest::Approx(3.0f).epsilon(0.02));
     }
     // and through the component
-    r = e.commands().call("scene.set_component", Json{{"id", "road"}, {"component", "SplineMesh"}, {"fields", Json{{"profile", "wall"}}}});
+    r = e.commands().call("scene.set_component",
+                          Json{{"id", "road"}, {"component", "SplineMesh"}, {"fields", Json{{"profile", "wall"}}}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     e.step(2);
     CHECK(w.meshes().find(roadMesh)->version == 3);
@@ -615,4 +626,62 @@ TEST_CASE("spline mesh: through the engine - the mesh follows a command, is neve
     const Entity road2 = w.find_by_id("road");
     REQUIRE(w.children(road2).size() == 1);
     CHECK(w.meshes().find(w.get<MeshRenderer>(w.children(road2)[0])->mesh) != nullptr);
+}
+
+TEST_CASE("spline mesh: a repeat piece that a script makes later is picked up when it exists, and a failed build is "
+          "not run every frame") {
+    Sim s;
+    // a dummy mesh, so the next id is predictable: the store counts up
+    MeshInput in;
+    in.positions = {-0.1f, 0, 0, 0.1f, 0, 0, -0.1f, 0, 1, 0.1f, 0, 1};
+    in.normals = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+    in.uvs = {0, 0, 1, 0, 0, 1, 1, 1};
+    in.indices = {0, 2, 1, 1, 2, 3};
+    in.hasIndices = true;
+    auto first = s.world.meshes().create(in);
+    REQUIRE(first.ok());
+    const std::string later = "mesh:" + std::to_string(std::stoi(first->substr(5)) + 1);
+    REQUIRE(s.world.meshes().find(later) == nullptr);
+
+    SplineMesh sm;
+    sm.kind = SplineMeshKind::Repeat;
+    sm.piece = later;
+    sm.fit = SplineRepeatFit::Stretch;
+    const Entity e = s.road(line_points(2, 10.0f), sm, "later");
+    s.settle();
+    CHECK_FALSE(s.state(e).error.empty());
+    CHECK(s.state(e).rebuilds == 0);
+    // frames go by with nothing made: still failed, still one message, no mesh
+    for (int i = 0; i < 5; ++i) s.settle();
+    CHECK(s.state(e).rebuilds == 0);
+    CHECK(s.state(e).meshId.empty());
+
+    auto made = s.world.meshes().create(in);
+    REQUIRE(made.ok());
+    REQUIRE(*made == later);
+    s.settle();  // nobody touched the entity: the piece appearing is enough
+    CHECK(s.state(e).error.empty());
+    CHECK(s.state(e).rebuilds == 1);
+    CHECK_FALSE(s.state(e).meshId.empty());
+    s.settle();
+    CHECK(s.state(e).rebuilds == 1);  // and it is quiet again
+}
+
+TEST_CASE("spline mesh: a cable's collider pieces start at the beginning of the cable whatever rangeStart says") {
+    Sim s;
+    SplineMesh cable;
+    cable.kind = SplineMeshKind::Cable;
+    cable.sag = 0.5f;
+    cable.radius = 0.05f;
+    cable.collider = SplineMeshCollider::Pieces;
+    cable.pieceLength = 5.0f;
+    cable.rangeStart = 15.0f;  // a cable hangs between the anchors of the whole spline and ignores the range
+    const Entity wire = s.road(line_points(2, 40.0f, 6.0f), cable, "wire");
+    s.settle();
+    const auto& st = s.state(wire);
+    REQUIRE(st.error.empty());
+    REQUIRE(st.pieceMeshIds.size() >= 6);
+    float lo = 1e9f;
+    for (const std::string& id : st.pieceMeshIds) lo = std::min(lo, s.world.meshes().find(id)->data.bmin.x);
+    CHECK(lo < 1.0f);  // the first piece is at the start of the cable, not 15 m along
 }
