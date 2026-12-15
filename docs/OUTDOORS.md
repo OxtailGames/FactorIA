@@ -178,7 +178,8 @@ What reads it (the multiplier is a field of each component):
   not the gusts. The cloud offset is the wind times the game time, so changing `wind` or `cloudWind` while the game runs
   makes the clouds jump to where the new wind would have carried them: set the wind before the scene starts, or change
   it between scenes.
-- **Water2D** does not read the wind.
+- **Water2D** does not read the wind. **Water** (3D) does: an ocean with a negative `windSpeed` or `windDirection` reads
+  the steady wind (no gusts) times its `sceneWind` ("Water", below).
 
 Reduce Motion: only `SpriteFx` changes (it drops the gusts and the sway and keeps the steady lean); foliage, particles
 and spring bones blow as usual.
@@ -583,7 +584,55 @@ the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay
 - For an AI or a script: `editor.timeofday.preview {"time": 21.5}` shows that hour (and opens the section),
   `editor.timeofday.stop` ends the preview.
 
+## Water
+
+`Water` (category 3D, needs the 3D mesh feature) is a body of water: a lake or pond (`shape` `plane`), a model (`mesh`), a
+river along a `Spline` (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y); a plane
+is `size` metres around the entity, turned by its yaw and stretched by its scale (pitch and roll are ignored: water is
+level). `Buoyancy` (category 3D, needs 3D physics) marks what floats; the system that floats it is not in the engine yet,
+it is data. The code is `fa/scene/water.h`; it has no renderer and no physics in it.
+
+Everything that reads the water (`water.sample` now, the water renderer and the buoyancy system to come) uses one wave
+model, so a boat will float on the waves the player sees. The surface is a sum of
+Gerstner waves: up to 32, each with a direction, wavelength, amplitude, steepness and phase. A wave moves a point sideways
+as well as up, so crests are pointed and troughs flat; `choppiness` (0..1) is how much, and 1 is the edge where a crest
+folds over. The speed of a wave is the deep-water one, `sqrt(g L / 2 pi)`. Waves live in world space (two lakes side by
+side have the same waves), do not travel with a river's current, and repeat exactly every hour of game time.
+
+- **Lakes, ponds and rivers** (`plane`, `mesh`, `spline`): `waveCount` (1..8) waves around `waveDirection`, the main one
+  `waveHeight` high (crest to trough) and `waveLength` long, the others shorter and lower, turned up to 55 degrees away.
+  `seed` picks the directions, lengths and phases: the same seed gives the same waves on every machine, and the first waves
+  do not change when `waveCount` does. A wave cannot be steeper than a quarter of its length: a taller one is cut (and the
+  scene load says so).
+- **The ocean**: `oceanWaveCount` (4..32) waves with wavelengths from 1 m to 1 km whose heights follow the wind's spectrum
+  (JONSWAP; Pierson-Moskowitz on a long `fetch`, in km). `windSpeed` and `windDirection` set the wind; a NEGATIVE value reads
+  the scene wind (`SceneSettings.wind`, which Weather drives) times `sceneWind`, so the sea rises with a storm; a calm scene
+  gives a flat sea. The wavelengths and phases do not depend on the wind, so a changing wind changes heights smoothly.
+  `swellHeight`, `swellDirection` and `swellLength` add long regular waves that ignore the wind (2 of the waves).
+- **Rivers** follow the `Spline` of the entity `spline`: the water covers a strip as wide as the curve times `widthScale`,
+  at the height of the curve, and flows along it at `flowSpeed` m/s (negative = against it). A `plane` or `mesh` flows along
+  `waveDirection` at `flowSpeed`; the ocean has no current.
+- **`mesh`** covers the footprint of a model as a plane at the entity's height. The scene module cannot read models, so a
+  host that can (the renderer) tells `WaterCache::meshBounds` the bounds; without them the water covers `size`.
+- **Look** (`shallowColor`, `deepColor`, `absorption`, `clarity`, `foamColor`, `shoreFoamWidth`, `foamAmount`, `refraction`,
+  `reflection`, `caustics`, `underwaterColor`, `underwaterFogDensity`, `ripples`, `castShadows`, `receiveShadows`,
+  `whitecaps`) is data for the water renderer. Nothing draws a `Water` yet.
+
+`water.sample {"position": [x, y, z]}` (read-only) answers `{covered, height, depth, normal, flow, water}` at the engine
+clock: `height` is the world y of the surface (waves included), `depth` is `height - y` (positive = under water), `flow`
+is `[x, z]` in m/s and `water` the id of the entity. Where several `Water` cover the point, the lowest surface above it
+wins (the water it is in), else the highest below it. Nothing covers it: `covered` is false and the rest null. From C++:
+`water_sample_at(world, position, cache)`; a caller that asks many times a step keeps one `WaterCache`.
+
+The same waves run on the GPU: `pack_water_waves` writes the set as a fixed array of `vec4` (header `(count, flow.x,
+flow.z, level)`, then two `vec4` per wave) and `engine/render/shaders/water_waves.glsl` evaluates the same sum from it
+(a test keeps both in step). Everything is `fa::det` maths and integer random numbers, so a replay is bit-identical.
+
 ## Not here yet
+
+The water renderer (surface, refraction, reflections, caustics, the underwater look, shore foam), the ocean's detail
+and level of detail, the system that floats a `Buoyancy` body and the ripples, and the river tools of the editor: `Water`
+and `Buoyancy` are the data and the wave model, `water.sample` the query.
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them) and
 the editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not

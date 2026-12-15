@@ -21,6 +21,7 @@
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
+#include "fa/scene/water.h"
 #include "fa/scene/tilemap.h"
 #include "serialize_internal.h"
 
@@ -788,6 +789,8 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         if (const SplineMesh* sm = world_.get<SplineMesh>(e)) world_problems("SplineMesh", spline_mesh_problems(*sm));
         if (const SplineJunction* sj = world_.get<SplineJunction>(e))
             world_problems("SplineJunction", spline_junction_problems(*sj));
+        if (const Water* wa = world_.get<Water>(e)) world_problems("Water", water_problems(*wa));
+        if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));
         if (const Camera* cam = world_.get<Camera>(e)) {
