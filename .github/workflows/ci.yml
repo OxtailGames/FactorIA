@@ -1886,7 +1886,7 @@ jobs:
 
       - name: Install Ninja and ccache
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Retries=3 || echo "::warning::apt-get update failed for some repository"
           sudo apt-get install -y ninja-build ccache
 
       - name: Restore ccache
