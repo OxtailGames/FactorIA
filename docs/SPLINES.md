@@ -6,6 +6,12 @@ The maths lives in `fa/scene/spline.h`; everything is deterministic (no clock, n
 give the same bits on every platform and a replay stays in sync. The meshes built along a spline (roads, fences, cables,
 repeated pieces) are in [modeling/MODELING_SPLINES.md](modeling/MODELING_SPLINES.md).
 
+In the small player of a playable ad (`factoria export --platform playable`) the `Spline` and the `SplineFollower` work as
+here (a path in a 2D game), and `spline.info`, `spline.sample` and `spline.nearest` too. The 3D parts are not in it: the
+`SplineMesh` and the `SplineJunction` (roads, fences, cables, junctions), `spline.connect`, the buildings and the model
+operations behind them, and a Spline that shapes a `Terrain`. The export warns about the components and commands of a project
+that use them; the full web player (`--platform web`) has them all.
+
 ## The `Spline` component
 
 | Field | Meaning |

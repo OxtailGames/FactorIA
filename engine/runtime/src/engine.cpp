@@ -743,8 +743,9 @@ void Engine::Impl::settle_visuals(bool stepped) {
     // The layers of a CharacterAppearance take the frame the animators just settled; once per frame the kit and the recoloured
     // pictures are looked at again.
     update_character_appearance(world, &characterAppearance, true);
-    update_spline_meshes(world, splineMeshes,
-                         cfg.editorMode && paused);  // the meshes along splines follow an edit at once
+    // The meshes along splines follow an edit at once. A SplineMesh and a SplineJunction are Mesh3D components: the small player
+    // never reaches the model evaluator behind them.
+    if (player_features().has(Feature::Mesh3D)) update_spline_meshes(world, splineMeshes, cfg.editorMode && paused);
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
@@ -944,8 +945,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
-    terrain_splines_refresh(
-        world);  // a Spline that shapes a Terrain moved or changed: its modifier applies again (M110)
+    // A Spline that shapes a Terrain moved or changed: its modifier applies again (M110). No Terrain without Feature::Terrain.
+    if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
     // "reduce motion" for the actions that start this frame (fa/scene/feel.h).
     feel_begin_frame(world, dt, scripts.system_reduce_motion());
@@ -956,8 +957,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
-        update_spline_meshes(world, splineMeshes,
-                             false);  // a SplineMesh edited since the last step: its mesh and colliders now
+        // A SplineMesh edited since the last step: its mesh and colliders now.
+        if (player_features().has(Feature::Mesh3D)) update_spline_meshes(world, splineMeshes, false);
         {
             ProfSystemScope prof(ProfSystem::Physics);
             physics.sync(world);  // entities spawned since the last step get bodies before scripts query physics
@@ -1939,8 +1940,8 @@ void Engine::frame(double dt) {
         jobs::run_main_thread_tasks();
         I.audio.service();  // the sounds a paused game (or the editor) still plays keep their streams decoded
         I.world.interp().clear_poses();  // a paused game (and the editor's pause / step) shows the real pose
-        terrain_splines_refresh(
-            I.world);  // the editor edits splines and terrains while paused: the ground follows them
+        // The editor edits splines and terrains while paused: the ground follows them.
+        if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;
