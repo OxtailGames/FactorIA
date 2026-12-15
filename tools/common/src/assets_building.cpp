@@ -10,6 +10,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "assets_internal.h"
@@ -32,12 +34,12 @@ namespace {
 Json prop(const char* type, const std::string& what) { return Json::object({{"type", type}, {"description", what}}); }
 
 // The document's field and its default, read from the catalog, so the command and the operation never disagree.
-const ModelFieldInfo& building_field(const std::string& key) {
+const ModelFieldInfo& building_field(std::string_view key) {
     for (const ModelOpInfo& op : model_ops())
         if (op.op == "building")
             for (const ModelFieldInfo& f : op.fields)
                 if (f.key == key) return f;
-    fail("internal", "the catalog has no building field '" + key + "'.", "Report this as an engine bug.");
+    fail("internal", "the catalog has no building field '" + std::string(key) + "'.", "Report this as an engine bug.");
 }
 
 double field_default(const std::string& key) {
