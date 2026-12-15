@@ -1,4 +1,4 @@
-// The graphics presets of the engine (M76, docs/UPSCALING.md "Graphics presets"): game.graphics, graphics.preset and graphics.detect.
+// The graphics presets of the engine (M76, docs/UPSCALING_PRESETS.md "Graphics presets"): game.graphics, graphics.preset and graphics.detect.
 //
 // A preset is a quality layer of the renderer (fa/render/graphics_preset.h): limits on what the scene asks for, plus the upscaler setting.
 // The scene, its components and the project file are never written; `custom` takes the layer away and puts the upscaler back that the

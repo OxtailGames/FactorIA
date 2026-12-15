@@ -1,4 +1,4 @@
-// The graphics quality presets of M76 (docs/UPSCALING.md, "Graphics presets"): Low, Medium, High, Ultra, and "custom" for the
+// The graphics quality presets of M76 (docs/UPSCALING_PRESETS.md, "Graphics presets"): Low, Medium, High, Ultra, and "custom" for the
 // game's own look.
 //
 // A preset is a QUALITY LAYER of the engine, not a change of the scene: every knob below is a LIMIT the renderer applies to what the

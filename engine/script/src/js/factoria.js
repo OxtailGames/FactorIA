@@ -2704,7 +2704,7 @@
     // a phone or a tablet }. Headless runs and tests always read
     // { formFactor: "desktop", gpuBackend: "headless", memoryGB: 8, tier: "high", steamDeck: false, handheld: false } (tests change it with game.setDevice).
     get device() { return Object.freeze(N.deviceInfo()); },
-    // The graphics presets (M76, docs/UPSCALING.md "Graphics presets"): preset() reads the current one, preset("high") applies it (low,
+    // The graphics presets (M76, docs/UPSCALING_PRESETS.md "Graphics presets"): preset() reads the current one, preset("high") applies it (low,
     // medium, high, ultra, custom) and returns what changed; detect() measures the GPU with a short off-screen benchmark and returns the
     // preset it suggests, changing nothing. A wrong name throws with a "did you mean".
     get graphics() { return graphicsApi; },

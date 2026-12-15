@@ -6849,7 +6849,7 @@ Reads or applies a graphics preset (low, medium, high, ultra, custom): a quality
 
 Capabilities: read, state
 
-A preset is a set of limits on what the scene, its cameras' PostProcess and its lights ask for (shadows, ambient occlusion, reflections, depth of field, motion blur, fog, level of detail, foliage, terrain, 2D lighting, global illumination) plus the upscaler. A limit only lowers; nothing is written into the scene or factoria.json. `custom` is no layer: the game looks as its author made it. With `name` it applies that preset; with no argument it reads the current one. Returns {preset, previous, changed, changes: [{knob, from, to}], limits, capped: [{knob, wanted, effective, reason}], upscaler, headless}. Example: graphics.preset {"name":"high"} With no argument it only reads and changes nothing (the command is not marked read-only because it also writes). The table of each preset: docs/UPSCALING.md, "Graphics presets".
+A preset is a set of limits on what the scene, its cameras' PostProcess and its lights ask for (shadows, ambient occlusion, reflections, depth of field, motion blur, fog, level of detail, foliage, terrain, 2D lighting, global illumination) plus the upscaler. A limit only lowers; nothing is written into the scene or factoria.json. `custom` is no layer: the game looks as its author made it. With `name` it applies that preset; with no argument it reads the current one. Returns {preset, previous, changed, changes: [{knob, from, to}], limits, capped: [{knob, wanted, effective, reason}], upscaler, headless}. Example: graphics.preset {"name":"high"} With no argument it only reads and changes nothing (the command is not marked read-only because it also writes). The table of each preset: docs/UPSCALING_PRESETS.md, "Graphics presets".
 
 A limit only lowers: a scene that asks for 2 cascades under a limit of 4 still draws 2, and the simulation never reads a preset. The presets also write the upscaler (mode auto, a quality; ultra none); `custom` puts back the one the game had before the first preset, and a render.upscaler or window.upscaler change while a preset is on applies at once and becomes what `custom` brings back (its keys over the setting from before the preset). Knobs the GPU cannot draw are capped (render.supports says which) and `capped` names each with the reason; `limits` is the layer in force after the caps (a limit at its largest value means no limit), `changes` the limits and the upscaler that differ from before. `headless` is true when the engine runs without graphics: the preset is remembered, nothing is drawn and no GPU cap was looked at. The default preset of a game is factoria.json "render": {"graphicsPreset": "high"}; the engine does not remember the player's choice (keep it with storage.set(); graphics.detect suggests one for a first run). Errors: `invalid_argument` for an unknown name (with a "did you mean") or argument; nothing changes. The same is game.graphics.preset() in scripts.
 
@@ -10406,7 +10406,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING.md, "Graphics presets" and "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -16714,7 +16714,7 @@ declare module "factoria" {
   }
 
   /**
-   * A graphics preset (M76, docs/UPSCALING.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
+   * A graphics preset (M76, docs/UPSCALING_PRESETS.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
    * @since 0.36.0
    */
   export type GraphicsPresetName = "low" | "medium" | "high" | "ultra" | "custom";
@@ -16732,7 +16732,7 @@ declare module "factoria" {
   export type GraphicsDetection = { preset: GraphicsPresetName; reason: string; gpu: { backend: string; name: string; vendor: string; driver: string; memoryMB: number; unifiedMemory: boolean; software: boolean }; benchmark: { ran: boolean; why?: string; samples: number; width: number; height: number }; device: { tier: string; formFactor: string; handheld: boolean } };
 
   /**
-   * The graphics presets (game.graphics, M76, docs/UPSCALING.md "Graphics presets").
+   * The graphics presets (game.graphics, M76, docs/UPSCALING_PRESETS.md "Graphics presets").
    * @since 0.36.0
    */
   export interface GraphicsAPI {
@@ -17926,7 +17926,7 @@ declare module "factoria" {
      */
     readonly device: Readonly<{ formFactor: "desktop" | "phone" | "tablet"; gpuBackend: string; memoryGB: number; tier: "low" | "medium" | "high"; steamDeck: boolean; handheld: boolean }>;
     /**
-     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING.md, "Graphics presets").
+     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING_PRESETS.md, "Graphics presets").
      * @since 0.36.0
      */
     readonly graphics: GraphicsAPI;

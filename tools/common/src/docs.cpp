@@ -433,6 +433,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"upscaling-vendors",
          "DLSS, XeSS and FSR 3.1: where the SDKs are looked for, the Streamline runtime, fallbacks, NVIDIA's terms.",
          aud({kGameAi})},
+        {"upscaling-presets",
+         "Graphics presets (low, medium, high, ultra): the limits of each, graphics.preset, game.graphics, the menu "
+         "rows.",
+         aud({kGameAi})},
         {"latency",
          "Low latency (render.latency): AMD Anti-Lag 2, Intel XeLL, the engine's own pacing, the input-to-present "
          "readout.",

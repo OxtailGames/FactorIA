@@ -52,7 +52,7 @@ The settings are read from `factoria.json` at the start and changed while the ga
 
 ## Graphics presets, the editor and the menu kit
 
-The graphics preset (`render.graphicsPreset`, the command `graphics.preset`; [UPSCALING.md](UPSCALING.md), "Graphics presets") caps ray
+The graphics preset (`render.graphicsPreset`, the command `graphics.preset`; [UPSCALING_PRESETS.md](UPSCALING_PRESETS.md), "Graphics presets") caps ray
 tracing like it caps the other costly effects: it only lowers what the project asks for and **never turns ray tracing on**. A project
 with `render.rayTracing.enabled` false traces nothing at any preset.
 

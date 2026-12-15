@@ -1,4 +1,4 @@
-// What the GPU is and how fast it draws (M76, docs/UPSCALING.md, "Graphics presets"): the data `graphics.detect` answers and the
+// What the GPU is and how fast it draws (M76, docs/UPSCALING_PRESETS.md, "Graphics presets"): the data `graphics.detect` answers and the
 // graphics preset it suggests.
 //
 // Renderer::gpu_info() asks the graphics API of the renderer's device about the adapter (OpenGL: glGetString; D3D11: the DXGI
