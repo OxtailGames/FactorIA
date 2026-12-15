@@ -4798,7 +4798,7 @@ NATIVE(overlapSphere) {
         ctx, I->host->physics().overlap_sphere3d(W, c, static_cast<float>(arg_num(ctx, argc, argv, 3)),
                                                  static_cast<std::int32_t>(arg_num(ctx, argc, argv, 4, -1))));
 }
-NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity, entity, x, y, z)
+NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity|3 torque, entity, x, y, z)
     SETUP;
     int kind = static_cast<int>(arg_num(ctx, argc, argv, 0));
     Entity e;
@@ -4811,6 +4811,8 @@ NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity, entity, x, y, z)
         ph.apply_impulse(W, e, v);
     else if (kind == 1)
         ph.apply_force(W, e, v);
+    else if (kind == 3)
+        ph.apply_torque(W, e, v);
     else {
         ph.set_velocity(W, e, v);
         // keep the mirrored component field in sync so the next physics step does not overwrite it
@@ -4818,6 +4820,19 @@ NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity, entity, x, y, z)
         if (feature_on(player_features(), Feature::Physics3D))
             if (auto* rb3 = W.get<RigidBody3D>(e)) rb3->velocity = v;
     }
+    return JS_UNDEFINED;
+}
+
+NATIVE(physicsForceAt) {  // (entity, fx, fy, fz, px, py, pz)
+    SETUP;
+    Entity e;
+    JSValue exc = JS_UNDEFINED;
+    if (!need_entity(I, ctx, argc > 0 ? argv[0] : JS_UNDEFINED, e, exc)) return exc;
+    Vec3 f{static_cast<float>(arg_num(ctx, argc, argv, 1)), static_cast<float>(arg_num(ctx, argc, argv, 2)),
+           static_cast<float>(arg_num(ctx, argc, argv, 3))};
+    Vec3 p{static_cast<float>(arg_num(ctx, argc, argv, 4)), static_cast<float>(arg_num(ctx, argc, argv, 5)),
+           static_cast<float>(arg_num(ctx, argc, argv, 6))};
+    I->host->physics().apply_force_at_point(W, e, f, p);
     return JS_UNDEFINED;
 }
 
@@ -6773,6 +6788,7 @@ const Reg kRegs[] = {
     R(overlapCircle, 4),
     R(overlapBox, 5),
     R(physicsApply, 5),
+    R(physicsForceAt, 7),
     R(cameraMain, 0),
     R(cameraAll, 0),
     R(cameraAt, 2),

@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "fa/core/det_math.h"
+#include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/gltf_mesh.h"
 
@@ -34,6 +36,7 @@ BuoyancySystem::BuoyancySystem() {
 void BuoyancySystem::clear() {
     cache_.clear();
     bounds_.clear();
+    floating_ = 0;
 }
 
 WaterCache& BuoyancySystem::cache(const World& world) {
@@ -41,8 +44,10 @@ WaterCache& BuoyancySystem::cache(const World& world) {
     return cache_;
 }
 
-// The local bounds of a model: a "mesh:N" a script made, or a .glb/.gltf of the project (read once, kept until clear(); a file edited
-// while the scene runs is seen again on the next scene load). The scene module cannot read files, so the host does it here.
+// The local bounds of a model: a "mesh:N" a script made, or a .glb/.gltf of the project. A file is read once from the min/max of its
+// POSITION accessors (no mesh is built, so the first step that meets it does not stall) and kept until clear(). A file that cannot be read
+// warns ONCE and is not remembered as lost: it is looked at again (a stat, at most every kRetryTicks updates) and read again when its
+// modification time changes, as the spline meshes do. The scene module cannot read files, so the host does it here.
 bool BuoyancySystem::bounds_of(const std::string& path, Vec3& lo, Vec3& hi) {
     if (path.empty()) return false;
     if (MeshStore::is_id(path)) {
@@ -53,26 +58,64 @@ bool BuoyancySystem::bounds_of(const std::string& path, Vec3& lo, Vec3& hi) {
         return true;
     }
     auto it = bounds_.find(path);
-    if (it == bounds_.end()) {
-        std::optional<std::pair<Vec3, Vec3>> found;
-        std::string lower = path;
-        std::transform(lower.begin(), lower.end(), lower.begin(),
-                       [](unsigned char c) { return char(std::tolower(c)); });
-        if (lower.ends_with(".glb") || lower.ends_with(".gltf")) {
-            auto g = read_gltf_mesh(path, world_ ? world_->import_limits() : ImportLimits{});
-            if (g.ok() && !g.value().data.positions.empty())
-                found = std::make_pair(g.value().data.bmin, g.value().data.bmax);
+    if (it != bounds_.end()) {
+        Bounds& b = it->second;
+        if (b.found) {
+            lo = b.lo;
+            hi = b.hi;
+            return true;
         }
-        it = bounds_.emplace(path, found).first;
+        if (tick_ - b.checked < kRetryTicks) return false;
+        b.checked = tick_;
+        if (fs::modified_time(path) == b.mtime) return false;  // still the file that failed
     }
-    if (!it->second) return false;
-    lo = it->second->first;
-    hi = it->second->second;
+    Bounds b;
+    b.checked = tick_;
+    b.mtime = fs::modified_time(path);
+    b.warned = it != bounds_.end() && it->second.warned;
+    std::string lower = path;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (lower.ends_with(".glb") || lower.ends_with(".gltf")) {
+        const ImportLimits limits = world_ ? world_->import_limits() : ImportLimits{};
+        auto g = read_gltf_bounds(path, limits);
+        if (g.ok()) {
+            b.found = true;
+            b.lo = g.value().lo;
+            b.hi = g.value().hi;
+        } else {
+            auto full = read_gltf_mesh(path, limits);  // a file whose accessors have no min/max
+            if (full.ok() && !full.value().data.positions.empty()) {
+                b.found = true;
+                b.lo = full.value().data.bmin;
+                b.hi = full.value().data.bmax;
+            } else {
+                if (!b.warned)
+                    FA_WARN("physics",
+                            "Buoyancy: the model '{}' cannot be used to float: {}. {} (it is read again when the file "
+                            "changes)",
+                            path, full.ok() ? "it has no triangles" : full.error().message,
+                            full.ok() ? "Give a .glb/.gltf with a triangle mesh." : full.error().hint);
+                b.warned = true;
+            }
+        }
+    } else {
+        if (!b.warned)
+            FA_WARN("physics",
+                    "Buoyancy: '{}' is not a model the buoyancy can measure. Use a .glb/.gltf of the project or a "
+                    "\"mesh:N\".",
+                    path);
+        b.warned = true;
+    }
+    it = bounds_.insert_or_assign(path, b).first;
+    if (!it->second.found) return false;
+    lo = it->second.lo;
+    hi = it->second.hi;
     return true;
 }
 
 void BuoyancySystem::update(World& world, Physics& physics, double dt) {
     floating_ = 0;
+    ++tick_;
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
     std::vector<Entity> bodies;
     world.each<Buoyancy>([&](Entity e, Buoyancy&) { bodies.push_back(e); });
@@ -80,8 +123,7 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
     std::sort(bodies.begin(), bodies.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });  // a stable order
     cache(world);
     const World& cw = world;
-    if (cw.entities_with<Water>().empty())
-        return;  // water_sample_at lists the waters on every call: not once per point of every body
+    if (!cw.any<Water>()) return;  // water_sample_at lists the waters on every call: not once per point of every body
     const float fdt = float(dt);
     const float g = length(cw.settings().gravity3D);
     if (!(g > 0.0f) || !std::isfinite(g)) return;  // no gravity, nothing to hold up
@@ -215,8 +257,10 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
         }
         const float kAng = std::min(bu->angularDrag * submerged, maxK);
         if (kAng > 0.0f && rb->angularVelocity != Vec3{}) {
-            // Spin in the body's own axes, against the inertia of its bounding box: the torque is exactly the one that removes
-            // kAng * dt of the spin, whatever the shape (so a long thin boat is as stable as a cube).
+            // Spin in the body's own axes, against the inertia of a solid box of the body's bounding box (a stand-in: the solver's
+            // own inertia is not exposed, and a box is within a factor of two of a capsule or sphere): the torque removes
+            // about kAng * dt of the spin whatever the shape, so a long thin boat is as stable as a cube. The step that drags is
+            // capped by kBuoyancyMaxDragStep, so a wrong inertia can slow the spin down, never reverse it.
             const Vec3 a0 = ax / sx, a1 = ay / sy, a2 = az / sz;
             const Vec3 w = rb->angularVelocity * kDegToRad;
             const Vec3 wl{dot(w, a0), dot(w, a1), dot(w, a2)};

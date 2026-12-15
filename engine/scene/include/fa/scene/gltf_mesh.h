@@ -46,4 +46,13 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& lim
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
                                       const ImportLimits& limits = {});
 
+// The bounding box of the model (every mesh node placed by its world transform, like read_gltf_mesh) from the min/max of the POSITION
+// accessors, with no buffer read and no mesh built: cheap enough for a fixed step. An error when a POSITION accessor has no min/max (the
+// spec requires them) or the file has no triangles: the caller then falls back to read_gltf_mesh.
+struct GltfBounds {
+    Vec3 lo{};
+    Vec3 hi{};
+};
+Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits& limits = {});
+
 }  // namespace fa
