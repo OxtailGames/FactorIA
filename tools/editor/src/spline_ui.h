@@ -15,10 +15,15 @@
 namespace fa::editor {
 
 struct SplineUi {
-    bool editing = true;  // the tool owns the viewport clicks while the panel is open and a Spline is selected (P gives them back)
-    int selected = -1;    // the picked point of the selected spline (-1: none)
-    SplineHit hover;      // what the mouse is over (this frame)
-    std::string note;     // why the selected spline cannot be edited here (shown in the panel), empty when it can
+    bool editing =
+        true;  // the tool owns the viewport clicks while the panel is open and a Spline is selected (P gives them back)
+    int selected = -1;       // the picked point of the spline `selectedId` (-1: none)
+    std::string selectedId;  // the entity id `selected` belongs to
+    SplineHit hover;         // what the mouse is over (this frame)
+    std::string note;        // why the selected spline cannot be edited here (shown in the panel), empty when it can
+
+    // The picked point index belongs to one spline: another entity (or none) has no picked point until one is picked.
+    void select_owner(const std::string& id) { spline_select_owner(selected, selectedId, id); }
 
     // The drag of a point or a tangent handle: ONE undo entry (every write has the same key).
     struct Drag {

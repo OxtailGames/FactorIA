@@ -1161,9 +1161,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where "
             "it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: "
             "vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles "
-            "and bounds of every part. With no argument it returns the catalog: every operation and field, its "
-            "range, "
-            "default and doc string. Example: {\"path\":\"assets/models/door.model.json\"}" FA_COMMAND_DETAILS
+            "and bounds of every part. Example: {\"path\":\"assets/models/door.model.json\"}" FA_COMMAND_DETAILS
+            "With no argument it returns the catalog: every operation and field, its range, default and doc string. "
             "A document with `knobs` (named, documented settings that node params refer to with {\"$knob\": "
             "\"name\"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and "
             "the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and "

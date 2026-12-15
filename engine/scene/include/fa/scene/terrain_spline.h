@@ -125,8 +125,14 @@ struct TerrainSplineState {
     // modifier first writes it, and `pristine` takes its value then.
     std::vector<std::uint64_t> touchedH, touchedS;
     int touchedHSide = 0, touchedSSide = 0;
-    std::string
-        problem;  // why the last re-apply was refused (the 256 MB budget), empty when it worked; the refresh tries again
+    std::string problem;  // why the last re-apply was refused (the 256 MB budget), empty when it worked
+    // What the refused refresh looked at (the revisions and matrices of the splines and the terrain that had changed, the modifiers that
+    // were gone, the modifiers and the bytes kept): while it is the same the refresh does not plan again, so a refusal costs one
+    // check, not one per frame. A modifier added or removed, or any of those changing, tries again.
+    bool refused = false;
+    std::uint64_t refusedKey = 0;
+    std::uint32_t refusals =
+        0;  // the refreshes the budget refused (they are counted once per change, the skipped frames are not)
 };
 
 // What an apply, a remove or a dry run did.
@@ -157,7 +163,7 @@ Result<TerrainSplineReport> terrain_spline_apply(World& world, Entity terrain, E
 Result<TerrainSplineReport> terrain_spline_remove(World& world, Entity terrain, Entity spline);
 // Applies again every modifier whose spline or terrain changed since it was applied (entity revision or world matrix); a modifier whose
 // spline is gone (no entity has its id any more) is removed. Returns the number of terrains it wrote. Cheap when nothing changed: no curve
-// is built. A re-apply the 256 MB budget refuses changes nothing and is tried again on the next call (`TerrainSplineState::problem`).
+// is built. A re-apply the 256 MB budget refuses changes nothing and is tried again only when a spline, a matrix, the modifiers or the bytes kept differ from what the refusal saw (`TerrainSplineState::problem`).
 int terrain_splines_refresh(World& world);
 
 // ---- foliage ----

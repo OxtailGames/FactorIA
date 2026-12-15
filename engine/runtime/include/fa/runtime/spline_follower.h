@@ -24,7 +24,7 @@
 namespace fa {
 
 // What the follower system and the spline.* commands keep between calls (never serialized): the built curve of every spline entity
-// they used (a curve at the maximum size is about 21 MB: built once per World::entity_revision of the entity, never copied) and
+// they used (a curve at the maximum size is about 23 MB: built once per World::entity_revision of the entity, never copied) and
 // the followers seen so far.
 class SplineRuntime {
 public:

@@ -8,6 +8,7 @@
 #include <map>
 
 #include "fa/core/det_math.h"
+#include "fa/core/log.h"
 #include "fa/scene/model_kernel.h"
 
 namespace fa {
@@ -328,6 +329,26 @@ Result<MeshData> spline_extrude(const SplineCurve& curve, const SplineExtrudeOpt
         }
     if (caps) {
         const std::vector<std::uint32_t> tri = triangulate_polygon(pr.pts, {});
+        // The triangles must cover exactly the outline's area: an outline that crosses itself or folds back on itself ends the ear
+        // clipping with triangles left out (or made up), and the cap would have a hole in it. Say so instead of staying silent.
+        double outline = 0.0, covered = 0.0;
+        for (std::size_t k = 0; k < pr.pts.size(); ++k) {
+            const Vec2 a = pr.pts[k], b = pr.pts[(k + 1) % pr.pts.size()];
+            outline += double(a.x) * double(b.y) - double(b.x) * double(a.y);
+        }
+        outline = std::fabs(outline) * 0.5;
+        for (std::size_t t = 0; t + 2 < tri.size(); t += 3) {
+            const Vec2 a = pr.pts[tri[t]], b = pr.pts[tri[t + 1]], c = pr.pts[tri[t + 2]];
+            covered += std::fabs(double(b.x - a.x) * double(c.y - a.y) - double(c.x - a.x) * double(b.y - a.y)) * 0.5;
+        }
+        if (std::fabs(covered - outline) > 1e-3 * std::max(covered, outline) + 1e-9)
+            FA_WARN("spline",
+                    "the caps of the extrusion cover {:.4f} m2 but the closed profile ({} points) encloses {:.4f} m2: "
+                    "its outline "
+                    "crosses itself or folds back on itself, so the caps are only partly filled or overlap. Make the "
+                    "profile a "
+                    "simple outline (no crossing edges) or turn `caps` off.",
+                    covered, pr.pts.size(), outline);
         for (int end = 0; end < 2; ++end) {
             const std::size_t j = end == 0 ? 0 : R - 1;
             const SplineSample& s = samples[j];
@@ -391,7 +412,9 @@ Result<MeshData> spline_repeat(const SplineCurve& curve, const MeshData& piece, 
     float amin = piece.positions[std::size_t(ia)], amax = amin;
     for (std::size_t v = 0; v < pv; ++v) {
         const float a = piece.positions[v * 3 + std::size_t(ia)];
-        if (!finite(a)) return make_error("the piece has a NaN or infinite position", "Fix the piece's mesh.");
+        if (!finite(a) || !finite(piece.positions[v * 3 + std::size_t(is)]) ||
+            !finite(piece.positions[v * 3 + std::size_t(iu)]))
+            return make_error("the piece has a NaN or infinite position", "Fix the piece's mesh.");
         amin = std::min(amin, a);
         amax = std::max(amax, a);
     }
@@ -646,16 +669,16 @@ Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions
             pts.push_back(cable_at(a, b, sag, o.shape, k, g, float(double(j) / double(rings - 1))));
         std::vector<float> arc(rings, 0.0f);
         for (std::size_t j = 1; j < rings; ++j) arc[j] = arc[j - 1] + length(pts[j] - pts[j - 1]);
-        std::vector<Vec3> tan(rings), nor(rings), bin(rings);
+        std::vector<Vec3> tangents(rings), nor(rings), bin(rings);
         for (std::size_t j = 0; j < rings; ++j)
-            tan[j] = unit_or(pts[std::min(j + 1, rings - 1)] - pts[j == 0 ? 0 : j - 1], Vec3{1, 0, 0});
-        Vec3 ref = cross(tan[0], g);
-        if (length(ref) < 1e-3f) ref = std::fabs(tan[0].x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
-        Vec3 nn = unit_or(cross(unit_or(ref, Vec3{0, 0, 1}), tan[0]), Vec3{0, 1, 0});
+            tangents[j] = unit_or(pts[std::min(j + 1, rings - 1)] - pts[j == 0 ? 0 : j - 1], Vec3{1, 0, 0});
+        Vec3 ref = cross(tangents[0], g);
+        if (length(ref) < 1e-3f) ref = std::fabs(tangents[0].x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
+        Vec3 nn = unit_or(cross(unit_or(ref, Vec3{0, 0, 1}), tangents[0]), Vec3{0, 1, 0});
         for (std::size_t j = 0; j < rings; ++j) {
-            nn = unit_or(nn - tan[j] * dot(nn, tan[j]), nn);
+            nn = unit_or(nn - tangents[j] * dot(nn, tangents[j]), nn);
             nor[j] = nn;
-            bin[j] = cross(tan[j], nn);
+            bin[j] = cross(tangents[j], nn);
         }
         const std::uint32_t base = std::uint32_t(pos.size() / 3);
         for (std::size_t j = 0; j < rings; ++j)
@@ -676,7 +699,7 @@ Result<MeshData> spline_cable(const SplineCurve& curve, const SplineCableOptions
         if (o.endCaps)
             for (int end = 0; end < 2; ++end) {
                 const std::size_t j = end == 0 ? 0 : rings - 1;
-                const Vec3 nrmCap = tan[j] * (end == 0 ? -1.0f : 1.0f);
+                const Vec3 nrmCap = tangents[j] * (end == 0 ? -1.0f : 1.0f);
                 const std::uint32_t cbase = std::uint32_t(pos.size() / 3);
                 push3(pos, pts[j]);
                 push3(nrm, nrmCap);

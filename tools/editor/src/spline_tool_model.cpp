@@ -112,7 +112,8 @@ SplineScreen spline_screen_layout(const SplineCurve& c, const SplinePolyline& po
     s.curveDistance = poly.distance;
     s.points.resize(c.points.size());
     s.pointOk.resize(c.points.size());
-    for (std::size_t i = 0; i < c.points.size(); ++i) s.pointOk[i] = proj(flat(c.points[i].position, c.twoD), s.points[i]) ? 1 : 0;
+    for (std::size_t i = 0; i < c.points.size(); ++i)
+        s.pointOk[i] = proj(flat(c.points[i].position, c.twoD), s.points[i]) ? 1 : 0;
     for (std::size_t i = 0; i < c.points.size(); ++i) {
         if (int(i) != selected && c.points[i].mode != SplineMode::Bezier) continue;
         const SplineHandles h = spline_effective_handles(c, i);
@@ -130,8 +131,8 @@ SplineScreen spline_screen_layout(const SplineCurve& c, const SplinePolyline& po
     return s;
 }
 
-SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok, const std::vector<double>& distance,
-                           bool closed, double length, Vec2 mouse, float tolPx) {
+SplineHit spline_curve_hit(const std::vector<Vec2>& curve, const std::vector<char>& ok,
+                           const std::vector<double>& distance, bool closed, double length, Vec2 mouse, float tolPx) {
     SplineHit best;
     const std::size_t n = curve.size();
     if (n == 0 || ok.size() != n) return best;
@@ -189,6 +190,20 @@ Vec3 spline_drag_world(const ProjectFn& project, Vec3 startWorld, Vec3 planeStar
     Vec3 w = startWorld + (planeNow - planeStart);
     if (twoD) w.z = startWorld.z;
     return w;
+}
+
+void spline_select_owner(int& selected, std::string& owner, const std::string& id) {
+    if (owner == id) return;
+    owner = id;
+    selected = -1;
+}
+
+std::string spline_not_editable_text() {
+    return "Spline.points has an entry with no usable position or more than " + std::to_string(kSplineMaxPoints) +
+           " entries: fix it in the Inspector, the tool does not edit it. While \"Edit points in the viewport\" is on "
+           "the transform "
+           "gizmos stay off: untick it, or press P (or W / E / R / Q) with the pointer over the viewport, to move the "
+           "whole entity.";
 }
 
 Json spline_set_position(const Json& points, std::size_t i, Vec3 local, bool twoD) {
@@ -283,7 +298,9 @@ Json spline_insert_at(const Json& points, const SplineCurve& c, double distance,
     if (std::fabs(at.roll) > 1e-3f && !twoD) entry["roll"] = r4(at.roll);
     if (r[a].contains("width") || r[b].contains("width")) entry["width"] = r4(at.width);
 
-    auto off = [&](D3 handle, D3 base) { return flat(Vec3{float(handle.x - base.x), float(handle.y - base.y), float(handle.z - base.z)}, twoD); };
+    auto off = [&](D3 handle, D3 base) {
+        return flat(Vec3{float(handle.x - base.x), float(handle.y - base.y), float(handle.z - base.z)}, twoD);
+    };
     if (ma == SplineMode::Corner && mb == SplineMode::Corner) {
         entry["mode"] = "corner";
     } else if (ma == SplineMode::Smooth && mb == SplineMode::Smooth) {
