@@ -1,4 +1,5 @@
 #include "fa/scene/terrain.h"
+#include "fa/scene/terrain_spline.h"
 
 #include <algorithm>
 #include <atomic>
@@ -478,6 +479,7 @@ std::shared_ptr<TerrainHeights> TerrainHeights::clone() const {
     c->heightsUnsaved = heightsUnsaved;
     c->holesUnsaved = holesUnsaved;
     c->planesProblem = planesProblem;
+    if (splines) c->splines = std::make_shared<TerrainSplineState>(*splines);
     return c;
 }
 

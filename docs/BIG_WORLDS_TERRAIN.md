@@ -181,6 +181,59 @@ what is wrong and the fix: a `resolution` that is not 2^k + 1 lists the ones tha
 you mean", an entity without a `Terrain` or without a heightmap names the command that makes one, and a `layer` beyond
 `Terrain.layers` says how many there are.
 
+### Terrain under a spline
+
+`terrain.apply_spline` shapes the terrain along a [`Spline`](SPLINES.md) (M110): a road flattens the ground, a river
+carves a bed. `terrain.remove_spline` gives the ground back.
+
+```
+terrain.apply_spline {"spline":"road","falloff":8}
+terrain.apply_spline {"spline":"river","mode":"carve","depth":2,"falloff":6,"paintLayer":2,"clearFoliage":true}
+terrain.remove_spline {"spline":"river"}
+```
+
+- `spline` is the id of the entity with the `Spline`. `terrain` is the entity with the `Terrain`; leave it out when the
+  scene has one. The curve is taken in world space, so a moved `Transform` of either entity counts.
+- The band is measured on the ground plane (the height of the curve does not widen it): a sample at most half the width
+  from the curve is in the flat band (`width` of the command, else the width of the spline at that point, which is
+  `points[i].width` or `Spline.width`), its weight is 1; over the next `falloff` metres (default 6) the weight goes down to
+  0 (`falloffShape` `smooth`, the default, or `linear`), and beyond it the terrain is untouched, bit for bit.
+- `mode: "flatten"` (default) sets the height to the curve's height, blended by the weight, so the road can also raise
+  the ground. `mode: "carve"` sets the height to `curve height - depth` (`depth` in metres, default 1.5) and never raises
+  the ground: a curve that runs above the terrain changes nothing. The bank of a river is the curve itself, so draw it
+  where you want the water level and the bed is `depth` under it.
+- `paintLayer` (0 to 7) paints that layer along the band with `paintStrength` (0 to 1, default 1) times the weight, in
+  the splat maps like `terrain.paint`; the maps are created when the terrain has none. `clearFoliage: true` removes the
+  instances of the `Foliage` entities (`foliage`: a list of ids, default every one with an instances file) that stand
+  inside the flat band (the half-width, not the falloff); the instances are written to their files and kept in memory
+  for `terrain.remove_spline`.
+- `priority` orders several splines on one terrain: they are applied by priority, then by entity, whatever the order of
+  the calls, so two roads that cross give the same ground. A road with the higher priority wins the crossing.
+- `dryRun: true` computes and returns the counts (`changedSamples`, `paintedTexels`, `foliageRemoved`, `rect`, `bounds`)
+  and changes nothing: no sample, no file, no map. `save: true` writes the height file, the splat maps and the foliage
+  files; otherwise the terrain is `unsaved` as after `terrain.sculpt` and `terrain.save` writes it.
+
+The work is bounded: only the samples inside the bounding box of the curve plus width and falloff are looked at, one
+nearest-point query per block of 8 x 8 samples, so a short road on a 1025-sample terrain does not scan the terrain. The
+pristine heights (and splat texels) of the 64 x 64 tiles the splines touched are kept in memory, at most 256 MB; a call
+that would pass it is refused with the numbers.
+
+**It is not a one-way edit.** The terrain keeps what it had before each spline. Editing the spline (a point, the width, its
+transform), changing the terrain's transform or destroying the spline entity makes the next frame restore the touched
+area and apply every modifier on it again, and the heightfield collider follows (the physics body is rebuilt, so a ray or
+a falling body meets the new ground). The foliage is not re-cleared by an edit: run `terrain.apply_spline` again, which
+puts back what the last call removed and clears the new band.
+
+Limits:
+
+- The modifiers live in the memory of the session. They are not saved with the scene: after a reload the saved heights
+  are the new pristine ones and the road stays as it was written (use `save: true` or `terrain.save`).
+- `terrain.undo` does not know about modifiers; a sculpt stroke under a road is replaced the next time that area is
+  re-applied. Use `terrain.remove_spline` to undo a road.
+- Destroying the spline entity restores the terrain but not the foliage; call `terrain.remove_spline` first for that. The
+  history of `foliage.*` commands goes stale after a clear (its state differs from the one it recorded).
+- The water surface of a river is not made: the command shapes the bed.
+
 ### Editing in the editor
 
 View > Terrain tool ([docs/editor/EDITOR_PANELS_WORLD.md](editor/EDITOR_PANELS_WORLD.md#terrain-tool)) is a brush on the

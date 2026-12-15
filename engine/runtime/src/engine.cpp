@@ -30,6 +30,7 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
+#include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
@@ -939,6 +940,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
+    terrain_splines_refresh(
+        world);  // a Spline that shapes a Terrain moved or changed: its modifier applies again (M110)
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
     // "reduce motion" for the actions that start this frame (fa/scene/feel.h).
     feel_begin_frame(world, dt, scripts.system_reduce_motion());
