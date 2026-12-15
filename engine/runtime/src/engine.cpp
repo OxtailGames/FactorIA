@@ -41,6 +41,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/runtime/weather_audio.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
@@ -562,6 +563,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
     take_scene_props(keepProps);
     implicitStartScene = false;  // from now on the scene was chosen (scene.load, a script, --scene, reload)
     audio.on_scene_load();
+    weatherAudio.reset();
     physics.reset();
     if (player_features().has(Feature::Terrain) && streamer)
         streamer
@@ -616,6 +618,7 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
     hasPendingScene = false;
     take_scene_props(false);
     audio.on_scene_load();
+    weatherAudio.reset();
     physics.reset();
     if (player_features().has(Feature::Terrain) && streamer) streamer->reset();
     const std::string keptPath = world.scene_path();
@@ -1043,7 +1046,11 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // .sunset reach the scripts in this same step.
             update_time_of_day(world, float(fixedDt * scale));
             // The weather (a Weather component) blends its states over what the time of day wrote.
+            const std::size_t eventsBefore = world.events().game.size();
             update_weather(world, float(fixedDt * scale));
+            // Its sound (the looping beds and the thunder of this step's flashes), see fa/runtime/weather_audio.h.
+            weatherAudio.update(world, audio, float(fixedDt * scale));
+            weatherAudio.play_thunder(world, audio, eventsBefore);
         }
         // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
         // shows again the line a loaded scene was saved on, before the events are dispatched.

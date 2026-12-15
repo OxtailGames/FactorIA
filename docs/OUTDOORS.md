@@ -195,6 +195,8 @@ Your own state is a `*.weather.json` (`Weather.state` takes its project path; th
 - `precipitation` (0..1) and `precipitationKind` (`none`, `rain`, `snow`, `dust`; with a precipitation and no kind it is rain) say
   what falls. `wetness`, `snowCover` and `puddles` (0..1) are TARGETS: the levels move toward them (below), they do not jump.
 - `lightning` is flashes per minute (0..120).
+- `ambience` (a project path of a sound), `ambienceVolume` (0..1, default 1) and `thunder` (a list of up to 16 sound paths) give the
+  state its sound (see "Ambience" below).
 
 A file with an unknown key, a number out of range or a bad kind is refused with the JSON pointer and a "did you mean". The file is
 checked for edits every 60 steps: a good edit is picked up while the game runs, a broken one keeps the previous document (a warning
@@ -216,6 +218,7 @@ that was current.
 | `priority`, `weight` | Regions apply in ascending `priority` over the global weather (ties by entity); `weight` 0..1 scales the strength. |
 | `wetnessRise`, `wetnessFall`, `snowRise`, `snowFall`, `puddleRise`, `puddleFall` | Levels per second: wet ground rises 0.1 a second in rain and dries 0.01 a second after it, snow builds at 0.02 and melts at 0.004, puddles rise at 0.05 and dry at 0.005 (the defaults). |
 | `sun`, `moon` | The Lights to dim. Empty = the ones of the TimeOfDay. |
+| `ambience`, `ambienceVolume`, `ambienceBus`, `ambienceClips`, `thunder` | The sound of this Weather, see "Ambience". |
 
 A scene that starts in a state starts in it (no blend, no events, the levels at its targets).
 
@@ -223,27 +226,58 @@ A scene that starts in a state starts in it (no blend, no events, the levels at 
 
 `weather_output(world)` (C++, `fa/scene/weather.h`) is a plain struct that is valid after the step: `active`, `state`, `precipitation`,
 `kind`, `wetness`, `snowCover`, `puddles`, `lightningFlash` (0..1, the flash now, it falls to 0 in a quarter of a second),
-`wind`, `cloudCoverage`, `fogDensity` and `sunDim`. Regional Weathers fold into it by the camera's place. It is all zero with no
+`wind`, `cloudCoverage`, `fogDensity`, `sunDim` and `beds` (with `bedCount`, the looping sounds, see "Ambience"). `state` is the target state of the strongest Weather at the camera (of equal ones, the later by priority). Regional Weathers fold into it by the camera's place. It is all zero with no
 Weather.
 
 | Event | When, with the data |
 |---|---|
 | `weather.changed` | a new state starts blending: `{state, previous, transition, region}` |
 | `weather.settled` | the blend reached its state: `{state}` |
-| `weather.lightning` | a flash, about `lightning` times a minute, at random moments of a stream seeded by `seed`: `{strength, state}`. Only while this Weather has strength at the camera. |
+| `weather.lightning` | a flash, about `lightning` times a minute, at random moments of a stream seeded by `seed`: `{strength, distance, pick, state}`: `strength` 0.6..1, `distance` 0 (overhead) to 1 (far) and `pick` 0..1 (which thunder clip) come from the same seeded stream. Only while this Weather has strength at the camera. |
 
 The component saves its blend, the surface levels, the timers and the random streams, so a save and load in the middle of a transition
 continues exactly like a run that never stopped. Disabling or removing the component gives the authored values back.
 
+### Ambience
+
+A Weather plays a looping BED for the state it is in and crossfades it with the blend: the bed of the old state fades out as the one of
+the new state fades in, and a regional Weather's beds follow its strength at the camera like every other value. The engine ships no
+audio, so the seven built-in states have NO sound until you give them a clip; with no clip named nothing plays.
+
+Where the clip comes from, in this order, for each state:
+
+1. `Weather.ambienceClips`: `{"rain": "assets/sfx/rain.ogg", "storm": {"clip": "assets/sfx/storm.ogg", "volume": 0.8}, "snow": false}`.
+   It names the bed of a state (also a built-in one), with an optional volume; `false`, `null` or `""` turn the bed of that state off.
+2. The `ambience` (and `ambienceVolume`) of the state's `*.weather.json`: `{"windSpeed": 12, "ambience": "assets/sfx/gale.ogg", "ambienceVolume": 0.7, "thunder": ["assets/sfx/thunder1.ogg"]}`.
+
+`Weather.ambience = false` silences the whole Weather (beds and thunder). The level of a bed is the volume of its entry times
+`Weather.ambienceVolume` times how hard the state falls or blows (`0.35 + 0.65 * precipitation`; a state with no precipitation but a
+`windSpeed`: `0.35 + 0.65 * windSpeed / 20`, so a gale is louder than a breeze; a state with neither: 1) times the blend. The beds
+fold like the other values (the output holds at most 8, the loudest first). A level change moves the voice in about 0.3 s and a new bed
+fades in over 0.75 s, so a blend of any length is smooth. A bed fades out over one second when it is no longer wanted, then stops. The
+beds play on `Weather.ambienceBus` (default `"sfx"`; the engine has no ambience bus of its own: declare one in `factoria.json`
+`audio.buses`, e.g. `{"name": "ambience", "parent": "sfx"}`, and set `ambienceBus` to it to route, duck or snapshot the weather on its
+own). They loop with a high priority, so a crowded mixer keeps them. A clip that cannot be loaded is reported once by the mixer and not
+asked again.
+
+Thunder: on every `weather.lightning` of a Weather with ambience on, one clip of its `thunder` list (the component's when it is not
+empty, else the state's document) is played on the same bus. The clip is picked by the event's `pick` and starts after
+`distance * 6` seconds (a strike far away is heard late) at a volume of `strength * (1 - 0.6 * distance)` times `ambienceVolume`. All of
+it comes from the Weather's seeded lightning stream, so a seed gives the same storm on every run and platform. A save and load keeps the
+stream, not a thunder that was still waiting for its delay.
+
+Disabling or removing the Weather (or a scene load) fades the beds out and stops them; a world with no Weather runs none of this.
+The bridge is the runtime's (`fa/runtime/weather_audio.h`); a game with its own sound code can read `weather_output().beds` itself.
+
 ### 2D
 
 The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`); nothing else changes yet. Rain and snow
-that fall in front of the camera, weather the roofs keep off, the ambience and the wet or snowy look of materials are separate
+that fall in front of the camera, weather the roofs keep off and the wet or snowy look of materials are separate
 steps that read `weather_output`.
 
 ## Not here yet
 
 The editor's time panel, an editor for `*.daycycle.json` (the project browser lists the files with their own badge but
 does not open them), the JSON schema and project checks for `*.weather.json` (and the editor's browser of weather
-states), the particles that fall with the weather, the roofs that keep them off, the ambience and the wet or snowy look
+states), the particles that fall with the weather, the roofs that keep them off and the wet or snowy look
 of materials.

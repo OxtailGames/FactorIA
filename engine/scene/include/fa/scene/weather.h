@@ -23,16 +23,26 @@
 //   precipitation 0..1 and precipitationKind none|rain|snow|dust: what falls (read by the particles of P6)
 //   wetness, snowCover, puddles   0..1 TARGETS the surfaces move toward, at the rates of the component (see Weather)
 //   lightning                     flashes per minute (0..120)
+//   ambience, ambienceVolume      the looping bed of the state (a clip path, 0..1 volume), thunder: the clips of a flash (see
+//                                 "Ambience" below). No built-in state names a clip: they ship no audio.
 // The seven built-in states are named: "clear", "cloudy", "rain", "storm", "snow", "fog" and "sandstorm". They need no file.
 //
 // ---- What others read ----
 // weather_output(world) is the whole contract of the packages that draw the rain, play the ambience and shade the wet ground: a plain
 // struct, valid after update_weather() of the step. It is all zero when no Weather drives.
 //
+// ---- Ambience ----
+// weather_output().beds is the list of looping beds the weather asks for, folded like the rest (a later Weather over an earlier one by
+// its strength; during a blend the bed of the old state fades out as the bed of the new one fades in). The bridge of the runtime
+// (fa/runtime/weather_audio.h) plays them on `bus`. A Weather picks the bed of a state in this order: its `ambienceClips` entry for
+// the state name, else the `ambience` of the state document. A Weather with `ambience` off, or a state with no clip, has no bed.
+// The level of a bed is the document's ambienceVolume * Weather.ambienceVolume * (0.35 + 0.65 * how hard it falls or blows, when the
+// state has a precipitation or a windSpeed) * the strength of the blend.
+//
 // ---- Game events (world.events().game; the source entity is the Weather's) ----
 //   "weather.changed"    a new state starts blending. data {state, previous, transition (seconds), region (the Weather has a shape)}
 //   "weather.settled"    the blend reached its state. data {state}
-//   "weather.lightning"  a flash. data {strength 0.6..1, state}. Only sent while the Weather has a strength > 0 at the camera.
+//   "weather.lightning"  a flash. data {strength 0.6..1, distance 0..1 (0 = overhead, 1 = far), pick 0..1 (which thunder clip), state}. Only sent while the Weather has a strength > 0 at the camera.
 #pragma once
 
 #include <array>
@@ -57,25 +67,39 @@ constexpr float kWeatherFlashSeconds = 0.25f;  // a flash falls from its strengt
 constexpr float kWeatherAmbientDim = 0.4f;     // the ambient light follows sunDim by this fraction
 constexpr int kWeatherMaxScheduleEntries = 256;
 constexpr int kWeatherMaxPoolEntries = 64;
+constexpr int kWeatherMaxBeds = 8;               // beds at once in the output (more are dropped, the quietest first)
+constexpr int kWeatherMaxThunder = 16;           // clips in a thunder list
+constexpr float kWeatherThunderMaxDelay = 6.0f;  // seconds between a flash and its thunder when it is the farthest
 
 enum class WeatherMode : std::int32_t { Manual, Schedule, Seeded };
 enum class PrecipitationKind : std::int32_t { None, Rain, Snow, Dust };
 
 // ------------------------------------------------------------------------------------------------------------- the output --
+// One looping bed the weather asks for: a project clip path, how loud (0..1, before the bus) and the bus it plays on.
+struct WeatherBed {
+    std::string clip;
+    float volume = 0.0f;
+    std::string bus = "sfx";
+};
+
 // What a Weather leaves for the systems that draw and sound it (the fold of every Weather at the camera, see weather_output()).
 struct WeatherOutput {
-    bool active = false;                 // a Weather drives this world
-    std::string state;                   // the state the strongest Weather is in (the target while it blends)
-    float precipitation = 0.0f;          // 0..1: how much falls
+    bool active = false;  // a Weather drives this world
+    std::string
+        state;  // the state the strongest Weather is in (the target while it blends); equal ones: the later by priority
+    float precipitation = 0.0f;  // 0..1: how much falls
     PrecipitationKind kind = PrecipitationKind::None;
-    float wetness = 0.0f;                // 0..1: how wet the surfaces are (rises in rain, dries after it)
-    float snowCover = 0.0f;              // 0..1: how much snow lies (builds in snow, melts slowly)
-    float puddles = 0.0f;                // 0..1: how many puddles stand
-    float lightningFlash = 0.0f;         // 0..1: the envelope of the flash now (0 between flashes)
-    Vec3 wind{0, 0, 0};                  // the steady wind written to SceneSettings.wind (m/s), without gusts
-    float cloudCoverage = 0.0f;          // what was written to SceneSettings.cloudCoverage
-    float fogDensity = 0.0f;             // what was written to SceneSettings.fogDensity
-    float sunDim = 0.0f;                 // 0..1 applied to the sun and the moon
+    float wetness = 0.0f;         // 0..1: how wet the surfaces are (rises in rain, dries after it)
+    float snowCover = 0.0f;       // 0..1: how much snow lies (builds in snow, melts slowly)
+    float puddles = 0.0f;         // 0..1: how many puddles stand
+    float lightningFlash = 0.0f;  // 0..1: the envelope of the flash now (0 between flashes)
+    Vec3 wind{0, 0, 0};           // the steady wind written to SceneSettings.wind (m/s), without gusts
+    float cloudCoverage = 0.0f;   // what was written to SceneSettings.cloudCoverage
+    float fogDensity = 0.0f;      // what was written to SceneSettings.fogDensity
+    float sunDim = 0.0f;          // 0..1 applied to the sun and the moon
+    std::array<WeatherBed, kWeatherMaxBeds>
+        beds;  // the looping beds, loudest first; only the first `bedCount` are valid
+    int bedCount = 0;
 };
 
 // The output of this step. A world with no Weather gives a default (all zero) one.
@@ -95,6 +119,9 @@ struct WeatherState {
     float lightning = 0.0f;
     float sunDim = 0.0f;
     float exposure = 0.0f;
+    std::string ambience;              // the clip of the looping bed ("" = none)
+    float ambienceVolume = 1.0f;       // 0..1
+    std::vector<std::string> thunder;  // clips for a flash (at most kWeatherMaxThunder)
     std::int64_t mtime = 0;
 };
 
@@ -121,7 +148,8 @@ struct WeatherOv {
 // A state in the form the blend works on.
 struct WeatherValues {
     WeatherOv cloudCoverage, cloudDensity, fogColor, wind, windSpeed, windGust;
-    float fogDensity = 0, exposure = 0, sunDim = 0, precipitation = 0, wetness = 0, snowCover = 0, puddles = 0, lightning = 0;
+    float fogDensity = 0, exposure = 0, sunDim = 0, precipitation = 0, wetness = 0, snowCover = 0, puddles = 0,
+          lightning = 0;
     PrecipitationKind kind = PrecipitationKind::None;
 };
 // The values of a state document.
@@ -139,7 +167,7 @@ struct WeatherRuntime {
     WeatherValues from, to;
     std::string fromName, toName;
     bool blending = false;
-    float elapsed = 0.0f, duration = 0.0f;  // seconds into the blend, and its length
+    float elapsed = 0.0f, duration = 0.0f;                   // seconds into the blend, and its length
     float wetness = 0.0f, snowCover = 0.0f, puddles = 0.0f;  // the levels now
     float flash = 0.0f;                                      // the lightning envelope now
     float lightAcc = 0.0f, lightThreshold = 1.0f;            // flashes owed: a flash when acc reaches the threshold
@@ -147,10 +175,15 @@ struct WeatherRuntime {
     std::int32_t seedUsed = 0;
     float seededRemaining = 0.0f;  // seeded mode: seconds until the next pick
     std::int32_t scheduleIndex = -1;
-    double clock = 0.0;  // game seconds this Weather ran (the schedule reads it without a TimeOfDay)
+    double clock = 0.0;       // game seconds this Weather ran (the schedule reads it without a TimeOfDay)
     std::string lastWritten;  // what the system wrote into `state`: a different value there is a request from outside
     // Rebuilt, never saved.
     std::shared_ptr<const WeatherState> doc;  // the document of `toName`
+    std::shared_ptr<const WeatherState>
+        fromDoc;  // the document of `fromName` while blending (for the bed that fades out)
+    bool fromDocTried = false;
+    bool docTried =
+        false;  // the document of `toName` was looked for on disk (a missing file is looked for again only when it changes)
     std::int64_t docMtime = -1, docSize = -1;
     int sinceDocCheck = 0;
     bool warnedPool = false, warnedSchedule = false;
@@ -174,6 +207,11 @@ struct Weather {
     float blendDistance = 0.0f;
     std::int32_t priority = 0;
     float weight = 1.0f;
+    bool ambience = true;
+    float ambienceVolume = 1.0f;
+    std::string ambienceBus = "sfx";
+    Json ambienceClips = Json::object();
+    Json thunder = Json::array();
     float wetnessRise = 0.1f, wetnessFall = 0.01f;
     float snowRise = 0.02f, snowFall = 0.004f;
     float puddleRise = 0.05f, puddleFall = 0.005f;

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/time_of_day.h"
@@ -69,7 +70,8 @@ struct Scene {
 
 TEST_CASE("weather: the built-in states are named, parse and resolve; unknown ones teach") {
     CHECK(builtin_weather_state_names().size() == 7);
-    for (const char* n : {"clear", "cloudy", "rain", "storm", "snow", "fog", "sandstorm"}) CHECK(builtin_weather_state(n));
+    for (const char* n : {"clear", "cloudy", "rain", "storm", "snow", "fog", "sandstorm"})
+        CHECK(builtin_weather_state(n));
     CHECK_FALSE(builtin_weather_state("monsoon"));
     auto bad = resolve_weather_state("rane");
     REQUIRE_FALSE(bad.ok());
@@ -433,7 +435,7 @@ TEST_CASE("weather: TimeOfDay and Weather own the same fields without fighting")
     s.tod->time = 12.0f;
     step(s.w, 0.0f);
     CHECK(s.sunLight().intensity == doctest::Approx(1.0f));  // 2 at noon, halved
-    run(s.w, 120);                                          // to midnight
+    run(s.w, 120);                                           // to midnight
     CHECK(s.sunLight().intensity == doctest::Approx(0.0f));
     // A script raises the authored sun intensity at noon: that is the new base, and the weather dims it.
     s.tod->time = 12.0f;
@@ -476,7 +478,8 @@ TEST_CASE("weather: disabling or removing it gives the authored values back") {
     CHECK(s.ss().wind.x != doctest::Approx(1.0f));
     // The wind keeps the authored direction: [1, 0, 2] at 12 m/s.
     CHECK(s.ss().wind.z / s.ss().wind.x == doctest::Approx(2.0f).epsilon(0.001));
-    CHECK(std::sqrt(s.ss().wind.x * s.ss().wind.x + s.ss().wind.z * s.ss().wind.z) == doctest::Approx(12.0f).epsilon(0.001));
+    CHECK(std::sqrt(s.ss().wind.x * s.ss().wind.x + s.ss().wind.z * s.ss().wind.z) ==
+          doctest::Approx(12.0f).epsilon(0.001));
     s.w.settings().cloudDensity = 0.5f;  // an edit while it drives: the new base
     step(s.w, 0.0f);
     s.weather->enabled = false;
@@ -579,4 +582,232 @@ TEST_CASE("weather: a 2D scene gets the same values") {
     CHECK(w.settings().cloudCoverage == doctest::Approx(0.8f));
     CHECK(weather_output(w).kind == PrecipitationKind::Snow);
     CHECK(weather_output(w).snowCover == doctest::Approx(1.0f));
+}
+
+TEST_CASE("weather: a saved game whose state file is gone warns once, then only when the file changes") {
+    auto dir = fs::make_temp_dir("fa_weather_gone");
+    REQUIRE(dir.ok());
+    const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("gone.weather.json"));
+    REQUIRE(fs::write_text(file, R"({"cloudCoverage":0.8,"precipitation":0.5})").ok());
+    clear_weather_cache();
+    Json saved;
+    {
+        Scene a;
+        a.weather->transition = 0.0f;
+        a.weather->state = file;
+        step(a.w, 0.0f);
+        saved = Json::parse(save_scene(a.w).dump());
+    }
+    {
+        std::error_code ec;
+        REQUIRE(fs::remove_file(fs::path_from_utf8(file), ec));
+    }
+    clear_weather_cache();
+    World b;
+    REQUIRE(load_scene(b, saved, "save").ok());
+    int warnings = 0;
+    const int sink = add_log_sink([&warnings](const LogEntry& e) {
+        if (e.category == "weather" && e.level == LogLevel::Warn) ++warnings;
+    });
+    run(b, 120, 0.0f);
+    CHECK(warnings == 1);
+    // The file comes back: it is read when it changes, and no more warnings follow.
+    REQUIRE(fs::write_text(file, R"({"cloudCoverage":0.4})").ok());
+    run(b, 61, 0.0f);
+    CHECK(warnings == 1);
+    CHECK(b.settings().cloudCoverage == doctest::Approx(0.4f));
+    remove_log_sink(sink);
+    clear_weather_cache();
+}
+
+TEST_CASE(
+    "weather: a loaded game whose Weather is disabled gets the authored values back, and keeps them when enabled") {
+    Scene a;
+    a.ss().fogDensity = 0.05f;
+    a.weather->transition = 0.0f;
+    a.weather->state = "storm";
+    step(a.w, 0.0f);
+    step(a.w, 0.0f);
+    CHECK(a.ss().fogDensity == doctest::Approx(0.058f));
+    const Json saved = Json::parse(save_scene(a.w).dump());
+    World b;
+    REQUIRE(load_scene(b, saved, "save").ok());
+    Weather* wb = nullptr;
+    for (Entity e : b.entities_with(&World::type_of<Weather>())) wb = b.get<Weather>(e);
+    REQUIRE(wb);
+    wb->enabled = false;
+    step(b, 0.0f);
+    CHECK(b.settings().fogDensity == doctest::Approx(0.05f));
+    wb->enabled = true;
+    wb->state = "clear";
+    wb->transition = 0.0f;
+    step(b, 0.0f);
+    step(b, 0.0f);
+    CHECK(b.settings().fogDensity == doctest::Approx(0.05f));
+}
+
+TEST_CASE("weather: the event data of weather.changed, and the output state is the strongest Weather") {
+    Scene s;
+    s.weather->transition = 4.0f;
+    step(s.w, 0.0f);
+    take_events(s.w);
+    s.weather->state = "rain";
+    step(s.w, 0.0f);
+    auto ev = take_events(s.w);
+    REQUIRE(count_events(ev, "weather.changed") == 1);
+    CHECK(ev[0].data["state"].get<std::string>() == "rain");
+    CHECK(ev[0].data["previous"].get<std::string>() == "clear");
+    CHECK(ev[0].data["transition"].get<double>() == doctest::Approx(4.0));
+    CHECK(ev[0].data["region"].get<bool>() == false);
+    // An instant change reports a transition of 0 and settles at once.
+    s.weather->transition = 0.0f;
+    s.weather->state = "snow";
+    step(s.w, 0.0f);
+    ev = take_events(s.w);
+    REQUIRE(count_events(ev, "weather.changed") == 1);
+    CHECK(ev[0].data["transition"].get<double>() == doctest::Approx(0.0));
+    CHECK(count_events(ev, "weather.settled") == 1);
+}
+
+TEST_CASE("weather: two overlapping regional Weathers blend over the base by their strengths") {
+    Scene s;
+    s.weather->transition = 0.0f;
+    Entity cam = s.w.create("cam", "cam");
+    s.w.add<Transform>(cam);
+    s.w.add<Camera>(cam).projection = Projection::Perspective;
+    Entity ea = s.w.create("a", "a");
+    s.w.add<Transform>(ea);
+    s.w.add<Weather>(ea);
+    Entity eb = s.w.create("b", "b");
+    s.w.add<Transform>(eb).position = Vec3{20, 0, 0};
+    s.w.add<Weather>(eb);
+    s.weather = s.w.get<Weather>(s.sky);
+    Weather& a = *s.w.get<Weather>(ea);
+    Weather& b = *s.w.get<Weather>(eb);
+    a.state = "rain";
+    a.transition = 0.0f;
+    a.shape = PostShape::Sphere;
+    a.size = Vec3{10, 10, 10};
+    a.priority = 1;
+    b.state = "snow";
+    b.transition = 0.0f;
+    b.shape = PostShape::Sphere;
+    b.size = Vec3{10, 10, 10};
+    b.blendDistance = 20.0f;  // the camera is 10 outside its sphere: half
+    b.priority = 2;
+    step(s.w, 0.0f);
+    const auto rain = builtin_weather_state("rain"), snow = builtin_weather_state("snow");
+    const WeatherOutput& o = weather_output(s.w);
+    // Inside A fully, B on top by one half: every value is the middle of the two.
+    CHECK(o.precipitation ==
+          doctest::Approx(0.5f * (*rain->cloudCoverage * 0 + rain->precipitation + snow->precipitation)));
+    CHECK(s.ss().cloudCoverage == doctest::Approx(0.5f * (*rain->cloudCoverage + *snow->cloudCoverage)).epsilon(0.001));
+    CHECK(o.state == "rain");  // the strongest
+    CHECK(o.kind ==
+          PrecipitationKind::Snow);  // the kind of the larger share of the precipitation; equal: the later one
+    // Closer to B it takes over: B is the strongest.
+    s.w.get<Transform>(cam)->position = Vec3{14, 0, 0};
+    step(s.w, 0.0f);
+    CHECK(weather_output(s.w).state == "snow");
+}
+
+TEST_CASE("weather: ambience beds follow the blend, the document and the component") {
+    auto dir = fs::make_temp_dir("fa_weather_amb");
+    REQUIRE(dir.ok());
+    const std::string file = fs::path_to_utf8(*dir / fs::path_from_utf8("gale.weather.json"));
+    REQUIRE(
+        fs::write_text(file, R"({"windSpeed":20,"ambience":"audio/gale.ogg","ambienceVolume":0.5,"thunder":["a.ogg"]})")
+            .ok());
+    clear_weather_cache();
+    auto bad = parse_weather_state(Json::parse(R"({"ambience": 3})"), "x.weather.json");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(has(bad.error().message, "/ambience"));
+    auto bad2 = parse_weather_state(Json::parse(R"({"thunder": [1]})"), "x.weather.json");
+    REQUIRE_FALSE(bad2.ok());
+    CHECK(has(bad2.error().message, "/thunder/0"));
+
+    Scene s;
+    s.weather->transition = 0.0f;
+    step(s.w, 0.0f);
+    CHECK(weather_output(s.w).bedCount == 0);  // the built-in states name no clip
+    s.weather->ambienceClips = Json::parse(
+        R"({"rain": "audio/rain.ogg", "clear": false, "storm": {"clip": "audio/storm.ogg", "volume": 0.8}})");
+    s.weather->ambienceVolume = 0.5f;
+    s.weather->state = "rain";
+    step(s.w, 0.0f);
+    {
+        const WeatherOutput& o = weather_output(s.w);
+        REQUIRE(o.bedCount == 1);
+        CHECK(o.beds[0].clip == "audio/rain.ogg");
+        CHECK(o.beds[0].bus == "sfx");
+        CHECK(o.beds[0].volume == doctest::Approx(0.5f * (0.35f + 0.65f * 0.6f)));
+    }
+    // A blend crossfades: halfway both beds are heard.
+    s.weather->transition = 10.0f;
+    s.weather->state = "storm";
+    step(s.w, 0.0f);
+    run(s.w, 5);
+    {
+        const WeatherOutput& o = weather_output(s.w);
+        REQUIRE(o.bedCount == 2);
+        const bool rainFirst = o.beds[0].clip == "audio/rain.ogg";
+        const WeatherBed& rainBed = o.beds[rainFirst ? 0 : 1];
+        const WeatherBed& stormBed = o.beds[rainFirst ? 1 : 0];
+        CHECK(rainBed.volume == doctest::Approx(0.5f * (0.35f + 0.65f * 0.6f) * 0.5f).epsilon(0.01));
+        CHECK(stormBed.volume == doctest::Approx(0.8f * 0.5f * 1.0f * 0.5f).epsilon(0.01));
+    }
+    run(s.w, 6);
+    {
+        const WeatherOutput& o = weather_output(s.w);
+        REQUIRE(o.bedCount == 1);
+        CHECK(o.beds[0].clip == "audio/storm.ogg");
+    }
+    // A document names its own bed; the bus is the component's.
+    s.weather->transition = 0.0f;
+    s.weather->ambienceBus = "ambience";
+    s.weather->state = file;
+    step(s.w, 0.0f);
+    {
+        const WeatherOutput& o = weather_output(s.w);
+        REQUIRE(o.bedCount == 1);
+        CHECK(o.beds[0].clip == "audio/gale.ogg");
+        CHECK(o.beds[0].bus == "ambience");
+        CHECK(o.beds[0].volume == doctest::Approx(0.5f * 0.5f * 1.0f));  // 20 m/s: full wind
+    }
+    // Off: no bed. A regional strength scales it. Disabled: nothing.
+    s.weather->ambience = false;
+    step(s.w, 0.0f);
+    CHECK(weather_output(s.w).bedCount == 0);
+    s.weather->ambience = true;
+    s.weather->weight = 0.5f;
+    step(s.w, 0.0f);
+    CHECK(weather_output(s.w).beds[0].volume == doctest::Approx(0.5f * 0.5f * 0.5f));
+    s.weather->enabled = false;
+    step(s.w, 0.0f);
+    CHECK(weather_output(s.w).bedCount == 0);
+    clear_weather_cache();
+}
+
+TEST_CASE("weather: the lightning event carries a distance and a pick, the same on every run") {
+    auto strikes = [] {
+        Scene s;
+        s.weather->state = "storm";
+        std::vector<std::string> out;
+        for (int i = 0; i < 3000; ++i) {
+            step(s.w, 0.1f);
+            for (const GameEvent& e : take_events(s.w))
+                if (e.name == "weather.lightning") {
+                    const double d = e.data["distance"].get<double>(), p = e.data["pick"].get<double>();
+                    CHECK(d >= 0.0);
+                    CHECK(d <= 1.0);
+                    CHECK(p >= 0.0);
+                    CHECK(p < 1.0);
+                    out.push_back(std::to_string(d) + "/" + std::to_string(p));
+                }
+        }
+        return out;
+    };
+    const auto a = strikes();
+    CHECK(a.size() > 5);
+    CHECK(a == strikes());
 }
