@@ -31,6 +31,7 @@
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/tile_rules_runtime.h"
 #include "fa/runtime/validator_clock.h"
+#include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/dialogue_runner.h"
 #include "fa/scene/rich_text.h"
@@ -140,6 +141,7 @@ struct Engine::Impl {
     Input input;
     Physics physics;
     Audio audio;
+    WeatherAudio weatherAudio;  // the beds and the thunder of the scene's Weather (weather_audio.h)
     TimelineHost
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
     DialogueHost

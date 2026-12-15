@@ -68,14 +68,14 @@ const BuiltinTable& builtins() {
         };
         using K = PrecipitationKind;
         //   name         cover density fog     wind gust  dim   exp    precip kind       wet   snow  pud   flash
-        add("clear",      0.10f, 0.50f, 0.0f,    2.0f, 0.15f, 0.00f, 0.0f,  0.0f, K::None, 0.0f, 0.0f, 0.0f, 0.0f);
-        add("cloudy",     0.65f, 0.70f, 0.0f,    4.0f, 0.25f, 0.25f, 0.0f,  0.0f, K::None, 0.0f, 0.0f, 0.0f, 0.0f);
-        add("rain",       0.85f, 0.85f, 0.004f,  5.0f, 0.35f, 0.50f, 0.0f,  0.6f, K::Rain, 0.9f, 0.0f, 0.6f, 0.0f);
-        add("storm",      1.00f, 1.00f, 0.008f, 12.0f, 0.70f, 0.75f, -0.3f, 1.0f, K::Rain, 1.0f, 0.0f, 1.0f, 6.0f);
-        add("snow",       0.80f, 0.75f, 0.006f,  3.0f, 0.20f, 0.35f, 0.0f,  0.6f, K::Snow, 0.2f, 1.0f, 0.0f, 0.0f);
-        add("fog",        0.50f, 0.50f, 0.040f,  1.0f, 0.05f, 0.30f, 0.0f,  0.0f, K::None, 0.2f, 0.0f, 0.0f, 0.0f,
+        add("clear", 0.10f, 0.50f, 0.0f, 2.0f, 0.15f, 0.00f, 0.0f, 0.0f, K::None, 0.0f, 0.0f, 0.0f, 0.0f);
+        add("cloudy", 0.65f, 0.70f, 0.0f, 4.0f, 0.25f, 0.25f, 0.0f, 0.0f, K::None, 0.0f, 0.0f, 0.0f, 0.0f);
+        add("rain", 0.85f, 0.85f, 0.004f, 5.0f, 0.35f, 0.50f, 0.0f, 0.6f, K::Rain, 0.9f, 0.0f, 0.6f, 0.0f);
+        add("storm", 1.00f, 1.00f, 0.008f, 12.0f, 0.70f, 0.75f, -0.3f, 1.0f, K::Rain, 1.0f, 0.0f, 1.0f, 6.0f);
+        add("snow", 0.80f, 0.75f, 0.006f, 3.0f, 0.20f, 0.35f, 0.0f, 0.6f, K::Snow, 0.2f, 1.0f, 0.0f, 0.0f);
+        add("fog", 0.50f, 0.50f, 0.040f, 1.0f, 0.05f, 0.30f, 0.0f, 0.0f, K::None, 0.2f, 0.0f, 0.0f, 0.0f,
             Color{0.70f, 0.72f, 0.75f, 1.0f});
-        add("sandstorm",  0.50f, 0.40f, 0.030f, 14.0f, 0.60f, 0.50f, -0.2f, 0.8f, K::Dust, 0.0f, 0.0f, 0.0f, 0.0f,
+        add("sandstorm", 0.50f, 0.40f, 0.030f, 14.0f, 0.60f, 0.50f, -0.2f, 0.8f, K::Dust, 0.0f, 0.0f, 0.0f, 0.0f,
             Color{0.75f, 0.60f, 0.40f, 1.0f});
         return t;
     }();
@@ -88,7 +88,8 @@ Error state_error(std::string_view source, const std::string& pointer, const std
 }
 
 const char* kStateForm =
-    "A weather state is {\"cloudCoverage\": 0.9, \"fogDensity\": 0.01, \"windSpeed\": 8, \"sunDim\": 0.5, \"precipitation\": "
+    "A weather state is {\"cloudCoverage\": 0.9, \"fogDensity\": 0.01, \"windSpeed\": 8, \"sunDim\": 0.5, "
+    "\"precipitation\": "
     "0.6, \"precipitationKind\": \"rain\", \"wetness\": 0.9, \"lightning\": 6}; every key is optional.";
 
 }  // namespace
@@ -106,8 +107,9 @@ std::shared_ptr<const WeatherState> builtin_weather_state(std::string_view name)
 Result<std::shared_ptr<const WeatherState>> parse_weather_state(const Json& json, std::string_view source) {
     if (!json.is_object()) return state_error(source, "", "a weather state is a JSON object", kStateForm);
     static const std::vector<std::string> keys = {
-        "version",       "cloudCoverage", "cloudDensity", "fogDensity", "fogColor", "wind",     "windSpeed", "windGust",
-        "precipitation", "precipitationKind", "wetness", "snowCover", "puddles", "lightning", "sunDim", "exposure"};
+        "version",  "cloudCoverage", "cloudDensity",      "fogDensity",     "fogColor",  "wind",    "windSpeed",
+        "windGust", "precipitation", "precipitationKind", "wetness",        "snowCover", "puddles", "lightning",
+        "sunDim",   "exposure",      "ambience",          "ambienceVolume", "thunder"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
             return state_error(source, "/" + it.key(), std::format("unknown key '{}'", it.key()),
@@ -144,7 +146,27 @@ Result<std::shared_ptr<const WeatherState>> parse_weather_state(const Json& json
     number("lightning", 0, 120, st->lightning);
     number("sunDim", 0, 1, st->sunDim);
     number("exposure", -4, 4, st->exposure);
+    number("ambienceVolume", 0, 1, st->ambienceVolume);
     if (failure) return *failure;
+    if (json.contains("ambience")) {
+        if (!json["ambience"].is_string())
+            return state_error(source, "/ambience", "\"ambience\" must be the project path of a sound file",
+                               "Write e.g. \"audio/rain_loop.ogg\", or leave the key out for a state with no bed.");
+        st->ambience = json["ambience"].get<std::string>();
+    }
+    if (json.contains("thunder")) {
+        const Json& t = json["thunder"];
+        if (!t.is_array() || t.size() > std::size_t(kWeatherMaxThunder))
+            return state_error(source, "/thunder",
+                               std::format("\"thunder\" must be a list of at most {} sound paths", kWeatherMaxThunder),
+                               "Write e.g. [\"audio/thunder1.ogg\", \"audio/thunder2.ogg\"].");
+        for (std::size_t i = 0; i < t.size(); ++i) {
+            if (!t[i].is_string())
+                return state_error(source, "/thunder/" + std::to_string(i),
+                                   "a thunder entry must be a sound path (text)", "Write e.g. \"audio/thunder1.ogg\".");
+            st->thunder.push_back(t[i].get<std::string>());
+        }
+    }
     if (json.contains("fogColor")) {
         Color c;
         std::string err;
@@ -157,8 +179,9 @@ Result<std::shared_ptr<const WeatherState>> parse_weather_state(const Json& json
         Vec3 v;
         std::string err;
         if (!json_to(json["wind"], v, &err) || !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
-            return state_error(source, "/wind", "\"wind\" is not a vector: " + err,
-                               "Write [x, y, z] in metres per second, e.g. [6, 0, 2]; use windSpeed to keep the direction.");
+            return state_error(
+                source, "/wind", "\"wind\" is not a vector: " + err,
+                "Write [x, y, z] in metres per second, e.g. [6, 0, 2]; use windSpeed to keep the direction.");
         st->wind = v;
     }
     if (json.contains("precipitationKind")) {
@@ -368,9 +391,21 @@ namespace {
 
 bool usable(const World& w, Entity e) { return !e.is_null() && w.alive(e) && !w.pending_destroy(e); }
 
-enum Field { SunIntensity, MoonIntensity, Ambient, FogColor, FogDensity, CloudCoverage, CloudDensity, SkyExposure, Wind, WindGust, kFields };
-const char* const kFieldNames[kFields] = {"sunIntensity", "moonIntensity", "ambientLight", "fogColor",  "fogDensity",
-                                          "cloudCoverage", "cloudDensity", "skyExposure", "wind",       "windGust"};
+enum Field {
+    SunIntensity,
+    MoonIntensity,
+    Ambient,
+    FogColor,
+    FogDensity,
+    CloudCoverage,
+    CloudDensity,
+    SkyExposure,
+    Wind,
+    WindGust,
+    kFields
+};
+const char* const kFieldNames[kFields] = {"sunIntensity",  "moonIntensity", "ambientLight", "fogColor", "fogDensity",
+                                          "cloudCoverage", "cloudDensity",  "skyExposure",  "wind",     "windGust"};
 
 struct Targets {
     Light* sun = nullptr;
@@ -525,17 +560,27 @@ void ensure_loaded(World& world, WeatherStore& st) {
     const TypeInfo* type = World::type_of_or_null<Weather>();
     if (!type || world.count(type) == 0) return;
     st.seen = true;
+    // The saved base is on the first Weather that drove, which may be disabled now (a loaded game whose Weather is switched off
+    // keeps its saved base, so the authored values come back the first step and again if it is enabled later).
     bool anyDisabled = false;
     const std::vector<Item> items = active_weathers(world, type, anyDisabled);
-    if (items.empty()) return;
-    for (const Item& it : items) {
-        if (!it.w->outdoorBase.is_object() || it.w->outdoorBase.empty()) continue;
-        outdoor_from_json(it.w->outdoorBase, st.outdoor);
+    Weather* holder = nullptr;
+    Weather* any = nullptr;
+    auto consider = [&](Weather* w) {
+        if (!any) any = w;
+        if (!holder && w->outdoorBase.is_object() && !w->outdoorBase.empty()) holder = w;
+    };
+    for (const Item& it : items) consider(it.w);
+    if (!holder)
+        for (Entity e : world.entities_with(type))
+            if (usable(world, e))
+                if (Weather* w = world.get<Weather>(e)) consider(w);
+    if (holder) {
+        outdoor_from_json(holder->outdoorBase, st.outdoor);
         st.applied = !st.outdoor.empty();
         st.justLoaded = st.applied;
-        break;
     }
-    lights_of(world, *items[0].w, st.sun, st.moon);
+    if (any) lights_of(world, items.empty() ? *any : *items[0].w, st.sun, st.moon);
 }
 
 // Puts back the base of every field whose value is still what Weather wrote (a loaded game: within the rounding of the file).
@@ -642,15 +687,16 @@ void runtime_from_json(const Json& j, WeatherRuntime& rt) {
     WeatherRuntime r = rt;
     auto num = [&](const char* key, auto& out) {
         const auto it = j.find(key);
-        if (it != j.end() && it->is_number()) out = static_cast<std::remove_reference_t<decltype(out)>>(it->template get<double>());
+        if (it != j.end() && it->is_number())
+            out = static_cast<std::remove_reference_t<decltype(out)>>(it->template get<double>());
     };
     auto str = [&](const char* key, std::string& out) {
         const auto it = j.find(key);
         if (it != j.end() && it->is_string()) out = it->template get<std::string>();
     };
-    bool ok = j.contains("from") && j.contains("to") && floats_from_json(j["from"], r.from) && floats_from_json(j["to"], r.to) &&
-              j.contains("rngPick") && words_from_json(j["rngPick"], r.rngPick) && j.contains("rngLight") &&
-              words_from_json(j["rngLight"], r.rngLight);
+    bool ok = j.contains("from") && j.contains("to") && floats_from_json(j["from"], r.from) &&
+              floats_from_json(j["to"], r.to) && j.contains("rngPick") && words_from_json(j["rngPick"], r.rngPick) &&
+              j.contains("rngLight") && words_from_json(j["rngLight"], r.rngLight);
     if (!ok) return;  // a state this version cannot read: start again from the component's `state`
     str("fromName", r.fromName);
     str("toName", r.toName);
@@ -692,7 +738,8 @@ std::vector<ScheduleEntry> parse_schedule(const Json& j) {
         if (!std::isfinite(h) || h < 0.0 || h >= 24.0) continue;
         out.push_back({h, e["state"].get<std::string>()});
     }
-    std::stable_sort(out.begin(), out.end(), [](const ScheduleEntry& a, const ScheduleEntry& b) { return a.hour < b.hour; });
+    std::stable_sort(out.begin(), out.end(),
+                     [](const ScheduleEntry& a, const ScheduleEntry& b) { return a.hour < b.hour; });
     return out;
 }
 
@@ -719,7 +766,8 @@ std::string pick_pool(Weather& w, Stream& stream) {
             if (!e.is_object() || !e.contains("state") || !e["state"].is_string()) continue;
             double wt = 1.0;
             if (e.contains("weight")) {
-                if (!e["weight"].is_number() || !std::isfinite(e["weight"].get<double>()) || e["weight"].get<double>() < 0.0)
+                if (!e["weight"].is_number() || !std::isfinite(e["weight"].get<double>()) ||
+                    e["weight"].get<double>() < 0.0)
                     continue;
                 wt = e["weight"].get<double>();
             }
@@ -729,9 +777,11 @@ std::string pick_pool(Weather& w, Stream& stream) {
     if (items.empty() || !(total > 0.0)) {
         if (!w.rt.warnedPool) {
             w.rt.warnedPool = true;
-            FA_WARN("weather",
-                    "Weather.mode is seeded but Weather.pool has no state with a weight above 0, so the weather stays as it is. "
-                    "Hint: set pool to [{{\"state\": \"clear\", \"weight\": 3}}, {{\"state\": \"rain\", \"weight\": 1}}].");
+            FA_WARN(
+                "weather",
+                "Weather.mode is seeded but Weather.pool has no state with a weight above 0, so the weather stays as "
+                "it is. "
+                "Hint: set pool to [{{\"state\": \"clear\", \"weight\": 3}}, {{\"state\": \"rain\", \"weight\": 1}}].");
         }
         return {};
     }
@@ -762,6 +812,7 @@ void send_event(Ctx& c, const char* name, Json data) {
 
 void adopt_doc(WeatherRuntime& rt, const std::string& name, std::shared_ptr<const WeatherState> doc) {
     rt.doc = std::move(doc);
+    rt.docTried = true;
     if (builtin_weather_state(name)) {
         rt.docMtime = rt.docSize = -1;
     } else {
@@ -795,6 +846,8 @@ bool begin_blend(Ctx& c, const std::string& name, bool instant) {
         rt.duration = c.w.transition;
     }
     rt.fromName = previous;
+    rt.fromDoc = rt.blending ? rt.doc : nullptr;
+    rt.fromDocTried = rt.blending && rt.doc;
     rt.toName = name;
     adopt_doc(rt, name, *doc);
     if (announce) {
@@ -816,10 +869,13 @@ void check_doc(Ctx& c) {
         if (!rt.doc) rt.doc = builtin_weather_state(rt.toName);
         return;
     }
-    if (rt.doc && ++rt.sinceDocCheck < 60) return;
+    // The file is looked at every 60 steps, and read again only when its time or size changed. A document that was never read (a
+    // loaded game) is tried at once; if that fails, it is tried again only when the file changes.
+    if (rt.docTried && ++rt.sinceDocCheck < 60) return;
     rt.sinceDocCheck = 0;
     const std::int64_t mtime = fs::modified_time(rt.toName), size = fs::file_size(rt.toName);
-    if (rt.doc && mtime == rt.docMtime && size == rt.docSize) return;
+    if (rt.docTried && mtime == rt.docMtime && size == rt.docSize) return;
+    rt.docTried = true;
     rt.docMtime = mtime;
     rt.docSize = size;
     auto loaded = load_weather_state(rt.toName);
@@ -897,9 +953,11 @@ void tick(Ctx& c, float dt, double hour) {
                 rt.scheduleIndex = idx;
             } else if (idx < 0 && !rt.warnedSchedule) {
                 rt.warnedSchedule = true;
-                FA_WARN("weather",
-                        "Weather.mode is schedule but Weather.schedule has no valid entry, so the weather stays as it is. "
-                        "Hint: set schedule to [{{\"hour\": 6, \"state\": \"clear\"}}, {{\"hour\": 15, \"state\": \"rain\"}}].");
+                FA_WARN(
+                    "weather",
+                    "Weather.mode is schedule but Weather.schedule has no valid entry, so the weather stays as it is. "
+                    "Hint: set schedule to [{{\"hour\": 6, \"state\": \"clear\"}}, {{\"hour\": 15, \"state\": "
+                    "\"rain\"}}].");
             }
         } else if (w.mode == WeatherMode::Seeded) {
             rt.seededRemaining -= dt;
@@ -919,6 +977,7 @@ void tick(Ctx& c, float dt, double hour) {
         rt.elapsed += dt;
         if (rt.elapsed >= rt.duration) {
             rt.blending = false;
+            rt.fromDoc = nullptr;
             rt.from = rt.to;
             rt.elapsed = 0.0f;
             send_event(c, "weather.settled", Json::object({{"state", rt.toName}}));
@@ -943,9 +1002,16 @@ void tick(Ctx& c, float dt, double hour) {
             rt.lightThreshold = 0.5f + light.unit();
             const float strength = 0.6f + 0.4f * light.unit();
             rt.flash = strength;
+            // How far the strike is and which thunder clip answers it: two more numbers of the same stream, so the sound is
+            // the same on every run and platform.
+            const float distance = light.unit();
+            const float pick = light.unit();
             if (rt.strength > 0.0f)
                 send_event(c, "weather.lightning",
-                           Json::object({{"strength", std::round(double(strength) * 1000.0) / 1000.0}, {"state", rt.toName}}));
+                           Json::object({{"strength", std::round(double(strength) * 1000.0) / 1000.0},
+                                         {"distance", std::round(double(distance) * 1000.0) / 1000.0},
+                                         {"pick", std::round(double(pick) * 1000.0) / 1000.0},
+                                         {"state", rt.toName}}));
         }
     }
     rt.current = cur;
@@ -969,6 +1035,93 @@ bool camera_point(World& world, Vec3& point, bool& perspective) {
         perspective = cam->projection == Projection::Perspective;
     }
     return found;
+}
+
+// ------------------------------------------------------------------------------------------------------------------ ambience --
+// The beds of every Weather folded like the values: no allocation (the strings are views of documents and components that outlive
+// the step).
+struct BedMix {
+    struct Entry {
+        std::string_view clip, bus;
+        float volume = 0.0f;
+    };
+    std::array<Entry, 2 * kWeatherMaxBeds> items;
+    int count = 0;
+    void scale(float k) {
+        for (int i = 0; i < count; ++i) items[std::size_t(i)].volume *= k;
+    }
+    void add(std::string_view clip, std::string_view bus, float volume) {
+        if (clip.empty() || !(volume > 0.0f)) return;
+        for (int i = 0; i < count; ++i)
+            if (items[std::size_t(i)].clip == clip) {
+                items[std::size_t(i)].volume += volume;
+                return;
+            }
+        if (count < int(items.size())) items[std::size_t(count++)] = Entry{clip, bus, volume};
+    }
+};
+
+void sort_beds(BedMix& m) {
+    std::stable_sort(m.items.begin(), m.items.begin() + m.count,
+                     [](const BedMix::Entry& a, const BedMix::Entry& b) { return a.volume > b.volume; });
+    if (m.count > kWeatherMaxBeds) m.count = kWeatherMaxBeds;
+}
+
+// The bed of one state for a Weather: the clip and its level (0..1), or an empty clip.
+void bed_of(const Weather& w, const WeatherState& doc, std::string_view name, std::string_view& clip, float& level) {
+    clip = {};
+    level = 0.0f;
+    float volume = doc.ambienceVolume;
+    if (w.ambienceClips.is_object()) {
+        for (auto it = w.ambienceClips.begin(); it != w.ambienceClips.end(); ++it) {
+            if (it.key() != name) continue;
+            const Json& e = *it;
+            if (e.is_string()) {
+                clip = e.get_ref<const std::string&>();
+            } else if (e.is_object() && e.contains("clip") && e["clip"].is_string()) {
+                clip = e["clip"].get_ref<const std::string&>();
+                if (e.contains("volume") && e["volume"].is_number()) volume = sat01(float(e["volume"].get<double>()));
+            }  // false, null or anything else: this state has no bed
+            if (clip.empty()) return;
+            break;
+        }
+    }
+    if (clip.empty()) clip = doc.ambience;
+    if (clip.empty()) return;
+    float drive = 1.0f;
+    if (doc.precipitation > 0.0f) {
+        drive = 0.35f + 0.65f * sat01(doc.precipitation);
+    } else if (doc.windSpeed && *doc.windSpeed > 0.0f) {
+        drive = 0.35f + 0.65f * sat01(*doc.windSpeed / 20.0f);
+    }
+    level = sat01(volume) * sat01(w.ambienceVolume) * drive;
+}
+
+// Folds one Weather's beds over the ones before it: they keep (1 - s) of their level, this one adds s of its own. During a blend the
+// bed of the old state fades out as the one of the new state fades in.
+void add_beds(World& world, Weather& w, float s, BedMix& mix) {
+    mix.scale(1.0f - s);
+    if (!w.ambience || !(s > 0.0f)) return;
+    WeatherRuntime& rt = w.rt;
+    float t = 1.0f;
+    if (rt.blending) t = smooth01(rt.duration > 0.0f ? rt.elapsed / rt.duration : 1.0f);
+    std::string_view clip;
+    float level = 0.0f;
+    if (rt.doc) {
+        bed_of(w, *rt.doc, rt.toName, clip, level);
+        mix.add(clip, w.ambienceBus, level * s * t);
+    }
+    if (rt.blending && t < 1.0f) {
+        if (!rt.fromDoc && !rt.fromDocTried) {  // a loaded game: the old document is read once
+            rt.fromDocTried = true;
+            if (auto d = resolve_weather_state(rt.fromName)) rt.fromDoc = *d;
+        }
+        if (rt.fromDoc) {
+            bed_of(w, *rt.fromDoc, rt.fromName, clip, level);
+            mix.add(clip, w.ambienceBus, level * s * (1.0f - t));
+        }
+    }
+    (void)world;
 }
 
 }  // namespace
@@ -1007,16 +1160,14 @@ void update_weather(World& world, float dt) {
     for (const Item& it : items) needCamera = needCamera || it.w->shape != PostShape::Global;
     if (needCamera && !camera_point(world, camPos, camPerspective)) camPos = Vec3{0, 0, 0};
     for (const Item& it : items) {
-        const float influence =
-            weather_region_influence(*it.w, world.world_matrix(it.entity), camPos, camPerspective);
+        const float influence = weather_region_influence(*it.w, world.world_matrix(it.entity), camPos, camPerspective);
         it.w->rt.strength = sat01(it.w->weight) * influence;
     }
 
     TimeOfDay* tod = active_time_of_day(world);
     for (const Item& it : items) {
         const double hour =
-            tod ? double(tod->time)
-                : std::fmod(it.w->rt.clock / std::max(double(it.w->dayLength), 1e-3) * 24.0, 24.0);
+            tod ? double(tod->time) : std::fmod(it.w->rt.clock / std::max(double(it.w->dayLength), 1e-3) * 24.0, 24.0);
         Ctx c{world, it.entity, *it.w, it.w->rt};
         tick(c, dt, hour);
     }
@@ -1024,14 +1175,21 @@ void update_weather(World& world, float dt) {
     // The fold: the base first, then each Weather over it by its strength, ascending priority.
     WeatherValues mix;
     float flash = 0.0f;
+    float bestStrength = 0.0f;
     std::string stateName = items[0].w->rt.toName;
+    BedMix o_beds;
     for (const Item& it : items) {
         const float s = it.w->rt.strength;
         if (!(s > 0.0f)) continue;
         mix = lerp_weather_values(mix, it.w->rt.current, s);
         flash = std::max(flash, it.w->rt.flash * s);
-        if (s >= 0.5f) stateName = it.w->rt.toName;
+        if (s >= bestStrength) {  // the strongest; of equal ones the later by priority
+            bestStrength = s;
+            stateName = it.w->rt.toName;
+        }
+        add_beds(world, *it.w, s, o_beds);
     }
+    sort_beds(o_beds);
 
     // The lights this frame (the first Weather's `sun` and `moon`, else the TimeOfDay's).
     lights_of(world, *items[0].w, store.sun, store.moon);
@@ -1095,6 +1253,15 @@ void update_weather(World& world, float dt) {
     o.cloudCoverage = out[CloudCoverage][0];
     o.fogDensity = out[FogDensity][0];
     o.sunDim = dim;
+    o.bedCount = 0;
+    for (int i = 0; i < o_beds.count; ++i) {
+        const BedMix::Entry& b = o_beds.items[std::size_t(i)];
+        if (!(b.volume > 0.001f)) continue;
+        WeatherBed& out_bed = o.beds[std::size_t(o.bedCount++)];
+        out_bed.clip.assign(b.clip);
+        out_bed.bus.assign(b.bus);
+        out_bed.volume = std::min(1.0f, b.volume);
+    }
 
     const Json saved = outdoor_to_json(store.outdoor);
     for (std::size_t i = 0; i < items.size(); ++i) items[i].w->outdoorBase = i == 0 ? saved : Json::object();

@@ -5649,6 +5649,32 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "0..1: how strongly this Weather applies, multiplied with its region strength. 0 turns it off without "
                "losing its state.")
         .range(0, 1)
+        .field(
+            "ambience", &Weather::ambience,
+            "true (default): the looping beds of the states (the `ambience` clip of a *.weather.json, or the clip of "
+            "`ambienceClips`) play and crossfade with the blend, and `thunder` answers each lightning flash. false: "
+            "this Weather makes no sound. The built-in states ship no audio, so with no clip named nothing plays.")
+        .field("ambienceVolume", &Weather::ambienceVolume,
+               "0..1: scales every bed and thunder of this Weather (the bus volume still applies). Default 1.")
+        .range(0, 1)
+        .field(
+            "ambienceBus", &Weather::ambienceBus,
+            "The audio bus the beds and the thunder play on: \"sfx\" (default), \"music\", \"ui\" or a bus of the "
+            "project (factoria.json \"audio.buses\"; declare an \"ambience\" bus there to route and duck the weather "
+            "on its own). The engine has no bus of its own for it.")
+        .field(
+            "ambienceClips", &Weather::ambienceClips,
+            "Object {stateName: clip}: the bed of a state, which wins over the `ambience` of its document and gives "
+            "the "
+            "built-in states a sound, e.g. {\"rain\": \"audio/rain.ogg\", \"storm\": {\"clip\": \"audio/storm.ogg\", "
+            "\"volume\": 0.8}, \"snow\": false}. A value of false (or null, or \"\") turns the bed of that state off. "
+            "The clip loops, at its volume times the strength of the rain or wind of the state. Default {}.")
+        .field(
+            "thunder", &Weather::thunder,
+            "List of clip paths played on a lightning flash, e.g. [\"audio/thunder1.ogg\", \"audio/thunder2.ogg\"] "
+            "(at most 16). Not empty: it replaces the `thunder` list of the state's document. The clip is picked and "
+            "the delay (up to 6 seconds, the farther the strike the later and quieter) is derived from the Weather's "
+            "seeded lightning stream, so a seed gives the same storm every run. Default [] (the document's list).")
         .field("wetnessRise", &Weather::wetnessRise,
                "How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from "
                "dry to wet). Default 0.1.")
@@ -5875,20 +5901,23 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "[0, 0] stands still. Only used with skyModel physical.")
         .field("skyMoonDirection", &SceneSettings::skyMoonDirection,
                "The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; "
-               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] puts the moon below the "
+               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] "
+               "puts the moon below the "
                "horizon, where it is not drawn. Physical sky only: it draws the moon disc and its halo there, hidden "
                "below the horizon and behind thick clouds, with its terminator towards the sun (the sun of the "
                "TimeOfDay when there is one, else the sun light). The moon's light on the scene is the moon Light the "
                "TimeOfDay drives, not this field.")
         .field("skyMoonPhase", &SceneSettings::skyMoonPhase,
                "How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A "
-               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The physical sky draws the moon's disc lit by this fraction (0 shows "
+               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The physical sky "
+               "draws the moon's disc lit by this fraction (0 shows "
                "only a faint earthshine disc, 1 a full disc), the lit side towards the sun.")
         .range(0, 1)
         .field("skyStars", &SceneSettings::skyStars,
                "Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes "
                "it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named "
-               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. Physical sky only: it draws a fixed "
+               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. Physical "
+               "sky only: it draws a fixed "
                "field of "
                "stars (the same on every machine and in every frame, no textures) that fades with this value, with "
                "the clouds and near the horizon. Under a TimeOfDay the field turns with the hours and the days of "
