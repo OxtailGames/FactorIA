@@ -597,8 +597,8 @@ Everything that reads the water (`water.sample`, the water renderer, the buoyanc
 model, so a boat will float on the waves the player sees. The surface is a sum of
 Gerstner waves: up to 32, each with a direction, wavelength, amplitude, steepness and phase. A wave moves a point sideways
 as well as up, so crests are pointed and troughs flat; `choppiness` (0..1) is how much, and 1 is the edge where a crest
-folds over. The speed of a wave is the deep-water one, `sqrt(g L / 2 pi)`. Waves live in world space (two lakes side by
-side have the same waves), do not travel with a river's current, and repeat exactly every hour of game time.
+folds over. The speed of a wave is the deep-water one, `sqrt(g L / 2 pi)`. Waves live in absolute world space (two lakes side by
+side have the same waves, and a floating-origin rebase does not move them), do not travel with a river's current, and repeat exactly every hour of game time.
 
 - **Lakes, ponds and rivers** (`plane`, `mesh`, `spline`): `waveCount` (1..8) waves around `waveDirection`, the main one
   `waveHeight` high (crest to trough) and `waveLength` long, the others shorter and lower, turned up to 55 degrees away.

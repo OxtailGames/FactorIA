@@ -69,7 +69,7 @@ struct QualityLimits {
     float terrainLodQuality =
         1.0f;  // 0..1: multiplies Terrain.lodQuality (the mesh density and the distances of the coarser rings)
     float waterDetail =
-        1.0f;  // 0..1: the grid density of a 3D Water surface (vertices per wavelength) and its vertex budget (docs/rendering/RENDERING_3D_WATER.md)
+        1.0f;  // 0..1: the grid density of a 3D Water surface (vertices per wavelength) its vertex budget and how many waves its pixels sum (docs/rendering/RENDERING_3D_WATER.md)
     // 2D lighting and global illumination.
     bool gi2d = true;  // GlobalIllumination2D
     GI2DQuality gi2dQuality = GI2DQuality::High;

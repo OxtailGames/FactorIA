@@ -1091,7 +1091,7 @@ std::uint64_t Renderer::foliage_loads() const { return impl_ ? impl_->foliage.lo
 
 std::uint64_t Renderer::texture_bytes() const {
     return impl_ && impl_->assets ? impl_->assets->texture_bytes() + impl_->ramps.bytes() + impl_->terrains.bytes() +
-                                        impl_->foliage.bytes() + impl_->decalAtlas.bytes
+                                        impl_->foliage.bytes() + impl_->waters.bytes() + impl_->decalAtlas.bytes
                                   : 0;
 }
 
@@ -1591,6 +1591,7 @@ render::SkyBuilds RendererTestAccess::sky_builds(Renderer& r) {
     return {r.impl_->physSky.air_builds(), r.impl_->physSky.view_builds(0), r.impl_->physSky.view_builds(1)};
 }
 int RendererTestAccess::hiz_reduces(Renderer& r) { return r.impl_ ? r.impl_->hizReduces : 0; }
+render::WaterRenderer* RendererTestAccess::waters(Renderer& r) { return r.impl_ ? &r.impl_->waters : nullptr; }
 render::RtScene* RendererTestAccess::rt_scene(Renderer& r) { return r.impl_ ? &r.impl_->rtScene : nullptr; }
 render::RtEffects* RendererTestAccess::rt_effects(Renderer& r) { return r.impl_ ? &r.impl_->rtEffects : nullptr; }
 render::RtGiProbes* RendererTestAccess::rt_gi(Renderer& r) { return r.impl_ ? &r.impl_->rtGi : nullptr; }

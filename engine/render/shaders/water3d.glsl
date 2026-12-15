@@ -9,7 +9,8 @@
 //   fa_water_pack[65]  the waves, as pack_water_waves() writes them (water_waves.glsl). The phase of each wave is already moved to the
 //                      anchor of the draw (below), and the level (vec4 0, w) is 0: the still level is the vertex's own height
 //   fa_w0              x = the clock (water_wrap_time), y = 1 when the surface is flat at the level z (a Water of shape mesh: the model's heights are
-//                      ignored), z = the still level in world metres (read when y = 1)
+//                      ignored and its faces that look down are not drawn), z = the still level in world metres (read when y = 1),
+//                      w = how many waves the fragment stage sums (all of them at the full quality tier, fewer on a cheaper one)
 //   fa_w1              xy = the anchor: a whole number of metres near the draw. The waves are evaluated at the REST position minus the
 //                      anchor, so far from the origin the phase keeps its precision (the wave phases include the anchor's share);
 //                      z = Water.reflection, w = Water.foamAmount
@@ -39,13 +40,16 @@ void vertex(inout VertexData v) {
     vec2 rest = v.world_pos.xz - fa_w1.xy;
     FaWaterSum w = fa_water_waves(rest, fa_w0.x);
     float level = fa_w0.y > 0.5 ? fa_w0.z : v.world_pos.y;
+    bool down = fa_w0.y > 0.5 && v.world_normal.y < -0.01;  // a face of a flattened model that looks down (the bottom of a box)
     v.world_pos = vec3(v.world_pos.x + w.disp.x, level + w.disp.y, v.world_pos.z + w.disp.z);
     v.world_normal = fa_water_normal(w);
     v.uv = rest;  // the rest position relative to the anchor: the fragment stage evaluates the waves again for its own normal and foam
+    v.color = vec4(1.0, 1.0, 1.0, down ? 0.0 : 1.0);  // the fragment stage drops the faces that look down
 }
 #else
 void surface(in SurfaceInput i, inout Surface s) {
-    FaWaterSum w = fa_water_waves(i.uv, fa_w0.x);
+    if (fa_w0.y > 0.5 && i.vertex_color.a < 0.5) discard;
+    FaWaterSum w = fa_water_waves_n(i.uv, fa_w0.x, int(fa_w0.w));
     vec3 n = fa_water_normal(w);
     if (!i.front_facing) n = -n;
     float ndv = clamp(dot(n, normalize(i.view_dir)), 0.0, 1.0);

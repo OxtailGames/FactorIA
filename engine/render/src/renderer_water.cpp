@@ -4,7 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <numbers>
+#include <functional>
+#include <string>
 
 #include "fa/core/log.h"
 #include "fa/scene/wind.h"
@@ -19,8 +20,7 @@ namespace fa::render {
 
 namespace {
 
-constexpr double kTwoPi = 2.0 * std::numbers::pi;
-constexpr std::uint64_t kRetireFrames = 4;  // a mesh nobody draws is freed this many frames after the last draw
+constexpr std::uint64_t kRetireFrames = 4;   // a mesh nobody draws is freed this many frames after the last draw
 constexpr std::uint64_t kPruneFrames = 120;  // a ribbon nobody asked for in this many frames is given back
 
 // The slots a built-in program declares (as Gpu's program_slots).
@@ -84,7 +84,8 @@ PlaneFrame plane_frame(const Mat4& m) {
     const double zx = m.at(2, 0), zy = m.at(2, 1), zz = m.at(2, 2);
     fr.sx = std::sqrt(xx * xx + xy * xy + xz * xz);
     fr.sz = std::sqrt(zx * zx + zy * zy + zz * zz);
-    if (!(fr.sx > 1e-6) || !(fr.sz > 1e-6) || !std::isfinite(fr.sx + fr.sz + double(fr.t.x + fr.t.y + fr.t.z))) return fr;
+    if (!(fr.sx > 1e-6) || !(fr.sz > 1e-6) || !std::isfinite(fr.sx + fr.sz + double(fr.t.x + fr.t.y + fr.t.z)))
+        return fr;
     double ax = xx, az = xz, bx = 0.0, bz = 0.0;
     const double hx = std::sqrt(ax * ax + az * az);
     if (hx > 1e-6 * fr.sx) {
@@ -199,14 +200,16 @@ WaterGridPlan plan_water_grid(float extentX, float extentZ, float wavelength, fl
     detail = clamp_detail(detail);
     const float cpw = std::clamp(kWaterCellsPerWave * detail, 2.0f, kWaterCellsPerWave);
     const float cell = std::max(finite_or(wavelength, 12.0f), 0.5f) / cpw;
-    const double ex = std::max(double(finite_or(extentX, 1.0f)), 0.001), ez = std::max(double(finite_or(extentZ, 1.0f)), 0.001);
+    const double ex = std::max(double(finite_or(extentX, 1.0f)), 0.001),
+                 ez = std::max(double(finite_or(extentZ, 1.0f)), 0.001);
     auto chunks_for = [&](double extent) {
         const double cells = std::ceil(extent / double(cell));
         return int(std::clamp(std::ceil(cells / double(kWaterChunkCells)), 1.0, 1.0e6));
     };
     long long cx = chunks_for(ex), cz = chunks_for(ez);
     const long long perChunk = (kWaterChunkCells + 1) * (kWaterChunkCells + 1);
-    const long long maxChunks = std::max<long long>(1, (long long)(double(kWaterVertexBudget) * double(detail) * double(detail)) / perChunk);
+    const long long maxChunks =
+        std::max<long long>(1, (long long)(double(kWaterVertexBudget) * double(detail) * double(detail)) / perChunk);
     if (cx * cz > maxChunks) {
         const double scale = std::sqrt(double(maxChunks) / (double(cx) * double(cz)));
         cx = std::max<long long>(1, (long long)(std::floor(double(cx) * scale)));
@@ -241,19 +244,13 @@ WaterRibbonPlan plan_water_ribbon(float length, float maxWidth, float wavelength
     return p;
 }
 
+int water_fragment_waves(float detail) {
+    const double d = double(clamp_detail(detail));
+    return std::clamp(int(std::lround(double(kWaterMaxWaves) * d * d)), 4, kWaterMaxWaves);
+}
+
 std::size_t pack_water_waves_anchored(const WaterWaveSet& set, double anchorX, double anchorZ, float* out) {
-    const std::size_t n = pack_water_waves(set, out, kWaterPackMaxFloats);
-    if (n < 4 || (anchorX == 0.0 && anchorZ == 0.0)) return n;
-    const int count = int(std::clamp(out[0], 0.0f, float(kWaterMaxWaves)));
-    for (int i = 0; i < count; ++i) {
-        const WaterWave& w = set.waves[std::size_t(i)];
-        if (!(w.wavelength > 0.0f)) continue;
-        const double k = kTwoPi / double(w.wavelength);
-        double phase = double(w.phase) + k * (double(w.direction.x) * anchorX + double(w.direction.y) * anchorZ);
-        phase = std::fmod(phase, kTwoPi);
-        out[4 * (kWaterPackHeaderVec4 + kWaterPackWaveVec4 * i + 1) + 2] = float(phase);
-    }
-    return n;
+    return pack_water_waves(water_waves_shifted(set, anchorX, anchorZ), out, kWaterPackMaxFloats);
 }
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -297,7 +294,8 @@ std::size_t WaterRenderer::bytes() const {
     auto add = [&](const MeshAsset* m) {
         if (!m) return;
         for (const SubMesh& p : m->parts)
-            total += std::size_t(p.vertexCount) * sizeof(MeshVertex) + std::size_t(p.indexCount) * sizeof(std::uint32_t);
+            total +=
+                std::size_t(p.vertexCount) * sizeof(MeshVertex) + std::size_t(p.indexCount) * sizeof(std::uint32_t);
     };
     add(grid_.get());
     for (const auto& [bits, r] : ribbons_) add(r.mesh.get());
@@ -353,26 +351,40 @@ MaterialAsset* WaterRenderer::material(gpu::Device& device) {
     return material_.get();
 }
 
-// The ribbon along a Spline, anchor-relative (the model matrix of its items is a translation by the anchor): `columns + 1` vertices across
-// each sample of the curve, at the height of the curve and as wide as its width (times widthScale and the spline entity's scale). false =
-// nothing to draw (an empty curve, a 2D one, an entity without Spline).
-bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity se, float wavelength,
-                                 float detail) {
+// The ribbon along a Spline, relative to the Spline entity's position (the model matrix of its items is a translation by it, so moving the
+// river costs nothing; the turn and the scale of the entity are in the vertices): `columns + 1` vertices across each sample of the curve, at
+// the height of the curve and as wide as its width (times widthScale and the spline entity's scale). false = nothing to draw (an empty curve,
+// a 2D one, an entity without Spline).
+bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity se,
+                                 const Mat4& m, float wavelength, float detail) {
     const Spline* sp = world.get<Spline>(se);
     if (!sp) return false;
+    // The curve follows the CONTENT of the Spline: a revision bump (a script that moves the entity bumps it every frame) hashes the
+    // component again and rebuilds nothing when it is the same.
     const std::uint64_t rev = world.entity_revision(se);
     if (!r.curve || r.curveEntity != se.bits() || r.curveRevision != rev) {
-        r.curve = std::make_unique<SplineCurve>(build_spline_curve(*sp));
-        r.curveEntity = se.bits();
+        const std::string text = sp->points.dump();
+        std::uint64_t h = mix(0x51ed270b3a1f6e4bull, std::hash<std::string>{}(text));
+        h = mix(h, sp->closed ? 1u : 0u);
+        h = mix(h, std::uint64_t(sp->space));
+        h = mix_float(h, sp->width);
+        h = mix_float(h, sp->up.x);
+        h = mix_float(h, sp->up.y);
+        h = mix_float(h, sp->up.z);
+        if (!r.curve || r.curveEntity != se.bits() || r.content != h) {
+            r.curve = std::make_unique<SplineCurve>(build_spline_curve(*sp));
+            r.curveEntity = se.bits();
+            r.content = h;
+        }
         r.curveRevision = rev;
     }
     const SplineCurve& curve = *r.curve;
     if (curve.twoD || curve.table.empty() || !(curve.length > 0.0)) return false;
-    const Mat4 m = world.world_matrix(se);
     const float widthScale = std::max(finite_or(w.widthScale, 1.0f), 0.0f);
     std::uint64_t key = mix(0x9e3779b97f4a7c15ull, se.bits());
-    key = mix(key, rev);
-    for (float f : m.m) key = mix_float(key, f);
+    key = mix(key, r.content);
+    for (int c = 0; c < 3; ++c)  // the turn and the scale: the translation is the model matrix of the items
+        for (int row = 0; row < 3; ++row) key = mix_float(key, m.at(c, row));
     key = mix_float(key, widthScale);
     key = mix_float(key, wavelength);
     key = mix_float(key, detail);
@@ -381,8 +393,8 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
     // the plan: the widest point of the curve and its length in world metres, with the entity's scale
     float maxWidth = 0.0f;
     for (const SplinePoint& p : curve.points) maxWidth = std::max(maxWidth, p.width);
-    const float scale = std::max({length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})),
-                                  length(m.transform_dir({0, 0, 1}))});
+    const float scale = std::max(
+        {length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})), length(m.transform_dir({0, 0, 1}))});
     const WaterRibbonPlan plan =
         plan_water_ribbon(float(curve.length) * scale, maxWidth * widthScale * scale, wavelength, detail);
     std::vector<SplineSample> samples = spline_samples_uniform(curve, curve.length / double(plan.segments));
@@ -393,12 +405,10 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
     const int cols = plan.columns;
     std::vector<MeshVertex> v;
     v.reserve(samples.size() * std::size_t(cols + 1));
-    const Vec3 first = m.transform_point(samples.front().position);
-    r.anchorX = std::round(double(first.x));
-    r.anchorZ = std::round(double(first.z));
+    r.firstRel = m.transform_dir(samples.front().position);
     Vec3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
     for (const SplineSample& s : samples) {
-        const Vec3 p = m.transform_point(s.position);
+        const Vec3 p = m.transform_dir(s.position);  // relative to the entity's position
         Vec3 side = m.transform_dir(s.right);
         side.y = 0.0f;  // the water is level across the river
         const float sideLen = length(side);
@@ -408,9 +418,9 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
         for (int c = 0; c <= cols; ++c) {
             const float f = float(c) / float(cols) * 2.0f - 1.0f;
             MeshVertex mv{};
-            mv.px = float(double(p.x) - r.anchorX) + dir.x * half * f;
+            mv.px = p.x + dir.x * half * f;
             mv.py = p.y;
-            mv.pz = float(double(p.z) - r.anchorZ) + dir.z * half * f;
+            mv.pz = p.z + dir.z * half * f;
             mv.ny = 1.0f;
             mv.u = float(s.distance);
             mv.v = float(c) / float(cols);
@@ -431,7 +441,9 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
         for (int c = 0; c < cols; ++c) {
             const std::uint32_t a = std::uint32_t(s * std::size_t(cols + 1) + std::size_t(c)), b = a + 1,
                                 cc = a + std::uint32_t(cols + 1), d = cc + 1;
-            idx.insert(idx.end(), {a, cc, d, a, d, b});
+            idx.insert(idx.end(),
+                       {a, d, cc, a, b,
+                        d});  // counter-clockwise seen from above: the rows run along T, the columns along cross(T, up)
         }
     std::unique_ptr<MeshAsset> mesh =
         make_mesh(device, v, idx, bmin, bmax, "water-ribbon", std::format("<water-ribbon:{}>", se.bits()));
@@ -453,6 +465,16 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
     FA_ASSERT(v.device, "WaterRenderer::gather needs the renderer's device");
     device_ = v.device;
     const float detail = clamp_detail(v.detail);
+    {
+        // Another World (or the same one loaded again) may reuse the entity ids the ribbons are keyed by: start again.
+        const std::shared_ptr<const void> life = world.lifetime().lock();
+        if (worldLife_.expired() || worldLife_.lock() != life || sceneGeneration_ != world.scene_generation()) {
+            for (auto& [bits, r] : ribbons_) retire(std::move(r.mesh), v.serial);
+            ribbons_.clear();
+            worldLife_ = world.lifetime();
+            sceneGeneration_ = world.scene_generation();
+        }
+    }
     if (pruned_ != v.serial) {
         pruned_ = v.serial;
         for (auto it = ribbons_.begin(); it != ribbons_.end();) {
@@ -500,7 +522,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
     int drawn = 0;
     auto draw_one = [&](Job& j) {
         const Water& w = *j.water;
-        const Mat4 m = world.world_matrix(j.entity);
+        const Mat4 m = world.drawn_matrix(j.entity);
         for (float f : m.m)
             if (!std::isfinite(f)) return;
         {
@@ -518,7 +540,8 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             float level = 0.0f;
             bool sized = w.shape == WaterShape::Plane || w.shape == WaterShape::Mesh;
             if (sized) {
-                if (!fr.ok || !(w.size.x > 0.0f) || !(w.size.y > 0.0f) || !std::isfinite(w.size.x) || !std::isfinite(w.size.y))
+                if (!fr.ok || !(w.size.x > 0.0f) || !(w.size.y > 0.0f) || !std::isfinite(w.size.x) ||
+                    !std::isfinite(w.size.y))
                     return;
                 anchorX = std::round(double(fr.t.x));
                 anchorZ = std::round(double(fr.t.z));
@@ -541,26 +564,34 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
                     hi.z += margin.horizontal / float(fr.sz);
                     pieces.push_back({shape, frame, lo, hi});
                 } else {
-                    const WaterGridPlan plan = plan_water_grid(w.size.x * float(fr.sx), w.size.y * float(fr.sz), mainWave, detail);
+                    const WaterGridPlan plan =
+                        plan_water_grid(w.size.x * float(fr.sx), w.size.y * float(fr.sz), mainWave, detail);
                     const float cw = w.size.x / float(plan.chunksX), cd = w.size.y / float(plan.chunksZ);
-                    const float mx = margin.horizontal / (cw * float(fr.sx)), mz = margin.horizontal / (cd * float(fr.sz));
+                    const float mx = margin.horizontal / (cw * float(fr.sx)),
+                                mz = margin.horizontal / (cd * float(fr.sz));
                     pieces.reserve(std::size_t(plan.chunksX) * std::size_t(plan.chunksZ));
                     for (int cz = 0; cz < plan.chunksZ; ++cz)
                         for (int cx = 0; cx < plan.chunksX; ++cx) {
-                            const Mat4 model = frame * Mat4::translate({-0.5f * w.size.x + float(cx) * cw, 0.0f,
-                                                                        -0.5f * w.size.y + float(cz) * cd}) *
+                            const Mat4 model = frame *
+                                               Mat4::translate({-0.5f * w.size.x + float(cx) * cw, 0.0f,
+                                                                -0.5f * w.size.y + float(cz) * cd}) *
                                                Mat4::scale({cw, 1.0f, cd});
-                            pieces.push_back({unit, model, {-mx, -margin.vertical, -mz}, {1.0f + mx, margin.vertical, 1.0f + mz}});
+                            pieces.push_back(
+                                {unit, model, {-mx, -margin.vertical, -mz}, {1.0f + mx, margin.vertical, 1.0f + mz}});
                         }
                 }
             } else if (w.shape == WaterShape::Spline) {
                 if (w.spline.is_null() || !world.alive(w.spline) || world.pending_destroy(w.spline)) return;
                 Ribbon& r = ribbons_[j.entity.bits()];
                 r.seen = v.serial;
-                const bool built = build_ribbon(*device_, r, world, w, w.spline, mainWave, detail);
+                const Mat4 sm = world.drawn_matrix(w.spline);
+                for (float f : sm.m)
+                    if (!std::isfinite(f)) return;
+                const bool built = build_ribbon(*device_, r, world, w, w.spline, sm, mainWave, detail);
                 if (!built || !r.mesh) return;
-                anchorX = r.anchorX;
-                anchorZ = r.anchorZ;
+                const Vec3 sp = sm.translation();
+                anchorX = std::round(double(sp.x) + double(r.firstRel.x));
+                anchorZ = std::round(double(sp.z) + double(r.firstRel.z));
                 Vec3 lo = r.bmin, hi = r.bmax;
                 lo.x -= margin.horizontal;
                 hi.x += margin.horizontal;
@@ -568,7 +599,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
                 hi.z += margin.horizontal;
                 lo.y -= margin.vertical;
                 hi.y += margin.vertical;
-                pieces.push_back({r.mesh.get(), Mat4::translate({float(anchorX), 0.0f, float(anchorZ)}), lo, hi});
+                pieces.push_back({r.mesh.get(), Mat4::translate(sp), lo, hi});
             }
             if (pieces.empty()) return;
 
@@ -579,11 +610,12 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             d.mr.color = Color{1, 1, 1, 1};
             d.mr.roughness = 0.1f;
             d.mr.metallic = 0.0f;
-            pack_water_waves_anchored(j.set, anchorX, anchorZ, &d.params[0][0]);
+            pack_water_waves_anchored(j.set, anchorX + world.origin().x, anchorZ + world.origin().z, &d.params[0][0]);
             const int row = kWaterPackMaxVec4;
             d.params[row][0] = t;
             d.params[row][1] = flat ? 1.0f : 0.0f;
             d.params[row][2] = level;
+            d.params[row][3] = float(water_fragment_waves(detail));
             d.params[row + 1][0] = float(anchorX);
             d.params[row + 1][1] = float(anchorZ);
             d.params[row + 1][2] = std::clamp(finite_or(w.reflection, 1.0f), 0.0f, 1.0f);

@@ -265,6 +265,21 @@ WaterSample water_sample_waves(const WaterWaveSet& set, float x, float z, double
     return to_sample(set, eval_waves(set, rx, rz, t, true));
 }
 
+WaterWaveSet water_waves_shifted(const WaterWaveSet& set, double x, double z) {
+    if (!std::isfinite(x) || !std::isfinite(z) || (x == 0.0 && z == 0.0)) return set;
+    WaterWaveSet out = set;
+    const int n = std::clamp(set.count, 0, kWaterMaxWaves);
+    for (int i = 0; i < n; ++i) {
+        WaterWave& w = out.waves[std::size_t(i)];
+        if (!(w.wavelength > 0.0f)) continue;
+        const double k = kWTwoPi / std::max(double(w.wavelength), 1e-3);
+        const double phase =
+            std::fmod(double(w.phase) + k * (double(w.direction.x) * x + double(w.direction.y) * z), kWTwoPi);
+        w.phase = float(phase);
+    }
+    return out;
+}
+
 std::size_t pack_water_waves(const WaterWaveSet& set, float* out, std::size_t maxFloats) {
     if (!out || maxFloats < 4) return 0;
     const std::size_t perWave = 4 * std::size_t(kWaterPackWaveVec4);
@@ -742,6 +757,8 @@ std::optional<WaterSample> water_sample_at(const World& world, Vec3 worldPos, Wa
         }
         if (!c.covered) continue;
         WaterWaveSet set = WaterCacheAccess::set(cache, e, *w, wind);
+        // The waves live in absolute coordinates: after a floating-origin rebase the same point of the world has the same surface.
+        set = water_waves_shifted(set, world.origin().x, world.origin().z);
         set.level = c.level;
         if (c.hasFlow) set.flow = c.flow;
         WaterSample s = water_sample_waves(set, worldPos.x, worldPos.z, time);

@@ -5,12 +5,15 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <format>
 #include <numbers>
 
 #include "fa/scene/spline.h"
 #include "fa/scene/water.h"
 #include "render_internal.h"
+#include "renderer_test_access.h"
 #include "renderer_water.h"
 
 using namespace fa;
@@ -51,6 +54,35 @@ Entity add_plane(World& w, float size, Vec3 pos = {0, 0, 0}) {
     return e;
 }
 
+Color mean_color(const Image& img, int cx, int cy, int r) {
+    Color sum{0, 0, 0, 0};
+    int n = 0;
+    for (int y = cy - r; y <= cy + r; ++y)
+        for (int x = cx - r; x <= cx + r; ++x) {
+            const Color c = img.pixel(x, y);
+            sum.r += c.r;
+            sum.g += c.g;
+            sum.b += c.b;
+            ++n;
+        }
+    return Color{sum.r / float(n), sum.g / float(n), sum.b / float(n), 1.0f};
+}
+
+float luminance(const Color& c) { return 0.3f * c.r + 0.59f * c.g + 0.11f * c.b; }
+
+Entity add_river(World& w, float halfLength, float width, Vec3 pos = {0, 0, 0}) {
+    Entity path = make(w, "river", pos);
+    auto& sp = w.add<Spline>(path);
+    sp.points = Json::parse(std::format(
+        R"([{{"position":[{0},0,0],"width":{1}}},{{"position":[0,0,0],"width":{1}}},{{"position":[{2},0,0],"width":{1}}}])",
+        -halfLength, width, halfLength));
+    Entity e = make(w, "riverWater", pos);
+    auto& water = w.add<Water>(e);
+    water.shape = WaterShape::Spline;
+    water.spline = path;
+    return path;
+}
+
 }  // namespace
 
 TEST_CASE("water3d: the grid plan follows the tier, stays inside its vertex budget and is the same every time") {
@@ -76,7 +108,8 @@ TEST_CASE("water3d: the grid plan follows the tier, stays inside its vertex budg
         CHECK(again.cellX == lake.cellX);
     }
     // A medium lake is cut finer at a higher tier.
-    const WaterGridPlan lo = plan_water_grid(100.0f, 100.0f, 12.0f, 0.5f), hi = plan_water_grid(100.0f, 100.0f, 12.0f, 1.0f);
+    const WaterGridPlan lo = plan_water_grid(100.0f, 100.0f, 12.0f, 0.5f),
+                        hi = plan_water_grid(100.0f, 100.0f, 12.0f, 1.0f);
     CHECK(hi.cellX < lo.cellX);
     // A silly input still gives a plan.
     const WaterGridPlan odd = plan_water_grid(0.0f, std::nanf(""), -3.0f, 7.0f);
@@ -96,7 +129,8 @@ TEST_CASE("water3d: the ribbon plan keeps its columns and its vertices inside th
     const WaterRibbonPlan brook = plan_water_ribbon(30.0f, 1.0f, 12.0f, 1.0f);
     CHECK(brook.columns == 1);
     CHECK(brook.segments >= 20);
-    CHECK(plan_water_ribbon(100.0f, 10.0f, 12.0f, 1.0f).segments > plan_water_ribbon(100.0f, 10.0f, 12.0f, 0.5f).segments);
+    CHECK(plan_water_ribbon(100.0f, 10.0f, 12.0f, 1.0f).segments >
+          plan_water_ribbon(100.0f, 10.0f, 12.0f, 0.5f).segments);
 }
 
 TEST_CASE("water3d: the pack the shader reads is pack_water_waves, and an anchor keeps the phase of a far lake") {
@@ -116,7 +150,8 @@ TEST_CASE("water3d: the pack the shader reads is pack_water_waves, and an anchor
     for (int i = 0; i < set.count; ++i) {
         const WaterWave& w = set.waves[std::size_t(i)];
         const double k = 2.0 * std::numbers::pi / double(w.wavelength);
-        const double world = k * (double(w.direction.x) * px + double(w.direction.y) * pz) - double(w.speed) * k * t + double(w.phase);
+        const double world =
+            k * (double(w.direction.x) * px + double(w.direction.y) * pz) - double(w.speed) * k * t + double(w.phase);
         const double shifted = k * (double(w.direction.x) * (px - ax) + double(w.direction.y) * (pz - az)) -
                                double(w.speed) * k * t + double(far[std::size_t(4 * (2 + 2 * i) + 2)]);
         double d = std::fmod(world - shifted, 2.0 * std::numbers::pi);
@@ -124,7 +159,8 @@ TEST_CASE("water3d: the pack the shader reads is pack_water_waves, and an anchor
         if (d < -std::numbers::pi) d += 2.0 * std::numbers::pi;
         CHECK(std::fabs(d) < 1e-3);
         // only the phase moved
-        for (int c : {0, 1, 2, 3}) CHECK(far[std::size_t(4 * (1 + 2 * i) + c)] == plain[std::size_t(4 * (1 + 2 * i) + c)]);
+        for (int c : {0, 1, 2, 3})
+            CHECK(far[std::size_t(4 * (1 + 2 * i) + c)] == plain[std::size_t(4 * (1 + 2 * i) + c)]);
         CHECK(far[std::size_t(4 * (2 + 2 * i) + 1)] == plain[std::size_t(4 * (2 + 2 * i) + 1)]);
     }
 }
@@ -184,18 +220,19 @@ TEST_CASE("water3d: a ribbon along a Spline covers the curve, as wide as the cur
     const Color sky = g.render(w).pixel(160, 90);
     Entity path = make(w, "river", {0, 0, 0});
     auto& sp = w.add<Spline>(path);
-    sp.points = Json::parse(R"([{"position":[-40,0,0],"width":10},{"position":[0,0,0],"width":10},{"position":[40,0,0],"width":10}])");
+    sp.points = Json::parse(
+        R"([{"position":[-40,0,0],"width":10},{"position":[0,0,0],"width":10},{"position":[40,0,0],"width":10}])");
     Entity e = make(w, "water", {0, 0, 0});
     auto& water = w.add<Water>(e);
     water.shape = WaterShape::Spline;
     water.spline = path;
     const Image img = g.render(w);
-    CHECK(diff_from(img.pixel(160, 90), sky) > 0.15f);        // on the curve
-    CHECK(diff_from(img.pixel(160 - 45, 90), sky) > 0.15f);   // 30 m along it
+    CHECK(diff_from(img.pixel(160, 90), sky) > 0.15f);       // on the curve
+    CHECK(diff_from(img.pixel(160 - 45, 90), sky) > 0.15f);  // 30 m along it
     CHECK(diff_from(img.pixel(160 + 45, 90), sky) > 0.15f);
-    CHECK(diff_from(img.pixel(160, 90 + 6), sky) > 0.15f);    // 4 m to the side: inside the 5 m half width
-    CHECK(diff_from(img.pixel(160, 90 + 13), sky) < 0.02f);   // 9 m to the side: outside
-    CHECK(diff_from(img.pixel(160 + 75, 90), sky) < 0.02f);   // 50 m along it: past the end
+    CHECK(diff_from(img.pixel(160, 90 + 6), sky) > 0.15f);   // 4 m to the side: inside the 5 m half width
+    CHECK(diff_from(img.pixel(160, 90 + 13), sky) < 0.02f);  // 9 m to the side: outside
+    CHECK(diff_from(img.pixel(160 + 75, 90), sky) < 0.02f);  // 50 m along it: past the end
 
     // widthScale widens it.
     w.get<Water>(e)->widthScale = 2.0f;
@@ -235,4 +272,145 @@ TEST_CASE("water3d: a Water of shape mesh draws the model flattened, and a plane
     const Image farImg = g.render(far);
     CHECK(diff_from(farImg.pixel(160, 90), sky) > 0.15f);
     CHECK(diff_from(farImg.pixel(160 + 60, 90), sky) < 0.02f);
+}
+
+TEST_CASE("water3d: a river is lit like a lake of the same Water (the ribbon faces up, not down)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World lake, river;
+    add_top_camera(lake);
+    add_top_camera(river);
+    const Color sky = g.render(lake).pixel(160, 90);
+    add_plane(lake, 40.0f);
+    add_river(river, 20.0f, 40.0f);
+    const Color a = mean_color(g.render(lake), 160, 90, 4), b = mean_color(g.render(river), 160, 90, 4);
+    CHECK(diff_from(a, sky) > 0.15f);
+    CHECK(diff_from(b, sky) > 0.15f);
+    // The same colour (a ribbon facing down would show the deep colour and no sun: far from the lake's)
+    CHECK(diff_from(a, b) < 0.06f);
+    const Color a2 = mean_color(g.render(lake), 160 + 20, 90 + 10, 4),
+                b2 = mean_color(g.render(river), 160 + 20, 90 + 10, 4);
+    CHECK(diff_from(a2, b2) < 0.06f);
+}
+
+TEST_CASE("water3d: a still river builds its ribbon once, and moving the Spline entity builds nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_top_camera(w);
+    const Color sky = g.render(w).pixel(160, 90);
+    const Entity path = add_river(w, 40.0f, 10.0f);
+    WaterRenderer* waters = RendererTestAccess::waters(g.renderer);
+    REQUIRE(waters != nullptr);
+    const std::uint64_t base = waters->ribbon_builds();
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 1);
+    g.render(w);
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 1);
+    CHECK(waters->bytes() > 0);
+    // Moved: the ribbon is the same mesh with another matrix.
+    for (int i = 1; i <= 4; ++i) {
+        w.get<Transform>(path)->position = {0.0f, 0.0f, 6.0f * float(i)};
+        const Image moved = g.render(w);
+        CHECK(diff_from(moved.pixel(160, 90 + int(9 * i)), sky) > 0.15f);
+    }
+    CHECK(waters->ribbon_builds() == base + 1);
+    // A revision bump with the same content (a script that moves the entity does it every frame) builds nothing either.
+    w.bump_revision(path);
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 1);
+    // Turned: the vertices change.
+    w.get<Transform>(path)->rotation = {0.0f, 90.0f, 0.0f};
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 2);
+    // Another scene in the same world: the cache starts again.
+    w.bump_scene_generation();
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 3);
+}
+
+TEST_CASE("water3d: the waves move with the clock, a replay at the same time gives the same picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_top_camera(w);
+    Entity lake = add_plane(w, 60.0f);
+    auto* water = w.get<Water>(lake);
+    water->waveHeight = 2.0f;
+    water->waveLength = 10.0f;
+    auto count_different = [](const Image& a, const Image& b) {
+        int n = 0;
+        for (int y = 40; y < 140; ++y)
+            for (int x = 110; x < 210; ++x)
+                if (diff_from(a.pixel(x, y), b.pixel(x, y)) > 0.02f) ++n;
+        return n;
+    };
+    w.advance_clock(1.0);
+    const Image t0 = g.render(w);
+    const Image again = g.render(w);
+    CHECK(count_different(t0, again) == 0);
+    w.advance_clock(0.8);
+    const Image t1 = g.render(w);
+    CHECK(count_different(t0, t1) > 200);
+}
+
+TEST_CASE("water3d: a lake of several chunks has no seam, and the quality knob lowers its triangles") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_top_camera(w);
+    const Color sky = g.render(w).pixel(160, 90);
+    add_plane(w, 100.0f);  // 3 x 3 chunks at the full tier
+    const Image img = g.render(w);
+    int missing = 0;
+    for (int y = 90 - 70; y <= 90 + 70; y += 7)
+        for (int x = 160 - 70; x <= 160 + 70; x += 7)
+            if (diff_from(img.pixel(x, y), sky) < 0.1f) ++missing;
+    CHECK(missing == 0);
+    const int full = g.renderer.stats().triangles;
+    CHECK(full >= 9 * 2 * 32 * 32 / 2);
+    QualityLimits low;
+    low.waterDetail = 0.5f;
+    g.renderer.set_quality(low);
+    g.render(w);
+    const Image img2 = g.render(w);
+    CHECK(g.renderer.stats().triangles < full);
+    CHECK(g.renderer.stats().triangles > 0);
+    int missing2 = 0;
+    for (int y = 90 - 70; y <= 90 + 70; y += 7)
+        for (int x = 160 - 70; x <= 160 + 70; x += 7)
+            if (diff_from(img2.pixel(x, y), sky) < 0.1f) ++missing2;
+    CHECK(missing2 == 0);
+    g.renderer.set_quality(QualityLimits{});
+    CHECK(water_fragment_waves(1.0f) == kWaterMaxWaves);
+    CHECK(water_fragment_waves(0.5f) < water_fragment_waves(0.75f));
+    CHECK(water_fragment_waves(0.0f) >= 4);
+}
+
+TEST_CASE("water3d: castShadows lets the surface shade the ground, and the default does not") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_top_camera(w);
+    w.settings().shadowCascades = 1;
+    w.settings().shadowDistance = 100;
+    for (Entity l : w.entities_with<Light>()) w.get<Light>(l)->castShadows = true;
+    Entity ground = make(w, "ground", {0, 0, 0});
+    w.get<Transform>(ground)->scale = {100, 1, 100};
+    w.add<MeshRenderer>(ground).mesh = "plane";
+    Entity lake = add_plane(w, 20.0f, {0, 12, 0});
+    const Image off = g.render(w);
+    const int groundOnly = g.renderer.stats().shadowCasters;  // the ground itself is a caster, the water is none
+    w.get<Water>(lake)->castShadows = true;
+    const Image on = g.render(w);
+    CHECK(g.renderer.stats().shadowCasters > groundOnly);
+    // somewhere on the ground outside the lake's footprint the shadow made the picture darker
+    float darkest = 0.0f;
+    for (int y = 10; y < 170; ++y)
+        for (int x = 60; x < 260; ++x) {
+            if (std::abs(x - 160) < 18 && std::abs(y - 90) < 18) continue;  // under the lake itself
+            darkest = std::max(darkest, luminance(off.pixel(x, y)) - luminance(on.pixel(x, y)));
+        }
+    CHECK(darkest > 0.05f);
 }

@@ -19,8 +19,12 @@ vertex and fragment shaders only (no compute, no extra textures), so every backe
 - **The shapes.** `plane`: a grid over `size` metres, placed with the entity's yaw, scale and position (pitch and roll are ignored, as in the CPU
   coverage: the water is level). `spline`: a ribbon along the `Spline` of the entity `spline`, as wide as the curve's width at each point times
   `widthScale` (and the Spline entity's scale), at the height of the curve and level across it; a 2D curve or one with no points draws nothing, and a
-  closed curve is closed. `mesh`: the triangles of the model `mesh`, flattened to the entity's height and placed with its yaw and scale; a model that
-  is not loaded (yet), or an empty `mesh`, draws the `size` plane like the CPU coverage does.
+  closed curve is closed. `mesh`: the triangles of the model `mesh`, flattened to the entity's height and placed with its yaw and scale (the faces
+  of the model that look down, like the bottom of a box, are not drawn); a model that is not loaded (yet), or an empty `mesh`, draws the `size`
+  plane like the CPU coverage does. The waves of a `mesh` are only as fine as the model's vertices: a quad of 4 vertices has a flat surface in
+  the geometry and shows the waves in the shading (the normal of each pixel) alone, so give a big model enough vertices, or use a `plane`.
+  The matrices are the ones the other meshes are drawn with (the interpolated pose between two physics steps), so water on a moving body does
+  not shake against the rest of the picture.
 - **The waves.** The vertex shader sums the waves of the CPU set (`pack_water_waves`, `water_waves.glsl`) at the vertex's rest position and moves
   the vertex by the displacement; the fragment shader sums them again for the normal and the foam, so the shading is per pixel whatever the grid. The
   time is the world clock, wrapped by `water_wrap_time` as on the CPU. The vertices sit where the surface is, within the float precision of the
@@ -46,8 +50,16 @@ limits, docs/UPSCALING.md):
 - The vertices of one water never pass `65536 * waterDetail^2` (60 chunks at 1, 33 at 0.75, 15 at 0.5): a lake too big for that gets bigger cells
   (the plan is a function of the numbers only: the same on every machine). A ribbon is made of up to 16 columns across the curve and at most
   `32768 * waterDetail^2` vertices. A `mesh` is drawn with the model's own vertices: there is no density to choose.
-- A ribbon is built from the curve once and kept until the Spline, its entity's matrix, `widthScale`, `waveLength` or the tier change; a lake
-  makes no geometry per frame (its chunks are the same mesh with another matrix).
+- A ribbon is built from the curve once and kept until the points of the Spline, the turn or scale of its entity, `widthScale`, `waveLength` or the
+  tier change. Moving the Spline entity changes only the matrix of the draw, so a river that drifts costs nothing; a lake makes no geometry per
+  frame (its chunks are the same mesh with another matrix). Loading another scene starts the ribbons again.
+- The fragment stage sums the waves again for the normal and the foam of each pixel: on a phone or the web (GLES 3 and WebGL 2) that is the cost
+  that counts, since it runs for every pixel of the water. `waterDetail` lowers it: the fragment stage sums at most 32 waves at 1, 18 at 0.75 and 8
+  at 0.5 (the first ones: the main waves; never fewer than 4). The vertices and `water.sample` always use every wave.
+- Limits to know. A lake is one grid per chunk with no level of detail by distance: the cell size comes from the main wave's length, so a lake so
+  big that it passes the vertex budget gets bigger cells (fewer than the 2 to 8 per wavelength, even bigger than a wavelength), and the shorter waves
+  alias into the large cells: from far away the surface shimmers or looks flatter than the CPU's sea. A smaller `size`, a longer `waveLength` or a
+  higher tier cures it.
 - Several chunks of one water are one draw call (instances); each `Water` is its own batch.
 
 ## Far from the origin
@@ -55,7 +67,11 @@ limits, docs/UPSCALING.md):
 The shader evaluates the waves at the position MINUS an anchor, and the CPU adds the anchor's share to every wave's phase before it packs the
 set (`pack_water_waves_anchored`: `k d . anchor`, in double, reduced to one turn). The anchor is the entity's x and z rounded to a whole metre (a
 spline: the start of the curve), so a lake 100 km from the origin keeps the phase precision of one beside it, and its waves are the ones `water.sample`
-gives there. The surface's own position is still a float in world metres: far away the vertices step by the float's spacing at that distance
+gives there.
+
+The waves are defined at the ABSOLUTE position (`World::origin()` plus the local one, docs/BIG_WORLDS.md): the CPU (`water.sample`) and the draw
+both add the origin to the phases, in double, so when the floating origin rebases the world the surface keeps its pattern: the same point of the
+world has the same height before and after, and nothing jumps. The surface's own position is still a float in world metres: far away the vertices step by the float's spacing at that distance
 (1 cm at 100 km).
 
 ## Not drawn yet

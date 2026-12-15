@@ -52,9 +52,7 @@ struct WaterDraw {
 struct WaterGridPlan {
     int chunksX = 1, chunksZ = 1;
     float cellX = 1.0f, cellZ = 1.0f;  // metres of one cell
-    int vertices() const {
-        return chunksX * chunksZ * (kWaterChunkCells + 1) * (kWaterChunkCells + 1);
-    }
+    int vertices() const { return chunksX * chunksZ * (kWaterChunkCells + 1) * (kWaterChunkCells + 1); }
 };
 WaterGridPlan plan_water_grid(float extentX, float extentZ, float wavelength, float detail);
 
@@ -65,9 +63,14 @@ struct WaterRibbonPlan {
 };
 WaterRibbonPlan plan_water_ribbon(float length, float maxWidth, float wavelength, float detail);
 
+// How many waves the fragment stage sums for the quality knob `detail` (0..1): all kWaterMaxWaves at 1, 18 at 0.75, 8 at 0.5, never fewer
+// than 4. The vertex stage and the CPU always sum every wave; the fragment stage only needs them for the shading of each pixel.
+int water_fragment_waves(float detail);
+
 // pack_water_waves() for a draw whose waves are evaluated at the rest position MINUS (anchorX, anchorZ): the phase of every wave takes the
-// anchor's share (k d . anchor, reduced to one turn in double), so a lake 100 km from the origin keeps the float precision of one close to
-// it and the sum equals water_waves_at_rest() at the world position. `out` has room for kWaterPackMaxFloats floats; returns the floats
+// anchor's share (k d . anchor, reduced to one turn in double: water_waves_shifted), so a lake 100 km from the origin keeps the float
+// precision of one close to it and the sum equals water_waves_at_rest() at the world position. The renderer passes the anchor PLUS the
+// world's origin (World::origin), the absolute position the waves are defined in. `out` has room for kWaterPackMaxFloats floats; returns the floats
 // written. The level in the header is 0.
 std::size_t pack_water_waves_anchored(const WaterWaveSet& set, double anchorX, double anchorZ, float* out);
 
@@ -85,10 +88,10 @@ public:
         std::function<bool(Entity)> drawn;  // Camera.showTags / hideTags (null = every entity)
         Assets* assets = nullptr;
         Vec3 camera;
-        bool linear = false;       // the scene is linear (the colour space of the colours)
-        std::uint64_t serial = 0;  // Renderer::Impl::frameSerial
+        bool linear = false;            // the scene is linear (the colour space of the colours)
+        std::uint64_t serial = 0;       // Renderer::Impl::frameSerial
         gpu::Device* device = nullptr;  // required
-        float detail = 1.0f;       // QualityLimits.waterDetail
+        float detail = 1.0f;            // QualityLimits.waterDetail
     };
     // Appends the items of every enabled Water of shape plane, spline or mesh the camera may draw to `out` (blended: the caller marks them),
     // and keeps their WaterDraw in `draws`. Returns the number of Water drawn.
@@ -107,13 +110,14 @@ public:
 
 private:
     struct Ribbon {
-        std::uint64_t key = 0;                   // what the mesh was made from
-        std::uint64_t curveRevision = ~std::uint64_t(0);
+        std::uint64_t key = 0;                            // what the mesh was made from
+        std::uint64_t curveRevision = ~std::uint64_t(0);  // World::entity_revision the content hash was made at
         std::uint64_t curveEntity = 0;
-        std::unique_ptr<SplineCurve> curve;      // of the Spline entity, rebuilt when its revision changes
-        std::unique_ptr<MeshAsset> mesh;         // anchor-relative vertices
-        double anchorX = 0.0, anchorZ = 0.0;
-        Vec3 bmin{}, bmax{};                     // of the mesh, before the wave margin
+        std::uint64_t content = 0;           // hash of the Spline component (its points, closed, space, width, up)
+        std::unique_ptr<SplineCurve> curve;  // of the Spline entity, rebuilt when its content changes
+        std::unique_ptr<MeshAsset> mesh;     // vertices relative to the Spline entity's position
+        Vec3 firstRel{};      // the first sample of the curve, relative to that position (the wave anchor is near it)
+        Vec3 bmin{}, bmax{};  // of the mesh (relative), before the wave margin
         std::uint64_t seen = 0;
     };
     // A mesh nothing draws any more is freed a few frames later: a command list of a frame in flight may still read it.
@@ -123,8 +127,8 @@ private:
     };
     MeshAsset* grid(gpu::Device& device);
     MaterialAsset* material(gpu::Device& device);
-    bool build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity splineEntity, float wavelength,
-                      float detail);
+    bool build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity splineEntity,
+                      const Mat4& matrix, float wavelength, float detail);
     void retire(std::unique_ptr<MeshAsset> mesh, std::uint64_t serial);
     void free_mesh(MeshAsset& mesh);
 
@@ -136,6 +140,9 @@ private:
     gpu::Device* device_ = nullptr;
     int matState_ = 0;  // 0 = not tried, 1 = built, -1 = failed (said once)
     std::uint64_t pruned_ = ~std::uint64_t(0);
+    std::weak_ptr<const void> worldLife_;  // the World the ribbons were made for (World::lifetime) ...
+    std::uint64_t sceneGeneration_ =
+        0;  // ... and its scene load count: another one empties the cache (entity ids are reused)
     std::uint64_t ribbonBuilds_ = 0;
 };
 
