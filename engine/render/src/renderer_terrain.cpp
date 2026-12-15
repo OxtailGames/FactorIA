@@ -1264,6 +1264,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         draws.emplace_back();
         TerrainDraw& d = draws.back();
         d.mr.castShadows = t.castShadows;
+        d.mr.weatherResponse = t.weatherResponse;
         d.mr.roughness = layers.empty() ? 0.9f : layers[0].roughness;
         d.mr.metallic = layers.empty() ? 0.0f : layers[0].metallic;
         d.mr.color = Color{0.5f, 0.5f, 0.5f, 1.0f};  // what a layer without an albedo picture shows

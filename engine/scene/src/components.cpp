@@ -2815,6 +2815,17 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` "
                "mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b.")
         .range(0, 15)
+        .field("weatherResponse", &MeshRenderer::weatherResponse,
+               "0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a "
+               "porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow "
+               "white on the faces that look up (snowCover; snow covers the wet); this field scales both, so 0.5 is "
+               "half as wet and snowy and 0 turns the look off: use 0 for an indoor prop, water, glass or a mesh "
+               "whose colours must not change. An unlit mesh never changes (it draws its colour as it is), and a "
+               "material in `full` mode draws its own look (read fa_weather). A material with a surface() and the "
+               "engine's own lighting gets the change after surface() runs; with a custom lighting() it sees the "
+               "changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light "
+               "and the reflections. With no Weather in the scene nothing changes. Drawn since M109.")
+        .range(0, 1)
         .enum_field("lodMode", &MeshRenderer::lodMode, {"distance", "screenSize"},
                     "What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between "
                     "the camera and the entity's origin, as every scene made before M75 has it. screenSize: the "

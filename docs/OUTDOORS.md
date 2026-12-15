@@ -291,8 +291,43 @@ The bridge is the runtime's (`fa/runtime/weather_audio.h`); a game with its own 
 ### 2D
 
 The same values are written in a 2D scene (cloud cover, fog, wind, light, `weather_output`); nothing else changes yet. Rain and snow
-that fall in front of the camera, weather the roofs keep off and the wet or snowy look of materials are separate
-steps that read `weather_output`.
+that fall in front of the camera and weather the roofs keep off are separate steps that read `weather_output`. The
+wet and snowy look below belongs to 3D meshes and the terrain; a 2D sprite or tilemap reads `fa_weather` in its own material.
+
+### The weather look
+
+Every frame the renderer hands `weather_output` to the shaders as one `vec4`, `fa_weather = (wetness, snowCover, lightningFlash,
+puddles)`, in every program that has `fa_time` (meshes, terrain, sprites, tilemaps, the sky, the post-process passes) and in custom
+shaders ([Shaders](SHADERS.md#the-snippet)). With no `Weather`, or with all four at 0, the picture is exactly the one a scene without
+this feature draws.
+
+The engine's lit shader (every `MeshRenderer` and the `Terrain`) answers to it by itself, after the surface and the decals are known:
+
+| What | How |
+|---|---|
+| Wet | A porous surface (the albedo times `1 - metallic`) darkens by up to 40% at wetness 1, its roughness falls towards 0.25, and a thin clear coat (strength 0.3 at wetness 1, roughness 0.1) adds the sheen of a film of water. A metal is only made shinier, never darker or coated. |
+| Snow | Where the world normal looks up the snow lies: the weight is `snowCover` times `smoothstep(0.35, 0.75, normal.y)` (nothing on a vertical wall, full from about 41 degrees of slope). That part goes 95% of the way to snow white (0.92 in a gamma-space scene, 0.85 in a linear one), its roughness goes to 0.9, and its metal and clear coat are lost. Snow covers the wet: a snowy part is not darkened or made shiny by wetness. |
+| Puddles | `fa_weather.w` is passed to the shaders (custom ones read it) and the lit shader does not draw puddles yet. |
+| Lightning | `lightningFlash` brightens the ambient light, the sky colour the meshes reflect and the visible sky by `1 + 3 * flash` (a full flash is four times as bright), through the same value on every rasterized mesh (the ray-traced hit shading and the baked probes do not add it), so a flash needs no light of its own and a frame is a function of the value only. The flash falls from 1 to 0 in `kWeatherFlashSeconds`, a quarter of a second. |
+
+`MeshRenderer.weatherResponse` and `Terrain.weatherResponse` (0..1, default 1) scale the wetness, the snow cover and the puddles of one
+mesh or terrain: 0 turns the look off (an indoor prop, water, glass, a mesh whose colours must not change), 0.5 is half as strong. It
+is part of the draw's batch key, so two meshes with different values are two draws. The flash is not scaled.
+
+Which materials respond:
+
+- A lit opaque or transparent mesh with the built-in material or a `surface()` material: yes. A custom `surface()` runs first and the weather
+  look is applied to the surface it left; a custom `lighting()` hook receives that changed `Surface`. A transparent mesh is made wet or
+  snowy like an opaque one: set `weatherResponse` to 0 on water and glass.
+- An `unlit` mesh: no, it draws its colour as it is (a custom material of it may read `fa_weather`).
+- A material in `full` mode: no wet or snowy look, it draws everything itself; read `fa_weather` in it. The engine's
+  `fa_ambient_light` and `fa_environment` it may call already carry the flash.
+- Sprites, tilemaps, UI and post-process passes: no change by themselves; they read `fa_weather` (the 2D lit program draws no weather look).
+
+A script cannot read `weather_output`; to light something in time with a strike it listens to the game event `weather.lightning
+{strength, state}` (see "Events" below) and drives its own `Light`: set the light's `intensity` to `strength` times what you
+want at that moment and lower it to 0 over `0.25` s from the game clock of the next fixed steps, the same envelope as
+`lightningFlash`. The look needs no script: wetness, snow and the flash are already in the engine's own shading.
 
 ## The 2D day
 
@@ -333,4 +368,5 @@ of the editor's viewport, by running the same `TimeOfDay` evaluation as the game
 
 An editor for `*.daycycle.json` (the project browser lists the files with their own badge but does not open them), the
 editor's browser of weather states (the project browser lists `*.weather.json` with their own badge but does not open
-them), the particles that fall with the weather, the roofs that keep them off and the wet or snowy look of materials.
+them), the particles that fall with the weather, the roofs that keep them off and the puddles (`fa_weather.w` reaches the
+shaders; the lit shader does not draw them).

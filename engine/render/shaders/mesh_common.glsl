@@ -233,6 +233,7 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_lm_so;              // the lightmap rectangle of the entity drawn: page uv = lightmap uv * xy + zw; x = 0 = not lightmapped
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = the vertex snap grid's height in pixels (0 = off), y = the picture's
                                 // aspect (width / height), z = 1 for affine texture mapping (the fragment stage undoes the perspective), w = 0
+    vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -646,6 +647,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
+    vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -834,6 +836,33 @@ Surface fa_standard_surface(in SurfaceInput i) {
     }
     return s;
 }
+
+// The look of the weather on a lit surface (M109, docs/OUTDOORS.md "The weather look"): fa_weather.x is the wetness and .y the snow cover,
+// both already times the draw's weatherResponse (MeshRenderer, Terrain3D), so a draw that opts out never gets here. Runs after surface() and
+// the decals, so it reads the final normal. Snow lies where the normal faces up (smoothstep(0.35, 0.75, n.y)) and covers the wetness there.
+// Wet: a porous (1 - metallic) surface darkens by up to 40 %, its roughness falls toward 0.25 and a thin clear coat (0.3, roughness 0.1)
+// appears unless the material has a stronger one. Snow: albedo toward white (0.85 in a linear scene, 0.92 otherwise), roughness toward 0.9,
+// no metal, no coat. Both at 0 return at once: the surface is untouched.
+void fa_apply_weather(inout Surface s) {
+    float wet = clamp(fa_weather.x, 0.0, 1.0);
+    float snow = clamp(fa_weather.y, 0.0, 1.0);
+    if (wet <= 0.0 && snow <= 0.0) { return; }
+    float cover = snow * smoothstep(0.35, 0.75, normalize(s.normal).y);
+    float porous = 1.0 - clamp(s.metallic, 0.0, 1.0);
+    float w = wet * (1.0 - cover);
+    s.albedo *= 1.0 - 0.4 * w * porous;
+    s.roughness = mix(s.roughness, min(s.roughness, 0.25), w);
+    float coat = 0.3 * w * porous;
+    if (coat > s.clearcoat) {
+        s.clearcoat = coat;
+        s.clearcoat_roughness = 0.1;
+    }
+    float white = fa_retro.z > 0.5 ? 0.85 : 0.92;
+    s.albedo = mix(s.albedo, vec3(white), cover * 0.95);
+    s.metallic *= 1.0 - cover;
+    s.roughness = mix(s.roughness, 0.9, cover);
+    s.clearcoat *= 1.0 - cover;
+}
 @end
 
 // The sky the surface reflects, shared with the full-shader template (mesh_full_common.glsl includes this block after it has
@@ -910,6 +939,10 @@ vec3 fa_probe_box_dir(vec3 d, vec4 posw, vec4 bx, vec4 by, vec4 bz) {
 }
 #endif
 
+// The lightning flash (M109, fa_weather.z, 0..1): it multiplies the ambient light and the reflected environment by 1 + 3 * flash (the visible
+// sky by the same, sky.glsl and the CPU side). 1 exactly at 0: a scene without lightning is drawn as before.
+float fa_flash_gain() { return 1.0 + 3.0 * clamp(fa_weather.z, 0.0, 1.0); }
+
 // The environment the surface reflects. The base is the sky: with a sky material (fa_env_sky.w = 1) its tile of the probe atlas, written
 // from the sky the material draws and prefiltered by roughness (roughness 0 reads the first level, 1 the last); without one the gradient
 // of skyColor and horizonColor (the horizon color, darker, below the horizon), rougher surfaces seeing a blurrier, flatter version of it
@@ -950,7 +983,7 @@ vec3 fa_environment(vec3 d, float rough) {
         }
         if (run) { outc += fa_probe_radiance(origin, res, dd, rough) * wgt; }
     }
-    return outc;
+    return outc * fa_flash_gain();
 }
 
 // The ambient light a surface facing n receives: SceneSettings.ambientLight, or with a sky material (and with a physical sky or an HDRI
@@ -981,7 +1014,7 @@ vec3 fa_ambient_light(vec3 n) {
         for (int k = 0; k < 9; ++k) { c[k] += fa_probe_sh_coef(fa_rpb_tile.xy, fa_rpb_tile.z, k) * sb; }
     }
     if (tile || sa > 0.0 || sb > 0.0) { amb += fa_sh_eval(c, n); }
-    return amb;
+    return amb * fa_flash_gain();
 }
 
 // Analytic split-sum environment BRDF (Karis, "Physically Based Shading on Mobile"): scale and bias of F0.
@@ -1384,6 +1417,7 @@ void main() {
     surface(i, s);
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s); }  // an unlit surface shows its colour as it is
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);
 #endif
@@ -1873,6 +1907,9 @@ void main() {
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
+#ifdef FA_GBUFFER
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s); }  // the G-buffer holds the surface the main pass lights
+#endif
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);
 #endif

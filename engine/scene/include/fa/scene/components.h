@@ -1555,6 +1555,8 @@ struct MeshRenderer {
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh
     std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    float weatherResponse =
+        1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
     // The fields below belong to the big worlds of M75 (docs/BIG_WORLDS.md): read, written and validated today, drawn by the
     // package named in each doc string. Their defaults keep the LOD of every scene made before M75.
     LodMode lodMode = LodMode::Distance;  // M75.1: what the thresholds of `lods` and `impostorDistance` measure

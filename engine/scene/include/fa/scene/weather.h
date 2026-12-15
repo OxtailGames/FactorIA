@@ -65,6 +65,9 @@ namespace fa {
 // ---------------------------------------------------------------------------------------------------------------- limits --
 constexpr float kWeatherFlashSeconds = 0.25f;  // a flash falls from its strength to 0 in this many seconds
 constexpr float kWeatherAmbientDim = 0.4f;     // the ambient light follows sunDim by this fraction
+// The renderer brightens the ambient light, the environment the meshes reflect and the visible sky by 1 + kWeatherFlashGain * lightningFlash
+// (the shaders hold the same 3: mesh_common.glsl fa_flash_gain, sky_common.glsl; a test keeps them equal).
+constexpr float kWeatherFlashGain = 3.0f;
 constexpr int kWeatherMaxScheduleEntries = 256;
 constexpr int kWeatherMaxPoolEntries = 64;
 constexpr int kWeatherMaxBeds = 8;               // beds at once in the output (more are dropped, the quietest first)

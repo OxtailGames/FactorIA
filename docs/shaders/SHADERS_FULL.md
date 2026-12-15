@@ -81,6 +81,7 @@ other `fa_` name is an error with a "did you mean" hint. Your own names must not
 | `fa_instance_index` | `int`, 0 to `MeshRenderer.instances` - 1: the instance of a material with `buffers`, which also reads them in both stages as `<name>.data[i].<field>` and needs `"shadow": "custom"` (or `"none"`); [Drawing from a compute buffer](SHADERS_COMPUTE.md#drawing-from-a-compute-buffer). |
 | `fa_inst_tint` | `vec3`, the entity's instance tint (white, `vec3(1.0)`, unless something set one; a material with `buffers` always reads white). A full shader gets no tint by itself: `fa_color` and `fa_base_color` are the raw colours, so multiply it into your own colour, for example `v_color = fa_color.rgb * fa_inst_tint;` in the vertex stage and pass it in a varying. Vertex stage only. |
 | `FA_TIME`, `FA_CAMERA` | Seconds of game time (`float`) and the camera's world position (`vec3`); also in the fragment stage. |
+| `fa_weather` | `vec4` of the scene's `Weather`: `x` wetness, `y` snow cover, `z` lightning flash, `w` puddles (0..1 each, all 0 with no `Weather`); also in the fragment stage. A full shader gets no wet or snowy look by itself (it draws everything): read these to make its own; the engine's `fa_ambient_light` and `fa_environment` already carry the flash. The fragment stage's `x`, `y` and `w` are already times the mesh's `MeshRenderer.weatherResponse`; the vertex stage's are not. See "Engine values" in [Shaders](../SHADERS.md). |
 
 **Fragment stage**
 

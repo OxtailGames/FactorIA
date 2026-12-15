@@ -75,6 +75,7 @@ layout(binding=1) uniform fa_post_params {
     vec4 fa_rc;                 // the camera's rectangle of the picture, fractions of it: xy corner, zw size (0 0 1 1 = all of it)
     vec4 fa_size;               // xy = the rectangle in pixels, zw = 1 / that
     vec4 fa_time;               // x = seconds of game time since the scene started
+    vec4 fa_weather;            // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles; all 0 without a Weather
 };
 
 in vec2 fa_uv;

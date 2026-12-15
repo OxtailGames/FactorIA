@@ -734,7 +734,14 @@ static void register_terrain_components(TypeRegistry& r) {
                "falling body meet the same surface, triangle for triangle), and a sculpt moves it. It needs no "
                "Collider3D; an entity that has its own Collider3D keeps that one. A RigidBody3D that is not static "
                "on the entity is refused. false = visual only. The collider copies the heights as 32-bit floats: "
-               "67 MB at 4097 x 4097 samples.");
+               "67 MB at 4097 x 4097 samples.")
+        .field("weatherResponse", &Terrain3D::weatherResponse,
+               "0..1: how much the Weather's look shows on the ground (default 1): the layers darken and get shiny "
+               "when wet (Weather wetness) and snow whitens the slopes that look up (snowCover, the same smooth ramp "
+               "as every mesh: it starts at about 70 degrees from vertical and is full at 41). 0 turns the look off, "
+               "0.5 is half as strong. The lightning flash is not scaled. With no Weather in the scene nothing "
+               "changes. Drawn since M109.")
+        .range(0, 1);
 
     r.add<Foliage>(
          "Foliage",
