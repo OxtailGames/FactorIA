@@ -8,6 +8,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/scene/model_spline_op.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -382,6 +383,8 @@ std::vector<ModelOpInfo> build_ops() {
              part_material("door"),
              part_material("trim")}));
     }
+
+    ops.push_back(model_spline_op_info());  // a mesh along a curve (model_spline_op.cpp)
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
     ops.push_back(
@@ -1248,6 +1251,24 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
         }
         return read_points(r, f, v, pointer, dims, out);
     }
+    if (t == "splinepoints") {
+        const std::size_t before = r.issues.size();
+        if (!v.is_array() || v.size() < std::size_t(f.minItems.value_or(0)) ||
+            v.size() > std::size_t(f.maxItems.value_or(1 << 20)))
+            r.err(pointer,
+                  f.key + " must be a list of " + std::to_string(f.minItems.value_or(0)) + " to " +
+                      std::to_string(f.maxItems.value_or(0)) + " points, got " +
+                      (v.is_array() ? std::to_string(v.size()) + " entries" : describe_json_value(v)),
+                  f.doc);
+        else
+            for (const WorldProblem& w : spline_problems(v))
+                if (w.error)
+                    r.err(pointer + (w.pointer.rfind("/points", 0) == 0 ? w.pointer.substr(7) : w.pointer), w.message,
+                          w.hint);
+        if (r.issues.size() != before) return false;
+        out = v;
+        return true;
+    }
     if (t == "color") {
         if (!parse_color(v)) {
             r.err(pointer,
@@ -1289,6 +1310,9 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
     if (n.op == "assign_faces" && !p.contains("toPart") && !p.contains("toMaterial"))
         r.err(at, "assign_faces changes nothing without `toPart` or `toMaterial`",
               "Say where the faces go, e.g. \"toPart\": \"lid\" or \"toMaterial\": \"glass\".");
+    if (n.op == "spline")
+        for (const WorldProblem& w : model_spline_op_problems(model_spline_op_read(p)))
+            r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "building") {
         const Json& fp = p["footprint"];
         std::vector<Vec2> pts;
@@ -2375,6 +2399,10 @@ Json field_schema(const ModelFieldInfo& f) {
              {"items",
               Json::object(
                   {{"type", "array"}, {"items", number_schema(f, false)}, {"minItems", n}, {"maxItems", n}})}});
+        if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "splinepoints") {
+        s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
         if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
     } else if (t == "rings") {

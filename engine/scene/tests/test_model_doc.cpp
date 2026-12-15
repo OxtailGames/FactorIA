@@ -65,7 +65,7 @@ TEST_CASE("model doc: the catalog lists every operation with documented fields")
         "radial_array", "bevel",         "subdivide",    "solidify",     "bend",          "twist",       "taper",
         "noise",        "smooth",        "weld",         "shade",        "extrude_faces", "inset_faces", "loop_cut",
         "bevel_edges",  "delete_faces",  "assign_faces", "hair_cards",   "sdf",           "sdf_group",   "sdf_sphere",
-        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus"};
+        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus",   "spline"};
     REQUIRE(model_ops().size() == std::size(expected));
     for (const char* name : expected) {
         const ModelOpInfo* found = nullptr;

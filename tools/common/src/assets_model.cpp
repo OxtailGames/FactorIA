@@ -1112,6 +1112,12 @@ Json create_model_document(const std::string& projectDir, const Json& args) {
     return model_create_command(projectDir, args);
 }
 
+// For spline.bake_mesh (assets_spline_bake.cpp): the LOD chain of a document, and the path rules of a document argument.
+Json generate_model_lods(const std::string& projectDir, const Json& args) {
+    return model_generate_lods_command(projectDir, args);
+}
+std::string model_document_path_arg(const std::string& arg, const char* what) { return doc_path(arg, what); }
+
 ModelKnobValues model_knobs_arg(const char* command, const Json& a) {
     if (!a.contains("knobs") || a["knobs"].is_null()) return {};
     auto values = model_knob_values_from_json(a["knobs"], "/knobs");
@@ -1567,6 +1573,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         });
     }
     register_building_commands(registry, projectDir);
+    register_spline_bake_commands(registry, projectDir);
     // Capabilities (capability.h): the documents and the .glb files they bake to are project files; info and select only look.
     using namespace capability_sets;
     declare_command_capabilities(registry,

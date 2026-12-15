@@ -6384,6 +6384,811 @@
         }
       }
     },
+    "spline": {
+      "type": "object",
+      "description": "A mesh along a curve: a road, a path, a rail, a wall, a fence, a pipe, a row of posts or a hanging cable. The fields are those of the `Spline` and `SplineMesh` components with the same names and defaults, and the mesh is made by the same code, so `spline.bake_mesh` writes the document of a SplineMesh entity and the baked model is the mesh the entity draws, vertex for vertex. The curve is in the model's space (metres); `align` places the result vertically. The uvs are in metres (u across, v along the curve, times `uScale` and `vScale`). It is a primitive: it can be wrapped in a modifier, and `gameReady` makes its LODs and collider like those of any model.",
+      "required": [
+        "op",
+        "points"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "spline",
+          "description": "Always \"spline\" for this node."
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A name for this node that stays the same when the tree changes: model.edit finds nodes by it. Letters, digits, `_`, `-` and `.`, at most 64 characters, unique in the document."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A comment for the next person (or AI) reading the document; it has no effect."
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "false leaves the node (and everything below it) out without deleting it.",
+          "default": true
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The part of the model this node and the nodes below it belong to (\"door\", \"left_wheel\"). Parts become submeshes of the baked .glb, named in the primitive's extras, so tools and scripts can find them. A name may not contain \"+\" (rig.bake mergeParts joins names with it). Left out: the part of the group above, else none."
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials`. Left out: the material of the group above, else the default (white). Nodes with the same part and material share a submesh."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 4
+                },
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Vertex colour, [r, g, b] or [r, g, b, a] in 0..1, or \"#rrggbb\" / \"#rrggbbaa\". Multiplies the material's colour when drawn. Left out: the colour of the group above, else none."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the node's origin goes, [x, y, z] in metres, relative to the group above.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Rotation in degrees, [pitch (X), yaw (Y), roll (Z)], applied roll first, then pitch, then yaw.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Scale: one number, or [x, y, z]. A negative entry mirrors the node (the triangles are turned so they still face out). Never 0.",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "align": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom",
+                "top"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the primitive sits against its origin, along Y, before `position` moves it: \"center\" (its bounding box is centred; text keeps its baseline at 0), \"bottom\" (it stands on y = 0) or \"top\" (it hangs from y = 0).",
+          "default": "center"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "minItems": 2,
+              "maxItems": 1024
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The points of the curve, as in the `Spline` component: a list of {\"position\": [x, y, z], \"mode\": \"smooth\" | \"bezier\" | \"corner\", \"roll\": degrees, \"width\": metres, \"tangentIn\": [x, y, z], \"tangentOut\": [x, y, z]}; only `position` is required. At least 2, at most 1024. In the model's space (metres)."
+        },
+        "closed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The last point joins the first (a ring). Needs 3 or more points.",
+          "default": false
+        },
+        "space": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "3d",
+                "2d"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "\"3d\", or \"2d\" to drop the z of every point (the curve stays in the XY plane).",
+          "default": "3d"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Metres: the width of a point that has none of its own.",
+          "default": 4.0
+        },
+        "up": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": -1000000.0,
+                    "maximum": 1000000.0
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The reference up of the frames of the curve (3D only). Default [0, 1, 0].",
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "extrude",
+                "repeat",
+                "cable"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude (default): the cross-section `profile` / `profilePoints` swept along the curve (roads, rails, walls, pipes). repeat: the model `piece` tiled along the curve. cable: tubes hanging between points of the curve.",
+          "default": "extrude"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "road",
+                "path",
+                "rail",
+                "wall",
+                "fence",
+                "barrier",
+                "kerb",
+                "pipe"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: a preset cross-section (the ones of SplineMesh.profile). Replaced by `profilePoints`.",
+          "default": "road"
+        },
+        "profilePoints": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -10000000.0,
+                      "maximum": 10000000.0
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 256
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: your own cross-section, [x, y] points in metres (x towards the right of the direction of the curve, y up), listed left to right; replaces `profile`. 2 to 256 points. Left out: the preset."
+        },
+        "closedProfile": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude with `profilePoints`: the outline is a solid (its last point joins its first).",
+          "default": false
+        },
+        "useWidth": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: scale the profile's x by (the width of the curve there) / `referenceWidth`. auto (default): on for the presets road and path.",
+          "default": "auto"
+        },
+        "referenceWidth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 10000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: the width a profile is drawn for, metres.",
+          "default": 4.0
+        },
+        "caps": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude of a solid profile: close the two ends of an open curve.",
+          "default": true
+        },
+        "flipFaces": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: reverse every triangle (a ribbon seen from below).",
+          "default": false
+        },
+        "piece": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: the model tiled along the curve: a project-relative .glb, .gltf or *.model.json. It is an input of the bake: changing the file makes the baked model stale. (A \"mesh:N\" of a running scene cannot be baked.)",
+          "default": ""
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: the axis the piece is long in.",
+          "default": "z"
+        },
+        "repeatMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "bend",
+                "place"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat. bend (default): every vertex follows the curve at its own place. place: whole copies at spots.",
+          "default": "bend"
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "stretch",
+                "keepSize"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat. stretch (default): whole pieces fill the range exactly. keepSize: pieces keep their size and leave a gap.",
+          "default": "stretch"
+        },
+        "spacing": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 100000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: metres between pieces; 0 = end to end.",
+          "default": 0.0
+        },
+        "centered": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat with fit keepSize: split the remainder between the two ends.",
+          "default": false
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: seed of the jitter. The same seed gives the same mesh.",
+          "default": 0
+        },
+        "jitterSide": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: each piece moves sideways by up to this many metres.",
+          "default": 0.0
+        },
+        "jitterUp": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat: each piece moves up or down by up to this many metres.",
+          "default": 0.0
+        },
+        "jitterYaw": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 180.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat (place): each piece turns about up by up to this many degrees.",
+          "default": 0.0
+        },
+        "jitterScale": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 0.99
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "repeat (place): each piece is scaled by 1 plus or minus up to this fraction.",
+          "default": 0.0
+        },
+        "sag": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: how far the lowest point hangs below the straight line, metres (or a fraction of the span with sagIsRatio).",
+          "default": 0.5
+        },
+        "sagIsRatio": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: `sag` is a fraction of the span.",
+          "default": false
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0001,
+              "maximum": 100.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: radius of the tube in metres.",
+          "default": 0.02
+        },
+        "sides": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 64
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: sides of the tube.",
+          "default": 6
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: pieces each cable is cut into.",
+          "default": 12
+        },
+        "everyMetres": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1000000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: an anchor every this many metres along the curve; 0 = at the points.",
+          "default": 0.0
+        },
+        "cableShape": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "catenary",
+                "parabola"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "cable: catenary (default, a hanging chain) or parabola.",
+          "default": "catenary"
+        },
+        "uScale": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000.0,
+              "maximum": 100000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Texture repeats per metre across (extrude) or round (cable).",
+          "default": 1.0
+        },
+        "vScale": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000.0,
+              "maximum": 100000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Texture repeats per metre along the curve (extrude, cable); v is the arc length in metres times this.",
+          "default": 1.0
+        },
+        "sampling": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "adaptive",
+                "fixed"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "extrude: adaptive (default) puts a ring at least every `maxStep` metres and more where the curve bends; fixed puts one every `step` metres at most.",
+          "default": "adaptive"
+        },
+        "maxStep": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "adaptive sampling: the most metres between two rings.",
+          "default": 2.0
+        },
+        "maxAngleDeg": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 180.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "adaptive sampling: the most degrees the tangent turns between two rings.",
+          "default": 10.0
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "fixed sampling: metres between rings.",
+          "default": 1.0
+        },
+        "rangeStart": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10000000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Metres along the curve where the mesh starts.",
+          "default": 0.0
+        },
+        "rangeEnd": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 10000000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Metres along the curve where the mesh ends; -1 = the end of the curve.",
+          "default": -1.0
+        }
+      }
+    },
     "boolean": {
       "type": "object",
       "description": "Combines the solids made by its children: union (all of them together), difference (the first enabled child minus all the others) or intersection (only what all have in common). Each child is one operand with its own transform; a child that is a group is merged into one solid first. Every operand must be a closed solid with its faces out (box, sphere, cylinder with caps, torus, lathe, another boolean...); the error names the operand that is not. Exact for faces that touch or lie in the same plane. Parts, uvs and colours stay with the surface they were on; the new faces cut inside the first operand by a difference take the part and material of the operand that cut them.",
@@ -15273,6 +16078,9 @@
         },
         {
           "$ref": "#/$defs/building"
+        },
+        {
+          "$ref": "#/$defs/spline"
         },
         {
           "$ref": "#/$defs/boolean"
