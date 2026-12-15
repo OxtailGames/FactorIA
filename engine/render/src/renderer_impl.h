@@ -48,6 +48,7 @@
 #include "water2d.h"
 #include "renderer_dof.h"
 #include "renderer_fog.h"
+#include "renderer_underwater.h"
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
@@ -220,7 +221,10 @@ struct Renderer::Impl {
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
     Gi2dSystem
         gi2d;  // the 2D GI field of each 2D camera (gi2d.h): its shaders, pipelines and the images of the field slots
-    FogFx fogFx;         // distance and height fog and sun shafts (renderer_fog.h): its shaders and pipelines
+    FogFx fogFx;              // distance and height fog and sun shafts (renderer_fog.h): its shaders and pipelines
+    Underwater underwaterFx;  // the view from under a Water (renderer_underwater.h): its shaders and pipelines
+    WaterCache
+        waterCache;  // what water_sample_at keeps for the underwater view's query of each camera (the mesh bounds come from the assets)
     VolumetricFx volFx;  // SceneSettings.volumetricFog (renderer_volumetric.h): its shaders and pipelines
     SssFx sssFx;         // MeshRenderer.subsurface (renderer_subsurface.h): the blur and add shaders and pipelines
     CustomPost

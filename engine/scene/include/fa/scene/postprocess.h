@@ -68,6 +68,7 @@ enum class PostEffect : std::int32_t {
     Ssr,
     Fog,
     SunShafts,
+    Underwater,
     Exposure,
     TemporalAA,
     DepthOfField,
@@ -92,28 +93,11 @@ inline constexpr int kPostEffectCount = int(PostEffect::Count);
 
 // The name of each effect, in canonical order: the prefix of its PostProcess fields and the name `render.supports` and the
 // postprocess.* commands use.
-inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {"ssao",
-                                                                                    "ssr",
-                                                                                    "fog",
-                                                                                    "sunShafts",
-                                                                                    "exposure",
-                                                                                    "temporalAA",
-                                                                                    "depthOfField",
-                                                                                    "motionBlur",
-                                                                                    "radialBlur",
-                                                                                    "lensDistortion",
-                                                                                    "chromaticAberration",
-                                                                                    "bloom",
-                                                                                    "tonemap",
-                                                                                    "colorGrading",
-                                                                                    "vignette",
-                                                                                    "sharpen",
-                                                                                    "outline",
-                                                                                    "pixelate",
-                                                                                    "posterize",
-                                                                                    "filmGrain",
-                                                                                    "palette",
-                                                                                    "colorFilter"};
+inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {
+    "ssao",       "ssr",          "fog",          "sunShafts",  "underwater",     "exposure",
+    "temporalAA", "depthOfField", "motionBlur",   "radialBlur", "lensDistortion", "chromaticAberration",
+    "bloom",      "tonemap",      "colorGrading", "vignette",   "sharpen",        "outline",
+    "pixelate",   "posterize",    "filmGrain",    "palette",    "colorFilter"};
 
 constexpr std::string_view post_effect_name(PostEffect e) { return kPostEffectOrder[std::size_t(e)]; }
 // True for the effects that run on scene-linear HDR colour (up to and including the bloom), false after the tonemap.
@@ -309,6 +293,11 @@ struct PostProcess {
     float sunShaftsThreshold = 0.8f;  // brightness the sky needs to cast rays
     float sunShaftsLength = 0.5f;     // 0..1: how far the rays reach, as a fraction of the screen
     Color sunShaftsColor{1.0f, 0.95f, 0.8f, 1.0f};
+
+    // --- underwater: the tuning of the view from under a Water (M109-W2c). The view itself is drawn by the engine whenever a camera is
+    // under a Water, with or without a PostProcess (renderer_underwater.h); this switch only lets a stack set its wobble.
+    bool underwaterEnabled = false;
+    float underwaterDistortion = 1.0f;  // 0..4: the scale of the wobble of the picture (1 = the default, 0 = none)
 
     // --- radialBlur: a blur spreading from a point (speed lines, impact) ----------------------------------------------------------------
     bool radialBlurEnabled = false;

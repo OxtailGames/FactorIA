@@ -806,6 +806,8 @@
     "PostProcess.temporalAAVarianceGamma": "0.36.0",
     "PostProcess.tonemapEnabled": "0.31.0",
     "PostProcess.tonemapMode": "0.31.0",
+    "PostProcess.underwaterDistortion": "unreleased",
+    "PostProcess.underwaterEnabled": "unreleased",
     "PostProcess.vignetteCenter": "0.31.0",
     "PostProcess.vignetteColor": "0.31.0",
     "PostProcess.vignetteEnabled": "0.31.0",

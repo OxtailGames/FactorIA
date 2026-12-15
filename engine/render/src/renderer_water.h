@@ -16,7 +16,7 @@
 //
 // The ocean gets all of it too (its items point at their draw like any other surface).
 //
-// Not here: the underwater view and screen-space reflections.
+// The camera under the surface is not drawn here: the underwater view is a screen effect (renderer_underwater.h). Not here: screen-space reflections.
 #pragma once
 
 #include <cstdint>

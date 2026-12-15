@@ -769,6 +769,7 @@ void Renderer::shutdown() {
         }
         im.gi2d.release();
         im.fogFx.release();
+        im.underwaterFx.release();
         im.volFx.release();
         im.sssFx.release();
         im.ramps.destroy();

@@ -495,7 +495,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first), "
                    "0..100: what is under the water is multiplied by exp(-absorption * metres of water along the "
                    "view). Needs the scene depth (docs/rendering/RENDERING_3D_WATER.md); without it the surface "
-                   "does not know how deep it is. Default [0.4, 0.08, 0.04].")
+                   "does not know how deep it is. A camera under the surface uses the same numbers along its "
+                   "view. Default [0.4, 0.08, 0.04].")
             .field("clarity", &Water::clarity,
                    "Look: metres a diver sees through the water before it is murky, 0.05..1000: the water turns from "
                    "`shallowColor` to `deepColor` and hides what is under it over about this many metres. Needs the "
@@ -525,11 +526,16 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Needs the scene depth and the copy "
                    "of the opaque picture. Default 0.5.")
             .range(0, 1)
-            .field("underwaterColor", &Water::underwaterColor,
-                   "Look: the colour of the fog a camera under the surface sees. Not drawn yet. Default a blue "
-                   "green.")
+            .field(
+                "underwaterColor", &Water::underwaterColor,
+                "Look: the colour of the fog a perspective 3D camera under the surface sees (what the water scatters "
+                "toward it, thinned by the light that reaches that depth). Drawn by the underwater view, which "
+                "needs the scene depth (docs/rendering/RENDERING_3D_WATER.md, \"The underwater view\"). Default a "
+                "blue green.")
             .field("underwaterFogDensity", &Water::underwaterFogDensity,
-                   "Look: how thick that fog is, per metre, 0..5. Not drawn yet. Default 0.08.")
+                   "Look: how thick that fog is, per metre, 0..5: the share of the light that is scattered, and "
+                   "so the distance that is seen under water, falls as exp(-density * metres). 0 = no fog (the "
+                   "absorption still tints). Default 0.08.")
             .range(0, 5)
             .field("ripples", &Water::ripples,
                    "true (default): the water is to take ripples from bodies that touch it (nothing draws them "

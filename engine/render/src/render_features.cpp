@@ -37,6 +37,12 @@ constexpr EffectRow kEffectRows[kPostEffectCount] = {
     {"fog", "depth", "Distance and height fog drawn from the depth of the opaque 3D meshes (the sky is not fogged)."},
     {"sunShafts", "half+depth",
      "Sun shafts: the bright sky scattered toward the sun (perspective cameras, half resolution)."},
+    {"underwater", "depth",
+     "The view from under a Water: the picture seen through the water (fog of underwaterColor and "
+     "underwaterFogDensity, "
+     "the absorption of each colour with distance, the light thinning with depth, a slight wobble), drawn on its own "
+     "whenever a perspective 3D camera is under a Water or the waterline crosses its screen. The stack's switch only "
+     "tunes the wobble. Two fragment passes, none while no camera is in the water; asks for the depth prepass."},
     {"exposure", "", "Exposure, manual or automatic with an adaptation speed."},
     {"temporalAA", "",
      "Temporal antialiasing (M76): the camera is jittered by a sub-pixel amount and the frames are blended with the "
@@ -95,7 +101,8 @@ constexpr bool effect_drawn(PostEffect e) {
            e == PostEffect::RadialBlur || e == PostEffect::Outline || e == PostEffect::Pixelate ||
            e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::Palette ||
            e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Ssr ||
-           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA;
+           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA ||
+           e == PostEffect::Underwater;
 }
 
 // The milestone an effect that is not drawn yet is planned for.
