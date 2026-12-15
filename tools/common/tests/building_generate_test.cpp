@@ -8,6 +8,7 @@
 #include "asset_test_helpers.h"
 #include "fa/core/fs.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/model_modifiers.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
 
@@ -134,7 +135,7 @@ TEST_CASE(
     l["roofMaterial"] = "tile";
     const Json info = (p.ok("building.generate", l), p.ok("model.info", {{"path", "assets/models/house.model.json"}}));
     const std::string text = info.dump();
-    CHECK(has(text, "flat roof"));
+    CHECK(has(text, "the roof is flat"));
     CHECK(has(text, "brick"));
     CHECK(has(text, "tile"));
 
@@ -161,7 +162,7 @@ TEST_CASE("building.generate: model.variants draws other buildings from the knob
         seen.insert(v["knobs"].dump());
         const long floors = v["knobs"]["floors"].get<long>();
         CHECK(floors >= 1);
-        CHECK(floors <= 12);
+        CHECK(floors <= kBuildingMaxFloors);
         const std::string roof = v["knobs"]["roof"].get<std::string>();
         CHECK((roof == "flat" || roof == "gabled" || roof == "shed"));
     }
