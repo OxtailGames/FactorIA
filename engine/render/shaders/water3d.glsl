@@ -25,7 +25,8 @@
 //                      of the patch; fa_w10 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance
 //                      of the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
 //                      fa_w11.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
-//   fa_w12             x = the steps of the screen-space reflection (the preset's ssrSteps, set per frame by the renderer; 0 = none), see water_reflect.glsl
+//   fa_w12             x = the steps of the screen-space reflection (the preset's ssrSteps, set per frame by the renderer; 0 = none), see water_reflect.glsl;
+//                      y = 1 when the ray traced mirror is bound at view 9 (W2e, set per frame by the renderer; 0 = none); z and w are free
 //   fa_w13             the ocean's FFT detail (water_fft.glsl): x = the side of the tile in metres (0 = none: the ocean is the Gerstner sum alone),
 //                      y = its texels, z = the steepness of its displacement, w = the slope variance of its band. The tile is the second material
 //                      texture: view 7 in the fragment stage, view 11 in the vertex stage (sampler 7)
@@ -39,6 +40,11 @@
 //                the shore. 0 = the look without depth (also seen from below the surface: the underwater view is not drawn yet)
 //   fa_tr_a.w = 1 when the picture is bound too: the surface shows the picture behind it (refracted, tinted by the absorption and lit by
 //                the caustics) with the water's own colour over it; 0 = the picture behind shows through the blend alone
+//
+// The ray traced mirror (W2e), only with render.rayTracing.reflections on a GPU that traces rays (fa_w12.y = 1):
+//   fa_water_rt_tex (view 9, the fourth material texture)  the image of the rt_reflect kernel run over the surfaces' own prepass (the
+//                program `prepass` below): rgb = what the mirror ray of the pixel's surface hit, a > 0 where it hit (the distance), -1 where
+//                it missed, 0 where nothing was traced. Where it missed, the screen-space walk, the probes and the sky stay
 @module water3d
 
 @include water_waves.glsl
@@ -71,6 +77,9 @@ layout(binding=7) uniform texture2D fa_fft_tex;
 layout(binding=8) uniform texture2D fa_ripple_tex;
 @image_sample_type fa_ripple_tex unfilterable_float
 @include_block fa_water_ripples
+// The ray traced mirror (view 9, the fourth material texture): the white texture unless fa_w12.y = 1
+layout(binding=9) uniform texture2D fa_water_rt_tex;
+@image_sample_type fa_water_rt_tex unfilterable_float
 #endif
 @include_block fa_water_waves
 @include_block fa_water_fft
@@ -248,6 +257,8 @@ void surface(in SurfaceInput i, inout Surface s) {
         }
         foam = max(foam, shore);
         float edge = hit ? smoothstep(0.0, 0.08, below) : 1.0;  // the water thins to nothing where it meets the shore
+        // The mirror: the ray traced one where the frame has it, else the walk over the picture (only when the picture is bound).
+        refl = fa_wr_reflect(p, n, rd, ortho, fa_tr_a.w > 0.5);
         if (fa_tr_a.w > 0.5) {
             // The picture behind, displaced by the slope of the surface (stylised: in metres the bottom point moves sideways by the normal's
             // horizontal part times Water.refraction times the water's thickness, at most 4 m). A sample that lands on something in front of
@@ -260,7 +271,6 @@ void surface(in SurfaceInput i, inout Surface s) {
                 bool inFront = sr.a > 0.5 && sr.r < zs - 0.05;
                 if (!inFront && (sr.a > 0.5) == hit) uv = uvr.xy;
             }
-            refl = fa_wr_reflect(p, n, rd, ortho);
             vec3 bottom = fa_wt_picture(uv);
             // Caustics: light patterns on the bottom, from the sun through the waves; they fade with the depth.
             float sunUp = clamp(fa_w7.y, 0.0, 1.0);
@@ -308,3 +318,5 @@ void surface(in SurfaceInput i, inout Surface s) {
 
 @program water vs fs
 @program shadow shadow_vs shadow_fs
+// The surfaces alone, with their waves, for the ray traced mirror (W2e): built only when a frame traces it (WaterRenderer::prepass_ready).
+@program prepass prepass_vs prepass_fs

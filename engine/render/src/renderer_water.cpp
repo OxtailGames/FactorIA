@@ -364,6 +364,7 @@ void WaterRenderer::destroy() {
             s = {};
         }
     matState_ = 0;
+    prepassState_ = 0;
     pruned_ = ~std::uint64_t(0);
     device_ = nullptr;
 }
@@ -406,7 +407,8 @@ MeshAsset* WaterRenderer::ocean_patch(gpu::Device& device, int cells) {
 }
 
 // The in-memory material every surface is drawn with: the water and shadow programs of shaders/water3d.glsl, straight alpha blending and
-// both faces. There is no prepass or G-buffer program (a blended mesh is in neither). null when the GPU rejects the shaders (said once).
+// both faces. A blended mesh is in neither the camera's prepass nor the G-buffer, so the prepass program is only added by prepass_ready(), for
+// the ray traced mirror's own image of the surfaces (W2e). null when the GPU rejects the shaders (said once).
 MaterialAsset* WaterRenderer::material(gpu::Device& device) {
     if (matState_ != 0) return matState_ > 0 ? material_.get() : nullptr;
     const gpu::ShaderDesc descs[2] = {gpu::generated_shader_desc(device, water3d_water_shader_desc),
@@ -442,6 +444,26 @@ MaterialAsset* WaterRenderer::material(gpu::Device& device) {
     material_ = std::move(m);
     matState_ = 1;
     return material_.get();
+}
+
+bool WaterRenderer::prepass_ready(gpu::Device& device) {
+    if (matState_ <= 0 || !material_) return false;
+    if (prepassState_ != 0) return prepassState_ > 0;
+    const gpu::ShaderDesc desc = gpu::generated_shader_desc(device, water3d_prepass_shader_desc);
+    shaders_[2] = make_shader(device, desc, "water3d_prepass");
+    if (!shaders_[2].id || device.state(shaders_[2]) != gpu::ResourceState::Valid) {
+        if (shaders_[2].id) device.destroy_shader(shaders_[2]);
+        shaders_[2] = {};
+        prepassState_ = -1;
+        FA_WARN("render",
+                "The 3D water's prepass program could not be built for this graphics backend (see the sokol log "
+                "lines above), so the water's mirror is not ray traced (the screen-space walk, the probes and "
+                "the sky stay). Hint: update the graphics driver.");
+        return false;
+    }
+    material_->programs[kProgPrepass] = program_slots(shaders_[2], desc);
+    prepassState_ = 1;
+    return true;
 }
 
 // The ribbon along a Spline, relative to the Spline entity's position (the model matrix of its items is a translation by it, so moving the

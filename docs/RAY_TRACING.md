@@ -265,6 +265,10 @@ now lets the screen-space march look for the reflection (before, the pixel kept 
 three more rays at a hit: two parallel rays for the normal and one shadow ray), one image (RGBA32F, the camera's size), the denoiser's history
 for two signals (four images each), plus the acceleration structures.
 
+**Water.** A visible 3D `Water` with `reflection` above 0 gets its own mirror ray per pixel from the same kernel: its surfaces are drawn into an
+image of their own (they are blended, so not in the prepass), and the hit replaces its screen-space walk (docs/rendering/RENDERING_3D_WATER.md,
+"Reflections"). It costs one extra draw of the surfaces, one more dispatch of one ray per water pixel and one more RGBA32F image (no denoiser).
+
 ## Translucency
 
 `"translucency": true` traces the light that goes **through** glass and liquids, instead of the screen-space refraction that bends the picture

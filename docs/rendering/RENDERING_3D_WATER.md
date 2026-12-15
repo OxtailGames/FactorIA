@@ -84,6 +84,13 @@ The mirror shows, in this order of what is known for each pixel:
 Wave normals decide the picture: a calm lake shows a sharp image of the tower on its shore, a choppy one a broken one. The walk sees what the opaque meshes show: another water, a blended mesh, a mesh behind the
 camera or one off the picture is not in the mirror (the probes and the sky stand in).
 
+**Traced with rays.** With `render.rayTracing.reflections` on and a device that traces rays (docs/RAY_TRACING.md, "Reflections"), the frame first draws the
+visible surfaces whose `reflection` is above 0 into an image of their own (their depth and wave normals) and traces one mirror ray per pixel from it; where
+the ray hits a mesh, that colour is the scene in the mirror before any walk, so what is off the picture or hidden behind another mesh is
+reflected too. Where it misses, the walk, the probes and the sky do as above. What the ray sees is the flat-colour, sun-only shading of the traced reflections
+(no water in the rays' scene: one surface does not reflect another). It costs one extra draw of the surfaces, one compute dispatch of one ray per pixel and one
+RGBA32F image of the camera's size; without ray tracing (GL, GLES, WebGL, D3D11, or the setting off) none of it is made and the frame is the one above.
+
 **Cost and quality.** The walk is `QualityLimits.ssr` and `ssrSteps` of the graphics presets (docs/UPSCALING_PRESETS.md): off on `low` and `medium` (the mirror is the probes and the sky), 48 steps on `high`, up to 64 on
 `ultra` (the shader's loop holds 64, a constant bound, so it compiles for GLES 3 and WebGL 2 as for the rest; a step is at least 2 pixels, so a short ray makes fewer). It needs what the depth effects need (`waterDepth`: no
 walk without the prepass) and the copy of the opaque picture, which a water with `reflection` above 0 now asks for whenever the walk is on (before, only `refraction`, `caustics` or an `absorption` above 0 did). A pixel that looks
@@ -259,5 +266,5 @@ on the scene colour, so those see the underwater picture. The HUD and other scre
 
 ## Not drawn yet
 
-Reflections of the scene's meshes traced with rays and the water in ray
-traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.
+The water in ray traced scenes (it is not in the acceleration structure: no traced effect sees it, though its own mirror is traced,
+"Reflections"). The water has no collision or physics: `water.sample` is the query.

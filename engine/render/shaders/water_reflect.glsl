@@ -10,10 +10,16 @@
 // probes that reach the draw, else the sky). That is also what the surface shows where the frame has no prepass, no copy of the picture or
 // no SSR steps (fa_w12.x = 0: the preset's ssr off).
 //
-//   vec4 fa_wr_reflect(vec3 p, vec3 n, vec3 rd, bool ortho)   rgb = the reflected picture, a = the share of the mirror it takes (0 = none)
+// With ray tracing (W2e, render.rayTracing.reflections on a GPU that traces rays) the frame also gives the surface the image of a mirror ray
+// traced from it (fa_water_rt_tex, water3d.glsl): where that ray hit something, its colour is the reflection, whole, before any walk (it sees
+// what the picture does not: what is off the picture or hidden behind something). Where it missed, the walk, the probes and the sky do as above.
+//
+//   vec4 fa_wr_reflect(vec3 p, vec3 n, vec3 rd, bool ortho, bool picture)   rgb = the reflected scene, a = the share of the mirror it takes
+//                                                                           (0 = none); `picture`: the opaque picture is bound (the walk reads it)
 //   void fa_wr_apply(inout Surface s, vec4 refl, float ndv, float foam)   adds it to the emission and takes its share from the specular
 //
-// The material block (fa_w12): x = the steps of the walk (the preset's ssrSteps up to FA_WR_MAX_STEPS; 0 = no screen-space reflection).
+// The material block (fa_w12): x = the steps of the walk (the preset's ssrSteps up to FA_WR_MAX_STEPS; 0 = no screen-space reflection), y = 1
+// when the ray traced image is bound (0 = none: the walk only).
 @block fa_water_reflect
 const int FA_WR_MAX_STEPS = 64;       // the loop's constant bound (GLES 3 and WebGL 2 want one); the walk breaks at its own count
 const float FA_WR_MAX_DIST = 300.0;   // metres the ray is followed at most
@@ -107,10 +113,25 @@ vec4 fa_wr_trace(vec3 p, vec3 n, vec3 rd, bool ortho, int steps) {
     return vec4(c, share);
 }
 
-// What the surface asks for: the walk of the preset's steps, only where the mirror is on and the picture is bound by the caller.
-vec4 fa_wr_reflect(vec3 p, vec3 n, vec3 rd, bool ortho) {
+// The ray traced mirror at the surface's own pixel (the image is the camera's size, in the prepass's rows): the hit's colour with the whole
+// share, or nothing where the ray missed, nothing was traced or the image is not bound.
+vec4 fa_wr_rt(vec3 p) {
+    if (fa_w12.y < 0.5) return vec4(0.0);
+    vec3 uvq = fa_wt_uv(p);
+    if (uvq.z < 0.5) return vec4(0.0);
+    ivec2 px = clamp(ivec2(uvq.xy * fa_ct_a.zw), ivec2(0), ivec2(fa_ct_a.zw) - 1);
+    vec4 t = texelFetch(sampler2D(fa_water_rt_tex, fa_shadow_smp), px, 0);
+    return t.a > 0.0 ? vec4(min(t.rgb, vec3(64.0)), 1.0) : vec4(0.0);
+}
+
+// What the surface asks for, only where the mirror is on: the ray traced hit, else the walk of the preset's steps where the caller has the
+// picture bound.
+vec4 fa_wr_reflect(vec3 p, vec3 n, vec3 rd, bool ortho, bool picture) {
+    if (fa_w1.z < 0.01) return vec4(0.0);
+    vec4 traced = fa_wr_rt(p);
+    if (traced.a > 0.0) return traced;
     int steps = int(fa_w12.x);
-    if (steps < 1 || fa_w1.z < 0.01) return vec4(0.0);
+    if (steps < 1 || !picture) return vec4(0.0);
     return fa_wr_trace(p, n, rd, ortho, steps);
 }
 
