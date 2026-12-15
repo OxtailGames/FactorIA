@@ -1,12 +1,16 @@
-// The GPU side of the Water component's plane, spline and mesh shapes (M109, docs/rendering/RENDERING_3D_WATER.md): the grid, the ribbon
-// along a Spline or the model a Water is drawn with, the program (shaders/water3d.glsl) and, per camera, the MeshItems of the surfaces in the
+// The GPU side of the Water component (M109, docs/rendering/RENDERING_3D_WATER.md): the grid of a plane, the ribbon along a Spline, the model a
+// Water is drawn with, the nodes of the ocean (ocean_lod.h), the program (shaders/water3d.glsl) and, per camera, the MeshItems of the surfaces in the
 // scene. A surface is an ordinary item of the mesh pipeline (an in-memory material with alphaMode "blend"), so it is sorted far to near with
 // the other blended meshes, and the lights, the shadows, the fog and the probes light it as they light any MeshRenderer. The waves are
 // evaluated in the vertex shader from the pack of pack_water_waves() (engine/scene/include/fa/scene/water.h) and again in the fragment shader
 // for the normal and the foam.
 //
-// Not here: what the water shows of what is under it (depth colour, refraction, caustics, the underwater view), screen-space reflections
-// and the shape ocean. The place for the first ones is the blended phase of Renderer::Impl::draw_meshes (renderer_draw.cpp), where the
+// The ocean is the same program and the same kind of item: one patch of (P + 1) x (P + 1) vertices (P by waterDetail) drawn once per node of
+// the quadtree around the camera (ocean_lod.h), all of them in one instanced draw. The waves that fade with the distance and the foam of the
+// whitecaps are in the shader; the CPU picks the nodes, sorts the waves for the fragment stage, anchors them to the camera and plans the foam.
+//
+// Not here: what the water shows of what is under it (depth colour, refraction, caustics, the underwater view) and screen-space reflections.
+// The place for the first ones is the blended phase of Renderer::Impl::draw_meshes (renderer_draw.cpp), where the
 // transmission copy of the opaque picture is made.
 #pragma once
 
@@ -28,8 +32,8 @@ class World;
 
 namespace fa::render {
 
-// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the five vec4 the file documents.
-inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 5;
+// The rows (vec4) of the material block of shaders/water3d.glsl: the wave pack, then the eight vec4 the file documents (the last three are the ocean's).
+inline constexpr int kWaterBlockRows = kWaterPackMaxVec4 + 8;
 // The grid is made of chunks of this many cells a side, all drawn with one shared 33 x 33 mesh.
 inline constexpr int kWaterChunkCells = 32;
 // The vertices of one Water at waterDetail 1; the budget is this times waterDetail squared (a chunk is never split further: at least one).
@@ -92,9 +96,15 @@ public:
         std::uint64_t serial = 0;       // Renderer::Impl::frameSerial
         gpu::Device* device = nullptr;  // required
         float detail = 1.0f;            // QualityLimits.waterDetail
+        // The ocean reaches this far from the camera (metres, 3D: the camera's far plane seen along its corner rays) and only the nodes that
+        // `viewProj` (z01 = the depth range of D3D and Metal) shows are made. hasFrustum false: every node in range.
+        float farDistance = 1000.0f;
+        bool hasFrustum = false;
+        Mat4 viewProj;
+        bool z01 = false;
     };
-    // Appends the items of every enabled Water of shape plane, spline or mesh the camera may draw to `out` (blended: the caller marks them),
-    // and keeps their WaterDraw in `draws`. Returns the number of Water drawn.
+    // Appends the items of every enabled Water the camera may draw to `out` (blended: the caller marks them), and keeps their WaterDraw in
+    // `draws`. Returns the number of Water drawn.
     int gather(const View& view, std::deque<WaterDraw>& draws, std::vector<MeshItem>& out);
 
     // Frees every GPU resource (the context is going away or the world was replaced).
@@ -107,6 +117,10 @@ public:
     std::uint64_t ribbon_builds() const { return ribbonBuilds_; }
     // Ribbons kept now.
     std::size_t ribbons() const { return ribbons_.size(); }
+    // Patches of the ocean made since the renderer was made (one per size of patch the quality asks for: a camera that moves makes none).
+    std::uint64_t ocean_patch_builds() const { return oceanPatchBuilds_; }
+    // Nodes of the ocean the last gather() put in `out` (all oceans, all cameras of that call).
+    std::size_t ocean_nodes() const { return oceanNodes_; }
 
 private:
     struct Ribbon {
@@ -126,6 +140,9 @@ private:
         std::uint64_t serial = 0;
     };
     MeshAsset* grid(gpu::Device& device);
+    MeshAsset* ocean_patch(gpu::Device& device, int cells);
+    bool draw_ocean(const View& v, Entity e, const Water& w, const WaterWaveSet& set, float coverage, float level,
+                    float t, MaterialAsset* mat, std::deque<WaterDraw>& draws, std::vector<MeshItem>& out);
     MaterialAsset* material(gpu::Device& device);
     bool build_ribbon(gpu::Device& device, Ribbon& r, const World& world, const Water& w, Entity splineEntity,
                       const Mat4& matrix, float wavelength, float detail);
@@ -135,6 +152,8 @@ private:
     std::unordered_map<std::uint64_t, Ribbon> ribbons_;  // by the Water's Entity::bits()
     std::vector<Retired> retired_;
     std::unique_ptr<MeshAsset> grid_;  // the unit 33 x 33 grid every plane chunk is drawn with
+    std::unordered_map<int, std::unique_ptr<MeshAsset>>
+        patches_;  // the unit patch of the ocean's nodes, by its cells a side
     std::unique_ptr<MaterialAsset> material_;
     gpu::Shader shaders_[2]{};  // water, shadow
     gpu::Device* device_ = nullptr;
@@ -144,6 +163,8 @@ private:
     std::uint64_t sceneGeneration_ =
         0;  // ... and its scene load count: another one empties the cache (entity ids are reused)
     std::uint64_t ribbonBuilds_ = 0;
+    std::uint64_t oceanPatchBuilds_ = 0;
+    std::size_t oceanNodes_ = 0;
 };
 
 }  // namespace fa::render

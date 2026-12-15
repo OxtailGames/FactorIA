@@ -2,9 +2,10 @@ Part of [RENDERING.md](../RENDERING.md) and [Outdoors](../OUTDOORS.md#water): ho
 
 # 3D water (M109)
 
-A `Water` of shape `plane`, `mesh` or `spline` is drawn as a moving surface: a grid of vertices that the vertex shader lifts and shifts with the same
-Gerstner waves the CPU sums for `water.sample` (the wave model and the fields are in [OUTDOORS.md](../OUTDOORS.md#water)). The shape `ocean` is not
-drawn yet: the renderer skips it, and any `Water` whose entity is inactive (or not part of the scene being drawn).
+A `Water` is drawn as a moving surface: a grid of vertices that the vertex shader lifts and shifts with the same Gerstner waves the CPU sums for
+`water.sample` (the wave model and the fields are in [OUTDOORS.md](../OUTDOORS.md#water)). The shapes `plane`, `mesh` and `spline` are a grid, a model and a
+ribbon; the `ocean` is a level of detail of squares that reaches the horizon ([The ocean](#the-ocean)). A `Water` whose entity is inactive (or not part
+of the scene being drawn) is not drawn.
 
 ```json
 { "Transform": {"position": [0, 2, 0]},
@@ -62,6 +63,45 @@ limits, docs/UPSCALING.md):
   higher tier cures it.
 - Several chunks of one water are one draw call (instances); each `Water` is its own batch.
 
+## The ocean
+
+A `Water` of shape `ocean` has no edge: it is drawn from under the camera to the camera's far plane (`Camera.farPlane`, at most 100 km), at the height
+of its entity (the entity's x, z, turn and scale do not matter). The renderer picks the squares ("nodes") that cover the water every frame
+(`engine/render/src/ocean_lod.h`, the same idea as the terrain's level of detail):
+
+- **Nodes.** A node of level `l` is `8 * 2^l` metres wide and starts at a multiple of its width: the nodes are cells of a grid fixed to the world, and
+  every node is drawn with ONE shared patch of `P x P` cells (`P` = 16 at `waterDetail` 1, 12 at 0.75, 8 at 0.5 and below), so near the camera a cell is
+  `0.5` m and a kilometre away tens of metres. A node splits into its four children while the camera is nearer than `6 s - 3 * 8` metres (`s` = the
+  width of the children's level; the distance is in 3D, so from high up the water needs fewer vertices). The vertices never move when the camera does
+  (the camera only changes which nodes are drawn and how they morph), so the waves do not swim. The nodes are one instanced draw call with the
+  frustum cull of each node (its box grown by what the waves can move it).
+- **No seams, no pops.** A vertex of an odd row or column morphs toward the middle of its two neighbours of the coarser level as the camera goes away
+  (from `4.5 s - 3 * 8` to `6 s - 3 * 8` metres), and the morph moves the DISPLACED point: the average of the displaced positions of the two coarse
+  vertices. Two neighbours of different levels share their edge exactly, in the waves' crests too, and a node that changes level changes nothing in
+  the picture. The tests prove it on the CPU with the twin of the vertex shader (`ocean_vertex_position`).
+- **Waves by distance.** Each wave fades with the camera's distance, per vertex: it is whole up to `0.5 * P * L` metres (`L` = its wavelength) and gone
+  from `1.5 * P * L` (a wave needs more than a few cells to be drawn): the short ones leave the geometry first and the long swell goes to the horizon.
+  The fragment stage sums the waves for the normal until they would be under a pixel (whole up to `30 L`, gone from `120 L`) and the share of the
+  slope the faded waves had becomes roughness, so the sea does not shimmer or look glassy far away.
+- **Sorted waves.** The GPU gets the waves with the biggest `amplitude / wavelength` first, so the fragment stage that sums only the first
+  `water_fragment_waves(waterDetail)` keeps the ones that shape the surface. The sum, and `water.sample`, are the same.
+- **Whitecaps.** Foam appears where the waves fold (the jacobian of the horizontal map, as for the other shapes) and grows with the wind:
+  `whitecaps` times what the wind asks (nothing under 3 m/s, up to 60% of the surface at 22 m/s and over, `water_whitecap_coverage`). The renderer
+  picks the jacobian under which the sea is foam so that this share of the surface is white (from the wave spectrum, so it does not depend on
+  `choppiness`), softly; the waves that were faded out leave a haze of the same share. A calm sea has no foam, a storm a white one, and the same
+  scene is the same picture on every machine. `foamAmount` scales it (an ocean counts it double, up to 1) and `foamColor` colours it.
+- **The horizon.** Toward the camera's far plane, and along the surface (a camera low over the sea), the waves' normals go to the flat one and the
+  water thins out to the colour behind it, so the sea reflects the sky whole and melts into the sky and the scene's fog with no line. A camera
+  higher up than the far plane sees no ocean.
+- **Cost and quality.** The patch is built once per `waterDetail` and kept (a moving camera builds nothing: `WaterRenderer::ocean_patch_builds()`); the
+  selection is 250 to 600 nodes for a far plane of 300 m to 1.5 km and about 1000 at 20 km, before the frustum drops those behind the camera (a safety net of 4096 nodes), and a count of nodes, not a time, decides it, so it is the same on every machine. The vertex stage sums every wave of
+  the pack (up to 32) with its fade; the fragment stage the first `water_fragment_waves(waterDetail)` ones. The ocean uses the same program and the same
+  blended draw as the other shapes: it needs no compute and no texture.
+- **The CPU.** The big waves are the ones of `water.sample`: the vertices of the finest nodes sit at the height `water.sample` gives at their
+  position, to a few millimetres (the test `ocean lod: the vertex stage's twin ...` compares the CPU twin of the vertex shader with the waves, near
+  and 20 km from the origin). The GPU's own vertex heights cannot be read back, so the test of the shader is the picture: the foam, the horizon and the
+  nodes in `water3d_tests.cpp`.
+
 ## Far from the origin
 
 The shader evaluates the waves at the position MINUS an anchor, and the CPU adds the anchor's share to every wave's phase before it packs the
@@ -76,7 +116,7 @@ world has the same height before and after, and nothing jumps. The surface's own
 
 ## Not drawn yet
 
-The shape `ocean`; the colour by the depth of the water, the refraction of what is under it, caustics, shore foam, ripples and the camera under the
+The colour by the depth of the water, the refraction of what is under it, caustics, shore foam, ripples and the camera under the
 surface (the look fields `absorption`, `clarity`, `shoreFoamWidth`, `refraction`, `caustics`, `underwaterColor`, `underwaterFogDensity` and
 `ripples` do nothing in the picture); reflections of the scene's meshes (only the sky, the probes and the sun are reflected); the water in ray
 traced scenes (it is not in the acceleration structure). The water has no collision or physics: `water.sample` is the query.

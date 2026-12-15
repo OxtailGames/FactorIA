@@ -25,6 +25,9 @@ constexpr double kOceanMinLength = 1.0;           // m: the shortest wave of the
 constexpr double kOceanMaxLength = 1000.0;        // m: the longest
 constexpr double kMaxSpreadDeg = 55.0;            // lakes and rivers: how far the other waves turn from waveDirection
 constexpr double kOceanSpreadDeg = 85.0;          // the ocean: the waves turn up to this far from the wind
+constexpr double kWhitecapCalmSpeed = 3.0;        // m/s: under it the sea has no whitecaps
+constexpr double kWhitecapStormSpeed = 22.0;      // m/s: from it the wind asks no more of them
+constexpr double kWhitecapMaxCoverage = 0.6;      // the share of the surface at whitecaps 1 in a storm
 constexpr double kFullyDevelopedFetch = 22000.0;  // g F / U^2 above which the sea is fully developed
 constexpr std::size_t kMaxCachedCurves = 16;
 constexpr std::size_t kMaxCachedSets = 256;
@@ -183,6 +186,15 @@ WaterWaveSet water_wave_set(const Water& water, const WindField& wind) {
     set.count = n;
     set_steepness(set, choppiness);
     return set;
+}
+
+float water_whitecap_coverage(const Water& water, const WindField& wind) {
+    if (water.shape != WaterShape::Ocean) return 0.0f;
+    double speed = 0.0, dir = 0.0;
+    resolve_wind(water, wind, speed, dir);
+    const double t = clampd((speed - kWhitecapCalmSpeed) / (kWhitecapStormSpeed - kWhitecapCalmSpeed), 0.0, 1.0);
+    const double whitecaps = clampd(finite_or(water.whitecaps, 0.5), 0.0, 1.0);
+    return float(kWhitecapMaxCoverage * whitecaps * t * det::f64::sqrt(t));
 }
 
 double water_wrap_time(double time) {
@@ -373,9 +385,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
              "(docs/OUTDOORS.md, "
              "\"Water\"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same "
              "numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is "
-             "at a point. The renderer draws the plane, mesh and spline shapes (docs/rendering/RENDERING_3D_WATER.md); "
-             "the "
-             "ocean, and what the water does to what is under it, are not drawn yet. Several Water may overlap: a "
+             "at a point. The renderer draws every shape (docs/rendering/RENDERING_3D_WATER.md), the ocean out to the "
+             "camera's far plane with a level of detail that follows `waterDetail`; what the water does to what is "
+             "under it is not drawn yet. Several Water may overlap: a "
              "point "
              "belongs to the lowest surface above it, else to the highest below it.",
              "3D")
@@ -386,7 +398,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                 "model's bounds, at the entity's height; the renderer draws the model's own triangles, flattened "
                 "to that height). `spline`: a river along the Spline of the entity "
                 "`spline`, as wide as the curve times `widthScale`, at the height of the curve, flowing along "
-                "it. `ocean`: everywhere. Default plane.")
+                "it. `ocean`: everywhere, drawn from the camera to its far plane at the level of the entity's y (its "
+                "x, z, "
+                "turn and scale do not matter). Default plane.")
             .field("size", &Water::size,
                    "[x, z] metres of a `plane` (and of a `mesh` whose bounds are unknown), centred on the entity, "
                    "before its scale; each above 0 and at most 100000. Default [100, 100].")
@@ -457,13 +471,18 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
             .range(5, 1000)
             .field(
                 "whitecaps", &Water::whitecaps,
-                "Ocean: 0..1, how readily the crests of the sea break into foam (nothing reads it until the ocean is "
-                "drawn). Default 0.5.")
+                "Ocean: 0..1, how readily the crests of the sea break into foam. The share of the surface in foam "
+                "grows with "
+                "the wind: none under 3 m/s, up to 60% of it at 22 m/s and over with whitecaps 1 "
+                "(water_whitecap_coverage); "
+                "the foam sits where the waves fold, and `foamAmount` is how white it is (0.5 and over: fully). 0 = a "
+                "sea with no foam whatever the wind. Default 0.5.")
             .range(0, 1)
             .field("oceanWaveCount", &Water::oceanWaveCount,
                    "Ocean: how many waves the CPU and the vertex shader sum, 4..32, the swell's included: they sample "
                    "the wind's spectrum from 1 m to 1 km waves. More is a richer sea and more work for every "
-                   "water.sample and every floating point. Default 16.")
+                   "water.sample, every floating point and every vertex of the ocean (the short waves fade with the "
+                   "distance, the long ones reach the horizon). Default 16.")
             .range(4, 32)
             .field("shallowColor", &Water::shallowColor,
                    "Look: the colour of the water seen from above (the surface looking down: it mixes into "
@@ -483,7 +502,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "Look: metres of foam where the water meets the shore, 0..20. 0 = none. Not drawn yet (the "
                    "surface does not know the shore). Default 0.6.")
             .range(0, 20)
-            .field("foamAmount", &Water::foamAmount, "Look: 0..1, how much foam the crests carry. Default 0.5.")
+            .field("foamAmount", &Water::foamAmount,
+                   "Look: 0..1, how much foam the crests carry. An ocean counts it double (0.5 and over: the foam of "
+                   "its whitecaps is fully white). Default 0.5.")
             .range(0, 1)
             .field("refraction", &Water::refraction,
                    "Look: 0..1, how much what is under the water is bent by the surface. Not drawn yet. Default 0.6.")

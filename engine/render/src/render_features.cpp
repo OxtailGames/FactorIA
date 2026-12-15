@@ -417,13 +417,14 @@ std::vector<FeatureDef> build_table() {
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
         {"water3d", "",
-         "The 3D water surface (the Water component of shape plane, spline or mesh; M109, "
+         "The 3D water surface (the Water component; M109, "
          "docs/rendering/RENDERING_3D_WATER.md): a grid, a ribbon along a Spline or a model, displaced in the vertex "
          "shader by the Gerstner waves of the CPU model, shaded with the colour from the view angle, the sky and "
          "probe reflection, the sun glint and foam, blended in the transparent phase of the mesh pass, and lit, "
-         "fogged and shadowed like a mesh. The grid density follows the quality's waterDetail. Every backend (the "
-         "waves are plain vertex and fragment shader maths: no compute, no extra textures). The shape ocean is not "
-         "drawn yet.",
+         "fogged and shadowed like a mesh. The shape ocean is a level of detail of squares from under the camera to "
+         "its far plane, with the short waves fading by distance, whitecaps and a horizon that melts into the sky. "
+         "The grid density follows the quality's waterDetail. Every backend (the waves are plain vertex and "
+         "fragment shader maths: no compute, no extra textures).",
          nullptr},
         {"billboards", "",
          "Sprites in a 3D scene (Billboard on the entity of a Sprite; M109): the sprite is a quad with an alpha cutout "

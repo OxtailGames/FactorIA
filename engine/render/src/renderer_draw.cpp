@@ -1814,6 +1814,20 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         wv.serial = frameSerial;
         wv.device = &gpu.device();
         if (qualityOn) wv.detail = quality.waterDetail;
+        wv.viewProj = fr.cam.viewProj;
+        wv.z01 = z01;
+        wv.hasFrustum = true;
+        {
+            // The ocean reaches the far plane: the distance to its farthest corner, found by unprojecting the corners of the far face.
+            float farDistance = 0.0f;
+            for (const Vec2 c : {Vec2{-1, -1}, Vec2{1, -1}, Vec2{-1, 1}, Vec2{1, 1}}) {
+                const Vec4 f = fr.cam.queryInvViewProj * Vec4{c.x, c.y, 1, 1};
+                if (std::fabs(f.w) > 1e-12f)
+                    farDistance =
+                        std::max(farDistance, length(Vec3{f.x / f.w, f.y / f.w, f.z / f.w} - fr.cam.position));
+            }
+            if (farDistance > 1.0f) wv.farDistance = farDistance;
+        }
         waters.gather(wv, ctx.waterDraws, meshes);
         meshBlended.resize(meshes.size(), 1);  // every item the call appended is blended
     }

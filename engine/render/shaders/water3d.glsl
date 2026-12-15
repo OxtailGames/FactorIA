@@ -5,7 +5,7 @@
 // line below; tools/shaders/compile_shaders.sh passes it to sokol-shdc).
 // shdc-defines: FA_HAS_VERTEX
 //
-// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 5 vec4):
+// Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage: the SAME layout, 65 + 8 vec4):
 //   fa_water_pack[65]  the waves, as pack_water_waves() writes them (water_waves.glsl). The phase of each wave is already moved to the
 //                      anchor of the draw (below), and the level (vec4 0, w) is 0: the still level is the vertex's own height
 //   fa_w0              x = the clock (water_wrap_time), y = 1 when the surface is flat at the level z (a Water of shape mesh: the model's heights are
@@ -15,6 +15,10 @@
 //                      anchor, so far from the origin the phase keeps its precision (the wave phases include the anchor's share);
 //                      z = Water.reflection, w = Water.foamAmount
 //   fa_w2, fa_w3, fa_w4  the shallow colour, the deep colour and the foam colour (rgb, in the colour space of the scene)
+//   fa_w5, fa_w6, fa_w7  the ocean only (fa_w0.y = 2: the nodes of renderer_water.h, ocean_lod.h): fa_w5 = the camera (xyz) and the cells of a side of the
+//                      patch; fa_w6 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance of
+//                      the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
+//                      fa_w7.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
 // Nothing here reads the depth or the colour behind the water: the blended pass leaves that to a later pass (renderer_draw.cpp,
 // "the water's second pass").
 @module water3d
@@ -26,17 +30,59 @@
 layout(binding=4) uniform fa_material_vs {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4;
+    vec4 fa_w5; vec4 fa_w6; vec4 fa_w7;
 };
 #else
 layout(binding=5) uniform fa_material {
     vec4 fa_water_pack[65];
     vec4 fa_w0; vec4 fa_w1; vec4 fa_w2; vec4 fa_w3; vec4 fa_w4;
+    vec4 fa_w5; vec4 fa_w6; vec4 fa_w7;
 };
 #endif
 @include_block fa_water_waves
 
 #ifdef GL_VERTEX_SHADER
+// The ocean: a vertex of a patch of a node (the patch is [0, 1] x [0, 1] with fa_w5.w cells a side, its model matrix scales it to the node, so the
+// length of the tangent is the width of the node). The vertices of an odd row or column morph toward the middle of the coarser level's edge, in
+// the displaced position (ocean_lod.h, ocean_vertex_position is the twin).
+vec3 fa_ocean_point(vec2 xz) {
+    float dist = distance(vec3(xz.x, fa_w0.z, xz.y), fa_w5.xyz);
+    vec3 d = fa_water_disp_fade(xz - fa_w1.xy, fa_w0.x, dist, fa_w5.w);
+    return vec3(xz.x + d.x, fa_w0.z + d.y, xz.y + d.z);
+}
+
+void fa_ocean_vertex(inout VertexData v) {
+    float ps = length(v.world_tangent.xyz);
+    float cells = fa_w5.w;
+    float cell = ps / cells;
+    vec2 g = floor(v.object_pos.xz * cells + 0.5);
+    vec2 odd = abs(g - 2.0 * floor(g * 0.5));
+    vec2 xz = v.world_pos.xz;
+    float m = 0.0;
+    if (odd.x + odd.y > 0.5) {
+        float dist = distance(vec3(xz.x, fa_w0.z, xz.y), fa_w5.xyz);
+        m = clamp((dist - (4.5 * ps - 3.0 * FA_OCEAN_NODE0)) / (1.5 * ps), 0.0, 1.0);
+    }
+    vec2 pa = xz;
+    vec2 pb = xz;
+    if (odd.x > 0.5 && odd.y > 0.5) { pa = xz - vec2(cell); pb = xz + vec2(cell); }
+    else if (odd.x > 0.5) { pa = xz - vec2(cell, 0.0); pb = xz + vec2(cell, 0.0); }
+    else { pa = xz - vec2(0.0, cell); pb = xz + vec2(0.0, cell); }
+    vec3 p;
+    if (m < 0.0001) {
+        p = fa_ocean_point(xz);
+    } else {
+        vec3 coarse = 0.5 * (fa_ocean_point(pa) + fa_ocean_point(pb));
+        p = m > 0.9999 ? coarse : mix(fa_ocean_point(xz), coarse, m);
+    }
+    v.world_pos = p;
+    v.world_normal = vec3(0.0, 1.0, 0.0);
+    v.uv = mix(xz, 0.5 * (pa + pb), m) - fa_w1.xy;
+    v.color = vec4(1.0);
+}
+
 void vertex(inout VertexData v) {
+    if (fa_w0.y > 1.5) { fa_ocean_vertex(v); return; }
     vec2 rest = v.world_pos.xz - fa_w1.xy;
     FaWaterSum w = fa_water_waves(rest, fa_w0.x);
     float level = fa_w0.y > 0.5 ? fa_w0.z : v.world_pos.y;
@@ -47,25 +93,58 @@ void vertex(inout VertexData v) {
     v.color = vec4(1.0, 1.0, 1.0, down ? 0.0 : 1.0);  // the fragment stage drops the faces that look down
 }
 #else
+// The ocean's fragment: the waves that are wider than a pixel, the foam of the whitecaps and the roughness of the waves that were left out.
+FaWaterSum fa_ocean_fragment(vec2 rest, vec3 world_pos, out float foam, out float roughAdd) {
+    float lostVar;
+    float keptVar;
+    FaWaterSum w = fa_water_waves_fade(rest, fa_w0.x, int(fa_w0.w), distance(world_pos, fa_w5.xyz), lostVar, keptVar);
+    float lostFrac = clamp(1.0 - keptVar / max(fa_w6.w, 1e-9), 0.0, 1.0);
+    float local = clamp((fa_w6.x - fa_water_jacobian(w)) / max(fa_w6.y, 1e-4), 0.0, 1.0);
+    local = local * local * (3.0 - 2.0 * local);
+    // what the faded waves would have folded is not lost: the share of the surface at whitecaps shows as a haze of foam
+    foam = mix(local, 0.5 * fa_w6.z, lostFrac) * clamp(2.0 * fa_w1.w, 0.0, 1.0);
+    roughAdd = pow(6.25e-6 + lostVar, 0.25) - 0.05;
+    return w;
+}
+
 void surface(in SurfaceInput i, inout Surface s) {
     if (fa_w0.y > 0.5 && i.vertex_color.a < 0.5) discard;
-    FaWaterSum w = fa_water_waves_n(i.uv, fa_w0.x, int(fa_w0.w));
+    bool ocean = fa_w0.y > 1.5;
+    float oceanFoam = 0.0;
+    float oceanRough = 0.0;
+    FaWaterSum w = ocean ? fa_ocean_fragment(i.uv, i.world_pos, oceanFoam, oceanRough)
+                         : fa_water_waves_n(i.uv, fa_w0.x, int(fa_w0.w));
     vec3 n = fa_water_normal(w);
+    if (ocean) {
+        // Along the surface (the camera low, the water far) the waves that are left cover each other: the normals that would reflect the
+        // ground instead of the sky are not seen. The normal goes to the flat one toward the horizon, so the sea there shows the sky.
+        float elevation = abs(normalize(i.view_dir).y);
+        float flatten = 1.0 - smoothstep(FA_OCEAN_FLAT_START, FA_OCEAN_FLAT_END, elevation);
+        n = normalize(mix(n, vec3(0.0, 1.0, 0.0), flatten));
+        oceanRough *= 1.0 - flatten;  // and the spread of the waves that were left out is not seen there either: the mirror gets the sky whole
+    }
     if (!i.front_facing) n = -n;
     float ndv = clamp(dot(n, normalize(i.view_dir)), 0.0, 1.0);
     // Looking down through the water shows its shallow colour, along the surface the deep one; the sky and the sun come from the
     // lighting (the surface is a smooth dielectric of index 1.33, so the reflection grows toward the horizon by itself).
     float t = smoothstep(0.0, 1.0, 1.0 - ndv);
     vec3 colour = mix(fa_w2.rgb, fa_w3.rgb, t);
-    float foam = fa_water_foam(fa_water_jacobian(w)) * fa_w1.w;
+    float foam = ocean ? oceanFoam : fa_water_foam(fa_water_jacobian(w)) * fa_w1.w;
     s.albedo = mix(colour, fa_w4.rgb, foam);
     s.alpha = mix(mix(0.7, 0.97, t), 1.0, foam);
     s.metallic = 0.0;
-    s.roughness = mix(0.05, 0.7, foam);
+    s.roughness = clamp(mix(0.05, 0.7, foam) + oceanRough, 0.0, 1.0);
     s.specular = clamp(fa_w1.z, 0.0, 1.0) * (1.0 - foam);
     s.ior = 1.33;
     s.occlusion = 1.0;
     s.normal = n;
+    if (ocean) {
+        // The horizon: the water thins out toward the far plane that ends it (from FA_OCEAN_HAZE_START of the distance) and along the surface (the
+        // flattened normals above), so what is behind (the sky, and the scene's fog over both) shows through and the ocean has no edge.
+        float haze = smoothstep(FA_OCEAN_HAZE_START, 1.0, distance(i.world_pos, fa_w5.xyz) / max(fa_w7.x, 1.0));
+        float along = 1.0 - smoothstep(FA_OCEAN_FLAT_START, FA_OCEAN_FLAT_END, abs(normalize(i.view_dir).y));
+        s.alpha *= 1.0 - max(haze, along * along);
+    }
 }
 #endif
 @end

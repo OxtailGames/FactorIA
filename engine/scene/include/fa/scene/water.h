@@ -176,6 +176,12 @@ struct WaterWaveSet {
 // Bad numbers are clamped; never fails. `level` is 0.
 WaterWaveSet water_wave_set(const Water& water, const WindField& wind);
 
+// The share (0..1) of an ocean's surface that carries whitecaps: Water.whitecaps times what the wind asks of it. None below 3 m/s (a calm sea
+// has no foam), growing with the wind to its most at 22 m/s and over (a storm), where `whitecaps` 1 breaks 60% of the surface. The wind is
+// the one water_wave_set reads (windSpeed, or the scene wind times sceneWind when it is negative). The renderer places the foam of the
+// ocean's waves so that this share of the surface is foam (shaders/water3d.glsl). Deterministic; 0 for a Water that is not an ocean.
+float water_whitecap_coverage(const Water& water, const WindField& wind);
+
 struct WaterSample {
     float height = 0.0f;    // metres: set.level + the waves (world y of the surface for water_sample_at)
     Vec3 normal{0, 1, 0};   // unit
