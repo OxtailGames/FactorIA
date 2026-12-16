@@ -816,9 +816,11 @@ bool Gpu::shadow_wind_ready() {
     return ok;
 }
 
+// Only a wind variant that fails to build stills every pass: a prepass or G-buffer that is not ready (and so does not run)
+// says nothing about the wind.
 bool Gpu::prepass_wind_ready(bool lod) {
-    bool ok = prepass_ready() &&
-              morph_variant(prepassWindShader_, nullptr, mesh_prepass_wind_shader_desc, "mesh_prepass_wind", true);
+    if (!prepass_ready()) return false;
+    bool ok = morph_variant(prepassWindShader_, nullptr, mesh_prepass_wind_shader_desc, "mesh_prepass_wind", true);
     if (ok && lod)
         ok = morph_variant(prepassWindLodShader_, nullptr, mesh_prepass_wind_lod_shader_desc, "mesh_prepass_wind_lod",
                            true);
@@ -827,8 +829,8 @@ bool Gpu::prepass_wind_ready(bool lod) {
 }
 
 bool Gpu::gbuffer_wind_ready() {
-    const bool ok = gbuffer_ready() && morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc,
-                                                     "mesh_gbuffer_wind", true);
+    if (!gbuffer_ready()) return false;
+    const bool ok = morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc, "mesh_gbuffer_wind", true);
     windFailed_ = windFailed_ || !ok;
     return ok;
 }
