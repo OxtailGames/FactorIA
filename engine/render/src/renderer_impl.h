@@ -40,6 +40,7 @@
 #include "renderer_foliage.h"
 #include "renderer_clip.h"
 #include "renderer_impostor.h"
+#include "renderer_shells.h"
 #include "renderer_terrain.h"
 #include "renderer_water.h"
 #include "renderer_ocean_fft.h"
@@ -193,6 +194,7 @@ struct Renderer::Impl {
         nullptr;  // the renderer's Compute (set at init): the buffers a mesh material with "buffers" reads
     std::unique_ptr<Fonts> fonts;
     ImpostorRenderer impostors;  // the impostor atlases, card and program (renderer_impostor.h)
+    ShellsRenderer shells;       // the layers of the Shells components and their program (renderer_shells.h)
     ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
     WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)

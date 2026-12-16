@@ -9,6 +9,7 @@
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/shells.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
 #include "shadow_cascades.h"
@@ -2005,6 +2006,18 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         const FoliageRenderer::Counts fc = foliage.gather(fv, meshes, meshBlended);
         stats.foliageInstancesCulled += fc.culled;
+    }
+    // The layers of the Shells components (renderer_shells.h): copies of the entities' items, after the culling that decided what is visible.
+    if (world.any<Shells>() || shells.size() != 0) {
+        ShellsRenderer::View sv;
+        sv.world = &world;
+        sv.device = &gpu.device();
+        sv.viewProj = fr.cam.viewProj;
+        sv.z01 = z01;
+        sv.linear = fr.linear;
+        sv.time = double(fr.time);
+        sv.serial = frameSerial;
+        shells.gather(sv, meshes, meshBlended);
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
@@ -5304,6 +5317,8 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
     for (const MeshBatch& batch : ctx.opaqueBatches) {
         if (batch.mainCount == 0) continue;
         const MeshItem& mi = ctx.opaque[batch.rep];
+        if (mi.shell)
+            continue;  // a layer of a Shells: the engine's program cannot place it and the mesh itself is in the image
         const bool own = mi.terrain || mi.impostor;  // a program of its own, or nothing: the engine's cannot place it
         if (own && !(mi.terrain ? ctx.gbufferTerrainOk : ctx.gbufferImpostorOk)) continue;
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -5420,7 +5435,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || mi.water || !mi.mesh) continue;
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -6303,7 +6318,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 MaterialInputs inputs{};
                 if (mi.material && mi.material->ok) {
                     material_inputs(mi, mi.material, inputs);
-                    if (!mi.terrain && !mi.impostor && !mi.water) count_material(mi.material);
+                    if (!mi.terrain && !mi.impostor && !mi.water && !mi.shell) count_material(mi.material);
                 } else if (mi.material && std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(),
                                                     mi.material->path) == stats.materialFallbacks.end()) {
                     stats.materialFallbacks.push_back(mi.material->path);
@@ -6429,6 +6444,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     ++stats.meshBatches;
                 } else if (mi.foliage) {  // its instances are not meshes of the scene
                     stats.foliageInstances += int(batch.mainCount);
+                    ++stats.meshBatches;
+                } else if (mi.shell) {  // its layers are not meshes of the scene either (renderer_shells.h)
                     ++stats.meshBatches;
                 } else if (anyDrawn || !mbu.active) {
                     stats.meshes += int(batch.mainCount);

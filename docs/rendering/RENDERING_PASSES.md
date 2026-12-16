@@ -70,7 +70,8 @@ the game's own picture is unchanged.
   A magenta and grey checker marks a mesh with no texture coordinates (a glTF without `TEXCOORD_0`), plain grey a mesh with no
   texture. `MeshRenderer.uvScale` counts: a texture tiled 4 times has 4 times the density.
 
-**What is left out:** terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
+**What is left out:** the layers of a `Shells` (M111; each layer is the mesh drawn again as a cutout, so a furry mesh does cost
+`layers` times its fragments in the frame but the views do not count them; docs/OUTDOORS.md, "Shells"), terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
 built-in 2D effects and clipped quads. A custom material is drawn with the engine's vertex stage, so its `vertex()` does not run.
 An alpha-clipped cutout (a leaf card, a fence) counts as a whole quad in `overdraw` and `cost`: the views run no alpha test, so the
 discarded texels count too and a foliage-heavy scene reads hotter than the picture is. A card cut to its picture

@@ -43,7 +43,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
     CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Billboard", "Light", "Decal", "IK3D",
                                                              "MorphWeights", "LodGroup", "Occluder", "OcclusionArea",
                                                              "OcclusionPortal", "SpringBones", "SplineMesh",
-                                                             "SplineJunction", "Water"});
+                                                             "SplineJunction", "Water", "Shells"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
           std::set<std::string>{"Terrain", "Foliage", "ScatterRule", "StreamedWorld", "StreamingAnchor"});
