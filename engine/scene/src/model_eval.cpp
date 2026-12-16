@@ -12,6 +12,7 @@
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
+#include "fa/scene/model_cliff.h"
 #include "fa/scene/model_sdf.h"
 #include "fa/scene/model_spline_op.h"
 #include "fa/scene/model_strata.h"
@@ -876,6 +877,29 @@ bool eval_sdf(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& me
     return true;
 }
 
+// A `cliff` node (model_cliff.h): one sdf piece per segment, meshed like an `sdf` node.
+bool build_cliff(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    ModelSdfMeshInfo info;
+    auto made = model_cliff_mesh(model_cliff_op_read(n.params), eval.group_of(in), in.color, &info);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    if (made->empty()) {
+        eval.out.warnings.push_back(n.pointer + ": the cliff has no surface (a cell of " +
+                                    std::format("{:g}", info.voxelSize) +
+                                    " m is larger than the wall): lower `voxelSize`");
+        return true;
+    }
+    if (info.touchedEdge)
+        eval.out.warnings.push_back(n.pointer + ": the cliff surface reached the edge of its sampling box and was cut "
+                                                "there; lower `noiseAmplitude` or report this");
+    if (!within_limit(eval, n, "the cliff", made->triangle_count(), "Raise `voxelSize` or set `targetTriangles`."))
+        return false;
+    mesh = std::move(*made);
+    return true;
+}
+
 bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMesh& into) {
     if (!n.enabled) return true;
     Inherited in = parent;
@@ -931,6 +955,16 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
         else if (n.align == "top")
             mesh.transform(Mat4::translate({0, -bmax.y, 0}));
         if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "cliff") {
+        if (!build_cliff(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
         probe(eval, n, mesh, in);
     } else if (n.op == "spline") {
         if (!build_spline(eval, n, in, mesh)) return false;

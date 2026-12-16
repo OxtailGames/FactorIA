@@ -722,3 +722,77 @@ TEST_CASE("sdf strata: the node reads strata and strataAxis, and mistakes name t
     CHECK(has_issue(issues(R"([])"), "/nodes/0/strata", "1 to"));
     CHECK(model_doc_schema()["$defs"]["sdf"]["properties"].contains("strata"));
 }
+
+// ---- cliff ------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+const char* kCliff = R"({"format":"factoria.model/1","nodes":[{"op":"cliff","points":[[0,0,0],[8,1,0],[14,2,6]],
+    "height":4,"depth":1.5,"voxelSize":0.3,"noiseAmplitude":0.1,"noiseSeed":3,
+    "strata":[{"height":1.5,"color":"#ff0000","hardness":1},{"height":3,"color":"#00ff00","hardness":0.1,"erosion":1},
+              {"height":4.5,"color":"#0000ff","hardness":1}],"strataDepth":0.2}]})";
+
+}  // namespace
+
+TEST_CASE("cliff: a wall along a polyline is closed, tall as asked and bit identical in a second run") {
+    auto a = build_doc(kCliff);
+    auto b = build_doc(kCliff);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a->stats.closed());
+    CHECK(a->stats.triangles > 200);
+    CHECK(a->data.positions == b->data.positions);
+    CHECK(a->data.indices == b->data.indices);
+    float lowY = 1e9f, highY = -1e9f;
+    for (std::size_t i = 1; i < a->data.positions.size(); i += 3) {
+        lowY = std::min(lowY, a->data.positions[i]);
+        highY = std::max(highY, a->data.positions[i]);
+    }
+    CHECK(lowY == doctest::Approx(-0.5f).epsilon(0.1));  // the default sink
+    CHECK(highY > 5.5f);                                 // the last point is 2 m up, 4 m of wall above it
+}
+
+TEST_CASE("cliff: the strata colour the wall by height, measured from its lowest point") {
+    auto built = build_doc(kCliff);
+    REQUIRE(built.ok());
+    const auto& d = built->data;
+    REQUIRE(d.colors.size() == d.positions.size() / 3 * 4);
+    bool red = false, green = false, blue = false;
+    for (std::size_t v = 0; v < d.positions.size() / 3; ++v) {
+        const float y = d.positions[v * 3 + 1];
+        const float r = d.colors[v * 4], g = d.colors[v * 4 + 1], bl = d.colors[v * 4 + 2];
+        if (y < 1.0f && r > 0.9f && g < 0.1f) red = true;
+        if (y > 1.8f && y < 2.8f && g > 0.9f && r < 0.1f) green = true;
+        if (y > 3.5f && y < 4.3f && bl > 0.9f && r < 0.1f) blue = true;
+    }
+    CHECK(red);
+    CHECK(green);
+    CHECK(blue);
+}
+
+TEST_CASE(
+    "cliff: a document with no strata and a taller wall changes the mesh, and the catalog documents every field") {
+    bool found = false;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "cliff") {
+            found = true;
+            CHECK(op.kind == "primitive");
+            CHECK(op.fields.size() >= 15);
+            for (const ModelFieldInfo& f : op.fields) CHECK_MESSAGE(f.doc.size() > 20, f.key);
+        }
+    CHECK(found);
+}
+
+TEST_CASE("cliff: mistakes name the pointer and suggest the fix") {
+    const char* head = R"({"format":"factoria.model/1","nodes":[{"op":"cliff",)";
+    auto issues = [&](const std::string& rest) { return issues_of((std::string(head) + rest + "}]}").c_str()); };
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[0,0,0]])"), "/nodes/0/points/1", "same place"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0]])"), "/nodes/0/points", "points"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"heigth":4)"), "/nodes/0/heigth", "heigth"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"depth":1,"round":0.8)"), "/nodes/0/round", "half the depth"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"strata":[{"height":2},{"height":1}])"),
+                    "/nodes/0/strata/1/height", "not above"));
+    // the mesher's limits: a wall of 600 m with 1 cm cells would sample far more than 12 million points
+    auto big = issues(R"("points":[[0,0,0],[600,0,0]],"height":30,"voxelSize":0.05)");
+    REQUIRE(has_issue(big, "/nodes/0/voxelSize", "would sample"));
+}

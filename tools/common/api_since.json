@@ -2172,6 +2172,7 @@
     "rig2d.restore": "0.62.0",
     "rig2d.split": "0.62.0",
     "rig2d.templates": "0.62.0",
+    "rock.cliff": "unreleased",
     "rock.create_set": "unreleased",
     "scene.ascii_edit": "0.2.0",
     "scene.copy_entities": "0.30.0",

@@ -3843,6 +3843,39 @@ rig2d.create builds a Bone2D tree from named parts by fitting one of these templ
 |---|---|---|---|
 | `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
+## `rock.cliff` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write and bake the model, place the entity.
+
+Capabilities: read, writeProject
+
+Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` above the line, `depth` thick, rock noise and `strata` of hard and soft layers with their own colours) with a LOD1, bakes it to a .glb and adds an entity with a MeshRenderer and a static mesh collider to `scene`. The line is the curve of the Spline of the entity `spline` (in world space, so its Transform counts), or an `edge` of the Terrain3D of the entity `terrain` (north is -z, east +x; `all` goes round the four sides) at the height of the ground, `inset` metres in from the edge. The points of the document are relative to the first one, where the entity stands. At most 64 points: the `step` grows to fit, and a warning says so. Example: {"scene":"scenes/main.scene.json","path":"assets/models/ridge.model.json","spline":"ridge","height":12,"depth":4}
+
+`height` (0.5 to 200, default 8) and `depth` (0.5 to 100, default 3) are in metres. `step` (default 4): metres between points. `seed`: the noise pattern (default 1). `strata`: false leaves the rock plain. `entity`: the name of the new entity (default "cliff"; a number is added when it exists). `collider`: false leaves out the mesh collider. `voxelSize`: left out, a size is chosen so the wall fits the sdf mesher's limits. `bake`: false only writes the document. `place`: false writes the model but leaves the scene alone; the result then carries `position` and `components` for scene.spawn. `dryRun`: evaluates and writes nothing. `overwrite`: replaces the document. To tune the cliff afterwards edit the document (`cliff` fields: docs/modeling/MODELING_SHAPES.md, "Cliffs"). The scene is written last, so a failed bake leaves the scene untouched; the document stays written, and the next run needs `overwrite`: true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | yes | The scene file, project-relative, ending in .scene.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `spline` | string | no | The id or name of an entity with a 3D Spline: the cliff follows its curve. |
+| `terrain` | string | no | The id or name of an entity with a Terrain3D: the cliff follows its edge. |
+| `edge` | string ["north","east","south","west","all"] | no | Which edge of the terrain (default all). |
+| `inset` | number | no | Metres in from the terrain's edge (default half the depth). |
+| `height` | number | no | How far the wall rises above the line, metres (default 8). |
+| `depth` | number | no | Thickness of the wall, metres (default 3). |
+| `step` | number | no | Metres between the points of the line (default 4). |
+| `seed` | integer | no | The noise pattern (default 1). |
+| `strata` | boolean | no | Layers of hard and soft rock (default true). |
+| `entity` | string | no | The name of the new entity (default cliff). |
+| `collider` | boolean | no | A static mesh collider on the entity (default true). |
+| `voxelSize` | number | no | Sampling cell, metres. Left out: chosen to fit the mesher's limits. |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `place` | boolean | no | Add the entity to the scene file (default true). |
+| `dryRun` | boolean | no | Evaluate only; write nothing. |
+| `overwrite` | boolean | no | Replace the document and its .glb when they exist. |
+
 ## `rock.create_set` (modifies state)
 
 Not released yet (on main after 0.66.0).

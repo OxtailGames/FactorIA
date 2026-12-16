@@ -467,6 +467,30 @@ says otherwise). `sizes` is `{kind: [min, max]}`, the longest side in metres. Th
 {"path": "assets/models/rocks", "kinds": ["boulder", "stone", "gravel"], "count": 3, "seed": 5}
 ```
 
+### Cliffs
+
+`cliff` is a generator (like `spline`) that builds a wall of rock along a polyline: `points` (2 to 64 points, `[x, y, z]`), `height` (6 m), `depth` (2 m) and
+`sink` (0.5 m, how far the wall goes below the line). It is one `sdf` box per segment, each tilted to follow the slope of its segment, joined with
+`smooth` (0.5) and rounded by `round` (0.3), so `noiseAmplitude`, `noiseFrequency`, `noiseOctaves`, `noiseSeed`, `voxelSize` (0.25 m),
+`targetTriangles`, `maxError` and the strata fields `strata`, `strataAxis` and `strataDepth` work as in `sdf` ("Strata", "Meshing, resolution
+and cost"). The heights of the layers count from the lowest point of the wall along the strata axis, so the same layers cover a wall that climbs.
+The mesh is closed and the same bytes come out of the same document.
+
+The mesher's limits (12 million sample points, 300 million evaluations) are checked when the document is read: a long, high wall with a small
+`voxelSize` is a problem at `/nodes/N/voxelSize` that says how many points it would sample and which `voxelSize` fits. Other problems name their
+own pointer: `/points/K` (two points in the same place), `/round` (more than half the depth, or of the height with the sink), `/strata/K/height`.
+
+`rock.cliff {scene, path, spline | terrain, edge?, inset?, height?, depth?, step?, seed?, strata?, entity?, collider?, voxelSize?, bake?, place?, dryRun?, overwrite?}`
+reads the line from the scene: the `Spline` entity named by `spline` (in world space, one point every `step` metres, 4 by default) or the border of
+the `Terrain3D` named by `terrain` (`edge` is `north`, `east`, `south`, `west` or `all`, `inset` metres inside, `height` is the wall's height above
+the terrain). More than 64 points raise `step` and say so in `warnings`. It writes the `.model.json` (material `rock`, five layers of strata
+unless `strata` is false, a `gameReady` LOD1), bakes it and adds an entity at the first point with a `MeshRenderer`, a static `RigidBody3D` and a
+mesh `Collider3D` (`collider: false` leaves the collider out, `place: false` leaves the scene alone and returns `position` for `scene.*`).
+
+```json
+{"scene": "scenes/main.scene.json", "path": "assets/models/ridge.model.json", "spline": "Ridge", "height": 8, "depth": 3}
+```
+
 ### Examples
 
 Each was checked with `model.info` (all `valid`, `closed` with no boundary or non-manifold edge, no warnings). The numbers are what the
