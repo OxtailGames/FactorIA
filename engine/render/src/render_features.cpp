@@ -219,17 +219,19 @@ std::vector<FeatureDef> build_table() {
                  "The hair shading model of the standard material (MeshRenderer.hair, glTF extras.factoriaHair): two "
                  "shifted highlights along the strands, a tinted second one and a wrap of the diffuse light "
                  "(docs/rendering/RENDERING_LIGHTING.md, \"Hair\")."});
-    t.push_back({"transmission", FeatureKind::Engine, kEveryGpu, "", nullptr,
-                 "Transmission and volume: glass and liquids that refract what is behind them "
-                 "(MeshRenderer.transmission, thickness, "
-                 "attenuationColor, attenuationDistance, glTF KHR_materials_transmission and KHR_materials_volume). A "
-                 "frame with a "
-                 "visible transmissive mesh copies the opaque picture (with a chain of blurred halves for rough glass) "
-                 "and the mesh "
-                 "looks through it; a frame with none copies nothing. When the copy cannot be made (its shader or an "
-                 "image fails), "
-                 "the mesh is a plain blend that darkens and tints what is behind it, with no refraction "
-                 "(docs/rendering/RENDERING_TRANSMISSION.md)."});
+    t.push_back(
+        {"transmission", FeatureKind::Engine, kEveryGpu, "", nullptr,
+         "Transmission and volume: glass and liquids that refract what is behind them "
+         "(MeshRenderer.transmission, thickness, "
+         "attenuationColor, attenuationDistance, glTF KHR_materials_transmission and KHR_materials_volume). A "
+         "frame with a "
+         "visible transmissive mesh copies the opaque picture (with a chain of blurred halves for rough glass) "
+         "and the mesh "
+         "looks through it; a frame with none copies nothing, except that a 3D Water that bends or tints what is under "
+         "it (or mirrors it) asks for the copy of level 0 alone. When the copy cannot be made (its shader or an "
+         "image fails), "
+         "the mesh is a plain blend that darkens and tints what is behind it, with no refraction "
+         "(docs/rendering/RENDERING_TRANSMISSION.md)."});
     // The lighting of M73 (docs/rendering/RENDERING_LIGHTING.md): every row of the table below answers false with "planned (M73)" until
     // its package lands, then moves up to a row of its own. `needs` is what its pass asks of the GPU once built.
     t.push_back(

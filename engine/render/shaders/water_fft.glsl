@@ -26,10 +26,11 @@ vec4 fa_fft_texel(ivec2 p) {
 
 // The tile in texels at the REST position (metres from the anchor of the draw). The anchor is a whole number of metres: its share of the
 // coordinate is taken modulo the tile's side first, so the pattern stays where it is in the world when the anchor moves. `scale` 1 or
-// FA_FFT_SCALE2 (a multiple of 1/16, so the anchor times it is exact in a float).
+// FA_FFT_SCALE2 (a multiple of 1/16, so the anchor times it is exact in a float). fa_w12.zw is the world's origin (World::origin, a rebase
+// moves it) modulo 16 tiles, which both scales repeat in: the pattern is the absolute position's, so a rebase does not make it jump.
 vec2 fa_fft_uv(vec2 rest, float scale) {
     float side = fa_w13.x;
-    vec2 anchor = fa_w1.xy * scale;
+    vec2 anchor = (fa_w1.xy + fa_w12.zw) * scale;
     return (rest * scale + (anchor - side * floor(anchor / side))) * (fa_w13.y / side);
 }
 

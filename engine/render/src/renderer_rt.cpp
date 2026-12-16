@@ -144,7 +144,7 @@ void Renderer::Impl::rt_begin_frame() {
     if (!wanted) {
         rtWarnedUnsupported = false;  // turned off: a later turn-on says it again
         rtWarnedEffect = false;
-        rtWarnedReflect = rtWarnedReflectGbuffer = false;
+        rtWarnedReflect = rtWarnedReflectGbuffer = rtWarnedWaterReflect = false;
         rtWarnedAo = false;
         rtWarnedLocal = false;
         rtWarnedTranslucency = false;

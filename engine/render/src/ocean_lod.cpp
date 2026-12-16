@@ -50,7 +50,9 @@ void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margi
     out.nodes.clear();
     out.visited = 0;
     out.topLevel = 0;
-    constexpr float kLimit = 1.0e7f;  // beyond it a float no longer holds the position of a vertex to a centimetre
+    // Beyond it a float no longer holds the position of a vertex to a few centimetres (its step is 6 cm at 1e6 m, 1 m at 1e7 m). The world's
+    // origin follows the camera (World::origin), so the camera of a frame is hundreds of kilometres from the local origin at most.
+    constexpr float kLimit = 1.0e6f;
     if (!std::isfinite(camera.x + camera.y + camera.z + level + farDistance) || std::fabs(camera.x) > kLimit ||
         std::fabs(camera.z) > kLimit || std::fabs(camera.y) > kLimit || std::fabs(level) > kLimit)
         return;

@@ -45,8 +45,10 @@ struct QualityLimits {
     bool temporalAA = true;
     bool ssao = true;
     SsaoQuality ssaoQuality = SsaoQuality::Ultra;  // the most directions and steps of the ambient occlusion
-    bool ssr = true;
-    int ssrSteps = 128;  // steps along a reflection ray (the effect's own range is 8..128)
+    bool ssr =
+        true;  // also the screen-space walk of the 3D water's mirror (Water.reflection): off, its mirror is the probes and the sky
+    int ssrSteps =
+        128;  // steps along a reflection ray (the effect's own range is 8..128; the water's walk takes at most 64 of them)
     bool sunShafts = true;
     bool depthOfField = true;
     bool depthOfFieldBokeh = true;  // false: the smooth blur, even where the scene asks for the bokeh discs
