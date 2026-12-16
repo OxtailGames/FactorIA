@@ -49,7 +49,8 @@ TEST_CASE("ocean fft: the size follows the quality tier and the tile is a multip
     CHECK(ocean_fft_size(4.0f) == 256);
     CHECK(ocean_fft_size(std::nanf("")) == 0);
     for (int n : {kOceanFftSizeLow, kOceanFftSizeMid, kOceanFftSizeHigh})
-        CHECK(std::fmod(ocean_fft_tile_metres(n), 1.0) == 0.0);  // the shader takes the anchor modulo the side: whole metres
+        CHECK(std::fmod(ocean_fft_tile_metres(n), 1.0) ==
+              0.0);  // the shader takes the anchor modulo the side: whole metres
 }
 
 TEST_CASE("ocean fft: the transform equals a direct sum, and the tile follows the clock and repeats with it") {
@@ -99,7 +100,11 @@ TEST_CASE("ocean fft: only the band between a quarter and a whole metre has ener
                 CHECK(h0 == std::complex<double>(0.0, 0.0));
             } else if (along <= 0.0) {
                 ++behind;
-                CHECK(h0 == std::complex<double>(0.0, 0.0));  // the spectrum's half plane: the wind's side only (the other half comes from conj(h0(-k)))
+                CHECK(
+                    h0 ==
+                    std::complex<double>(
+                        0.0,
+                        0.0));  // the spectrum's half plane: the wind's side only (the other half comes from conj(h0(-k)))
             } else if (std::abs(h0) > 0.0) {
                 ++inside;
             }
@@ -150,7 +155,8 @@ TEST_CASE("ocean fft: the numbers the shaders share with the C++ are equal") {
         ss << in.rdbuf();
         return ss.str();
     };
-    const std::string water = read("engine/render/shaders/water_fft.glsl"), compute = read("engine/render/shaders/ocean_fft.glsl");
+    const std::string water = read("engine/render/shaders/water_fft.glsl"),
+                      compute = read("engine/render/shaders/ocean_fft.glsl");
     REQUIRE_FALSE(water.empty());
     REQUIRE_FALSE(compute.empty());
     auto constant = [](const std::string& text, const char* name) {

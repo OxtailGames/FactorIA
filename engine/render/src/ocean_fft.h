@@ -37,10 +37,12 @@ inline constexpr double kOceanFftTexelMetres = 0.125;
 inline constexpr float kOceanFftMaxHeight = 0.05f;
 // The band, in wavelengths (m): nothing above kOceanFftLongEnd (the Gerstner sum carries it), full from kOceanFftLongFull down to
 // kOceanFftShortFull, nothing under kOceanFftShortEnd (two texels: the Nyquist wave of the 0.125 m texel).
-inline constexpr double kOceanFftLongEnd = 1.0, kOceanFftLongFull = 0.6, kOceanFftShortFull = 0.4, kOceanFftShortEnd = 0.25;
+inline constexpr double kOceanFftLongEnd = 1.0, kOceanFftLongFull = 0.6, kOceanFftShortFull = 0.4,
+                        kOceanFftShortEnd = 0.25;
 inline constexpr std::uint32_t kOceanFftSeed = 0x0F7A5EEDu;
 // The second scale the fragment stage samples (it breaks the repetition): the tile's uv times this.
-inline constexpr float kOceanFftScale2 = 2.8125f;  // 45 / 16: the two tiles repeat together every 16 tiles, and the anchor times it is exact in a float
+inline constexpr float kOceanFftScale2 =
+    2.8125f;  // 45 / 16: the two tiles repeat together every 16 tiles, and the anchor times it is exact in a float
 // Where the fragment stage fades the tile with the distance to the camera (metres), and the fade of the vertex stage of a patch of 16 cells.
 inline constexpr float kOceanFftFadeStart = 15.0f, kOceanFftFadeEnd = 60.0f;
 inline constexpr float kOceanFftVertexFadeStart = 4.0f, kOceanFftVertexFadeEnd = 12.0f;

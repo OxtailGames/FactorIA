@@ -117,8 +117,10 @@ void register_water_commands(Engine& /*engine*/, Engine::Impl& I) {
          "(nothing "
          "drew) is dropped. The push is strength * 0.08 m of velocity per step over the cells within `radius`, the "
          "same "
-         "scale as the splash of a body (ripple_splash_amount). The same calls on the same frames give the same field (a "
-         "request is applied on the frame that draws it, so another frame rate moves it by a step). Not an error: no covering Water, "
+         "scale as the splash of a body (ripple_splash_amount). The same calls on the same frames give the same field "
+         "(a "
+         "request is applied on the frame that draws it, so another frame rate moves it by a step). Not an error: no "
+         "covering Water, "
          "`ripples` false, a full queue (the result says it)."},
         [&I](const Json& a) {
             const auto it = a.find("position");

@@ -129,7 +129,8 @@ TEST_CASE("water.ripple: no Water, ripples off and a full queue are answers, not
     CHECK(r.result["reason"].get<std::string>().find("ripples") != std::string::npos);
     CHECK(water_ripple_queue(e.world()).size() == 0);
 
-    for (int i = 0; i < kWaterRippleQueueMax; ++i) REQUIRE(ripple(e, R"({"position":[8,-8]})").result["queued"] == true);
+    for (int i = 0; i < kWaterRippleQueueMax; ++i)
+        REQUIRE(ripple(e, R"({"position":[8,-8]})").result["queued"] == true);
     r = ripple(e, R"({"position":[8,-8]})");
     REQUIRE(r.ok);
     CHECK(r.result["queued"] == false);
