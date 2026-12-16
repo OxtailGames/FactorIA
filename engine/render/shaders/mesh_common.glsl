@@ -380,12 +380,13 @@ vec3 fa_wind_offset(mat4 model, vec3 position) {
     if (fa_wind_a.w < 0.5) return vec3(0.0);
     float pa = fa_wind_inst_a, pb = fa_wind_inst_b;
     if (pa < 0.0 || pb < 0.0) return vec3(0.0);
-    float strength = fa_wind_take(pa, 1024.0) * (10.0 / 1023.0);
-    float freq = fa_wind_take(pa, 512.0) * (20.0 / 511.0);
-    float stiff = pa * (1.0 / 31.0);
-    float scene = fa_wind_take(pb, 256.0) * (4.0 / 255.0);
-    float branch = fa_wind_take(pb, 256.0) * (4.0 / 255.0);
-    float leaf = pb * (4.0 / 255.0);
+    // The steps of pack_instance_wind (render_internal.h): decimal, so 0.35 swings per second and a stiffness of 0.5 are what they were set to.
+    float strength = fa_wind_take(pa, 1024.0) / 100.0;
+    float freq = pa / 100.0;
+    float scene = fa_wind_take(pb, 128.0) / 20.0;
+    float branch = fa_wind_take(pb, 64.0) / 10.0;
+    float leaf = fa_wind_take(pb, 64.0) / 10.0;
+    float stiff = pb / 20.0;
     float cx = fa_wind_ch.x, cy = fa_wind_ch.y;
     float wr = fa_wind_take(cx, 256.0) / 255.0;
     float wg = cx / 255.0;

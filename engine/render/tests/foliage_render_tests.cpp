@@ -376,6 +376,44 @@ TEST_CASE("foliage: two meshes in one file are drawn as two instanced batches") 
     CHECK(st.meshBatches <= 4);
 }
 
+TEST_CASE("foliage: the sway's phase is the instance's world place: a translated entity sways as one placed there") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    FoliageInstance at;
+    at.position = {4, 0, -8};
+    FoliageInstance origin;
+    origin.position = {0, 0, 0};
+    write_instances(foliage_path("sway_world_a.foliage"), {at});
+    write_instances(foliage_path("sway_world_b.foliage"), {origin});
+    // A: the entity at the origin, the instance at (4, 0, -8). B: the entity at (4, 0, -8), the instance at its origin. The same place.
+    World a, b;
+    for (World* w : {&a, &b}) {
+        add_camera(*w);
+        add_sun(*w, false);
+    }
+    Entity ea = add_foliage(a, foliage_path("sway_world_a.foliage"));
+    Entity eb = add_foliage(b, foliage_path("sway_world_b.foliage"), {4, 0, -8});
+    for (const bool second : {false, true}) {  // (both entities have the index 2 in their own world)
+        World& w = second ? b : a;
+        auto& f = *w.get<Foliage>(second ? eb : ea);
+        f.meshes = Json::array({"cube"});
+        f.windStrength = 0.8f;
+        f.windFrequency = 1.0f;
+        f.fadeEnd = 1000.0f;
+    }
+    render_loaded(g, a);
+    const Image still0 = g.render(a);
+    for (int step = 0; step < 3; ++step) {
+        const Image ia = render_loaded(g, a),
+                    ib = render_loaded(g, b);  // two worlds in turn: each reads its file again
+        CHECK(differing(ia, ib) == 0);
+        a.advance_clock(0.37);
+        b.advance_clock(0.37);
+    }
+    CHECK(differing(still0, g.render(a)) >
+          0);  // the sway is in the picture: the same place at another time is another picture
+}
+
 TEST_CASE("foliage: a wind moves the tops of the instances, and only then") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -493,6 +531,22 @@ TEST_CASE("wind: the trunk level moves the top as the CPU sway of Foliage does (
         bar.w.advance_clock(0.37);
     }
     set_vegetation(g, render::VegetationQuality::Full);
+}
+
+TEST_CASE("wind: when a wind variant of any pass did not build, no pass moves the plant (the colour pass included)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    WindBar bar("assets/wind_bar.gltf");
+    const Image calm = g.render(bar.w);
+    bar.w.settings().wind = {15.0f, 0.0f, 0.0f};
+    const Image windy = g.render(bar.w);
+    CHECK(differing(calm, windy) > 0);  // it moves
+    render::Gpu& gpu = *render::renderer_gpu(g.renderer);
+    gpu.set_wind_failed_for_test(true);  // as if the driver had rejected the shadow, depth or G-buffer wind program
+    CHECK(g.render(bar.w).rgba == calm.rgba);  // the colour pass holds it still as the others do
+    gpu.set_wind_failed_for_test(false);
+    CHECK(g.render(bar.w).rgba == windy.rgba);
 }
 
 TEST_CASE("wind: vegetationQuality off holds the plant, cheap moves the trunk, full adds the branches and the leaves") {

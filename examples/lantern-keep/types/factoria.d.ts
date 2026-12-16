@@ -9284,7 +9284,7 @@ declare module "factoria" {
      */
     leafWind: number;
     /**
-     * Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = all of it, 0.5 = half, 1 = it stays still. Quantized to 32 steps.
+     * Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU.
      * @since unreleased
      */
     windStiffness: number;
@@ -14435,7 +14435,7 @@ declare module "factoria" {
      */
     pushTag: string;
     /**
-     * Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors".
+     * Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors".
      * @since unreleased
      */
     impostorDistance: number;

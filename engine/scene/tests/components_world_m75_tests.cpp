@@ -360,6 +360,35 @@ TEST_CASE("m111 foliage: impostorDistance is off by default, names the atlas nex
     REQUIRE(problems.size() == 1);
     CHECK(problems[0].error);
     CHECK(problems[0].pointer == "/impostorDistance");
+    // The cross-fade band (a tenth of the distance, at least 1 m) must end at fadeStart or before: past it the distance fade cuts it short.
+    f.impostorDistance = 72.0f;  // band 7.2 m: ends at 79.2, before fadeStart 80
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 75.0f;  // ends at 82.5
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    CHECK(!problems[0].error);
+    CHECK(problems[0].message.find("fadeStart") != std::string::npos);
+    CHECK(problems[0].message.find("cross-fade") != std::string::npos);
+    f.impostorDistance = 95.0f;  // below fadeEnd 100 but its band reaches 104.5
+    CHECK(foliage_problems(f).size() == 1);
+    f.fadeStart = 90.0f;
+    f.fadeEnd = 200.0f;
+    f.impostorDistance = 82.0f;  // 82 + 8.2 = 90.2 > 90
+    CHECK(foliage_problems(f).size() == 1);
+    f.impostorDistance = 81.0f;  // 81 + 8.1 = 89.1
+    CHECK(foliage_problems(f).empty());
+    f.fadeStart = 80.0f;
+    f.fadeEnd = 100.0f;
+    f.lodDistance = 1.0f;
+    f.impostorDistance = 5.0f;  // the band is at least 1 m: 6 is below fadeStart
+    CHECK(foliage_problems(f).empty());
+    f.fadeStart = 5.5f;  // ... and 5 + 1 is not
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].message.find("1 m") != std::string::npos);
+    f.fadeStart = 80.0f;
+    f.lodDistance = 40.0f;
     f.impostorDistance = 60.0f;
     f.meshes = Json::array({"cube"});  // no model: nothing to bake an impostor of
     problems = foliage_problems(f);

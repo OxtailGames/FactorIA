@@ -348,11 +348,21 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         }
         if (en.lodCheck != generation) {
             en.lodCheck = generation;
+            en.impostorCheckedAt = view.serial;
             for (std::size_t i = 0; i < names.size(); ++i) {
                 const std::string lod = foliage_lod_name(names[i]);
                 en.lodNames[i] = !lod.empty() && fs::exists(lod) ? lod : std::string();
                 const std::string imp = foliage_impostor_name(names[i]);
                 en.impostorNames[i] = !imp.empty() && fs::exists(imp) ? imp : std::string();
+            }
+        } else if (f.impostorDistance > 0.0f && view.serial >= en.impostorCheckedAt + kStatEvery) {
+            // A card baked (model.bake_impostor) while the scene is open writes a file nobody reloads: a mesh whose card was missing is looked
+            // for again every kStatEvery frames (one stat per such mesh), only while Foliage.impostorDistance asks for cards.
+            en.impostorCheckedAt = view.serial;
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                if (!en.impostorNames[i].empty()) continue;
+                const std::string imp = foliage_impostor_name(names[i]);
+                if (!imp.empty() && fs::exists(imp)) en.impostorNames[i] = imp;
             }
         }
         if (en.mrs.size() != names.size() * 2) {
@@ -625,6 +635,12 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 }
             }
             const Mat4 local = job.model * foliage_local_matrix(p);
+            // An instance in the cross-fade band makes two items (the mesh and its card) but is one instance: it counts as culled once.
+            bool culledCounted = false;
+            const auto count_culled = [&] {
+                if (!culledCounted) ++counts.culled;
+                culledCounted = true;
+            };
             if (wantMesh) {
                 const std::size_t g =
                     std::size_t(p.mesh) * 3 + ((dist >= job.lodDistance && !en.lodNames[p.mesh].empty()) ? 1 : 0);
@@ -645,13 +661,12 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 }
                 if (!onGpu && (job.wind > 0.0f || job.sceneWind > 0.0f)) {
                     float dx = 0.0f, dz = 0.0f;
-                    if (job.wind > 0.0f)
-                        foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
+                    if (job.wind > 0.0f) foliage_sway(job.wind, job.freq, view.time, wp.x, wp.z, dx, dz);
                     if (job.sceneWind > 0.0f) {
                         float wx = 0.0f, wz = 0.0f;
                         // read at the instance's own place, so two plants either side of a chunk border get the same gust
                         const Vec3 sw = job.windField.at(wp) * job.sceneWind;
-                        foliage_wind_sway(sw.x, sw.z, job.freq, view.time, p.position.x, p.position.z, wx, wz);
+                        foliage_wind_sway(sw.x, sw.z, job.freq, view.time, wp.x, wp.z, wx, wz);
                         dx += wx;
                         dz += wz;
                     }
@@ -691,9 +706,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 bool visible = !c.shadowOnly;
                 if (visible && !c.inside) visible = box_in_frustum(view.viewProj, view.z01, bmin, bmax, m);
                 if (!visible && !job.castShadows) {
-                    ++counts.culled;
+                    count_culled();
                 } else {
-                    if (!visible) ++counts.culled;  // not in the picture; kept for the shadow maps
+                    if (!visible) count_culled();  // not in the picture; kept for the shadow maps
                     MeshItem mi = gr.item;
                     mi.bmin = bmin;
                     mi.bmax = bmax;
@@ -718,9 +733,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 if (visible && !c.inside)
                     visible = box_in_frustum(view.viewProj, view.z01, mi.bmin, mi.bmax, Mat4::identity());
                 if (!visible && !job.castShadows) {
-                    ++counts.culled;
+                    count_culled();
                 } else {
-                    if (!visible) ++counts.culled;
+                    if (!visible) count_culled();
                     mi.dist = dist;
                     mi.visible = visible;
                     mi.lodFade = cardFade;

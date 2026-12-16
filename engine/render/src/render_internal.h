@@ -135,9 +135,12 @@ inline void set_instance_extra(Mat4& m, int paletteBase, int prevPaletteBase, st
 }
 // The wind of a plant with the wind channel (M111.2b, shaders/mesh_common.glsl fa_wind_offset) travels in m0.w and m1.w of a NON-skinned
 // instance, which no program of such an instance reads otherwise: two exact integers below 2^24, -1 = none (the instance is not wind-driven).
-//  - m0.w = windStrength (10 bits, 0..10 m) | windFrequency (9 bits, 0..20) << 10 | windStiffness (5 bits, 0..1) << 19;
-//  - m1.w = sceneWind (8 bits, 0..4) | branchWind (8 bits, 0..4) << 8 | leafWind (8 bits, 0..4) << 16.
-// Each field is clamped to its range and rounded to its step, and a NaN counts as 0.
+//  - m0.w = windStrength (10 bits, steps of 0.01 m, 0..10) | windFrequency (11 bits, steps of 0.01 swings per second, 0..20) << 10;
+//  - m1.w = sceneWind (7 bits, steps of 0.05, 0..4) | branchWind (6 bits, steps of 0.1, 0..4) << 7 | leafWind (6 bits, steps of 0.1, 0..4) << 13 |
+//    windStiffness (5 bits, steps of 0.05, 0..1) << 19.
+// Each field is clamped to its range and rounded to its step, and a NaN counts as 0. The steps are decimal, so a value of two decimals
+// (the frequency 0.35, the strength 0.05) and the stiffness 0.5 come back as they went in and the GPU sway keeps the CPU sway's phase
+// (a frequency off by 1 % separates the two within a minute); the shader (mesh_common.glsl fa_wind_offset) reads the same steps.
 struct InstanceWind {
     float a = -1.0f, b = -1.0f;
 };
@@ -150,14 +153,25 @@ inline InstanceWind pack_instance_wind(float strength, float frequency, float st
     strength *= calm;
     scene *= calm;
     leaf *= calm;
-    auto q = [](float x, float hi, float steps) {
-        if (!(x > 0.0f)) return std::uint32_t(0);  // also a NaN
-        return std::uint32_t(std::lround(std::fmin(x, hi) / hi * steps));
+    auto q = [](float x, float hi, float perUnit) {  // the step count of x, clamped to 0..hi
+        if (!(x > 0.0f)) return std::uint32_t(0);    // also a NaN
+        return std::uint32_t(std::lround(std::fmin(x, hi) * perUnit));
     };
-    const std::uint32_t a =
-        q(strength, 10.0f, 1023.0f) | (q(frequency, 20.0f, 511.0f) << 10) | (q(stiffness, 1.0f, 31.0f) << 19);
-    const std::uint32_t b = q(scene, 4.0f, 255.0f) | (q(branch, 4.0f, 255.0f) << 8) | (q(leaf, 4.0f, 255.0f) << 16);
+    const std::uint32_t a = q(strength, 10.0f, 100.0f) | (q(frequency, 20.0f, 100.0f) << 10);
+    const std::uint32_t b = q(scene, 4.0f, 20.0f) | (q(branch, 4.0f, 10.0f) << 7) | (q(leaf, 4.0f, 10.0f) << 13) |
+                            (q(stiffness, 1.0f, 20.0f) << 19);
     return InstanceWind{float(a), float(b)};
+}
+// What pack_instance_wind wrote, as the shader decodes it (for the tests): the values of the fields, in the order of its parameters
+// (strength, frequency, stiffness, scene, branch, leaf).
+inline void unpack_instance_wind(const InstanceWind& w, float out[6]) {
+    const std::uint32_t a = std::uint32_t(w.a), b = std::uint32_t(w.b);
+    out[0] = float(a & 1023u) / 100.0f;
+    out[1] = float((a >> 10) & 2047u) / 100.0f;
+    out[2] = float((b >> 19) & 31u) / 20.0f;
+    out[3] = float(b & 127u) / 20.0f;
+    out[4] = float((b >> 7) & 63u) / 10.0f;
+    out[5] = float((b >> 13) & 63u) / 10.0f;
 }
 inline InstanceWind pack_instance_wind(const MeshRenderer& r, float calm = 1.0f) {
     return pack_instance_wind(r.windStrength, r.windFrequency, r.windStiffness, r.sceneWind, r.branchWind, r.leafWind,
@@ -1518,11 +1532,11 @@ public:
     // The most rectangles (frames of a sheet, budgets) one picture keeps a polygon of: past it the sprites of that picture keep their quad.
     static constexpr int kMaxSpriteCuts = 1024;
     // sprite_cut() for the sprite of the entity with this index, without the lookups of the path and the key every frame: the last polygon
-    // each entity got is kept (with what it was asked for) until a picture is reloaded or the assets are cleared. An entity index past
-    // kMaxSpriteCutMemo is asked the long way. Main thread only.
+    // each entity got is kept (with what it was asked for) until a picture is reloaded or the assets are cleared, in a map by entity index
+    // (one entry per sprite drawn, whatever its index: a world with one entity of a high index does not allocate for the ones below). Main
+    // thread only.
     const SpriteCutShape* sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
                                         int x, int y, int w, int h, int budget, int margin);
-    static constexpr std::uint32_t kMaxSpriteCutMemo = 1u << 20;
     std::size_t
     sprite_cut_count() const;  // the polygons made (and the failed or too small cuts remembered), for the tests
     TextureAsset* white();     // 1x1 white
@@ -1821,7 +1835,7 @@ private:
         int x = 0, y = 0, w = 0, h = 0, budget = 0, margin = 0;
         std::string path;
     };
-    std::vector<SpriteCutMemo> spriteCutMemo_;
+    std::unordered_map<std::uint32_t, SpriteCutMemo> spriteCutMemo_;
     // generated_normal() answers from here without building a key: by the path as asked, then kind and strength (thousandths).
     struct GeneratedNormalMemo {
         bool fromHeight;
@@ -2157,6 +2171,11 @@ public:
     bool shadow_wind_ready();
     bool prepass_wind_ready(bool lod = false);
     bool gbuffer_wind_ready();
+    // True once any of the wind variants above was asked for and could not be made (or was set so by a test): from then on no pass moves a
+    // plant, so a plant never moves in one pass (its shadow, its depth, its colour) and holds still in another. Ask it AFTER the *_wind_ready
+    // of the pass, which may be the one that fails.
+    bool wind_failed() const { return windFailed_; }
+    void set_wind_failed_for_test(bool failed) { windFailed_ = failed; }
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
     // main program's (every attribute), the culling the main pass's: `doubleSided` as for mesh_pipeline. Invalid when the built-in
     // shader cannot be made.
@@ -2467,6 +2486,7 @@ public:
     // M108.1, the other passes' morph variants (made on first use): shadow, prepass, prepass with the dither, G-buffer, debug view; [skinned].
     gpu::Shader shadowMorphShader_[2]{}, prepassMorphShader_[2]{}, prepassMorphLodShader_[2]{},
         gbufferMorphShader_[2]{}, debugViewMorphShader_[2]{};
+    bool windFailed_ = false;  // wind_failed()
     gpu::Shader shadowWindShader_{}, prepassWindShader_{}, prepassWindLodShader_{},
         gbufferWindShader_{};  // M111.2b, made on first use
     gpu::Shader meshLodShader_{}, meshSkinLodShader_{}, prepassLodShader_{},

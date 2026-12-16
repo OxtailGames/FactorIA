@@ -703,12 +703,12 @@ struct FarForest {
     World w;
     Entity foliage;
     FarForest(const std::string& model, const std::string& fileName, const std::vector<float>& zs,
-              float impostorDistance, float scale = 1.0f) {
+              float impostorDistance, float scale = 1.0f, const std::vector<float>& xs = {}) {
         const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(fileName));
         std::vector<FoliageInstance> in;
         for (std::size_t i = 0; i < zs.size(); ++i) {
             FoliageInstance f;
-            f.position = {float(i % 3) * 0.01f, 0.0f, zs[i]};  // not exactly one over another
+            f.position = {i < xs.size() ? xs[i] : float(i % 3) * 0.01f, 0.0f, zs[i]};  // not exactly one over another
             f.scale = scale;
             in.push_back(f);
         }
@@ -766,6 +766,17 @@ TEST_CASE("impostor render: a Foliage draws the card of its mesh past impostorDi
     g.renderer.clear_asset_cache();
 }
 
+// The pixels of `img` that are not the picture of an empty scene (`sky`).
+static int unlike_count(const Image& img, const Image& sky) {
+    int n = 0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color p = img.pixel(x, y), q = sky.pixel(x, y);
+            if (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b) > 0.1f) ++n;
+        }
+    return n;
+}
+
 TEST_CASE("impostor render: the card of a Foliage instance is drawn, and fades out with fadeStart and fadeEnd like the "
           "mesh") {
     Gfx& g = gfx();
@@ -780,13 +791,8 @@ TEST_CASE("impostor render: the card of a Foliage instance is drawn, and fades o
     RenderStats st = f.render();
     REQUIRE(st.impostors == 1);
     CHECK(st.foliageInstances == 0);
-    int unlike = 0;
-    const Image img = g.render(f.w);
-    for (int y = 0; y < img.height; ++y)
-        for (int x = 0; x < img.width; ++x) {
-            const Color p = img.pixel(x, y), q = sky.pixel(x, y);
-            if (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b) > 0.1f) ++unlike;
-        }
+    const Image solid = g.render(f.w);
+    const int unlike = unlike_count(solid, sky);
     CHECK(unlike > 30);  // the card is in the picture
     // fadeStart 30, fadeEnd 40: a card at 45 m is past the end, nothing is drawn
     auto* fo = f.w.get<Foliage>(f.foliage);
@@ -799,6 +805,85 @@ TEST_CASE("impostor render: the card of a Foliage instance is drawn, and fades o
     fo->fadeEnd = 50.0f;
     st = f.render();
     CHECK(st.impostors == 1);
+    // ... and it keeps fewer of the solid card's pixels (the fade is a dither of the card's own pixels: the others show what is behind, which
+    // is not the sky's colour either, so the count is of the pixels that are as the solid card drew them), but some
+    const Image fading = g.render(f.w);
+    int kept = 0;
+    for (int y = 0; y < solid.height; ++y)
+        for (int x = 0; x < solid.width; ++x) {
+            const Color p = solid.pixel(x, y), q = fading.pixel(x, y), b = sky.pixel(x, y);
+            const auto far = [](Color a, Color c) {
+                return std::fabs(a.r - c.r) + std::fabs(a.g - c.g) + std::fabs(a.b - c.b) > 0.1f;
+            };
+            if (far(p, b) && !far(p, q)) ++kept;
+        }
+    INFO("solid " << unlike << " kept " << kept);
+    CHECK(kept > 0);
+    CHECK(kept < unlike);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: in the band the mesh and its card are dithered complements, so together they cover about "
+          "what one of them covers alone") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_band", true);
+    World empty;
+    add_camera(empty, {0, 2, 0});
+    empty.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+    const Image sky = g.render(empty);
+    // One 4 m instance at 16 m. impostorDistance 0 = the mesh alone; 14 = past the band (1.4 m): the card alone; 15 = 1 m into the band
+    // of 1.5 m (the card takes 6 of 9 of the pixels, the mesh the other 3).
+    FarForest f(model, "fol_band.foliage", {-16.0f}, 0.0f, 4.0f);
+    auto cover = [&](float impostorDistance, int impostors, int meshes) {
+        f.w.get<Foliage>(f.foliage)->impostorDistance = impostorDistance;
+        const RenderStats st = f.render();
+        CHECK(st.impostors == impostors);
+        CHECK(st.foliageInstances == meshes);
+        return unlike_count(g.render(f.w), sky);
+    };
+    const int mesh = cover(0.0f, 0, 1);
+    const int card = cover(14.0f, 1, 0);
+    const int band = cover(15.0f, 1, 1);  // both are drawn
+    INFO("mesh " << mesh << " card " << card << " band " << band);
+    REQUIRE(mesh > 30);
+    REQUIRE(card > 30);
+    const int lo = std::min(mesh, card), hi = std::max(mesh, card);
+    // Not both in full (that would be as much as their union, up to mesh + card) and not one of them dropped: between the two, give or take
+    // the dither's rounding.
+    CHECK(band >= int(0.6 * double(lo)));
+    CHECK(band <= int(1.3 * double(hi)));
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: an instance in the cross-fade band that is out of the picture counts as culled once") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_culled", true);
+    // A at 16 m ahead (a mesh, in view); B 26 m to the right at the same depth, 30.6 m away: in the band of impostorDistance 30 (3 m), where it
+    // makes a mesh item and a card item, both outside the 60 degree view. The two share a chunk of 32 m, which is in view.
+    FarForest f(model, "fol_culled.foliage", {-16.0f, -16.0f}, 30.0f, 1.0f, {0.0f, 26.0f});
+    const RenderStats st = f.render();
+    CHECK(st.foliageInstances == 1);
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstancesCulled == 1);  // one instance, not one per item
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a card baked while the scene is open appears without a reload") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_baked_late", false);
+    FarForest f(model, "fol_baked_late.foliage", {-60.0f, -60.0f}, 40.0f);
+    RenderStats st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 2);  // no atlas yet: the meshes
+    write_atlas(
+        "fol_baked_late");  // model.bake_impostor writes the files next to the model, and nobody reloads an asset
+    for (int i = 0; i < 40; ++i) g.render(f.w);  // the missing atlas is looked for again every 30 frames
+    st = g.renderer.stats();
+    CHECK(st.impostors == 2);
+    CHECK(st.foliageInstances == 0);
     g.renderer.clear_asset_cache();
 }
 
