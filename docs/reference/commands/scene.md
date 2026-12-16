@@ -85,7 +85,7 @@ Apply a named look (cinematic, retro, noir...) to the PostProcess of an entity.
 
 Capabilities: read, state
 
-Sets the fields of the preset on the PostProcess of `id` (added when missing). By default the look REPLACES the effects: every effect field the component has goes back to its default first, so the result is exactly the preset (the meta fields of a volume - enabled, shape, size, blendDistance, priority, weight - and the entity fields, such as a depth-of-field focus target, are never touched). With `keep` true only the preset's own fields are written and every other effect stays as it was. `neutral` switches every effect off. Result: {id, preset, effects, value, drawnChecked, notDrawn, note}. Example: postprocess.apply_preset {"id":"camera","preset":"cinematic"}
+Sets the fields of the preset on the PostProcess of `id` (added when missing). By default the look REPLACES the effects: every effect field the component has goes back to its default first, so the result is exactly the preset (the meta fields of a volume - enabled, shape, size, blendDistance, priority, weight - and the entity fields, such as a depth-of-field focus target, are never touched). With `keep` true only the preset's own fields are written and every other effect stays as it was. `neutral` switches every effect off but the view under a Water, which is on by default (underwaterEnabled). Result: {id, preset, effects, value, drawnChecked, notDrawn, note}. Example: postprocess.apply_preset {"id":"camera","preset":"cinematic"}
 
 `effects` are the effects now on. A preset that names an effect the renderer does not draw yet (render.supports says "planned" or why it is unsupported here) is still applied: its fields are stored and `notDrawn` lists {effect, status} for each such effect, with a `note` saying it will show once drawn; `drawnChecked` is false (and `notDrawn` empty) when there is no renderer to ask (graphics=false). The call is one edit: the editor undoes it in one step. Errors: `not_found` for an unknown entity, `invalid_argument` for an unknown preset (with a did-you-mean).
 
@@ -121,7 +121,7 @@ List the named post-processing looks that postprocess.apply_preset can apply.
 
 Capabilities: read
 
-A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
+A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off but the view under a Water), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
 
 A preset may switch on an effect the renderer does not draw yet: apply_preset still stores its fields and says which effects are not drawn (render.supports lists the effects a renderer draws).
 
@@ -982,6 +982,125 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 |---|---|---|---|
 | `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
 | `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
+
+## `water.add_lake` (modifies state)
+
+Since 0.66.0.
+
+Make a lake or pond: a rectangle of water at a height.
+
+Capabilities: read, state, writeProject
+
+Creates an entity with a Water of shape plane centred on `position` ([x, z] or [x, y, z], metres) at height `level` (or position y; default 0), `size` [x, z] metres (default 100 x 100), optional `yaw` degrees. Passing `id` of a lake that exists moves and resizes it instead of adding another (with position [x, z] and no `level` it keeps its height). Result: {water, created, updated, level, size, note, undo}: `undo` is command lines to run in order (destroy a new lake; put an updated one's old fields back). Example: water.add_lake {"position":[40,-12],"size":[60,40],"level":3.5}
+
+The lake is a flat rectangle: it does not dig. Shape the ground yourself so the basin below `level` holds the water (terrain.sculpt, or terrain.apply_spline mode carve), and put `level` just under the rim. The waves are Water.waveHeight, waveLength, waveDirection, choppiness (a lake is calm by default: waveHeight 0.4); `water` is an object of any other Water fields. water.sample over the lake answers the surface height and depth. Undo: run the lines of `undo` (they destroy a new lake and put an updated one's old fields and Transform back).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | Centre [x, z] or [x, y, z] in world metres. |
+| `size` | array | no | Extent [x, z] in metres (default [100, 100]). |
+| `level` | number | no | World height of the surface (default: position y, else 0). Must agree with position y when both are given. |
+| `yaw` | number | no | Rotation about the vertical axis, degrees. |
+| `id` | string | no | Id for the new lake (default "lake"); the id of an existing lake updates it. |
+| `name` | string | no | Display name of a new lake. |
+| `waveHeight` | number | no | Water.waveHeight, metres. |
+| `waveLength` | number | no | Water.waveLength, metres. |
+| `waveDirection` | number | no | Water.waveDirection, degrees. |
+| `choppiness` | number | no | Water.choppiness, 0..1. |
+| `waveCount` | integer | no | Water.waveCount, 1..8. |
+| `seed` | integer | no | Water.seed. |
+| `flowSpeed` | number | no | Current in m/s along waveDirection. |
+| `water` | object | no | Any other Water fields. |
+
+## `water.add_ocean` (modifies state)
+
+Since 0.66.0.
+
+Make the ocean: one infinite sea per scene, driven by the wind.
+
+Capabilities: read, state, writeProject
+
+Creates the scene's ocean (a Water of shape ocean, id "ocean") at height `level` (default 0); a second call updates it instead of adding another. `windSpeed` m/s and `windDirection` degrees drive the waves (a negative value reads the scene's wind), `fetch` km, `swellHeight`, `swellDirection`, `swellLength`, `whitecaps` 0..1 and `oceanWaveCount` 4..32 shape them; `water` takes any other Water fields. Result: {water, created, updated, level, windSpeed, oceanWaveCount, undo (command lines: destroy a new ocean, restore an updated one's old fields)}. Example: water.add_ocean {"level":0,"windSpeed":14,"swellHeight":1.5}
+
+The ocean covers every point of the world (water.sample says covered everywhere), so land is whatever stands above `level`: put a Terrain or meshes there. Lakes and rivers are separate Waters; where several cover a point the lowest surface above it wins. Only the fields you pass change on an update. Undo: run the lines of `undo` (they destroy a new ocean and put an updated one's old fields and height back).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `level` | number | no | World height of the still sea (default 0). |
+| `windSpeed` | number | no | m/s; negative = the scene wind (default 10). |
+| `windDirection` | number | no | Degrees from +X towards +Z; negative = the scene wind direction. |
+| `fetch` | number | no | Kilometres of open water the wind blows over. |
+| `swellHeight` | number | no | Metres, crest to trough, of the long swell (default 0). |
+| `swellDirection` | number | no | Degrees. |
+| `swellLength` | number | no | Metres. |
+| `whitecaps` | number | no | Amount of whitecaps 0..1. |
+| `oceanWaveCount` | integer | no | Waves in the set, 4..32. |
+| `seed` | integer | no | Water.seed. |
+| `water` | object | no | Any other Water fields. |
+
+## `water.add_river` (modifies state)
+
+Since 0.66.0.
+
+Make a river along a Spline: a Water bound to it and, on a Terrain, a carved bed.
+
+Capabilities: read, state, writeProject
+
+Binds a Water (shape spline) to the entity `spline` and, when the scene has a Terrain and `carve` is not false, carves the bed with terrain.apply_spline (mode carve), so the bed stays a modifier that follows the spline. The river is as wide as the Spline (Spline.width, points[i].width); `width` overrides it. Calling it again on the same spline updates the river and the carve. Example: water.add_river {"spline":"river","depth":2,"flowSpeed":1.5}
+
+The Water entity is a SIBLING of the spline (same parent, identity Transform), id "<spline>_water"; the surface sits at the height of the curve, so draw the curve at the water level, just under the banks: the carve digs `depth` metres below it and never raises the ground, and the falloff blends the banks back to the original ground. `width` also sets the carved band; Water.widthScale = width / Spline.width. `layer` (0..7) paints that Terrain layer along the bed (a muddy bed). The current is `flowSpeed` m/s along the curve (what water.sample reports as `flow` and a Buoyancy follows). `water` is an object of any other Water fields (waveHeight, shallowColor, clarity, ...; the command owns shape and spline). With no Terrain in the scene, or `carve` false, only the Water is made. The carve is checked first (a dry run), so a refusal changes nothing. A call on a river that exists changes only what it names: width, depth and falloff you leave out keep the river's own (the width from Water.widthScale * Spline.width, depth and falloff from the bed's modifier); a width of 0 counts as left out. The bed also keeps `clearFoliage` and clears only the Foliage entities the old modifier took instances from (the modifier keeps no list of its own; one that cleared nothing is no longer named, so a repeat that finds none clears every Foliage with a file). `width` must be 0.01 to 100 times Spline.width (error at /width, with the range in metres). `save` writes the terrain files now. Result: {water, spline, created, updated, carved, terrain?, carve? {changedSamples, paintedTexels, modifiers}, warnings? (height samples cut by the terrain's range), createdFiles? (splat maps made for `layer`), saved? (files written), unsavedTerrain? (true while the changed terrain files are not on disk), note? (no Terrain: nothing carved), widthScale, flowSpeed, surface (a reminder where the water surface is: the height of the curve), undo}. `undo` is a list of command lines to run in order: a new river is destroyed and its new bed modifier removed; an update puts the old Water fields back and gives the previous bed modifier back (a modifier that existed before the call is restored, never removed; foliage it had cleared is not brought back). With `save` true the undo restores the terrain in memory only, not on disk: run terrain.save (or save the scene) after it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `spline` | string | yes | Entity id of the Spline (the river centreline) the water follows. |
+| `terrain` | string | no | Entity id of the Terrain to carve (default: the only Terrain of the scene). |
+| `width` | number | no | River width in metres, 0.01 to 100 times Spline.width (0 or left out = keep the river's width; a new river uses the Spline's own). |
+| `save` | boolean | no | Also write the changed terrain files now (atomic), so the bed reaches the disk. Default false. |
+| `depth` | number | no | Metres of bed below the curve (default 1.5; on a river that already has a bed, the depth it has). |
+| `carve` | boolean | no | false = only the Water, leave the Terrain alone. Default true. |
+| `falloff` | number | no | Metres of bank blended back to the original ground (default 6; on a river that already has a bed, the falloff it has). |
+| `layer` | integer | no | Terrain layer to paint along the bed (default: none). |
+| `flowSpeed` | number | no | Current in m/s along the curve (Water.flowSpeed). |
+| `waveHeight` | number | no | Water.waveHeight, metres. |
+| `waveLength` | number | no | Water.waveLength, metres. |
+| `waveDirection` | number | no | Water.waveDirection, degrees. |
+| `choppiness` | number | no | Water.choppiness, 0..1. |
+| `waveCount` | integer | no | Water.waveCount, 1..8. |
+| `seed` | integer | no | Water.seed. |
+| `water` | object | no | Any other Water fields, such as {"clarity":12,"shallowColor":"#2a8"}. |
+
+## `water.ripple` (modifies state)
+
+Since 0.66.0.
+
+Make a ripple on a 3D Water at a world point: a dropped stone, a drop, a fish, an oar. Visual only.
+
+Capabilities: read, state
+
+Asks the water renderer for a ripple at `position` ([x, z] or [x, y, z] in metres) of the Water that covers it (or of `entity`): a bump of `radius` metres and `strength` 0..1 (0.3 = a stone dropped from a few metres, 1 = the strongest a ripple gets) that spreads out as rings, in the next frame the camera draws that Water. It is only a picture: water.sample, Buoyancy and the physics do not see it. Result: {queued, visible, water, position, radius, strength, reason?, note}. `queued` is false (with a `reason`) when no Water covers the point, the Water has `ripples` off or 64 requests already wait. `visible` is false when this run cannot draw ripples: headless, or the graphics preset has no waterDepth (low); a GPU that cannot sample RGBA32F draws none either (the engine warns once). Example: water.ripple {"position": [4, 0, -2], "radius": 0.8, "strength": 0.4}
+
+The ripples live in a field of 128 x 128 cells of 25 cm (a 32 m square) around the camera: a request outside it is ignored when the frame is drawn. The renderer takes the requests of a frame at the point where it makes the splashes of the bodies; a request that waits more than half a second of the engine clock for a frame (nothing drew) is dropped. The push is strength * 0.08 m of velocity per step over the cells within `radius`, the same scale as the splash of a body (ripple_splash_amount). The same calls on the same frames give the same field (a request is applied on the frame that draws it, so another frame rate moves it by a step). Not an error: no covering Water, `ripples` false, a full queue (the result says it).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | World point [x, z] or [x, y, z] in metres. With y, the Water that covers the point is chosen like water.sample does; without it, the highest Water that covers [x, z]. |
+| `radius` | number | no | Metres: the size of the bump. 0.1..6. Default 0.5. |
+| `strength` | number | no | 0..1: how hard it pushes the surface; 1 is the most a ripple gets (the splash of a body falling in at about 25 m/s), 0.3 a stone dropped from a few metres. Default 0.3. |
+| `entity` | string | no | Entity (id or name) of a Water: it takes the ripple whether or not it covers `position`. Default: the Water that covers the point. |
+
+## `water.sample`
+
+Since 0.66.0.
+
+Where is the water surface at a world point? Height, depth, normal and current of the Water components, waves included.
+
+Capabilities: read
+
+Asks the Water components (docs/OUTDOORS.md, "Water") about the world point `position` [x, y, z] in metres, at the engine clock: the same deterministic waves the water renderer draws and a Buoyancy floats on. Result: {covered, height, depth, normal, flow, water}. `covered` is false when no active Water covers the point (then the other fields are null). `height` is the world y of the surface there, waves included; `depth` is height minus position y (positive = the point is under water); `normal` is the unit surface normal; `flow` is the current [x, z] in m/s; `water` is the id of the entity of the Water. When several Water cover the point, the lowest surface above it wins (the water it is in), else the highest below it. A river covers a strip as wide as its Spline, a plane its rectangle, an ocean everything. Example: water.sample {"position": [4, 1.5, -2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | World point [x, y, z] in metres. |
 
 ## `weather.covered`
 
