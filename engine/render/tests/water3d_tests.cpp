@@ -10,9 +10,13 @@
 #include <format>
 #include <numbers>
 
+#include <string>
+#include <vector>
+
 #include "fa/scene/spline.h"
 #include "fa/render/raytracing.h"
 #include "fa/scene/water.h"
+#include "glsl_source.h"
 #include "render_internal.h"
 #include "renderer_ocean_fft.h"
 #include "renderer_test_access.h"
@@ -87,7 +91,6 @@ Entity add_river(World& w, float halfLength, float width, Vec3 pos = {0, 0, 0}) 
 }
 
 // An opaque, unlit box of the given colour whose top face is at `top` and which covers x in [x0, x1] and all of z (the bottom of a pool).
-// `lift` keeps two of them at the same level apart (the nearer one wins the depth test).
 Entity add_bottom(World& w, float top, Color c, float x0 = -150.0f, float x1 = 150.0f) {
     Entity e = make(w, "bottom", {(x0 + x1) * 0.5f, top - 0.5f, 0});
     w.get<Transform>(e)->scale = {x1 - x0, 1.0f, 300.0f};
@@ -345,6 +348,10 @@ TEST_CASE("water3d: a still river builds its ribbon once, and moving the Spline 
     CHECK(waters->ribbon_builds() == base + 1);
     // Turned: the vertices change.
     w.get<Transform>(path)->rotation = {0.0f, 90.0f, 0.0f};
+    g.render(w);
+    CHECK(waters->ribbon_builds() == base + 2);
+    // The interpolation of a moving entity changes the matrix in its last digits every frame: under 1e-4 the ribbon is kept.
+    w.get<Transform>(path)->rotation = {0.0f, 90.001f, 0.0f};
     g.render(w);
     CHECK(waters->ribbon_builds() == base + 2);
     // Another scene in the same world: the cache starts again.
@@ -609,7 +616,8 @@ TEST_CASE("water3d fft: where the GPU has compute shaders the near sea has more 
         return;
     }
     CHECK(fft->runs() == before + 1);  // one tile for the frame with it on, none for the frame with it off
-    CHECK(fft->size() == 256);
+    CHECK(fft->size() ==
+          ocean_fft_size(QualityLimits{}.waterDetail));  // the tier the renderer has (none was set: the default)
     const float vOn = local_variance(on, 20, 125, 300, 175), vOff = local_variance(off, 20, 125, 300, 175);
     CHECK(vOff > 0.0f);
     CHECK(vOn > 2.0f * vOff);  // measured ten times on Metal: the tile's normals and foam add detail under 1 m
@@ -641,7 +649,7 @@ TEST_CASE(
     CHECK(fft->size() == 64);
     CHECK(runs_at(0.5f) == 0);  // the low tier: no tile
     CHECK(runs_at(1.0f) == 1);
-    CHECK(fft->size() == 256);
+    CHECK(fft->size() == ocean_fft_size(1.0f));
     g.renderer.set_quality(QualityLimits{});
     // no ocean in view: nothing is made
     World w;
@@ -1048,4 +1056,154 @@ TEST_CASE("water3d rt reflections: a slab over the top of the picture is in the 
     Image back;
     for (int i = 0; i < 3; ++i) back = g.render(w);
     CHECK(back.rgba == off.rgba);
+}
+
+// ---- M109 W6: the checks of the second polish round ----
+
+namespace {
+
+// The declarations of float, vector and matrix type in a GLSL ES 3.00 source that have no `highp` before them (as in light_atlas_tests.cpp).
+std::vector<std::string> water_unqualified_floats(const std::string& src) {
+    std::vector<std::string> bad;
+    static const char* const kTypes[] = {"float", "vec2", "vec3", "vec4", "mat2", "mat3", "mat4"};
+    auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    for (const char* type : kTypes) {
+        const std::string t = type;
+        for (std::size_t at = src.find(t); at != std::string::npos; at = src.find(t, at + 1)) {
+            if (at > 0 && is_word(src[at - 1])) continue;
+            const std::size_t nl = src.rfind('\n', at);
+            const std::size_t lineStart = nl == std::string::npos ? 0 : nl + 1;
+            if (src.compare(lineStart, 9, "precision") == 0) continue;
+            if (src.compare(lineStart, 13, "const float _") == 0)
+                continue;  // a literal table (spirv-cross), not a variable
+            std::size_t after = at + t.size();
+            if (after < src.size() && is_word(src[after])) continue;
+            while (after < src.size() && src[after] == ' ') ++after;
+            if (after < src.size() && src[after] == '(') continue;  // a constructor
+            std::size_t before = at;
+            while (before > 0 && src[before - 1] == ' ') --before;
+            if (!(before >= 5 && src.compare(before - 5, 5, "highp") == 0)) bad.push_back(src.substr(lineStart, 80));
+        }
+    }
+    return bad;
+}
+
+}  // namespace
+
+TEST_CASE("water3d: the GLSL ES 3.00 programs keep every float highp, the prepass shades with the waves and the "
+          "ripples, and the "
+          "fragment stage stays inside 16 texture-sampler pairs") {
+    // The wave phases, the world positions and the FFT's tile coordinates are far over what an fp16 value holds. sokol-shdc qualifies every
+    // declaration of the GLES3 / WebGL2 source highp; this reads the generated text so a change of the tool or a `mediump` in the shader shows.
+    for (const char* program : {"water3d_vs", "water3d_fs", "water3d_shadow_vs", "water3d_shadow_fs",
+                                "water3d_prepass_vs", "water3d_prepass_fs"}) {
+        CAPTURE(program);
+        const std::string src = glsl_source_from_header("water3d.glsl.h", std::string(program) + "_source_glsl300es");
+        REQUIRE(!src.empty());
+        // A vertex shader has no default precision statement (its floats are highp); a fragment shader's default is mediump, and every
+        // declaration of it carries its own highp, so the only `mediump` allowed is that default line.
+        const bool fragment = std::string(program).ends_with("_fs");
+        const std::string defaultLine = "precision mediump float;";
+        std::string body = src;
+        if (fragment) {
+            const std::size_t d = body.find(defaultLine);
+            REQUIRE(d != std::string::npos);
+            body.erase(d, defaultLine.size());
+        } else {
+            CHECK(src.find("precision mediump") == std::string::npos);
+        }
+        CHECK(body.find("mediump") == std::string::npos);
+        CHECK(body.find("lowp") == std::string::npos);
+        if (!fragment) continue;
+        const std::vector<std::string> bad = water_unqualified_floats(body);
+        for (const std::string& l : bad) MESSAGE("not highp: " << l);
+        CHECK(bad.empty());
+    }
+    // The prepass writes the normal of the SURFACE (waves and ripples), not the flat one: the water's own surface() runs in it.
+    const std::string prepass = glsl_source_from_header("water3d.glsl.h", "water3d_prepass_fs_source_glsl300es");
+    REQUIRE(!prepass.empty());
+    CHECK(prepass.find("fa_ripple_normal") != std::string::npos);
+    CHECK(prepass.find("fa_water_normal") != std::string::npos);
+    // GLES 3 guarantees 16 texture units in the fragment stage; a combined sampler of that source is one of them.
+    const std::string fs = glsl_source_from_header("water3d.glsl.h", "water3d_fs_source_glsl300es");
+    REQUIRE(!fs.empty());
+    int pairs = 0;
+    std::size_t at = 0;
+    while ((at = fs.find("uniform ", at)) != std::string::npos) {
+        const std::size_t end = fs.find('\n', at);
+        const std::string line = fs.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        if (line.find("sampler") != std::string::npos) ++pairs;
+        at += 8;
+    }
+    CAPTURE(pairs);
+    CHECK(pairs > 0);
+    CHECK(pairs <= 16);
+}
+
+TEST_CASE("water3d: a Water on a box looks like a plane of the same footprint (the bottom of the box is not drawn)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto lake = [&](const char* mesh) {
+        World w;
+        add_top_camera(w);
+        Entity e = make(w, "pool", {0, 0, 0});
+        w.get<Transform>(e)->scale = {20.0f, 1.0f, 20.0f};
+        auto& water = w.add<Water>(e);
+        water.shape = WaterShape::Mesh;
+        water.mesh = mesh;
+        return g.render(w);
+    };
+    const Image plane = lake("plane"), box = lake("cube");
+    const Color sky = plane.pixel(300, 20);
+    CHECK(diff_from(mean_color(plane, 160, 90, 4), sky) > 0.15f);
+    CHECK(diff_from(mean_color(plane, 160, 90, 4), mean_color(box, 160, 90, 4)) < 0.04f);
+    CHECK(diff_from(mean_color(plane, 160 + 20, 90 + 10, 4), mean_color(box, 160 + 20, 90 + 10, 4)) < 0.04f);
+    CHECK(diff_from(box.pixel(300, 20), sky) < 0.02f);  // and nothing outside the footprint
+}
+
+TEST_CASE("water3d: seen from 200 m the ocean melts into the sky at the far plane with no hard edge") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The camera looks 11.5 degrees down: the middle ray meets the water 1000 m along the axis, the far plane of the camera, so the middle row
+    // of the picture is where the water is cut. The haze goes by the depth along the axis (not by the distance to the eye), so it is complete there.
+    World w;
+    add_sea_camera(w, 200.0f, 1000.0f);
+    w.get<Transform>(w.entities_with<Camera>().front())->rotation = {-11.5f, 0, 0};
+    const Color sky = g.render(w).pixel(160, 20);
+    add_sea(w, 10.0f, 0.5f);
+    const Image img = g.render(w);
+    for (int x : {20, 160, 300}) {
+        CAPTURE(x);
+        CHECK(diff_from(img.pixel(x, 20), sky) < 0.02f);   // the sky above
+        CHECK(diff_from(img.pixel(x, 170), sky) > 0.15f);  // the water near
+        // the rows on both sides of the cut: the last of the water is the sky's colour
+        CHECK(diff_from(mean_color(img, x, 93, 1), sky) < 0.12f);
+        CHECK(diff_from(mean_color(img, x, 93, 1), mean_color(img, x, 87, 1)) < 0.12f);
+    }
+}
+
+TEST_CASE("water3d fft: the tile is freed when the tier asks for none and after a while with no ocean in view") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    OceanFft* fft = RendererTestAccess::ocean_fft(g.renderer);
+    REQUIRE(fft != nullptr);
+    Gpu& gpu = *RendererTestAccess::gpu(g.renderer);
+    if (!fft->available(gpu)) return;
+    fft_picture(g, false);
+    REQUIRE(fft->size() > 0);
+    // frames that ask for it keep it, however many; frames that do not keep it for a while
+    for (int i = 0; i < 3 * OceanFft::kIdleFrames; ++i) fft->end_frame(gpu, true, true);
+    CHECK(fft->size() > 0);
+    for (int i = 0; i < OceanFft::kIdleFrames - 1; ++i) fft->end_frame(gpu, false, true);
+    CHECK(fft->size() > 0);
+    fft->end_frame(gpu, false, true);
+    CHECK(fft->size() == 0);
+    // the next ocean makes it again
+    const std::uint64_t before = fft->runs();
+    fft_picture(g, false);
+    CHECK(fft->runs() == before + 1);
+    CHECK(fft->size() > 0);
+    // a tier that wants no tile frees it at once
+    fft->end_frame(gpu, false, false);
+    CHECK(fft->size() == 0);
 }

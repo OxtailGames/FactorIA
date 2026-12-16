@@ -15,8 +15,9 @@ namespace {
 
 constexpr std::size_t kMaxShapes = 16;
 
-std::uint64_t shape_key(int w, int h, gpu::PixelFormat fmt) {
-    return (std::uint64_t(std::uint32_t(w)) << 40) ^ (std::uint64_t(std::uint32_t(h)) << 16) ^ std::uint64_t(fmt);
+std::uint64_t shape_key(int w, int h, gpu::PixelFormat fmt, int levels) {
+    return (std::uint64_t(std::uint32_t(w)) << 40) ^ (std::uint64_t(std::uint32_t(h)) << 16) ^
+           (std::uint64_t(levels & 15) << 12) ^ std::uint64_t(fmt);
 }
 
 TransientDesc desc_of(int w, int h, gpu::PixelFormat fmt, const char* label) {
@@ -58,11 +59,12 @@ void draw_rect(Gpu& gpu, gpu::CommandList& list, gpu::View view, int imgW, int i
 
 }  // namespace
 
-XmitLayout xmit_layout(int w, int h) {
+XmitLayout xmit_layout(int w, int h, int maxLevels) {
     XmitLayout l;
     if (w < 1 || h < 1) return l;
+    const int cap = std::clamp(maxLevels, 1, kXmitMaxLevels);
     int levels = 1;
-    for (int m = std::min(w, h); m >= 2 && levels < kXmitMaxLevels; m >>= 1) ++levels;
+    for (int m = std::min(w, h); m >= 2 && levels < cap; m >>= 1) ++levels;
     l.levels = levels;
     int stackY = 0;
     for (int k = 0; k < levels; ++k) {
@@ -128,12 +130,12 @@ gpu::Pipeline Xmit::pipeline(gpu::Device& device, const TargetFormat& format) {
     return p;
 }
 
-bool Xmit::can_make(TransientTargets& targets, Gpu& gpu, int w, int h) {
-    const XmitLayout lay = xmit_layout(w, h);
+bool Xmit::can_make(TransientTargets& targets, Gpu& gpu, int w, int h, int maxLevels) {
+    const XmitLayout lay = xmit_layout(w, h, maxLevels);
     if (lay.levels < 1) return false;
     if (!ready(gpu.device())) return false;
     const gpu::PixelFormat fmt = gpu.scene_format();
-    const std::uint64_t key = shape_key(w, h, fmt);
+    const std::uint64_t key = shape_key(w, h, fmt, lay.levels);
     if (std::find(failed_.begin(), failed_.end(), key) != failed_.end()) return false;
     if (std::find(probed_.begin(), probed_.end(), key) != probed_.end()) return true;
     std::uint64_t held[kXmitMaxLevels + 1]{};
@@ -167,9 +169,9 @@ bool Xmit::can_make(TransientTargets& targets, Gpu& gpu, int w, int h) {
 }
 
 bool Xmit::build(TransientTargets& targets, Gpu& gpu, const Target& game, int x, int row, int w, int h, XmitImages& out,
-                 gpu::View traced) {
+                 gpu::View traced, int maxLevels) {
     out = XmitImages{};
-    const XmitLayout lay = xmit_layout(w, h);
+    const XmitLayout lay = xmit_layout(w, h, maxLevels);
     gpu::Device& device = gpu.device();
     if (lay.levels < 1 || !ready(device) || !game.texView.id) return false;
     const gpu::PixelFormat fmt = gpu.scene_format();

@@ -25,12 +25,20 @@ public:
     OceanFft(const OceanFft&) = delete;
     OceanFft& operator=(const OceanFft&) = delete;
 
-    // The device can run the FFT (compute shaders, a storage image of rgba16f) and nothing switched it off (set_disabled). Cheap: it makes nothing
+    // The device can run the FFT (compute shaders AND a storage image of rgba16f that a compute shader writes and a fragment shader samples: a
+    // backend with compute but no such image, as some GLES 3.1 drivers, answers false) and nothing switched it off (set_disabled). Cheap: it makes nothing
     // (the answer of the device is kept), so a frame without an ocean pays nothing for asking.
     bool available(Gpu& gpu);
-    // The tile of `n` texels a side exists (the programs are made on the first call, the buffer and the image when `n` changes). False (nothing
-    // changes) when available() is false or the driver refuses something.
+    // The tile of `n` texels a side exists (the programs and their pipelines are made on the first call, the buffer and the image when `n`
+    // changes). False (nothing else changes, and the FFT stays off for good: available() answers false from then on) when available() is false
+    // or the driver refuses a program, a pipeline, the buffer or the image: the caller then clears the ocean rows of its frame, so a refusal is
+    // known before the plan uses the tile.
     bool prepare(Gpu& gpu, int n);
+    // Called once per frame, before the next one is planned: `asked` = the frame that ended prepared a tile (an ocean was in view), `wanted` =
+    // the quality tier asks for a tile at all (ocean_fft_size > 0). The tile (up to 3 MB: image and buffer) is freed when the tier asks for none,
+    // and after kIdleFrames frames in which no ocean asked; the programs stay, the next ocean makes the tile again.
+    void end_frame(Gpu& gpu, bool asked, bool wanted);
+    static constexpr int kIdleFrames = 120;
     // Records the two compute passes into `list`: the tile at `seconds` (the water clock) for the spectrum. The caller made sure of prepare().
     void record(Gpu& gpu, gpu::CommandList& list, const OceanFftSpectrum& spectrum, double seconds, float scale);
     // The sampled view of the tile (invalid until it exists).
@@ -56,6 +64,7 @@ private:
     std::string why_;
     bool disabled_ = false;
     gpu::Shader rows_{}, cols_{};
+    int idleFrames_ = 0;  // frames in a row that no ocean asked for the tile
     int n_ = 0;
     gpu::Buffer buffer_{};
     gpu::View bufferView_{};

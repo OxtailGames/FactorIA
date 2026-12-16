@@ -498,12 +498,19 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
     const float widthScale = std::max(finite_or(w.widthScale, 1.0f), 0.0f);
     std::uint64_t key = mix(0x9e3779b97f4a7c15ull, se.bits());
     key = mix(key, r.content);
-    for (int c = 0; c < 3; ++c)  // the turn and the scale: the translation is the model matrix of the items
-        for (int row = 0; row < 3; ++row) key = mix_float(key, m.at(c, row));
     key = mix_float(key, widthScale);
     key = mix_float(key, wavelength);
     key = mix_float(key, detail);
-    if (r.mesh && r.key == key) return true;
+    // The turn and the scale (the translation is the model matrix of the items) are compared with a tolerance, not hashed: a Spline entity that
+    // turns with interpolation changes the matrix in the last digits every frame and would rebuild the ribbon every frame. A change under 1e-4
+    // (a 0.006 degree turn, a 0.01% scale) moves a vertex of a 100 m river by less than 1 cm and keeps the mesh.
+    bool same = r.mesh && r.key == key;
+    for (int c = 0; same && c < 3; ++c)
+        for (int row = 0; same && row < 3; ++row) {
+            const float was = r.turn[c * 3 + row];
+            same = std::fabs(m.at(c, row) - was) <= 1e-4f * std::max(1.0f, std::fabs(was));
+        }
+    if (same) return true;
 
     // the plan: the widest point of the curve and its length in world metres, with the entity's scale
     float maxWidth = 0.0f;
@@ -566,6 +573,8 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
     retire(std::move(r.mesh), pruned_);
     r.mesh = std::move(mesh);
     r.key = key;
+    for (int c = 0; c < 3; ++c)
+        for (int row = 0; row < 3; ++row) r.turn[c * 3 + row] = m.at(c, row);
     r.bmin = bmin;
     r.bmax = bmax;
     ++ribbonBuilds_;
@@ -632,7 +641,14 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
     d.params[kWaterRowOceanFoam][1] = foam.width;
     d.params[kWaterRowOceanFoam][2] = foam.coverage;
     d.params[kWaterRowOceanFoam][3] = foam.variance;
-    d.params[kWaterRowOceanFar][0] = std::min(finite_or(v.farDistance, 1000.0f), kOceanMaxDistance);
+    d.params[kWaterRowOceanFar][0] = std::min(finite_or(v.farDepth, 1000.0f), kOceanMaxDistance);
+    {
+        const float fl = length(v.forward);
+        const Vec3 fwd = std::isfinite(fl) && fl > 1e-6f ? v.forward * (1.0f / fl) : Vec3{0.0f, 0.0f, -1.0f};
+        d.params[kWaterRowOceanFar][1] = fwd.x;
+        d.params[kWaterRowOceanFar][2] = fwd.y;
+        d.params[kWaterRowOceanFar][3] = fwd.z;
+    }
     d.spectrum = spectrum;  // plan_ocean_fft makes the tile from the first ocean's
     d.fftSteepness = std::clamp(finite_or(w.choppiness, 0.5f), 0.0f, 1.0f);
     // The FFT detail (ocean_fft.h): the tile's side and texels, the displacement's steepness, the slope variance of its band.
@@ -644,6 +660,11 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
             d.params[kWaterRowOceanFft][1] = float(v.fftSize);
             d.params[kWaterRowOceanFft][2] = d.fftSteepness;
             d.params[kWaterRowOceanFft][3] = float(ocean_fft_slope_variance(fs)) * scale * scale;
+            // The world's origin modulo 16 tiles (water_fft.glsl fa_fft_uv): both scales of the tile repeat in it, and the pattern follows
+            // the absolute position, not the local one a rebase shifts.
+            const double period = 16.0 * ocean_fft_tile_metres(v.fftSize);
+            d.params[kWaterRowReflect][2] = float(std::fmod(v.world->origin().x, period));
+            d.params[kWaterRowReflect][3] = float(std::fmod(v.world->origin().z, period));
         }
     }
     std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, e.bits());

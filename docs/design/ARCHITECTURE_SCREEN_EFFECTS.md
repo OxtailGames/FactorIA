@@ -86,7 +86,7 @@ with back faces culled (`glass`, unless `doubleSided`), because a blended pipeli
 `Xmit::can_make` says the images exist, `ctx.xmit.want` is set; otherwise, or when `Xmit::build` fails, the shader mode `fa_tr_a.w` stays 2 (plain blend,
 `transmissionPlain`). With `want`, the main pass is two passes over the same attachments: the opaque phase (sky, opaque meshes, ambient occlusion, fog), `end_pass`, `Xmit::build`, and a
 continuation pass that LOADs colour, depth and stencil (`PassDesc.depthStore` / `stencilStore` keep the first pass's depth and stencil alive) and draws the
-blended phase. A frame with no visible transmissive draw takes the old single pass, so it is bit-identical to a frame without the feature.
+blended phase. A frame with no visible transmissive draw takes the old single pass, so it is bit-identical to a frame without the feature, except when a 3D Water asks for the copy (`ctx.water3d.copy`, `plan_water3d`: it makes `plan_transmission` plan the split with no transmissive mesh). The split then builds level 0 alone (`ctx.xmit.maxLevels` 1, `xmit_layout(w, h, 1)`: no reduction, no level image), since the water reads nothing above level 0; with a transmissive mesh in the frame the whole pyramid is made as before.
 
 **The atlas.** `xmit_layout(w, h)` is pure arithmetic: level 0 at (0, 0), level 1 at (w, 0), levels 2.. stacked under level 1, at most `kXmitMaxLevels` (5), fewer for a
 small picture. The picture is copied (resolving MSAA) into level 0's image, each level is a 4x4 smooth reduction of the one before, and one draw writes every level

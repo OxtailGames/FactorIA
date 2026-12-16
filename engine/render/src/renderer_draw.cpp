@@ -324,7 +324,8 @@ struct Renderer::Impl::DrawContext {
     struct {
         bool want = false, on = false;
         int levels = 0;
-        bool traced = false;  // level 0 of the atlas holds the ray traced translucency (M79-P3b)
+        int maxLevels = kXmitMaxLevels;  // plan_transmission: 1 while only a Water reads the atlas
+        bool traced = false;             // level 0 of the atlas holds the ray traced translucency (M79-P3b)
         gpu::View atlasView{};
     } xmit;
     // M109-W2a: a visible Water surface reads the scene depth and the opaque picture behind it (shaders/water3d.glsl). plan_water3d sets `want`
@@ -821,6 +822,9 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     jobImages.clear();
     release_idle_ldr_targets();
     if (customshaders_on()) customPost.sweep_history(frameSerial);
+    // The FFT tile of the frame that ended: freed after a while with no ocean in view, and at once when the quality tier asks for none.
+    oceanFft.end_frame(gpu, oceanFftFrame == frameSerial,
+                       render::ocean_fft_size(qualityOn ? quality.waterDetail : 1.0f) > 0);
     ++frameSerial;
     framePost = countPost;
     if (countPost) ++postSerial;
@@ -1431,9 +1435,12 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         ctx.postPlan.ssr.rt = ctx.postPlan.ssr.any();
     }
     // M109-W2e: the water's mirror is traced too, from an image of the surfaces of its own (a blended mesh is in neither the prepass nor the
-    // G-buffer). Only a visible surface whose mirror is on asks for it, and the water's prepass program is built the first time one does.
+    // G-buffer). Only a visible surface whose mirror is on asks for it, and the water's prepass program is built the first time one does. A camera
+    // under the surface asks for none: the fragment stage reads the mirror only on the face seen from above, so its rays would be read by nobody
+    // (a camera whose near plane crosses the surface still sees the surface from above, with the rest of its pixels).
     ctx.waterRt = {};
-    if (wantRtReflect && ctx.water3d.on && ctx.doGbuffer && rtScene.active() && gpu.has_device()) {
+    if (wantRtReflect && ctx.water3d.on && ctx.postPlan.underwater.mode != UnderwaterMode::Under && ctx.doGbuffer &&
+        rtScene.active() && gpu.has_device()) {
         bool mirror = false;
         for (const MeshBatch& b : ctx.blendedBatches) {
             const MeshItem& mi = ctx.blended[b.rep];
@@ -1889,28 +1896,47 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         wv.z01 = z01;
         wv.hasFrustum = true;
         {
-            // The ocean reaches the far plane: the distance to its farthest corner, found by unprojecting the corners of the far face.
-            float farDistance = 0.0f;
+            // The ocean reaches the far plane: the distance to its farthest corner, found by unprojecting the corners of the far face,
+            // and its view depth (along the camera's axis: where the far plane clips), which the shader's haze is measured in, so the
+            // water is gone where the plane cuts it whatever the height of the camera (the distance of the corner is larger than that
+            // of the middle of the far face).
+            float farDistance = 0.0f, farDepth = 0.0f;
             for (const Vec2 c : {Vec2{-1, -1}, Vec2{1, -1}, Vec2{-1, 1}, Vec2{1, 1}}) {
                 const Vec4 f = fr.cam.queryInvViewProj * Vec4{c.x, c.y, 1, 1};
-                if (std::fabs(f.w) > 1e-12f)
-                    farDistance =
-                        std::max(farDistance, length(Vec3{f.x / f.w, f.y / f.w, f.z / f.w} - fr.cam.position));
+                if (std::fabs(f.w) > 1e-12f) {
+                    const Vec3 corner = Vec3{f.x / f.w, f.y / f.w, f.z / f.w} - fr.cam.position;
+                    farDistance = std::max(farDistance, length(corner));
+                    farDepth = std::max(farDepth, dot(fr.cam.forward, corner));
+                }
             }
             if (farDistance > 1.0f) wv.farDistance = farDistance;
+            if (farDepth > 1.0f) wv.farDepth = farDepth;
+            wv.forward = fr.cam.forward;
         }
         const std::size_t waterFrom = meshes.size();
         waters.gather(wv, ctx.waterDraws, meshes);
         meshBlended.resize(meshes.size(), 1);  // every item the call appended is blended
-        // The reflection probes of a surface (W2b): one pick per Water, at the centre of its item nearest the camera (a pure function of the
-        // scene and the camera), so its chunks or nodes stay one batch. The scene's own meshes pick theirs in RenderScene::build.
+        // The reflection probes of a surface (W2b): one pick per Water, at the point of its surface under the camera (the camera's x and z at the
+        // level of the water; where the surface does not reach under the camera, the nearest point of the nearest item), a pure function of the
+        // scene and the camera, so its chunks or nodes stay one batch. The point moves with the camera, not from node to node of the ocean (the
+        // probe jumped whenever the nearest node's centre changed). The scene's own meshes pick theirs in RenderScene::build.
         if (!probeVolumes.empty() && !fr.noProbes) {
             std::unordered_map<const WaterDraw*, std::pair<float, Vec3>> nearest;
             for (std::size_t i = waterFrom; i < meshes.size(); ++i) {
                 const MeshItem& mi = meshes[i];
                 if (!mi.water) continue;
-                const Vec3 at = mi.model.transform_point((mi.bmin + mi.bmax) * 0.5f);
-                const float d = length(at - fr.cam.position);
+                Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};  // the item's box in the world
+                for (int c = 0; c < 8; ++c) {
+                    const Vec3 p =
+                        mi.model.transform_point({(c & 1) ? mi.bmax.x : mi.bmin.x, (c & 2) ? mi.bmax.y : mi.bmin.y,
+                                                  (c & 4) ? mi.bmax.z : mi.bmin.z});
+                    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+                }
+                const Vec3 at{std::clamp(fr.cam.position.x, lo.x, hi.x), 0.5f * (lo.y + hi.y),
+                              std::clamp(fr.cam.position.z, lo.z, hi.z)};
+                const float dx = at.x - fr.cam.position.x, dz = at.z - fr.cam.position.z;
+                const float d = dx * dx + dz * dz;  // along the surface: how far it is from under the camera
                 auto [it, fresh] = nearest.try_emplace(mi.water, d, at);
                 if (!fresh && d < it->second.first) it->second = {d, at};
             }
@@ -4929,8 +4955,8 @@ void Renderer::Impl::quad_motion_pass(DrawContext& ctx, const Target& t, bool re
 
 // Transmission (M73-P6b, renderer_xmit.h): counts the visible transmissive meshes of the blended phase; when there is one and the copy of the
 // opaque picture can be made (the shader compiled, the pool makes the atlas and its level images), the main pass splits after the opaque phase
-// (ctx.xmit.want). Without it the draws are blended plainly, with no refraction (the shader's mode 2). A job with no transmissive draw
-// does nothing here, so its frame is the frame without the feature. Reads: ctx.blendedBatches, ctx.blended, ctx.camPx, ctx.fr, ctx.plan.
+// (ctx.xmit.want). Without it the draws are blended plainly, with no refraction (the shader's mode 2). A job with no transmissive draw and no Water that
+// reads the picture (ctx.water3d.copy) does nothing here, so its frame is the frame without the feature; with only such a Water the copy is level 0 alone. Reads: ctx.blendedBatches, ctx.blended, ctx.camPx, ctx.fr, ctx.plan.
 // Writes: ctx.xmit.want, stats.transmissiveMeshes, stats.transmissionPlain.
 void Renderer::Impl::plan_transmission(DrawContext& ctx) {
     ctx.xmit = {};
@@ -4938,7 +4964,9 @@ void Renderer::Impl::plan_transmission(DrawContext& ctx) {
     const int meshes = transmissive_mesh_count(ctx);
     if (meshes == 0 && !ctx.water3d.copy) return;
     stats.transmissiveMeshes += meshes;
-    if (xmit.can_make(transient_targets(), gpu, ctx.camPx.w, ctx.camPx.h))
+    // A Water reads level 0 of the atlas alone: with no transmissive mesh the pyramid of reductions (and its images) is not made.
+    ctx.xmit.maxLevels = meshes > 0 ? kXmitMaxLevels : 1;
+    if (xmit.can_make(transient_targets(), gpu, ctx.camPx.w, ctx.camPx.h, ctx.xmit.maxLevels))
         ctx.xmit.want = true;
     else if (meshes > 0)
         ++stats.transmissionPlain;
@@ -6438,7 +6466,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             gpu::View traced{};
             if (ctx.rtTranslucency.img && ctx.rtTranslucency.img->ran && ctx.rtTranslucency.img->texture.id)
                 traced = ctx.rtTranslucency.img->texture;
-            if (xmit.build(transient_targets(), gpu, gameTarget, camPx.x, row, camPx.w, camPx.h, xmitImages, traced)) {
+            if (xmit.build(transient_targets(), gpu, gameTarget, camPx.x, row, camPx.w, camPx.h, xmitImages, traced,
+                           ctx.xmit.maxLevels)) {
                 ctx.xmit.on = true;
                 ctx.xmit.traced = xmitImages.traced;
                 ctx.xmit.levels = xmitImages.levels;

@@ -15,7 +15,8 @@
 // free texture slot for a second sampler. The levels are made with one draw each (shaders/xmit.glsl): the copy and the reductions go through
 // small transient images of the pool, one per level above 0, then one pass writes every level into the atlas.
 //
-// A frame with no visible transmissive draw copies nothing and is bit-identical to a frame without the feature. When the shader or one of the
+// A frame with no visible transmissive draw and no Water that reads the picture (plan_water3d, ctx.water3d.copy) copies nothing and is bit-identical to
+// a frame without the feature; with only such a Water it copies level 0 alone (no pyramid: the water reads no other level). When the shader or one of the
 // images cannot be made, the draws fall back to a plain blend without refraction (fa_tr_a.w = 2 in the mesh shader) and render.supports says so.
 //
 // The layout is pure arithmetic (no GPU): the tests check it. Xmit owns its shader and pipelines (made on first use, destroyed by release()).
@@ -40,7 +41,9 @@ struct XmitLayout {
     int atlasW = 0, atlasH = 0;
     Level level[kXmitMaxLevels];
 };
-XmitLayout xmit_layout(int w, int h);
+// `maxLevels` (1..kXmitMaxLevels) caps the pyramid: a frame whose only reader is a Water (it reads level 0) asks for 1, which makes no reduction
+// and no extra image.
+XmitLayout xmit_layout(int w, int h, int maxLevels = kXmitMaxLevels);
 
 // The images of one frame's copy, from Xmit::build to Xmit::finish.
 struct XmitImages {
@@ -61,14 +64,14 @@ public:
     // True when the shader compiled and the pool can make the atlas and the level images of a camera rectangle of w x h pixels. Checked at
     // planning time (and remembered per shape), so a GPU that refuses an image is one warning there and not a failed pass in the middle of the
     // frame.
-    bool can_make(TransientTargets& targets, Gpu& gpu, int w, int h);
+    bool can_make(TransientTargets& targets, Gpu& gpu, int w, int h, int maxLevels = kXmitMaxLevels);
 
     // Copies the camera's rectangle of `game` (its texture view, resolved when multisampled) into the atlas: (x, row, w, h) in image rows of
     // the game image. Must be called outside any pass. False (and nothing held) when an image or the shader is missing.
     // `traced`: the image of the ray traced translucency (rt_refract.hlsl; RGBA32F, w x h) or none. Level 0 of the atlas is then the picture with
     // the traced pixels replaced by what the glass shows (shaders/xmit.glsl, mode 2) and alpha 1 there; the reduced levels stay the picture's.
     bool build(TransientTargets& targets, Gpu& gpu, const Target& game, int x, int row, int w, int h, XmitImages& out,
-               gpu::View traced = {});
+               gpu::View traced = {}, int maxLevels = kXmitMaxLevels);
     // Gives the images back to the pool (after the blended draws).
     void finish(TransientTargets& targets, XmitImages& images);
 

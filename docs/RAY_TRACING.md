@@ -267,7 +267,11 @@ for two signals (four images each), plus the acceleration structures.
 
 **Water.** A visible 3D `Water` with `reflection` above 0 gets its own mirror ray per pixel from the same kernel: its surfaces are drawn into an
 image of their own (they are blended, so not in the prepass), and the hit replaces its screen-space walk (docs/rendering/RENDERING_3D_WATER.md,
-"Reflections"). It costs one extra draw of the surfaces, one more dispatch of one ray per water pixel and one more RGBA32F image (no denoiser).
+"Reflections"). The cost, in the camera's size: one extra draw of the surfaces into a prepass-format image (depth and normal), one RGBA8 image of
+their material, one more dispatch of one ray per water pixel and one more RGBA32F image (no denoiser); the rays are the same kernel, so a scene
+with many water pixels pays for them as it does for glossy ones. It needs `Water`'s `waterDepth` on (the graphics preset), the G-buffer of the
+frame, and a camera over the surface: under the water it is not asked for. It does not need `ssr` on. A device that refuses the kernel or the
+images keeps the screen-space walk and warns once.
 
 ## Translucency
 

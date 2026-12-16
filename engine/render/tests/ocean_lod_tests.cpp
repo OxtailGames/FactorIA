@@ -9,8 +9,10 @@
 #include <cstdint>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fa/scene/water.h"
@@ -185,21 +187,40 @@ TEST_CASE(
         p.patchCells = 16;
         const int P = p.patchCells;
         INFO("camera " << c.pos.x << " " << c.pos.y << " " << c.pos.z << " far " << c.farDist);
-        // levels of the neighbours
+        // The nodes by (level, ix, iz): the neighbours and the coarse nodes a vertex lies on are looked up, never searched for (a selection of
+        // some thousand nodes would make the pair loops quadratic).
+        std::map<std::tuple<int, std::int64_t, std::int64_t>, std::size_t> byCell;
         for (std::size_t i = 0; i < sel.nodes.size(); ++i)
-            for (std::size_t j = i + 1; j < sel.nodes.size(); ++j) {
-                const Box a = box_of(sel.nodes[i]), b = box_of(sel.nodes[j]);
-                const bool sideX = (a.x1 == b.x0 || b.x1 == a.x0) && a.z0 < b.z1 && b.z0 < a.z1;
-                const bool sideZ = (a.z1 == b.z0 || b.z1 == a.z0) && a.x0 < b.x1 && b.x0 < a.x1;
-                if (sideX || sideZ) {
-                    ++pairs;
-                    if (std::abs(sel.nodes[i].level - sel.nodes[j].level) > 1) {
-                        FAIL_CHECK("nodes " << i << " and " << j << " touch with levels " << sel.nodes[i].level
-                                            << " and " << sel.nodes[j].level);
-                        return;
+            byCell[{sel.nodes[i].level, std::int64_t(sel.nodes[i].ix), std::int64_t(sel.nodes[i].iz)}] = i;
+        // The levels of the neighbours: every node looks at the nodes of its own level and the coarser ones (a few cells each, a coarse cell is
+        // as big as the node or bigger), so a pair of any two levels is met once, by its finer node; a pair of one level, by its first.
+        for (std::size_t i = 0; i < sel.nodes.size(); ++i) {
+            const Box a = box_of(sel.nodes[i]);
+            for (int level = sel.nodes[i].level; level <= kOceanMaxLevel; ++level) {
+                const double s = double(ocean_node_size(level));
+                const std::int64_t xLo = std::int64_t(std::floor(a.x0 / s)) - 1,
+                                   xHi = std::int64_t(std::floor(a.x1 / s)) + 1;
+                const std::int64_t zLo = std::int64_t(std::floor(a.z0 / s)) - 1,
+                                   zHi = std::int64_t(std::floor(a.z1 / s)) + 1;
+                for (std::int64_t ix = xLo; ix <= xHi; ++ix)
+                    for (std::int64_t iz = zLo; iz <= zHi; ++iz) {
+                        const auto it = byCell.find({level, ix, iz});
+                        if (it == byCell.end() || (level == sel.nodes[i].level && it->second <= i))
+                            continue;  // each pair once
+                        const std::size_t j = it->second;
+                        const Box b = box_of(sel.nodes[j]);
+                        const bool sideX = (a.x1 == b.x0 || b.x1 == a.x0) && a.z0 < b.z1 && b.z0 < a.z1;
+                        const bool sideZ = (a.z1 == b.z0 || b.z1 == a.z0) && a.x0 < b.x1 && b.x0 < a.x1;
+                        if (!sideX && !sideZ) continue;
+                        ++pairs;
+                        if (std::abs(sel.nodes[i].level - sel.nodes[j].level) > 1) {
+                            FAIL_CHECK("nodes " << i << " and " << j << " touch with levels " << sel.nodes[i].level
+                                                << " and " << sel.nodes[j].level);
+                            return;
+                        }
                     }
-                }
             }
+        }
         // the vertices on the edges of a node that has a coarser neighbour
         for (const OceanNode& a : sel.nodes) {
             for (int e = 0; e < 4; ++e) {
@@ -211,8 +232,18 @@ TEST_CASE(
                     (void)lat;
                     const double wx = double(a.x0()) + double(a.size()) * double(gx) / double(P),
                                  wz = double(a.z0()) + double(a.size()) * double(gz) / double(P);
-                    for (const OceanNode& b : sel.nodes) {
-                        if (b.level != a.level + 1) continue;
+                    // the nodes one level coarser that hold the point (two or four when it is on a shared edge)
+                    const double sb = double(ocean_node_size(a.level + 1));
+                    std::vector<const OceanNode*> holders;
+                    for (std::int64_t ix = std::int64_t(std::floor(wx / sb)) - 1;
+                         ix <= std::int64_t(std::floor(wx / sb)) + 1; ++ix)
+                        for (std::int64_t iz = std::int64_t(std::floor(wz / sb)) - 1;
+                             iz <= std::int64_t(std::floor(wz / sb)) + 1; ++iz) {
+                            const auto it = byCell.find({a.level + 1, ix, iz});
+                            if (it != byCell.end()) holders.push_back(&sel.nodes[it->second]);
+                        }
+                    for (const OceanNode* bp : holders) {
+                        const OceanNode& b = *bp;
                         const Box bb = box_of(b);
                         const double eps = 1e-6;
                         if (wx < bb.x0 - eps || wx > bb.x1 + eps || wz < bb.z0 - eps || wz > bb.z1 + eps) continue;

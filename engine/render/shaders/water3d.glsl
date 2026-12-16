@@ -24,9 +24,11 @@
 //   fa_w9, fa_w10, fa_w11  the ocean only (fa_w0.y = 2: the nodes of renderer_water.h, ocean_lod.h): fa_w9 = the camera (xyz) and the cells of a side
 //                      of the patch; fa_w10 = the jacobian under which the waves foam, how softly, the share of the surface that foams and the variance
 //                      of the jacobian of all the waves. fa_w0.z is the still level and the anchor of fa_w1.xy follows the camera;
-//                      fa_w11.x = how far the ocean is drawn (the camera's far plane, at most 100 km): the water thins out toward it
+//                      fa_w11.x = how far the ocean is drawn (the depth of the camera's far plane along its axis, at most 100 km) and yzw = that axis
+//                      (the camera's forward): the water thins out toward the far plane by the depth along the axis, which is where the clip is
 //   fa_w12             x = the steps of the screen-space reflection (the preset's ssrSteps, set per frame by the renderer; 0 = none), see water_reflect.glsl;
-//                      y = 1 when the ray traced mirror is bound at view 9 (W2e, set per frame by the renderer; 0 = none); z and w are free
+//                      y = 1 when the ray traced mirror is bound at view 9 (W2e, set per frame by the renderer; 0 = none); zw = the world's origin
+//                      (x, z) modulo 16 tiles of the ocean's FFT detail, so its pattern keeps its place in the world when the origin is rebased
 //   fa_w13             the ocean's FFT detail (water_fft.glsl): x = the side of the tile in metres (0 = none: the ocean is the Gerstner sum alone),
 //                      y = its texels, z = the steepness of its displacement, w = the slope variance of its band. The tile is the second material
 //                      texture: view 7 in the fragment stage, view 11 in the vertex stage (sampler 7)
@@ -130,7 +132,10 @@ void vertex(inout VertexData v) {
     vec2 rest = v.world_pos.xz - fa_w1.xy;
     FaWaterSum w = fa_water_waves(rest, fa_w0.x);
     float level = fa_w0.y > 0.5 ? fa_w0.z : v.world_pos.y;
-    bool down = fa_w0.y > 0.5 && v.world_normal.y < -0.01;  // a face of a flattened model that looks down (the bottom of a box)
+    // A face of a flattened model that looks down (the bottom of a box) is told apart here, by the vertex's own normal, not by the pixel's
+    // front_facing: the water of a model is one level, so the bottom would be drawn at the same height as the top and fight it. Its alpha
+    // marks it for the fragment stage; the shadow pass flattens it to the same level and draws it with the top (the depth is the same).
+    bool down = fa_w0.y > 0.5 && v.world_normal.y < -0.01;
     v.world_pos = vec3(v.world_pos.x + w.disp.x, level + w.disp.y, v.world_pos.z + w.disp.z);
     v.world_normal = fa_water_normal(w);
     v.uv = rest;  // the rest position relative to the anchor: the fragment stage evaluates the waves again for its own normal and foam
@@ -304,7 +309,7 @@ void surface(in SurfaceInput i, inout Surface s) {
     if (ocean) {
         // The horizon: the water thins out toward the far plane that ends it (from FA_OCEAN_HAZE_START of the distance) and along the surface (the
         // flattened normals above), so what is behind (the sky, and the scene's fog over both) shows through and the ocean has no edge.
-        float haze = smoothstep(FA_OCEAN_HAZE_START, 1.0, distance(i.world_pos, fa_w9.xyz) / max(fa_w11.x, 1.0));
+        float haze = smoothstep(FA_OCEAN_HAZE_START, 1.0, dot(fa_w11.yzw, i.world_pos - fa_w9.xyz) / max(fa_w11.x, 1.0));
         float along = 1.0 - smoothstep(FA_OCEAN_FLAT_START, FA_OCEAN_FLAT_END, abs(normalize(i.view_dir).y));
         float fade = 1.0 - max(haze, along * along);
         s.alpha *= fade;

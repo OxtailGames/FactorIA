@@ -46,7 +46,7 @@ one draw each), and the pass goes on with the blended draws, which read the atla
 its place only in the opaque phase). Cost: one split of the main pass, one copy draw, up to four reduction draws and one atlas draw, and the atlas image
 (1.5 times the picture at most, in the colour format of the picture). The material cost view below counts them.
 
-- A frame with no visible transmissive draw (none exist, or all are culled) makes no copy and draws exactly the pixels it drew without the feature.
+- A frame with no visible transmissive draw (none exist, or all are culled) makes no copy and draws exactly the pixels it drew without the feature, unless a 3D `Water` asks for it (docs/rendering/RENDERING_3D_WATER.md: a surface with `refraction`, `absorption`, `caustics` or `reflection` above 0 reads what is under it, `waterDepth` on): then the opaque picture is copied for it, and with no transmissive mesh in the frame that copy is level 0 alone (one copy draw, no reductions, an atlas the size of the picture: the water reads no other level).
 - Many glass meshes in one frame cost one copy, not one each. Each camera of a split screen copies its own rectangle.
 - The render scale, the MSAA resolve, the render graph and the partial rectangles of split screens are respected: the copy reads the resolved picture of the
   camera's rectangle, in the scale it is drawn at.

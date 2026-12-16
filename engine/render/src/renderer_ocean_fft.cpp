@@ -54,7 +54,8 @@ bool OceanFft::make_tile(Gpu& gpu, int n) {
     // Four fields of n x n complex values (two floats each) between the two passes.
     bd.size = std::size_t(n) * std::size_t(n) * 4u * 8u;
     bd.usage.storageBuffer = true;
-    bd.usage.copyDst = true;  // sokol: a storage buffer with no initial data is made with copy_dst (the shader fills it)
+    bd.usage.copyDst =
+        true;  // sokol: a storage buffer with no initial data is made with copy_dst (the shader fills it)
     bd.label = "ocean fft mid";
     buffer_ = device.make_buffer(bd);
     gpu::ViewDesc vd{};
@@ -126,26 +127,46 @@ bool OceanFft::prepare(Gpu& gpu, int n) {
         FA_WARN("render", "The ocean is drawn without the FFT detail: {}.", why_);
         return false;
     }
+    // The two compute pipelines are made here, outside any pass, and not when the passes are recorded: a driver that refuses one is known before
+    // the frame plans a tile and fills the ocean rows (the caller clears them when this answers false).
+    if (gpu.device().state(gpu.compute_pipeline(rows_)) != gpu::ResourceState::Valid ||
+        gpu.device().state(gpu.compute_pipeline(cols_)) != gpu::ResourceState::Valid) {
+        support_ = -1;
+        why_ = "the FFT pipelines were refused by this graphics driver (see the log lines above)";
+        free_tile(gpu);
+        FA_WARN("render", "The ocean is drawn without the FFT detail: {}.", why_);
+        return false;
+    }
     if (n_ != n && !make_tile(gpu, n)) {
         support_ = -1;
         FA_WARN("render", "The ocean is drawn without the FFT detail: {}.", why_);
         return false;
     }
+    idleFrames_ = 0;
     return true;
+}
+
+void OceanFft::end_frame(Gpu& gpu, bool asked, bool wanted) {
+    if (asked) {
+        idleFrames_ = 0;
+        return;
+    }
+    if (n_ <= 0) return;
+    if (!wanted || ++idleFrames_ >= kIdleFrames) {
+        free_tile(gpu);
+        idleFrames_ = 0;
+    }
 }
 
 void OceanFft::record(Gpu& gpu, gpu::CommandList& list, const OceanFftSpectrum& s, double seconds, float scale) {
     if (support_ <= 0 || n_ <= 0 || !rows_.id || !s.valid) return;
     gpu::Device& device = gpu.device();
+    // prepare() made both pipelines (cached by the Gpu); one the cache dropped since is made again, and one that fails now skips the frame (the
+    // tile keeps its last picture) and is not tried every frame: the Gpu remembers a refused program.
     const gpu::Pipeline rowsPip = gpu.compute_pipeline(rows_);
     const gpu::Pipeline colsPip = gpu.compute_pipeline(cols_);
-    if (device.state(rowsPip) != gpu::ResourceState::Valid || device.state(colsPip) != gpu::ResourceState::Valid) {
-        support_ = -1;
-        why_ = "the FFT pipelines were refused by this graphics driver (see the log lines above)";
-        FA_WARN("render", "The ocean is drawn without the FFT detail: {}.", why_);
-        free_tile(gpu);
+    if (device.state(rowsPip) != gpu::ResourceState::Valid || device.state(colsPip) != gpu::ResourceState::Valid)
         return;
-    }
     const float a[4] = {float(n_), float(ocean_fft_tile_metres(n_)),
                         float(std::fmod(seconds, kWaterTimePeriod) / kWaterTimePeriod), scale};
     const float sp[4] = {float(s.alpha), float(s.peak), float(s.gamma), float(s.windRad)};

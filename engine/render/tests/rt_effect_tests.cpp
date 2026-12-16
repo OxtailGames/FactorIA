@@ -434,6 +434,14 @@ void make_scene(World& w, bool sunShadow = true, bool sun = true) {
     }
 }
 
+// The text of the first dispatch line at or after `from` (empty when there is none): where the dispatch sits relative to the pass's begin
+// line depends on how many binds the pass records, which this does not pin.
+std::string dispatch_after(const std::vector<std::string>& lines, int from) {
+    for (std::size_t i = std::size_t(std::max(from, 0)); i < lines.size(); ++i)
+        if (lines[i].find("dispatch ") != std::string::npos) return lines[i];
+    return {};
+}
+
 int index_of(const std::vector<std::string>& lines, const std::string& needle) {
     for (std::size_t i = 0; i < lines.size(); ++i)
         if (lines[i].find(needle) != std::string::npos) return int(i);
@@ -1409,7 +1417,7 @@ TEST_CASE("rt reflect: reflections declare the G-buffer and one compute pass aft
     CHECK(lines[std::size_t(refl) + 1].find("set_pipeline") != std::string::npos);
     CHECK(lines[std::size_t(refl) + 3].find("set_uniforms 0 400B") != std::string::npos);
     CHECK(lines[std::size_t(refl) + 4].find("set_uniforms 1 96B") != std::string::npos);
-    CHECK(lines[std::size_t(refl) + 5].find("dispatch 20 12 1") != std::string::npos);
+    CHECK(dispatch_after(lines, refl).find("dispatch 20 12 1") != std::string::npos);
     CHECK(r.count(gpu::CommandKind::Dispatch) == 1);
     CHECK(r.effects().image_count() == 1);
     CHECK(r.effects().kernel_count() == 1);
@@ -1479,7 +1487,7 @@ TEST_CASE("rt reflect water: a visible lake adds its own prepass and a second rt
         draws += lines[std::size_t(i)].find(": draw ") != std::string::npos ? 1 : 0;
     CHECK(draws >= 1);
     REQUIRE(std::size_t(refl) + 5 < lines.size());
-    CHECK(lines[std::size_t(refl) + 5].find("dispatch 20 12 1") != std::string::npos);
+    CHECK(dispatch_after(lines, refl).find("dispatch 20 12 1") != std::string::npos);
     CHECK(r.count(gpu::CommandKind::Dispatch) == 2);
     CHECK(r.effects().image_count() == 2);
     CHECK(r.effects().kernel_count() == 1);  // the same kernel as the meshes' reflections

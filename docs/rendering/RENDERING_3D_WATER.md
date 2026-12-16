@@ -22,7 +22,9 @@ fine detail (see "FFT detail" below) uses compute shaders, where the backend has
   coverage: the water is level). `spline`: a ribbon along the `Spline` of the entity `spline`, as wide as the curve's width at each point times
   `widthScale` (and the Spline entity's scale), at the height of the curve and level across it; a 2D curve or one with no points draws nothing, and a
   closed curve is closed. `mesh`: the triangles of the model `mesh`, flattened to the entity's height and placed with its yaw and scale (the faces
-  of the model that look down, like the bottom of a box, are not drawn); a model that is not loaded (yet), or an empty `mesh`, draws the `size`
+  of the model that look down, like the bottom of a box, are not drawn: the vertex stage decides it, per vertex, from the model's normal there, so a model
+  with smooth normals can lose the triangles of its rim and one with hard edges keeps exactly the faces that look up; the shadow pass still draws the
+  faces that look down, flattened to the same height as the ones above them, so they cost triangles but change no shadow); a model that is not loaded (yet), or an empty `mesh`, draws the `size`
   plane like the CPU coverage does. The waves of a `mesh` are only as fine as the model's vertices: a quad of 4 vertices has a flat surface in
   the geometry and shows the waves in the shading (the normal of each pixel) alone, so give a big model enough vertices, or use a `plane`.
   The matrices are the ones the other meshes are drawn with (the interpolated pose between two physics steps), so water on a moving body does
@@ -88,10 +90,14 @@ camera or one off the picture is not in the mirror (the probes and the sky stand
 visible surfaces whose `reflection` is above 0 into an image of their own (their depth and wave normals) and traces one mirror ray per pixel from it; where
 the ray hits a mesh, that colour is the scene in the mirror before any walk, so what is off the picture or hidden behind another mesh is
 reflected too. Where it misses, the walk, the probes and the sky do as above. What the ray sees is the flat-colour, sun-only shading of the traced reflections
-(no water in the rays' scene: one surface does not reflect another). It costs one extra draw of the surfaces, one compute dispatch of one ray per pixel and one
-RGBA32F image of the camera's size; without ray tracing (GL, GLES, WebGL, D3D11, or the setting off) none of it is made and the frame is the one above.
+(no water in the rays' scene: one surface does not reflect another). It needs `waterDepth` on (the depth effects) and the G-buffer's frame (the traced
+reflections' own condition), and it does NOT need the screen-space walk: with `ssr` off the mirror is still traced. A camera under the surface asks for none.
+Its cost, on top of the frame without it: the draw of the water's surfaces into a "water-prepass" image (the prepass's format, the camera's size; the draw is
+the water's own shader without the lighting, so the waves and the ripples are in its normals), a camera-size RGBA8 "material" image (cleared to one value:
+a mirror's roughness, no metalness), the compute dispatch of one ray per pixel and the RGBA32F image of the result (the camera's size). Without ray
+tracing (GL, GLES, WebGL, D3D11, or the setting off) none of it is made and the frame is the one above.
 
-**Cost and quality.** The walk is `QualityLimits.ssr` and `ssrSteps` of the graphics presets (docs/UPSCALING_PRESETS.md): off on `low` and `medium` (the mirror is the probes and the sky), 48 steps on `high`, up to 64 on
+**Cost and quality.** The walk is `QualityLimits.ssr` and `ssrSteps` of the graphics presets (docs/UPSCALING_PRESETS.md; the same two knobs that govern the screen-space reflections of the meshes govern the water's walk): off on `low` and `medium` (the mirror is the probes and the sky), 48 steps on `high`, up to 64 on
 `ultra` (the shader's loop holds 64, a constant bound, so it compiles for GLES 3 and WebGL 2 as for the rest; a step is at least 2 pixels, so a short ray makes fewer). It needs what the depth effects need (`waterDepth`: no
 walk without the prepass) and the copy of the opaque picture, which a water with `reflection` above 0 now asks for whenever the walk is on (before, only `refraction`, `caustics` or an `absorption` above 0 did). A pixel that looks
 down at a steep angle starts no walk (the ray would go behind the camera). The steps are jittered by a fixed noise of the pixel, so the picture does not change between runs.
@@ -112,7 +118,13 @@ limits, docs/UPSCALING.md):
   frame (its chunks are the same mesh with another matrix). Loading another scene starts the ribbons again.
 - The fragment stage sums the waves again for the normal and the foam of each pixel: on a phone or the web (GLES 3 and WebGL 2) that is the cost
   that counts, since it runs for every pixel of the water. `waterDetail` lowers it: the fragment stage sums at most 32 waves at 1, 18 at 0.75 and 8
-  at 0.5 (the first ones: the main waves; never fewer than 4). The vertices and `water.sample` always use every wave.
+  at 0.5 (the first ones: the main waves; never fewer than 4; of the waves the surface has: a plane, spline or mesh water has at most 8, so it sums them all
+  from 0.5 up, and only the ocean is cut at the tiers above 0.5). Its cost is the pixels it covers: the grid density above is what `waterDetail` changes for a lake. The vertices and `water.sample` always use every wave.
+- On a tiled mobile GPU the depth effects are the cost that counts, and `waterDepth` is the switch. With it on, a frame with a water draws the
+  depth prepass (the camera's other effects share it) and splits the main pass after the opaque meshes to copy the picture (when a surface bends
+  or tints what is under it, or mirrors it): ending a pass makes a tiled GPU write its tiles out and read them back, so that split is the part
+  to avoid on a phone, and the copy is level 0 alone (no reductions, an atlas the size of the picture) unless a glass mesh is in the frame too.
+  With `waterDepth` off (low presets) the water asks for neither: it makes no depth prepass for its own sake, no split, no copy, and the plain blended look above.
 - Limits to know. A lake is one grid per chunk with no level of detail by distance: the cell size comes from the main wave's length, so a lake so
   big that it passes the vertex budget gets bigger cells (fewer than the 2 to 8 per wavelength, even bigger than a wavelength), and the shorter waves
   alias into the large cells: from far away the surface shimmers or looks flatter than the CPU's sea. A smaller `size`, a longer `waveLength` or a
@@ -146,7 +158,8 @@ of its entity (the entity's x, z, turn and scale do not matter). The renderer pi
   picks the jacobian under which the sea is foam so that this share of the surface is white (from the wave spectrum, so it does not depend on
   `choppiness`), softly; the waves that were faded out leave a haze of the same share. A calm sea has no foam, a storm a white one, and the same
   scene is the same picture on every machine. `foamAmount` scales it (an ocean counts it double, up to 1) and `foamColor` colours it.
-- **The horizon.** Toward the camera's far plane, and along the surface (a camera low over the sea), the waves' normals go to the flat one and the
+- **The horizon.** Toward the camera's far plane (by the depth along the camera's axis, the distance the plane clips at, so a camera high over the sea has no
+  edge at the clip: the corners of the picture are further than the middle, but the same depth), and along the surface (a camera low over the sea), the waves' normals go to the flat one and the
   water thins out to the colour behind it, so the sea reflects the sky whole and melts into the sky and the scene's fog with no line. A camera
   higher up than the far plane sees no ocean.
 - **Cost and quality.** The patch is built once per `waterDetail` and kept (a moving camera builds nothing: `WaterRenderer::ocean_patch_builds()`); the
@@ -172,7 +185,8 @@ Gerstner waves are exactly what they were.
   32, 16 or 8 m a side), from a fixed seed (an integer hash of the mode and a constant: no random numbers, the same tile on every machine) and the
   water's clock (every frequency rounded to a whole number of turns of the one-hour period, so the wrap of the clock is seamless). The image holds the
   height, the horizontal displacement (the choppiness), the slope and the sums of the jacobian. The tile's pattern is fixed to the world (the camera's
-  anchor is a whole number of metres, so it never swims when the camera moves).
+  anchor is a whole number of metres, so it never swims when the camera moves; and the world's origin, which a rebase moves, is in it too: the pattern is the
+  absolute position's, so a rebase does not make it jump).
 - **What the shaders do.** The vertex stage adds the tile's displacement near the camera (it fades from 4 to 12 m for the finest 16-cell patch: the
   geometry is 0.5 m a cell, so it is only a few millimetres of ripple on the nearest nodes). The fragment stage adds the tile's slope to the normal at two scales (the second one, 2.8 times as fine and not a multiple of the first, breaks the repetition
   of the tile) and the tile's jacobian (first scale) to the foam's; it fades out between 15 and 60 m from the camera, and the slope the tile had becomes roughness (the same as for the faded Gerstner
@@ -190,7 +204,9 @@ Gerstner waves are exactly what they were.
 - **Fallback.** Without compute shaders (GLES 3, WebGL 2, OpenGL 4.1 as on macOS, a driver that refuses the programs) or at a quality tier with
   `waterDetail` under 0.55 (the Low preset), no tile is made and the ocean is exactly what it was without the feature: the same program, with the
   tile's row (`fa_w13`) zero, so the shader skips it; the picture is the same. `render.supports computeShaders` says which; the first frame says in the log
-  why a GPU has none.
+  why a GPU has none. `computeShaders` true is not enough: the tile is written as an `rgba16f` storage image, so a GPU that has compute but cannot write
+  that format (the frame logs it once) is a GPU without the detail too. The tile is freed (up to 3 MB at `waterDetail` 1) after 120 frames in which no ocean asked
+  for it, or when the tier falls under 0.55; the next ocean makes it again.
 
 ## Far from the origin
 

@@ -56,12 +56,14 @@ inline constexpr int kWaterRowShore = kWaterPackMaxVec4 + 6;
 inline constexpr int kWaterRowSunDir = kWaterPackMaxVec4 + 7;
 inline constexpr int kWaterRowSunColor = kWaterPackMaxVec4 + 8;
 // The ocean's own rows (fa_w9 .. fa_w11): the camera (xyz) and the cells of a side of the patch; the foam plan (threshold, width, coverage, variance); x = how
-// far it is drawn.
+// far it is drawn, measured as the depth along the camera's axis (the far plane, at most kOceanMaxDistance), yzw = that axis.
 inline constexpr int kWaterRowOceanCamera = kWaterPackMaxVec4 + 9;
 inline constexpr int kWaterRowOceanFoam = kWaterPackMaxVec4 + 10;
-inline constexpr int kWaterRowOceanFar = kWaterPackMaxVec4 + 11;
+inline constexpr int kWaterRowOceanFar =
+    kWaterPackMaxVec4 + 11;  // x = the far plane's depth along the axis, yzw = the camera's forward axis
 // fa_w12 (W2b): x = the steps of the screen-space reflection, set per frame by plan_water3d from the quality (0 = none: the probes and the sky only);
-// y (W2e) = 1 when the ray traced mirror is bound at the fourth material texture (view 9), set by main_pass (0 = none); z and w are free.
+// y (W2e) = 1 when the ray traced mirror is bound at the fourth material texture (view 9), set by main_pass (0 = none); zw = the world's origin
+// (x, z) modulo 16 tiles of the ocean's FFT detail (water_fft.glsl fa_fft_uv; draw_ocean sets it with the FFT row, zero otherwise).
 inline constexpr int kWaterRowReflect = kWaterPackMaxVec4 + 12;
 // The ocean's FFT detail (fa_w13, water_fft.glsl): x = the side of the tile in metres (0 = none), y = its texels, z = the steepness of its displacement,
 // w = the slope variance of its band. Renderer::Impl::plan_ocean_fft fills it (all zero until then: the ocean is the Gerstner sum alone).
@@ -109,7 +111,9 @@ struct WaterRibbonPlan {
 WaterRibbonPlan plan_water_ribbon(float length, float maxWidth, float wavelength, float detail);
 
 // How many waves the fragment stage sums for the quality knob `detail` (0..1): all kWaterMaxWaves at 1, 18 at 0.75, 8 at 0.5, never fewer
-// than 4. The vertex stage and the CPU always sum every wave; the fragment stage only needs them for the shading of each pixel.
+// than 4, and never more than the waves the set has (a plane, a spline or a mesh water has at most 8, so they are all summed from detail 0.5 up;
+// the ocean's spectrum can have up to kWaterMaxWaves). The vertex stage and the CPU always sum every wave; the fragment stage only needs them for the
+// shading of each pixel.
 int water_fragment_waves(float detail);
 
 // pack_water_waves() for a draw whose waves are evaluated at the rest position MINUS (anchorX, anchorZ): the phase of every wave takes the
@@ -143,6 +147,10 @@ public:
         // The ocean reaches this far from the camera (metres, 3D: the camera's far plane seen along its corner rays) and only the nodes that
         // `viewProj` (z01 = the depth range of D3D and Metal) shows are made. hasFrustum false: every node in range.
         float farDistance = 1000.0f;
+        // Where the far plane clips, as the depth along the camera's axis (`forward`, a unit vector): the haze of the ocean ends there. The
+        // distance above is larger than this away from the axis, so a haze measured in it left the water half visible where the plane cut it.
+        float farDepth = 1000.0f;
+        Vec3 forward{0.0f, 0.0f, -1.0f};
         bool hasFrustum = false;
         Mat4 viewProj;
         bool z01 = false;
@@ -179,7 +187,9 @@ public:
 
 private:
     struct Ribbon {
-        std::uint64_t key = 0;                            // what the mesh was made from
+        std::uint64_t key = 0;  // what the mesh was made from (all but the turn and scale below)
+        float
+            turn[9]{};  // the 3x3 of the entity's matrix the mesh was made at (rebuilt when it moves by more than 1e-4)
         std::uint64_t curveRevision = ~std::uint64_t(0);  // World::entity_revision the content hash was made at
         std::uint64_t curveEntity = 0;
         std::uint64_t content = 0;           // hash of the Spline component (its points, closed, space, width, up)
