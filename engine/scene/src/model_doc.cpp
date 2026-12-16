@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_strata.h"
 #include "fa/scene/model_tree.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
@@ -893,6 +894,28 @@ std::vector<ModelOpInfo> build_ops() {
               number("noiseFrequency", "Noise features per metre (3 = a bump about every 0.3 m).", 3, 0.001, 1000),
               integer("noiseOctaves", "Layers of noise: each doubles the frequency and halves the amplitude.", 1, 1, 6),
               integer("noiseSeed", "Chooses the noise pattern; change it for another rock.", 0, 0, 2000000000),
+              [] {
+                  ModelFieldInfo f = field(
+                      "strata", "strata",
+                      "Layers of rock, from the bottom up: a list of {\"height\": top of the layer in metres (in the "
+                      "sdf's "
+                      "own space, each higher than the last; the last layer goes on upwards), \"color\": the layer's "
+                      "vertex "
+                      "colour (default white; it multiplies the shapes' colours), \"hardness\": 0 to 1 (default 0.5), "
+                      "\"erosion\": 0 to 1 (default 0.5)}. A soft layer is worn back from the hard ones around it by "
+                      "erosion * (1 - hardness) * `strataDepth`, so the harder layer above it overhangs as a ledge. 1 "
+                      "to 16 "
+                      "layers. Left out: no strata.");
+                  f.minItems = 1;
+                  f.maxItems = int(kModelStrataMax);
+                  return f;
+              }(),
+              choice("strataAxis",
+                     "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".",
+                     {"x", "y", "z"}, "y"),
+              number("strataDepth",
+                     "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
+                     0.08, 0, 5),
               field("children", "nodes",
                     "The shapes, joined in order (see `sdf_group`). At least one enabled shape; a shape's own "
                     "transform, part, material and colour apply to it.")}});
@@ -1267,6 +1290,20 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
                 if (w.error)
                     r.err(pointer + (w.pointer.rfind("/points", 0) == 0 ? w.pointer.substr(7) : w.pointer), w.message,
                           w.hint);
+        if (r.issues.size() != before) return false;
+        out = v;
+        return true;
+    }
+    if (t == "strata") {
+        const std::size_t before = r.issues.size();
+        if (v.is_array() &&
+            (v.size() < std::size_t(f.minItems.value_or(0)) || v.size() > std::size_t(f.maxItems.value_or(1 << 20))))
+            r.err(pointer,
+                  f.key + " needs 1 to " + std::to_string(f.maxItems.value_or(0)) + " layers, got " +
+                      std::to_string(v.size()),
+                  f.doc);
+        else
+            for (const ModelIssue& w : model_strata_problems(v)) r.err(pointer + w.pointer, w.message, w.hint);
         if (r.issues.size() != before) return false;
         out = v;
         return true;
@@ -2424,6 +2461,21 @@ Json field_schema(const ModelFieldInfo& f) {
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
     } else if (t == "splinepoints") {
         s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
+        if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "strata") {
+        s = Json::object(
+            {{"type", "array"},
+             {"items",
+              Json::object(
+                  {{"type", "object"},
+                   {"properties",
+                    Json::object({{"height", Json::object({{"type", "number"}})},
+                                  {"color", Json::object()},
+                                  {"hardness", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}})},
+                                  {"erosion", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}})}})},
+                   {"required", Json::array({"height"})},
+                   {"additionalProperties", false}})}});
         if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
     } else if (t == "treelevels") {

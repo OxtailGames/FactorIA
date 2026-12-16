@@ -467,6 +467,31 @@ TEST_CASE("model doc: the schema covers the modifiers") {
         validate_json(schema, J(R"({"format":"factoria.model/1","nodes":[{"op":"mirror","axis":"q"}]})")).empty());
 }
 
+TEST_CASE("model doc: the sdf strata field is in the catalog and its problems carry the pointer of the layer") {
+    const ModelOpInfo* sdf = nullptr;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "sdf") sdf = &op;
+    REQUIRE(sdf);
+    for (const char* key : {"strata", "strataAxis", "strataDepth"}) {
+        const ModelFieldInfo* f = nullptr;
+        for (const ModelFieldInfo& fi : sdf->fields)
+            if (fi.key == key) f = &fi;
+        REQUIRE_MESSAGE(f, key);
+        CHECK_MESSAGE(f->doc.size() > 20, key);
+    }
+    const std::string head =
+        R"({"format":"factoria.model/1","nodes":[{"op":"sdf","children":[{"op":"sdf_sphere"}],"strata":)";
+    CHECK(has_issue(issues_of((head + R"([{"height":0.4,"hardnes":0.5}]}]})").c_str()), "/nodes/0/strata/0/hardnes",
+                    "unknown", "hardness"));
+    CHECK(has_issue(issues_of((head + R"([{"height":0.4},{"height":0.4}]}]})").c_str()), "/nodes/0/strata/1/height",
+                    "not above"));
+    CHECK(has_issue(issues_of((head + R"([{"height":"high"}]}]})").c_str()), "/nodes/0/strata/0/height", "number"));
+    CHECK(has_issue(
+        issues_of(
+            R"({"format":"factoria.model/1","nodes":[{"op":"sdf","strataAxis":"w","children":[{"op":"sdf_sphere"}]}]})"),
+        "/nodes/0/strataAxis", "y"));
+}
+
 TEST_CASE("model doc: the tree op reads, validates its nested fields with pointers, and grows") {
     const ModelOpInfo* tree = nullptr;
     for (const ModelOpInfo& op : model_ops())

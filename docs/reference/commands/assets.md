@@ -3842,6 +3842,31 @@ rig2d.create builds a Bone2D tree from named parts by fitting one of these templ
 |---|---|---|---|
 | `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
+## `rock.create_set` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Make a set of rocks (boulders, stones, gravel) as model documents with strata, bake them with a LOD1 and return the `meshes` list of a ScatterRule.
+
+Capabilities: read, writeProject
+
+For each of `kinds` writes <path>/<kind>_<n>.model.json, `count` of them, and bakes <kind>_<n>.glb and <kind>_<n>.lod1.glb (the name a Foliage looks for, it draws the LOD beyond lodDistance). A kind is one kit, an `sdf` of lumps with seeded noise (and, for boulder and stone, `strata`: layers of hard and soft rock with their own colours, the soft ones worn back so the hard ones stand out as ledges), whose width, height, depth, roughness, noise seed and wear are knobs; the rocks are knob values drawn from `seed` with the logic of model.variants, so the same seed gives the same rocks. boulder: 1 to 2.2 m, 1500 triangles; stone: 0.3 to 0.7 m, 600; gravel: 5 to 15 cm, 160, with the `pebbles` texture (<path>/pebbles.png, made by assets.generate_texture, shared by the gravel rocks). The origin is the middle of the base, so the rock sits on the ground (scale a ScatterRule down a little to sink it). The result lists every rock (knob values, triangles, files) and `meshes`: [{mesh, weight}], ready to be the `meshes` of a ScatterRule or a Foliage (at most 16 in all). Example: {"path":"assets/models/rocks","kinds":["boulder","stone","gravel"],"count":4,"seed":5}
+
+`path`: the folder under assets/. `kinds`: boulder, stone, gravel (a list or one name; default boulder). `count`: rocks of each kind, 1 to 16, and count x kinds at most 16. `seed`: 0 to 4294967295 (default 1). `sizes`: {kind: [min, max]} the longest side in metres, narrows or widens the kind's range. `weights`: {kind: number} the chance of each mesh of the kind in the scatter list (default boulder 1, stone 3, gravel 6). `texture`: false leaves the gravel plain. `bake`: false only writes the documents. `dryRun`: writes nothing. `overwrite`: replaces the files of an earlier run (otherwise they are an error). Strata: docs/modeling/MODELING_SHAPES.md, "Strata".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The folder for the rocks, project-relative, under assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `kinds` | array | no | Which kinds of rock. Default ["boulder"]. |
+| `count` | integer | no | Rocks of each kind (count x kinds at most 16). Default 4. |
+| `seed` | integer | no | The seed of the draw: the same seed gives the same rocks. Default 1. |
+| `sizes` | object | no | {kind: [min, max]}: the longest side of the rocks of a kind, metres. |
+| `weights` | object | no | {kind: number}: the weight of each mesh of the kind in `meshes`. |
+| `texture` | boolean | no | The gravel uses the pebbles texture. Default true. |
+| `bake` | boolean | no | Bake the .glb and the LOD1. Default true. |
+| `dryRun` | boolean | no | Only list what would be written. Default false. |
+| `overwrite` | boolean | no | Replace the files of an earlier run. Default false. |
+
 ## `sfx.bake` (modifies state)
 
 Since 0.16.0.
