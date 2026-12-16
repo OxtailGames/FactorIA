@@ -1833,6 +1833,7 @@
     "audio.music_state": "0.16.0",
     "audio.render": "0.16.0",
     "audio.snapshot": "0.3.0",
+    "biomes.create": "unreleased",
     "bones.create": "0.7.0",
     "building.generate": "0.65.0",
     "building.street": "0.65.0",
@@ -2374,6 +2375,7 @@
     "world.rebase": "0.35.0",
     "world.split_cells": "0.35.0",
     "world.stream_status": "0.35.0",
+    "worldmap.create": "unreleased",
     "data.get": "0.57.0",
     "data.list": "0.57.0",
     "data.query": "0.57.0"

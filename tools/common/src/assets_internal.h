@@ -519,6 +519,11 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // join up at midnight are warnings.
 void check_daycycle_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.worldmap.json and *.biomes.json (docs/BIG_WORLDS_WORLDMAP.md): what the game's parsers refuse (with the JSON
+// pointer: a biome layer above 7, an unknown key with "did you mean"), a picture or biomes file a world map names that is not in the
+// project (errors); an elevation or rainfall picture that is not grayscale (warning).
+void check_world_map_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                               std::vector<ValidationIssue>& warnings);
 // project.validate: every *.weather.json (docs/OUTDOORS.md, "Weather"): unknown keys (did you mean), a value of the wrong type or out of
 // range, a bad precipitationKind, an ambience or thunder clip that is not in the project and anything the game's parser refuses are
 // errors (file, JSON pointer, fix); a precipitation that falls nothing and thunder without lightning are warnings.
