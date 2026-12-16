@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.66](chang
 
 ## Unreleased
 
-- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md.
+- Worlds from a painted map, algorithms (M112 P0, P1): `fa/core/world_map.h` has the grid algorithms behind `terrain.from_map`: detail that keeps the painting (noise + erosion, computed by tiles that equal the whole map bit for bit, `refine_detail_affected_tiles` for repainted strokes), priority-flood flow accumulation, rivers that run to the sea, the edge or a lake, lakes at their spill level, rain shadow and the biome classifier; `erode_hydraulic` takes an optional start region, and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md.
 
 ## 0.67.0
 
