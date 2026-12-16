@@ -39,6 +39,8 @@ void Editor::at_section_M6(AtScript& at) {
         std::uint64_t renders = 0;
         Vec2 start{};
         bool exe = false;
+        Rng dice;
+        std::uint64_t trees = 0;
     };
     auto ks = std::make_shared<Ks>();
     const std::string dir = "assets/at-knobs";
@@ -407,12 +409,69 @@ void Editor::at_section_M6(AtScript& at) {
                  "...and the numbers of the earlier run are not shown beside it");
     });
 
+    // ---- New tree: the dice rolls the editor's own chain, Create runs tree.create in a child factoria and the document it made opens in the
+    // panel with its knobs as sliders; the run is no undo step. Without a factoria executable the row's message says so.
+    step(2, [this, ks] {
+        ks->undo = undo_depth();
+        ks->trees = modeler_.treeCount;
+        ks->dice = modeler_.treeRng;
+        review_.show = false;
+        modeler_.treeMessage.clear();
+        const std::vector<std::string>& presets = modeler_tree_presets();
+        modeler_.treePreset = int(std::find(presets.begin(), presets.end(), "conifer") - presets.begin());
+        modeler_.treeSeed = 7;
+        modeler_.treeHeight = 0;
+        modeler_.treeImpostor = false;
+    });
+    wait_until(
+        [this] { return at_visible("mod:tree:dice") && at_visible("mod:tree:create") && at_visible("mod:tree:seed"); });
+    snap("editor_model_new_tree.png");
+    click_widget("mod:tree:dice");
+    step(3, [this, ks] {
+        at_check(modeler_.treeSeed == int(modeler_dice_seed(ks->dice)) && modeler_.treeSeed >= 0 &&
+                     modeler_.treeSeed <= 9999,
+                 "the dice rolled the next seed of the editor's own chain: " + std::to_string(modeler_.treeSeed));
+        at_check(undo_depth() == ks->undo, "...and is no undo step");
+    });
+    click_widget("mod:tree:create");
+    step(1, [this] {
+        atWaitCount_ = 0;
+        atWaitWhat_ = "tree.create to finish in its child factoria";
+        atWaitUntil_ = [this] { return modeler_.treeCount > 0 && !modeler_.treeRunning; };
+    });
+    wait_until([this, settled] { return !modeler_.treeBad ? settled() : true; });
+    step(4, [this, ks] {
+        at_check(modeler_.treeCount == ks->trees + 1 && !modeler_.treeRunning, "Create ran once and finished");
+        at_check(undo_depth() == ks->undo, "Create is not an edit of the open document: no undo step");
+        if (ks->exe) {
+            const std::string made = "assets/models/conifer.model.json";
+            at_check(!modeler_.treeBad, "tree.create ran: " + modeler_.treeMessage);
+            at_check(stdfs::exists(projectDir_ + "/" + made) &&
+                         stdfs::exists(projectDir_ + "/assets/models/conifer.glb"),
+                     "...the document and its baked .glb exist");
+            at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == made &&
+                         modeler_.model->valid(),
+                     "...and the document opened in the panel");
+            const std::vector<ModelKnob>* knobs = modeler_.model ? modeler_.model->knobs() : nullptr;
+            bool seedKnob = false;
+            if (knobs)
+                for (const ModelKnob& k : *knobs) seedKnob = seedKnob || k.name == "seed";
+            at_check(seedKnob && at_visible("mod:knob:seed"), "...with its seed knob as a slider");
+        } else {
+            at_check(modeler_.treeBad && !modeler_.treeMessage.empty(),
+                     "with no factoria executable the row says so: " + modeler_.treeMessage);
+            atLog_.push_back("NOTE M6: no factoria next to the editor and no FA_FACTORIA_EXE: New tree was checked for "
+                             "its error message only");
+        }
+    });
+
     // ---- clean up
     step(2, [this, dir] {
         modeler_cancel_compare();
         modeler_.compareOpen = false;
         modeler_.compareChoice.clear();
         modeler_cancel_variants();
+        modeler_cancel_tree();
         review_.show = false;
         reset_review_state();  // the Review reader may hold the previews open (Windows cannot delete them then)
         modeler_.variantsOpen = false;
@@ -420,6 +479,10 @@ void Editor::at_section_M6(AtScript& at) {
         modeler_close_document();
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/" + dir, ec);
+        for (const char* folder :
+             {"assets/models", "assets/textures"})  // what New tree made (conifer.*, conifer_bark.png...)
+            for (const auto& e : stdfs::directory_iterator(projectDir_ + "/" + folder, ec))
+                if (e.path().filename().generic_string().rfind("conifer", 0) == 0) stdfs::remove(e.path(), ec);
         project_files_changed();
     });
 }

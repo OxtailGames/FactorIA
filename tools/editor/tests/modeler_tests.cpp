@@ -685,3 +685,101 @@ TEST_CASE("compare: a window on a project that is not the VFS's loads where it i
     CHECK(fs::project_root() == p.dir / "elsewhere");  // and the root is as it was
     fs::set_project_root(root);
 }
+
+// ---- New tree (the Model panel's row: tree.create) ---------------------------------------------------------------------------------
+
+TEST_CASE("new tree: the dice is the editor's own repeatable chain, from 0 to 9999") {
+    Rng a(0x7472656573656564ULL), b(0x7472656573656564ULL);
+    std::int64_t previous = -1;
+    bool moved = false;
+    for (int i = 0; i < 50; ++i) {
+        const std::int64_t s = modeler_dice_seed(a);
+        CHECK(s >= 0);
+        CHECK(s <= 9999);
+        CHECK(s == modeler_dice_seed(b));
+        moved = moved || (previous >= 0 && s != previous);
+        previous = s;
+    }
+    CHECK(moved);
+}
+
+TEST_CASE(
+    "new tree: the arguments name the document and the clamped seed, and leave the height to the preset when it is 0") {
+    ModelerTreeRequest req;
+    req.preset = "palm";
+    req.seed = 99999999999;
+    Json a = modeler_tree_args("assets/models/palm.model.json", req);
+    CHECK(a["path"] == "assets/models/palm.model.json");
+    CHECK(a["preset"] == "palm");
+    CHECK(a["seed"] == 2147483647);
+    CHECK(a["impostor"] == false);
+    CHECK(!a.contains("height"));
+    CHECK(!a.contains("overwrite"));
+    req.seed = -5;
+    req.height = 500;
+    req.impostor = true;
+    a = modeler_tree_args("assets/models/palm.model.json", req);
+    CHECK(a["seed"] == 0);
+    CHECK(a["height"] == 100);
+    CHECK(a["impostor"] == true);
+}
+
+TEST_CASE("new tree: every preset of the row is one tree.create accepts") {
+    ModelerProject p;
+    REQUIRE(modeler_tree_presets().size() == 6);
+    for (const std::string& preset : modeler_tree_presets()) {
+        ModelerTreeRequest req;
+        req.preset = preset;
+        Json args = modeler_tree_args(modeler_free_tree_path(p.dir.string(), preset), req);
+        args["dryRun"] = true;
+        const CommandResult r = p.registry.call("tree.create", args);
+        CHECK_MESSAGE(r.ok, preset << ": " << r.error.dump());
+    }
+}
+
+TEST_CASE(
+    "new tree: Create makes a document that opens with its knobs, never replaces one, and takes the next free name") {
+    ModelerProject p;
+    ModelerTreeRequest req;
+    req.preset = "conifer";
+    req.seed = 7;
+    const std::string first = modeler_free_tree_path(p.dir.string(), "conifer");
+    CHECK(first == "assets/models/conifer.model.json");
+    CommandResult r = p.registry.call("tree.create", modeler_tree_args(first, req));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["document"] == first);
+    CHECK(stdfs::exists(p.dir / "assets/models/conifer.glb"));
+
+    // The name is taken (its textures and its .glb as well): the next try is conifer_2, and a path forced onto the first is refused with the message the row shows.
+    const std::string second = modeler_free_tree_path(p.dir.string(), "conifer");
+    CHECK(second == "assets/models/conifer_2.model.json");
+    r = p.registry.call("tree.create", modeler_tree_args(first, req));
+    CHECK(!r.ok);
+    CHECK(r.error["code"] == "exists");
+    CHECK(!r.error.value("hint", std::string()).empty());
+    std::error_code ec;
+    stdfs::remove(p.dir / "assets/models/conifer.model.json",
+                  ec);  // only the document is gone: its textures still name the tree
+    CHECK(modeler_free_tree_path(p.dir.string(), "conifer") == second);
+
+    // The new document opens in the panel, its seed and height are sliders (knobs), and a slider is one model.edit and one undo step.
+    r = p.registry.call("tree.create", modeler_tree_args(second, req));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE_MESSAGE(p.model->open(second), p.model->error());
+    REQUIRE_MESSAGE(p.model->valid(), p.model->error());
+    p.model->settle();
+    const std::vector<ModelKnob>* knobs = p.model->knobs();
+    REQUIRE(knobs);
+    bool seed = false, height = false;
+    for (const ModelKnob& k : *knobs) {
+        seed = seed || k.name == "seed";
+        height = height || k.name == "height";
+    }
+    CHECK(seed);
+    CHECK(height);
+    REQUIRE(p.model->build());
+    CHECK(p.model->build()->stats.triangles > 0);
+    const ModelerEditOutcome out = p.model->set_knob("seed", Json::object({{"default", 12}}));
+    CHECK_MESSAGE(out.ok, out.error);
+    CHECK(out.step > 0);
+}

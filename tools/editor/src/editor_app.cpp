@@ -687,6 +687,7 @@ bool Editor::boot(const std::string& dirIn) {
         anim3d_release_textures();
         anim3d_.model.reset();
         modeler_cancel_variants();       // the child factoria of a Variants run is killed
+        modeler_cancel_tree();           // ...and the one of a New tree run
         modeler_cancel_compare();        // ...and the one of a comparison with a reference
         modeler_.compareChoice.clear();  // the picks are the old project's pictures
         modeler_release_textures();
@@ -2123,6 +2124,7 @@ void Editor::build_ui() {
     poll_phone();
     poll_auto_play();
     poll_review();
+    modeler_poll_tree();      // the Model panel's New tree row (tree.create)
     modeler_poll_variants();  // section M6: the Model panel's Variants run (model.variants, then review.sheet)
     modeler_poll_compare();   // section M6: the Model panel's comparison with a reference picture
     poll_platform_settings();
