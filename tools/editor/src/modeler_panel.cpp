@@ -391,6 +391,7 @@ void Editor::modeler_start_tree() {
     req.impostor = u.treeImpostor;
     u.treeDoc = modeler_free_tree_path(projectDir_, req.preset);
     u.treeProject = projectDir_;
+    u.treeOpenAtStart = u.model && u.model->is_open() ? u.model->path() : std::string();
     u.treeBad = false;
     u.treeMessage.clear();
     if (modelerTreeJob_.start(fs::path_from_utf8(projectDir_), "tree.create", modeler_tree_args(u.treeDoc, req),
@@ -442,6 +443,14 @@ void Editor::modeler_poll_tree() {
     if (done->value.is_object() && done->value.contains("warnings") && done->value["warnings"].is_array() &&
         !done->value["warnings"].empty() && done->value["warnings"][0].is_string())
         u.treeMessage += " " + done->value["warnings"][0].get<std::string>();
+    // The run takes seconds: the new document takes the panel only if the panel is still where Create was pressed (shown,
+    // with the same document open); otherwise it must not steal the focus or replace what is being edited.
+    const std::string openNow = u.model && u.model->is_open() ? u.model->path() : std::string();
+    if (!showModeler_ || openNow != u.treeOpenAtStart) {
+        u.treeMessage = "Made " + doc + ": open it from the Model panel's list.";
+        notify(u.treeMessage, 0);
+        return;
+    }
     if (!open_model_document(doc)) {
         u.treeBad = true;
         u.treeMessage = "The tree was made (" + doc + ") but the panel could not open it: " + u.openError;

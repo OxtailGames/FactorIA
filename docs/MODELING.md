@@ -89,6 +89,11 @@ through `append` (a mesh that has none gives zeros), the modifiers that work on 
 `weld`, `gameReady` merging and the LODs (a reduction weighs it like the vertex colours, so a surviving vertex keeps data that follows
 the surface), and `mesh.update` keeps it when the new data gives none. `boolean` does not carry it: do not cut a tree.
 
+Wind data comes only from the `tree` node and from `.glb` files that carry `COLOR_1`. The run-time mesh commands do not take or
+report it: `mesh.create` and `mesh.update` read no `windData` field (a mesh made from JSON arrays has none, and `mesh.update` keeps
+what the mesh already had), and the info of `mesh.info` has no `hasWindData`. To get wind weights, bake a model document
+(`tree.create`, `model.bake`); a `.glb` that carries `COLOR_1` keeps it when it is loaded as a model.
+
 ## Knobs
 
 A document can declare KNOBS: named values (a number, a choice, a colour, a switch) that nodes and materials refer to

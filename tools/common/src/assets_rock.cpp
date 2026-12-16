@@ -402,11 +402,20 @@ Json rock_create_set(const std::string& projectDir, const Json& a) {
         result["textureWritten"] =
             textureMade;  // true: pebbles.png was made now (with overwrite, an existing one is replaced)
     }
-    if (req.dryRun) result["dryRun"] = true;
+    if (req.dryRun) {
+        result["dryRun"] = true;
+        Json conflicts = Json::array();
+        for (const std::string& f : existing) conflicts.push_back(f);
+        result["conflicts"] = conflicts;  // already there: a real run needs overwrite: true (and replaces them)
+    }
     if (!warnings.empty()) result["warnings"] = warnings;
     Json steps = Json::array();
     if (req.dryRun)
-        steps.push_back("Call again without dryRun to write and bake the rocks.");
+        steps.push_back(
+            existing.empty() || req.overwrite
+                ? "Call again without dryRun to write and bake the rocks."
+                : "Files of an earlier run are there (see `conflicts`): pass overwrite: true to replace them, or give "
+                  "another `path`, then call again without dryRun.");
     else
         steps.push_back(
             "Put `meshes` in the `scatterRule.meshes` of a Foliage (entity.set_component), then foliage.scatter. "
@@ -455,7 +464,10 @@ void register_rock_commands(CommandRegistry& registry, const std::string& projec
         "kind in the "
         "scatter list (default boulder 1, stone 3, gravel 6). `texture`: false leaves the gravel plain. `bake`: false "
         "only writes the "
-        "documents. `dryRun`: writes nothing. `overwrite`: replaces the files of an earlier run (otherwise they are an "
+        "documents. `dryRun`: writes nothing and lists in `conflicts` the files (the documents and, with `bake`, their "
+        ".glb, "
+        ".lod1.glb and prefab) that are already there. `overwrite`: replaces the files of an earlier run (otherwise "
+        "they are an "
         "error) and makes "
         "<path>/pebbles.png again when the gravel uses it, replacing a picture you painted there. Each rock also gets "
         "a "
