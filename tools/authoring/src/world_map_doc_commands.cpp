@@ -67,7 +67,21 @@ std::string string_arg(const Json& a, const char* key) {
     if (!a[key].is_string())
         bad(std::string("'") + key + "' must be a project path (a string), got " + describe_json_value(a[key]) + ".",
             "Write a path such as assets/maps/island.png.");
-    return a[key].get<std::string>();
+    const std::string path = a[key].get<std::string>();
+    bool outside = starts_with(path, "/") || starts_with(path, "\\") || path.find(':') != std::string::npos;
+    std::string part;
+    for (std::size_t i = 0; i <= path.size() && !outside; ++i) {
+        if (i == path.size() || path[i] == '/' || path[i] == '\\') {
+            outside = part == "..";
+            part.clear();
+        } else {
+            part += path[i];
+        }
+    }
+    if (outside)
+        bad(std::string("'") + key + "' is '" + path + "', which is not a path inside the project.",
+            "Write a project-relative path such as assets/maps/island.png; project.validate rejects any other.");
+    return path;
 }
 
 // A gentle island: a dome about 0.5 high in the middle that falls to a sea floor of 0.05 at the rim (the default seaLevel is 0.1).
@@ -101,10 +115,14 @@ void register_world_map_doc_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"biomes.create", "Write a new biome set file (*.biomes.json) from a preset.",
          "Creates the document that a *.worldmap.json names in its `biomes` field (docs/BIG_WORLDS_WORLDMAP.md, \"The "
-         "*.biomes.json document\"): an ordered list of biomes, each a box of height, moisture and latitude with a terrain "
-         "layer, a tilemap terrain and scatter rules; the first biome that holds a cell wins and the last is the fallback. "
-         "`preset` is default (ocean, beach, snow, tundra, rock, desert, rainforest, forest, grassland; no scatter rules, "
-         "add your own to a copy). The preset is checked with the game's own parser and nothing is written if it fails. "
+         "*.biomes.json document\"): an ordered list of biomes, each a box of height, moisture and latitude with a "
+         "terrain "
+         "layer, a tilemap terrain and scatter rules; the first biome that holds a cell wins and the last is the "
+         "fallback. "
+         "`preset` is default (ocean, beach, snow, tundra, rock, desert, rainforest, forest, grassland; no scatter "
+         "rules, "
+         "add your own to a copy). The preset is checked with the game's own parser and nothing is written if it "
+         "fails. "
          "It refuses to replace a file unless `overwrite` is true; with `dryRun` it only reports what it would write. "
          "Result: {path, preset, biomes, written, dryRun}. Then edit the file with fs.edit and run project.validate. "
          "Example: biomes.create {\"path\":\"assets/maps/island.biomes.json\"}",
@@ -143,13 +161,20 @@ void register_world_map_doc_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"worldmap.create",
          "Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture.",
-         "Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, \"The *.worldmap.json document\"): the "
-         "painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white "
-         "pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of "
-         "`resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map "
-         "panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` "
-         "or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the "
-         "game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. "
+         "Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, \"The *.worldmap.json "
+         "document\"): the "
+         "painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a "
+         "white "
+         "pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG "
+         "of "
+         "`resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the "
+         "World Map "
+         "panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, "
+         "`rainfall` "
+         "or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is "
+         "checked with the "
+         "game's own parser before anything is written; with `dryRun` nothing is written and the result says what "
+         "would be. "
          "Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. "
          "Example: worldmap.create {\"path\":\"assets/maps/island.worldmap.json\",\"size\":4096,\"seed\":7}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
@@ -202,15 +227,16 @@ void register_world_map_doc_commands(Engine& engine, Engine::Impl& I) {
                 bad("'" + path + "' already exists.", "Pass overwrite: true to replace it, or edit it with fs.edit.");
             if (blank && fs::exists(picture) && !overwrite)
                 bad("The elevation picture '" + picture + "' already exists.",
-                    "Pass overwrite: true to replace it, name it with `elevation` to use it as it is, or choose another "
+                    "Pass overwrite: true to replace it, name it with `elevation` to use it as it is, or choose "
+                    "another "
                     "path.");
             if (!dryRun) {
                 if (blank) {
                     const auto png = encode_png_gray16(gentle_island(resolution));
                     if (auto w = fs::write_bytes(picture, png.data(), png.size()); !w.ok())
-                        throw CommandError(
-                            "failed", picture + ": " + w.error().message,
-                            w.error().hint.empty() ? "Check that the folder is writable." : w.error().hint);
+                        throw CommandError("failed", picture + ": " + w.error().message,
+                                           w.error().hint.empty() ? "Check that the folder is writable."
+                                                                  : w.error().hint);
                 }
                 write_file(path, dump_json(canonical, JsonFormat{}));
             }
@@ -222,9 +248,8 @@ void register_world_map_doc_commands(Engine& engine, Engine::Impl& I) {
             if (blank) out["resolution"] = resolution;
             return out;
         });
-    declare_command_capabilities(
-        I.commands,
-        {{"biomes.create", capability_sets::writes_project()}, {"worldmap.create", capability_sets::writes_project()}});
+    declare_command_capabilities(I.commands, {{"biomes.create", capability_sets::writes_project()},
+                                              {"worldmap.create", capability_sets::writes_project()}});
 }
 
 }  // namespace fa

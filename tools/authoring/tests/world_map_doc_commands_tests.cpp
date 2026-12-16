@@ -84,7 +84,8 @@ TEST_CASE("biomes.create writes the default set that loads back; dryRun and over
     CHECK_FALSE(p.has("assets/maps/x.biomes.json"));
 }
 
-TEST_CASE("worldmap.create writes a document and a blank 16-bit elevation that load back; the options reach the document") {
+TEST_CASE(
+    "worldmap.create writes a document and a blank 16-bit elevation that load back; the options reach the document") {
     TempProject p;
     Engine e;
     std::string err;
@@ -105,8 +106,12 @@ TEST_CASE("worldmap.create writes a document and a blank 16-bit elevation that l
     CHECK_FALSE(p.has(rel));
     CHECK_FALSE(p.has(png));
 
-    r = c.call("worldmap.create", Json{{"path", rel}, {"seed", 7}, {"size", 4096}, {"heightScale", 250},
-                                       {"biomes", "assets/maps/a.biomes.json"}, {"resolution", 33}});
+    r = c.call("worldmap.create", Json{{"path", rel},
+                                       {"seed", 7},
+                                       {"size", 4096},
+                                       {"heightScale", 250},
+                                       {"biomes", "assets/maps/a.biomes.json"},
+                                       {"resolution", 33}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["elevationWritten"] == true);
     auto doc = load_worldmap(p.abs(rel));
@@ -132,7 +137,8 @@ TEST_CASE("worldmap.create writes a document and a blank 16-bit elevation that l
     CHECK(r.ok);
 
     // a named elevation writes no picture
-    r = c.call("worldmap.create", Json{{"path", "assets/maps/b.worldmap.json"}, {"elevation", "assets/maps/own.png"},
+    r = c.call("worldmap.create", Json{{"path", "assets/maps/b.worldmap.json"},
+                                       {"elevation", "assets/maps/own.png"},
                                        {"rainfall", "assets/maps/own.rain.png"}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["elevationWritten"] == false);
@@ -149,6 +155,9 @@ TEST_CASE("worldmap.create writes a document and a blank 16-bit elevation that l
     r = c.call("worldmap.create", Json{{"path", "assets/maps/c.worldmap.json"}, {"elevation", "assets/maps/c.jpg"}});
     REQUIRE_FALSE(r.ok);
     CHECK(r.error.dump().find("PNG") != std::string::npos);
+    r = c.call("worldmap.create", Json{{"path", "assets/maps/c.worldmap.json"}, {"elevation", "../outside.png"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("inside the project") != std::string::npos);
     r = c.call("worldmap.create", Json{{"path", "assets/maps/c.json"}});
     REQUIRE_FALSE(r.ok);
     CHECK(r.error.dump().find(".worldmap.json") != std::string::npos);

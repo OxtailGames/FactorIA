@@ -20,18 +20,19 @@ namespace {
 std::vector<std::string> list_documents(const std::string& projectDir, const char* suffix) {
     std::vector<std::string> out;
     std::error_code ec;
-    const stdfs::path root = stdfs::path(projectDir);
+    const stdfs::path root = fs::os_path(fs::path_from_utf8(projectDir));
     if (!stdfs::is_directory(root, ec)) return out;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
-        const bool topBuild = it.depth() == 0 && it->path().filename() == "build";
-        if (it->is_directory(ec) &&
-            (topBuild || it->path().filename() == "node_modules" || starts_with(it->path().filename().string(), "."))) {
+        const std::string name = fs::path_to_utf8(it->path().filename());
+        const bool topBuild = it.depth() == 0 && name == "build";
+        if (it->is_directory(ec) && (topBuild || name == "node_modules" || starts_with(name, "."))) {
             it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file(ec)) continue;
-        const std::string rel = stdfs::relative(it->path(), projectDir, ec).generic_string();
+        std::string rel = fs::path_to_utf8(it->path().lexically_relative(root));
+        std::replace(rel.begin(), rel.end(), '\\', '/');
         if (ends_with(to_lower(rel), suffix)) out.push_back(rel);
     }
     std::sort(out.begin(), out.end());
@@ -61,20 +62,38 @@ int png_colour_type(const std::string& bytes) {
     return static_cast<unsigned char>(bytes[25]);
 }
 
+// A path component equal to "..", or an absolute path, leaves the project.
+bool leaves_project(const std::string& path) {
+    if (starts_with(path, "/") || starts_with(path, "\\") || path.find(':') != std::string::npos) return true;
+    std::string part;
+    for (std::size_t i = 0; i <= path.size(); ++i) {
+        if (i == path.size() || path[i] == '/' || path[i] == '\\') {
+            if (part == "..") return true;
+            part.clear();
+        } else {
+            part += path[i];
+        }
+    }
+    return false;
+}
+
+// `missingHint` fits the field; a missing file is a warning when `missingIsWarning` (the sculpt picture: the panel writes it on the first
+// stroke). `wantGray`: an elevation or rainfall picture that is not grayscale is a warning.
 void check_picture(const std::string& projectDir, const std::string& rel, const std::string& pointer,
-                   const std::string& path, const char* what, bool wantGray, std::vector<ValidationIssue>& errors,
+                   const std::string& path, const char* what, bool wantGray, const char* missingHint,
+                   bool missingIsWarning, std::vector<ValidationIssue>& errors,
                    std::vector<ValidationIssue>& warnings) {
     if (path.empty()) return;
-    if (starts_with(path, "/") || path.find("..") != std::string::npos || path.find(':') != std::string::npos) {
+    if (leaves_project(path)) {
         errors.push_back({rel, pointer, std::format("The {} '{}' is not a path inside the project.", what, path),
                           "Write a project-relative path such as assets/maps/island.png."});
         return;
     }
-    const stdfs::path file = fs::path_from_utf8(projectDir) / fs::path_from_utf8(path);
+    const stdfs::path file = fs::os_path(fs::path_from_utf8(projectDir) / fs::path_from_utf8(path));
     std::error_code ec;
     if (!stdfs::is_regular_file(file, ec)) {
-        errors.push_back({rel, pointer, std::format("The {} '{}' is not in the project.", what, path),
-                          "Paint it and save it there, or fix the path (worldmap.create makes a blank elevation picture)."});
+        (missingIsWarning ? warnings : errors)
+            .push_back({rel, pointer, std::format("The {} '{}' is not in the project.", what, path), missingHint});
         return;
     }
     if (!wantGray) return;
@@ -124,10 +143,18 @@ void check_world_map_documents(const std::string& projectDir, std::vector<Valida
             errors.push_back(from_parse_error(rel, doc.error(), "Fix the world map (docs/BIG_WORLDS_WORLDMAP.md)."));
             continue;
         }
-        check_picture(projectDir, rel, "/elevation", doc->elevation, "elevation picture", true, errors, warnings);
-        check_picture(projectDir, rel, "/rainfall", doc->rainfall, "rainfall picture", true, errors, warnings);
-        check_picture(projectDir, rel, "/sculpt", doc->sculpt, "sculpt picture", false, errors, warnings);
-        check_picture(projectDir, rel, "/biomes", doc->biomes, "biomes document", false, errors, warnings);
+        check_picture(projectDir, rel, "/elevation", doc->elevation, "elevation picture", true,
+                      "Paint it and save it there, or fix the path (worldmap.create makes a blank elevation picture).",
+                      false, errors, warnings);
+        check_picture(projectDir, rel, "/rainfall", doc->rainfall, "rainfall picture", true,
+                      "Paint it and save it there, fix the path, or remove \"rainfall\" for a uniform moisture.", false,
+                      errors, warnings);
+        check_picture(projectDir, rel, "/sculpt", doc->sculpt, "sculpt picture", false,
+                      "Nothing to fix if you have not sculpted yet: the World Map panel writes it on the first stroke.",
+                      true, errors, warnings);
+        check_picture(projectDir, rel, "/biomes", doc->biomes, "biomes document", false,
+                      "Create it with biomes.create, fix the path, or remove \"biomes\" for the built-in default set.",
+                      false, errors, warnings);
     }
 }
 

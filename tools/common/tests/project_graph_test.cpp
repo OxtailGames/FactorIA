@@ -108,7 +108,7 @@ TEST_CASE("project.graph: unused assets, with the roots named") {
     register_project_graph_commands(registry, tmp.str());
     auto r = call(registry, R"({"unused":true})");
     REQUIRE(r.ok);
-    CHECK(r.result["roots"].size() == 3);
+    CHECK(r.result["roots"].size() == 4);
     CHECK(has(r.result["unused"], "assets/orphan.png"));  // only assets.json (weak) names it
     CHECK(has(r.result["unused"], "assets/commented.png"));
     CHECK_FALSE(has(r.result["unused"], "assets/hero.png"));          // scene -> prefab -> texture

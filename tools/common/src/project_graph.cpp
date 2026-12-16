@@ -865,7 +865,9 @@ std::vector<std::string> graph_root_descriptions() {
         "file of each language)",
         "every script (*.js): scripts load files by name and run as tools, tests and plugins, so what they name counts "
         "as used",
-        "everything under store/ (the store listing)"};
+        "everything under store/ (the store listing)",
+        "every *.worldmap.json: the world map panel and terrain.from_map read them by path, so the pictures and biomes "
+        "they name count as used"};
 }
 
 std::vector<std::string> graph_unused_files(const ProjectGraph& graph) {
@@ -876,7 +878,8 @@ std::vector<std::string> graph_unused_files(const ProjectGraph& graph) {
     std::vector<std::string> work;
     for (const std::string& f : graph.files) {
         const std::string lower = to_lower(f);
-        if (f == kProjectFileName || ends_with(lower, ".js") || starts_with(lower, "store/")) {
+        if (f == kProjectFileName || ends_with(lower, ".js") || starts_with(lower, "store/") ||
+            ends_with(lower, ".worldmap.json")) {
             reached.insert(f);
             work.push_back(f);
         }
@@ -989,7 +992,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on "
         "Windows and "
         "macOS and breaks on Linux). A reference to a file that is not there has `missing`.\n"
-        "`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A "
+        "`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every "
+        "*.worldmap.json (so the pictures and biomes it names are used). A "
         "candidate is an "
         "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, "
         "dialogue "
