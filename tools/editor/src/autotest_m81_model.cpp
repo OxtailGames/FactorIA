@@ -500,7 +500,7 @@ void Editor::at_section_M6(AtScript& at) {
     // ---- New tree, three more runs of the cheap grass preset (a wait of 60 s each, whatever the machine): Cancel stops a run and says
     // so, a run whose project changed opens and says nothing, and a run that ends with the panel closed leaves the open document
     // alone and only tells the user where the new one is. Each needs the child factoria: without it the row refuses to start.
-    auto start_grass = [this, ks, click_if, &step](const std::string& what) {
+    auto start_grass = [this, ks, &step](const std::string& what) {
         step(2, [this, ks] {
             if (!ks->exe) return;
             ks->trees = modeler_.treeCount;
@@ -512,7 +512,11 @@ void Editor::at_section_M6(AtScript& at) {
             modeler_.treePreset = int(std::find(presets.begin(), presets.end(), "grass") - presets.begin());
             modeler_.treeSeed = 3;
         });
-        click_if("mod:tree:create", [ks] { return ks->exe; });
+        // The call the Create button makes (the click itself is checked by the conifer run above): the grass document the
+        // panel may have opened can push the row below the window, where a click would land nowhere.
+        step(1, [this, ks] {
+            if (ks->exe) modeler_start_tree();
+        });
         step(1, [this, ks, what] {
             atWaitCount_ = 0;
             atWaitWhat_ = "tree.create (" + what + ") to start in its child factoria";
