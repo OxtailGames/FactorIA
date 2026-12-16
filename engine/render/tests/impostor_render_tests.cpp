@@ -536,12 +536,14 @@ struct CutShot {
     Image image;
     int triangles = 0, impostors = 0;
 };
-CutShot cut_shot(const std::string& atlas, Vec3 from, float roll = 0.0f, Vec3 scale = {1, 1, 1}) {
+// `yaw` turns the camera about the vertical away from the tree (degrees): the tree then stands that far off the view axis (a little less with a
+// pitch), which a wide field of view shows.
+CutShot cut_shot(const std::string& atlas, Vec3 from, float roll = 0.0f, Vec3 scale = {1, 1, 1}, float yaw = 0.0f) {
     Gfx& g = gfx();
     World w;
     // looking down is a negative rotation about x (a camera above the tree has -90)
     const float pitch = -std::atan2(from.y, std::sqrt(from.x * from.x + from.z * from.z)) * 57.29578f;
-    add_camera(w, from, {pitch, 0, roll});
+    add_camera(w, from, {pitch, yaw, roll});
     Entity e = add_tree(w, {0, 0, 0}, atlas, 10.0f);
     w.get<Transform>(e)->scale = scale;
     CutShot out;
@@ -587,11 +589,59 @@ TEST_CASE("impostor render: a card cut to the silhouette draws the same picture 
     REQUIRE(b.impostors == 1);
     // the quad is 2 triangles and the polygon `verts - 2`: the renderer drew the cut card, and only that one differs
     CHECK(a.triangles - b.triangles == verts - 4);
-    // the pixels are the same: the polygon holds everything the frames draw
-    CHECK(differing(a.image, b.image, 3.0f / 255.0f) == 0);
+    // the pixels are the same: the polygon holds everything the frames draw (a few edge pixels of a different driver's filtering are allowed: 0.1%
+    // of the pixels of the tree, which llvmpipe and WARP round differently)
+    const Color background = b.image.pixel(0, 0);
+    int treePixels = 0;
+    for (int y = 0; y < b.image.height; ++y)
+        for (int x = 0; x < b.image.width; ++x) {
+            const Color p = b.image.pixel(x, y);
+            if (std::fabs(p.r - background.r) > 0.02f || std::fabs(p.g - background.g) > 0.02f ||
+                std::fabs(p.b - background.b) > 0.02f)
+                ++treePixels;
+        }
+    REQUIRE(treePixels > 200);
+    CHECK(differing(a.image, b.image, 3.0f / 255.0f) <= std::max(2, treePixels / 1000));
     // the picture is not empty: the disc is there
     const Color mid = a.image.pixel(160, 90);
     CHECK(std::fabs(mid.b - 200.0f / 255.0f) < 0.1f);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a tree off the view axis keeps every pixel (the card is in the camera's plane, the frames across the line to it)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("tiltcard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string plain = write_atlas("tiltplain", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    const Vec3 from{0, 3, 12};
+    const int quadTriangles = cut_shot(plain, from).triangles;
+    // 9 degrees off the axis (a little less with the pitch): inside what the polygon is grown for, drawn as the polygon, and the same pixels
+    // as the quad with the whole of the tree on the screen.
+    const CutShot inAxis = cut_shot(cut, from, 0.0f, {1, 1, 1}, 9.0f);
+    const CutShot inAxisQuad = cut_shot(plain, from, 0.0f, {1, 1, 1}, 9.0f);
+    REQUIRE(inAxis.impostors == 1);
+    CHECK(inAxis.triangles > quadTriangles);
+    int lost = 0, shown = 0;
+    const Color background = inAxisQuad.image.pixel(0, 0);
+    for (int y = 0; y < inAxisQuad.image.height; ++y)
+        for (int x = 0; x < inAxisQuad.image.width; ++x) {
+            const Color q = inAxisQuad.image.pixel(x, y);
+            if (std::fabs(q.r - background.r) + std::fabs(q.g - background.g) + std::fabs(q.b - background.b) < 0.06f) continue;
+            ++shown;
+            const Color p = inAxis.image.pixel(x, y);
+            if (std::fabs(p.r - q.r) > 3.0f / 255.0f || std::fabs(p.g - q.g) > 3.0f / 255.0f ||
+                std::fabs(p.b - q.b) > 3.0f / 255.0f)
+                ++lost;
+        }
+    REQUIRE(shown > 200);
+    CHECK(lost <= std::max(2, shown / 1000));
+    // 28 degrees off the axis (a wide view near its edge): the polygon is not grown for that, the card keeps the whole quad, and the picture is
+    // the quad's.
+    const CutShot wide = cut_shot(cut, from, 0.0f, {1, 1, 1}, 28.0f);
+    const CutShot wideQuad = cut_shot(plain, from, 0.0f, {1, 1, 1}, 28.0f);
+    REQUIRE(wide.impostors == 1);
+    CHECK(wide.triangles == quadTriangles);
+    CHECK(differing(wide.image, wideQuad.image, 3.0f / 255.0f) == 0);
     g.renderer.clear_asset_cache();
 }
 

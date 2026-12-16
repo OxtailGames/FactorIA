@@ -319,7 +319,8 @@ TEST_CASE("shells: a skinned mesh carries its layers with the bones") {
         if (shells) CHECK(shells_of(g).last_layers() == 8);
     }
     CHECK(differing(straight[0], straight[1]) > 100);                     // the strands show on the skinned mesh
-    const std::vector<char> nearBent = covered(bent[0], background, 14);  // 0.3 m is about 13 px here
+    // 0.3 m is about 13 px here: the mask reaches 18, so a pixel or two of the rasteriser (llvmpipe, WARP) stays inside it
+    const std::vector<char> nearBent = covered(bent[0], background, 18);
     const std::vector<char> nearStraight = covered(straight[0], background, 4);
     int outside = 0, inside = 0;
     changed_by_mask(bent[1], bent[0], nearBent, outside, inside);
@@ -339,6 +340,59 @@ TEST_CASE("shells: a skinned mesh carries its layers with the bones") {
     g.render(again);
     CHECK(differing(g.render(again), bent[1]) == 0);
     (void)column;
+}
+
+TEST_CASE("shells: the layers of a skinned mesh cast their shadow with the bones, bent or straight") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone_uv.gltf", "assets/rig_uv.gltf");
+    // A ground, the column and a sun that shadows it, seen from above and behind. The coat's shadow is what `castShadows` adds.
+    auto build = [](World& w, bool castShadows) {
+        Entity cam = add_camera(w, {0, 4, 6});
+        w.get<Transform>(cam)->rotation = {-30, 0, 0};
+        w.get<Light>(w.find("sun"))->castShadows = true;
+        w.get<Transform>(w.find("sun"))->rotation = {-50, 60, 0};
+        Entity ground = make(w, "ground", {0, 0, 0});
+        w.get<Transform>(ground)->scale = {12, 1, 12};
+        auto& gm = w.add<MeshRenderer>(ground);
+        gm.mesh = "plane";
+        gm.color = Color{0.7f, 0.7f, 0.7f, 1};
+        Entity column = add_column(w, "Bend", true);
+        w.get<MeshRenderer>(column)->castShadows = true;
+        w.get<Shells>(column)->castShadows = castShadows;
+        update_animators(w, 0.0f);
+        return column;
+    };
+    // mask[pose]: the pixels the coat's shadow changes, in the bind pose and bent
+    std::vector<char> mask[2];
+    int count[2] = {};
+    for (int bent = 0; bent < 2; ++bent) {
+        World with, without;
+        build(with, true);
+        build(without, false);
+        if (bent) {
+            update_animators(with, 0.6f);
+            update_animators(without, 0.6f);
+        }
+        const Image shadowed = g.render(with);
+        const Image plain = g.render(without);
+        mask[bent].assign(std::size_t(shadowed.width) * std::size_t(shadowed.height), 0);
+        for (int y = 0; y < shadowed.height; ++y)
+            for (int x = 0; x < shadowed.width; ++x) {
+                const Color p = shadowed.pixel(x, y), q = plain.pixel(x, y);
+                if (std::max({std::fabs(p.r - q.r), std::fabs(p.g - q.g), std::fabs(p.b - q.b)}) > 0.04f) {
+                    mask[bent][std::size_t(y) * std::size_t(shadowed.width) + std::size_t(x)] = 1;
+                    ++count[bent];
+                }
+            }
+        MESSAGE("pose " << bent << ": the coat's shadow changes " << count[bent] << " pixels");
+        CHECK(count[bent] > 30);  // the skinned shadow program draws the layers
+    }
+    // The bent column leans its coat's shadow somewhere the straight one's is not.
+    int onlyBent = 0;
+    for (std::size_t i = 0; i < mask[0].size(); ++i)
+        if (mask[1][i] && !mask[0][i]) ++onlyBent;
+    CHECK(onlyBent > 30);
 }
 
 TEST_CASE("shells: the graphics preset scales the layers and vegetationQuality off draws none") {

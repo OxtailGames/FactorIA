@@ -1,4 +1,4 @@
-// timeofday.evaluate (docs/OUTDOORS.md, "Schema, checks and commands"): what the world's TimeOfDay gives at an hour, without running the game.
+// timeofday.evaluate (docs/outdoors/OUTDOORS_WEATHER.md, "Schema, checks and commands"): what the world's TimeOfDay gives at an hour, without running the game.
 // It calls evaluate_time_of_day (fa/scene/time_of_day.h), the function the system uses every step, with the same cycle document,
 // latitude, day of the year and authored base, and changes nothing in the world.
 #include <algorithm>

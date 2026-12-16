@@ -355,6 +355,9 @@ std::vector<float> impostor_frame_polygon(const std::uint8_t* rgba, int size, in
         pts.push_back({2.0 * (double(cut->positions[k * 2]) - x0) / fs - 1.0,
                        1.0 - 2.0 * (double(cut->positions[k * 2 + 1]) - y0) / fs});
     std::vector<P2> poly = reduce_to_budget(convex_hull(std::move(pts)), params.budget, 1.0);
+    // A frame whose visible pixels are one point or one line (the hull has fewer than 3 vertices) is written as the whole frame: a polygon of
+    // 1 or 2 vertices is not one (impostor_from_json refuses it and the whole atlas with it), and the quad of the frame is always safe.
+    if (poly.size() < 3) poly = {{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
     for (const P2& p : poly) {
         out.push_back(float(std::clamp(round4((p[0] + 1.0) * 0.5), 0.0, 1.0)));
         out.push_back(float(std::clamp(round4((1.0 - p[1]) * 0.5), 0.0, 1.0)));
@@ -383,7 +386,11 @@ ImpostorCardCut impostor_card_cut(const ImpostorAtlas& a) {
     result.maxUp = float(frames.maxUp);
     if (frames.maxUp < 0.3)
         return result;  // only the cameras near the horizon would have the polygon: not worth a second mesh
-    const double growth = eta + rollMargin * (1.0 + eta);
+    // The card is in the camera's plane, a frame in the plane across the line to the model: at the angle `tilt` off the view axis the card
+    // shows the frame stretched by 1 / cos(tilt) along one direction, and its axes are turned by about tilt^2 / 2 against the frames'.
+    const double tilt = double(kImpostorCutTiltDegrees) * 3.14159265358979323846 / 180.0;
+    const double tiltMargin = 1.0 / det::f64::cos(tilt) - 1.0 + 0.5 * tilt * tilt;
+    const double growth = eta + (rollMargin + tiltMargin) * (1.0 + eta);
     std::vector<P2> grown;
     for (const P2& p : hull) {
         const double m = padK + growth * std::sqrt(p[0] * p[0] + p[1] * p[1]);
@@ -422,7 +429,7 @@ Json impostor_to_json(const ImpostorAtlas& a) {
         Json frames = Json::array();
         for (const std::vector<float>& poly : a.cut) {
             Json one = Json::array();
-            for (float f : poly) one.push_back(f);
+            for (float f : poly) one.push_back(round4(double(f)));  // the file holds 4 decimals, not the double of the float (a big atlas is 1.5 MB otherwise)
             frames.push_back(one);
         }
         j["cut"] = frames;

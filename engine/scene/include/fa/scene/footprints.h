@@ -1,4 +1,4 @@
-// Footprints (M109 P9d, docs/OUTDOORS.md, "Footprints"): the marks a character or vehicle leaves in snow, mud and wet ground.
+// Footprints (M109 P9d, docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"): the marks a character or vehicle leaves in snow, mud and wet ground.
 //
 // The component only holds the settings. The marks are made by update_footprints (fa/runtime/footprints.h), one derived entity each
 // (EntityInfo::streamedProxy: never saved, never listed): a Decal projected onto the ground in a 3D scene, a Sprite under the entity's

@@ -129,10 +129,12 @@ TEST_CASE("sprite cut: the margin grows the polygon, and a region of a sheet is 
     // 8 x 8 of 32 x 32 is 1/16 of the area; with two texels around it, 12 x 12
     CHECK(tight->savedFraction == doctest::Approx(1.0 - 64.0 / 1024.0).epsilon(0.01));
     CHECK(padded->savedFraction == doctest::Approx(1.0 - 144.0 / 1024.0).epsilon(0.01));
-    // the empty frame has nothing to show: the quad (an empty result, not an error)
+    // the empty frame has nothing to show: no polygon, and `transparent` says to draw nothing (not an error, not the quad)
     auto blank = cut_sprite(a.data(), w, h, 32, 0, 32, 32, 8, 2);
     REQUIRE(blank.ok());
     CHECK(blank->empty());
+    CHECK(blank->transparent);
+    CHECK_FALSE(tight->transparent);
 }
 
 TEST_CASE("sprite cut: a picture with nothing to save keeps its quad, and a bad request says what to fix") {

@@ -28,13 +28,15 @@ struct SpriteCutShape {
     std::vector<float> positions;       // 2 per vertex: x across, y down, as fractions of the rectangle
     std::vector<std::uint32_t> quads;   // 4 per quad, indexing the vertices (a triangle: its last vertex twice)
     double savedFraction = 0;           // share of the rectangle the polygon leaves out, 0..1
+    bool transparent = false;           // the rectangle has no visible texel (no quads either): the sprite draws nothing
     bool empty() const { return quads.empty(); }
     std::size_t vertex_count() const { return positions.size() / 2; }
 };
 
 // Cuts the rectangle (x, y, w, h) of a picture's alpha plane (`alpha`, width * height bytes, row 0 on top). `budget`: vertices
-// (sprite_cut_budget's), `margin`: texels added around the visible ones (0..8). The result is empty (not an error) when the rectangle
-// has no visible texel or the polygon would save less than kSpriteCutMinSavedPercent of it: the caller draws the quad then. Errors: a
+// (sprite_cut_budget's), `margin`: texels added around the visible ones (0..8). The result is empty (not an error) when the polygon would save
+// less than kSpriteCutMinSavedPercent of the rectangle: the caller draws the quad then. A rectangle with no visible texel is empty too,
+// with `transparent` set: the caller draws nothing. Errors: a
 // rectangle outside the picture, a picture bigger than the card cutter takes, a budget or margin out of range.
 Result<SpriteCutShape> cut_sprite(const std::uint8_t* alpha, int width, int height, int x, int y, int w, int h, int budget, int margin);
 

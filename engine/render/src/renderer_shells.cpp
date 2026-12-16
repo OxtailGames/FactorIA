@@ -36,9 +36,10 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
 }
 
 // The tip of a strand leans at most this share of the height in the scene's wind (shaders/shells.glsl: 0.02 m per m/s, capped at it), and the swing
-// and the flutter of the top level add up to this share of (the lean + the breeze) beyond it.
+// and the flutter of the top level add up to this share of (the lean + the breeze) beyond it: the shader's 0.35 of the swing and 0.1 of the
+// flutter reach about 0.54 of it in the worst phase, so 0.55 keeps the culling box around the strands of every phase.
 constexpr float kWindLeanMaxShare = 0.6f;
-constexpr float kWindSwingShare = 0.35f + 0.1f * 1.12f;
+constexpr float kWindSwingShare = 0.55f;
 
 float finite_in(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;

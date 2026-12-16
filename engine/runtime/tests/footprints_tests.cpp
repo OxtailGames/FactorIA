@@ -1,4 +1,4 @@
-// Footprints (docs/OUTDOORS.md, "Footprints") through the whole engine: marks only in snow or mud, placed every stride on the ground
+// Footprints (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints") through the whole engine: marks only in snow or mud, placed every stride on the ground
 // and turned to it, alternating, capped, faded by time and snowfall, never saved, removed with their cause, in 2D as sprites.
 #include <doctest.h>
 

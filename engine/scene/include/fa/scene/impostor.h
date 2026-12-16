@@ -32,6 +32,10 @@ inline constexpr int kImpostorMaxCutBudget = 32;  // vertices of one frame's pol
 // How far the card's axes may be turned about the view axis from the axes of the frames (degrees) for the cut card to be drawn: the polygon
 // is grown for it (impostor_card_cut), and a card turned more than that (a camera or a model with roll) is drawn as the whole quad.
 inline constexpr float kImpostorCutRollDegrees = 5.0f;
+// How far the model may be from the camera's view axis (degrees) for the cut card to be drawn: the card faces the camera's plane while a frame is
+// the picture seen along the line to the model, so away from the axis the card shows the frame stretched by 1 / cos(angle) (and a little turned);
+// the polygon is grown for this angle (impostor_card_cut) and a model further off axis (a wide field of view, near its edge) draws the whole quad.
+inline constexpr float kImpostorCutTiltDegrees = 12.0f;
 
 // The contents of a `*.impostor.json`.
 struct ImpostorAtlas {
@@ -82,10 +86,11 @@ std::vector<float> impostor_frame_polygon(const std::uint8_t* rgba, int size, in
 // The one polygon every card of `atlas` is drawn with instead of the quad. The shader blends the three frames nearest to the camera, each
 // read at the card's own position, so the polygon is not one frame's: it is the hull of every frame's polygon, grown (1) by a pixel and a
 // half mip texel (the filtering and the mip levels spread the edge), (2) by the amount the card's axes and a frame's axes can differ for
-// a camera between frames (computed by sampling the grid: a coarse grid grows it more) and by kImpostorCutRollDegrees of roll, then clipped
+// a camera between frames (computed by sampling the grid: a coarse grid grows it more), by kImpostorCutRollDegrees of roll and by the stretch of
+// a model kImpostorCutTiltDegrees off the view axis, then clipped
 // to the card and reduced to cutBudget vertices (steps that only add area). x, y pairs in the card's units (-1..1, y up), counter-clockwise.
-// Draw the whole quad where |direction.y| >= maxUp, and where the card's axes are turned from the frames' by more than
-// kImpostorCutRollDegrees. Empty (draw the whole quad) when the atlas has no cut, or the polygon would cover 97% of the quad or more, so it saves nothing.
+// Draw the whole quad where |direction.y| >= maxUp, where the card's axes are turned from the frames' by more than
+// kImpostorCutRollDegrees and where the model is more than kImpostorCutTiltDegrees off the camera's view axis. Empty (draw the whole quad) when the atlas has no cut, or the polygon would cover 97% of the quad or more, so it saves nothing.
 struct ImpostorCardCut {
     std::vector<float> polygon;
     float areaFraction = 1.0f;  // of the quad (1 when polygon is empty)

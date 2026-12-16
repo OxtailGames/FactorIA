@@ -93,7 +93,10 @@ Result<SpriteCutShape> cut_sprite(const std::uint8_t* alpha, int width, int heig
             ++visible;
         }
     SpriteCutShape shape;
-    if (visible == 0) return shape;
+    if (visible == 0) {
+        shape.transparent = true;  // nothing to show: the sprite draws nothing, as the quad would draw only transparent texels
+        return shape;
+    }
 
     CardCutParams params;
     params.alpha = 128;

@@ -233,6 +233,51 @@ TEST_CASE("impostor cut: a frame's polygon holds every visible pixel within the 
     CHECK(impostor_frame_polygon(rgba.data(), 64, 32, 2, 0, 8).empty());  // outside the picture
 }
 
+TEST_CASE("impostor cut: a frame with one visible pixel or a line writes the whole frame, so the file still loads") {
+    std::vector<std::uint8_t> rgba(64 * 64 * 4, 0);
+    // frame (1, 0): one opaque pixel (x = 40, y = 10), and frame (0, 0): one opaque row of 20 pixels
+    const std::size_t one = (std::size_t(10) * 64 + 40) * 4;
+    rgba[one] = rgba[one + 1] = rgba[one + 2] = 200;
+    rgba[one + 3] = 255;
+    for (int x = 4; x < 24; ++x) {
+        const std::size_t at = (std::size_t(5) * 64 + std::size_t(x)) * 4;
+        rgba[at] = rgba[at + 1] = rgba[at + 2] = 200;
+        rgba[at + 3] = 255;
+    }
+    ImpostorAtlas a;
+    a.mode = ImpostorMode::Octahedral;
+    a.views = 2;
+    a.frameSize = 32;
+    a.albedo = "a.png";
+    a.normal = "n.png";
+    a.radius = 1.0f;
+    a.cutBudget = 8;
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) a.cut.push_back(impostor_frame_polygon(rgba.data(), 64, 32, i, j, 8));
+    for (int f : {0, 1}) {
+        REQUIRE(a.cut[std::size_t(f)].size() >= 6);  // at least 3 vertices
+    }
+    CHECK(a.cut[2].empty());  // nothing visible at all stays empty
+    auto back = impostor_from_json(impostor_to_json(a), "t.impostor.json");
+    CHECK(back.ok());
+}
+
+TEST_CASE("impostor cut: the file holds the polygon with 4 decimals, not the double of the float") {
+    const ImpostorAtlas a = cut_atlas(ImpostorMode::HemiOctahedral, 4, 16, 0.3f, 8);
+    const std::string text = impostor_to_json(a).dump();
+    // a float written as a double has 8 or more digits after the point (0.30000001192...)
+    CHECK(text.find("0000001") == std::string::npos);
+    CHECK(text.find("9999999") == std::string::npos);
+}
+
+TEST_CASE("impostor cut: the polygon grows for a model off the view axis") {
+    const ImpostorAtlas a = cut_atlas(ImpostorMode::HemiOctahedral, 9, 128, 0.3f, 8);
+    const ImpostorCardCut card = impostor_card_cut(a);
+    REQUIRE_FALSE(card.polygon.empty());
+    // growth = the frames' own + the 5 degrees of roll (about 0.087) + 12 degrees of tilt (1 / cos - 1 + angle^2 / 2: about 0.044)
+    CHECK(card.growth > 0.13f);
+}
+
 TEST_CASE("impostor cut: the json carries the polygons, an old file has none, a bad one says where") {
     const ImpostorAtlas a = cut_atlas(ImpostorMode::HemiOctahedral, 4, 16, 0.3f, 8);
     const Json j = impostor_to_json(a);

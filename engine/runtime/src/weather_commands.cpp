@@ -1,4 +1,4 @@
-// weather.covered (docs/OUTDOORS.md, "Precipitation"): whether a point is under a roof, from the cover map of the
+// weather.covered (docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation"): whether a point is under a roof, from the cover map of the
 // weather.
 #include <cmath>
 #include <algorithm>
