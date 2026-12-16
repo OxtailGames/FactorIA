@@ -18,10 +18,11 @@
 namespace fa {
 
 struct TerrainFillResult {
-    std::vector<std::pair<std::string, int>> perTerrain;  // cells set per terrain, in the order of Tilemap.terrains; only terrains used
-    int filled = 0;    // cells of the grid that named a terrain and lie inside the map
-    int outside = 0;   // cells of the grid that named a terrain but lie outside the map (skipped)
-    int changed = 0;   // cells whose tile is now different (filled cells and re-tiled neighbours)
+    std::vector<std::pair<std::string, int>>
+        perTerrain;                  // cells set per terrain, in the order of Tilemap.terrains; only terrains used
+    int filled = 0;                  // cells of the grid that named a terrain and lie inside the map
+    int outside = 0;                 // cells of the grid that named a terrain but lie outside the map (skipped)
+    int changed = 0;                 // cells whose tile is now different (filled cells and re-tiled neighbours)
     std::vector<TileCell> previous;  // the old value of every changed cell: tilemap_set_cells(previous) puts them back
 };
 

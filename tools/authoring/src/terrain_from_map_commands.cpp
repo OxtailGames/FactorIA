@@ -112,6 +112,7 @@ ScatterRule scatter_rule_of(const Json& j, int layer) {
 struct Removed {
     std::vector<std::string> ids;  // every entity a former run made, rivers' Waters included
     int rivers = 0, lakes = 0, rules = 0;
+    std::vector<std::string> foreign;  // ids under a prefix that are none of the things a run makes (a user's entity)
 };
 
 std::vector<std::string> made_prefixes(const std::string& terrainId) {
@@ -129,6 +130,10 @@ Removed find_made(Engine::Impl& I, const std::string& terrainId) {
             if (k == 0 && I.world.get<Spline>(en)) ++out.rivers;
             if (k == 1 && I.world.get<Water>(en)) ++out.lakes;
             if (k == 2 && I.world.get<ScatterRule>(en)) ++out.rules;
+            const bool ours = (k == 0 && (I.world.get<Spline>(en) || I.world.get<Water>(en))) ||
+                              (k == 1 && I.world.get<Water>(en)) ||
+                              (k == 2 && (I.world.get<ScatterRule>(en) || I.world.get<Foliage>(en)));
+            if (!ours) out.foreign.push_back(id);
             break;
         }
     }
@@ -494,6 +499,10 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
             otherModifiers));
 
     const Removed old = find_made(I, id);
+    for (const std::string& fid : old.foreign)
+        warnings.push_back("The entity '" + fid +
+                           "' has the name prefix of the entities this command makes but is not a "
+                           "river, lake or scatter rule of it: it is deleted with the rest. Rename it to keep it.");
 
     Json biomeCounts = Json::object();
     for (std::size_t b = 0; b < biomes.biomes.size(); ++b)
@@ -858,7 +867,7 @@ void register_terrain_from_map_commands(Engine&, Engine::Impl& I) {
                "elevation":{"type":"string","x-fa-path":"read","description":"Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`."},
                "rainfall":{"type":"string","x-fa-path":"read","description":"Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5."},
                "biomes":{"type":"string","x-fa-path":"read","description":"Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used."},
-               "seed":{"type":"integer","minimum":0,"description":"World seed (replaces the map's): the same seed and pictures give the same world."},
+               "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"World seed (replaces the map's): the same seed and pictures give the same world."},
                "resolution":{"type":"integer","minimum":33,"maximum":4097,"description":"Samples per side of the heightmap: 2^k + 1 (33 ... 4097). Default: 4 times the picture's longer side, 129 to 1025. A terrain that has a heightmap keeps its size."},
                "rivers":{"type":"boolean","default":true,"description":"Make the rivers (a Spline + Water each, carved into the ground)."},
                "lakes":{"type":"boolean","default":true,"description":"Make the lakes (a Water plane over each basin)."},
