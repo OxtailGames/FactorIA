@@ -140,8 +140,15 @@ inline void set_instance_extra(Mat4& m, int paletteBase, int prevPaletteBase, st
 struct InstanceWind {
     float a = -1.0f, b = -1.0f;
 };
+// `calm` (M111.2c, Foliage.windMask) is the share 0..1 of the instance's wind that blows at its place: it multiplies the strength, the scene
+// wind and the leaves before they are rounded to their steps, so it costs no extra bits and never touches the frequency's. The branches follow
+// the strength. 1 gives the very values of an instance without a mask.
 inline InstanceWind pack_instance_wind(float strength, float frequency, float stiffness, float scene, float branch,
-                                       float leaf) {
+                                       float leaf, float calm = 1.0f) {
+    calm = calm > 0.0f ? std::fmin(calm, 1.0f) : 0.0f;  // a NaN is 0
+    strength *= calm;
+    scene *= calm;
+    leaf *= calm;
     auto q = [](float x, float hi, float steps) {
         if (!(x > 0.0f)) return std::uint32_t(0);  // also a NaN
         return std::uint32_t(std::lround(std::fmin(x, hi) / hi * steps));
@@ -151,8 +158,9 @@ inline InstanceWind pack_instance_wind(float strength, float frequency, float st
     const std::uint32_t b = q(scene, 4.0f, 255.0f) | (q(branch, 4.0f, 255.0f) << 8) | (q(leaf, 4.0f, 255.0f) << 16);
     return InstanceWind{float(a), float(b)};
 }
-inline InstanceWind pack_instance_wind(const MeshRenderer& r) {
-    return pack_instance_wind(r.windStrength, r.windFrequency, r.windStiffness, r.sceneWind, r.branchWind, r.leafWind);
+inline InstanceWind pack_instance_wind(const MeshRenderer& r, float calm = 1.0f) {
+    return pack_instance_wind(r.windStrength, r.windFrequency, r.windStiffness, r.sceneWind, r.branchWind, r.leafWind,
+                              calm);
 }
 // The same for a wind-driven instance (pack_instance_wind): the two wind values take the places of the palette bases.
 inline void set_instance_extra(Mat4& m, const InstanceWind& wind, std::uint32_t tintRgb) {

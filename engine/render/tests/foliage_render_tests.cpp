@@ -5,6 +5,9 @@
 
 #include <cmath>
 #include <filesystem>
+#include <vector>
+
+#include "fa/core/image.h"
 
 #include "foliage_chunks.h"
 #include "render_internal.h"
@@ -765,4 +768,154 @@ TEST_CASE(
     CHECK(gather_all(fr, assets, w, 4).counts.items == 0);
     f->meshes = Json::array({"cube"});
     CHECK(gather_all(fr, assets, w, 5).counts.items == 9);
+}
+
+// ---- M111.2c: the wind mask (Foliage.windMask) and the plants that step aside (pushRadius) ----
+namespace {
+
+// A wind mask of side x side pixels (a pixel is 2 m, centred on the origin): `leftValue` in the columns of the left half, `rightValue` in
+// the others; written to the file `name` of the project and returned as its path.
+std::string write_mask(const char* name, int side, std::uint8_t leftValue, std::uint8_t rightValue) {
+    std::vector<std::uint8_t> px(std::size_t(side) * side);
+    for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) px[std::size_t(j) * side + i] = i < side / 2 ? leftValue : rightValue;
+    const auto png = encode_png_gray8(side, side, px.data());
+    const std::string path = foliage_path(name);
+    REQUIRE(fs::write_bytes(path, png.data(), png.size()).ok());
+    return path;
+}
+
+// One instance of the wind bar 8 m in front of the camera, as a Foliage (a mesh with the wind channel: the GPU moves it), and the actors.
+struct PushBar {
+    World w;
+    Entity forest;
+    PushBar() {
+        write_wind_bar_gltf("assets/wind_bar.gltf", true);
+        FoliageInstance in;
+        in.position = {0, 0, -8};
+        write_instances(foliage_path("push_bar.foliage"), {in});
+        add_camera(w);
+        add_sun(w, false);
+        forest = add_foliage(w, foliage_path("push_bar.foliage"));
+        auto& f = *w.get<Foliage>(forest);
+        f.meshes = Json::array({"assets/wind_bar.gltf"});
+        f.fadeEnd = 1000.0f;
+        f.pushRadius = 3.0f;
+        f.pushStrength = 0.3f;
+    }
+    Entity actor(Vec3 at, bool controller = true, const char* tag = nullptr) {
+        Entity a = make(w, "actor", at);
+        if (controller) w.add<CharacterController3D>(a);
+        if (tag) w.info(a).tags = {tag};
+        return a;
+    }
+};
+
+}  // namespace
+
+TEST_CASE(
+    "windMask: a plant in a cell with 0 stays still and one in a cell with 255 moves, on the CPU and on the GPU") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    for (const bool gpu : {false, true}) {
+        // Two instances 8 m ahead, one at x = -4 (the left half of the mask) and one at x = +4 (the right half).
+        FoliageInstance l, r;
+        l.position = {-4, 0, -8};
+        r.position = {4, 0, -8};
+        write_instances(foliage_path("mask_two.foliage"), {l, r});
+        World w;
+        add_camera(w);
+        add_sun(w, false);
+        Entity e = add_foliage(w, foliage_path("mask_two.foliage"));
+        auto& f = *w.get<Foliage>(e);
+        f.meshes = Json::array({gpu ? "assets/wind_bar.gltf" : "cube"});
+        f.fadeEnd = 1000.0f;
+        f.windFrequency = 1.0f;
+        const auto set_wind = [&](bool on) {
+            if (gpu)
+                w.settings().wind = on ? Vec3{15.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 0.0f};
+            else
+                f.windStrength = on ? 0.8f : 0.0f;
+        };
+        set_wind(true);
+        const std::string still = write_mask("mask_still.png", 64, 0, 0);
+        const std::string leftStill = write_mask("mask_left.png", 64, 0, 255);
+        const std::string full = write_mask("mask_full.png", 64, 255, 255);
+        f.windMask = still;
+        const Image allStill = render_loaded(g, w);
+        f.windMask = full;
+        const Image allWind = g.render(w);
+        f.windMask = "";
+        CHECK(differing(allWind, g.render(w)) == 0);  // a 255 mask is no mask
+        CHECK(differing(allStill, allWind) > 0);
+        set_wind(false);
+        const Image calm = g.render(w);
+        CHECK(differing(allStill, calm) == 0);  // a mask of 0 everywhere = no wind at all
+        set_wind(true);
+        // Still on the left, windy on the right: the left half of the picture is the calm one and the right half is not.
+        f.windMask = leftStill;
+        const Image half = g.render(w);
+        int leftDiff = 0, rightDiff = 0;
+        for (int y = 0; y < half.height; ++y)
+            for (int x = 0; x < half.width; ++x) {
+                const Color p = half.pixel(x, y), q = calm.pixel(x, y);
+                if (p.r != q.r || p.g != q.g || p.b != q.b) (x < half.width / 2 ? leftDiff : rightDiff) += 1;
+            }
+        CHECK(leftDiff == 0);
+        CHECK(rightDiff > 0);
+        CHECK(differing(half, g.render(w)) == 0);  // the same time and mask: the same picture
+        // The file is read again when it changes on disk (a look every 30 frames).
+        write_mask("mask_left.png", 64, 255, 255);
+        for (int i = 0; i < 40; ++i) g.render(w);
+        CHECK(differing(g.render(w), allWind) == 0);
+    }
+}
+
+TEST_CASE("push: an actor beside a plant bends its top away, one far away leaves it alone, the same place gives the "
+          "same picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    PushBar bar;
+    const Image alone = render_loaded(g, bar.w);
+    REQUIRE(plant_column(alone, kTopRows[0], kTopRows[1]) > 0.0);
+    Entity a = bar.actor({30, 0, -8});
+    CHECK(differing(alone, g.render(bar.w)) == 0);  // beyond the radius: nothing
+    bar.w.get<Transform>(a)->position = {1.0f, 0, -8};
+    const Image pushed = g.render(bar.w);
+    const double tip = plant_column(pushed, kTopRows[0], kTopRows[1]) - plant_column(alone, kTopRows[0], kTopRows[1]);
+    const double root =
+        plant_column(pushed, kRootRows[0], kRootRows[1]) - plant_column(alone, kRootRows[0], kRootRows[1]);
+    CHECK(tip < -4.0);  // the actor is at +x: the top goes to -x
+    CHECK(std::fabs(root) < 0.25 * std::fabs(tip));
+    CHECK(differing(pushed, g.render(bar.w)) == 0);
+    // The edge of the radius is smooth: 2.95 m away moves it much less than 1 m away.
+    bar.w.get<Transform>(a)->position = {2.95f, 0, -8};
+    const Image edge = g.render(bar.w);
+    const double edgeTip = plant_column(edge, kTopRows[0], kTopRows[1]) - plant_column(alone, kTopRows[0], kTopRows[1]);
+    CHECK(std::fabs(edgeTip) < 0.1 * std::fabs(tip));
+    // pushStrength 0 and pushRadius 0 turn it off; vegetationQuality off holds the plant.
+    bar.w.get<Transform>(a)->position = {1.0f, 0, -8};
+    bar.w.get<Foliage>(bar.forest)->pushStrength = 0.0f;
+    CHECK(differing(alone, g.render(bar.w)) == 0);
+    bar.w.get<Foliage>(bar.forest)->pushStrength = 0.3f;
+    set_vegetation(g, render::VegetationQuality::Off);
+    CHECK(differing(alone, g.render(bar.w)) == 0);
+    g.renderer.set_quality(render::QualityLimits{});
+    bar.w.get<Foliage>(bar.forest)->pushRadius = 0.0f;
+    CHECK(differing(alone, g.render(bar.w)) == 0);
+}
+
+TEST_CASE("push: pushTag picks the actors, empty means the entities with a CharacterController3D") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    PushBar bar;
+    const Image alone = render_loaded(g, bar.w);
+    bar.actor({1.0f, 0, -8}, false, "walker");      // a tagged entity with no controller
+    CHECK(differing(alone, g.render(bar.w)) == 0);  // pushTag is empty: only controllers push
+    bar.w.get<Foliage>(bar.forest)->pushTag = "walker";
+    const Image tagged = g.render(bar.w);
+    CHECK(differing(alone, tagged) > 0);
+    bar.actor({-1.0f, 0, -8}, true);  // a controller without the tag: not an actor of this Foliage
+    CHECK(differing(tagged, g.render(bar.w)) == 0);
 }

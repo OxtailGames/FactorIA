@@ -104,7 +104,16 @@ private:
         std::vector<std::string> names, lodNames;
         std::vector<MeshRenderer> mrs;
         std::uint64_t lodCheck = ~std::uint64_t(0);  // Assets::reload_generation() the lodNames were checked at
+        // The wind mask (Foliage.windMask, M111.2c): the picture as read (once per load or rewrite, never per frame) and the wind of every
+        // instance of `data` read from it (255 = full), one byte each, in the order of data->items; empty = no mask, full wind everywhere.
+        std::string maskFile, maskWarned;
+        std::int64_t maskTime = -1, maskSize = -1;
+        std::uint64_t maskChecked = 0, maskGen = 0, dataGen = 0, factorMaskGen = ~std::uint64_t(0),
+                      factorDataGen = ~std::uint64_t(0);
+        int maskW = 0, maskH = 0;
+        std::vector<std::uint8_t> maskPixels, windFactor;
     };
+    void update_mask(Entry& en, const std::string& entityId, const std::string& path, std::uint64_t serial);
     void start_load(Entry& en, const std::string& file, std::size_t meshes);
     void adopt(Entry& en, const std::string& entityId);
 

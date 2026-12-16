@@ -83,6 +83,28 @@ A stroke never puts two instances closer than half the average gap of `density` 
 | `seed` | integer | no | Seed of the draw (default: the rule's seed). The same arguments always give the same instances. |
 | `continueStroke` | boolean | no | Add this call to the Foliage's newest undo step instead of making a new one: a stroke sent in pieces is still ONE undo step. The newest step must be a foliage.paint and nothing may have been undone since; otherwise an error (foliage.scatter and foliage.clear refuse it). The first piece is sent without it. Default false. |
 
+## `foliage.paint_wind` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.
+
+Capabilities: read, state, writeProject
+
+Paints a circle (`center` [x, z] in world metres, or `points` for a stroke) of `radius` metres into the wind mask of the Foliage `entity`, a greyscale PNG with one pixel per 2 m of the entity's local x/z plane (Foliage.windMask; written next to the instances file when empty). mode `set` gives the cells `strength` (0 = still air, 1 = the full wind), `add` adds it (up to 1), `clear` puts them back to the full wind. The renderer multiplies the wind of each instance (windStrength, sceneWind, the branches and the leaves) by the cell it stands in. `dryRun` only reports. Example: foliage.paint_wind {"entity":"forest","center":[10,20],"radius":8,"strength":0}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Foliage commands".
+
+A cell is painted when its centre is inside the circle. The picture grows about the entity's origin to hold the brush (each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture starts at 1 everywhere. There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. Result: {entity, file, mode, dryRun, cellMetres, width, height, cellsChanged, written, bytes}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity with the Foliage component. |
+| `center` | array | no | World metres [x, z]. Give center or points, not both. |
+| `points` | array | no | Several stamps as world metres [[x, z], ...], at most 512. |
+| `radius` | number | yes | Brush radius in metres. |
+| `strength` | number | no | The wind the cells get (set) or gain (add): 0 = still air, 1 = the full wind. Not needed for clear. |
+| `mode` | string ["set","add","clear"] | no | set, add or clear. Default "set". |
+| `dryRun` | boolean | no | Only report the cells that would change: nothing is written. Default false. |
+
 ## `foliage.redo` (modifies state)
 
 Since 0.35.0.

@@ -382,6 +382,9 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   mesh are NOT sheared on the CPU, the vertex stage moves the trunk, the branches and the leaves, and the chunk bounds grow by the reach of
   the three levels. `windStiffness` also scales down the CPU shear of a mesh without the channel. The graphics preset's
   `vegetationQuality` `off` stops all of it, `cheap` keeps the trunk level.
+- `windMask` (a path, default none) multiplies the wind of each instance by the cell of a mask painted with `foliage.paint_wind`
+  (above); `pushRadius`, `pushStrength` and `pushTag` make the plants step aside from an actor ("Wind zones and plants
+  that step aside" below).
 - `castShadows` puts the instances (with the wind and the fade) in the shadow maps; false (default) leaves them out.
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera
@@ -493,6 +496,41 @@ foliage in the editor" below) calls `foliage.paint`; a script, the Console and t
   left, and so does any change of them made outside the foliage commands (a text edit, a script, a version-control
   restore): the next editing command says `historyReset`, and `foliage.undo` answers `stale_history`. `foliage.restore`
   (with the whole file as base64) no longer exists.
+
+- `foliage.paint_wind {entity, center | points, radius, strength?, mode?, dryRun?}` (M111.2c) paints where the wind blows on a
+  Foliage: a circle of `radius` metres (0.5..200) at `center` `[x, z]` in world metres (or a stroke of up to 512 `points`) into
+  its wind mask, an 8-bit greyscale PNG with one pixel per 2 m of the entity's LOCAL x/z plane, centred on its origin (so the
+  mask moves with the entity). 255 is the full wind, 0 still air. `mode` is `set` (the cells take `strength`, 0..1; the default),
+  `add` (they gain it, up to 1) or `clear` (they go back to the full wind; no `strength`). A cell is painted when its centre is
+  inside the circle. The file is `<instances without .foliage>.windmask.png` next to the instances file unless
+  `Foliage.windMask` already names one, and the command sets that field. The picture grows about the origin to hold the brush
+  (at most 1024 x 1024 pixels, 1024 m each way) and ground outside it has the full wind. The same calls write the same bytes;
+  `dryRun` reports `cellsChanged` and the size and writes nothing. There is no undo (the file is a plain PNG). The renderer reads
+  the mask once when the instances load and again when the file changes (a look every 30 frames), turns it into one byte per
+  instance, and multiplies that instance's sway by it: the CPU shear of a mesh without the wind channel, and the strength, scene
+  wind and leaves of a mesh with it (the packed frequency keeps its bits). Errors: an entity with no `Foliage` or no instances
+  file, a radius or strength outside the range, a `mode` that is not `set`, `add` or `clear` (with the closest names), `center`
+  and `points` together, a brush beyond the reach of a mask.
+
+### Wind zones and plants that step aside
+
+Two more things act on the plants of a `Foliage`, on top of the wind above (M111.2c).
+
+- **Wind mask.** `foliage.paint_wind` paints a low resolution picture (one 8-bit pixel per 2 m of the entity's local plane,
+  `Foliage.windMask`, "Foliage commands" above) where 255 is the full wind and 0 still air. The renderer reads
+  it on the CPU once per load (and when the file changes), keeps one byte per instance and multiplies that instance's wind by it:
+  the shear of a mesh without the wind channel, and the trunk, scene wind and leaves of one with it (the branches follow the trunk).
+  A zone with 0 holds its plants still, a zone with 255 is the same as having no mask. No cost per frame beyond one byte per
+  instance in the packed matrix; `vegetationQuality` `off` stops the wind (and so the mask matters not).
+- **Plants that step aside.** `Foliage.pushRadius` (metres, 0..20, 0 = off), `pushStrength` (0..2, default 0.5: the top moves
+  that many plant heights away at the actor) and `pushTag`. The actors are the entities with that tag, or with a
+  `CharacterController3D` when the tag is empty; the 8 nearest to the camera push. The lean is a function of the horizontal
+  distance between each instance and each actor in that frame alone (smooth, 0 at the radius, eased at the actor's own place, with
+  no state, so the same positions give the same picture and a replay or rewind shows no trace), added to the matrix of the instance
+  as a shear whatever mesh it is, so the shadow and the culling follow it. Cost: one distance test per drawn instance per actor
+  (at most 8) on the CPU, none when the Foliage has no actor; the GPU, the shaders and the batches are unchanged. The plants spring
+  back as soon as the actor leaves (there is no memory of the step). `vegetationQuality` `off` holds every plant still, the push
+  included.
 
 ### Cards cut to the picture: `foliage.cut_cards`
 

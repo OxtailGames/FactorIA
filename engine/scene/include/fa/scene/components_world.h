@@ -133,9 +133,14 @@ struct Foliage {
     float branchWind = 1.0f;     // M111.2b: the branches' swing of a mesh with the wind channel, 0..4 times its default
     float leafWind = 1.0f;       // M111.2b: the leaves' flutter of a mesh with the wind channel, 0..4 times its default
     float windStiffness = 0.0f;  // M111.2b: 0..1, how much of the sway the instances resist; 1 = none
-    float lodDistance = 40.0f;   // metres beyond which an instance uses the next LOD of its mesh
-    float fadeStart = 80.0f;     // metres where instances start to fade out
-    float fadeEnd = 100.0f;      // metres beyond which instances are not drawn; above fadeStart
+    std::string
+        windMask;  // M111.2c: PNG of the wind per 2 m cell (foliage.paint_wind) in the entity's local space; "" = none
+    float pushRadius = 0.0f;    // M111.2c: metres around an actor within which the plants bend away; 0 = off
+    float pushStrength = 0.5f;  // M111.2c: how far the top bends at the actor, in plant heights (0..2); 0 = off
+    std::string pushTag;        // M111.2c: the entities with this tag push; "" = those with a CharacterController3D
+    float lodDistance = 40.0f;  // metres beyond which an instance uses the next LOD of its mesh
+    float fadeStart = 80.0f;    // metres where instances start to fade out
+    float fadeEnd = 100.0f;     // metres beyond which instances are not drawn; above fadeStart
     bool castShadows = false;
 };
 

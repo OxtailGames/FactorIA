@@ -2016,6 +2016,10 @@ Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU insta
 | `branchWind` | float | `1.0` | How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. (not released yet, on main after 0.66.0) |
 | `leafWind` | float | `1.0` | How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The graphics preset's vegetationQuality draws it only at full. Range 0.0..4.0. (not released yet, on main after 0.66.0) |
 | `windStiffness` | float | `0.0` | 0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. Applies to both the shear of a mesh without the wind channel and the three levels of one with it. Range 0.0..1.0. (not released yet, on main after 0.66.0) |
+| `windMask` | asset (any) | `""` | Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (not released yet, on main after 0.66.0) |
+| `pushRadius` | float | `0.0` | Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside". Range 0.0..20.0. (not released yet, on main after 0.66.0) |
+| `pushStrength` | float | `0.5` | How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0. Range 0.0..2.0. (not released yet, on main after 0.66.0) |
+| `pushTag` | string | `""` | The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D. (not released yet, on main after 0.66.0) |
 | `lodDistance` | float | `40.0` | Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40. Range 0.1..100000.0. |
 | `fadeStart` | float | `80.0` | Metres from the camera where instances start to fade out (a dithered fade in 8 steps), 0..100000. Default 80. Range 0.0..100000.0. |
 | `fadeEnd` | float | `100.0` | Metres from the camera beyond which instances are not drawn at all; above fadeStart. 0..100000. Default 100. Range 0.0..100000.0. |
@@ -6596,6 +6600,28 @@ A stroke never puts two instances closer than half the average gap of `density` 
 | `mesh` | string | no | Limit the brush to this mesh of Foliage.meshes. |
 | `seed` | integer | no | Seed of the draw (default: the rule's seed). The same arguments always give the same instances. |
 | `continueStroke` | boolean | no | Add this call to the Foliage's newest undo step instead of making a new one: a stroke sent in pieces is still ONE undo step. The newest step must be a foliage.paint and nothing may have been undone since; otherwise an error (foliage.scatter and foliage.clear refuse it). The first piece is sent without it. Default false. |
+
+### `foliage.paint_wind` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.
+
+Capabilities: read, state, writeProject
+
+Paints a circle (`center` [x, z] in world metres, or `points` for a stroke) of `radius` metres into the wind mask of the Foliage `entity`, a greyscale PNG with one pixel per 2 m of the entity's local x/z plane (Foliage.windMask; written next to the instances file when empty). mode `set` gives the cells `strength` (0 = still air, 1 = the full wind), `add` adds it (up to 1), `clear` puts them back to the full wind. The renderer multiplies the wind of each instance (windStrength, sceneWind, the branches and the leaves) by the cell it stands in. `dryRun` only reports. Example: foliage.paint_wind {"entity":"forest","center":[10,20],"radius":8,"strength":0}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Foliage commands".
+
+A cell is painted when its centre is inside the circle. The picture grows about the entity's origin to hold the brush (each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture starts at 1 everywhere. There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. Result: {entity, file, mode, dryRun, cellMetres, width, height, cellsChanged, written, bytes}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity with the Foliage component. |
+| `center` | array | no | World metres [x, z]. Give center or points, not both. |
+| `points` | array | no | Several stamps as world metres [[x, z], ...], at most 512. |
+| `radius` | number | yes | Brush radius in metres. |
+| `strength` | number | no | The wind the cells get (set) or gain (add): 0 = still air, 1 = the full wind. Not needed for clear. |
+| `mode` | string ["set","add","clear"] | no | set, add or clear. Default "set". |
+| `dryRun` | boolean | no | Only report the cells that would change: nothing is written. Default false. |
 
 ### `foliage.redo` (modifies state)
 
@@ -29828,6 +29854,26 @@ declare module "factoria" {
      */
     windStiffness: number;
     /**
+     * Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (asset path: any)
+     * @since unreleased
+     */
+    windMask: string;
+    /**
+     * Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside".
+     * @since unreleased
+     */
+    pushRadius: number;
+    /**
+     * How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.
+     * @since unreleased
+     */
+    pushStrength: number;
+    /**
+     * The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D.
+     * @since unreleased
+     */
+    pushTag: string;
+    /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
      */
@@ -31505,7 +31551,7 @@ declare module "factoria" {
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };

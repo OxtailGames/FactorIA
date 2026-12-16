@@ -13,6 +13,7 @@
 //   The file is exactly 16 + 26 * count bytes: a shorter one is cut off, a longer one has bytes nobody wrote.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -41,6 +42,39 @@ inline constexpr std::size_t kMaxFoliagePaintPoints = 512;
 // The grid cells one foliage.scatter or foliage.paint call may visit (8 x the instance cap); the foliage tool of the editor sizes its
 // pieces against the same number (kFoliageCandidateBudget).
 inline constexpr std::uint64_t kMaxFoliageCandidates = std::uint64_t(1) << 24;
+
+// The wind mask of a Foliage (Foliage.windMask, foliage.paint_wind): an 8-bit greyscale picture of at most kFoliageWindMaskMaxSide pixels
+// a side, one pixel per kFoliageWindMaskCell metres of the entity's LOCAL x/z plane, centred on the entity's origin: pixel (i, j) covers
+// x from (i - width / 2) * cell and z from (j - height / 2) * cell (integer division). 255 = the full wind, 0 = still air.
+inline constexpr float kFoliageWindMaskCell = 2.0f;
+inline constexpr int kFoliageWindMaskMaxSide = 1024;
+// The wind of the local ground point (x, z) as 0..255: the pixel it falls in; 255 (full wind) outside the picture, for a picture with no
+// pixels and for a non-finite point. `pixels` is width * height bytes, row 0 first.
+inline std::uint8_t foliage_wind_mask_at(const std::uint8_t* pixels, int width, int height, float x, float z) {
+    if (!pixels || width <= 0 || height <= 0 || !(x > -1e9f && x < 1e9f && z > -1e9f && z < 1e9f)) return 255;
+    const long long i = static_cast<long long>(std::floor(x / kFoliageWindMaskCell)) + width / 2;
+    const long long j = static_cast<long long>(std::floor(z / kFoliageWindMaskCell)) + height / 2;
+    if (i < 0 || j < 0 || i >= width || j >= height) return 255;
+    return pixels[static_cast<std::size_t>(j) * static_cast<std::size_t>(width) + static_cast<std::size_t>(i)];
+}
+
+// The lean of a plant pushed by an actor (Foliage.pushRadius, pushStrength): a pure function of the horizontal offset (dx, dz) metres from
+// the actor to the instance, so it keeps no state and a replay gives the same picture. Writes the shear of the plant (the top moves by
+// that many plant heights along world x and z), pointing away from the actor, 0 at `radius` and beyond, smooth up to there, and eased
+// near the actor itself where "away" has no direction. Zero for a radius or strength not above 0 or a non-finite offset.
+inline void foliage_push_shear(float dx, float dz, float radius, float strength, float& kx, float& kz) {
+    kx = kz = 0.0f;
+    if (!(radius > 0.0f) || !(strength > 0.0f) || !(std::fabs(dx) < 1e9f) || !(std::fabs(dz) < 1e9f)) return;
+    const float d2 = dx * dx + dz * dz;
+    if (!(d2 < radius * radius)) return;
+    const float d = std::sqrt(d2), t = d / radius;
+    const float fall = (1.0f - t) * (1.0f - t) * (1.0f + 2.0f * t);  // 1 at the actor, 0 and flat at the radius
+    const float ease = radius * 0.1f;
+    const float k =
+        strength * fall / std::sqrt(d2 + ease * ease);  // strength * fall * (unit direction) * d / hypot(d, ease)
+    kx = dx * k;
+    kz = dz * k;
+}
 
 struct FoliageInstance {
     Vec3 position{0, 0, 0};  // metres, in the local space of the Foliage entity

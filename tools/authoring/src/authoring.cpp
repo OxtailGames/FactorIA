@@ -44,6 +44,7 @@ void register_authoring_commands(Engine& engine) {
     register_big_world_commands(engine, impl);      // terrain.*, foliage.*, ...
     register_foliage_atlas_commands(engine, impl);  // foliage.pack_atlas
     register_foliage_cut_commands(engine, impl);    // foliage.cut_cards
+    register_foliage_wind_commands(engine, impl);   // foliage.paint_wind
     register_tilemap_split_commands(engine, impl);  // tilemap.split_cells
     register_world_split_commands(engine, impl);    // world.split_cells, world.merge_cells
     register_hlod_commands(engine, impl);           // world.bake_hlod, world.bake_cell_hlods

@@ -14410,6 +14410,26 @@ declare module "factoria" {
      */
     windStiffness: number;
     /**
+     * Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (asset path: any)
+     * @since unreleased
+     */
+    windMask: string;
+    /**
+     * Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside".
+     * @since unreleased
+     */
+    pushRadius: number;
+    /**
+     * How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.
+     * @since unreleased
+     */
+    pushStrength: number;
+    /**
+     * The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D.
+     * @since unreleased
+     */
+    pushTag: string;
+    /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
      */
@@ -16087,7 +16107,7 @@ declare module "factoria" {
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };
