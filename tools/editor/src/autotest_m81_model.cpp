@@ -536,13 +536,14 @@ void Editor::at_section_M6(AtScript& at) {
         at_check(modeler_.treeCount == ks->trees + 1 && !modeler_.treeRunning, "a cancelled run ends and counts once");
         if (modeler_.treeMessage.rfind("Cancelled", 0) == 0) {
             at_check(!modeler_.treeBad, "Cancel is not an error");
+            at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == ks->openDoc,
+                     "...and the document that was open stays open");
         } else {
+            // A finished run opens its new document, as it should: only a cancelled one leaves the old one open.
             atLog_.push_back(
-                "NOTE M6: tree.create (grass) finished before the click on Cancel: the cancelled message was not "
-                "checked");
+                "NOTE M6: tree.create (grass) finished before the click on Cancel: the cancelled message and the "
+                "document left open were not checked");
         }
-        at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == ks->openDoc,
-                 "...and the document that was open stays open");
     });
 
     // The project changes while it grows: the result is dropped without a word and no document opens.
