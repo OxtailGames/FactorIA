@@ -2253,6 +2253,7 @@
     "style.set_role": "0.23.0",
     "terrain.apply_spline": "0.65.0",
     "terrain.create": "0.35.0",
+    "terrain.from_map": "unreleased",
     "terrain.generate": "0.35.0",
     "terrain.holes": "0.35.0",
     "terrain.paint": "0.35.0",

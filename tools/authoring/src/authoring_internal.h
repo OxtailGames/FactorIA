@@ -64,6 +64,9 @@ void register_big_world_commands(Engine& engine, Engine::Impl& impl);
 void register_tilemap_split_commands(Engine& engine, Engine::Impl& impl);
 // tilemap_from_map_commands.cpp: tilemap.from_map (a 2D overworld Tilemap from a painted map, M112).
 void register_tilemap_from_map_commands(Engine& engine, Engine::Impl& impl);
+// terrain_from_map_commands.cpp: terrain.from_map (a 3D Terrain, rivers, lakes and scatter rules from a painted map, M112; called by
+// register_big_world_commands).
+void register_terrain_from_map_commands(Engine& engine, Engine::Impl& impl);
 // world_split_commands.cpp: world.split_cells, world.merge_cells (a scene cut into the cells of a streamed world and back).
 void register_world_split_commands(Engine& engine, Engine::Impl& impl);
 // hlod_commands.cpp: world.bake_hlod (the merged, simplified proxy mesh of a LodGroup), world.bake_cell_hlods (one proxy per cell

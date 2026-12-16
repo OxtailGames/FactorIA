@@ -12,6 +12,8 @@ void register_big_world_commands(Engine& engine, Engine::Impl& I) {
     register_water_commands_authoring(engine, I);
     // foliage.scatter, foliage.paint, foliage.clear, foliage.undo and foliage.redo: foliage_commands.cpp (M75-P6b)
     register_foliage_commands(engine, I);
+    // terrain.from_map: terrain_from_map_commands.cpp (M112)
+    register_terrain_from_map_commands(engine, I);
     // levels of detail: model.generate_lods lives in fa_tooling next to the model documents it edits (assets_model.cpp)
 }
 

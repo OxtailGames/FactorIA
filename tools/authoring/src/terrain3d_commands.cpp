@@ -16,6 +16,7 @@
 #include <limits>
 
 #include "authoring_internal.h"
+#include "terrain3d_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/erosion.h"
 #include "fa/core/fs.h"
@@ -1362,5 +1363,14 @@ void register_terrain3d_commands(Engine& engine, Engine::Impl& I) {
                                               {"terrain.undo", capability_sets::edits_project()},
                                               {"terrain.redo", capability_sets::edits_project()}});
 }
+
+// The pieces terrain.from_map shares (terrain3d_internal.h): the helpers above, unchanged, visible to the other file.
+std::string terrain_file_stem(const std::string& id) { return file_stem(id); }
+std::string terrain_default_path(Engine::Impl& I, const std::string& stem, const std::string& what, const char* ext,
+                                 const std::string& where) {
+    return default_path(I, stem, what, ext, where);
+}
+void terrain_quantize_weights(const float* w, int n, std::uint8_t* out) { quantize_weights(w, n, out); }
+int terrain_checked_samples(const Json& v, const std::string& pointer) { return checked_samples(v, pointer); }
 
 }  // namespace fa
