@@ -179,7 +179,7 @@ Temas, una página cada uno (en inglés):
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas desde un reloj, curvas `*.daycycle.json` por horas, eventos de hora; un viento de escena para follaje, sprites, partículas, pelo y nubes; estados de clima que se mezclan con el día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion, ids de línea, localización, voz y el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas de datos tipadas en `*.table.json`).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curvas por puntos, `SplineFollower` para trenes, plataformas móviles, patrullas y cámaras sobre raíl, `spline.info`, `spline.sample` y `spline.nearest`).
-- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md)), [docs/NETWORKING.md](docs/NETWORKING.md), [docs/PLATFORM.md](docs/PLATFORM.md), [docs/ANALYTICS.md](docs/ANALYTICS.md).
+- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md), [mundos desde un mapa pintado](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md), [docs/PLATFORM.md](docs/PLATFORM.md), [docs/ANALYTICS.md](docs/ANALYTICS.md).
 
 ### Terminar y publicar un juego
 

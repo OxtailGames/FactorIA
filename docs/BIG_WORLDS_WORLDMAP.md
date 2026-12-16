@@ -1,0 +1,150 @@
+# Worlds from a painted map (M112)
+
+Paint a small grayscale picture of a continent, an island or a valley and get a whole world from it: a `Terrain3D` with the
+detail a painting cannot hold, rivers that run downhill from the rain, lakes in the basins, dry land behind the mountains, a
+map of biomes that paints the terrain layers and sets the scatter rules, and a 2D overworld `Tilemap` from the same picture.
+This page is the shared reference of the milestone: the two documents (`*.worldmap.json` and `*.biomes.json`), the grid
+conventions every algorithm follows, and the commands. The documents and the algorithms' interface are real; the commands are
+marked where a later package of the milestone adds them.
+
+| Part | What it is | State |
+|---|---|---|
+| [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document and parser built |
+| [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document and parser built |
+| [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | interface built; the algorithms themselves arrive in this milestone |
+| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | coming in this milestone |
+| The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
+
+## The pictures
+
+- **Elevation** (required): a gray PNG, 8 or 16 bit (a colour PNG is read as its luminance; 16 bit keeps every bit). Black is the
+  lowest point, white is `heightScale` metres. A small picture is enough (256 x 256 is plenty): the detail is added at the
+  terrain's own resolution.
+- **Rainfall** (optional): the same kind of PNG, white is the wettest place. It may have another size than the elevation (it is
+  sampled bilinearly). Without it the moisture is uniform (0.5) before the rain shadow.
+- **Sculpt** (optional): a 16-bit gray PNG, the hand sculpting of the artist, see [The sculpt layer](#the-sculpt-layer).
+
+**Orientation.** The first row of every picture and every grid is the top of the picture, the north edge of the world and the
+`-Z` edge of the terrain (`TerrainHeights` row 0). The first column is the west (`-X`) edge. Pixels are the vertices of the
+heightfield: a picture of N x N pixels covers N - 1 cells and its first and last pixel are the edges of the terrain.
+
+## The `*.worldmap.json` document
+
+```json
+{
+  "format": "factoria.worldmap/1",
+  "elevation": "assets/maps/island.png",
+  "rainfall": "assets/maps/island.rain.png",
+  "seed": 7,
+  "size": 2048,
+  "heightScale": 400,
+  "seaLevel": 0.1,
+  "latitude": [30, 50],
+  "windDirection": 90,
+  "biomes": "assets/maps/island.biomes.json",
+  "sculpt": "assets/maps/island.sculpt.png"
+}
+```
+
+Only `format` and `elevation` are required. An unknown key is an error with a "did you mean"; every error names the file, the JSON
+pointer, what is wrong and how to fix it.
+
+| Field | Type, range | Default | Meaning |
+|---|---|---|---|
+| `format` | `"factoria.worldmap/1"` | required | the document type and version |
+| `elevation` | project path of a `.png` | required | the painted elevation; white = `heightScale` metres |
+| `rainfall` | project path of a `.png` | none | the painted rain; without it moisture starts uniform at 0.5 |
+| `seed` | integer, 0 or more | 0 | seeds the detail noise and the erosion: the same seed and pictures give the same world |
+| `size` | number, 1 to 1e6 | 2048 | metres of the terrain side (the terrain is square) |
+| `heightScale` | number, 0.001 to 1e5 | 400 | metres of a white pixel |
+| `seaLevel` | number, 0 to 1 | 0.1 | the sea surface as a fraction of `heightScale`: rivers end there and no lake forms under it. Keep it equal to the top of the `ocean` biome |
+| `latitude` | `[min, max]`, degrees, -90 to 90, `min <= max` | `[30, 50]` | the latitude of the south (bottom) and north (top) edge; the biomes read the absolute value |
+| `windDirection` | number, 0 to 360 | 90 | the compass bearing the wind blows **towards**, clockwise seen from above: 0 north (`-Z`), 90 east (`+X`), 180 south, 270 west. 90 is a westerly wind |
+| `biomes` | project path of a `.biomes.json` | none | the biome set; without it the built-in default set is used |
+| `sculpt` | project path of a `.png` | none | the hand-sculpt layer |
+
+The parser is `parse_worldmap` / `load_worldmap` in `fa/scene/world_map_doc.h`; `worldmap_to_json` writes the canonical form
+(every key, the optional paths only when set) and `parse_worldmap(worldmap_to_json(d)) == d`.
+
+## The `*.biomes.json` document
+
+```json
+{
+  "format": "factoria.biomes/1",
+  "biomes": [
+    {"name": "snow", "minHeight": 0.85, "layer": 3, "tilemapTerrain": "snow"},
+    {"name": "forest", "minMoisture": 0.45, "layer": 4, "tilemapTerrain": "forest",
+     "scatter": [{"meshes": [{"mesh": "assets/models/oak.glb", "weight": 1}], "density": 0.02, "slopeRange": [0, 30]}]},
+    {"name": "grassland", "layer": 0, "tilemapTerrain": "grass"}
+  ]
+}
+```
+
+A biome is a box in three values: the height of the ground (0 to 1 of `heightScale`), its moisture (0 to 1, after the rain shadow)
+and the absolute latitude (0 at the equator, 90 at a pole). **Every range is inclusive. The list is ordered: the first biome
+whose box holds a cell wins, so put the specific biomes (snow, beach) before the general ones. A cell no biome holds takes
+the last biome, so the last one is the fallback and should cover everything.** A document has 1 to 255 biomes; the id of a
+biome is its index.
+
+| Field | Type, range | Default | Meaning |
+|---|---|---|---|
+| `name` | non-empty string, unique | required | the biome's name, used in messages and by the editor |
+| `minHeight`, `maxHeight` | 0 to 1, min <= max | 0, 1 | height range, as a fraction of `heightScale` |
+| `minMoisture`, `maxMoisture` | 0 to 1, min <= max | 0, 1 | moisture range |
+| `minLatitude`, `maxLatitude` | 0 to 90 degrees, min <= max | 0, 90 | range of the absolute latitude |
+| `layer` | integer, -1 to 7 | -1 | the `Terrain.layers` index painted where the biome is; -1 paints nothing |
+| `tilemapTerrain` | string | empty | the name of a terrain of the `Tilemap`'s `terrains` (autotile) that `tilemap.from_map` paints; empty leaves the biome empty in the 2D map |
+| `scatter` | array of at most 8 rules | none | the scatter rules of the biome (below) |
+
+A **scatter rule** is an object with the JSON fields of a `ScatterRule` component (`docs.components ScatterRule` lists them): `meshes` (required,
+1 to 16 `{"mesh", "weight"}` objects), `density`, `minSpacing`, `slopeRange`, `heightRange`, `scaleRange`, `alignToNormal` and
+`seed`. Two fields are not allowed because the command sets them: `layerMask` (the rule is limited to the biome's `layer`,
+which is why a biome with scatter rules needs a `layer` of 0 or more) and `terrain` (the terrain the command builds). The parser
+checks keys and shapes; the values are checked by the scatter code (`scatter_rule_problems`) when the rule is applied.
+
+**The default set** (`default_biomes()`), in order: `ocean` (height up to 0.10), `beach` (up to 0.14), `snow` (above 0.85),
+`tundra` (latitude 60 and up), `rock` (above 0.65), `desert` (moisture up to 0.25), `rainforest` (moisture 0.7 and up, latitude up
+to 25), `forest` (moisture 0.45 and up) and `grassland` (the fallback). It paints the layers 0 grass, 1 sand, 2 rock, 3 snow
+and 4 forest floor, and names the tilemap terrains `water`, `sand`, `snow`, `dirt`, `rock`, `forest` and `grass`. It sets no
+scatter, because the engine ships no tree models: add your own rules to a copy.
+
+## The algorithms and their conventions
+
+`fa/core/world_map.h` holds the pure functions on grids (no World, no files, no commands), so the editor can run them on a
+worker thread. Every grid is a `WorldGrid {w, h, cellSize, v}`: `v[row * w + column]`, row 0 is the north / top edge.
+
+| Function | What it does |
+|---|---|
+| `WorldGrid::sample(u, v)` | bilinear lookup, `u` and `v` from 0 to 1 over the whole grid (clamped at the edges) |
+| `refine_detail(base, params, samples)` | the painted map (0 to 1) becomes a heightfield in metres: the painting stays as the low frequency, noise and erosion add the high frequency |
+| `refine_detail_tile(base, params, samples, rect)` | the same result for one rectangle, bit for bit, computed with a halo: the editor rebuilds only the tiles a stroke touched |
+| `flow_accumulation(heights, rainfall)` | priority-flood and D8: per cell, the fraction of all the rain of the map that drains through it |
+| `trace_rivers(heights, flow, params)` | the cells above `riverThreshold` joined into polylines from source to mouth, ordered by flow |
+| `fill_basins(heights, params)` | the basins that hold water: a surface level and the cells |
+| `rain_shadow(heights, rainfall, params)` | the moisture: the rainfall, dried behind mountains along the wind |
+| `classify_biomes(heights, moisture, params, rules)` | a biome id per cell, first match wins |
+
+Units: painted grids are 0 to 1; refined heights are metres; moisture is 0 to 1; latitude runs from `latitudeMax` at row 0 to
+`latitudeMin` at the last row. The functions are deterministic: float arithmetic with no contraction, `fa/core/det_math.h`, a
+seeded PCG stream, no clock; the same input gives the same bits on every thread count and platform. Work counts are checked
+before memory is allocated. The whole-map detail is **defined** as the composition of its tiles (128 samples each, computed with
+a halo that covers the noise, the thermal iterations and the droplets' reach), which is what makes a repainted stroke rebuild
+only its tiles and still equal a full rebuild.
+
+## The sculpt layer
+
+The generated terrain follows the painting, so a hand-sculpted hill would be lost the next time the painting changes. The sculpt
+layer keeps it apart: a 16-bit gray PNG at the terrain's resolution, **32768 means no change**, one unit is `heightScale / 65535`
+metres (`sculpt_delta_metres`), and it is added after the generation. Repaint the map, rebuild, and the sculpting is still there.
+The World Map panel (coming in this milestone) will write this file when you sculpt on a terrain it generated.
+
+## Commands
+
+| Command | State | What it does |
+|---|---|---|
+| `terrain.from_map` | coming in this milestone | builds a `Terrain3D` from a `*.worldmap.json` (or its fields as arguments): one undo step for the heights and the biome layers, rivers as `Spline` + `Water` entities, lakes, `ScatterRule`s per biome, with counters and `dryRun` |
+| `tilemap.from_map` | coming in this milestone | the same map as a 2D overworld `Tilemap`: a biome per cell, painted with the `tilemapTerrain` of each biome and re-tiled |
+| `biomes.create` | coming in this milestone | writes a `*.biomes.json` with the default set |
+| `worldmap.create` | coming in this milestone | writes a `*.worldmap.json` with the defaults and the paths of the pictures you name |
+
+Until they land, the documents can be written by hand and read with `load_worldmap` and `load_biomes`.

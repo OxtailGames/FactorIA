@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.66](chang
 
 ## Unreleased
 
+- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md.
+
 ## 0.67.0
 
 Vegetation and rocks (M111): `tree.create` grows trees, bushes, palms and grass from a preset and a seed into a model document with three-level wind weights; cliffs, strata and rock sets as model ops; foliage cards cut to the picture and packed into one atlas; leaf light (`leafTransmission`), three-level GPU wind with calm zones painted by `foliage.paint_wind` and plants that step aside; `Shells` for fur, short grass and moss, on skinned meshes too; impostor cards for distant `Foliage`, impostor cards and sprites cut to their silhouette; and the Model panel's New tree row.
