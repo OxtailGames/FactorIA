@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.66](chang
 ## Unreleased
 
 - Worlds from a painted map, algorithms (M112 P0, P1): `fa/core/world_map.h` has the grid algorithms behind `terrain.from_map`: detail that keeps the painting (noise + erosion, computed by tiles that equal the whole map bit for bit, `refine_detail_affected_tiles` for repainted strokes), priority-flood flow accumulation, rivers that run to the sea, the edge or a lake, lakes at their spill level, rain shadow and the biome classifier; `erode_hydraulic` takes an optional start region, and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md. `tilemap.from_map` (M112 P3) fills a Tilemap with a 2D overworld from the painted map: the same biome classifier as the 3D terrain, each biome's `tilemapTerrain` placed and re-tiled in one write (`fill_terrain_region` in `fa/scene/terrain_fill.h`), with counts per terrain and biome, `dryRun` and an `undo` line.
+- World map panel model (M112 P5): `WorldMapModel` and `WorldMapJob` in the editor (no UI yet): brush strokes on the painted elevation and rainfall and on the sculpt layer with one undo step per stroke, a tile-by-tile rebuild of the terrain on a worker (a newer stroke obsoletes the one in flight; one `TerrainStep` per stroke), whole-map overlays (rivers, lakes, biomes) at reduced resolution, save and load of the 16-bit pictures.
 
 ## 0.67.0
 
