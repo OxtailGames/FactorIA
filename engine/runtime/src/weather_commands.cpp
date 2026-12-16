@@ -35,7 +35,8 @@ double number_arg(const Json& a, const char* key) {
 void register_weather_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"weather.covered", "Is a world point under a roof? Read from the cover map of the weather's precipitation.",
-         "Asks the cover map (docs/outdoors/OUTDOORS_WEATHER.md, \"Precipitation\") about the world point (x, y, z) in metres. The map "
+         "Asks the cover map (docs/outdoors/OUTDOORS_WEATHER.md, \"Precipitation\") about the world point (x, y, z) in "
+         "metres. The map "
          "is a "
          "32 x 32 grid of 1 m cells around the active perspective camera, rebuilt a few cells a step with rays cast "
          "straight up from "

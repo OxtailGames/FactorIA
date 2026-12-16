@@ -45,7 +45,8 @@ void register_footprints_components(TypeRegistry& r) {
     r.add<Footprints>(
          "Footprints",
          "Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints "
-         "(docs/outdoors/OUTDOORS_WEATHER.md, \"Footprints\"). Needs a Weather in the scene: the prints appear only where the Weather's "
+         "(docs/outdoors/OUTDOORS_WEATHER.md, \"Footprints\"). Needs a Weather in the scene: the prints appear only "
+         "where the Weather's "
          "snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with "
          "no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below "
          "the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an "

@@ -830,7 +830,8 @@ bool Gpu::prepass_wind_ready(bool lod) {
 
 bool Gpu::gbuffer_wind_ready() {
     if (!gbuffer_ready()) return false;
-    const bool ok = morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc, "mesh_gbuffer_wind", true);
+    const bool ok =
+        morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc, "mesh_gbuffer_wind", true);
     windFailed_ = windFailed_ || !ok;
     return ok;
 }
