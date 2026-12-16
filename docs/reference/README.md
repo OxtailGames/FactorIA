@@ -790,6 +790,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.check_rules`](commands/scene.md#tilemapcheck_rules): Check the rules of a Tilemap: what is wrong in them and what they never do. _Since 0.56.0._
 - [`tilemap.copy`](commands/scene.md#tilemapcopy): Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere. _Since 0.56.0._
 - [`tilemap.fill`](commands/scene.md#tilemapfill-modifies-state): Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value. _Since 0.56.0._
+- [`tilemap.from_map`](commands/scene.md#tilemapfrom_map-modifies-state): Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains. _Not released yet._
 - [`tilemap.generate`](commands/scene.md#tilemapgenerate-modifies-state): Generate a level from an example with Wave Function Collapse: a grid that only contains the patterns of the sample. _Since 0.17.0._
 - [`tilemap.generate_cancel`](commands/scene.md#tilemapgenerate_cancel-modifies-state): Drop a generation started with tilemap.generate_start and free its memory. _Since 0.17.0._
 - [`tilemap.generate_start`](commands/scene.md#tilemapgenerate_start-modifies-state): Check the arguments of tilemap.generate and start a generation that you advance yourself with tilemap.generate_step. _Since 0.17.0._

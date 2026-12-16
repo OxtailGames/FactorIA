@@ -2272,6 +2272,7 @@
     "tilemap.check_rules": "0.56.0",
     "tilemap.copy": "0.56.0",
     "tilemap.fill": "0.56.0",
+    "tilemap.from_map": "unreleased",
     "scene.import_map": "0.56.0",
     "tilemap.split_cells": "0.35.0",
     "tilemap.generate": "0.17.0",
