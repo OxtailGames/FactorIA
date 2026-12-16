@@ -262,8 +262,9 @@ private:
         // clearcoatRoughness, sheenColor rgb, sheenRoughness, anisotropy, anisotropyRotation, specular, ior, then the
         // transmission and the volume (M73.6b): transmission, thickness, attenuationColor rgb, attenuationDistance, then the
         // subsurface (M73.5, subsurface_of: strength, radius, colour rgb), then the hair (M82): hair, hairShift, hairSecondaryShift,
-        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of
-        std::array<float, 40> shading;
+        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of, then the leaf light (M111.2): leafTransmission,
+        // leafTransmissionColor rgb, leafBacklightFalloff
+        std::array<float, 45> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale

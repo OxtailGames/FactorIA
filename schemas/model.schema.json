@@ -504,6 +504,42 @@
             ],
             "description": "The hair shading of the standard material (hair cards, strands): two shifted highlights along the strand and a wrapped diffuse light. Written in the .glb as the material's extras. Absent or `strength` 0: off, the pixels of a material without it."
           },
+          "leaf": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "The light that passes through a two-sided leaf (foliage, grass): the sun and the local lights behind it light the side the camera sees, tinted by `color` and the albedo, and shadowed. Use it on a `doubleSided` material. Written in the .glb as the material's extras (factoriaLeaf), so a baked tree carries it; a MeshRenderer's leafTransmission fields override it. Absent or `transmission` 0: off, the pixels of a material without it. Not shown by the path tracer or the ray tracing kernels.",
+                "properties": {
+                  "transmission": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "0..1: how much of the light behind the leaf shows through it. 0 is off."
+                  },
+                  "color": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "number"
+                    },
+                    "description": "Linear [r, g, b] tint of the transmitted light, each 0..4, times the albedo. Default white (the albedo alone)."
+                  },
+                  "falloff": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 16,
+                    "description": "0..16: how fast the glow dies off when the camera does not look toward the light (the exponent of the cosine between the view ray and the light). 0 glows from every angle. Default 2."
+                  }
+                }
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "The light that passes through a two-sided leaf (foliage, grass): the sun and the local lights behind it light the side the camera sees, tinted by `color` and the albedo, and shadowed. Use it on a `doubleSided` material. Written in the .glb as the material's extras (factoriaLeaf), so a baked tree carries it; a MeshRenderer's leafTransmission fields override it. Absent or `transmission` 0: off, the pixels of a material without it. Not shown by the path tracer or the ray tracing kernels."
+          },
           "mapping": {
             "anyOf": [
               {

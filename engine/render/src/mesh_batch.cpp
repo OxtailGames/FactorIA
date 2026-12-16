@@ -54,9 +54,10 @@ auto material_key(const MeshItem& a, bool main = true) {
         r.sheenColor.g, r.sheenColor.b, r.sheenRoughness, r.anisotropy, r.anisotropyRotation, r.specular, r.ior,
         r.transmission, r.thickness, r.attenuationColor.r, r.attenuationColor.g, r.attenuationColor.b,
         r.attenuationDistance, r.hair, r.hairShift, r.hairSecondaryShift, r.hairSecondaryColor.r,
-        r.hairSecondaryColor.g, r.hairSecondaryColor.b, r.hairWrap, r.hairFlowMap, r.unlit, r.receiveShadows,
-        r.uvScale.x, r.uvScale.y, r.normalScale, layout_of(a.skinLayout, a.anim), a.material, a.paramsHash,
-        a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
+        r.hairSecondaryColor.g, r.hairSecondaryColor.b, r.hairWrap, r.hairFlowMap, r.leafTransmission,
+        r.leafTransmissionColor.r, r.leafTransmissionColor.g, r.leafTransmissionColor.b, r.leafBacklightFalloff,
+        r.unlit, r.receiveShadows, r.uvScale.x, r.uvScale.y, r.normalScale, layout_of(a.skinLayout, a.anim), a.material,
+        a.paramsHash, a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), decal_recv(r), subsurface_of(r),
         main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage, weather_response_of(r));
 }
@@ -85,7 +86,9 @@ auto order_key(const MeshItem& a) {
         order_float(r.attenuationColor.r), order_float(r.attenuationColor.g), order_float(r.attenuationColor.b),
         order_float(r.attenuationDistance), order_float(r.hair), order_float(r.hairShift),
         order_float(r.hairSecondaryShift), order_float(r.hairSecondaryColor.r), order_float(r.hairSecondaryColor.g),
-        order_float(r.hairSecondaryColor.b), order_float(r.hairWrap), r.hairFlowMap, r.unlit, r.receiveShadows,
+        order_float(r.hairSecondaryColor.b), order_float(r.hairWrap), r.hairFlowMap, order_float(r.leafTransmission),
+        order_float(r.leafTransmissionColor.r), order_float(r.leafTransmissionColor.g),
+        order_float(r.leafTransmissionColor.b), order_float(r.leafBacklightFalloff), r.unlit, r.receiveShadows,
         order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale),
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
@@ -350,6 +353,11 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
     x.shading[37] = order_float(r.hairWrap);
     x.shading[38] = r.hairFlowMap ? 1.0f : 0.0f;
     x.shading[39] = order_float(weather_response_of(r));
+    x.shading[40] = order_float(r.leafTransmission);
+    x.shading[41] = order_float(r.leafTransmissionColor.r);
+    x.shading[42] = order_float(r.leafTransmissionColor.g);
+    x.shading[43] = order_float(r.leafTransmissionColor.b);
+    x.shading[44] = order_float(r.leafBacklightFalloff);
     x.unlit = r.unlit;
     x.receiveShadows = r.receiveShadows;
     x.decalRecv = decal_recv(r);

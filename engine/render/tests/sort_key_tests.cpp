@@ -451,6 +451,12 @@ TEST_CASE(
         [](MeshRenderer& r) { r.hairSecondaryColor = Color{1.0f, 1.0f, 0.5f, 1.0f}; },
         [](MeshRenderer& r) { r.hairWrap = 0.8f; },
         [](MeshRenderer& r) { r.hairFlowMap = true; },
+        // M111.2: the light through leaves (strength, colour channels, falloff).
+        [](MeshRenderer& r) { r.leafTransmission = 0.5f; },
+        [](MeshRenderer& r) { r.leafTransmissionColor = Color{0.5f, 1.0f, 1.0f, 1.0f}; },
+        [](MeshRenderer& r) { r.leafTransmissionColor = Color{1.0f, 0.5f, 1.0f, 1.0f}; },
+        [](MeshRenderer& r) { r.leafTransmissionColor = Color{1.0f, 1.0f, 0.5f, 1.0f}; },
+        [](MeshRenderer& r) { r.leafBacklightFalloff = 5.0f; },
         // M109: the wet, snowy and puddled look of the mesh (fa_weather is scaled per draw).
         [](MeshRenderer& r) { r.weatherResponse = 0.5f; },
         [](MeshRenderer& r) { r.weatherResponse = 0.0f; },

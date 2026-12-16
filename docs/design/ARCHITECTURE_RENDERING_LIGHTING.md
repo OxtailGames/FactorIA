@@ -248,6 +248,19 @@ because the standard mesh has no free unit (GLES3 and D3D11 budgets). Tests: `ma
 bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material_layers.cpp` (the extras round trip),
 `sort_key_tests.cpp` (the fields are part of the batch and sort keys).
 
+**The light through leaves (M111.2).** The same path as the hair, with two more vec4 after `fa_layers_f` in
+`fa_mesh_fs_params` (and its copy): `fa_leaf_a` = transmission, falloff; `fa_leaf_b` = colour rgb.
+`MaterialLayers::leafTransmission`, `leafTransmissionColor`, `leafBacklightFalloff` (glTF `extras.factoriaLeaf`, the model
+document's material `leaf`), the MeshRenderer fields and the batch and sort keys (`Rest::shading` is 45 floats) follow the
+hair's. `fill_layers` writes zero when the graphics preset's `vegetationQuality` is below `full`. In `fa_light_loop`
+(`light_loop.glsl`, the non-custom, non-SSS branch) a surface with `fa_leaf_a.x > 0` flips the normal handed to
+`fa_light_shadowed` (`fa_leaf_shadow_normal`) when a directional, point or spot light is behind the geometric normal, so the
+shadow lookup starts on the side the light reaches first, and adds `albedo * leafColor * lightColor * attenuation * shadow *
+transmission * clamp(-n.l) * pow(clamp(v.-l), falloff)`. It is one `fa_light_shadowed` call (no second contact-shadow loop, no
+sampler, no texelFetch loop beyond the existing one); the prepass and the shadow programs do not include it. Custom materials
+and the subsurface branch do not get it. Tests: `material_layers_tests.cpp` ("leaf": off is bit-identical, a back-lit ball is brighter,
+the preset gate), `test_material_layers.cpp`, `test_mesh_store.cpp`, `sort_key_tests.cpp`, `graphics_preset_tests.cpp`.
+
 **Cutouts of the standard material (M82, `alphaMode` "clip").** `MeshMaterial::clip` / `alphaCutoff` (glTF `MASK` /
 `alphaCutoff`, `mesh_material_from_json`, `gltf_mesh.cpp`, the .glb writer, the model documents) become
 `SubMesh::alphaClip` / `alphaCutoff`. The standard programs have no `discard` (early depth test kept); a second compiled

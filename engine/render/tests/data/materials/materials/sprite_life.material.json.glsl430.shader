@@ -1,6 +1,6 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.63.0",
+  "engine": "0.66.0",
   "template": "f78722a69f0cd603ead2cf49f01dae5492ac6ea0d7c99a1cfbcdc1394eb0a5a7",
   "slang": "glsl430",
   "params": [],

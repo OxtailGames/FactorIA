@@ -3895,8 +3895,9 @@ void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& par
 // when that is not at its default (a MeshRenderer field at its default leaves the model's value). Colours: the glTF ones are
 // linear values, the MeshRenderer's go through to_scene like its other colours. A MeshRenderer value outside its range is
 // clamped by the shader's own limits (the doc strings give the ranges); NaN counts as the default.
+// `leafLight` is whether the graphics preset lets a leaf transmit light (vegetationQuality full).
 static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, const SubMesh& part, bool error,
-                        bool linear) {
+                        bool linear, bool leafLight) {
     auto num = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
     const MaterialLayers& g = part.layers;
     static const MeshRenderer defaults;
@@ -3908,6 +3909,9 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
           hairWrap = defaults.hairWrap;
     float hairColor[3] = {1, 1, 1};
     bool hairFlow = false;
+    // The light through leaves (M111.2): off (0) on a material in error, under a lower vegetationQuality and on a mesh that has none.
+    float leafT = 0, leafFalloff = defaults.leafBacklightFalloff;
+    float leafColor[3] = {1, 1, 1};
     if (!error) {
         auto pick = [&](float m, float def, float fromModel) { return (num(m, def) != def) ? num(m, def) : fromModel; };
         coat = std::clamp(pick(mr.clearcoat, defaults.clearcoat, g.clearcoat), 0.0f, 1.0f);
@@ -3942,6 +3946,19 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
         hairColor[2] = mrHairColor ? hc.b : g.hairSecondaryColor[2];
         for (float& c : hairColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
         hairFlow = mr.hairFlowMap || g.hairFlowMap;
+        if (leafLight) {
+            leafT = std::clamp(pick(mr.leafTransmission, defaults.leafTransmission, g.leafTransmission), 0.0f, 1.0f);
+            leafFalloff = std::clamp(
+                pick(mr.leafBacklightFalloff, defaults.leafBacklightFalloff, g.leafBacklightFalloff), 0.0f, 16.0f);
+            const bool mrLeafColor = mr.leafTransmissionColor.r != defaults.leafTransmissionColor.r ||
+                                     mr.leafTransmissionColor.g != defaults.leafTransmissionColor.g ||
+                                     mr.leafTransmissionColor.b != defaults.leafTransmissionColor.b;
+            const Color lc = to_scene(mr.leafTransmissionColor, linear);
+            leafColor[0] = mrLeafColor ? lc.r : g.leafTransmissionColor[0];
+            leafColor[1] = mrLeafColor ? lc.g : g.leafTransmissionColor[1];
+            leafColor[2] = mrLeafColor ? lc.b : g.leafTransmissionColor[2];
+            for (float& c : leafColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
+        }
         // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
         const PartTransmission pt = resolve_part_transmission(mr, part, linear);
         ior = pt.ior;
@@ -3976,6 +3993,12 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     fu.fa_layers_e[3] = hairWrap;
     for (int i = 0; i < 3; ++i) fu.fa_layers_f[i] = hairColor[i];
     fu.fa_layers_f[3] = hairFlow ? 1.0f : 0.0f;
+    fu.fa_leaf_a[0] = leafT;
+    fu.fa_leaf_a[1] = leafFalloff;
+    fu.fa_leaf_a[2] = 0.0f;
+    fu.fa_leaf_a[3] = 0.0f;
+    for (int i = 0; i < 3; ++i) fu.fa_leaf_b[i] = leafColor[i];
+    fu.fa_leaf_b[3] = 0.0f;
 }
 
 // The reflection part of the fragment parameters (mesh_common.glsl fa_atlas, fa_rpa_*, fa_rpb_*; docs/design/ARCHITECTURE_PROBES.md,
@@ -4126,7 +4149,8 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     fu.fa_maps[3] = float(d.tex->tex_fix(linear, true) + 4 * d.emissive->tex_fix(linear, true) +
                           16 * (d.normal ? d.normal->tex_fix(linear, false) : 0) + 64 * d.mr->tex_fix(linear, false) +
                           256 * d.occlusion->tex_fix(linear, false));
-    fill_layers(fu, mr, part, d.error, linear);
+    fill_layers(fu, mr, part, d.error, linear,
+                !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);
     // A transmissive draw (M73.6b) reads the refraction atlas at the screen slot, or, with no atlas this frame, is a plain blend (the
     // shader tells them by fa_tr_a.w). An unlit surface or one that draws a full shader transmits nothing.
     if (unlit || (d.mat && d.mat->full) || fu.fa_tr_a[0] <= 0.0f) {
