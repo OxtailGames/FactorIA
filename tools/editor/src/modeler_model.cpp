@@ -615,6 +615,40 @@ Json ModelerModel::variants_args(int count, std::uint64_t seed, const std::vecto
     return a;
 }
 
+// ---- New tree -----------------------------------------------------------------------------------------------------------------------
+
+const std::vector<std::string>& modeler_tree_presets() {
+    static const std::vector<std::string> presets = {"oak", "conifer", "palm", "bush", "dead", "grass"};
+    return presets;
+}
+
+std::int64_t modeler_dice_seed(Rng& rng) { return rng.range_int(0, 9999); }
+
+std::string modeler_free_tree_path(const std::string& projectDir, const std::string& preset) {
+    auto taken = [&](const std::string& rel) {
+        std::error_code ec;
+        return stdfs::exists(fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel), ec);
+    };
+    for (int n = 1; n < 10000; ++n) {
+        const std::string name = n == 1 ? preset : preset + "_" + std::to_string(n);
+        const std::string doc = "assets/models/" + name + ".model.json";
+        if (!taken(doc) && !taken("assets/models/" + name + ".glb") &&
+            !taken("assets/textures/" + name + "_bark.png") && !taken("assets/textures/" + name + "_leaf.png"))
+            return doc;
+    }
+    return "assets/models/" + preset +
+           "_10000.model.json";  // never reached in a real project: tree.create then says what exists
+}
+
+Json modeler_tree_args(const std::string& path, const ModelerTreeRequest& req) {
+    Json a = Json::object({{"path", path},
+                           {"preset", req.preset},
+                           {"seed", std::clamp<std::int64_t>(req.seed, 0, 2147483647)},
+                           {"impostor", req.impostor}});
+    if (req.height > 0) a["height"] = std::clamp(req.height, 0.05, 100.0);
+    return a;
+}
+
 // ---- the live overlay --------------------------------------------------------------------------------------------------------------
 
 void ModelerModel::set_live(const std::string& pointer, const Json& values) {

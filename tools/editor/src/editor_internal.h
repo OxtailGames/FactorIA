@@ -1071,6 +1071,12 @@ public:
     void draw_modeler_panel();
     void draw_modeler_toolbar(ModelerModel& m);
     void draw_modeler_tree(ModelerModel& m);
+    // The "New tree" row (modeler_panel.cpp): preset, seed with its dice, height, impostor and Create, which runs tree.create in a child
+    // factoria (its bake takes seconds, and the editor never waits) and opens the document it made.
+    void draw_modeler_new_tree(ModelerModel& m);
+    void modeler_start_tree();
+    void modeler_poll_tree();    // every frame: tree.create finished -> the new document opens in the panel
+    void modeler_cancel_tree();  // project switch, autotest section: kills the child and forgets the run
     void draw_modeler_viewport(ModelerModel& m);
     void draw_modeler_params(ModelerModel& m);
     // Knobs (modeler_knobs_panel.cpp): one widget per knob (the drag shows in the view, letting go writes the knob's default), "+ Knob",
@@ -1101,6 +1107,7 @@ public:
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
+    ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
     // View modes and "Model compare" (modeler_before_after_panel.cpp; View > Model compare, or the Model panel's "Compare with exported

@@ -13,6 +13,13 @@ document is evaluated again on a worker thread (the last request wins) and the p
 again by itself when it changes on disk and no gesture is running; the undo steps stay.
 
 - **Toolbar.** The document (a menu of the project's `*.model.json`), **Save**, **Overwrite** (bake over a `.glb` no document made; off by default), **Reload**.
+- **New tree.** A row under the toolbar, there also while no document is open: a preset combo (oak, conifer, palm, bush, dead, grass), **seed** with a **Dice** button (the next seed
+  of the editor's own repeatable generator, 0 to 9999: never `rand()` and never a clock), **height m** (0.05 to 100; 0 leaves it to the preset) and **Impostor** (also bakes the impostor
+  atlas, which takes longer). **Create** runs `tree.create` in a child `factoria` (the editor never waits for the bake; **Cancel** and the seconds elapsed show while it runs) into a new
+  `assets/models/<preset>.model.json`, adding `_2`, `_3`... when that name, its `.glb` or its bark and leaf textures already exist, so it never replaces a file. When it finishes the
+  document opens in the panel: its `seed`, `height`, `trunkRadius`, `detail`, `leafSize` and `leafDensity` knobs are the sliders of the Knobs section, and Save bakes it again after a
+  change. The command's message shows under the row when it is refused (no `factoria` next to the editor, a folder that cannot be written, ...). Creating files is not an undo step
+  (like Make variants): the files stay until you delete them. The row is greyed out while the game plays or a run is going; in a narrow window it wraps onto a second line.
 - **Operation tree.** Every node in document order, indented by depth, with a checkbox for `enabled` (off leaves the node and what is below it out of the
   model). Picking a node highlights its part in the viewport and lists its parameters. **Add** (an operation of the catalog) adds a node into the picked group
   or modifier, else at the end of the top level; **Remove** takes the picked node out. The part list under the tree picks a part directly; the viewport does

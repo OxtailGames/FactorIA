@@ -194,6 +194,10 @@ the background and lists the numbers next to the difference picture ([EDITOR_ANI
 View > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and
 uses the commands above, so what it writes is what the Console, an AI or a script would write:
 
+- **New tree**: a row under the toolbar (preset, seed with a dice, height, impostor, **Create**) that runs `tree.create` into a new
+  `assets/models/<preset>.model.json` (a number is added to the name when it is taken, nothing is replaced) in a child `factoria`, and
+  opens the document it made: its knobs (`seed`, `height`, `trunkRadius`, `detail`, `leafSize`, `leafDensity`) are the sliders. A refusal
+  shows the command's message under the row.
 - **The operation tree**, in document order, with a checkbox per node (`enabled`), Add (the catalog's operations, into the
   selected group or modifier, or at the top level) and Remove. Picking a node highlights the part it belongs to in the viewport.
 - **The viewport**: the evaluated mesh drawn by the same software renderer as `model.preview` (drag to turn, wheel to zoom;

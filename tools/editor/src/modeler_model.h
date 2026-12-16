@@ -24,6 +24,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/json.h"
+#include "fa/core/math.h"
 #include "fa/scene/model_doc.h"
 #include "fa/tooling/model_view.h"
 #include "image_model.h"
@@ -257,5 +258,23 @@ private:
         bool valid = false;
     } running_;
 };
+
+// ---- "New tree" (docs/modeling/MODELING_SHAPES.md, "Trees"): the arguments of tree.create the panel's row builds ---------------------------
+// The kinds of plant tree.create makes, in the order its doc string lists them.
+const std::vector<std::string>& modeler_tree_presets();
+struct ModelerTreeRequest {
+    std::string preset = "oak";
+    std::int64_t seed = 1;  // 0 to 2147483647
+    double height = 0;      // metres; 0 = the preset's own height (left out of the arguments)
+    bool impostor = false;  // also bake the impostor atlas
+};
+// The next seed of the dice button: a long repeatable chain from the editor's own PCG32 (never rand(), never a clock), from 0 to 9999 so the
+// seed knob's slider stays usable.
+std::int64_t modeler_dice_seed(Rng& rng);
+// A project-relative path under assets/models/ named after the preset (oak.model.json, oak_2.model.json...) of which no file tree.create would
+// write (the document, its two textures, the baked .glb) is there yet: the Create button never replaces anything.
+std::string modeler_free_tree_path(const std::string& projectDir, const std::string& preset);
+// The arguments of tree.create for `path`; the seed and the height are clamped to what the command accepts.
+Json modeler_tree_args(const std::string& path, const ModelerTreeRequest& req);
 
 }  // namespace fa::editor
