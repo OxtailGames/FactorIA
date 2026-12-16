@@ -2019,6 +2019,10 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         sv.linear = fr.linear;
         sv.time = double(fr.time);
         sv.serial = frameSerial;
+        if (qualityOn) {  // the graphics preset: the share of the layers and what the wind does to them (Off = no layers)
+            sv.layerScale = quality.shellLayers;
+            sv.vegetation = quality.vegetationQuality;
+        }
         shells.gather(sv, meshes, meshBlended);
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)
@@ -2816,12 +2820,22 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
     bool clipped = false;
     // One run of palettes per visible skinned item, the skins of its Animator one after the other (skin s at skin_texel_offset from the first:
     // the instance carries the first, the part adds its skin's offset, fa_skin_info.x), all of them or none.
+    // The layers of a Shells component (M111.5b) are copies of their entity's item with the same Animator: they read the run the first of them
+    // wrote (an entity's items share its palettes), so 64 layers do not copy the palette 64 times.
+    std::unordered_map<std::uint64_t, int> runOfEntity;
     for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
         const MeshItem& mi = ctx.opaque[i];
         if (!mi.visible || !mi.anim) continue;
         bool skinned = false;
         for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
         if (!skinned) continue;
+        if (mi.shell) {
+            const auto shared = runOfEntity.find(std::uint64_t(mi.entity.bits()));
+            if (shared != runOfEntity.end()) {
+                ctx.prevPalBase[prev_palette_key(i)] = shared->second;
+                continue;
+            }
+        }
         // Only the skins up to the last one a part of the mesh uses (the importer can add tens of rigid skins to a character: the ones past
         // it take no texels). The palettes keep the offsets of the current image (skin_texel_offset), so an unused skin before a used one still
         // has its place.
@@ -2844,6 +2858,7 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
             offset += skin_palette_texels(palette_of(*mi.anim, skin).size());
         }
         ctx.prevPalBase[prev_palette_key(i)] = int(first);
+        runOfEntity.emplace(std::uint64_t(mi.entity.bits()), int(first));
     }
     if (clipped && !warnedPrevPalette) {
         warnedPrevPalette = true;

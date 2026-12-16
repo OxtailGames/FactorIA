@@ -5,8 +5,9 @@
 // layer's share of the height. All the layers of an entity are one instanced draw (they differ only in that float).
 //
 // The material is the same route as the impostor cards (renderer_impostor.h): an in-memory MaterialAsset with the programs of a built-in
-// shader and one vec4 of instance data. Because the copies are items of the entity's own mesh, a skinned or morphing entity can carry them
-// the same way later (they keep the item's Animator); today only static meshes get layers.
+// shader and one vec4 of instance data. Because the copies are items of the entity's own mesh, a skinned entity carries them the same way
+// (M111.5b: they keep the item's Animator, so every pass poses them with its palette, and the prepass reads the palette of the frame before
+// for the motion vectors); an entity that blends morph targets gets none yet.
 #pragma once
 
 #include <cstdint>
@@ -50,7 +51,10 @@ public:
         bool linear = false;       // the scene is linear: the colours of the component are converted
         double time = 0.0;         // World::time(): the clock of the wind
         std::uint64_t serial = 0;  // Renderer::Impl::frameSerial
-        float layerScale = 1.0f;   // the share of the layers the quality asks for (1 = as authored)
+        float layerScale =
+            1.0f;  // the share of the layers the quality asks for (1 = as authored): QualityLimits::shellLayers
+        // QualityLimits::vegetationQuality: Off draws no layers at all, Cheap moves the coat with the whole wind only, Full adds the swing and the flutter.
+        VegetationQuality vegetation = VegetationQuality::Full;
     };
     struct Counts {
         int entities = 0;  // entities that got layers
@@ -76,14 +80,14 @@ private:
         std::uint64_t copiedAt = ~std::uint64_t(0);  // the frame serial `mr` was made in
         std::uint64_t seen = 0;
         std::size_t paramsHash = 0;
-        bool skinWarned = false;
+        bool morphWarned = false;
     };
     MaterialAsset* material(gpu::Device& device);
 
     std::map<std::pair<const void*, std::uint64_t>, std::unique_ptr<Entry>> entries_;  // by (world, Entity::bits())
     std::uint64_t pruned_ = ~std::uint64_t(0);
     std::unique_ptr<MaterialAsset> material_;
-    gpu::Shader shaders_[3]{};
+    gpu::Shader shaders_[6]{};  // shells, shells_skin, shadow, shadow_skin, prepass, prepass_skin
     gpu::Device* device_ = nullptr;
     int matState_ = 0;  // 0 = not tried, 1 = built, -1 = failed (said once)
     int lastLayers_ = 0;

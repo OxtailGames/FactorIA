@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.66.0",
-  "template": "8863a235add28d5f05c18cb13733dfdad20a3f42c15cc8a13b45dde2bcba6b09",
+  "template": "fe720674ed3fb98b9946c479c6b7678230b7145f3e67c86e8f16e6d7824cd61c",
   "slang": "metal_macos",
   "params": [
     "offset"

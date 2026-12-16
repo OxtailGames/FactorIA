@@ -35,9 +35,10 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
     return out;
 }
 
-// The tip of a strand leans this many metres for every m/s of the scene's wind (Shells.sceneWind 1), and never more than this share of the height.
-constexpr float kWindLeanPerMetreSecond = 0.02f;
+// The tip of a strand leans at most this share of the height in the scene's wind (shaders/shells.glsl: 0.02 m per m/s, capped at it), and the swing
+// and the flutter of the top level add up to this share of (the lean + the breeze) beyond it.
 constexpr float kWindLeanMaxShare = 0.6f;
+constexpr float kWindSwingShare = 0.35f + 0.1f * 1.12f;
 
 float finite_in(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
@@ -81,12 +82,19 @@ void ShellsRenderer::destroy() {
 MaterialAsset* ShellsRenderer::material(gpu::Device& device) {
     if (matState_ != 0) return matState_ > 0 ? material_.get() : nullptr;
     device_ = &device;
-    const gpu::ShaderDesc descs[3] = {gpu::generated_shader_desc(device, shells_shells_shader_desc),
+    // In the order of kProgMesh .. kProgPrepassSkin: the plain program and its skinned twin of the colour, the shadow and the prepass passes.
+    const gpu::ShaderDesc descs[6] = {gpu::generated_shader_desc(device, shells_shells_shader_desc),
+                                      gpu::generated_shader_desc(device, shells_shells_skin_shader_desc),
                                       gpu::generated_shader_desc(device, shells_shadow_shader_desc),
-                                      gpu::generated_shader_desc(device, shells_prepass_shader_desc)};
-    const char* labels[3] = {"shells_shells", "shells_shadow", "shells_prepass"};
+                                      gpu::generated_shader_desc(device, shells_shadow_skin_shader_desc),
+                                      gpu::generated_shader_desc(device, shells_prepass_shader_desc),
+                                      gpu::generated_shader_desc(device, shells_prepass_skin_shader_desc)};
+    const char* labels[6] = {"shells_shells",      "shells_shells_skin", "shells_shadow",
+                             "shells_shadow_skin", "shells_prepass",     "shells_prepass_skin"};
+    static_assert(kProgMesh + 1 == kProgMeshSkin && kProgShadow + 1 == kProgShadowSkin &&
+                  kProgPrepass + 1 == kProgPrepassSkin);
     bool ok = true;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 6; ++i) {
         shaders_[i] = make_shader(device, descs[i], labels[i]);
         ok = ok && shaders_[i].id && device.state(shaders_[i]) == gpu::ResourceState::Valid;
     }
@@ -116,8 +124,11 @@ MaterialAsset* ShellsRenderer::material(gpu::Device& device) {
         m->params.push_back(std::move(p));
     }
     m->programs[kProgMesh] = program_slots(shaders_[0], descs[0]);
-    m->programs[kProgShadow] = program_slots(shaders_[1], descs[1]);
-    m->programs[kProgPrepass] = program_slots(shaders_[2], descs[2]);
+    m->programs[kProgMeshSkin] = program_slots(shaders_[1], descs[1]);
+    m->programs[kProgShadow] = program_slots(shaders_[2], descs[2]);
+    m->programs[kProgShadowSkin] = program_slots(shaders_[3], descs[3]);
+    m->programs[kProgPrepass] = program_slots(shaders_[4], descs[4]);
+    m->programs[kProgPrepassSkin] = program_slots(shaders_[5], descs[5]);
     m->generation = 1;
     m->ok = true;
     material_ = std::move(m);
@@ -140,10 +151,14 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
                 ++it;
         }
     }
-    if (!world.any<Shells>() || !view.device) return counts;
+    // vegetationQuality off: no layers at all (the entities keep their own mesh).
+    if (!world.any<Shells>() || !view.device || view.vegetation == VegetationQuality::Off) return counts;
     MaterialAsset* mat = material(*view.device);
     if (!mat) return counts;
 
+    // The wind level the shader works at: 1 = the whole coat leans (vegetationQuality cheap), 2 = also the swing and the flutter of the tips.
+    const float windLevel = view.vegetation == VegetationQuality::Full ? 2.0f : 1.0f;
+    const bool windy = !scene_wind_field(world.settings(), view.time).calm();
     const std::size_t n0 = meshes.size();
     std::vector<MeshItem> made;
     int budget = kShellsMaxItems;
@@ -158,13 +173,13 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
         if (!slot) slot = std::make_unique<Entry>();
         Entry& en = *slot;
         en.seen = view.serial;
-        if (base.anim || base.morph || base.morphW) {
-            if (!en.skinWarned) {
-                en.skinWarned = true;
+        if (base.morph) {  // a part that blends morph targets: the layers would stay in the base shape
+            if (!en.morphWarned) {
+                en.morphWarned = true;
                 FA_WARN("render",
-                        "Shells on '{}' draws no layers: the mesh is skinned or blends morph targets, and Shells works "
-                        "on static meshes only (the mesh itself is drawn as ever). Hint: use Shells on a MeshRenderer "
-                        "with no Animator and no MorphWeights.",
+                        "Shells on '{}' draws no layers: the mesh blends morph targets, and Shells works on static and "
+                        "skinned meshes only (the mesh itself is drawn as ever). Hint: use Shells on a MeshRenderer "
+                        "with no MorphWeights, or set every weight to 0.",
                         world.id_of(base.entity));
             }
             continue;
@@ -195,18 +210,9 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
         const float curl = finite_in(sh->curl, 0.0f, 1.0f, 0.0f);
         const float breeze = finite_in(sh->windStrength, 0.0f, 2.0f, 0.0f);
         const float sceneWind = finite_in(sh->sceneWind, 0.0f, 4.0f, 0.0f);
-        Vec3 lean{};
-        if (sceneWind > 0.0f) {
-            Vec3 w = scene_wind_at(world.settings(), model.transform_point({0, 0, 0}), view.time);
-            w.y = 0.0f;
-            lean = w * (kWindLeanPerMetreSecond * sceneWind);
-            const float cap = kWindLeanMaxShare * height;
-            const float len = length(lean);
-            if (!std::isfinite(len))
-                lean = {};
-            else if (len > cap)
-                lean = lean * (cap / len);
-        }
+        // The scene's wind is read on the GPU (shaders/shells.glsl: the same gusts as the plants), so the block holds only how much of it counts and the
+        // level; the layers of an entity stay one batch while nothing about the component changes.
+        const float windLean = windy ? sceneWind : 0.0f;
         const Color root = to_scene(sh->rootColor, view.linear);
         const Color tip = to_scene(sh->tipColor, view.linear);
         Block b;
@@ -214,11 +220,13 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
                                   {tip.r, tip.g, tip.b, finite_in(sh->thickness, 0.05f, 1.0f, 0.6f)},
                                   {gravity.x, gravity.y, gravity.z, finite_in(sh->density, 1.0f, 4000.0f, 120.0f)},
                                   {float(sh->noise % 65536), curl, breeze, 0.0f},
-                                  {lean.x, lean.y, lean.z, 0.0f}};
+                                  {sceneWind, windLevel, 0.0f, 0.0f}};
         std::memcpy(b.v, rows, sizeof(rows));
 
         // Where the raised strands can reach, in model space, to cull with.
-        const float reach = height + length(gravity) + breeze * 1.5f + length(lean) + curl * height * 0.35f;
+        const float leanBound = windLean > 0.0f ? kWindLeanMaxShare * height : 0.0f;
+        const float swing = windLevel > 1.5f ? kWindSwingShare * (leanBound + breeze) : 0.0f;
+        const float reach = height + length(gravity) + breeze * 1.5f + leanBound + swing + curl * height * 0.35f;
         const float grow = reach / sc;
         const Vec3 lo = base.bmin - Vec3{grow, grow, grow};
         const Vec3 hi = base.bmax + Vec3{grow, grow, grow};
@@ -252,7 +260,11 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
         it.casts = false;
         it.bmin = lo;
         it.bmax = hi;
+        const Vec3 origin = model.transform_point({0, 0, 0});  // where the gusts of the wind are read
         it.terrainNode = {};
+        it.terrainNode[1] = origin.x;
+        it.terrainNode[2] = origin.y;
+        it.terrainNode[3] = origin.z;
         for (int k = 0; k < n; ++k) {
             it.terrainNode[0] = float(k + 1) / float(n);
             made.push_back(it);
