@@ -8,8 +8,11 @@
 #include <numeric>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/core/log.h"
+#include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
 #include "occlusion.h"
@@ -19,7 +22,9 @@ namespace fa::render {
 
 namespace {
 
-constexpr std::size_t kMaxMeshes = 16;    // Foliage.meshes, kMaxScatterMeshes
+constexpr std::size_t kMaxMeshes = 16;  // Foliage.meshes, kMaxScatterMeshes
+constexpr std::size_t kMaxPushers =
+    8;  // the actors that push the plants of a Foliage at once (the nearest to the camera)
 constexpr std::uint64_t kStatEvery = 30;  // frames between two looks at the instances file's size and time
 
 // True when the whole box (local space, carried by `m` = viewProj * model) is inside the clip volume: its instances need no test of their own.
@@ -144,6 +149,7 @@ void FoliageRenderer::adopt(Entry& en, const std::string& entityId) {
     en.keptDensity = -1.0f;
     if (load->data) {
         en.data = std::move(load->data);
+        ++en.dataGen;
         en.failed = false;
         en.warned.clear();
         return;
@@ -158,6 +164,62 @@ void FoliageRenderer::adopt(Entry& en, const std::string& entityId) {
         en.warned = said;
         FA_WARN("render", "Foliage.instances on '{}': {} Nothing is drawn for it until the file is fixed.", entityId,
                 said);
+    }
+}
+
+// Reads Foliage.windMask into the entry: when the path changes at once, when the file's size or time changes at the next look (every
+// kStatEvery frames, like the instances file). A picture is at most kFoliageWindMaskMaxSide pixels a side (1 MB), so reading it here costs
+// next to nothing; a missing or bad one is said once and leaves the full wind.
+void FoliageRenderer::update_mask(Entry& en, const std::string& entityId, const std::string& path,
+                                  std::uint64_t serial) {
+    if (path.empty()) {
+        if (!en.maskFile.empty() || !en.maskPixels.empty()) {
+            en.maskFile.clear();
+            en.maskPixels.clear();
+            en.maskW = en.maskH = 0;
+            en.maskWarned.clear();
+            ++en.maskGen;
+        }
+        return;
+    }
+    bool read = en.maskFile != path;
+    if (!read && serial >= en.maskChecked + kStatEvery) {
+        en.maskChecked = serial;
+        read = fs::modified_time(path) != en.maskTime || fs::file_size(path) != en.maskSize;
+    }
+    if (!read) return;
+    en.maskFile = path;
+    en.maskChecked = serial;
+    en.maskTime = fs::modified_time(path);
+    en.maskSize = fs::file_size(path);
+    en.maskPixels.clear();
+    en.maskW = en.maskH = 0;
+    ++en.maskGen;
+    std::string error;
+    auto bytes = fs::read_bytes(path);
+    if (!bytes.ok()) {
+        error = bytes.error().message;
+    } else if (auto size = image_size(bytes->data(), bytes->size()); !size.ok()) {
+        error = size.error().message;
+    } else if (size->width > kFoliageWindMaskMaxSide || size->height > kFoliageWindMaskMaxSide) {
+        error = std::format("it is {} x {} pixels, more than the {} x {} of a wind mask", size->width, size->height,
+                            kFoliageWindMaskMaxSide, kFoliageWindMaskMaxSide);
+    } else if (auto img = decode_image(bytes->data(), bytes->size(), {}, path); !img.ok()) {
+        error = img.error().message;
+    } else {
+        en.maskW = img->width;
+        en.maskH = img->height;
+        en.maskPixels.resize(std::size_t(img->width) * std::size_t(img->height));
+        for (std::size_t i = 0; i < en.maskPixels.size(); ++i)
+            en.maskPixels[i] = img->rgba[i * 4];  // the red channel of a grey picture
+        en.maskWarned.clear();
+        return;
+    }
+    en.maskTime = -1;  // not read: look again at the next check (a file another program still has open)
+    if (error != en.maskWarned) {
+        en.maskWarned = error;
+        FA_WARN("render", "Foliage.windMask on '{}': {} The plants get the full wind until the file is fixed.",
+                entityId, error);
     }
 }
 
@@ -212,10 +274,33 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         float gpuReach =
             0;  // the farthest the GPU wind moves a vertex of a mesh with the wind channel, metres (0 = none has it)
         WindField windField;
+        const std::uint8_t* calm = nullptr;  // the wind mask's byte of every instance of `data` (null = the full wind)
+        float pushRadius = 0, pushStrength = 0;  // Foliage.pushRadius / pushStrength while an actor can push (else 0)
+        std::vector<Vec3> actors;                // the world places of those actors
         std::uint32_t below = 0;
         bool castShadows = false;
     };
     std::vector<Job> fields;
+    // The actors of each push tag ("" = the CharacterController3D ones), found once per call: the 8 nearest to the camera push (kMaxPushers).
+    std::map<std::string, std::vector<Vec3>> pushers;
+    const auto actors_of = [&](const std::string& tag) -> const std::vector<Vec3>& {
+        auto [it, fresh] = pushers.try_emplace(tag);
+        if (!fresh) return it->second;
+        std::vector<Vec3> found;
+        const auto take = [&](Entity a) {
+            if (entity_active_in_scope(world, view.scopeRoot, a)) found.push_back(world.world_position(a));
+        };
+        if (tag.empty())
+            world.each<CharacterController3D>([&](Entity a, CharacterController3D&) { take(a); });
+        else
+            for (Entity a : world.find_by_tag(tag)) take(a);
+        std::stable_sort(found.begin(), found.end(), [&](const Vec3& l, const Vec3& r) {
+            return length(l - view.camera) < length(r - view.camera);
+        });
+        if (found.size() > kMaxPushers) found.resize(kMaxPushers);
+        it->second = std::move(found);
+        return it->second;
+    };
 
     world.each<Foliage>([&](Entity e, Foliage& f) {
         if (!entity_active_in_scope(world, view.scopeRoot, e)) return;
@@ -312,6 +397,19 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         }
         if (!en.data || en.file != file) return;
         const FoliageChunks& data = *en.data;
+        update_mask(en, id, f.windMask.empty() ? std::string() : fs::normalize(f.windMask), view.serial);
+        if (en.factorMaskGen != en.maskGen ||
+            en.factorDataGen != en.dataGen) {  // the wind of every instance, from the mask, once per load
+            en.factorMaskGen = en.maskGen;
+            en.factorDataGen = en.dataGen;
+            en.windFactor.clear();
+            if (!en.maskPixels.empty()) {
+                en.windFactor.resize(data.items.size());
+                for (std::size_t i = 0; i < data.items.size(); ++i)
+                    en.windFactor[i] = foliage_wind_mask_at(en.maskPixels.data(), en.maskW, en.maskH,
+                                                            data.items[i].position.x, data.items[i].position.z);
+            }
+        }
         const float density = (std::isfinite(f.density) ? std::clamp(f.density, 0.0f, 1.0f) : 0.0f) *
                               std::clamp(view.density, 0.0f, 1.0f);
         if (en.keptDensity != density || en.kept.size() != data.chunks.size()) {
@@ -344,6 +442,15 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 job.sceneWind = std::min(f.sceneWind, 4.0f);
                 job.windField = field;
                 job.sceneReach = foliage_wind_reach(length(field.wind) * (1.0f + field.gust) * job.sceneWind);
+            }
+        }
+        if (windOn && !en.windFactor.empty()) job.calm = en.windFactor.data();
+        if (windOn && std::isfinite(f.pushRadius) && std::isfinite(f.pushStrength) && f.pushRadius > 0.0f &&
+            f.pushStrength > 0.0f) {
+            job.actors = actors_of(f.pushTag);
+            if (!job.actors.empty()) {
+                job.pushRadius = std::min(f.pushRadius, 20.0f);
+                job.pushStrength = std::min(f.pushStrength, 2.0f);
             }
         }
         const float distScale = std::isfinite(view.distance) ? std::clamp(view.distance, 0.05f, 1.0f) : 1.0f;
@@ -390,7 +497,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 counts.culled += int(kept);
                 continue;
             }
-            const float infl = radius * ch.maxScale + windLocal;
+            const float infl = radius * ch.maxScale * (1.0f + job.pushStrength) + windLocal;
             const Vec3 lo = ch.lo - Vec3{infl, infl, infl}, hi = ch.hi + Vec3{infl, infl, infl};
             Cand c;
             c.dist = dmin;
@@ -525,6 +632,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 if (!gr.blended && gr.item.mesh)
                     gr.blended = mesh_is_blended(en.mrs[mr_index(g)], *gr.item.mesh, nullptr) ? 1 : 2;
                 Mat4 m = local;
+                const float calm = job.calm ? float(job.calm[ch.first + k]) * (1.0f / 255.0f)
+                                            : 1.0f;  // the share of the wind at its place (M111.2c)
                 // A mesh with the wind channel is moved by the GPU (its MeshRenderer carries the wind values): no shear, and its box grows by
                 // the reach of the wind so that the culling and the shadow maps see where the plant goes.
                 const bool onGpu = gr.item.mesh && gr.item.mesh->hasWind;
@@ -546,8 +655,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                         dx += wx;
                         dz += wz;
                     }
-                    dx *= 1.0f - job.stiffness;
-                    dz *= 1.0f - job.stiffness;
+                    dx *= (1.0f - job.stiffness) * calm;
+                    dz *= (1.0f - job.stiffness) * calm;
                     const float h = std::max(gr.item.bmax.y, 0.05f) * length(Vec3{m.at(1, 0), m.at(1, 1), m.at(1, 2)});
                     if (h > 1e-6f) {  // the top moves by (dx, dz): a shear that grows with the height above the origin
                         const float kx = dx / h, kz = dz / h;
@@ -555,6 +664,28 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                             m.at(col, 0) += kx * m.at(col, 1);
                             m.at(col, 2) += kz * m.at(col, 1);
                         }
+                    }
+                }
+                // Plants that step aside (M111.2c): the shear is a function of the offset to each actor in this frame alone (foliage_push_shear),
+                // for every mesh, whether the CPU or the GPU moves its wind. Costs one distance test per actor (at most 8) per drawn instance.
+                if (job.pushRadius > 0.0f) {
+                    float kx = 0.0f, kz = 0.0f;
+                    for (const Vec3& a : job.actors) {
+                        float ax = 0.0f, az = 0.0f;
+                        foliage_push_shear(wp.x - a.x, wp.z - a.z, job.pushRadius, job.pushStrength, ax, az);
+                        kx += ax;
+                        kz += az;
+                    }
+                    kx = std::clamp(kx, -2.0f, 2.0f);
+                    kz = std::clamp(kz, -2.0f, 2.0f);
+                    if (kx != 0.0f || kz != 0.0f) {
+                        for (int col = 0; col < 3; ++col) {
+                            m.at(col, 0) += kx * m.at(col, 1);
+                            m.at(col, 2) += kz * m.at(col, 1);
+                        }
+                        const float pad = std::max(std::fabs(kx), std::fabs(kz)) * std::max(gr.item.bmax.y, 0.05f);
+                        bmin = bmin - Vec3{pad, pad, pad};
+                        bmax = bmax + Vec3{pad, pad, pad};
                     }
                 }
                 bool visible = !c.shadowOnly;
@@ -569,6 +700,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                     mi.model = m;
                     mi.dist = dist;
                     mi.visible = visible;
+                    mi.windScale = calm;
                     mi.lodFade = meshFade;
                     buckets_[job.bucketBase + g].push_back(std::move(mi));
                     if (budget)

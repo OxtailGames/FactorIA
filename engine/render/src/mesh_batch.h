@@ -91,6 +91,9 @@ struct MeshItem {
     // the instance matrix (render_internal.h, set_instance_extra), so it is NOT part of the batch key: items that differ only in it share a
     // draw. White (the default) changes nothing. Eight bits per channel.
     Color tint{1, 1, 1, 1};
+    // The share 0..1 of the wind that blows at the instance (M111.2c, Foliage.windMask): per INSTANCE like the tint, packed with the wind values
+    // into the 4th row (pack_instance_wind), so it is not part of the batch key either. 1 = the full wind.
+    float windScale = 1.0f;
     // Set when the mesh is drawn skinned by this Animator's palette. Entities that differ only in their Animator share a batch (M115.1:
     // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
     // targets or has a lightmap, or draws from a material's buffers: those stay alone.

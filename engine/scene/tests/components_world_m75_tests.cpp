@@ -405,3 +405,18 @@ TEST_CASE("MeshRenderer.tint: white by default, saved and loaded, white in an ol
     CHECK(mr->tint.g == doctest::Approx(0.5f));
     CHECK(mr->tint.b == doctest::Approx(0.75f));
 }
+
+TEST_CASE("m111.2c foliage: windMask and the push fields have their defaults and are checked") {
+    const Foliage fo;
+    CHECK(fo.windMask.empty());
+    CHECK(fo.pushRadius == 0.0f);  // off
+    CHECK(fo.pushStrength == 0.5f);
+    CHECK(fo.pushTag.empty());
+    const std::string text = load_messages(R"({"format":"factoria.scene/1","entities":[
+      {"id":"a","components":{"Foliage":{"windMask":"a.txt","pushRadius":3,"pushStrength":0}}},
+      {"id":"b","components":{"Foliage":{"windMask":"scenes/b.windmask.png","pushRadius":3,"pushStrength":0.4,"pushTag":"walker"}}}]})");
+    INFO(text);
+    CHECK(has(text, "Foliage/windMask"));
+    CHECK(has(text, "Foliage/pushStrength"));
+    CHECK_FALSE(has(text, "(entity 'b')"));
+}

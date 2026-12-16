@@ -228,6 +228,13 @@ and spring bones blow as usual.
 Where it is not read: the editor's particle preview and the particle-budget estimate (`vfx.*`) show an effect in still
 air.
 
+### Calm zones and plants that step aside
+
+`Foliage.windMask` (painted by `foliage.paint_wind`) multiplies the wind of each instance by the cell it stands in, and
+`Foliage.pushRadius`, `pushStrength` and `pushTag` bend the plants away from the actors as a stateless function of their distance in
+that frame; `vegetationQuality` `off` stops both. The whole description is in docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants
+that step aside".
+
 ## Weather
 
 A `Weather` component blends weather STATES and turns the blend into cloud cover, fog, wind and dimmed light, and into
@@ -237,6 +244,7 @@ then `TimeOfDay`, then `Weather` on top of what TimeOfDay left. A scene with no 
 There is no `weather.set` command (there are no TimeOfDay commands either): a script writes the component's `state`
 field like any other component field (`scene.set_component`, or the entity's component in a script), and the next step
 blends to it.
+
 
 ### The states
 
