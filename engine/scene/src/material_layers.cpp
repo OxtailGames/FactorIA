@@ -64,6 +64,29 @@ void read_hair(const Json& extras, const std::string& what, MaterialLayers& out,
     if (h.contains("flowMap") && h["flowMap"].is_boolean()) out.hairFlowMap = h["flowMap"].get<bool>();
 }
 
+// The leaf block (M111.2): {"factoriaLeaf": {"transmission", "color": [r, g, b], "falloff"}}, clamped like the hair with a report.
+void read_leaf(const Json& extras, const std::string& what, MaterialLayers& out, std::vector<std::string>& warnings) {
+    if (!extras.is_object() || !extras.contains("factoriaLeaf") || !extras["factoriaLeaf"].is_object()) return;
+    const Json& h = extras["factoriaLeaf"];
+    auto number = [&](const char* key, float lo, float hi, float current) {
+        if (!h.contains(key) || !h[key].is_number()) return current;
+        const double d = h[key].get<double>();
+        const float v = d > 1e30 ? 1e30f : (d < -1e30 ? -1e30f : float(d));
+        return clamp_reported(v, lo, hi, current, (std::string("factoriaLeaf.") + key).c_str(), what, warnings);
+    };
+    out.leafTransmission = number("transmission", 0.0f, 1.0f, out.leafTransmission);
+    out.leafBacklightFalloff = number("falloff", 0.0f, 16.0f, out.leafBacklightFalloff);
+    if (h.contains("color") && h["color"].is_array() && h["color"].size() >= 3) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            const Json& c = h["color"][i];
+            if (!c.is_number()) continue;
+            const double d = c.get<double>();
+            const float v = d > 1e30 ? 1e30f : (d < -1e30 ? -1e30f : float(d));
+            out.leafTransmissionColor[i] = clamp_reported(v, 0.0f, 4.0f, 1.0f, "factoriaLeaf.color", what, warnings);
+        }
+    }
+}
+
 }  // namespace
 
 void read_material_layers(const cgltf_material& m, const std::string& what, MaterialLayers& out,
@@ -112,7 +135,9 @@ void read_material_layers(const cgltf_material& m, const std::string& what, Mate
                                       : clamp_reported(d, 0.0f, 100000.0f, 0.0f, "attenuationDistance", what, warnings);
     }
     if (m.has_ior) out.ior = clamp_reported(m.ior.ior, 1.0f, 3.0f, 1.5f, "ior", what, warnings);
-    read_hair(extras_of(data, m.extras), what, out, warnings);
+    const Json extras = extras_of(data, m.extras);
+    read_hair(extras, what, out, warnings);
+    read_leaf(extras, what, out, warnings);
 }
 
 }  // namespace fa

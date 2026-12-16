@@ -37,6 +37,8 @@ namespace {
 //   lodDistanceScale      2       1.5     1       1
 //   foliageDensity        0.4     0.7     1       1
 //   foliageDistance       0.5     0.75    1       1
+//   vegetationQuality     cheap   cheap   full    full
+//   shellLayers           0.25    0.5     1       1
 //   terrainLodQuality     0.5     0.75    1       1
 //   waterDetail           0.5     0.75    1       1
 //   waterDepth            off     on      on      on
@@ -77,6 +79,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lodDistanceScale = 2.0f;
             q.foliageDensity = 0.4f;
             q.foliageDistance = 0.5f;
+            q.vegetationQuality = VegetationQuality::Cheap;
+            q.shellLayers = 0.25f;
             q.terrainLodQuality = 0.5f;
             q.waterDetail = 0.5f;
             q.waterDepth = false;
@@ -116,6 +120,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lodDistanceScale = 1.5f;
             q.foliageDensity = 0.7f;
             q.foliageDistance = 0.75f;
+            q.vegetationQuality = VegetationQuality::Cheap;
+            q.shellLayers = 0.5f;
             q.terrainLodQuality = 0.75f;
             q.waterDetail = 0.75f;
             q.waterDepth = true;
@@ -155,6 +161,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lodDistanceScale = 1.0f;
             q.foliageDensity = 1.0f;
             q.foliageDistance = 1.0f;
+            q.vegetationQuality = VegetationQuality::Full;
+            q.shellLayers = 1.0f;
             q.terrainLodQuality = 1.0f;
             q.waterDetail = 1.0f;
             q.waterDepth = true;
@@ -207,6 +215,14 @@ const char* gi2d_name(GI2DQuality q) {
     }
     return "medium";
 }
+const char* vegetation_name(VegetationQuality q) {
+    switch (q) {
+        case VegetationQuality::Off: return "off";
+        case VegetationQuality::Cheap: return "cheap";
+        case VegetationQuality::Full: return "full";
+    }
+    return "full";
+}
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 
 // One knob: its name and how to write it (JSON) and read it as a level (higher = more quality).
@@ -253,6 +269,8 @@ const std::vector<Knob>& knobs() {
          [](const QualityLimits& q) { return 1.0 / std::max(double(q.lodDistanceScale), 1e-6); }},
         FA_KNOB_NUM(foliageDensity),
         FA_KNOB_NUM(foliageDistance),
+        FA_KNOB_ENUM(vegetationQuality, vegetation_name),
+        FA_KNOB_NUM(shellLayers),
         FA_KNOB_NUM(terrainLodQuality),
         FA_KNOB_NUM(waterDetail),
         FA_KNOB_BOOL(waterDepth),

@@ -2146,7 +2146,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                     r.err(at,
                           "a material must be an object like {\"color\": [r, g, b, a]}, got " + describe_json_value(*m),
                           "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, "
-                          "alphaCutoff, hair.");
+                          "alphaCutoff, hair, leaf.");
                     continue;
                 }
                 if (m->contains("name")) {
@@ -2588,7 +2588,40 @@ Json model_doc_schema() {
                                                       {"description", "Degrees that turn the strand direction round "
                                                                       "the normal; 90 for hair cards whose strands "
                                                                       "run along v (hair_cards). 0: the mesh "
-                                                                      "tangent."}})}})}})}})}});
+                                                                      "tangent."}})}})}})},
+               {"leaf",
+                Json::object(
+                    {{"type", "object"},
+                     {"additionalProperties", false},
+                     {"description",
+                      "The light that passes through a two-sided leaf (foliage, grass): the sun and the local lights "
+                      "behind it light the side the camera sees, tinted by `color` and the albedo, and shadowed. Use "
+                      "it on a `doubleSided` material. Written in the .glb as the material's extras (factoriaLeaf), "
+                      "so a baked tree carries it; a MeshRenderer's leafTransmission fields override it. Absent or "
+                      "`transmission` 0: off, the pixels of a material without it. Not shown by the path tracer or "
+                      "the ray tracing kernels."},
+                     {"properties",
+                      Json::object(
+                          {{"transmission", Json::object({{"type", "number"},
+                                                          {"minimum", 0},
+                                                          {"maximum", 1},
+                                                          {"description", "0..1: how much of the light behind the "
+                                                                          "leaf shows through it. 0 is off."}})},
+                           {"color", Json::object({{"type", "array"},
+                                                   {"minItems", 3},
+                                                   {"maxItems", 3},
+                                                   {"items", Json::object({{"type", "number"}})},
+                                                   {"description", "Linear [r, g, b] tint of the transmitted light, "
+                                                                   "each 0..4, times the albedo. Default white (the "
+                                                                   "albedo alone)."}})},
+                           {"falloff", Json::object({{"type", "number"},
+                                                     {"minimum", 0},
+                                                     {"maximum", 16},
+                                                     {"description", "0..16: how fast the glow dies off when the "
+                                                                     "camera does not look toward the light (the "
+                                                                     "exponent of the cosine between the view ray "
+                                                                     "and the light). 0 glows from every angle. "
+                                                                     "Default 2."}})}})}})}})}});
     const Json texturingProps = model_material_texturing_schema_properties();
     for (auto it = texturingProps.begin(); it != texturingProps.end(); ++it)
         material["properties"][it.key()] = it.value();

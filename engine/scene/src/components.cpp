@@ -2784,6 +2784,29 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh "
                "shader has no spare texture unit for a map of its own. Has an "
                "effect only when hair is above 0.")
+        .field("leafTransmission", &MeshRenderer::leafTransmission,
+               "Light through leaves, 0..1: how much of the sun and of the local lights behind a two-sided leaf shows "
+               "on the side the camera sees (foliage, grass, petals; use it on a doubleSided material). The light is "
+               "tinted by the albedo and leafTransmissionColor, fades with leafBacklightFalloff when the camera "
+               "looks away from the light, and is shadowed like the light itself. 0 (default) = off, the same "
+               "picture as without the field. A glTF model's own factors (material extras factoriaLeaf, or `leaf` in "
+               "a model document's material) are replaced field by field by the fields here that are not at their "
+               "default; a model whose material has extras.factoriaLeaf keeps its transmission when this field is 0 "
+               "(0 is the default, not an off switch), so turning it off means editing the model's material. Costs "
+               "nothing on a mesh that has none; the graphics preset's vegetationQuality turns it off below "
+               "`full`. Not shown by the path tracer or the ray tracing kernels; a \"custom\" lighting draws "
+               "none of it.")
+        .range(0, 1)
+        .field("leafTransmissionColor", &MeshRenderer::leafTransmissionColor,
+               "Tint of the light that passes through the leaf (a yellow green gives the glow of a sunlit leaf), "
+               "multiplied by the albedo. White (default) leaves the model's own value; the albedo alone tints the "
+               "light then. Has an effect only when leafTransmission is above 0.")
+        .field("leafBacklightFalloff", &MeshRenderer::leafBacklightFalloff,
+               "How fast the glow of the transmitted light dies off, 0..16, when the camera does not look straight "
+               "toward the light: the exponent of the cosine between the view ray and the light direction. 0 glows "
+               "from every angle, 2 (default; it also leaves the model's own value) a soft glow, 8 a tight one "
+               "around the light. Has an effect only when leafTransmission is above 0.")
+        .range(0, 16)
         .field("specular", &MeshRenderer::specular,
                "Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the "
                "usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x "

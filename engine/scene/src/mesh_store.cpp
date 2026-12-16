@@ -558,6 +558,48 @@ static std::optional<Error> hair_from_json(const Json& h, const std::string& whe
     return std::nullopt;
 }
 
+// The `leaf` object of a material: the light that passes through a two-sided leaf (MaterialLayers::leafTransmission...). Every number outside
+// its range is an error before anything is built.
+static std::optional<Error> leaf_from_json(const Json& h, const std::string& where, MaterialLayers& layers) {
+    static const std::vector<std::string> keys = {"transmission", "color", "falloff"};
+    const std::string hint =
+        "leaf: {transmission 0..1, color [r, g, b] 0..4, falloff 0..16}; transmission 0 is off. Example: "
+        "{\"transmission\": 0.5, \"color\": [0.7, 0.9, 0.3], \"falloff\": 2}.";
+    if (!h.is_object())
+        return Error{where + ": material `leaf` must be an object, got " + describe_json_value(h), hint};
+    for (auto it = h.begin(); it != h.end(); ++it)
+        if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+            return Error{std::format("{}: unknown material field 'leaf.{}'", where, it.key()),
+                         did_you_mean(it.key(), keys) + " " + hint};
+    auto number = [&](const char* key, float lo, float hi, float& out) -> std::optional<Error> {
+        auto it = h.find(key);
+        if (it == h.end() || it->is_null()) return std::nullopt;
+        if (!it->is_number())
+            return Error{
+                std::format("{}: material `leaf.{}` must be a number, got {}", where, key, describe_json_value(*it)),
+                hint};
+        const double d = it->get<double>();
+        if (!(d >= lo && d <= hi))
+            return Error{std::format("{}: material `leaf.{}` must be from {} to {}, got {}", where, key, lo, hi, d),
+                         hint};
+        out = float(d);
+        return std::nullopt;
+    };
+    if (auto e = number("transmission", 0.0f, 1.0f, layers.leafTransmission)) return e;
+    if (auto e = number("falloff", 0.0f, 16.0f, layers.leafBacklightFalloff)) return e;
+    if (auto it = h.find("color"); it != h.end() && !it->is_null()) {
+        bool ok = it->is_array() && it->size() == 3;
+        for (std::size_t i = 0; ok && i < 3; ++i)
+            ok = (*it)[i].is_number() && (*it)[i].get<double>() >= 0.0 && (*it)[i].get<double>() <= 4.0;
+        if (!ok)
+            return Error{where + ": material `leaf.color` must be [r, g, b] with each number from 0 to 4, got " +
+                             describe_json_value(*it),
+                         hint};
+        for (std::size_t i = 0; i < 3; ++i) layers.leafTransmissionColor[i] = (*it)[i].get<float>();
+    }
+    return std::nullopt;
+}
+
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where) {
     MeshMaterial m;
     if (j.is_null()) return m;
@@ -566,20 +608,21 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
         return m;
     }
     if (!j.is_object())
-        return make_error(where +
-                              ": material must be a name (a string) or an object { name, color, texture, metallic, "
-                              "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair }, but got " +
-                              describe_json_value(j),
-                          "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
+        return make_error(
+            where +
+                ": material must be a name (a string) or an object { name, color, texture, metallic, "
+                "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair, leaf }, but got " +
+                describe_json_value(j),
+            "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
     static const std::vector<std::string> known = {"name",      "color",       "texture",     "metallic",
                                                    "roughness", "emissive",    "doubleSided", "blend",
-                                                   "alphaMode", "alphaCutoff", "hair"};
+                                                   "alphaMode", "alphaCutoff", "hair",        "leaf"};
     for (auto it = j.begin(); it != j.end(); ++it)
         if (std::find(known.begin(), known.end(), it.key()) == known.end())
             return make_error(std::format("{}: unknown material field '{}'", where, it.key()),
                               did_you_mean(it.key(), known) +
                                   " Fields: name, color, texture, metallic, roughness, "
-                                  "emissive, doubleSided, blend, alphaMode, alphaCutoff, hair.");
+                                  "emissive, doubleSided, blend, alphaMode, alphaCutoff, hair, leaf.");
     std::string err;
     auto get = [&](const char* k, auto& out) -> std::optional<Error> {
         auto it = j.find(k);
@@ -638,6 +681,9 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     }
     if (j.contains("hair") && !j["hair"].is_null()) {
         if (auto e = hair_from_json(j["hair"], where, m.layers)) return *e;
+    }
+    if (j.contains("leaf") && !j["leaf"].is_null()) {
+        if (auto e = leaf_from_json(j["leaf"], where, m.layers)) return *e;
     }
     return m;
 }
@@ -934,6 +980,15 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                                                                   L.hairSecondaryColor[2]})},
                                   {"wrap", L.hairWrap},
                                   {"flowMap", L.hairFlowMap}}}};
+            // The light through the leaves (M111.2) travels the same way, only when it is on.
+            if (L.leafTransmission > 0.0f) {
+                if (!jm.contains("extras")) jm["extras"] = Json::object();
+                jm["extras"]["factoriaLeaf"] = {
+                    {"transmission", L.leafTransmission},
+                    {"color",
+                     Json::array({L.leafTransmissionColor[0], L.leafTransmissionColor[1], L.leafTransmissionColor[2]})},
+                    {"falloff", L.leafBacklightFalloff}};
+            }
             materials.push_back(jm);
             mat = int(materials.size() - 1);
             seen.push_back(&sm.material);
