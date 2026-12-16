@@ -487,6 +487,26 @@ TEST_CASE("mesh material json: the hair object sets the hair model and its direc
     CHECK(has(range.error().message, "strength"));
 }
 
+TEST_CASE("mesh material json: the leaf object sets the light through leaves, and a wrong one teaches") {
+    auto m = mesh_material_from_json(
+        Json::parse(R"({"doubleSided":true,"leaf":{"transmission":0.5,"color":[0.7,0.9,0.3],"falloff":4}})"),
+        "/materials/leaf");
+    REQUIRE(m.ok());
+    CHECK(m->layers.leafTransmission == doctest::Approx(0.5f));
+    CHECK(m->layers.leafTransmissionColor[2] == doctest::Approx(0.3f));
+    CHECK(m->layers.leafBacklightFalloff == doctest::Approx(4.0f));
+    auto typo = mesh_material_from_json(Json::parse(R"({"leaf":{"transmision":1}})"), "/materials/leaf");
+    REQUIRE_FALSE(typo.ok());
+    CHECK(has(typo.error().message, "/materials/leaf"));
+    CHECK(has(typo.error().hint, "transmission"));
+    auto range = mesh_material_from_json(Json::parse(R"({"leaf":{"transmission":2}})"), "/materials/leaf");
+    REQUIRE_FALSE(range.ok());
+    CHECK(has(range.error().message, "leaf.transmission"));
+    auto color = mesh_material_from_json(Json::parse(R"({"leaf":{"color":[1,1]}})"), "/materials/leaf");
+    REQUIRE_FALSE(color.ok());
+    CHECK(has(color.error().message, "leaf.color"));
+}
+
 TEST_CASE("mesh glb: a run-time texture cannot be saved, and the error says what to use instead") {
     MeshInput in = quad();
     MeshMaterial m;

@@ -6,6 +6,9 @@ Older versions, one file per minor version with its patch releases: [0.65](chang
 
 ## Unreleased
 
+- The light through leaves (M111.2): a material's `leafTransmission` (0..1, with `leafTransmissionColor` and `leafBacklightFalloff`; `MeshRenderer` fields, glTF `extras.factoriaLeaf` and a model document material's `leaf`) lets the sun and the local lights behind a leaf light the side the camera sees, shadowed, with no new texture and nothing paid by surfaces that leave it at 0. See docs/rendering/RENDERING_LIGHTING.md, "The light through leaves". The path tracer and the ray traced effects do not show it.
+- Graphics preset knobs `vegetationQuality` (`off`, `cheap`, `full`: Low and Medium are `cheap`, which turns the leaf light off) and `shellLayers` (the layer factor of a future shell component, 0.25 / 0.5 / 1 / 1).
+
 ## 0.66.0
 
 Water and the ocean in 3D (M109): a `Water` component for lakes, ponds, a model's footprint, rivers along a `Spline` and the open sea, with deterministic Gerstner waves that `water.sample` reads the same as the GPU draws them; an ocean to the horizon on a morphing world grid with whitecaps and, where compute shaders exist, an FFT tile of short waves; colour by depth, refraction, shore foam, caustics, screen-space or ray traced reflections and ripples from the bodies that cross it; `Buoyancy` that makes rigid bodies float, roll and drift; an underwater view; and `water.add_river`, `water.add_lake`, `water.add_ocean` and `water.ripple`.

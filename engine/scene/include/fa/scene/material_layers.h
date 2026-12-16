@@ -36,6 +36,15 @@ struct MaterialLayers {
     bool hairFlowMap =
         false;  // the strand direction is the RG of the normal map (0.5, 0.5 = along the tangent) instead of the mesh tangent
 
+    // The light a leaf lets through (M111.2): the sun and the local lights behind a two-sided leaf light its far side. Not a glTF extension: the
+    // factors travel in the material's extras ({"factoriaLeaf": {...}}), so a baked tree carries them in its .glb.
+    float leafTransmission =
+        0.0f;  // 0..1 share of the light behind the leaf that shows on the side the camera sees; 0 = off (the rest is ignored)
+    std::array<float, 3> leafTransmissionColor{
+        1.0f, 1.0f, 1.0f};  // 0..4 linear tint of the transmitted light, times the albedo; white = the albedo alone
+    float leafBacklightFalloff =
+        2.0f;  // 0..16 exponent of the cosine between the view ray and the light: how fast the glow dies off the light's axis
+
     bool operator==(const MaterialLayers&) const = default;
     // True when the material uses any layer or a specular / ior that is not the engine's own. The other hair fields mean nothing while
     // `hair` is 0 (the hair model is off), so they do not count then.
@@ -49,6 +58,10 @@ struct MaterialLayers {
             l.hairSecondaryColor = none.hairSecondaryColor;
             l.hairWrap = none.hairWrap;
             l.hairFlowMap = none.hairFlowMap;
+        }
+        if (!(l.leafTransmission > 0.0f)) {
+            l.leafTransmissionColor = none.leafTransmissionColor;
+            l.leafBacklightFalloff = none.leafBacklightFalloff;
         }
         return !(l == none);
     }

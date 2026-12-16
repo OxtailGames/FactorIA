@@ -648,6 +648,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
+    vec4 fa_leaf_a;             // the light through leaves (M111.2; light_loop.glsl, block fa_light_loop): x transmission (0 = off: nothing of it runs), y the falloff of the glow off the light's axis
+    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w unused
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
@@ -1335,6 +1337,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
 @include_block fa_contact
 @include_block fa_transmission
 @include_block fa_light_hooks
+@include_block fa_leaf_shadow
 @include_block fa_ltc
 @include_block fa_area_light
 @end

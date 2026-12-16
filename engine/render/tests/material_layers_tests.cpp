@@ -550,6 +550,59 @@ TEST_CASE("hair: off draws the same pixels, on adds two highlights along the str
     CHECK(half < mean_abs_diff(plain, hair));
 }
 
+TEST_CASE("leaf: a surface lit from behind stays dark, and with the leaf light it shows the light through it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Ball ball(Color{0.2f, 0.5f, 0.1f, 1}, 0.0f, 0.8f, 3.0f);
+    // The sun is behind the ball and shines toward the camera: the side the camera sees faces away from it.
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 180, 0};
+    const Image plain = g.render(ball.world);
+    const float dark = centre_red(plain);
+
+    // The other leaf fields do nothing while the transmission is 0: the same bytes as before.
+    ball.mesh().leafTransmissionColor = Color{1, 0, 0, 1};
+    ball.mesh().leafBacklightFalloff = 6.0f;
+    CHECK(g.render(ball.world).rgba == plain.rgba);
+
+    ball.mesh().leafBacklightFalloff = 2.0f;
+    ball.mesh().leafTransmissionColor = Color{1, 1, 1, 1};
+    ball.mesh().leafTransmission = 1.0f;
+    const Image leaf = g.render(ball.world);
+    CHECK(centre_red(leaf) > dark + 0.05f);
+    CHECK(brightness(leaf) > brightness(plain) * 1.2);
+
+    // The strength scales it, and the falloff narrows the glow to the camera looking at the light.
+    ball.mesh().leafTransmission = 0.5f;
+    const Image half = g.render(ball.world);
+    CHECK(brightness(half) < brightness(leaf));
+    CHECK(brightness(half) > brightness(plain));
+    ball.mesh().leafTransmission = 1.0f;
+    ball.mesh().leafBacklightFalloff = 12.0f;
+    CHECK(brightness(g.render(ball.world)) < brightness(leaf));
+
+    // A light on the camera's side lights the ball the usual way and the leaf light adds nothing of its own: the picture does not change
+    // with the transmission.
+    ball.mesh().leafBacklightFalloff = 2.0f;
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 0, 0};
+    ball.mesh().leafTransmission = 0.0f;
+    const Image front = g.render(ball.world);
+    ball.mesh().leafTransmission = 1.0f;
+    CHECK(mean_abs_diff(front, g.render(ball.world)) < 0.002);
+
+    // The graphics preset below "full" vegetation turns it off, and "full" keeps it.
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 180, 0};
+    render::QualityLimits limits;
+    limits.vegetationQuality = render::VegetationQuality::Cheap;
+    g.renderer.set_quality(limits);
+    const Image capped = g.render(ball.world);
+    limits.vegetationQuality = render::VegetationQuality::Full;
+    g.renderer.set_quality(limits);
+    const Image full = g.render(ball.world);
+    g.renderer.set_quality(render::QualityLimits{});
+    CHECK(capped.rgba == plain.rgba);
+    CHECK(full.rgba == leaf.rgba);
+}
+
 TEST_CASE("hair: a row of spheres (golden)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

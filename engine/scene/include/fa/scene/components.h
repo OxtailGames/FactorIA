@@ -1546,8 +1546,14 @@ struct MeshRenderer {
     Color hairSecondaryColor{1, 1, 1, 1};  // M82: the colour of the secondary highlight
     float hairWrap = 0.3f;                 // M82: how far the diffuse light wraps past the terminator
     bool hairFlowMap = false;              // M82: the RG of the normal map is the strand direction instead of a bump
-    float specular = 1.0f;                 // M73.6: strength of the dielectric specular (KHR_materials_specular)
-    float ior = 1.5f;                      // M73.6: index of refraction (KHR_materials_ior)
+    float leafTransmission =
+        0.0f;  // M111.2: how much of the light behind a two-sided leaf shows through it; 0 = off (the model's own value)
+    Color leafTransmissionColor{
+        1, 1, 1, 1};  // M111.2: the tint of that light, times the albedo; white leaves the model's own value
+    float leafBacklightFalloff =
+        2.0f;               // M111.2: how fast the glow dies off the light's axis; 2 leaves the model's own value
+    float specular = 1.0f;  // M73.6: strength of the dielectric specular (KHR_materials_specular)
+    float ior = 1.5f;       // M73.6: index of refraction (KHR_materials_ior)
     float transmission =
         0.0f;                // M73.6: how much light passes through instead of reflecting (KHR_materials_transmission)
     float thickness = 0.0f;  // M73.6: metres the light travels inside (KHR_materials_volume)

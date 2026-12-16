@@ -298,12 +298,34 @@ vec3 fa_area_layers(in FaLayers L, vec3 base, int li, vec3 n, vec3 v, vec3 l, fl
 #endif
 @end
 
+// The normal a light is shadowed with on a leaf (M111.2): the geometric normal `gn` faces the camera, so for a light on its far side the
+// shadow lookup would start behind the leaf, in its own shadow. The flipped normal starts it on the near side of the light instead. A
+// directional light's direction is the light table's, a local light's the one from the fragment to its position.
+@block fa_leaf_shadow
+#if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+vec3 fa_leaf_shadow_normal(int li, vec3 world_pos, vec3 gn) {
+    vec3 p = fa_light_texel(fa_light_base(li)).xyz;
+    vec3 l = fa_light_type(li) < 0.5 ? normalize(p) : normalize(p - world_pos);
+    return dot(gn, l) < 0.0 ? -gn : gn;
+}
+#endif
+@end
+
 @block fa_light_loop
         int count = fa_cl_ndir + fa_cl_local;
         for (int ln = 0; ln < count; ln++) {
             int li = fa_cl_light(ln);
             if (fa_baked_keep(li) <= 0.0) { continue; }  // Light.mode Baked on a lightmapped or probe-lit fragment (before any shadow lookup)
+#if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+            // The light through leaves (M111.2): a light behind the surface is shadowed from the near side of the leaf, the one it reaches
+            // first (the leaf's own depth in the shadow map would hide the fragment from it otherwise). Only a surface that has
+            // fa_leaf_a.x above 0 pays for it; a surface that does not keeps the geometric normal.
+            vec3 sgn = gn;
+            if (fa_leaf_a.x > 0.0 && fa_light_type(li) < 2.5) { sgn = fa_leaf_shadow_normal(li, i.world_pos, gn); }
+            LightSample ls = fa_light_shadowed(li, i.world_pos, sgn);
+#else
             LightSample ls = fa_light_shadowed(li, i.world_pos, gn);
+#endif
 #ifdef FA_CUSTOM_LIGHT
             // lighting "custom": the snippet's light() takes the place of the Cook-Torrance term below.
             lit += light(i, s, ls);
@@ -340,6 +362,16 @@ vec3 fa_area_layers(in FaLayers L, vec3 base, int li, vec3 n, vec3 v, vec3 l, fl
                 // so the specular term carries the matching factor pi.
                 vec3 spec = fres * (d_ggx * vis * FA_PI) * step(0.0001, ndl);
                 lit += (diffuse_color + spec) * (fa_light_rgb(li) * fa_light_tint) * (ndl * atten);
+            }
+            if (fa_leaf_a.x > 0.0 && !fa_light_is_area) {
+                // The light that passes through a leaf: this light is on the far side of the surface from the camera (n faces the camera),
+                // tinted by the albedo and the leaf colour, strongest when the camera looks toward the light (fa_leaf_a.y: how fast it
+                // dies off). The light's own shadow and attenuation are in atten.
+                float back = clamp(-dot(n, l), 0.0, 1.0);
+                if (back > 0.0) {
+                    float toward = pow(clamp(dot(v, -l), 1e-4, 1.0), fa_leaf_a.y);
+                    lit += diffuse_color * fa_leaf_b.rgb * (fa_light_rgb(li) * fa_light_tint) * (atten * back * toward * fa_leaf_a.x);
+                }
             }
 #endif
 #endif
