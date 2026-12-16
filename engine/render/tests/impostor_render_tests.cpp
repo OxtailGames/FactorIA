@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fa/core/log.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/impostor.h"
 
 using namespace fa;
@@ -628,5 +629,170 @@ TEST_CASE("impostor render: an atlas with no polygons (an older bake) keeps draw
         CHECK(g.renderer.stats().impostors == 1);
         CHECK(g.renderer.stats().triangles == (round % 2 == 0 ? quadTriangles : cutTriangles));
     }
+    g.renderer.clear_asset_cache();
+}
+
+// ---- Foliage.impostorDistance (M111): the instances of a Foliage far away are the card of their mesh ----
+
+namespace {
+
+// A plant model (a 4 m quad, .gltf) and, when `atlas`, its impostor next to it (assets/imp/<name>.impostor.json); returns the model's path.
+std::string write_plant(const std::string& name, bool atlas) {
+    Gfx& g = gfx();
+    std::filesystem::create_directories(g.projectDir / "assets" / "imp");
+    const std::string model = "assets/imp/" + name + ".gltf";
+    write_wind_bar_gltf(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(model)).c_str(), false);
+    if (atlas) write_atlas(name);
+    return model;
+}
+
+// A Foliage of `model` with one instance at each of `zs` (x = 0, scale `scale`), read and ready; the camera is at (0, 2, 0) looking down -z.
+struct FarForest {
+    World w;
+    Entity foliage;
+    FarForest(const std::string& model, const std::string& fileName, const std::vector<float>& zs,
+              float impostorDistance, float scale = 1.0f) {
+        const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(fileName));
+        std::vector<FoliageInstance> in;
+        for (std::size_t i = 0; i < zs.size(); ++i) {
+            FoliageInstance f;
+            f.position = {float(i % 3) * 0.01f, 0.0f, zs[i]};  // not exactly one over another
+            f.scale = scale;
+            in.push_back(f);
+        }
+        REQUIRE(write_foliage(file, in, 1).ok());
+        add_camera(w, {0, 2, 0});
+        w.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+        foliage = make(w, "forest", {0, 0, 0});
+        auto& f = w.add<Foliage>(foliage);
+        f.meshes = Json::array({model});
+        f.instances = file;
+        f.lodDistance = 150.0f;
+        f.fadeStart = 150.0f;
+        f.fadeEnd = 200.0f;
+        f.impostorDistance = impostorDistance;
+    }
+    RenderStats render() {
+        Gfx& g = gfx();
+        g.render(w);
+        g.renderer.wait_foliage_loaded();
+        g.render(w);
+        return g.renderer.stats();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("impostor render: a Foliage draws the card of its mesh past impostorDistance and the mesh before it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_pick", true);
+    // 3 instances at 10 m, one at 43 m (inside the cross-fade band of 4 m past 40 m: both are drawn), 4 at 80 m (the card alone)
+    const std::vector<float> zs = {-10, -10, -10, -43, -80, -80, -80, -80};
+    {
+        FarForest f(model, "fol_pick_a.foliage", zs, 0.0f);  // off (the default): everything is a mesh, as before
+        const RenderStats st = f.render();
+        CHECK(st.impostors == 0);
+        CHECK(st.foliageInstances == 8);
+    }
+    FarForest f(model, "fol_pick_b.foliage", zs, 40.0f);
+    RenderStats st = f.render();
+    CHECK(st.impostors == 5);         // the band's card and the four far ones
+    CHECK(st.foliageInstances == 4);  // the three near ones and the band's mesh
+    CHECK(st.meshes == 0);            // neither is a mesh of the scene
+    // the same distance as the camera moves: the instances at 80 m come within the distance, the cards go
+    f.w.get<Transform>(f.w.find("cam"))->position = {0, 2, -50};
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances >= 4);
+    // the distance is Foliage's own: changing it while it runs takes effect
+    f.w.get<Transform>(f.w.find("cam"))->position = {0, 2, 0};
+    f.w.get<Foliage>(f.foliage)->impostorDistance = 0.0f;
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 8);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: the card of a Foliage instance is drawn, and fades out with fadeStart and fadeEnd like the "
+          "mesh") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_pixels", true);
+    World empty;
+    add_camera(empty, {0, 2, 0});
+    empty.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+    const Image sky = g.render(empty);
+    // a 4 x 4 m instance at 45 m, 30 m past impostorDistance 15: the card alone (its atlas is a coloured disc)
+    FarForest f(model, "fol_pixels.foliage", {-45.0f}, 15.0f, 4.0f);
+    RenderStats st = f.render();
+    REQUIRE(st.impostors == 1);
+    CHECK(st.foliageInstances == 0);
+    int unlike = 0;
+    const Image img = g.render(f.w);
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color p = img.pixel(x, y), q = sky.pixel(x, y);
+            if (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b) > 0.1f) ++unlike;
+        }
+    CHECK(unlike > 30);  // the card is in the picture
+    // fadeStart 30, fadeEnd 40: a card at 45 m is past the end, nothing is drawn
+    auto* fo = f.w.get<Foliage>(f.foliage);
+    fo->fadeStart = 30.0f;
+    fo->fadeEnd = 40.0f;
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 0);
+    // fadeEnd 50: the card is in the fade-out (a share of its pixels), still one card
+    fo->fadeEnd = 50.0f;
+    st = f.render();
+    CHECK(st.impostors == 1);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a Foliage mesh without an atlas keeps drawing, a broken atlas warns once, and neither "
+          "draws a card") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    const std::string none = write_plant("fol_noatlas", false);
+    FarForest a(none, "fol_noatlas.foliage", {-60, -60, -60}, 40.0f);
+    RenderStats st = a.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 3);
+    CHECK(log.count("impostor") == 0);  // no file: nothing to say, as for the next LOD of a mesh
+    const std::string broken = write_plant("fol_broken", false);
+    write_text("assets/imp/fol_broken.impostor.json", "{ not an atlas");
+    FarForest b(broken, "fol_broken.foliage", {-60, -60, -60}, 40.0f);
+    st = b.render();
+    for (int i = 0; i < 5; ++i) g.render(b.w);
+    st = g.renderer.stats();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 3);  // the mesh keeps being drawn
+    CHECK(log.count("fol_broken.impostor.json") == 1);
+    CHECK(log.count("Foliage.impostorDistance") == 1);  // the warning says whose field to change
+    CHECK(log.count("model.bake_impostor") == 1);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE(
+    "impostor render: the cards of a Foliage cast shadows when castShadows is on, as a MeshRenderer impostor does") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_shadow", true);
+    FarForest f(model, "fol_shadow.foliage", {-12.0f}, 5.0f,
+                2.0f);  // 12 m: past 5 m + its 1 m band, in the first cascade
+    Entity sun = make(f.w, "sun", {0, 50, 0});
+    f.w.get<Transform>(sun)->rotation = {-55, 30, 0};
+    auto& l = f.w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    RenderStats st = f.render();
+    REQUIRE(st.impostors == 1);
+    CHECK(st.shadowCasters == 0);  // castShadows is off by default
+    f.w.get<Foliage>(f.foliage)->castShadows = true;
+    st = f.render();
+    CHECK(st.impostors == 1);
+    CHECK(st.shadowCasters >= 1);
     g.renderer.clear_asset_cache();
 }

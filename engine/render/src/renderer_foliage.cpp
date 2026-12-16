@@ -187,7 +187,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         std::uint32_t chunk = 0;
         bool shadowOnly = false, inside = false;
     };
-    // The meshes, by (mesh, level): a MeshItem to copy for every instance.
+    // The meshes, by (mesh, level: 0 = the mesh, 1 = its next LOD, 2 = its impostor card): a MeshItem to copy for every instance.
     struct Group {
         MeshItem item;
         bool ready = false;
@@ -200,11 +200,15 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         const FoliageChunks* data = nullptr;
         std::size_t meshCount = 0, bucketBase = 0;
         std::vector<Group> grp;
+        std::vector<ImpostorUse> imp;  // per mesh: the atlas of its card, when impState says 1
+        std::vector<char>
+            impState;  // per mesh: 0 = not asked yet, 1 = the card can be drawn, 2 = it cannot (no file, or a warning was given)
         std::vector<Cand> cands;
         float wind = 0, freq = 0, fadeStart = 0, fadeEnd = 0, lodDistance = 0;
-        float sceneWind = 0;   // Foliage.sceneWind while the scene's wind blows, else 0
-        float sceneReach = 0;  // the farthest the scene's wind moves the top of an instance, metres
-        float stiffness = 0;   // Foliage.windStiffness: the share of the shear a mesh without the wind channel resists
+        float impostorDistance = 0;  // Foliage.impostorDistance times the preset's foliageDistance; 0 = no cards
+        float sceneWind = 0;         // Foliage.sceneWind while the scene's wind blows, else 0
+        float sceneReach = 0;        // the farthest the scene's wind moves the top of an instance, metres
+        float stiffness = 0;  // Foliage.windStiffness: the share of the shear a mesh without the wind channel resists
         float gpuReach =
             0;  // the farthest the GPU wind moves a vertex of a mesh with the wind channel, metres (0 = none has it)
         WindField windField;
@@ -254,6 +258,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         if (en.names != names) {
             en.names = names;
             en.lodNames.assign(names.size(), std::string());
+            en.impostorNames.assign(names.size(), std::string());
             en.lodCheck = ~std::uint64_t(0);
         }
         if (en.lodCheck != generation) {
@@ -261,6 +266,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             for (std::size_t i = 0; i < names.size(); ++i) {
                 const std::string lod = foliage_lod_name(names[i]);
                 en.lodNames[i] = !lod.empty() && fs::exists(lod) ? lod : std::string();
+                const std::string imp = foliage_impostor_name(names[i]);
+                en.impostorNames[i] = !imp.empty() && fs::exists(imp) ? imp : std::string();
             }
         }
         if (en.mrs.size() != names.size() * 2) {
@@ -321,7 +328,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         job.model = model;
         job.data = &data;
         job.meshCount = names.size();
-        job.grp.resize(names.size() * 2);
+        job.grp.resize(names.size() * 3);
+        job.imp.resize(names.size());
+        job.impState.assign(names.size(), 0);
         job.below = foliage_keep_below(density);
         job.castShadows = f.castShadows;
         // vegetationQuality off: nothing sways, the shear included (a mesh with the wind channel gets level 0 from the draw passes).
@@ -341,6 +350,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         job.fadeStart = f.fadeStart * distScale;
         job.fadeEnd = f.fadeEnd * distScale;
         job.lodDistance = f.lodDistance * distScale;
+        if (view.impostors && view.device && view.impostorDraws && std::isfinite(f.impostorDistance) &&
+            f.impostorDistance > 0.0f)
+            job.impostorDistance = f.impostorDistance * distScale;
 
         float radius = 0.0f;   // from the origin of an instance to its farthest corner, for scale 1
         bool gpuWind = false;  // a mesh (or its lower level) has the wind channel
@@ -438,22 +450,38 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             capped = true;
             continue;
         }
+        // The MeshRenderer an item of group g carries (the card's is the mesh's own).
+        const auto mr_index = [](std::size_t g) { return (g / 3) * 2 + (g % 3 == 1 ? 1 : 0); };
         const auto prepare = [&](std::size_t g) -> Group& {
             Group& gr = job.grp[g];
             if (gr.ready) return gr;
             gr.ready = true;
-            const std::size_t mi = g / 2;
-            MeshAsset* mesh = assets.mesh(g % 2 ? en.mrs[g].mesh : en.names[mi]);
+            const std::size_t mi = g / 3;
+            MeshAsset* mesh = assets.mesh(g % 3 == 1 ? en.mrs[mr_index(g)].mesh : en.names[mi]);
             MeshItem& it = gr.item;
             it.mesh = mesh;
-            it.mr = &en.mrs[g];
+            it.mr = &en.mrs[mr_index(g)];
             it.entity = job.entity;
             it.bmin = mesh->bmin;
             it.bmax = mesh->bmax;
             it.foliage = true;
             it.keyed = true;
             it.sortKey = kFoliageSortKey;
+            if (g % 3 == 2) gr.blended = 2;  // a card is alpha-cut, never blended
             return gr;
+        };
+        // Whether mesh `m` of this entity has a card to draw this frame (asked once per frame, the first time an instance is far enough).
+        const auto card_ready = [&](std::size_t m) {
+            char& st = job.impState[m];
+            if (!st) {
+                st = 2;
+                if (!en.impostorNames[m].empty() &&
+                    view.impostors->resolve(*view.device, assets, view.serial, en.impostorNames[m], job.entity,
+                                            "Foliage impostor", "The mesh keeps being drawn instead.",
+                                            "or set Foliage.impostorDistance to 0.", job.imp[m]))
+                    st = 1;
+            }
+            return st == 1;
         };
         for (std::uint32_t k = 0; k < ch.count; ++k) {
             const FoliagePacked& p = data.items[ch.first + k];
@@ -466,58 +494,108 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 ++counts.culled;
                 continue;
             }
-            const std::size_t g =
-                std::size_t(p.mesh) * 2 + ((dist >= job.lodDistance && !en.lodNames[p.mesh].empty()) ? 1 : 0);
-            Group& gr = prepare(g);
-            if (!gr.blended && gr.item.mesh) gr.blended = mesh_is_blended(en.mrs[g], *gr.item.mesh, nullptr) ? 1 : 2;
-            Mat4 m = job.model * foliage_local_matrix(p);
-            // A mesh with the wind channel is moved by the GPU (its MeshRenderer carries the wind values): no shear, and its box grows by
-            // the reach of the wind so that the culling and the shadow maps see where the plant goes.
-            const bool onGpu = gr.item.mesh && gr.item.mesh->hasWind;
-            Vec3 bmin = gr.item.bmin, bmax = gr.item.bmax;
-            if (onGpu && job.gpuReach > 0.0f) {
-                const float pad = job.gpuReach / std::max(length(Vec3{m.at(0, 0), m.at(0, 1), m.at(0, 2)}), 1e-6f);
-                bmin = bmin - Vec3{pad, pad, pad};
-                bmax = bmax + Vec3{pad, pad, pad};
-            }
-            if (!onGpu && (job.wind > 0.0f || job.sceneWind > 0.0f)) {
-                float dx = 0.0f, dz = 0.0f;
-                if (job.wind > 0.0f) foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
-                if (job.sceneWind > 0.0f) {
-                    float wx = 0.0f, wz = 0.0f;
-                    // read at the instance's own place, so two plants either side of a chunk border get the same gust
-                    const Vec3 sw = job.windField.at(wp) * job.sceneWind;
-                    foliage_wind_sway(sw.x, sw.z, job.freq, view.time, p.position.x, p.position.z, wx, wz);
-                    dx += wx;
-                    dz += wz;
-                }
-                dx *= 1.0f - job.stiffness;
-                dz *= 1.0f - job.stiffness;
-                const float h = std::max(gr.item.bmax.y, 0.05f) * length(Vec3{m.at(1, 0), m.at(1, 1), m.at(1, 2)});
-                if (h > 1e-6f) {  // the top moves by (dx, dz): a shear that grows with the height above the origin
-                    const float kx = dx / h, kz = dz / h;
-                    for (int col = 0; col < 3; ++col) {
-                        m.at(col, 0) += kx * m.at(col, 1);
-                        m.at(col, 2) += kz * m.at(col, 1);
+            // Past impostorDistance the instance is its mesh's card (when its atlas can be drawn): within a band of a tenth of the distance
+            // the two cross-fade with the dither of a MeshRenderer's LOD cross-fade, in the same eight steps as the distance fade, and past
+            // fadeStart the card fades out like the mesh does. The fade is a function of the distance alone, so a still camera shows a still image.
+            float meshFade = step > 0 ? foliage_fade_amount(step) : 0.0f, cardFade = 0.0f;
+            bool wantMesh = true, wantCard = false;
+            if (job.impostorDistance > 0.0f && dist >= job.impostorDistance && card_ready(p.mesh)) {
+                wantCard = true;
+                if (step > 0) {
+                    wantMesh = false;
+                    cardFade = meshFade;
+                } else {
+                    const float band = std::max(job.impostorDistance * kFoliageImpostorBand, 1.0f);
+                    const float t = (dist - job.impostorDistance) / band;
+                    if (t >= 1.0f) {
+                        wantMesh = false;
+                    } else {
+                        const int s = std::clamp(int(std::ceil(t * float(kFoliageFadeSteps))), 1, kFoliageFadeSteps);
+                        cardFade = float(s) / float(kFoliageFadeSteps +
+                                                    1);  // the card comes in, the mesh goes out: the complement
+                        meshFade = -cardFade;
                     }
                 }
             }
-            bool visible = !c.shadowOnly;
-            if (visible && !c.inside) visible = box_in_frustum(view.viewProj, view.z01, bmin, bmax, m);
-            if (!visible && !job.castShadows) {
-                ++counts.culled;
-                continue;
+            const Mat4 local = job.model * foliage_local_matrix(p);
+            if (wantMesh) {
+                const std::size_t g =
+                    std::size_t(p.mesh) * 3 + ((dist >= job.lodDistance && !en.lodNames[p.mesh].empty()) ? 1 : 0);
+                Group& gr = prepare(g);
+                if (!gr.blended && gr.item.mesh)
+                    gr.blended = mesh_is_blended(en.mrs[mr_index(g)], *gr.item.mesh, nullptr) ? 1 : 2;
+                Mat4 m = local;
+                // A mesh with the wind channel is moved by the GPU (its MeshRenderer carries the wind values): no shear, and its box grows by
+                // the reach of the wind so that the culling and the shadow maps see where the plant goes.
+                const bool onGpu = gr.item.mesh && gr.item.mesh->hasWind;
+                Vec3 bmin = gr.item.bmin, bmax = gr.item.bmax;
+                if (onGpu && job.gpuReach > 0.0f) {
+                    const float pad = job.gpuReach / std::max(length(Vec3{m.at(0, 0), m.at(0, 1), m.at(0, 2)}), 1e-6f);
+                    bmin = bmin - Vec3{pad, pad, pad};
+                    bmax = bmax + Vec3{pad, pad, pad};
+                }
+                if (!onGpu && (job.wind > 0.0f || job.sceneWind > 0.0f)) {
+                    float dx = 0.0f, dz = 0.0f;
+                    if (job.wind > 0.0f)
+                        foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
+                    if (job.sceneWind > 0.0f) {
+                        float wx = 0.0f, wz = 0.0f;
+                        // read at the instance's own place, so two plants either side of a chunk border get the same gust
+                        const Vec3 sw = job.windField.at(wp) * job.sceneWind;
+                        foliage_wind_sway(sw.x, sw.z, job.freq, view.time, p.position.x, p.position.z, wx, wz);
+                        dx += wx;
+                        dz += wz;
+                    }
+                    dx *= 1.0f - job.stiffness;
+                    dz *= 1.0f - job.stiffness;
+                    const float h = std::max(gr.item.bmax.y, 0.05f) * length(Vec3{m.at(1, 0), m.at(1, 1), m.at(1, 2)});
+                    if (h > 1e-6f) {  // the top moves by (dx, dz): a shear that grows with the height above the origin
+                        const float kx = dx / h, kz = dz / h;
+                        for (int col = 0; col < 3; ++col) {
+                            m.at(col, 0) += kx * m.at(col, 1);
+                            m.at(col, 2) += kz * m.at(col, 1);
+                        }
+                    }
+                }
+                bool visible = !c.shadowOnly;
+                if (visible && !c.inside) visible = box_in_frustum(view.viewProj, view.z01, bmin, bmax, m);
+                if (!visible && !job.castShadows) {
+                    ++counts.culled;
+                } else {
+                    if (!visible) ++counts.culled;  // not in the picture; kept for the shadow maps
+                    MeshItem mi = gr.item;
+                    mi.bmin = bmin;
+                    mi.bmax = bmax;
+                    mi.model = m;
+                    mi.dist = dist;
+                    mi.visible = visible;
+                    mi.lodFade = meshFade;
+                    buckets_[job.bucketBase + g].push_back(std::move(mi));
+                    if (budget)
+                        --budget;  // the band of a cross-fade makes two items of one instance: the cap holds to within one chunk
+                }
             }
-            if (!visible) ++counts.culled;  // not in the picture; kept for the shadow maps
-            MeshItem mi = gr.item;
-            mi.bmin = bmin;
-            mi.bmax = bmax;
-            mi.model = m;
-            mi.dist = dist;
-            mi.visible = visible;
-            mi.lodFade = step > 0 ? foliage_fade_amount(step) : 0.0f;
-            buckets_[job.bucketBase + g].push_back(std::move(mi));
-            --budget;
+            if (wantCard) {
+                // The card is the picture of the mesh at rest: no sway. Its box is the card's (make_item), tested the same way.
+                const std::size_t g = std::size_t(p.mesh) * 3 + 2;
+                Group& gr = prepare(g);
+                MeshItem mi = gr.item;
+                mi.model = local;
+                view.impostors->make_item(mi, *view.impostorDraws, job.imp[p.mesh], view.impostorCamera);
+                bool visible = !c.shadowOnly;
+                if (visible && !c.inside)
+                    visible = box_in_frustum(view.viewProj, view.z01, mi.bmin, mi.bmax, Mat4::identity());
+                if (!visible && !job.castShadows) {
+                    ++counts.culled;
+                } else {
+                    if (!visible) ++counts.culled;
+                    mi.dist = dist;
+                    mi.visible = visible;
+                    mi.lodFade = cardFade;
+                    buckets_[job.bucketBase + g].push_back(std::move(mi));
+                    if (budget) --budget;
+                }
+            }
         }
     }
     // One reserve for the items and their flags, of what the culling accepted (a MeshItem is a few hundred bytes: the instances the

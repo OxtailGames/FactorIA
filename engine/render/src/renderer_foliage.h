@@ -6,6 +6,9 @@
 // fade is the dither of the LOD cross-fade in kFoliageFadeSteps steps, the thinning of `density` a stable rank per instance. A mesh WITH the
 // wind channel (MeshAsset::hasWind, COLOR_1 of a `tree` model, M111.2b) is not sheared: its items carry the Foliage's wind fields in their
 // MeshRenderer and the GPU moves the vertices (trunk, branches and leaves; mesh_common.glsl fa_wind_offset), in every pass alike.
+// With Foliage::impostorDistance above 0 an instance beyond it is a camera-facing impostor card instead (M111): ImpostorRenderer::make_item
+// turns its item into the card of the atlas next to the mesh (`<model>.impostor.json`), so the cards are the same batches and shader as
+// a MeshRenderer's; a dither band of kFoliageImpostorBand of the distance crosses the mesh over to the card, and a card does not sway.
 #pragma once
 
 #include <cstdint>
@@ -21,6 +24,7 @@
 #include "foliage_chunks.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
+#include "renderer_impostor.h"
 
 namespace fa {
 class World;
@@ -55,6 +59,12 @@ public:
         std::size_t maxItems = kFoliageMaxItems;  // the cap of items for this camera (tests lower it)
         float density = 1.0f;   // the graphics preset's factor on Foliage.density (QualityLimits.foliageDensity)
         float distance = 1.0f;  // ... and on lodDistance, fadeStart and fadeEnd (foliageDistance)
+        // What Foliage.impostorDistance needs (M111): the atlases, the device the cards are made on, this camera's draws and the camera the
+        // cards face. With `impostors` null no instance becomes a card.
+        ImpostorRenderer* impostors = nullptr;
+        gpu::Device* device = nullptr;
+        ImpostorDraws* impostorDraws = nullptr;
+        ImpostorCamera impostorCamera;
     };
     struct Counts {
         int entities = 0;  // Foliage entities with instances ready to draw
@@ -101,7 +111,8 @@ private:
         std::string problemSaid;  // the last problem of the component's own fields said (said once)
         // The meshes: what Foliage.meshes names, one MeshRenderer each (the items point at them), and the next LOD of each (a model's
         // "<name>.lod1.glb" when that file exists, else empty).
-        std::vector<std::string> names, lodNames;
+        std::vector<std::string> names, lodNames,
+            impostorNames;  // impostorNames: foliage_impostor_name when that file exists
         std::vector<MeshRenderer> mrs;
         std::uint64_t lodCheck = ~std::uint64_t(0);  // Assets::reload_generation() the lodNames were checked at
     };
@@ -117,6 +128,9 @@ private:
         buckets_;  // gather(): the items of one Foliage by (mesh, level), appended in this order
     bool capWarned_ = false;
 };
+
+// How far past Foliage.impostorDistance the cross-fade between an instance's mesh and its card lasts: this share of the distance, at least 1 m.
+inline constexpr float kFoliageImpostorBand = 0.1f;
 
 // "<dir>/<name>.lod1.<ext>" for a model path "<dir>/<name>.<ext>" (.glb, .gltf; the extension in any case, the result in lower case: the
 // file model.generate_lods writes); "" for a primitive or any other name.
