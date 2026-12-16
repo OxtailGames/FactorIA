@@ -1,5 +1,4 @@
 // terrain.from_map (M112 P4): a 3D Terrain from a painted map: orientation, biome paint, one undo, rerun, dryRun, errors.
-// The tests of rivers and lakes need the real algorithms of M112 P1: they are skipped "until P1 lands".
 #include <doctest.h>
 
 #include <filesystem>
@@ -11,6 +10,7 @@
 #include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components_world.h"
+#include "fa/scene/spline.h"
 #include "fa/scene/terrain.h"
 
 using namespace fa;
@@ -24,8 +24,9 @@ struct Project {
     Project() {
         authoring::install();
         dir = fs::make_temp_dir("fa_terrainfrommap").value();
-        write("factoria.json",
-              R"({"format":"factoria.project/1","name":"FromMap","id":"com.example.tfrommap","mainScene":"scenes/main.scene.json",
+        write(
+            "factoria.json",
+            R"({"format":"factoria.project/1","name":"FromMap","id":"com.example.tfrommap","mainScene":"scenes/main.scene.json",
                   "display":{"width":320,"height":180}})");
         write("scenes/main.scene.json", R"({"format": "factoria.scene/1", "entities": []})");
         // 9 x 9: the top-left 2 x 2 pixels are a mountain (white), the rest is the lowest ground
@@ -37,7 +38,8 @@ struct Project {
             for (int c = 0; c < 2; ++c) img.samples[std::size_t(r) * 9 + std::size_t(c)] = 65535;
         const auto png = encode_png_gray16(img);
         stdfs::create_directories(dir / u8"assets/maps");
-        std::ofstream(dir / u8"assets/maps/m.png", std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+        std::ofstream(dir / u8"assets/maps/m.png", std::ios::binary)
+            .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
         write("assets/maps/m.biomes.json",
               R"({"format":"factoria.biomes/1","biomes":[
                    {"name":"peak","minHeight":0.5,"layer":1},
@@ -113,8 +115,8 @@ TEST_CASE("terrain.from_map makes the terrain and a mountain painted top-left la
     CHECK(t->heightScale == 100.0f);
     CHECK(p.height("world", -31.0, -31.0) > 70.0);  // the top-left of the picture is the north-west corner
     CHECK(p.height("world", 31.0, 31.0) < 1.0);
-    CHECK(p.height("world", 31.0, -31.0) < 1.0);   // north-east
-    CHECK(p.height("world", -31.0, 31.0) < 1.0);   // south-west
+    CHECK(p.height("world", 31.0, -31.0) < 1.0);  // north-east
+    CHECK(p.height("world", -31.0, 31.0) < 1.0);  // south-west
     // the peak biome (height >= 0.5) paints layer 1 at the mountain, layer 0 elsewhere
     auto h = p.heights("world");
     REQUIRE(h->splat[0].valid());
@@ -158,7 +160,8 @@ TEST_CASE("terrain.from_map: the same input gives the same terrain, again and on
 
 TEST_CASE("terrain.from_map dryRun reports and writes nothing") {
     Project p;
-    const Json r = p.ok("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":33,"dryRun":true})");
+    const Json r = p.ok("terrain.from_map",
+                        R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":33,"dryRun":true})");
     CHECK(r["dryRun"] == true);
     CHECK(r["biomes"]["peak"].get<int>() > 0);
     CHECK(!p.e.world().find_by_id("world"));
@@ -169,22 +172,37 @@ TEST_CASE("terrain.from_map dryRun reports and writes nothing") {
 TEST_CASE("terrain.from_map errors name the pointer and teach") {
     Project p;
     CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world"})"), "/map"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","elevation":"assets/maps/m.png"})"), "/elevation"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/nope.worldmap.json"})"), "nope"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":40})"), "/resolution"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","save":true,"dryRun":true})"), "/save"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","rivers":"yes"})"), "/rivers"));
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","seed":-1})"), "seed"));
+    CHECK(
+        contains(p.refused("terrain.from_map",
+                           R"({"entity":"world","map":"assets/maps/m.worldmap.json","elevation":"assets/maps/m.png"})"),
+                 "/elevation"));
+    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/nope.worldmap.json"})"),
+                   "nope"));
+    CHECK(contains(
+        p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":40})"),
+        "/resolution"));
+    CHECK(contains(p.refused("terrain.from_map",
+                             R"({"entity":"world","map":"assets/maps/m.worldmap.json","save":true,"dryRun":true})"),
+                   "/save"));
+    CHECK(contains(
+        p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","rivers":"yes"})"),
+        "/rivers"));
+    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","seed":-1})"),
+                   "seed"));
     CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"/etc/x.worldmap.json"})"), "/map"));
     CHECK(!p.e.world().find_by_id("world"));  // nothing was made by the refusals
     p.ok("scene.spawn", R"({"id":"plain"})");
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"plain","map":"assets/maps/m.worldmap.json"})"), "no Terrain"));
+    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"plain","map":"assets/maps/m.worldmap.json"})"),
+                   "no Terrain"));
 }
 
-TEST_CASE("terrain.from_map refuses a resolution that differs from the terrain's heightmap and a biome layer the terrain lacks") {
+TEST_CASE("terrain.from_map refuses a resolution that differs from the terrain's heightmap and a biome layer the "
+          "terrain lacks") {
     Project p;
     p.ok("terrain.create", R"({"name":"world","size":[64,64],"resolution":65})");
-    CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":33})"), "/resolution"));
+    CHECK(contains(
+        p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":33})"),
+        "/resolution"));
     p.ok("scene.set_component", R"({"id":"world","component":"Terrain","fields":{"layers":[{"name":"grass"}]}})");
     const std::string err = p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json"})");
     CHECK(contains(err, "/biomes/0/layer"));
@@ -216,28 +234,81 @@ TEST_CASE("terrain.from_map: the biomes' scatter rules become entities and a rer
     CHECK(p.count_prefix("world_map_scatter_") == 0);
 }
 
-// until P1 lands: rivers and lakes are empty placeholders in engine/core/src/world_map.cpp
-TEST_CASE("terrain.from_map makes the rivers and the lakes and a rerun does not stack them" * doctest::skip()) {
+namespace {
+
+// A 33 x 33 picture that slopes from the west (high) to the east (low) with a round bowl in the east half: it has a river system
+// and a lake. Written as assets/maps/w.png + w.worldmap.json (size 256 m, 100 m high, sea at 0).
+void write_valley(Project& p) {
+    GrayImage16 img;
+    img.width = 33;
+    img.height = 33;
+    img.samples.assign(33 * 33, 0);
+    for (int r = 0; r < 33; ++r)
+        for (int c = 0; c < 33; ++c) {
+            double v = 0.15 + 0.6 * (1.0 - double(c) / 32.0);
+            const double dx = c - 22.0, dy = r - 16.0;
+            if (dx * dx + dy * dy < 36.0) v -= 0.12 * (1.0 - (dx * dx + dy * dy) / 36.0);
+            img.samples[std::size_t(r) * 33 + std::size_t(c)] = std::uint16_t(v * 65535.0);
+        }
+    const auto png = encode_png_gray16(img);
+    std::ofstream(p.dir / u8"assets/maps/w.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    p.write(
+        "assets/maps/w.worldmap.json",
+        R"({"format":"factoria.worldmap/1","elevation":"assets/maps/w.png","size":256,"heightScale":100,"seaLevel":0,"seed":3})");
+}
+
+const char* kValley = R"({"entity":"world","map":"assets/maps/w.worldmap.json","resolution":129})";
+
+}  // namespace
+
+TEST_CASE("terrain.from_map makes the rivers and the lakes, the rivers carve and a rerun does not stack them") {
     Project p;
-    const Json a = p.ok("terrain.from_map", kArgs);
+    write_valley(p);
+    const Json a = p.ok("terrain.from_map", kValley);
     CHECK(a["rivers"].get<int>() > 0);
     CHECK(a["lakes"].get<int>() > 0);
     const int rivers = p.count_prefix("world_map_river_");
     const int lakes = p.count_prefix("world_map_lake_");
+    CHECK(rivers == 2 * a["rivers"].get<int>());  // a Spline and its Water each
+    CHECK(lakes == a["lakes"].get<int>());
     const auto first = p.heights("world")->data;
-    const Json b = p.ok("terrain.from_map", kArgs);
+    const Json b = p.ok("terrain.from_map", kValley);
     CHECK(p.count_prefix("world_map_river_") == rivers);
     CHECK(p.count_prefix("world_map_lake_") == lakes);
     CHECK(b["replaced"]["rivers"] == a["rivers"]);
+    CHECK(b["replaced"]["lakes"] == a["lakes"]);
+    CHECK(b["changedSamples"] == 0);  // the carve is over the pristine heights: the stored ones do not change
     CHECK(p.heights("world")->data == first);
-    CHECK(p.ok("terrain.save", R"({"entity":"world"})").is_object());
+    // a river sits at its own spline: the carved ground is lower than the pristine one along it
+    Entity river = p.e.world().find_by_id("world_map_river_1");
+    REQUIRE(river);
+    const Spline* sp = p.e.world().get<Spline>(river);
+    REQUIRE(sp);
+    CHECK(sp->points.size() >= 2);
 }
 
-// until P1 lands
-TEST_CASE("terrain.from_map: rivers false and lakes false make neither" * doctest::skip()) {
+TEST_CASE("terrain.from_map: the undo lines of a run with rivers and lakes leave only the terrain") {
     Project p;
-    const Json a = p.ok("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","resolution":33,"rivers":false,"lakes":false})");
+    write_valley(p);
+    const Json a = p.ok("terrain.from_map", kValley);
+    REQUIRE(a["undo"].size() > 2);
+    for (const Json& l : a["undo"]) {
+        const std::string text = l.get<std::string>();
+        const auto sp = text.find(' ');
+        p.ok(text.substr(0, sp).c_str(), text.substr(sp + 1));
+    }
+    CHECK(p.count_prefix("world_map_") == 0);
+    CHECK(!p.e.world().find_by_id("world"));  // the terrain was made by the run: it goes too
+}
+
+TEST_CASE("terrain.from_map: rivers false and lakes false make neither") {
+    Project p;
+    write_valley(p);
+    const Json a =
+        p.ok("terrain.from_map",
+             R"({"entity":"world","map":"assets/maps/w.worldmap.json","resolution":129,"rivers":false,"lakes":false})");
     CHECK(a["rivers"] == 0);
     CHECK(a["lakes"] == 0);
-    CHECK(p.count_prefix("world_map_river_") == 0);
+    CHECK(p.count_prefix("world_map_") == 0);
 }

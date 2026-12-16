@@ -37,6 +37,7 @@ Result<BiomesDoc> load_biomes_or_default(const std::string& path);
 // (metres, any size) and then CLAMPS EVERY HEIGHT AT 0 OR MORE: the terrain commands store heights from 0 (Terrain.heightOffset 0), so a
 // sculpt that digs below the lowest point of the painted map cuts the ground at 0. Errors (the file, a picture the limits refuse) change
 // nothing.
-Result<void> add_sculpt_layer(const std::string& path, const ImportLimits& limits, float heightScale, WorldGrid& heights);
+Result<void> add_sculpt_layer(const std::string& path, const ImportLimits& limits, float heightScale,
+                              WorldGrid& heights);
 
 }  // namespace fa

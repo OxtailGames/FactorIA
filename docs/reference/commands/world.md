@@ -202,6 +202,33 @@ Writes a flat 16-bit greyscale PNG heightmap of `resolution` x `resolution` samp
 | `position` | array | no | World position [x, y, z] of the terrain's centre (default [0, 0, 0]). |
 | `parent` | string | no | Parent entity id. |
 
+## `terrain.from_map` (modifies state)
+
+Not released yet (on main after 0.67.0).
+
+Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules.
+
+Capabilities: read, state, writeProject
+
+Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` and `biomes`) and fills the Terrain of `entity` (made when no entity has that id): the painting is refined to `resolution` samples (noise and erosion add the detail a painting cannot hold; the painted mountains stay), the document's sculpt layer is added, the rain is dried behind the mountains, every cell gets a biome and the biome's `layer` is painted into the splat maps. Rivers become Spline + Water entities that carve their bed (water.add_river) and lakes become Water planes over the basins (water.add_lake). The biomes' scatter rules become ScatterRule entities; `scatter` also runs foliage.scatter. The terrain edit is ONE undo step (terrain.undo); `undo` lists every command line to run, in order. `dryRun` computes and reports without writing. Example: terrain.from_map {"entity":"world","map":"assets/maps/island.worldmap.json","resolution":513}
+
+Result: {entity, samples, size, heightScale, seaLevel, minHeight, maxHeight, biomes {name: samples}, layersPainted, paintedTexels, rivers, riversLeftOut, lakes, lakesLeftOut, scatterRules, instances?, replaced, createdEntity, dryRun, heightmap, changedSamples, saved?, unsaved, undoDepth, undo, warnings}. Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, heightScale, seaLevel, latitudes, wind, the biomes file and the sculpt layer; `rainfall`, `biomes` and `seed` given here replace the document's. ORIENTATION: row 0 of the picture (its top, north) is the -Z edge of the terrain and its left column the -X edge; the terrain is centred on its entity. The command sets Terrain.size to [size, size], Terrain.heightScale to the document's heightScale (higher when the detail rises above it, rounded up to whole metres) and Terrain.heightOffset to 0 (heights are stored from 0 up; the sculpt layer and the detail cannot dig below 0). `resolution` is samples per side (2^k + 1, 33..4097; default 4 times the picture's longer side between 129 and 1025); a terrain that has a heightmap keeps its size. Rivers: every river the map holds, the largest flow first, at most 64 splines modifiers on the terrain (`riversLeftOut` counts the rest); each is a Spline entity `<entity>_map_river_<n>` with its Water `<entity>_map_river_<n>_water`; the curve is the lowest ground so far (water only runs downhill) and widens from the source to the mouth. Lakes: `<entity>_map_lake_<n>`, the largest basins first (at most 64), a rectangle over the basin's bounding box at its level. Scatter rules: `<entity>_map_scatter_<biome>_<k>` (a Foliage with the biome's ScatterRule, limited to the biome's layer and this terrain). RUNNING IT AGAIN replaces: every entity of those names is removed first and every river's carve is taken back, so rivers never stack; rename an entity of yours if its id starts with one of those prefixes. A foliage file a former `scatter` wrote stays on disk. Rivers and lakes are skipped with `rivers`/`lakes` false. The undo lines remove what this run made and put the terrain back; the entities an earlier run made are not brought back (run the command again with the old inputs). Splat maps are painted at their size (or 1024 texels, at most the heightmap's cells) with a border one cell wide; a biome with no `layer` keeps the weights the texel has. The ocean is yours: `seaLevel` in the result is the height in metres for water.add_ocean. With no Terrain.layers the paint is stored but nothing shows it (`warnings`). `save` writes the terrain files.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id of the terrain entity (it has a Terrain component). An id that no entity has makes a new terrain. |
+| `map` | string | no | Project path of a *.worldmap.json: the elevation, rainfall, biomes, seed, size, latitude, wind and sculpt layer come from it. Give this or `elevation`. Path the command reads. |
+| `elevation` | string | no | Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`. Path the command reads. |
+| `rainfall` | string | no | Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5. Path the command reads. |
+| `biomes` | string | no | Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used. Path the command reads. |
+| `seed` | integer | no | World seed (replaces the map's): the same seed and pictures give the same world. |
+| `resolution` | integer | no | Samples per side of the heightmap: 2^k + 1 (33 ... 4097). Default: 4 times the picture's longer side, 129 to 1025. A terrain that has a heightmap keeps its size. |
+| `rivers` | boolean | no | Make the rivers (a Spline + Water each, carved into the ground). Default true. |
+| `lakes` | boolean | no | Make the lakes (a Water plane over each basin). Default true. |
+| `scatter` | boolean | no | Also run foliage.scatter on the ScatterRule entities of the biomes (the rules are made either way). Default false. |
+| `save` | boolean | no | Also write the changed terrain files now (atomic). Default false. |
+| `dryRun` | boolean | no | Report what would be made (counts, biomes, rivers, lakes) and change nothing. |
+
 ## `terrain.generate` (modifies state)
 
 Since 0.35.0.

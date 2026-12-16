@@ -50,7 +50,8 @@ double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 bool bool_arg(const Json& a, const char* key, bool fallback) {
     if (!a.contains(key) || a[key].is_null()) return fallback;
     if (!a[key].is_boolean())
-        bad(std::string("/") + key, std::string("'") + key + "' is " + describe_json_value(a[key]) + ", not true or false",
+        bad(std::string("/") + key,
+            std::string("'") + key + "' is " + describe_json_value(a[key]) + ", not true or false",
             "Use true or false.");
     return a[key].get<bool>();
 }
@@ -63,8 +64,8 @@ Json run(Engine::Impl& I, const char* name, const Json& args) {
             return r.error.is_object() && r.error.contains(k) && r.error[k].is_string() ? r.error[k].get<std::string>()
                                                                                         : std::string(d);
         };
-        throw CommandError(text("code", "invalid_argument"), text("message", "The command failed.") + " (in " + name + ")",
-                           text("hint", ""));
+        throw CommandError(text("code", "invalid_argument"),
+                           text("message", "The command failed.") + " (in " + name + ")", text("hint", ""));
     }
     return r.result;
 }
@@ -171,7 +172,9 @@ struct TerrainFrame {
         const float bottom = at(x0, y0 + 1) * (1.0f - fx) + at(x0 + 1, y0 + 1) * fx;
         return (top * (1.0f - fy) + bottom * fy) * scale / kTerrainRawMax;
     }
-    Vec3 world(float col, float row, float height) const { return m.transform_point({local_x(col), height, local_x(row)}); }
+    Vec3 world(float col, float row, float height) const {
+        return m.transform_point({local_x(col), height, local_x(row)});
+    }
 };
 
 std::uint16_t raw_of(float metres, float scale) {
@@ -183,7 +186,9 @@ std::uint16_t raw_of(float metres, float scale) {
 Json do_from_map(Engine::Impl& I, const Json& a) {
     // ---- the arguments (all checked before any work)
     if (!a.contains("entity") || !a["entity"].is_string() || a["entity"].get<std::string>().empty())
-        bad("/entity", "'entity' is " + (a.contains("entity") ? describe_json_value(a["entity"]) : std::string("missing")) + ", not an entity id",
+        bad("/entity",
+            "'entity' is " + (a.contains("entity") ? describe_json_value(a["entity"]) : std::string("missing")) +
+                ", not an entity id",
             "Give the id of the terrain entity, such as \"ground\"; it is made when no entity has that id.");
     const std::string id = a["entity"].get<std::string>();
     const bool hasMap = a.contains("map") && !a["map"].is_null();
@@ -199,7 +204,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     const bool wantLakes = bool_arg(a, "lakes", true);
     const bool wantScatter = bool_arg(a, "scatter", false);
     const bool save = bool_arg(a, "save", false);
-    if (dryRun && save) bad("/save", "`save` is true and so is `dryRun`", "A dry run writes nothing: drop `save`, or drop `dryRun`.");
+    if (dryRun && save)
+        bad("/save", "`save` is true and so is `dryRun`", "A dry run writes nothing: drop `save`, or drop `dryRun`.");
 
     WorldMapDoc doc;
     if (hasMap) {
@@ -209,11 +215,14 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     } else {
         doc.elevation = world_map_read_path(a, "elevation", ".png");
     }
-    if (a.contains("rainfall") && !a["rainfall"].is_null()) doc.rainfall = world_map_read_path(a, "rainfall", ".rain.png");
+    if (a.contains("rainfall") && !a["rainfall"].is_null())
+        doc.rainfall = world_map_read_path(a, "rainfall", ".rain.png");
     if (a.contains("biomes") && !a["biomes"].is_null()) doc.biomes = world_map_read_path(a, "biomes", ".biomes.json");
-    if (a.contains("seed") && !a["seed"].is_null()) doc.seed = std::uint64_t(world_map_whole_arg(a, "seed", 0, 2147483647, 0));
+    if (a.contains("seed") && !a["seed"].is_null())
+        doc.seed = std::uint64_t(world_map_whole_arg(a, "seed", 0, 2147483647, 0));
     int resolution = 0;
-    if (a.contains("resolution") && !a["resolution"].is_null()) resolution = terrain_checked_samples(a["resolution"], "/resolution");
+    if (a.contains("resolution") && !a["resolution"].is_null())
+        resolution = terrain_checked_samples(a["resolution"], "/resolution");
     const WorldMapParams params = world_map_params(doc);
     if (auto r = validate_world_map_params(params); !r.ok()) fail(r.error());
 
@@ -222,7 +231,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     Terrain3D* t = e ? I.world.get<Terrain3D>(e) : nullptr;
     if (e && !t)
         bad("/entity", "Entity '" + id + "' has no Terrain component",
-            "Use the id of a terrain, or an id that no entity has (terrain.from_map makes the terrain). Terrains: terrain.create makes one.");
+            "Use the id of a terrain, or an id that no entity has (terrain.from_map makes the terrain). Terrains: "
+            "terrain.create makes one.");
     const bool creating = !e;
     const bool hadFile = t && !t->heightmap.empty();
     std::shared_ptr<TerrainHeights> h;
@@ -245,7 +255,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         std::string problem;
         h = I.world.terrain().heights(I.world, e, &problem);
         if (!h)
-            throw CommandError("invalid_argument", problem.empty() ? "The heightmap of '" + id + "' cannot be used." : problem,
+            throw CommandError("invalid_argument",
+                               problem.empty() ? "The heightmap of '" + id + "' cannot be used." : problem,
                                "Fix Terrain.heightmap, or clear it so terrain.from_map makes a new one.");
         n = h->samples;
         if (resolution != 0 && resolution != n)
@@ -261,7 +272,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         const BiomeDef& bd = biomes.biomes[b];
         if (bd.layer >= 0 && layerCount > 0 && bd.layer >= layerCount)
             bad("/biomes/" + std::to_string(b) + "/layer",
-                std::format("biome '{}' paints layer {} but Terrain.layers of '{}' has {} layer(s)", bd.name, bd.layer, id, layerCount),
+                std::format("biome '{}' paints layer {} but Terrain.layers of '{}' has {} layer(s)", bd.name, bd.layer,
+                            id, layerCount),
                 "Add the layers to Terrain.layers (scene.set_component), or use a biomes file whose layers fit (" +
                     (doc.biomes.empty() ? std::string("a copy of the default biomes") : doc.biomes) + ").");
         for (std::size_t k = 0; k < bd.scatter.size(); ++k) {
@@ -271,23 +283,27 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
                 bad(where, "biome '" + bd.name + "' has scatter rules but no `layer`",
                     "Give the biome a terrain layer (0..7): its rules grow where that layer is painted.");
             for (const WorldProblem& p : scatter_rule_problems(rule))
-                if (p.error) bad(where + p.pointer, "the scatter rule of biome '" + bd.name + "': " + p.message, p.hint);
+                if (p.error)
+                    bad(where + p.pointer, "the scatter rule of biome '" + bd.name + "': " + p.message, p.hint);
             if (!(rule.density > 0.0f) || !std::isfinite(rule.density))
-                bad(where + "/density", "the scatter rule of biome '" + bd.name + "' has density " + std::to_string(rule.density),
+                bad(where + "/density",
+                    "the scatter rule of biome '" + bd.name + "' has density " + std::to_string(rule.density),
                     "Write instances per square metre, above 0, for example 0.02.");
         }
     }
 
     // The files a new heightmap and new splat maps would get: judged by the write rules now, so a refusal changes nothing.
     std::string newHeightmap;
-    if (!hadFile && !dryRun) newHeightmap = terrain_default_path(I, terrain_file_stem(id), "height", "png", "Terrain.heightmap");
+    if (!hadFile && !dryRun)
+        newHeightmap = terrain_default_path(I, terrain_file_stem(id), "height", "png", "Terrain.heightmap");
 
     // ---- the grids (pure functions of the pictures and the parameters)
     auto refined = refine_detail(*elevation, params, n);
     if (!refined.ok()) fail(refined.error());
     WorldGrid heights = std::move(*refined);
     if (!doc.sculpt.empty())
-        if (auto r = add_sculpt_layer(doc.sculpt, I.world.import_limits(), params.heightScale, heights); !r.ok()) fail(r.error());
+        if (auto r = add_sculpt_layer(doc.sculpt, I.world.import_limits(), params.heightScale, heights); !r.ok())
+            fail(r.error());
     const float cell = heights.cellSize;
     const WorldGrid rain =
         rainfall.empty() ? make_world_grid(n, n, cell, kDefaultRainfall) : resample_grid(rainfall, n, n, cell);
@@ -348,11 +364,12 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         for (int k = 0; k < kTerrainSplatMaps; ++k)
             if (h && h->splat[std::size_t(k)].valid()) {
                 if (splatSize != 0 && splatSize != h->splat[std::size_t(k)].size)
-                    throw CommandError("invalid_argument",
-                                       std::format("Splat map 0 is {0} x {0} and splat map 1 is {1} x {1} pixels: they must be the "
-                                                   "same size to paint (at /splatMaps).",
-                                                   splatSize, h->splat[std::size_t(k)].size),
-                                       "Resize one of the two PNGs so both have the same size.");
+                    throw CommandError(
+                        "invalid_argument",
+                        std::format("Splat map 0 is {0} x {0} and splat map 1 is {1} x {1} pixels: they must be the "
+                                    "same size to paint (at /splatMaps).",
+                                    splatSize, h->splat[std::size_t(k)].size),
+                        "Resize one of the two PNGs so both have the same size.");
                 splatSize = h->splat[std::size_t(k)].size;
             }
         if (splatSize == 0) splatSize = std::min(n - 1, 1024);
@@ -422,19 +439,23 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         for (int k = 0; k < wantMaps; ++k) {
             if (h && h->splat[std::size_t(k)].valid()) continue;
             std::string path;
-            if (t && t->splatMaps.is_array() && std::size_t(k) < t->splatMaps.size() && t->splatMaps[std::size_t(k)].is_string())
+            if (t && t->splatMaps.is_array() && std::size_t(k) < t->splatMaps.size() &&
+                t->splatMaps[std::size_t(k)].is_string())
                 path = t->splatMaps[std::size_t(k)].get<std::string>();
             const std::string where = "Terrain.splatMaps[" + std::to_string(k) + "]";
             if (!path.empty() && fs::exists(path))
-                throw CommandError("invalid_argument", where + " '" + path + "' exists but could not be loaded: " + (h ? h->planesProblem : std::string()),
-                                   "Fix or delete the file, or point Terrain.splatMaps at another path; painting would overwrite it.");
+                throw CommandError(
+                    "invalid_argument",
+                    where + " '" + path + "' exists but could not be loaded: " + (h ? h->planesProblem : std::string()),
+                    "Fix or delete the file, or point Terrain.splatMaps at another path; painting would overwrite it.");
             fresh.push_back({k, path});
         }
     if (!dryRun)
         for (Fresh& f : fresh) {
             const std::string where = "Terrain.splatMaps[" + std::to_string(f.k) + "]";
-            f.path = f.path.empty() ? terrain_default_path(I, terrain_file_stem(id), "splat" + std::to_string(f.k), "png", where)
-                                    : f.path;
+            f.path = f.path.empty()
+                         ? terrain_default_path(I, terrain_file_stem(id), "splat" + std::to_string(f.k), "png", where)
+                         : f.path;
         }
 
     // The rivers this run makes: the largest flows first, within the 64 modifiers a terrain holds (the ones it has of others count).
@@ -452,18 +473,22 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     const int lakesMade = std::min(lakesWanted, kMaxLakes);
     Json warnings = Json::array();
     if (riversMade < riversWanted)
-        warnings.push_back(std::format("{} river(s) were left out: a terrain holds {} spline modifiers and {} belong to other splines. "
-                                       "Raise `riverThreshold` in the map or remove modifiers with terrain.remove_spline.",
-                                       riversWanted - riversMade, kTerrainSplineMaxModifiers, otherModifiers));
+        warnings.push_back(std::format(
+            "{} river(s) were left out: a terrain holds {} spline modifiers and {} belong to other splines. "
+            "Raise `riverThreshold` in the map or remove modifiers with terrain.remove_spline.",
+            riversWanted - riversMade, kTerrainSplineMaxModifiers, otherModifiers));
     if (lakesMade < lakesWanted)
-        warnings.push_back(std::format("{} lake(s) were left out: one run makes at most {} (the largest basins).", lakesWanted - lakesMade, kMaxLakes));
+        warnings.push_back(std::format("{} lake(s) were left out: one run makes at most {} (the largest basins).",
+                                       lakesWanted - lakesMade, kMaxLakes));
     if (layerCount == 0 && paintsLayers)
-        warnings.push_back("Terrain.layers is empty: the splat maps are painted but nothing shows them until the layers (each with an "
-                           "albedo texture) are added with scene.set_component.");
+        warnings.push_back(
+            "Terrain.layers is empty: the splat maps are painted but nothing shows them until the layers (each with an "
+            "albedo texture) are added with scene.set_component.");
     if (otherModifiers > 0)
-        warnings.push_back(std::format("The terrain has {} spline modifier(s) of other splines (roads, rivers of your own): their "
-                                       "pristine ground is the old heights, so apply them again (terrain.apply_spline) after this run.",
-                                       otherModifiers));
+        warnings.push_back(std::format(
+            "The terrain has {} spline modifier(s) of other splines (roads, rivers of your own): their "
+            "pristine ground is the old heights, so apply them again (terrain.apply_spline) after this run.",
+            otherModifiers));
 
     const Removed old = find_made(I, id);
 
@@ -481,24 +506,25 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     int scatterRules = 0;
     for (const BiomeDef& b : biomes.biomes) scatterRules += int(b.scatter.size());
 
-    Json out = Json::object({{"entity", id},
-                             {"samples", n},
-                             {"size", round3(double(params.size))},
-                             {"heightScale", round3(double(terrainScale))},
-                             {"seaLevel", round3(double(params.seaLevel) * double(params.heightScale))},
-                             {"minHeight", round3(double(terrainScale) * double(minRaw) / 65535.0)},
-                             {"maxHeight", round3(double(terrainScale) * double(maxRaw) / 65535.0)},
-                             {"biomes", biomeCounts},
-                             {"layersPainted", layersPainted},
-                             {"paintedTexels", paintedTexels},
-                             {"rivers", riversMade},
-                             {"riversLeftOut", riversWanted - riversMade},
-                             {"lakes", lakesMade},
-                             {"lakesLeftOut", lakesWanted - lakesMade},
-                             {"scatterRules", scatterRules},
-                             {"replaced", Json::object({{"rivers", old.rivers}, {"lakes", old.lakes}, {"scatterRules", old.rules}})},
-                             {"createdEntity", creating},
-                             {"dryRun", dryRun}});
+    Json out = Json::object(
+        {{"entity", id},
+         {"samples", n},
+         {"size", round3(double(params.size))},
+         {"heightScale", round3(double(terrainScale))},
+         {"seaLevel", round3(double(params.seaLevel) * double(params.heightScale))},
+         {"minHeight", round3(double(terrainScale) * double(minRaw) / 65535.0)},
+         {"maxHeight", round3(double(terrainScale) * double(maxRaw) / 65535.0)},
+         {"biomes", biomeCounts},
+         {"layersPainted", layersPainted},
+         {"paintedTexels", paintedTexels},
+         {"rivers", riversMade},
+         {"riversLeftOut", riversWanted - riversMade},
+         {"lakes", lakesMade},
+         {"lakesLeftOut", lakesWanted - lakesMade},
+         {"scatterRules", scatterRules},
+         {"replaced", Json::object({{"rivers", old.rivers}, {"lakes", old.lakes}, {"scatterRules", old.rules}})},
+         {"createdEntity", creating},
+         {"dryRun", dryRun}});
     if (dryRun) {
         out["undo"] = Json::array();
         out["warnings"] = warnings;
@@ -515,13 +541,15 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         const Json spec = Json::object(
             {{"id", id},
              {"name", id},
-             {"components", Json::object({{"Terrain", Json::object({{"size", Json::array({double(params.size), double(params.size)})},
-                                                                      {"heightScale", double(terrainScale)},
-                                                                      {"heightOffset", 0.0}})}})}});
+             {"components",
+              Json::object({{"Terrain", Json::object({{"size", Json::array({double(params.size), double(params.size)})},
+                                                      {"heightScale", double(terrainScale)},
+                                                      {"heightOffset", 0.0}})}})}});
         run(I, "scene.spawn", spec);
         e = I.world.find_by_id(id);
         t = e ? I.world.get<Terrain3D>(e) : nullptr;
-        if (!t) throw CommandError("internal_error", "The terrain entity could not be made.", "This is a bug: report it.");
+        if (!t)
+            throw CommandError("internal_error", "The terrain entity could not be made.", "This is a bug: report it.");
         undoNewestFirst.push_back(line("scene.destroy", Json::object({{"id", id}})));
     } else {
         Json want = Json::object({{"size", Json::array({double(params.size), double(params.size)})},
@@ -530,7 +558,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         Json was = Json::object({{"size", Json::array({double(t->size.x), double(t->size.y)})},
                                  {"heightScale", double(t->heightScale)},
                                  {"heightOffset", double(t->heightOffset)}});
-        if (t->size.x != params.size || t->size.y != params.size || t->heightScale != terrainScale || t->heightOffset != 0.0f) {
+        if (t->size.x != params.size || t->size.y != params.size || t->heightScale != terrainScale ||
+            t->heightOffset != 0.0f) {
             run(I, "scene.set_component", Json::object({{"id", id}, {"component", "Terrain"}, {"fields", want}}));
             oldFields = was;
             out["sceneChanged"] = true;
@@ -570,7 +599,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         p.after = after[k];
         step.patches.push_back(std::move(p));
     }
-    if (!fresh.empty() && !step.patches.empty()) {  // what terrain.undo puts back: the maps do not exist, Terrain.splatMaps as it is now
+    if (!fresh.empty() &&
+        !step.patches.empty()) {  // what terrain.undo puts back: the maps do not exist, Terrain.splatMaps as it is now
         step.created.splatMapsBefore = t->splatMaps;
         step.created.splatSize = splatSize;
         Json created = Json::array();
@@ -598,11 +628,13 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     if (stepped) {
         std::string why;
         if (!h->apply_step(std::move(step), &why))
-            throw CommandError("internal_error", "The generated terrain did not fit its grid: " + why, "This is a bug: report it.");
+            throw CommandError("internal_error", "The generated terrain did not fit its grid: " + why,
+                               "This is a bug: report it.");
         undoNewestFirst.push_back(line("terrain.undo", Json::object({{"entity", id}})));
     }
     if (!oldFields.empty() && !creating)
-        undoNewestFirst.push_back(line("scene.set_component", Json::object({{"id", id}, {"component", "Terrain"}, {"fields", oldFields}})));
+        undoNewestFirst.push_back(
+            line("scene.set_component", Json::object({{"id", id}, {"component", "Terrain"}, {"fields", oldFields}})));
 
     // ---- rivers and lakes (the ground is final: the carve is applied over it)
     TerrainFrame frame;
@@ -615,13 +647,16 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     for (int r = 0; r < riversMade; ++r) {
         const RiverPath& path = riverPaths[std::size_t(r)];
         if (path.points.size() < 2) continue;
-        const int step2 = std::max(1, int((path.points.size() + std::size_t(kMaxRiverPoints) - 1) / std::size_t(kMaxRiverPoints)));
+        const int step2 =
+            std::max(1, int((path.points.size() + std::size_t(kMaxRiverPoints) - 1) / std::size_t(kMaxRiverPoints)));
         std::vector<std::size_t> picks;
         for (std::size_t i = 0; i < path.points.size(); i += std::size_t(step2)) picks.push_back(i);
         if (picks.back() != path.points.size() - 1) picks.push_back(path.points.size() - 1);
-        const float mouth = std::clamp(std::max(2.0f * cell, 3.0f + 60.0f * std::sqrt(std::max(path.flow, 0.0f))), 1.0f, 2000.0f);
+        const float mouth =
+            std::clamp(std::max(2.0f * cell, 3.0f + 60.0f * std::sqrt(std::max(path.flow, 0.0f))), 1.0f, 2000.0f);
         Json points = Json::array();
-        float level = std::numeric_limits<float>::max();  // the water only runs downhill: the curve is the lowest ground so far
+        float level =
+            std::numeric_limits<float>::max();  // the water only runs downhill: the curve is the lowest ground so far
         for (std::size_t k = 0; k < picks.size(); ++k) {
             const Vec2 p = path.points[picks[k]];
             level = std::min(level, frame.ground(p.x, p.y));
@@ -631,9 +666,10 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
                                            {"width", double(mouth * (0.5f + 0.5f * along))}}));
         }
         const std::string splineId = id + "_map_river_" + std::to_string(r + 1);
-        const Json spec = Json::object({{"id", splineId},
-                                        {"name", "river " + std::to_string(r + 1)},
-                                        {"components", Json::object({{"Spline", Json::object({{"points", points}, {"width", double(mouth)}})}})}});
+        const Json spec = Json::object(
+            {{"id", splineId},
+             {"name", "river " + std::to_string(r + 1)},
+             {"components", Json::object({{"Spline", Json::object({{"points", points}, {"width", double(mouth)}})}})}});
         try {
             run(I, "scene.spawn", spec);
             const Json river = run(I, "water.add_river",
@@ -642,8 +678,10 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
                                                  {"depth", double(std::clamp(0.12f * mouth, 1.0f, 8.0f))},
                                                  {"falloff", double(std::clamp(0.5f * mouth, 4.0f, 60.0f))}}));
             undoNewestFirst.push_back(line("scene.destroy", Json::object({{"id", splineId}})));
-            undoNewestFirst.push_back(line("scene.destroy", Json::object({{"id", river.value("water", splineId + "_water")}})));
-            undoNewestFirst.push_back(line("terrain.remove_spline", Json::object({{"terrain", id}, {"spline", splineId}})));
+            undoNewestFirst.push_back(
+                line("scene.destroy", Json::object({{"id", river.value("water", splineId + "_water")}})));
+            undoNewestFirst.push_back(
+                line("terrain.remove_spline", Json::object({{"terrain", id}, {"spline", splineId}})));
             ++riversDone;
         } catch (const CommandError& err) {
             if (I.world.find_by_id(splineId)) run(I, "scene.destroy", Json::object({{"id", splineId}}));
@@ -666,7 +704,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         const float lakeLevel = std::max(basin.level - 0.05f, 0.0f);
         float minX = std::numeric_limits<float>::max(), maxX = -minX, minZ = minX, maxZ = -minX, worldY = 0.0f;
         for (int q = 0; q < 4; ++q) {
-            const Vec3 w = frame.world(float((q & 1) ? c1 : c0) + ((q & 1) ? 0.5f : -0.5f), float((q & 2) ? r1 : r0) + ((q & 2) ? 0.5f : -0.5f), lakeLevel);
+            const Vec3 w = frame.world(float((q & 1) ? c1 : c0) + ((q & 1) ? 0.5f : -0.5f),
+                                       float((q & 2) ? r1 : r0) + ((q & 2) ? 0.5f : -0.5f), lakeLevel);
             minX = std::min(minX, w.x);
             maxX = std::max(maxX, w.x);
             minZ = std::min(minZ, w.z);
@@ -678,8 +717,10 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
             const Json lake = run(I, "water.add_lake",
                                   Json::object({{"id", lakeId},
                                                 {"name", "lake " + std::to_string(k + 1)},
-                                                {"position", Json::array({double((minX + maxX) * 0.5f), double(worldY), double((minZ + maxZ) * 0.5f)})},
-                                                {"size", Json::array({double(std::max(maxX - minX, 0.1f)), double(std::max(maxZ - minZ, 0.1f))})}}));
+                                                {"position", Json::array({double((minX + maxX) * 0.5f), double(worldY),
+                                                                          double((minZ + maxZ) * 0.5f)})},
+                                                {"size", Json::array({double(std::max(maxX - minX, 0.1f)),
+                                                                      double(std::max(maxZ - minZ, 0.1f))})}}));
             undoNewestFirst.push_back(line("scene.destroy", Json::object({{"id", lake.value("water", lakeId)}})));
             ++lakesDone;
         } catch (const CommandError& err) {
@@ -694,7 +735,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     for (std::size_t b = 0; b < biomes.biomes.size(); ++b) {
         const BiomeDef& bd = biomes.biomes[b];
         for (std::size_t k = 0; k < bd.scatter.size(); ++k) {
-            const std::string ruleId = id + "_map_scatter_" + std::to_string(b) + "_" + terrain_file_stem(bd.name) + "_" + std::to_string(k + 1);
+            const std::string ruleId = id + "_map_scatter_" + std::to_string(b) + "_" + terrain_file_stem(bd.name) +
+                                       "_" + std::to_string(k + 1);
             Json rule = bd.scatter[k];
             rule["layerMask"] = std::int64_t(scatter_rule_of(bd.scatter[k], bd.layer).layerMask);
             rule["terrain"] = id;
@@ -710,7 +752,8 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
                     instances += r.value("instances", std::uint64_t(0));
                 }
             } catch (const CommandError& err) {
-                warnings.push_back("the scatter rule " + std::to_string(k + 1) + " of biome '" + bd.name + "' was left out: " + err.what());
+                warnings.push_back("the scatter rule " + std::to_string(k + 1) + " of biome '" + bd.name +
+                                   "' was left out: " + err.what());
             }
         }
     }
@@ -722,7 +765,9 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         std::vector<std::string> written;
         auto r = save_terrain_files(I.world, e, &written, caller_capabilities().has(Capability::WriteAnywhere));
         if (!r.ok())
-            throw CommandError("write_failed", r.error().message + " The edit stays in memory (terrain.undo reverts it).", r.error().hint);
+            throw CommandError("write_failed",
+                               r.error().message + " The edit stays in memory (terrain.undo reverts it).",
+                               r.error().hint);
         Json files = Json::array();
         for (const std::string& f : written) files.push_back(f);
         out["saved"] = files;
@@ -744,39 +789,64 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
 void register_terrain_from_map_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"terrain.from_map",
-         "Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules.",
-         "Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` and "
-         "`biomes`) and fills the Terrain of `entity` (made when no entity has that id): the painting is refined to `resolution` "
-         "samples (noise and erosion add the detail a painting cannot hold; the painted mountains stay), the document's sculpt "
-         "layer is added, the rain is dried behind the mountains, every cell gets a biome and the biome's `layer` is painted into "
-         "the splat maps. Rivers become Spline + Water entities that carve their bed (water.add_river) and lakes become Water "
-         "planes over the basins (water.add_lake). The biomes' scatter rules become ScatterRule entities; `scatter` also runs "
-         "foliage.scatter. The terrain edit is ONE undo step (terrain.undo); `undo` lists every command line to run, in order. "
+         "Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter "
+         "rules.",
+         "Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` "
+         "and "
+         "`biomes`) and fills the Terrain of `entity` (made when no entity has that id): the painting is refined to "
+         "`resolution` "
+         "samples (noise and erosion add the detail a painting cannot hold; the painted mountains stay), the "
+         "document's sculpt "
+         "layer is added, the rain is dried behind the mountains, every cell gets a biome and the biome's `layer` is "
+         "painted into "
+         "the splat maps. Rivers become Spline + Water entities that carve their bed (water.add_river) and lakes "
+         "become Water "
+         "planes over the basins (water.add_lake). The biomes' scatter rules become ScatterRule entities; `scatter` "
+         "also runs "
+         "foliage.scatter. The terrain edit is ONE undo step (terrain.undo); `undo` lists every command line to run, "
+         "in order. "
          "`dryRun` computes and reports without writing. Example: terrain.from_map {\"entity\":\"world\",\"map\":"
          "\"assets/maps/island.worldmap.json\",\"resolution\":513}" FA_COMMAND_DETAILS
-         "Result: {entity, samples, size, heightScale, seaLevel, minHeight, maxHeight, biomes {name: samples}, layersPainted, "
-         "paintedTexels, rivers, riversLeftOut, lakes, lakesLeftOut, scatterRules, instances?, replaced, createdEntity, "
+         "Result: {entity, samples, size, heightScale, seaLevel, minHeight, maxHeight, biomes {name: samples}, "
+         "layersPainted, "
+         "paintedTexels, rivers, riversLeftOut, lakes, lakesLeftOut, scatterRules, instances?, replaced, "
+         "createdEntity, "
          "dryRun, heightmap, changedSamples, saved?, unsaved, undoDepth, undo, warnings}. "
          "Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, heightScale, seaLevel, "
-         "latitudes, wind, the biomes file and the sculpt layer; `rainfall`, `biomes` and `seed` given here replace the "
-         "document's. ORIENTATION: row 0 of the picture (its top, north) is the -Z edge of the terrain and its left column the "
-         "-X edge; the terrain is centred on its entity. The command sets Terrain.size to [size, size], Terrain.heightScale to "
+         "latitudes, wind, the biomes file and the sculpt layer; `rainfall`, `biomes` and `seed` given here replace "
+         "the "
+         "document's. ORIENTATION: row 0 of the picture (its top, north) is the -Z edge of the terrain and its left "
+         "column the "
+         "-X edge; the terrain is centred on its entity. The command sets Terrain.size to [size, size], "
+         "Terrain.heightScale to "
          "the document's heightScale (higher when the detail rises above it, rounded up to whole metres) and "
-         "Terrain.heightOffset to 0 (heights are stored from 0 up; the sculpt layer and the detail cannot dig below 0). "
-         "`resolution` is samples per side (2^k + 1, 33..4097; default 4 times the picture's longer side between 129 and "
-         "1025); a terrain that has a heightmap keeps its size. Rivers: every river the map holds, the largest flow first, at "
+         "Terrain.heightOffset to 0 (heights are stored from 0 up; the sculpt layer and the detail cannot dig below "
+         "0). "
+         "`resolution` is samples per side (2^k + 1, 33..4097; default 4 times the picture's longer side between 129 "
+         "and "
+         "1025); a terrain that has a heightmap keeps its size. Rivers: every river the map holds, the largest flow "
+         "first, at "
          "most 64 splines modifiers on the terrain (`riversLeftOut` counts the rest); each is a Spline entity "
-         "`<entity>_map_river_<n>` with its Water `<entity>_map_river_<n>_water`; the curve is the lowest ground so far "
-         "(water only runs downhill) and widens from the source to the mouth. Lakes: `<entity>_map_lake_<n>`, the largest "
+         "`<entity>_map_river_<n>` with its Water `<entity>_map_river_<n>_water`; the curve is the lowest ground so "
+         "far "
+         "(water only runs downhill) and widens from the source to the mouth. Lakes: `<entity>_map_lake_<n>`, the "
+         "largest "
          "basins first (at most 64), a rectangle over the basin's bounding box at its level. Scatter rules: "
-         "`<entity>_map_scatter_<biome>_<k>` (a Foliage with the biome's ScatterRule, limited to the biome's layer and this "
+         "`<entity>_map_scatter_<biome>_<k>` (a Foliage with the biome's ScatterRule, limited to the biome's layer and "
+         "this "
          "terrain). RUNNING IT AGAIN replaces: every entity of those names is removed first and every river's carve is "
-         "taken back, so rivers never stack; rename an entity of yours if its id starts with one of those prefixes. A foliage "
-         "file a former `scatter` wrote stays on disk. Rivers and lakes are skipped with `rivers`/`lakes` false. The undo "
-         "lines remove what this run made and put the terrain back; the entities an earlier run made are not brought back "
-         "(run the command again with the old inputs). Splat maps are painted at their size (or 1024 texels, at most the "
-         "heightmap's cells) with a border one cell wide; a biome with no `layer` keeps the weights the texel has. The ocean "
-         "is yours: `seaLevel` in the result is the height in metres for water.add_ocean. With no Terrain.layers the paint is "
+         "taken back, so rivers never stack; rename an entity of yours if its id starts with one of those prefixes. A "
+         "foliage "
+         "file a former `scatter` wrote stays on disk. Rivers and lakes are skipped with `rivers`/`lakes` false. The "
+         "undo "
+         "lines remove what this run made and put the terrain back; the entities an earlier run made are not brought "
+         "back "
+         "(run the command again with the old inputs). Splat maps are painted at their size (or 1024 texels, at most "
+         "the "
+         "heightmap's cells) with a border one cell wide; a biome with no `layer` keeps the weights the texel has. The "
+         "ocean "
+         "is yours: `seaLevel` in the result is the height in metres for water.add_ocean. With no Terrain.layers the "
+         "paint is "
          "stored but nothing shows it (`warnings`). `save` writes the terrain files.",
          parse_schema(R"json({"type":"object","additionalProperties":false,"required":["entity"],"properties":{
                "entity":{"type":"string","description":"Id of the terrain entity (it has a Terrain component). An id that no entity has makes a new terrain."},
