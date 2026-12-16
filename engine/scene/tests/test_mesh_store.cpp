@@ -594,7 +594,7 @@ TEST_CASE("mesh windData: kept by merge and LOD reduction") {
     REQUIRE(lod->windData.size() == lod->vertex_count() * 4);
     for (std::size_t v = 0; v < lod->vertex_count(); ++v) {
         // weighed like the colours: the data of a survivor stays in 0..1 and follows the surface
-        CHECK(lod->windData[v * 4] == doctest::Approx(lod->positions[v * 3]).epsilon(0.2));
+        CHECK(lod->windData[v * 4] == doctest::Approx(lod->positions[v * 3]).epsilon(0.02));
         CHECK(lod->windData[v * 4 + 3] == doctest::Approx(0.25f).epsilon(0.05));
     }
 }

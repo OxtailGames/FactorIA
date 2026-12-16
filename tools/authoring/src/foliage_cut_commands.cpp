@@ -54,8 +54,9 @@ double number_arg(const Json& a, const char* key, double def, double lo, double 
              std::string("Pass a number from ") + std::to_string(lo) + " to " + std::to_string(hi) + ".");
     const double v = a[key].get<double>();
     if (!(v >= lo && v <= hi))
-        fail("invalid_argument", std::string("'") + key + "' is " + std::to_string(v) + ", outside " + std::to_string(lo) + ".." +
-                                     std::to_string(hi) + " (at /" + key + ").",
+        fail("invalid_argument",
+             std::string("'") + key + "' is " + std::to_string(v) + ", outside " + std::to_string(lo) + ".." +
+                 std::to_string(hi) + " (at /" + key + ").",
              "Pass a value inside that range.");
     return v;
 }
@@ -76,12 +77,14 @@ Json do_cut(Engine::Impl& I, const Json& a) {
     const double alpha = number_arg(a, "alpha", 0.5, 0.0, 1.0);
     bool strips = false;
     if (a.contains("strips")) {
-        if (!a["strips"].is_boolean()) fail("invalid_argument", "'strips' must be true or false (at /strips).", "Pass true for a tall plant.");
+        if (!a["strips"].is_boolean())
+            fail("invalid_argument", "'strips' must be true or false (at /strips).", "Pass true for a tall plant.");
         strips = a["strips"].get<bool>();
     }
     bool dryRun = false;
     if (a.contains("dryRun")) {
-        if (!a["dryRun"].is_boolean()) fail("invalid_argument", "'dryRun' must be true or false (at /dryRun).", "Pass true to only report.");
+        if (!a["dryRun"].is_boolean())
+            fail("invalid_argument", "'dryRun' must be true or false (at /dryRun).", "Pass true to only report.");
         dryRun = a["dryRun"].get<bool>();
     }
 
@@ -90,13 +93,14 @@ Json do_cut(Engine::Impl& I, const Json& a) {
         if (!text.ok()) fail("not_found", text.error().message, text.error().hint);
         auto doc = parse_json(*text, path);
         if (!doc.ok()) fail("invalid_argument", doc.error().message, doc.error().hint);
-        return Json::object(
-            {{"path", path},
-             {"kind", "model"},
-             {"written", false},
-             {"cut", Json::object({{"budget", budget}, {"alpha", alpha}})},
-             {"note", "A model document is not edited: its leaf cards take this field, `leaves.cut: {budget, alpha}` of the `tree` op, "
-                      "and the bake cuts them with the same kernel. Run foliage.cut_cards on the .glb the bake wrote to cut cards there."}});
+        return Json::object({{"path", path},
+                             {"kind", "model"},
+                             {"written", false},
+                             {"cut", Json::object({{"budget", budget}, {"alpha", alpha}})},
+                             {"note", "A model document is not edited: its leaf cards take this field, `leaves.cut: "
+                                      "{budget, alpha}` of the `tree` op, "
+                                      "and the bake cuts them with the same kernel. Run foliage.cut_cards on the .glb "
+                                      "the bake wrote to cut cards there."}});
     }
     if (!ends_with_ci(path, ".glb"))
         fail("invalid_argument", "'path' must end in .glb or .model.json, got \"" + path + "\" (at /path).",
@@ -108,7 +112,8 @@ Json do_cut(Engine::Impl& I, const Json& a) {
         const std::string code(fs::path_error_code(norm.error()));
         fail(code.empty() ? "invalid_argument" : code, norm.error().message, norm.error().hint);
     }
-    if (!dryRun) require_capability(Capability::WriteProject, "foliage.cut_cards", "writing the cut model back to `path`");
+    if (!dryRun)
+        require_capability(Capability::WriteProject, "foliage.cut_cards", "writing the cut model back to `path`");
 
     auto gltf = read_gltf_mesh(*norm, I.world.import_limits());
     if (!gltf.ok()) fail("invalid_argument", gltf.error().message, gltf.error().hint);
@@ -185,32 +190,41 @@ Json do_cut(Engine::Impl& I, const Json& a) {
             continue;
         }
 
-        // The quads: triangles that share a position make one group.
+        // The quads: triangles that share an EDGE (two positions) make one group. Cards that only touch at a point, like the
+        // tufts of a tree's leaves around one pivot, stay separate groups of two triangles each.
         using Key = std::array<std::int64_t, 3>;
         std::map<Key, int> ids;
-        std::vector<int> parent;
-        auto find = [&](int x) {
-            while (parent[std::size_t(x)] != x) x = parent[std::size_t(x)] = parent[std::size_t(parent[std::size_t(x)])];
-            return x;
-        };
         std::vector<std::array<int, 3>> corner(triCount);
         for (std::size_t t = 0; t < triCount; ++t)
             for (int k = 0; k < 3; ++k) {
                 const std::uint32_t vi = src.indices[sm.start + t * 3 + std::size_t(k)];
                 Key key;
-                for (int c = 0; c < 3; ++c) key[std::size_t(c)] = std::llround(double(src.positions[std::size_t(vi) * 3 + std::size_t(c)]) * 1e5);
-                auto [it, fresh] = ids.try_emplace(key, int(parent.size()));
-                if (fresh) parent.push_back(int(parent.size()));
+                for (int c = 0; c < 3; ++c)
+                    key[std::size_t(c)] =
+                        std::llround(double(src.positions[std::size_t(vi) * 3 + std::size_t(c)]) * 1e5);
+                auto [it, fresh] = ids.try_emplace(key, int(ids.size()));
                 corner[t][std::size_t(k)] = it->second;
             }
-        for (std::size_t t = 0; t < triCount; ++t) {
-            const int r0 = find(corner[t][0]);
-            for (int k = 1; k < 3; ++k) parent[std::size_t(find(corner[t][std::size_t(k)]))] = r0;
-        }
-        std::map<int, std::vector<std::size_t>> groups;  // by root; the order of the map is the order of the ids, so deterministic
+        std::vector<int> parent(triCount);
+        for (std::size_t t = 0; t < triCount; ++t) parent[t] = int(t);
+        auto find = [&](int x) {
+            while (parent[std::size_t(x)] != x)
+                x = parent[std::size_t(x)] = parent[std::size_t(parent[std::size_t(x)])];
+            return x;
+        };
+        std::map<std::pair<int, int>, int> edgeOwner;  // an edge (sorted corner ids) -> the first triangle that has it
+        for (std::size_t t = 0; t < triCount; ++t)
+            for (int k = 0; k < 3; ++k) {
+                const int ca = corner[t][std::size_t(k)], cb = corner[t][std::size_t((k + 1) % 3)];
+                if (ca == cb) continue;
+                auto [it, fresh] = edgeOwner.try_emplace({std::min(ca, cb), std::max(ca, cb)}, int(t));
+                if (!fresh) parent[std::size_t(find(int(t)))] = find(it->second);
+            }
+        std::map<int, std::vector<std::size_t>>
+            groups;  // by root; the order of the map is the order of the ids, so deterministic
         std::vector<int> groupOrder;
         for (std::size_t t = 0; t < triCount; ++t) {
-            const int r = find(corner[t][0]);
+            const int r = find(int(t));
             if (!groups.count(r)) groupOrder.push_back(r);
             groups[r].push_back(t);
         }
@@ -243,7 +257,7 @@ Json do_cut(Engine::Impl& I, const Json& a) {
             }
             if (fresh != 1) {
                 for (std::size_t t : g) copy_triangle(t);
-                ++notQuads;  // two triangles on the same three corners, or sharing a single corner
+                ++notQuads;  // two triangles on the same three corners, or sharing an edge but not forming a quad
                 continue;
             }
             v[3] = src.indices[sm.start + g[1] * 3 + std::size_t(extra)];
@@ -260,9 +274,12 @@ Json do_cut(Engine::Impl& I, const Json& a) {
             for (int k = 0; k < 4 && rect; ++k) {
                 const bool uHi = std::fabs(UV(k, 0) - umax) <= eps, uLo = std::fabs(UV(k, 0) - umin) <= eps;
                 const bool vHi = std::fabs(UV(k, 1) - vmax) <= eps, vLo = std::fabs(UV(k, 1) - vmin) <= eps;
-                if (!(uHi || uLo) || !(vHi || vLo)) rect = false;
-                else if (corners[(uHi ? 1 : 0) + (vHi ? 2 : 0)]) rect = false;
-                else corners[(uHi ? 1 : 0) + (vHi ? 2 : 0)] = true;
+                if (!(uHi || uLo) || !(vHi || vLo))
+                    rect = false;
+                else if (corners[(uHi ? 1 : 0) + (vHi ? 2 : 0)])
+                    rect = false;
+                else
+                    corners[(uHi ? 1 : 0) + (vHi ? 2 : 0)] = true;
             }
             if (!rect) {
                 leave("a card whose uvs are not an axis-aligned rectangle");
@@ -273,13 +290,15 @@ Json do_cut(Engine::Impl& I, const Json& a) {
                 continue;
             }
             // The affine map of the quad: (u, v) -> attribute, from triangle 0's corners; the fourth corner must agree.
-            const double du1 = UV(1, 0) - UV(0, 0), dv1 = UV(1, 1) - UV(0, 1), du2 = UV(2, 0) - UV(0, 0), dv2 = UV(2, 1) - UV(0, 1);
+            const double du1 = UV(1, 0) - UV(0, 0), dv1 = UV(1, 1) - UV(0, 1), du2 = UV(2, 0) - UV(0, 0),
+                         dv2 = UV(2, 1) - UV(0, 1);
             const double det = du1 * dv2 - du2 * dv1;
             if (std::fabs(det) < 1e-9) {
                 leave("a card whose first triangle has no area in uv space");
                 continue;
             }
-            auto affine = [&](const float* base0, const float* base1, const float* base2, int n, double u, double w, double* res) {
+            auto affine = [&](const float* base0, const float* base1, const float* base2, int n, double u, double w,
+                              double* res) {
                 for (int c = 0; c < n; ++c) {
                     const double d1 = double(base1[c]) - base0[c], d2 = double(base2[c]) - base0[c];
                     const double gu = (d1 * dv2 - d2 * dv1) / det, gv = (d2 * du1 - d1 * du2) / det;
@@ -293,18 +312,22 @@ Json do_cut(Engine::Impl& I, const Json& a) {
             const float* p1 = pos + std::size_t(v[1]) * 3;
             const float* p2 = pos + std::size_t(v[2]) * 3;
             double extent = 0;
-            for (int c = 0; c < 3; ++c) extent = std::max({extent, std::fabs(P(1, c) - P(0, c)), std::fabs(P(2, c) - P(0, c))});
+            for (int c = 0; c < 3; ++c)
+                extent = std::max({extent, std::fabs(P(1, c) - P(0, c)), std::fabs(P(2, c) - P(0, c))});
             double chk[3];
             affine(p0, p1, p2, 3, UV(3, 0), UV(3, 1), chk);
             bool planar = true;
             for (int c = 0; c < 3; ++c) planar = planar && std::fabs(chk[c] - P(3, c)) <= 1e-3 * (1.0 + extent);
             if (!planar) {
-                leave("a card that is not a flat parallelogram (its fourth corner is off the plane of the other three)");
+                leave(
+                    "a card that is not a flat parallelogram (its fourth corner is off the plane of the other three)");
                 continue;
             }
             const int W = img->width, H = img->height;
-            const int x0 = std::clamp(int(std::floor(umin * W + 1e-4)), 0, W), x1 = std::clamp(int(std::ceil(umax * W - 1e-4)), 0, W);
-            const int y0 = std::clamp(int(std::floor(vmin * H + 1e-4)), 0, H), y1 = std::clamp(int(std::ceil(vmax * H - 1e-4)), 0, H);
+            const int x0 = std::clamp(int(std::floor(umin * W + 1e-4)), 0, W),
+                      x1 = std::clamp(int(std::ceil(umax * W - 1e-4)), 0, W);
+            const int y0 = std::clamp(int(std::floor(vmin * H + 1e-4)), 0, H),
+                      y1 = std::clamp(int(std::ceil(vmax * H - 1e-4)), 0, H);
             if (x1 <= x0 || y1 <= y0) {
                 leave("a card smaller than one texel of its texture");
                 continue;
@@ -319,7 +342,8 @@ Json do_cut(Engine::Impl& I, const Json& a) {
             auto cut = cut_card(img->rgba.data(), W, H, cp, x0, y0, x1, y1);
             if (!cut.ok()) fail("invalid_argument", cut.error().message, cut.error().hint);
             if (cut->empty()) {
-                leave("a card with no texel of alpha >= " + std::to_string(cp.alpha) + "/255 (left as it is: nothing to cut to)");
+                leave("a card with no texel of alpha >= " + std::to_string(cp.alpha) +
+                      "/255 (left as it is: nothing to cut to)");
                 continue;
             }
             const std::uint32_t first = std::uint32_t(out.positions.size() / 3);
@@ -329,13 +353,15 @@ Json do_cut(Engine::Impl& I, const Json& a) {
                 double r[4];
                 affine(p0, p1, p2, 3, u, w, r);
                 for (int c = 0; c < 3; ++c) out.positions.push_back(float(r[c]));
-                affine(nor + std::size_t(v[0]) * 3, nor + std::size_t(v[1]) * 3, nor + std::size_t(v[2]) * 3, 3, u, w, r);
+                affine(nor + std::size_t(v[0]) * 3, nor + std::size_t(v[1]) * 3, nor + std::size_t(v[2]) * 3, 3, u, w,
+                       r);
                 const double len = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
                 for (int c = 0; c < 3; ++c) out.normals.push_back(float(len > 1e-9 ? r[c] / len : r[c]));
                 out.uvs.push_back(float(u));
                 out.uvs.push_back(float(w));
                 if (col) {
-                    affine(col + std::size_t(v[0]) * 4, col + std::size_t(v[1]) * 4, col + std::size_t(v[2]) * 4, 4, u, w, r);
+                    affine(col + std::size_t(v[0]) * 4, col + std::size_t(v[1]) * 4, col + std::size_t(v[2]) * 4, 4, u,
+                           w, r);
                     for (int c = 0; c < 4; ++c) out.colors.push_back(float(std::clamp(r[c], 0.0, 1.0)));
                 }
             }
@@ -365,7 +391,9 @@ Json do_cut(Engine::Impl& I, const Json& a) {
                                           {"savedTexels", round1(quadT - polyT)}}));
         }
         if (notQuads > 0)
-            skipped.push_back({si, mat.name, std::to_string(notQuads) + " triangle group(s) that are not a quad (copied as they are)", 0});
+            skipped.push_back({si, mat.name,
+                               std::to_string(notQuads) + " triangle group(s) that are not a quad (copied as they are)",
+                               0});
         if (other > 0) skipped.push_back({si, mat.name, std::to_string(other) + " card(s): " + otherWhy, 0});
         nsm.count = std::uint32_t(out.indices.size()) - nsm.start;
         out.submeshes.push_back(nsm);
@@ -373,7 +401,8 @@ Json do_cut(Engine::Impl& I, const Json& a) {
 
     Json skippedJson = Json::array();
     for (const Skipped& s : skipped)
-        skippedJson.push_back(Json::object({{"submesh", s.submesh}, {"material", s.material}, {"reason", s.reason}, {"triangles", s.triangles}}));
+        skippedJson.push_back(Json::object(
+            {{"submesh", s.submesh}, {"material", s.material}, {"reason", s.reason}, {"triangles", s.triangles}}));
     Json warnings = Json::array();
     for (const std::string& w : gltf->warnings) warnings.push_back(w);
 
@@ -404,32 +433,46 @@ Json do_cut(Engine::Impl& I, const Json& a) {
 }  // namespace
 
 void register_foliage_cut_commands(Engine&, Engine::Impl& I) {
-    I.commands.add(
-        {"foliage.cut_cards", "Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.",
-         "Rewrites the quads of the foliage cards of the .glb `path` as polygons of at most `budget` vertices (4..256) that cover "
-         "every texel with alpha >= `alpha` (0..1), so no visible pixel is lost. `strips` cuts a tall plant in bands; `dryRun` "
-         "only reports; a *.model.json is not changed (it answers `cut: {budget, alpha}`). Reports the texels saved per card and in "
-         "total. Example: foliage.cut_cards {\"path\":\"assets/models/fern.glb\",\"budget\":12}. Docs: docs/BIG_WORLDS_TERRAIN.md, "
-         "\"Cards cut to the picture\"." FA_COMMAND_DETAILS
-         "A card is two triangles that make a flat quad, whose material has a base color texture, draws its alpha (alphaMode clip "
-         "or blend) and whose uvs are an axis-aligned rectangle inside 0..1. `alpha` omitted: the material's alphaCutoff for clip, "
-         "0.05 for blend. The polygon has uvs = positions; the new vertices take position, normal and color from the quad. `strips` "
-         "makes 2 to 8 bands (a card taller than wide), each with its own polygon and a share of the budget. Other triangles, other "
-         "materials and cards that do not fit (bent, rotated uvs, tiled, no visible texel) are copied as they are and listed in "
-         "`skipped` with the reason. The file is rewritten in place (like model.import_clean: skins and animations are not kept, so "
-         "cut a static model); a .glb with embedded images is refused. savedTexels = the card's rectangle in texels minus the "
-         "polygon's area. Result: {path, kind, dryRun, written, cardsCut, cards: [{submesh, material, texture, texels, alphaMin, "
-         "strips, polygons, vertices, triangles, quadTexels, polygonTexels, savedTexels}], quadTexels, polygonTexels, savedTexels, "
-         "trianglesBefore, trianglesAfter, skipped, warnings}. There is no backup: keep the source in version control. A card with no "
-         "visible texel and a texture the project cannot read are left as they are.",
-         parse_schema(R"({"type":"object","required":["path"],"properties":{
+    I.commands.add({"foliage.cut_cards",
+                    "Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.",
+                    "Rewrites the quads of the foliage cards of the .glb `path` as polygons of at most `budget` "
+                    "vertices (4..256) that cover "
+                    "every texel with alpha >= `alpha` (0..1), so no visible texel is lost. `strips` cuts a tall plant "
+                    "in bands; `dryRun` "
+                    "only reports; a *.model.json is not changed (it answers `cut: {budget, alpha}`). Reports the "
+                    "texels saved per card and in "
+                    "total. Example: foliage.cut_cards {\"path\":\"assets/models/fern.glb\",\"budget\":12}. Docs: "
+                    "docs/BIG_WORLDS_TERRAIN.md, "
+                    "\"Cards cut to the picture\"." FA_COMMAND_DETAILS
+                    "A card is two triangles that share an edge and make a flat quad, whose material has a base color "
+                    "texture, draws its alpha (alphaMode clip "
+                    "or blend) and whose uvs are an axis-aligned rectangle inside 0..1. `alpha` omitted: the "
+                    "material's alphaCutoff for clip, "
+                    "0.05 for blend. The polygon has uvs = positions; the new vertices take position, normal and color "
+                    "from the quad. `strips` "
+                    "makes 2 to 8 bands (about one per card width of height, never fewer than 2, fewer when the budget "
+                    "has no room), each with its own polygon and a share of the budget. Other triangles, other "
+                    "materials and cards that do not fit (bent, rotated uvs, tiled, no visible texel) are copied as "
+                    "they are and listed in "
+                    "`skipped` with the reason. The file is rewritten in place (like model.import_clean: skins, "
+                    "animations, morph targets and the node hierarchy are not kept, so "
+                    "cut a static model); a .glb with embedded images is refused. savedTexels = the card's rectangle "
+                    "in texels minus the "
+                    "polygon's area. Result: {path, kind, dryRun, written, cardsCut, cards: [{submesh, material, "
+                    "texture, texels, alphaMin, "
+                    "strips, polygons, vertices, triangles, quadTexels, polygonTexels, savedTexels}], quadTexels, "
+                    "polygonTexels, savedTexels, "
+                    "trianglesBefore, trianglesAfter, skipped, warnings}. There is no backup: keep the source in "
+                    "version control. A card with no "
+                    "visible texel and a texture the project cannot read are left as they are.",
+                    parse_schema(R"({"type":"object","required":["path"],"properties":{
                "path":{"type":"string","x-fa-path":"write","description":"A .glb with foliage cards (rewritten in place), or a *.model.json (not changed)."},
                "budget":{"type":"integer","minimum":4,"maximum":256,"default":16,"description":"Most vertices of one card (4 = the quad)."},
                "alpha":{"type":"number","minimum":0,"maximum":1,"description":"A texel with alpha >= this is visible and stays inside the polygon. Omitted: the material's alphaCutoff (clip) or 0.05 (blend)."},
                "strips":{"type":"boolean","default":false,"description":"Cut a tall card in 2 to 8 bands (about one per card width of height), each with its own polygon."},
                "dryRun":{"type":"boolean","default":false,"description":"Only report the cards and the texels saved: nothing is written."}}})"),
-         false, "world"},
-        [&I](const Json& a) { return do_cut(I, a); });
+                    false, "world"},
+                   [&I](const Json& a) { return do_cut(I, a); });
     declare_command_capabilities(I.commands, {{"foliage.cut_cards", capability_sets::edits_project()}});
 }
 

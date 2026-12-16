@@ -82,6 +82,15 @@ struct AtlasProject {
         REQUIRE(bytes.ok());
         REQUIRE(fs::write_bytes(rel, bytes->data(), bytes->size()).ok());
     }
+    // A model document that "bakes" the .glb `rel` (dryRun reads it; nothing bakes it here): one material per texture, named as glb() does.
+    void document(const std::string& rel, std::vector<std::string> textures, const std::string& extra = "") {
+        std::string mats;
+        for (std::size_t t = 0; t < textures.size(); ++t)
+            mats += std::string(t ? "," : "") + "\"leaf" + std::to_string(t) + "\":{\"texture\":\"" + textures[t] +
+                    "\",\"alphaMode\":\"clip\"" + extra + "}";
+        std::ofstream(dir / (rel.substr(0, rel.size() - 4) + ".model.json"), std::ios::binary)
+            << R"({"format":"factoria.model/1","materials":{)" << mats << R"(},"nodes":[{"op":"box"}]})";
+    }
     void foliage(const std::string& id, const std::string& meshes) {
         auto r = e.commands().call(
             "scene.spawn", Json::parse(R"({"id":")" + id + R"(","components":{"Foliage":{"meshes":)" + meshes + "}}}"));
@@ -97,7 +106,8 @@ TEST_CASE("foliage.pack_atlas: a scene with no Foliage and bad arguments are ref
     REQUIRE(!none.ok);
     CHECK(none.error.dump().find("foliage.scatter") != std::string::npos);
     p.foliage("grass", R"(["assets/a.glb"])");
-    for (const char* bad : {R"({"maxSize":10})", R"({"padding":-1})", R"({"out":"x.txt"})", R"({"dryRun":1})", R"({"dryrun":true})"}) {
+    for (const char* bad :
+         {R"({"maxSize":10})", R"({"padding":-1})", R"({"out":"x.txt"})", R"({"dryRun":1})", R"({"dryrun":true})"}) {
         auto r = p.call(bad);
         CHECK_MESSAGE(!r.ok, bad);
         if (!r.ok) CHECK(r.error.dump().find("/") != std::string::npos);
@@ -105,7 +115,8 @@ TEST_CASE("foliage.pack_atlas: a scene with no Foliage and bad arguments are ref
     CHECK(p.call(R"({"dryrun":true})").error.dump().find("dryRun") != std::string::npos);  // did you mean
 }
 
-TEST_CASE("foliage.pack_atlas: a plain .glb is reported, the batches are counted from the mesh and dryRun writes nothing") {
+TEST_CASE(
+    "foliage.pack_atlas: a plain .glb is reported, the batches are counted from the mesh and dryRun writes nothing") {
     AtlasProject p;
     p.png("assets/leaf_a.png", 16, 16);
     p.png("assets/grass_b.png", 20, 8);
@@ -113,7 +124,7 @@ TEST_CASE("foliage.pack_atlas: a plain .glb is reported, the batches are counted
     p.foliage("bush", R"(["assets/bush.glb"])");
     const Json r = p.ok(R"({"dryRun":true})");
     CHECK(r["atlas"] == "assets/atlases/forest_foliage.png");
-    CHECK(r["entries"].size() == 2);
+    CHECK(r["entries"].size() == 0);  // a model that is only reported takes no room in the page
     CHECK(r["drawCallsBefore"] == 2);
     CHECK(r["models"][0]["action"] == "report_only");
     CHECK(r["drawCallsAfter"] == 2);  // nothing can change an imported model
@@ -126,13 +137,16 @@ TEST_CASE("foliage.pack_atlas: a plain .glb is reported, the batches are counted
     CHECK(real["note"].is_string());
 }
 
-TEST_CASE("foliage.pack_atlas: a texture that repeats is refused and named; entries do not overlap and stay inside the page") {
+TEST_CASE("foliage.pack_atlas: a texture that repeats is refused and named; entries do not overlap and stay inside the "
+          "page") {
     AtlasProject p;
     p.png("assets/leaf_a.png", 30, 12);
     p.png("assets/leaf_b.png", 10, 40);
     p.png("assets/grass_tile.png", 16, 16);
     p.glb("assets/a.glb", {"assets/leaf_a.png", "assets/leaf_b.png"});
+    p.document("assets/a.glb", {"assets/leaf_a.png", "assets/leaf_b.png"});
     p.glb("assets/tile.glb", {"assets/grass_tile.png"}, 4.0f);
+    p.document("assets/tile.glb", {"assets/grass_tile.png"});
     p.foliage("a", R"(["assets/a.glb"])");
     p.foliage("t", R"(["assets/tile.glb"])");
     const Json r = p.ok(R"({"dryRun":true,"padding":4})");
@@ -150,9 +164,35 @@ TEST_CASE("foliage.pack_atlas: a texture that repeats is refused and named; entr
     }
     const Json& a = r["entries"][0]["rect"];
     const Json& b = r["entries"][1]["rect"];
-    const bool apart = a[0].get<int>() + a[2].get<int>() + 8 <= b[0].get<int>() || b[0].get<int>() + b[2].get<int>() + 8 <= a[0].get<int>() ||
-                       a[1].get<int>() + a[3].get<int>() + 8 <= b[1].get<int>() || b[1].get<int>() + b[3].get<int>() + 8 <= a[1].get<int>();
+    const bool apart = a[0].get<int>() + a[2].get<int>() + 8 <= b[0].get<int>() ||
+                       b[0].get<int>() + b[2].get<int>() + 8 <= a[0].get<int>() ||
+                       a[1].get<int>() + a[3].get<int>() + 8 <= b[1].get<int>() ||
+                       b[1].get<int>() + b[3].get<int>() + 8 <= a[1].get<int>();
     CHECK(apart);  // the margins do not overlap either
     CHECK(w % 4 == 0);
     CHECK(h % 4 == 0);
+}
+
+TEST_CASE("foliage.pack_atlas: only the pictures of the models that are edited go into the page; a non-string mapping "
+          "is reported") {
+    AtlasProject p;
+    p.png("assets/leaf_a.png", 16, 16);
+    p.png("assets/leaf_b.png", 16, 16);
+    p.png("assets/leaf_c.png", 16, 16);
+    p.glb("assets/a.glb", {"assets/leaf_a.png"});
+    p.document("assets/a.glb", {"assets/leaf_a.png"});
+    p.glb("assets/b.glb", {"assets/leaf_b.png"});  // imported: no document
+    p.glb("assets/c.glb", {"assets/leaf_c.png"});
+    p.document("assets/c.glb", {"assets/leaf_c.png"}, R"(,"mapping":7)");  // not a string: reported, no throw
+    p.foliage("a", R"(["assets/a.glb", "assets/b.glb", "assets/c.glb"])");
+    const Json r = p.ok(R"({"dryRun":true})");
+    REQUIRE(r["entries"].size() == 1);
+    CHECK(r["entries"][0]["texture"] == "assets/leaf_a.png");
+    int reported = 0;
+    for (const Json& m : r["models"]) {
+        if (m["action"] != "report_only") continue;
+        ++reported;
+        if (m["model"] == "assets/c.glb") CHECK(m["reason"].get<std::string>().find("mapping") != std::string::npos);
+    }
+    CHECK(reported == 2);
 }

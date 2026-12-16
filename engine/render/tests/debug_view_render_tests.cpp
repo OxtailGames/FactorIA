@@ -10,6 +10,7 @@
 // The values are rounded before they are compared: an exact count on every backend, far from the rounding of either image format.
 #include "test_util.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/impostor.h"
+#include "fa/scene/sprite_cut.h"
 
 #include "glsl_source.h"
 #include "render_internal.h"
@@ -515,4 +517,181 @@ TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {
         scene(w);
         CHECK(expect_golden(o.draw(w), k.golden).ok());
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// M111.4c: Sprite.cutBudget. A sprite is drawn as a polygon around its opaque pixels: the picture is the quad's (a pixel of edge at most)
+// and the overdraw view counts fewer fragments. Flip, 9-slice, a SpriteFx and a material keep the quad.
+// ---------------------------------------------------------------------------------------------------------------------------------
+namespace {
+
+// A 64 x 64 picture with a disc of 26 pixels in radius, soft at its edge (alpha ramps over two pixels), green with a lighter centre.
+void write_cut_disc(const char* path) {
+    Image img;
+    img.width = img.height = 64;
+    img.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const double dx = x + 0.5 - 32.0, dy = y + 0.5 - 32.0;
+            const double d = std::sqrt(dx * dx + dy * dy);
+            const double a = std::clamp((27.0 - d) * 0.5, 0.0, 1.0);
+            std::uint8_t* p = &img.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+            p[0] = std::uint8_t(60 + int(d * 2));
+            p[1] = std::uint8_t(200 - int(d * 3));
+            p[2] = 80;
+            p[3] = std::uint8_t(std::lround(a * 255.0));
+        }
+    REQUIRE(save_png(img, path).ok());
+}
+
+Entity add_cut_sprite(World& w, int cutBudget, bool pixelArt, float side) {
+    Entity cam = make(w, "cam");
+    w.add<Camera>(cam).clearColor = Color{0.9f, 0.3f, 0.2f, 1};
+    Entity e = make(w, "disc", {0, 0, 0});
+    auto& s = w.add<Sprite>(e);
+    s.texture = "assets/cut_disc.png";
+    s.size = {side, side};
+    s.pixelArt = pixelArt;
+    s.cutBudget = cutBudget;
+    return e;
+}
+
+long overdraw_total(Gfx& g, World& w) {
+    Own o(g, DebugView::Overdraw);
+    REQUIRE(o.ok);
+    o.draw(w);
+    const Counts c = read(o);
+    long total = 0;
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) total += c.count(x, y);
+    return total;
+}
+
+int differing_pixels(const Image& a, const Image& b, float t = 0.02f) {
+    REQUIRE(a.width == b.width);
+    REQUIRE(a.height == b.height);
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            if (std::fabs(p.r - q.r) > t || std::fabs(p.g - q.g) > t || std::fabs(p.b - q.b) > t) ++n;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "sprite cut: a sprite cut to its picture is the same image as its quad and shades fewer fragments (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    // 1:1 and magnified with nearest filtering, magnified and shrunk (mip levels) with linear filtering
+    const struct {
+        bool pixelArt;
+        float side;
+    } cases[] = {{true, 64.0f}, {true, 128.0f}, {false, 128.0f}, {false, 64.0f}, {false, 20.0f}, {true, 20.0f}};
+    for (const auto& k : cases) {
+        INFO("pixelArt " << k.pixelArt << " side " << k.side);
+        World quad, cut;
+        add_cut_sprite(quad, 0, k.pixelArt, k.side);
+        add_cut_sprite(cut, 16, k.pixelArt, k.side);
+        const long quadFragments = overdraw_total(g, quad);
+        const long cutFragments = overdraw_total(g, cut);
+        const Image quadImage = g.render(quad);
+        const Image cutImage = g.render(cut);
+        INFO("quad " << quadFragments << " fragments, cut " << cutFragments);
+        CHECK(quadFragments > 0);
+        // a disc of 26 in 32 half-width fills about 52% of its square, with the margin and the polygon around it well under 90%
+        CHECK(cutFragments < quadFragments * 0.9);
+        CHECK(cutFragments > quadFragments * 0.5);
+        // the same picture: at most 0.1% of the pixels of the frame differ (the edge of a polygon on llvmpipe and WARP)
+        CHECK(differing_pixels(quadImage, cutImage) <= kW * kH / 1000);
+    }
+}
+
+TEST_CASE("sprite cut: flip, 9-slice, SpriteFx and a region that is not whole pixels keep the quad (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    World reference;
+    add_cut_sprite(reference, 0, true, 64.0f);
+    const long quadFragments = overdraw_total(g, reference);
+    World cutOne;
+    add_cut_sprite(cutOne, 16, true, 64.0f);
+    REQUIRE(overdraw_total(g, cutOne) < quadFragments);  // the cut itself works here
+
+    auto keepsQuad = [&](const char* what, auto&& change) {
+        INFO(what);
+        World w;
+        Entity e = add_cut_sprite(w, 16, true, 64.0f);
+        change(w, e);
+        CHECK(overdraw_total(g, w) == quadFragments);
+    };
+    keepsQuad("flipX", [](World& w, Entity e) { w.get<Sprite>(e)->flipX = true; });
+    keepsQuad("flipY", [](World& w, Entity e) { w.get<Sprite>(e)->flipY = true; });
+    keepsQuad("slice", [](World& w, Entity e) { w.get<Sprite>(e)->slice = {8, 8, 8, 8}; });
+    keepsQuad("fractional region", [](World& w, Entity e) { w.get<Sprite>(e)->region = {0.5f, 0, 63, 64}; });
+    keepsQuad("SpriteFx", [](World& w, Entity e) { w.add<SpriteFx>(e); });
+    keepsQuad("mesh grid", [](World& w, Entity e) {
+        w.get<Sprite>(e)->meshColumns = 1;
+        w.get<Sprite>(e)->meshRows = 1;
+    });
+    keepsQuad("no budget", [](World& w, Entity e) { w.get<Sprite>(e)->cutBudget = 0; });
+}
+
+TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, and again when the picture is reloaded "
+          "(M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_cache.png");
+    render::Assets assets(*render::renderer_gpu(g.renderer));
+    render::TextureAsset* tex = assets.texture("assets/cut_cache.png");
+    REQUIRE(tex != nullptr);
+    REQUIRE(tex->width == 64);
+    const std::size_t before = assets.sprite_cut_count();
+    const SpriteCutShape* first = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(first != nullptr);
+    CHECK(first->vertex_count() <= 16);
+    CHECK(assets.sprite_cut_count() == before + 1);
+    for (int i = 0; i < 100; ++i) CHECK(assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_count() == before + 1);  // nothing was made again
+    // another budget and another region are polygons of their own; a region outside the picture is the quad
+    const SpriteCutShape* eight = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 8, 1);
+    REQUIRE(eight != nullptr);
+    CHECK(eight->vertex_count() <= 8);
+    CHECK(assets.sprite_cut("assets/cut_cache.png", *tex, 40, 40, 32, 32, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut_count() == before + 2);
+    const std::vector<float> positions = first->positions;
+    const std::vector<float> positions8 = eight->positions;
+
+    // the same call after a reload of an unchanged file gives the same polygon (deterministic) ...
+    assets.reload("assets/cut_cache.png");
+    CHECK(assets.sprite_cut_count() == before);
+    tex = assets.texture("assets/cut_cache.png");
+    const SpriteCutShape* again = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(again != nullptr);
+    CHECK(again->positions == positions);
+    // ... and a picture that changed is cut again: a small square instead of the disc
+    Image square;
+    square.width = square.height = 64;
+    square.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (int y = 24; y < 40; ++y)
+        for (int x = 24; x < 40; ++x) square.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3] = 255;
+    REQUIRE(save_png(square, "assets/cut_cache.png").ok());
+    assets.reload("assets/cut_cache.png");
+    tex = assets.texture("assets/cut_cache.png");
+    const SpriteCutShape* small = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(small != nullptr);
+    CHECK(small->savedFraction > 0.85);
+    CHECK(small->positions != positions);
+
+    // a picture that is not a project file is the quad, and costs no polygon
+    const std::size_t made = assets.sprite_cut_count();
+    CHECK(assets.sprite_cut("assets/missing_cut.png", *assets.texture("assets/missing_cut.png"), 0, 0, 4, 4, 16, 1) ==
+          nullptr);
+    CHECK(assets.sprite_cut("runtime:3", *tex, 0, 0, 64, 64, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut("", *tex, 0, 0, 64, 64, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut_count() == made);
+    assets.clear();
 }

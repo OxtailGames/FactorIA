@@ -29,6 +29,7 @@
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
 #include "fa/scene/rich_text.h"
+#include "fa/scene/sprite_cut.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/world.h"
 #include "gpu/device.h"
@@ -1503,7 +1504,22 @@ public:
     // pointer stays valid). Null (flat) for an empty path, a render target or runtime texture, or a file that cannot be read (one
     // logged failure with the reason).
     TextureAsset* generated_normal(const std::string& path, bool fromHeight, float strength);
-    TextureAsset* white();                                         // 1x1 white
+    // M111.4c (Sprite.cutBudget): the polygon a sprite showing the rectangle (x, y, w, h) of the picture `path` (texels of the file) is drawn as
+    // instead of its quad: sprite_cut.h's cut_sprite on the picture's alpha, with `margin` texels of filtering around it. Made once, when
+    // first asked, from the picture's file (the texture file, its .ktx2 twin or the atlas an export packed it into: the project's own
+    // reader) and cached per picture, rectangle, budget and margin; the picture's alpha plane (a byte per texel) is kept while the
+    // texture is. Forgotten when the file is reloaded (reload()), so the next frame cuts the new picture. Null (draw the quad) for a texture
+    // that is not a file of the project (a run-time, target or compute picture, the missing-texture checker), a rectangle outside the
+    // picture, a file that cannot be read (one logged warning with the reason), a picture whose cut saves too little, and a picture that
+    // already has kMaxSpriteCuts rectangles cut. `tex` is the texture the sprite shows (its size says the picture is the one that loaded).
+    // Main thread only (the sprite gather's).
+    const SpriteCutShape* sprite_cut(const std::string& path, const TextureAsset& tex, int x, int y, int w, int h,
+                                     int budget, int margin);
+    // The most rectangles (frames of a sheet, budgets) one picture keeps a polygon of: past it the sprites of that picture keep their quad.
+    static constexpr int kMaxSpriteCuts = 1024;
+    std::size_t
+    sprite_cut_count() const;  // the polygons made (and the failed or too small cuts remembered), for the tests
+    TextureAsset* white();     // 1x1 white
     TextureAsset* placeholder() { return placeholderTex_.get(); }  // the missing-texture checker
     // Answers the render-target ids ("target:<name>", Camera.renderTarget): the resolver returns the live texture of the target or
     // null when no camera renders into that name (texture() then answers the checker and logs why, once per name).
@@ -1780,6 +1796,18 @@ private:
     };
     std::unordered_map<std::string, GeneratedNormal> generatedNormals_;
     void make_generated_normal(const std::string& key, GeneratedNormal& g);
+    // sprite_cut(): by the picture's path as the sprite wrote it.
+    struct SpriteCutSource {
+        std::string source;               // the normalised path (what reload() names)
+        int width = 0, height = 0;        // texels of the picture that was read
+        std::vector<std::uint8_t> alpha;  // width * height; empty when the picture could not be read
+        bool failed = false;
+        struct Entry {
+            SpriteCutShape shape;  // empty = the quad (no visible texel, a cut that saves too little, or an error)
+        };
+        std::map<std::array<int, 6>, Entry> cuts;  // x, y, w, h, budget, margin
+    };
+    std::unordered_map<std::string, SpriteCutSource> spriteCuts_;
     // generated_normal() answers from here without building a key: by the path as asked, then kind and strength (thousandths).
     struct GeneratedNormalMemo {
         bool fromHeight;

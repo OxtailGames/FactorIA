@@ -79,6 +79,8 @@ discarded texels count too and a foliage-heavy scene reads hotter than the pictu
 the fragments it covers: the same leaf card, a disc in a square, reads 1 over about 60% of the square after the cut against 1
 over all of it before (a render test measures the sum of the counts of a 16-vertex cut against its quad). Take the view before
 and after the command to see the saving on a real scene.
+A sprite with `cutBudget` is drawn as a polygon around its opaque pixels ("Sprites cut to the silhouette" below), so the 2D quads of the views
+count only the fragments of that polygon; a render test measures the sum of the counts of a 16-vertex cut against the same sprite's quad.
 Impostor cards are drawn as a polygon of the silhouette (`model.bake_impostor`'s `cutBudget`, docs/BIG_WORLDS_LOD.md "Impostors") but
 the views skip them, so they cannot show that saving; a render test measures the polygon as an ordinary mesh against the card's quad (a
 round silhouette: about half the fragments) and the renderer's `triangles` count shows which cards use the polygon.
@@ -87,3 +89,29 @@ round silhouette: about half the fragments) and the renderer's `triangles` count
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,
 between yellow and red. The density stops at 8 texels per pixel. The `counts` field of `render.debug_view`'s result reports the
 format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`. `debug_view_infos()` lists every view with its name and label (the editor's View > Viewport view menu is built from it), `debug_view_name` and `debug_view_from_name` convert between a view and its `render.debug_view` name.
+
+## Sprites cut to the silhouette
+
+`Sprite.cutBudget` (M111, default 0) draws a sprite as a polygon around the pixels of its picture that are not transparent, instead of a
+full quad, so the GPU stops shading the transparent corners of a round or thin sprite. It is the 2D counterpart of `foliage.cut_cards`
+and of the impostor cards. `0` keeps the quad; `4` to `256` is the most vertices of the polygon (a value of 1 to 3 acts as 4; a value
+above 256 is a load error).
+
+- **What it draws.** The polygon is made with the `cut_card` kernel (`fa/scene/card_cut.h`) from the alpha of the picture, for the
+  sprite's `region` (the whole picture when `region` has no size). It holds every texel with alpha above 0, grown by the filtering reach (1
+  texel for `pixelArt`, 2 for a linear sprite, whose mip levels read further), so the image is the same as with the quad: a render test
+  compares them (at most 0.1% of the pixels of a frame differ, the polygon's edge on a software rasteriser). The vertices read the
+  picture by position, so the texture coordinates, the tint, the lighting, the emission, the blend mode (alpha, additive, multiply), the
+  parallax repeat and the `skew` are as with the quad. The polygon is cut into the same vertex stream as the quads, so the batches, the
+  layer and the order of the draw do not change.
+- **Made once.** The polygon is made on the first frame that draws the sprite and kept per picture, region and budget (never per frame),
+  in the renderer's asset cache, next to 1 byte per texel of the picture's alpha; at most 1024 rectangles per picture. The picture is read
+  again from its file (or its `.ktx2` twin, or the export's atlas) on that frame, on the main thread, so a very large picture shows a one-off
+  hitch. Saving a changed picture (hot reload) makes the polygons again.
+- **What keeps the quad.** `flipX`, `flipY`, `slice` (9-slice), `meshColumns` / `meshRows`, a `SpriteSkin`, `instances`, a `material`, any
+  `SpriteFx` on the same entity (an effect can draw outside the picture's alpha), a `region` that is not whole pixels inside the picture, a
+  sprite with no texture, a `runtime:`, `target:` or `compute:` picture, a picture whose polygon would save less than 10% of the quad,
+  and a picture the renderer cannot read again (one warning in the log). Colliders, bounds and picking use the quad.
+- **Seeing the saving.** The `overdraw` view counts only the polygon's fragments (`render.debug_view`, above): take it with `cutBudget` 0
+  and again with a budget, and compare the counts. A polygon has more triangles than the quad's two, so a budget above what the shape
+  needs only adds vertices: 8 to 32 covers most pictures.

@@ -550,6 +550,11 @@ bool eval_boolean(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh
         ModelMesh operand;
         if (!eval_node(eval, child, in, operand)) return false;
         if (operand.empty()) continue;
+        if (!operand.windData.empty())
+            eval.out.warnings.push_back(child.pointer +
+                                        ": the boolean does not keep the per-vertex wind data of its operands "
+                                        "(the result has none): do the boolean first and add the tree or the wind "
+                                        "after it");
         operands.push_back(std::move(operand));
         names.push_back(child.pointer);
     }

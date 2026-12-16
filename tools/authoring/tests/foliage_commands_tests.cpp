@@ -813,3 +813,26 @@ TEST_CASE("foliage.paint_wind: a transformed entity paints in its local space, a
     CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"empty","center":[0,0],"radius":3,"strength":0})"),
                    "instances"));
 }
+
+TEST_CASE("foliage.paint_wind: a hand-written mask with odd sides grows without leaving its bounds") {
+    const int sizes[2][2] = {{5, 5}, {5, 4}};
+    for (const auto& sz : sizes) {
+        Project p(false);
+        spawn_forest(p);
+        const int w = sz[0], h = sz[1];
+        std::vector<std::uint8_t> grey(std::size_t(w) * std::size_t(h), 100);
+        const auto png = encode_png_gray8(w, h, grey.data());
+        REQUIRE(fs::write_bytes("assets/foliage/w.windmask.png", png.data(), png.size()).ok());
+        p.ok("scene.set_component",
+             R"({"id":"w","component":"Foliage","fields":{"windMask":"assets/foliage/w.windmask.png"}})");
+        // A brush far out makes the picture grow; the old pixels keep their cells.
+        p.ok("foliage.paint_wind", R"({"entity":"w","center":[30,-30],"radius":3,"strength":0})");
+        const Pixels m = read_mask("assets/foliage/w.windmask.png");
+        CHECK(m.w % 2 == 0);
+        CHECK(m.h % 2 == 0);
+        // Cell (cx, cz) of the old picture was pixel (cx + w / 2, cz + h / 2): it must hold 100 still.
+        CHECK(m.at(m.w / 2 + 0, m.h / 2 + 0) == 100);
+        CHECK(m.at(m.w / 2 - w / 2, m.h / 2 - h / 2) == 100);
+        CHECK(m.at(m.w / 2 - w / 2 + w - 1, m.h / 2 - h / 2 + h - 1) == 100);
+    }
+}

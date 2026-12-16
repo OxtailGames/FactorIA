@@ -1403,7 +1403,7 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
     if (n.op == "tree" && p.contains("leaves") && p["leaves"].is_object() && p["leaves"].contains("material") &&
         p["leaves"]["material"].is_string()) {
         const std::string m = p["leaves"]["material"].get<std::string>();
-        if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
+        if (!m.empty() && std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
             r.err(at + "/leaves/material", "leaves.material \"" + m + "\" is not in the document's `materials`",
                   r.materialNames.empty() ? "The document has no materials yet: add {\"materials\": {\"" + m +
                                                 "\": {\"texture\": \"leaf.png\", \"doubleSided\": true}}}."
@@ -1413,7 +1413,9 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
                             "doorMaterial", "trimMaterial", "barkMaterial"})
         if (p.contains(key)) {
             const std::string m = p[key].get<std::string>();
-            if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
+            // "" is the default of a tree's `barkMaterial` ("bark", else the node's own), as it is for the evaluator
+            if (!(m.empty() && std::string(key) == "barkMaterial") &&
+                std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
                 r.err(at + "/" + key, std::string(key) + " \"" + m + "\" is not in the document's `materials`",
                       r.materialNames.empty() ? "The document has no materials yet: add {\"materials\": {\"" + m +
                                                     "\": {\"color\": [0.6, 0.4, 0.2, 1]}}}."

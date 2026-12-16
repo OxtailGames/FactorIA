@@ -206,26 +206,27 @@ ModelOpInfo model_tree_op_info() {
         "rootSpread", "number",
         "How far the roots reach from the trunk, in metres. Left out: the preset's (about the trunk radius times 4).",
         std::nullopt, 0, 20));
-    f.push_back(mk("leaves", "treeleaves",
-                   "The foliage, an object; each field left out is the preset's. `mode`: \"cards\" (quads that show "
-                   "the `leaf` texture, "
-                   "the usual), \"mesh\" (a small folded leaf mesh) or \"none\". `size` (metres, 0.01 to 5): the side "
-                   "of a card or the length "
-                   "of a leaf mesh; of a palm's frond, its length; of a grass blade, its width. `density` (0 to 400): "
-                   "leaves per metre of the "
-                   "thinnest branches (a palm: fronds, a grass tuft: blades). `count` (0 to 50000): at most this many "
-                   "leaves in all, "
-                   "taken evenly over the tree; 0 = as many as `density` gives. `cross` (true or false): a card is two "
-                   "crossed quads (true) or "
-                   "one quad (false: give the leaf material \"doubleSided\": true). `material`: a key of the "
-                   "document's `materials` "
-                   "(left out: \"leaf\" when the document has it, else the node's own). `cut` {`budget` 4 to 64, "
-                   "`alpha` 0 to 1}: reserved "
-                   "for the command that cuts the cards to the outline of the leaf texture's alpha (at most `budget` "
-                   "vertices per card, "
-                   "pixels above `alpha` inside); it is checked and kept but the grower does not use it. Leaves grow "
-                   "on the twigs of the levels "
-                   "that have `children`, else on the branches of the last level. Left out: the preset's foliage."));
+    f.push_back(
+        mk("leaves", "treeleaves",
+           "The foliage, an object; each field left out is the preset's. `mode`: \"cards\" (quads that show "
+           "the `leaf` texture, "
+           "the usual), \"mesh\" (a small folded leaf mesh) or \"none\". `size` (metres, 0.01 to 5): the side "
+           "of a card or the length "
+           "of a leaf mesh; of a palm's frond, its length; of a grass blade, its width. `density` (0 to 400): "
+           "leaves per metre of the "
+           "thinnest branches (a palm: fronds, a grass tuft: blades). `count` (0 to 50000): at most this many "
+           "leaves in all, "
+           "taken evenly over the tree; 0 = as many as `density` gives. `cross` (true or false): a card is two "
+           "crossed quads (true) or "
+           "one quad (false: give the leaf material \"doubleSided\": true). `material`: a key of the "
+           "document's `materials` "
+           "(left out or \"\": \"leaf\" when the document has it, else the node's own). `cut` {`budget` 4 to 64, "
+           "`alpha` 0 to 1}: reserved "
+           "for the command that cuts the cards to the outline of the leaf texture's alpha (at most `budget` "
+           "vertices per card, "
+           "pixels above `alpha` inside); it is checked and kept but the grower does not use it. Leaves grow "
+           "on the twigs of the levels "
+           "that have `children`, else on the branches of the last level. Left out: the preset's foliage."));
     f.push_back(mk("windData", "boolean",
                    "Write the wind channel: per vertex, r = trunk bend (0 at the foot, 1 at the top), g = branch "
                    "weight (0 where the "
@@ -241,7 +242,7 @@ ModelOpInfo model_tree_op_info() {
     f.push_back(mk("barkMaterial", "string",
                    "A key of the document's `materials` for the `trunk`, `branches` and `roots` parts. Left out: "
                    "\"bark\" when the document has it, "
-                   "else the node's own `material`."));
+                   "else the node's own `material`; \"\" is the same as left out."));
     ModelOpInfo op;
     op.op = "tree";
     op.kind = "primitive";
@@ -249,7 +250,8 @@ ModelOpInfo model_tree_op_info() {
              "levels, roots and "
              "leaves (crossed cards or small meshes). The same `seed` and fields give the same tree. The result has "
              "the parts `trunk`, "
-             "`branches`, `leaves` and `roots`, uvs in metres along the bark, and (`windData` on) a per-vertex wind "
+             "`branches`, `leaves` and `roots`, bark uvs that repeat the texture round the tube (about once per metre "
+             "of circumference, at least once) and along it at the same scale, and (`windData` on) a per-vertex wind "
              "channel for a wind "
              "material. Put `seed`, `height` and the branching in knobs and model.variants makes a forest from one "
              "document. It is a "
@@ -662,7 +664,10 @@ public:
     explicit Grower(const Cfg& cfg) : c_(cfg), id_(mix64(std::uint64_t(std::uint32_t(cfg.seed)) * 0x9E3779B1ull + 7)) {}
 
     ModelTreeResult run(const Tally& t) {
-        keep_ = t.rawLeaves > 0 ? std::min(1.0, t.leaves / t.rawLeaves) : 1.0;
+        // Whole numbers, so `leaves.count` leaves are kept exactly (a running double sum of the ratio can end one short).
+        seen_ = 0;
+        rawN_ = std::int64_t(std::llround(t.rawLeaves));
+        keepN_ = std::min(rawN_, std::int64_t(std::llround(t.leaves)));
         if (c_.kind == Kind::Grass)
             grass();
         else {
@@ -686,7 +691,7 @@ private:
     std::uint64_t id_;
     ModelMesh m_;
     ModelTreeStats stats_;
-    double keep_ = 1, acc_ = 0;
+    std::int64_t rawN_ = 0, keepN_ = 0, seen_ = 0;  // leaves the tree grows, leaves kept, leaves met so far
 
     std::uint32_t vert(Vec3 p, Vec3 n, Vec2 uv, Vec3 col, Vec4 wind) {
         m_.positions.push_back(p);
@@ -703,11 +708,11 @@ private:
         m_.triParts.push_back(part);
     }
     bool accept_leaf() {
-        if (keep_ >= 1.0) return true;
-        acc_ += keep_;
-        if (acc_ < 1.0) return false;
-        acc_ -= 1.0;
-        return true;
+        if (keepN_ >= rawN_) return true;
+        // the leaf number i is kept when it moves floor(i * keep / raw) up: exactly `keep` of the `raw` leaves, spread evenly
+        const std::int64_t i = seen_++;
+        const std::int64_t after = (i + 1) * keepN_ / rawN_;
+        return after > i * keepN_ / rawN_ && after <= keepN_;
     }
     float phase_of(std::uint64_t id) const { return float(mix64(id ^ 0x5bd1e995ull) >> 40) / 16777216.0f; }
 

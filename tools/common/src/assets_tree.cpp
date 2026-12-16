@@ -76,10 +76,11 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
     const std::string rel = *norm, name = stem_of(rel);
     std::string preset = "oak";
     if (a.contains("preset") && !a["preset"].is_null()) {
-        if (!a["preset"].is_string() || std::find(kPresets.begin(), kPresets.end(), a["preset"].get<std::string>()) ==
-                                            kPresets.end())
+        if (!a["preset"].is_string() ||
+            std::find(kPresets.begin(), kPresets.end(), a["preset"].get<std::string>()) == kPresets.end())
             bad("/preset", "is " + describe_json_value(a["preset"]) + ".",
-                (a["preset"].is_string() ? did_you_mean(a["preset"].get<std::string>(), kPresets) + " " : std::string()) +
+                (a["preset"].is_string() ? did_you_mean(a["preset"].get<std::string>(), kPresets) + " "
+                                         : std::string()) +
                     "Use one of " + join(kPresets, ", ") + ".");
         preset = a["preset"].get<std::string>();
     }
@@ -90,8 +91,9 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
             a["seed"].get<double>() != std::floor(a["seed"].get<double>()))
             bad("/seed", "expected a whole number from 0 to 2147483647.",
                 "The same seed gives the same tree; another seed gives another one.");
-        seed = a["seed"].get<double>();
+        seed = std::floor(a["seed"].get<double>());
     }
+    const long long seedValue = static_cast<long long>(seed);
     double height = info.height;
     if (a.contains("height") && !a["height"].is_null()) {
         if (!a["height"].is_number() || !(a["height"].get<double>() >= 0.05 && a["height"].get<double>() <= 100))
@@ -105,11 +107,22 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
 
     // ---- the files ----
     const std::string folder = rel.substr(0, rel.rfind('/') + 1);
-    const std::string barkTex = "assets/textures/" + name + "_bark.png", leafTex = "assets/textures/" + name + "_leaf.png";
+    const std::string barkTex = "assets/textures/" + name + "_bark.png",
+                      leafTex = "assets/textures/" + name + "_leaf.png";
     const std::string glb = folder + name + ".glb", lod1 = folder + name + ".lod1.glb";
+    // Every file this command (and the bake it runs) writes, checked before the first one is: a leftover .glb must not let the
+    // textures and the document be written and the bake fail afterwards.
+    const std::string stem = folder + name;
     std::vector<std::string> planned = {rel};
     if (preset != "grass") planned.push_back(barkTex);
     if (info.leaves) planned.push_back(leafTex);
+    planned.push_back(glb);
+    planned.push_back(lod1);
+    planned.push_back(stem + ".prefab.json");
+    if (impostor)
+        for (const std::string& s : {stem, stem + ".lod1"})
+            for (const char* suffix : {".impostor.json", ".impostor.png", ".impostor.normal.png"})
+                planned.push_back(s + suffix);
     std::vector<std::string> existing;
     for (const std::string& f : planned)
         if (exists_rel(projectDir, f)) existing.push_back(f);
@@ -118,33 +131,39 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
              "Pass overwrite: true to replace them, or give another `path`.");
 
     // ---- the document ----
-    const double radius = round4(height * info.radiusRatio);
+    const double radius = std::clamp(round4(height * info.radiusRatio), 0.002, 10.0);
     Json knobs = Json::object();
     Json node = Json::object({{"op", "tree"}, {"id", "tree"}, {"preset", preset}});
-    knobs["seed"] = Json::object({{"default", seed},
+    knobs["seed"] = Json::object({{"default", seedValue},
                                   {"min", 0},
-                                  {"max", std::max(seed, 9999.0)},
+                                  {"max", std::max(seedValue, 9999LL)},
                                   {"step", 1},
                                   {"doc", "Picks the shapes: another seed grows another tree of the same kind."}});
     node["seed"] = Json::object({{"$knob", "seed"}});
-    knobs["height"] = number_knob(round4(height), round4(height * 0.5), round4(height * 2), round4(height / 50),
+    // each knob stays inside the limits of the tree field it drives (engine/scene/src/model_tree.cpp), so a slider never makes
+    // an invalid document
+    knobs["height"] = number_knob(std::clamp(round4(height), 0.05, 200.0), std::max(round4(height * 0.5), 0.05),
+                                  std::min(round4(height * 2), 200.0), round4(height / 50),
                                   "Height of the trunk in metres (the crown comes on top).");
     node["height"] = Json::object({{"$knob", "height"}});
     if (info.trunk) {
-        knobs["trunkRadius"] = number_knob(radius, round4(radius * 0.5), round4(radius * 2), round4(radius / 20),
-                                           "Radius of the trunk at the ground in metres.");
+        knobs["trunkRadius"] =
+            number_knob(radius, std::max(round4(radius * 0.5), 0.002), std::min(round4(radius * 2), 10.0),
+                        std::max(round4(radius / 20), 0.0001), "Radius of the trunk at the ground in metres.");
         node["trunkRadius"] = Json::object({{"$knob", "trunkRadius"}});
     }
     if (preset != "grass") {
-        knobs["detail"] = number_knob(8, 4, 12, 1, "Pieces along the trunk and each branch: more is smoother and heavier.");
+        knobs["detail"] =
+            number_knob(8, 4, 12, 1, "Pieces along the trunk and each branch: more is smoother and heavier.");
         node["segments"] = Json::object({{"$knob", "detail"}});
     }
     if (info.leaves) {
-        knobs["leafSize"] = number_knob(info.leafSize, round4(info.leafSize * 0.5), round4(info.leafSize * 2),
-                                        round4(info.leafSize / 20), "Side of a leaf card in metres (a frond or blade: its length or width).");
-        knobs["leafDensity"] =
-            number_knob(info.leafDensity, round4(info.leafDensity * 0.4), round4(info.leafDensity * 1.5), 0.5,
-                        "Leaves per metre of thin branch (fronds and blades: their count).");
+        knobs["leafSize"] = number_knob(info.leafSize, std::max(round4(info.leafSize * 0.5), 0.01),
+                                        std::min(round4(info.leafSize * 2), 5.0), round4(info.leafSize / 20),
+                                        "Side of a leaf card in metres (a frond or blade: its length or width).");
+        knobs["leafDensity"] = number_knob(info.leafDensity, round4(info.leafDensity * 0.4),
+                                           std::min(round4(info.leafDensity * 1.5), 400.0), 0.5,
+                                           "Leaves per metre of thin branch (fronds and blades: their count).");
         node["leaves"] = Json::object({{"size", Json::object({{"$knob", "leafSize"}})},
                                        {"density", Json::object({{"$knob", "leafDensity"}})},
                                        {"material", "leaf"}});
@@ -183,15 +202,27 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
                            "Change `height` or `seed`.", Json::object({{"path", rel}, {"issues", list}}));
     }
 
-    Json result = Json::object({{"document", rel}, {"preset", preset}, {"seed", seed}});
+    // The tree is grown now, before a file is written: a height that makes more leaves or branches than one node may fail here
+    // with the field to lower and leaves the project as it was.
+    if (auto grown = evaluate_model(*doc); !grown.ok())
+        throw CommandError("invalid_document", "The tree cannot be made: " + grown.error().message,
+                           grown.error().hint.empty() ? "Lower `height`, or use another `preset`." : grown.error().hint,
+                           Json::object({{"path", rel}}));
+
+    Json result = Json::object({{"document", rel}, {"preset", preset}, {"seed", seedValue}});
     if (dryRun) {
         result["dryRun"] = true;
         Json would = Json::array();
         for (const std::string& f : planned) would.push_back(f);
-        would.push_back(glb);
-        would.push_back(lod1);
         result["wouldWrite"] = would;
-        result["nextSteps"] = Json::array({"Call again without dryRun to write and bake the tree."});
+        Json conflicts = Json::array();
+        for (const std::string& f : existing) conflicts.push_back(f);
+        result["conflicts"] = conflicts;  // files already there: a real run needs overwrite: true (and replaces them)
+        result["nextSteps"] =
+            Json::array({existing.empty() || overwrite ? "Call again without dryRun to write and bake the tree."
+                                                       : "These files are already there (see `conflicts`): pass "
+                                                         "overwrite: true to replace them, or give another "
+                                                         "`path`."});
         return result;
     }
 
@@ -201,7 +232,7 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
                                   {"preset", presetName},
                                   {"width", 512},
                                   {"height", 512},
-                                  {"seed", static_cast<long long>(std::fmod(seed, 1000000.0))},
+                                  {"seed", seedValue % 1000000},
                                   {"overwrite", overwrite}});
         CommandResult r = registry.call("assets.generate_texture", args);
         if (!r.ok) rethrow(r, "assets.generate_texture for '" + path + "': ");
@@ -216,7 +247,8 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
     auto baked = bake_model_document(projectDir, rel, {false, overwrite});
     if (!baked.ok())
         fail("failed", "The document " + rel + " was written but did not bake: " + baked.error().message,
-             baked.error().hint.empty() ? "Run model.bake {\"path\":\"" + rel + "\"} after fixing it." : baked.error().hint);
+             baked.error().hint.empty() ? "Run model.bake {\"path\":\"" + rel + "\"} after fixing it."
+                                        : baked.error().hint);
     Json trees = Json::array();
     for (const ModelTreeReport& t : baked->build.trees)
         trees.push_back(Json::object({{"branches", t.branches},
@@ -259,21 +291,23 @@ Json tree_create_command(const CommandRegistry& registry, const std::string& pro
         add(f, isLod ? "lod" : f.find("collider") != std::string::npos ? "collider" : "prefab");
     }
     if (impostor) {
-        const std::string stem = baked->output.substr(0, baked->output.size() - 4);
-        for (const std::string& stemTry : {stem, stem + ".lod1"}) {
+        const std::string outStem = baked->output.substr(0, baked->output.size() - 4);
+        for (const std::string& stemTry : {outStem, outStem + ".lod1"}) {
             add(stemTry + ".impostor.json", "impostor");
             add(stemTry + ".impostor.png", "impostor");
             add(stemTry + ".impostor.normal.png", "impostor");
         }
     }
     result["files"] = files;
-    result["collider"] = gameReady.contains("collider") ? "capsule of the trunk part (in the document's gameReady)" : "none";
+    result["collider"] =
+        gameReady.contains("collider") ? "capsule of the trunk part (in the document's gameReady)" : "none";
     if (!warnings.empty()) result["warnings"] = warnings;
     result["nextSteps"] = Json::array(
         {"Put \"" + baked->output + "\" in a Foliage's `meshes` (or a MeshRenderer): Foliage draws `" + lod1 +
              "` beyond its lodDistance, and only that one lower level.",
          "Change the knobs (model.edit op knob, or the editor's sliders) and run model.bake again, or draw a forest: "
-         "model.variants {\"path\":\"" + rel + "\"}."});
+         "model.variants {\"path\":\"" +
+             rel + "\"}."});
     return result;
 }
 
@@ -290,18 +324,24 @@ void register_tree_command(CommandRegistry& registry, const std::string& project
         "Make a tree, bush, palm, dead tree or grass tuft: a model document with a `tree` node, knobs, bark and leaf "
         "textures, LOD and trunk collider, baked to a .glb.";
     info.description =
-        "Writes <path> (a .model.json under assets/) with one `tree` node of the chosen `preset` (oak, conifer, palm, bush, "
+        "Writes <path> (a .model.json under assets/) with one `tree` node of the chosen `preset` (oak, conifer, palm, "
+        "bush, "
         "dead, grass) and slider knobs (seed, height, trunkRadius, detail, leafSize, leafDensity), the bark and leaf "
         "textures, a double-sided clipped leaf material with leaf light, one lower level `<name>.lod1.glb` and a trunk "
-        "capsule collider; then bakes it (and, with `impostor`, the impostor atlas). The result lists the files that exist. "
+        "capsule collider; then bakes it (and, with `impostor`, the impostor atlas). The result lists the files that "
+        "exist. "
         "Example: {\"path\":\"assets/models/oak.model.json\",\"preset\":\"oak\",\"seed\":7}" FA_COMMAND_DETAILS
-        "Textures: <name>_bark.png and <name>_leaf.png (assets.generate_texture presets bark, leaf, grass). `gameReady`: the "
-        "lower level keeps 30% of the triangles; the collider is the `trunk` part's capsule (none for bush and grass). The "
+        "Textures: <name>_bark.png and <name>_leaf.png (assets.generate_texture presets bark, leaf, grass). "
+        "`gameReady`: the "
+        "lower level keeps 30% of the triangles; the collider is the `trunk` part's capsule (none for bush and grass). "
+        "The "
         "impostor is model.bake_impostor with 12 views, hemiOctahedral. Foliage uses only ONE lower level, "
-        "`<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, \"Foliage\"); the decimation of leaf cards is "
+        "`<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, \"Foliage\"); the decimation of leaf "
+        "cards is "
         "rough, so for a better lower level bake another document with fewer leaves (docs/modeling/MODELING_SHAPES.md, "
         "\"Trees\"). Existing files are replaced only with overwrite true; dryRun checks everything and writes nothing "
-        "(the result lists the files it would write). The document is an ordinary model document: edit its `tree` node for "
+        "(the result lists the files it would write). The document is an ordinary model document: edit its `tree` node "
+        "for "
         "more fields (levels, leaves, roots), model.info {} lists them.";
     info.inputSchema = Json::object(
         {{"type", "object"},
@@ -328,8 +368,10 @@ void register_tree_command(CommandRegistry& registry, const std::string& project
                                         {"description", "Height in metres. Left out: the preset's (oak 6, conifer 9, "
                                                         "palm 7, bush 1.2, dead 5, grass 0.5)."}})},
                {"impostor", prop("boolean", "Also bake an impostor atlas (model.bake_impostor). Default false.")},
-               {"overwrite", prop("boolean", "Replace the document, the textures and the baked files of an earlier run.")},
-               {"dryRun", prop("boolean", "Check everything and list the files that would be written; write nothing.")}})}});
+               {"overwrite",
+                prop("boolean", "Replace the document, the textures and the baked files of an earlier run.")},
+               {"dryRun",
+                prop("boolean", "Check everything and list the files that would be written; write nothing.")}})}});
     registry.add(info, [&registry, projectDir](const Json& args) {
         return tree_create_command(registry, projectDir, args.is_null() ? Json::object() : args);
     });

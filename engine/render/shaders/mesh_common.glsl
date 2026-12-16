@@ -231,6 +231,52 @@ void fa_inst_begin() {
 }
 @end
 
+// The gust noise and the sway of the wind of the plants (M111.2b), shared by the engine's own plant programs (fa_wind_offset below) and by any
+// program that wants the same wind: a material's program asks for them with FA_WIND_NOISE (shells.glsl does, the `// shdc-defines:` line), which
+// places them before the snippet so its vertex() can call them. They read fa_wind_b (the gust amount and frequency) of fa_mesh_vs_params. The
+// gust noise is the twin of wind_gust_noise of engine/scene/src/wind.cpp, with the same integer hash.
+@block fa_wind_noise
+float fa_wind_lattice(int i, int j, uint salt) {
+    uint h = uint(i + 4194304) * 0x9E3779B1u ^ (uint(j + 4194304) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16u;
+    return float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
+}
+float fa_wind_fade(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+float fa_wind_value_noise(float u, float v, uint salt) {
+    float fu = floor(u), fv = floor(v);
+    int iu = int(fu), iv = int(fv);
+    float su = fa_wind_fade(u - fu), sv = fa_wind_fade(v - fv);
+    float a = fa_wind_lattice(iu, iv, salt), b = fa_wind_lattice(iu + 1, iv, salt);
+    float c = fa_wind_lattice(iu, iv + 1, salt), d = fa_wind_lattice(iu + 1, iv + 1, salt);
+    float x0 = a + (b - a) * su, x1 = c + (d - c) * su;
+    return x0 + (x1 - x0) * sv;
+}
+float fa_wind_gust_noise(vec3 position, vec3 direction, float time, float gust_frequency) {
+    vec3 side = cross(position, direction);
+    float u = clamp(time * gust_frequency - dot(position, direction) / 30.0, -1.0e6, 1.0e6);
+    float v = clamp((side.y + side.z + 0.5 * side.x) / 20.0, -1.0e6, 1.0e6);
+    float n = 0.65 * fa_wind_value_noise(u, v, 1u) + 0.35 * fa_wind_value_noise(2.3 * u + 17.1, 2.3 * v + 3.7, 2u);
+    return clamp(n, -1.0, 1.0);
+}
+// The factor the gusts give the scene's wind `wind` (m/s) at the world position `origin` and the time `t`: 1 without gusts (fa_wind_b.x = 0) or
+// without wind, else 1 + gust * noise, never below 0. WindField::at of engine/scene/src/wind.cpp, as the plants' sway reads it.
+float fa_wind_gust_k(vec3 origin, vec3 wind, float t) {
+    float speed = length(wind);
+    if (fa_wind_b.x > 0.0 && speed > 0.0) return max(0.0, 1.0 + fa_wind_b.x * fa_wind_gust_noise(origin, wind / speed, t, fa_wind_b.y));
+    return 1.0;
+}
+// The slow sway of a whole plant at the world position `origin`, -1..1, `freq` swings per second at the time `t` (foliage_sway of the CPU).
+float fa_wind_sway(vec3 origin, float freq, float t) {
+    float w = 6.2831853 * freq * t;
+    float phase = 0.21 * origin.x + 0.17 * origin.z;
+    return 0.75 * sin(w + phase) + 0.25 * sin(2.7 * w + 2.3 * phase + 1.0);
+}
+@end
+
 @block fa_vs_common
 layout(binding=0) uniform fa_mesh_vs_params {
     mat4 fa_view_proj;
@@ -305,9 +351,15 @@ vec4 fa_time_now() { return fa_time; }
 vec4 fa_vtime = vec4(0.0);
 #define fa_time fa_vtime
 #endif
+#ifdef FA_WIND_NOISE
+@include_block fa_wind_noise
+#endif
 @include_block fa_user
 
 #if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+#ifndef FA_WIND_NOISE
+@include_block fa_wind_noise
+#endif
 // The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
 // of mesh_wind.glsl; a material's programs and the clip programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
 // r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
@@ -320,32 +372,6 @@ float fa_wind_take(inout float v, float range) {
     float lo = mod(v, range);
     v = floor(v / range);
     return lo;
-}
-float fa_wind_lattice(int i, int j, uint salt) {
-    uint h = uint(i + 4194304) * 0x9E3779B1u ^ (uint(j + 4194304) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u;
-    h ^= h >> 16u;
-    h *= 0x7FEB352Du;
-    h ^= h >> 15u;
-    h *= 0x846CA68Bu;
-    h ^= h >> 16u;
-    return float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
-}
-float fa_wind_fade(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
-float fa_wind_value_noise(float u, float v, uint salt) {
-    float fu = floor(u), fv = floor(v);
-    int iu = int(fu), iv = int(fv);
-    float su = fa_wind_fade(u - fu), sv = fa_wind_fade(v - fv);
-    float a = fa_wind_lattice(iu, iv, salt), b = fa_wind_lattice(iu + 1, iv, salt);
-    float c = fa_wind_lattice(iu, iv + 1, salt), d = fa_wind_lattice(iu + 1, iv + 1, salt);
-    float x0 = a + (b - a) * su, x1 = c + (d - c) * su;
-    return x0 + (x1 - x0) * sv;
-}
-float fa_wind_gust_noise(vec3 position, vec3 direction, float time, float gust_frequency) {
-    vec3 side = cross(position, direction);
-    float u = clamp(time * gust_frequency - dot(position, direction) / 30.0, -1.0e6, 1.0e6);
-    float v = clamp((side.y + side.z + 0.5 * side.x) / 20.0, -1.0e6, 1.0e6);
-    float n = 0.65 * fa_wind_value_noise(u, v, 1u) + 0.35 * fa_wind_value_noise(2.3 * u + 17.1, 2.3 * v + 3.7, 2u);
-    return clamp(n, -1.0, 1.0);
 }
 // The world-space displacement of the vertex at `position` of an instance drawn with `model`, at the time fa_time.x (the previous frame's in the
 // prepass's second run): the sway of the whole plant (the trunk weight times what foliage_sway and foliage_wind_sway of the CPU give), the
@@ -367,16 +393,12 @@ vec3 fa_wind_offset(mat4 model, vec3 position) {
     float wa = cy / 255.0;
     vec3 origin = model[3].xyz;
     float t = fa_time.x;
-    float w = 6.2831853 * freq * t;
-    float phase = 0.21 * origin.x + 0.17 * origin.z;
-    float s = 0.75 * sin(w + phase) + 0.25 * sin(2.7 * w + 2.3 * phase + 1.0);  // -1..1, as foliage_sway
+    float s = fa_wind_sway(origin, freq, t);  // -1..1, as foliage_sway
     float amp = strength;  // metres: what the plant moves by in all, which the branches and the leaves follow
     vec2 move = strength * s * vec2(0.894, 0.447);
     vec3 wind = fa_wind_a.xyz;
     if (scene > 0.0 && dot(wind, wind) > 0.0) {
-        float speed = length(wind);
-        float k = 1.0;
-        if (fa_wind_b.x > 0.0) k = max(0.0, 1.0 + fa_wind_b.x * fa_wind_gust_noise(origin, wind / speed, t, fa_wind_b.y));
+        float k = fa_wind_gust_k(origin, wind, t);
         vec2 sw = wind.xz * (k * scene);
         float sp = length(sw);
         if (sp > 0.0) {  // foliage_wind_sway: the lean along the wind and its flutter

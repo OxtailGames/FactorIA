@@ -29,7 +29,8 @@ struct Project {
         stdfs::create_directories(dir / "assets");
         std::ofstream(dir / "factoria.json", std::ios::binary)
             << R"({"format":"factoria.project/1","name":"Cut","id":"com.example.cut","mainScene":"scenes/main.scene.json","display":{"width":320,"height":180}})";
-        std::ofstream(dir / "scenes/main.scene.json", std::ios::binary) << R"({"format": "factoria.scene/1", "entities": []})";
+        std::ofstream(dir / "scenes/main.scene.json", std::ios::binary)
+            << R"({"format": "factoria.scene/1", "entities": []})";
         // a 64 x 64 disc of alpha in the middle of a transparent card
         Image img;
         img.width = img.height = 64;
@@ -81,7 +82,8 @@ const char* kTwoMaterials =
 
 }  // namespace
 
-TEST_CASE("foliage.cut_cards: a clip card becomes a polygon, an opaque material is left alone, the report counts the texels") {
+TEST_CASE("foliage.cut_cards: a clip card becomes a polygon, an opaque material is left alone, the report counts the "
+          "texels") {
     Project p;
     p.save_cards("assets/two.glb", kTwoMaterials);
     const Json dry = p.ok("foliage.cut_cards", R"({"path":"assets/two.glb","budget":12,"dryRun":true})");
@@ -113,6 +115,20 @@ TEST_CASE("foliage.cut_cards: a clip card becomes a polygon, an opaque material 
     }
     // a second run finds a cut card (not a quad) and has nothing left to do
     CHECK(p.ok("foliage.cut_cards", R"({"path":"assets/two.glb","budget":12})")["cardsCut"].get<int>() == 0);
+}
+
+TEST_CASE("foliage.cut_cards: cards that only share a pivot vertex are still cards") {
+    Project p;
+    // three cards of one tuft meet at the position (0, 0, 0) and share no edge
+    const Json made = p.ok(
+        "mesh.create",
+        R"({"positions":[0,0,0, 1,0,0, 1,1,0, 0,1,0,   0,0,0, 0,0,-1, 0,2,-1, 0,2,0,   0,0,0, -1,0,0, -1,0,1, 0,0,1],
+                               "uvs":[0,1, 1,1, 1,0, 0,0,  0,1, 1,1, 1,0, 0,0,  0,1, 1,1, 1,0, 0,0],
+                               "indices":[0,1,2, 0,2,3, 4,5,6, 4,6,7, 8,9,10, 8,10,11],
+                               "submeshes":[{"material":{"name":"leaf","texture":"assets/leaf.png","alphaMode":"clip"},"start":0,"count":18}]})");
+    p.ok("mesh.save", R"({"id":")" + made["id"].get<std::string>() + R"(","path":"assets/tuft.glb"})");
+    const Json dry = p.ok("foliage.cut_cards", R"({"path":"assets/tuft.glb","budget":12,"dryRun":true})");
+    CHECK(dry["cardsCut"].get<int>() == 3);
 }
 
 TEST_CASE("foliage.cut_cards: a model document answers with the cut field, nothing else changes, bad input teaches") {

@@ -215,6 +215,7 @@ void FoliageRenderer::update_mask(Entry& en, const std::string& entityId, const 
         en.maskWarned.clear();
         return;
     }
+    en.maskTime = -1;  // not read: look again at the next check (a file another program still has open)
     if (error != en.maskWarned) {
         en.maskWarned = error;
         FA_WARN("render", "Foliage.windMask on '{}': {} The plants get the full wind until the file is fixed.",

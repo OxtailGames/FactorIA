@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 
+#include "fa/core/det_math.h"
 #include "fa/scene/card_cut.h"
 
 namespace fa {
@@ -373,10 +374,10 @@ ImpostorCardCut impostor_card_cut(const ImpostorAtlas& a) {
     const std::vector<P2> hull = convex_hull(std::move(pts));
     if (hull.size() < 3) return result;
     // (1) the filtering: a pixel of bilinear reach, and half a texel of the coarsest mip level the shader reads
-    const int maxLod = std::max(std::min(3, int(std::floor(std::log2(double(std::max(a.frameSize, 1))))) - 1), 0);
+    const int maxLod = std::max(std::min(3, int(std::floor(det::f64::log2(double(std::max(a.frameSize, 1))))) - 1), 0);
     const double padK = 2.0 * (1.0 + 0.5 * double(1 << maxLod)) / double(std::max(a.frameSize, 1));
     // (2) the axes: a point x of a frame's polygon can sit at x + (growth) * |x| on the card
-    const double rollMargin = 2.0 * std::sin(double(kImpostorCutRollDegrees) * 0.5 * 3.14159265358979323846 / 180.0);
+    const double rollMargin = 2.0 * det::f64::sin(double(kImpostorCutRollDegrees) * 0.5 * 3.14159265358979323846 / 180.0);
     const CardFrameGrowth frames = card_frame_growth(a);
     const double eta = frames.eta;
     result.maxUp = float(frames.maxUp);

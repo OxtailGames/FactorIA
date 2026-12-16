@@ -414,14 +414,17 @@ what that saves.
 - What goes in: the base textures of the materials of `Foliage.meshes` (and of the `<name>.lod1.glb` of each) that have
   alpha `clip` or `blend`, or `leaf`, `leaves` or `grass` in the texture or material name. Each picture keeps `padding`
   pixels (default 8) of its own edge repeated around it, so mip levels (the first three at 8) and bilinear filtering never
-  blend a neighbour; the page is the smallest power of two up to `maxSize` (default 2048) that holds them, a whole number
-  of 4x4 blocks.
+  blend a neighbour. The pictures are packed in rows on the smallest square page (a power of two, up to `maxSize`, default
+  2048) that holds them, and the file is cut to the used area, rounded up to a whole number of 4x4 blocks: `size` is that
+  area, not a power of two. A picture goes in only when a model that the command edits uses it (see below): the pictures
+  of a model that is only reported stay out, and so does the atlas itself, so a second run finds nothing left to pack.
 - What is refused: a texture that tiles (a uv outside 0..1 in one of its meshes) cannot share a page. It is named in
   `rejected` with the models it repeats in; so is a picture that cannot be read.
 - Models from a `*.model.json`: the command edits the document. The material's `texture` becomes the atlas and the new
   material field `textureRect` (`[x, y, w, h]` as fractions of the picture, from its top-left) says which part of it the
   material uses; `model.bake` maps the material's uvs into that rectangle, in the `.glb` and in its LOD files, and the
-  command bakes it again. A document that fails to bake is put back as it was. A model with a `texturing` section, a
+  command bakes it again. The document is written back whole with `dump(2)` (two-space indent), so a hand-formatted file
+  is reformatted. A document that fails to bake is put back as it was. A model with a `texturing` section, a
   triplanar material, a texture set by a knob, or no document at all (an imported `.glb`) is NOT changed: it is listed in
   `models` as `report_only` with the reason, and counts the same draw calls after as before.
 - Draw calls are counted from the meshes, not from a frame: the (mesh, LOD level, material) batches the foliage renderer
@@ -543,24 +546,26 @@ follows the picture, so those pixels are never drawn.
 factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"dryRun":true}'
 ```
 
-- **What is a card.** Two triangles that make a flat quad, whose material has a base colour texture, draws its alpha
-  (`alphaMode` clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1 (a part of an atlas is fine). Every other
-  triangle and every card that does not fit is copied as it is and listed in `skipped` with the reason (an opaque material, a
+- **What is a card.** Two triangles that share an edge and make a flat quad, whose material has a base colour texture, draws its alpha
+  (`alphaMode` clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1 (a part of an atlas is fine). Cards are
+  found by the edge they share, so cards that only meet at a point (the tuft of cards around one pivot) are still cards.
+  Every other triangle and every card that does not fit is copied as it is and listed in `skipped` with the reason (an opaque material, a
   bent card, uvs that tile, a card with no visible texel).
 - **What the polygon covers.** Every texel with alpha >= `alpha` (0..1; left out: the material's `alphaCutoff` for a clip
-  material, 0.05 for a blend one), the whole texel square: no visible pixel is cut, whatever `budget` is (4..256 vertices; 4 is
+  material, 0.05 for a blend one), the whole texel square: no visible texel is cut (a pixel the sampler blends from a texel outside the polygon is not a texel of its own), whatever `budget` is (4..256 vertices; 4 is
   the quad). The outline of the visible texels is traced (marching squares, holes filled), simplified to the budget with steps
   that only add area, and triangulated. Separate islands each get a share of the budget; when there are more islands than the
   budget has room for (4 vertices each) one polygon holds them all. The new vertices take their position, normal, uv and colour from the quad;
   the uv is the position of the vertex on the card.
 - **`strips: true`** is for a tall plant (a reed, a blade, a fern frond): the card is cut into 2 to 8 bands of rows, about one per
-  card width of height, and each band gets its own polygon, so a plant that bends or leans is followed instead of boxed.
+  card width of height and never fewer than 2 (a card wider than tall gets 2 as well; fewer only when `budget` has no room for
+  more), and each band gets its own polygon, so a plant that bends or leans is followed instead of boxed.
 - **The report.** Per card and in total: the card's rectangle in texels, the polygon's area and `savedTexels` (the difference), plus the triangles
   before and after. Pixels on screen are those texels scaled by the card's size and distance; the overdraw view
   ([RENDERING_PASSES.md](rendering/RENDERING_PASSES.md), "Overdraw, cost and texel density") shows the count change: it counts
   the fragments of the cut mesh, not those of the quad.
-- **What it writes.** The same `.glb`, in place (like `model.import_clean`: a rigged or animated file loses its skin, so cut a
-  static model; an `.glb` with images embedded in the file is refused). `dryRun` writes nothing.
+- **What it writes.** The same `.glb`, in place (like `model.import_clean`: a rigged or animated file loses its skin, its morph targets and its node hierarchy (the
+  mesh is written as one node), so cut a static model; an `.glb` with images embedded in the file is refused). `dryRun` writes nothing.
 - **A model document.** `foliage.cut_cards` on a `*.model.json` writes nothing and answers `cut: {budget, alpha}`: the name of
   the field the leaf cards of the `tree` op take (`leaves.cut`) so the bake cuts them with the same kernel
   (`cut_card` in `fa/scene/card_cut.h`, GPU-free and deterministic). That op comes later; until then cut the baked `.glb`.

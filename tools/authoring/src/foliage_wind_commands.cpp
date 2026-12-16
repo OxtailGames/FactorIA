@@ -4,8 +4,11 @@
 // stands in. The picture grows (about the entity's origin) to hold what is painted and is rewritten whole, the same bytes for the same
 // calls.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
+#include <utility>
+#include <vector>
 
 #include "authoring_internal.h"
 #include "fa/core/capability.h"
@@ -18,7 +21,8 @@ namespace fa {
 
 namespace {
 
-constexpr double kMinRadius = 0.5, kMaxRadius = 200.0;  // metres: a stamp touches at most 200 x 200 cells, 512 stamps at most
+constexpr double kMinRadius = 0.5,
+                 kMaxRadius = 200.0;  // metres: a stamp touches at most 200 x 200 cells, 512 stamps at most
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -31,7 +35,8 @@ Json parse_schema(const char* text) {
 }
 
 double number_at(const Json& v, const std::string& pointer, const char* what, double lo, double hi) {
-    if (!v.is_number()) bad(pointer, std::string("Expected a number (") + what + ")", "Write a plain number such as 5.");
+    if (!v.is_number())
+        bad(pointer, std::string("Expected a number (") + what + ")", "Write a plain number such as 5.");
     const double d = v.get<double>();
     if (!std::isfinite(d) || d < lo || d > hi)
         bad(pointer, std::format("{} is outside {} .. {}", d, lo, hi), "Use a value inside that range.");
@@ -72,14 +77,17 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
     Foliage* foliage = I.world.get<Foliage>(entity);
     if (!foliage)
         bad("/entity", "Entity '" + id + "' has no Foliage component",
-            "Add it: scene.set_component {\"id\":\"" + id + "\",\"component\":\"Foliage\"}. Then foliage.scatter fills it.");
+            "Add it: scene.set_component {\"id\":\"" + id +
+                "\",\"component\":\"Foliage\"}. Then foliage.scatter fills it.");
 
     const std::string mode = a.contains("mode") && a["mode"].is_string() ? a["mode"].get<std::string>() : "set";
-    if (a.contains("mode") && !a["mode"].is_string()) bad("/mode", "mode must be a string", "Use \"set\", \"add\" or \"clear\".");
+    if (a.contains("mode") && !a["mode"].is_string())
+        bad("/mode", "mode must be a string", "Use \"set\", \"add\" or \"clear\".");
     static const std::vector<std::string> modes = {"set", "add", "clear"};
     if (std::find(modes.begin(), modes.end(), mode) == modes.end())
         bad("/mode", "mode is '" + mode + "'. " + did_you_mean(mode, modes),
-            "Use \"set\" (cells take `strength`), \"add\" (cells gain `strength`) or \"clear\" (cells go back to the full wind).");
+            "Use \"set\" (cells take `strength`), \"add\" (cells gain `strength`) or \"clear\" (cells go back to the "
+            "full wind).");
     bool dryRun = false;
     if (a.contains("dryRun")) {
         if (!a["dryRun"].is_boolean()) bad("/dryRun", "dryRun must be true or false", "Pass true to only report.");
@@ -92,7 +100,8 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
     if (a.contains("points")) {
         if (!a["points"].is_array() || a["points"].empty() || a["points"].size() > kMaxFoliagePaintPoints)
             bad("/points",
-                "points must be a list of 1 to " + std::to_string(kMaxFoliagePaintPoints) + " [x, z] pairs in world metres",
+                "points must be a list of 1 to " + std::to_string(kMaxFoliagePaintPoints) +
+                    " [x, z] pairs in world metres",
                 "Example: [[10, 20], [12, 20]].");
         for (std::size_t i = 0; i < a["points"].size(); ++i) {
             const Json& p = a["points"][i];
@@ -107,7 +116,8 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
         centers.emplace_back(number_at(a["center"][0], "/center/0", "center x in metres", -1e7, 1e7),
                              number_at(a["center"][1], "/center/1", "center z in metres", -1e7, 1e7));
     }
-    if (!a.contains("radius")) bad("/radius", "Missing number 'radius' (brush radius in metres)", "Example: \"radius\": 6.");
+    if (!a.contains("radius"))
+        bad("/radius", "Missing number 'radius' (brush radius in metres)", "Example: \"radius\": 6.");
     const double radius = number_at(a["radius"], "/radius", "brush radius in metres", kMinRadius, kMaxRadius);
     double strength = 0.0;
     if (mode != "clear") {
@@ -122,18 +132,28 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
     if (foliage->instances.empty())
         bad("/entity", "Foliage '" + id + "' has no instances file, so there is no place to keep a wind mask next to",
             "Run foliage.scatter or foliage.paint first, or set Foliage.windMask to a .png path of your own.");
-    const std::string file = write_target(foliage->windMask.empty() ? default_mask_file(foliage->instances) : foliage->windMask);
+    const std::string file =
+        write_target(foliage->windMask.empty() ? default_mask_file(foliage->instances) : foliage->windMask);
 
     // The stamps in the entity's local space (the mask belongs to the entity: it moves with it).
     const Mat4 inverse = I.world.world_matrix(entity).inverse();
     const Vec3 xAxis = inverse.transform_dir(Vec3{1, 0, 0}), zAxis = inverse.transform_dir(Vec3{0, 0, 1});
     const double scale = 0.5 * (length(xAxis) + length(zAxis));  // local metres per world metre (a uniform scale)
+    if (!std::isfinite(scale) || scale <= 1e-9)
+        bad("/entity",
+            "The transform of '" + id + "' has a zero or invalid scale, so a world position has no place in its mask",
+            "Give the Foliage entity a scale above 0 (the mask is kept in its local space).");
     struct Stamp {
         double x, z, r;
     };
     std::vector<Stamp> stamps;
     for (const auto& [wx, wz] : centers) {
         const Vec3 l = inverse.transform_point(Vec3{float(wx), 0.0f, float(wz)});
+        if (!std::isfinite(l.x) || !std::isfinite(l.z))
+            bad("/center",
+                "The point [" + std::to_string(wx) + ", " + std::to_string(wz) + "] has no place in the mask of '" +
+                    id + "'",
+                "Check the entity's transform (a scale of 0 cannot be inverted).");
         stamps.push_back({double(l.x), double(l.z), radius * scale});
     }
 
@@ -143,12 +163,14 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
     if (fs::exists(file)) {
         auto img = load_image(file);
         if (!img.ok())
-            throw CommandError("invalid_argument", "The wind mask '" + file + "' cannot be read: " + img.error().message,
+            throw CommandError("invalid_argument",
+                               "The wind mask '" + file + "' cannot be read: " + img.error().message,
                                "Delete it, or fix it, or set Foliage.windMask to another path.");
         if (img->width > kFoliageWindMaskMaxSide || img->height > kFoliageWindMaskMaxSide)
             throw CommandError("invalid_argument",
-                               std::format("The wind mask '{}' is {} x {} pixels, more than the {} x {} of a mask", file, img->width,
-                                           img->height, kFoliageWindMaskMaxSide, kFoliageWindMaskMaxSide),
+                               std::format("The wind mask '{}' is {} x {} pixels, more than the {} x {} of a mask",
+                                           file, img->width, img->height, kFoliageWindMaskMaxSide,
+                                           kFoliageWindMaskMaxSide),
                                "Delete it and paint again.");
         existed = true;
         mask.w = img->width;
@@ -164,7 +186,7 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
     };
     if (mode != "clear") {
         // Grow about the origin so that every stamp fits: a side is twice the farthest cell.
-        long long halfX = mask.w / 2, halfZ = mask.h / 2;
+        long long halfX = (mask.w + 1) / 2, halfZ = (mask.h + 1) / 2;  // odd sides of a hand-made picture round up
         for (const Stamp& s : stamps) {
             const auto [x0, x1] = cells(s.x - s.r, s.x + s.r);
             const auto [z0, z1] = cells(s.z - s.r, s.z + s.r);
@@ -182,10 +204,12 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
             grown.w = nw;
             grown.h = nh;
             grown.px.assign(std::size_t(nw) * std::size_t(nh), 255);
-            const int ox = (nw - mask.w) / 2, oz = (nh - mask.h) / 2;
+            const int ox = int(halfX) - mask.w / 2,
+                      oz = int(halfZ) - mask.h / 2;  // the reader's (i - w / 2) cell stays put
             for (int j = 0; j < mask.h; ++j)
                 for (int i = 0; i < mask.w; ++i)
-                    grown.px[std::size_t(j + oz) * std::size_t(nw) + std::size_t(i + ox)] = mask.px[std::size_t(j) * std::size_t(mask.w) + std::size_t(i)];
+                    grown.px[std::size_t(j + oz) * std::size_t(nw) + std::size_t(i + ox)] =
+                        mask.px[std::size_t(j) * std::size_t(mask.w) + std::size_t(i)];
             mask = std::move(grown);
         }
     }
@@ -203,13 +227,17 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
             for (long long cx = x0; cx <= x1; ++cx) {
                 const long long i = cx + mask.w / 2;
                 if (i < 0 || i >= mask.w) continue;
-                const double px = (double(cx) + 0.5) * kFoliageWindMaskCell - s.x, pz = (double(cz) + 0.5) * kFoliageWindMaskCell - s.z;
+                const double px = (double(cx) + 0.5) * kFoliageWindMaskCell - s.x,
+                             pz = (double(cz) + 0.5) * kFoliageWindMaskCell - s.z;
                 if (px * px + pz * pz > s.r * s.r) continue;
                 std::uint8_t& v = mask.px[std::size_t(j) * std::size_t(mask.w) + std::size_t(i)];
                 const std::uint8_t before = v;
-                if (mode == "set") v = setValue;
-                else if (mode == "add") v = std::uint8_t(std::min<long>(255, long(v) + setValue));
-                else v = 255;
+                if (mode == "set")
+                    v = setValue;
+                else if (mode == "add")
+                    v = std::uint8_t(std::min<long>(255, long(v) + setValue));
+                else
+                    v = 255;
                 if (v != before) ++changed;
             }
         }
@@ -225,12 +253,15 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
                              {"cellsChanged", changed},
                              {"written", false}});
     if (dryRun) return res;
-    if (mask.px.empty() || (!existed && changed == 0)) return res;  // nothing to keep: no file for a brush that changed nothing
+    if (mask.px.empty() || (!existed && changed == 0))
+        return res;  // nothing to keep: no file for a brush that changed nothing
     if (existed && changed == 0 && foliage->windMask == file) return res;
     const auto png = encode_png_gray8(mask.w, mask.h, mask.px.data());
     if (auto w = fs::write_bytes(file, png.data(), png.size()); !w.ok())
         throw CommandError("write_failed", file + ": " + w.error().message,
-                           w.error().hint.empty() ? "Check that the folder is writable and the file is not open elsewhere." : w.error().hint);
+                           w.error().hint.empty()
+                               ? "Check that the folder is writable and the file is not open elsewhere."
+                               : w.error().hint);
     foliage->windMask = file;
     I.world.bump_revision(entity);
     res["written"] = true;
@@ -241,20 +272,28 @@ Json do_paint_wind(Engine::Impl& I, const Json& a) {
 }  // namespace
 
 void register_foliage_wind_commands(Engine&, Engine::Impl& I) {
-    I.commands.add(
-        {"foliage.paint_wind", "Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.",
-         "Paints a circle (`center` [x, z] in world metres, or `points` for a stroke) of `radius` metres into the wind mask of the "
-         "Foliage `entity`, a greyscale PNG with one pixel per 2 m of the entity's local x/z plane (Foliage.windMask; written next to "
-         "the instances file when empty). mode `set` gives the cells `strength` (0 = still air, 1 = the full wind), `add` adds it "
-         "(up to 1), `clear` puts them back to the full wind. The renderer multiplies the wind of each instance (windStrength, "
-         "sceneWind, the branches and the leaves) by the cell it stands in. `dryRun` only reports. Example: foliage.paint_wind "
-         "{\"entity\":\"forest\",\"center\":[10,20],\"radius\":8,\"strength\":0}. Docs: docs/BIG_WORLDS_TERRAIN.md, \"Foliage "
-         "commands\"." FA_COMMAND_DETAILS
-         "A cell is painted when its centre is inside the circle. The picture grows about the entity's origin to hold the brush "
-         "(each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture starts at 1 everywhere. "
-         "There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. Result: {entity, file, mode, "
-         "dryRun, cellMetres, width, height, cellsChanged, written, bytes}.",
-         parse_schema(R"({"type":"object","required":["entity","radius"],"properties":{
+    I.commands.add({"foliage.paint_wind",
+                    "Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.",
+                    "Paints a circle (`center` [x, z] in world metres, or `points` for a stroke) of `radius` metres "
+                    "into the wind mask of the "
+                    "Foliage `entity`, a greyscale PNG with one pixel per 2 m of the entity's local x/z plane "
+                    "(Foliage.windMask; written next to "
+                    "the instances file when empty). mode `set` gives the cells `strength` (0 = still air, 1 = the "
+                    "full wind), `add` adds it "
+                    "(up to 1), `clear` puts them back to the full wind. The renderer multiplies the wind of each "
+                    "instance (windStrength, "
+                    "sceneWind, the branches and the leaves) by the cell it stands in. `dryRun` only reports. Example: "
+                    "foliage.paint_wind "
+                    "{\"entity\":\"forest\",\"center\":[10,20],\"radius\":8,\"strength\":0}. Docs: "
+                    "docs/BIG_WORLDS_TERRAIN.md, \"Foliage "
+                    "commands\"." FA_COMMAND_DETAILS "A cell is painted when its centre is inside the circle. The "
+                                                     "picture grows about the entity's origin to hold the brush "
+                    "(each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture "
+                    "starts at 1 everywhere. "
+                    "There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. "
+                    "Result: {entity, file, mode, "
+                    "dryRun, cellMetres, width, height, cellsChanged, written, bytes}.",
+                    parse_schema(R"({"type":"object","required":["entity","radius"],"properties":{
                "entity":{"type":"string","description":"Id or name of the entity with the Foliage component."},
                "center":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"World metres [x, z]. Give center or points, not both."},
                "points":{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"minItems":1,"maxItems":512,"description":"Several stamps as world metres [[x, z], ...], at most 512."},
@@ -262,8 +301,8 @@ void register_foliage_wind_commands(Engine&, Engine::Impl& I) {
                "strength":{"type":"number","minimum":0,"maximum":1,"description":"The wind the cells get (set) or gain (add): 0 = still air, 1 = the full wind. Not needed for clear."},
                "mode":{"type":"string","enum":["set","add","clear"],"default":"set","description":"set, add or clear."},
                "dryRun":{"type":"boolean","default":false,"description":"Only report the cells that would change: nothing is written."}}})"),
-         false, "world"},
-        [&I](const Json& a) { return do_paint_wind(I, a); });
+                    false, "world"},
+                   [&I](const Json& a) { return do_paint_wind(I, a); });
     declare_command_capabilities(I.commands, {{"foliage.paint_wind", capability_sets::edits_project()}});
 }
 

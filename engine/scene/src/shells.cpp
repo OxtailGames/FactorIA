@@ -53,8 +53,9 @@ void register_shells_components(TypeRegistry& r) {
          "coloured from `rootColor` to `tipColor`, pulled by `gravity` and `curl`, and moved by the wind. Fewer layers "
          "are drawn with distance (`lodDistance`, `fadeEnd`), and the layers are skipped past `fadeEnd`: only the "
          "entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the "
-         "distance. For a static mesh with a MeshRenderer on the same entity (skinned and morphing meshes show no "
-         "shells yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep "
+         "distance. For a mesh with a MeshRenderer on the same entity: a static mesh, or a skinned one, whose layers "
+         "follow the bones of its Animator (a mesh that blends morph targets gets no layers yet); it needs the "
+         "Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep "
          "`layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers "
          "do not cast shadows "
          "unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, \"Shells\".",
@@ -113,10 +114,11 @@ void register_shells_components(TypeRegistry& r) {
                "so neighbouring strands move together; the roots stay put. 0 (default) = no sway of its own.")
         .range(0, 2)
         .field("sceneWind", &Shells::sceneWind,
-               "How much the scene's wind (SceneSettings.wind, with its gusts) leans the strands, 0..4: at 1 (default) "
-               "the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of `height`), along the wind's "
-               "horizontal direction, with a slight flutter; it adds to windStrength. 0 = ignores the wind. "
-               "docs/OUTDOORS.md, \"Wind\".")
+               "How much the scene's wind (SceneSettings.wind, with its gusts: the same noise as the plants) leans the "
+               "strands, 0..4: at 1 (default) the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of "
+               "`height`), along the wind's horizontal direction, the roots staying put; the graphics preset's "
+               "vegetationQuality full adds a swing across it and a small flutter of the tips, cheap only the lean, "
+               "off draws no layers. It adds to windStrength. 0 = ignores the wind. docs/OUTDOORS.md, \"Wind\".")
         .range(0, 4);
 }
 

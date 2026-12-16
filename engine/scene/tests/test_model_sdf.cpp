@@ -752,6 +752,19 @@ TEST_CASE("cliff: a wall along a polyline is closed, tall as asked and bit ident
     CHECK(highY > 5.5f);                                 // the last point is 2 m up, 4 m of wall above it
 }
 
+TEST_CASE("cliff: a ring (the last point is the first) has no notch at the corner where it closes") {
+    auto built = build_doc(R"({"format":"factoria.model/1","nodes":[{"op":"cliff",
+        "points":[[0,0,0],[10,0,0],[10,0,10],[0,0,10],[0,0,0]],"height":3,"depth":1.5,"voxelSize":0.25}]})");
+    REQUIRE(built.ok());
+    CHECK(built->stats.closed());
+    // The outer corner of the closing point is at (-0.75, -0.75): the walls on both sides reach past it, so the mesh has
+    // vertices well inside that quadrant (a wall that stopped at the point leaves the quadrant empty).
+    bool outerCorner = false;
+    for (std::size_t i = 0; i + 2 < built->data.positions.size(); i += 3)
+        if (built->data.positions[i] < -0.5f && built->data.positions[i + 2] < -0.5f) outerCorner = true;
+    CHECK(outerCorner);
+}
+
 TEST_CASE("cliff: the strata colour the wall by height, measured from its lowest point") {
     auto built = build_doc(kCliff);
     REQUIRE(built.ok());

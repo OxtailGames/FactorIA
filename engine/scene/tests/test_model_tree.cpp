@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -182,8 +183,14 @@ TEST_CASE("tree: fields override the preset") {
 
     // `count` keeps at most that many leaves, spread over the tree
     const ModelTreeResult few = grow("oak", 1, "\"leaves\":{\"count\":100}");
-    CHECK(few.stats.leaves <= 100);
-    CHECK(few.stats.leaves >= 99);
+    CHECK(few.stats.leaves == 100);  // exactly, and the estimate says the same
+    ModelTreeParams fewParams = model_tree_op_read(J(R"({"preset":"oak","leaves":{"count":100}})"));
+    fewParams.seed = 1;
+    CHECK(model_tree_estimate(fewParams).leaves == 100);
+    for (int n : {1, 7, 333, 1234}) {
+        const ModelTreeResult r = grow("oak", 3, ("\"leaves\":{\"count\":" + std::to_string(n) + "}").c_str());
+        CHECK(r.stats.leaves == n);
+    }
     CHECK(few.stats.branches == crossed.stats.branches);
 
     // leaves.cut is kept and does not change the tree
@@ -346,4 +353,57 @@ TEST_CASE("tree: in a document the problems carry their pointer and the parts ta
     REQUIRE(built->trees.size() == 1);
     CHECK(built->trees[0].branches == 50);
     CHECK(built->data.windData.size() == built->data.positions.size() / 3 * 4);
+}
+
+TEST_CASE("tree: a uv section keeps the wind data of every vertex it splits") {
+    auto doc = parse_model_doc(J(R"({"format":"factoria.model/1","uv":{"method":"unwrap"},
+        "nodes":[{"op":"tree","preset":"bush"}]})"),
+                               "t.model.json");
+    REQUIRE(doc.ok());
+    auto flat =
+        parse_model_doc(J(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"bush"}]})"), "t.model.json");
+    REQUIRE(flat.ok());
+    auto withUv = evaluate_model(*doc);
+    auto without = evaluate_model(*flat);
+    REQUIRE_MESSAGE(withUv.ok(), withUv.error().message);
+    REQUIRE(without.ok());
+    const MeshData& a = withUv->data;
+    REQUIRE(a.windData.size() == a.positions.size() / 3 * 4);
+    CHECK(a.positions.size() >= without->data.positions.size());  // a chart edge splits vertices, never merges them
+    // every vertex of the unwrapped mesh has the wind data of the vertex of the same place in the plain one
+    std::map<std::array<float, 3>, std::array<float, 4>> byPlace;
+    const MeshData& b = without->data;
+    for (std::size_t v = 0; v < b.positions.size() / 3; ++v)
+        byPlace[{b.positions[v * 3], b.positions[v * 3 + 1], b.positions[v * 3 + 2]}] = {
+            b.windData[v * 4], b.windData[v * 4 + 1], b.windData[v * 4 + 2], b.windData[v * 4 + 3]};
+    std::size_t checked = 0, nonZero = 0;
+    for (std::size_t v = 0; v < a.positions.size() / 3; ++v) {
+        auto it = byPlace.find({a.positions[v * 3], a.positions[v * 3 + 1], a.positions[v * 3 + 2]});
+        if (it == byPlace.end()) continue;
+        ++checked;
+        CHECK(a.windData[v * 4 + 3] == it->second[3]);
+        if (it->second[3] != 0) ++nonZero;
+    }
+    CHECK(checked > a.positions.size() / 3 / 2);
+    CHECK(nonZero > 0);
+}
+
+TEST_CASE("tree: an empty barkMaterial or leaves.material means the default, a wrong name is still refused") {
+    std::vector<ModelIssue> issues;
+    auto doc = parse_model_doc(J(R"({"format":"factoria.model/1","materials":{"bark":{"color":[0.4,0.3,0.2,1]},
+        "leaf":{"color":[0.2,0.6,0.2,1]}},"nodes":[{"op":"tree","preset":"bush","barkMaterial":"","leaves":{"material":""}}]})"),
+                               "t.model.json", &issues);
+    CHECK(issues.empty());
+    REQUIRE(doc.ok());
+    auto built = evaluate_model(*doc);
+    REQUIRE(built.ok());
+    std::map<std::string, std::string> materialOf;
+    for (const ModelPartInfo& p : built->parts) materialOf[p.part] = p.material;
+    CHECK(materialOf["branches"] == "bark");
+    CHECK(materialOf["leaves"] == "leaf");
+    issues.clear();
+    (void)parse_model_doc(
+        J(R"({"format":"factoria.model/1","materials":{"bark":{}},"nodes":[{"op":"tree","barkMaterial":"bork"}]})"),
+        "t.model.json", &issues);
+    CHECK(!issues.empty());
 }

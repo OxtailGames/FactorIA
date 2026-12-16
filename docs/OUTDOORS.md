@@ -703,8 +703,10 @@ water and its bed modifier; put an updated one's old fields back).
 A `Shells` component next to a `MeshRenderer` draws fur, short grass or moss over that mesh (M111). The renderer draws the mesh
 again `layers` times, each copy pushed further out along the surface normal (up to `height` metres at the last one), and a layer
 keeps only the pixels where a strand passes through it, so the stack reads as thousands of strands with no hair geometry. It
-works on static meshes (a plane, a terrain-like ground mesh, an animal's rest pose model): a mesh with a skeleton or morph
-targets gets no layers and the log says so once.
+works on static meshes (a plane, a terrain-like ground mesh) and on skinned ones: the layers of an animal's fur follow the bones
+of its `Animator` as the mesh does, in the colour, shadow and motion vector passes (the motion vectors use the pose of the frame
+before). A mesh that blends morph targets gets no layers and the log says so once. The skin needs UVs (the strands are a pattern over
+them) and normals.
 
 - **The strand pattern** is a grid of `density` cells per UV unit on each side (not per metre: a plane whose UVs run 0 to 1 over 6
   metres with `density` 30 has a strand every 20 cm; scale `density` with the UV tiling of the mesh). Each cell holds one strand
@@ -715,7 +717,13 @@ targets gets no layers and the log says so once.
   base shows through between the strands.
 - **Shape:** `gravity` pulls the tips (world metres, growing with the square of the height along the strand), `curl` (0 to 1)
   waves them sideways. `windStrength` is a breeze of the component's own (metres at the tips); `sceneWind` (a multiplier) says how
-  much the scene's wind (`SceneSettings.wind`, the Wind section above) leans the strands, sampled where the entity is; 0 ignores it.
+  much the scene's wind (`SceneSettings.wind`, the Wind section above) leans the strands, with the same gusts as the plants (the
+  noise of the three levels is shared, read at the entity's position); 0 ignores it. The tips move and the roots do not: the
+  offset grows with the square of the layer's height. The graphics preset's `vegetationQuality` picks the level: `full` leans
+  the coat and adds the swing across the wind and the flutter of the tips, `cheap` only the lean (and the component's own
+  breeze), `off` draws no layers at all.
+- **Quality:** the graphics preset's `shellLayers` (0.25 low, 0.5 medium, 1 high and ultra) multiplies the layer count after the
+  distance has chosen it (never below 2; 0 draws none), so a low preset draws a quarter of the layers.
 - **Distance:** every layer is drawn up to `lodDistance` metres from the camera, then fewer down to 2 at `fadeEnd`, and none beyond
   it (only the mesh is drawn). A fixed camera distance gives a fixed count of layers on every machine. `shells_problems` (and the
   scene loader) reject a `fadeEnd` that is not beyond `lodDistance`, at `/fadeEnd`.
@@ -730,7 +738,7 @@ low (8 to 16), `height` small and `lodDistance` near for large surfaces. A scene
 entity order; past it the layers are dropped and the log says so once.
 
 **Not covered:** ray tracing and the denoiser's G-buffer pass ignore the layers (reflections and the Ray Reconstruction guide
-images see the base mesh), skinned and morph meshes, lightmapped meshes and blended meshes get none.
+images see the base mesh), meshes that blend morph targets, lightmapped meshes and blended meshes get none.
 
 ## Not here yet
 

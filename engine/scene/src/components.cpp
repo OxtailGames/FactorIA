@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
 #include "fa/scene/character_appearance.h"
@@ -789,7 +790,33 @@ static void register_core_and_2d(TypeRegistry& r) {
             "its motion vector. A sprite with a material of its own is "
             "marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. "
             "Nothing changes without a temporal effect.")
-        .range(-1, 1);
+        .range(-1, 1)
+        .field(
+            "cutBudget", &Sprite::cutBudget,
+            "0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up "
+            "to N "
+            "vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or "
+            "two-pixel margin "
+            "for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle "
+            "sprite: "
+            "less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits "
+            "most "
+            "sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's "
+            "file (a "
+            ".ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first "
+            "frame that "
+            "draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its "
+            "quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, "
+            "a "
+            "`material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no "
+            "texture "
+            "or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent "
+            "pixel "
+            "to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A "
+            "Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds "
+            "and "
+            "picking still use the quad.")
+        .range(0, kCardCutMaxBudget);
 
     r.add<SpriteFx>(
          "SpriteFx",
