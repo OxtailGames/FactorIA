@@ -1145,8 +1145,7 @@ TEST_CASE("undo inverse: tilemap.from_map is one set_tiles of the old cells, a d
     stdfs::create_directories(s.dir / "assets/maps");
     std::ofstream(s.dir / "assets/maps/m.png", std::ios::binary)
         .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
-    std::ofstream(s.dir / "assets/maps/m.biomes.json", std::ios::binary)
-        << R"({"format":"factoria.biomes/1","biomes":[
+    std::ofstream(s.dir / "assets/maps/m.biomes.json", std::ios::binary) << R"({"format":"factoria.biomes/1","biomes":[
                 {"name":"sea","maxHeight":0.5,"tilemapTerrain":"water"},
                 {"name":"land","tilemapTerrain":"grass"}]})";
     std::ofstream(s.dir / "assets/maps/m.worldmap.json", std::ios::binary)

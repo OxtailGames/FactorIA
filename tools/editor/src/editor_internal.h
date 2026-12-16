@@ -1158,9 +1158,9 @@ public:
     // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
     // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
     void draw_world_map_panel();
-    void draw_world_map_project_ask();      // the question before a project switch drops a map with unsaved strokes
-    void worldmap_update();                 // every frame: the overlays and the terrain tiles the workers finished
-    bool worldmap_tool_active();            // the panel is open, "Paint in the viewport" is on, a map is open and built
+    void draw_world_map_project_ask();  // the question before a project switch drops a map with unsaved strokes
+    void worldmap_update();             // every frame: the overlays and the terrain tiles the workers finished
+    bool worldmap_tool_active();        // the panel is open, "Paint in the viewport" is on, a map is open and built
     bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke

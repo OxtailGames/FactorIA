@@ -1284,7 +1284,7 @@ void Editor::on_frame(double dt) {
     poll_browser_action();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if ((!pendingOpen_.empty() || pendingWelcome_) &&
-        !has_unsaved_dialogue() &&  // with dialogue edits draw_dialogue_project_ask() asks first
+        !has_unsaved_dialogue() &&   // with dialogue edits draw_dialogue_project_ask() asks first
         !has_unsaved_world_map()) {  // and with strokes of a world map draw_world_map_project_ask()
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
@@ -2048,7 +2048,7 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,  showWorldMap_};
+        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2062,7 +2062,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,  &showWorldMap_};
+        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 

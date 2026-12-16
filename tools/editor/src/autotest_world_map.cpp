@@ -47,8 +47,9 @@ std::uint64_t fnv(const std::uint8_t* p, std::size_t n, std::uint64_t h = 146959
 std::uint64_t columns(const TerrainHeights& h, int c0, int c1) {
     std::uint64_t s = 1469598103934665603ull;
     for (int r = 0; r < h.samples; ++r)
-        s = fnv(reinterpret_cast<const std::uint8_t*>(&h.data[std::size_t(r) * std::size_t(h.samples) + std::size_t(c0)]),
-                std::size_t(c1 - c0) * sizeof(std::uint16_t), s);
+        s = fnv(
+            reinterpret_cast<const std::uint8_t*>(&h.data[std::size_t(r) * std::size_t(h.samples) + std::size_t(c0)]),
+            std::size_t(c1 - c0) * sizeof(std::uint16_t), s);
     return s;
 }
 
@@ -119,7 +120,8 @@ void Editor::at_section_WM(AtScript& at) {
     };
     // Scroll the panel until the middle of the 2D view is on the screen of the smallest display (the macOS runner's 1024x642).
     auto show_view = [&scroll_until_at, window_middle]() {
-        scroll_until_at([] { return std::string("wm:view"); }, -6, [window_middle] { return window_middle("World Map"); }, 540.0f);
+        scroll_until_at([] { return std::string("wm:view"); }, -6,
+                        [window_middle] { return window_middle("World Map"); }, 540.0f);
     };
 
     // ---- the scene and the map: a terrain of 1024 m x 1024 m at 257 samples (heightScale 400), a gentle island of 129 x 129 pixels
@@ -128,7 +130,8 @@ void Editor::at_section_WM(AtScript& at) {
         write_file(project_file(scenePath_), kWorldMapScene);
         reload_scene_from_disk();
         const CommandResult c = engine_->commands().call(
-            "terrain.create", Json::parse(R"({"name":"wm_ground","size":[1024,1024],"resolution":257,"heightScale":400})"));
+            "terrain.create",
+            Json::parse(R"({"name":"wm_ground","size":[1024,1024],"resolution":257,"heightScale":400})"));
         at_check(c.ok, "terrain.create makes the terrain of the section: " + c.error.dump());
         const CommandResult w = engine_->commands().call(
             "worldmap.create", Json::parse(std::string(R"({"path":")") + kMapPath +
@@ -166,7 +169,8 @@ void Editor::at_section_WM(AtScript& at) {
     click("wm:open");
     step(4, [this] {
         at_check(worldMap_.model != nullptr, "Open loads the map: " + worldMap_.error);
-        at_check(worldMap_.model && worldMap_.model->elevation().w == 129, "...its elevation picture is 129 pixels wide");
+        at_check(worldMap_.model && worldMap_.model->elevation().w == 129,
+                 "...its elevation picture is 129 pixels wide");
         at_check(at_enabled("wm:build"), "Build is enabled now: the target terrain was picked (the only Terrain3D)");
         at_check(!worldMap_.built, "nothing is built into the terrain until Build");
         // terrain.create centres the height range on 0 (offset -200, scale 400): the map's high ground would be cut off.
@@ -186,8 +190,10 @@ void Editor::at_section_WM(AtScript& at) {
     settle();
     step(3, [this, heights, m] {
         const std::shared_ptr<TerrainHeights> h = heights();
-        at_check(worldMap_.built && h && h->samples == kSamples, "the terrain is built from the map: " + worldMap_.error);
-        at_check(worldMap_.tilesApplied >= 1, "...by the worker (" + std::to_string(worldMap_.tilesApplied) + " result)");
+        at_check(worldMap_.built && h && h->samples == kSamples,
+                 "the terrain is built from the map: " + worldMap_.error);
+        at_check(worldMap_.tilesApplied >= 1,
+                 "...by the worker (" + std::to_string(worldMap_.tilesApplied) + " result)");
         at_check(worldMap_.job && worldMap_.job->pending_tiles() == 0, "...and no tile is pending");
         if (!h) return;
         const std::uint16_t mx = *std::max_element(h->data.begin(), h->data.end());
@@ -214,7 +220,8 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(columns(*h, 0, 128) != m->westBefore, "the stroke changed the terrain under it");
         at_check(columns(*h, 140, h->samples) == m->eastBefore, "...and not one height east of it (another tile)");
         at_check(worldMap_.tilesApplied > m->tiles0, "...by rebuilding the tiles it touched (" +
-                                                         std::to_string(worldMap_.tilesApplied - m->tiles0) + " results)");
+                                                         std::to_string(worldMap_.tilesApplied - m->tiles0) +
+                                                         " results)");
         at_check(undo_depth() == m->undo0 + 1, "...and is ONE undo step of the editor");
         at_check(worldMap_.model && worldMap_.model->undo_depth() == 1, "...and one step of the map's history");
         at_check(has_unsaved_world_map() && has_unsaved_work() && dirty(), "...and the map and the scene are unsaved");
@@ -256,7 +263,8 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(m->sculpted != m->before, "the Sculpt stroke changed the terrain under it");
         at_check(undo_depth() == m->undo0 + 1, "...as one undo step");
         m->sculptAt = worldMap_.model->sculpt_metres(185, 128, kSamples);
-        at_check(m->sculptAt > 0.5f, "...and the sculpt layer holds metres there (" + std::to_string(m->sculptAt) + ")");
+        at_check(m->sculptAt > 0.5f,
+                 "...and the sculpt layer holds metres there (" + std::to_string(m->sculptAt) + ")");
     });
     click("wm:layer:elevation");
     show_view();
@@ -294,10 +302,11 @@ void Editor::at_section_WM(AtScript& at) {
     });
     step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, panel_at(-250, 150)); });
     for (int i = 1; i <= 6; ++i)
-        step(2, [this, panel_at, i] {
-            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(-250 + 30.0f * float(i), 150));
-        });
-    step(3, [this] { at_check(worldMap_.stroke.active() && worldMap_.strokeFrom3d, "the 3D stroke is live while the button is down"); });
+        step(2,
+             [this, panel_at, i] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(-250 + 30.0f * float(i), 150)); });
+    step(3, [this] {
+        at_check(worldMap_.stroke.active() && worldMap_.strokeFrom3d, "the 3D stroke is live while the button is down");
+    });
     step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, panel_at(-70, 150)); });
     settle();
     step(3, [this, heights, m] {
@@ -308,7 +317,8 @@ void Editor::at_section_WM(AtScript& at) {
     });
     settle();
     step(3, [this, heights, m] {
-        at_check(heights() && all(*heights()) == m->before, "Undo gives back the exact heights of before the 3D stroke");
+        at_check(heights() && all(*heights()) == m->before,
+                 "Undo gives back the exact heights of before the 3D stroke");
     });
 
     // ---- Save writes the pictures; loading them gives the same grids
@@ -325,8 +335,10 @@ void Editor::at_section_WM(AtScript& at) {
         float worst = 0;
         if (a.w == b.w && a.h == b.h)
             for (std::size_t i = 0; i < a.v.size(); ++i) worst = std::max(worst, std::fabs(a.v[i] - b.v[i]));
-        at_check(a.w == b.w && a.h == b.h && worst < 2.0f / 65535.0f, "the elevation picture round-trips (" + std::to_string(worst) + ")");
-        at_check(std::fabs(loaded->sculpt_metres(185, 128, kSamples) - worldMap_.model->sculpt_metres(185, 128, kSamples)) < 0.05f &&
+        at_check(a.w == b.w && a.h == b.h && worst < 2.0f / 65535.0f,
+                 "the elevation picture round-trips (" + std::to_string(worst) + ")");
+        at_check(std::fabs(loaded->sculpt_metres(185, 128, kSamples) -
+                           worldMap_.model->sculpt_metres(185, 128, kSamples)) < 0.05f &&
                      loaded->sculpt_metres(185, 128, kSamples) > 0.5f,
                  "...and so does the sculpt picture");
     });
@@ -349,7 +361,8 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(undo_depth() > m->undo0, "...as an undo step of the editor");
         const std::shared_ptr<TerrainHeights> h = heights();
         const Terrain3D* t = world().get<Terrain3D>(world().find_by_id("wm_ground"));
-        at_check(h && t && t->heightOffset == 0.0f && t->heightScale >= 400.0f, "...with the Terrain's offset 0 and the map's height scale");
+        at_check(h && t && t->heightOffset == 0.0f && t->heightScale >= 400.0f,
+                 "...with the Terrain's offset 0 and the map's height scale");
         if (!h) return;
         // The command carves the rivers it makes into the terrain, so only most of the samples are the same as the job's: with another
         // mapping (a scale or an offset off) next to none would be.
@@ -359,8 +372,8 @@ void Editor::at_section_WM(AtScript& at) {
         for (std::size_t i = 0; i < h->data.size() && i < m->data.size(); ++i)
             same += std::fabs(float(h->data[i]) * scale - float(m->data[i]) * m->scale) < 0.02f * 65535.0f ? 1 : 0;
         at_check(h->data.size() == m->data.size() && same * 10 >= h->data.size() * 7,
-                 "...and its heights are the heights of the panel's own build (scale " + std::to_string(scale) + ", " + std::to_string(same) + " of " +
-                     std::to_string(h->data.size()) + " samples the same)");
+                 "...and its heights are the heights of the panel's own build (scale " + std::to_string(scale) + ", " +
+                     std::to_string(same) + " of " + std::to_string(h->data.size()) + " samples the same)");
     });
 
     // ---- close: the panel's state goes with the project
