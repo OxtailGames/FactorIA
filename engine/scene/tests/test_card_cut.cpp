@@ -2,7 +2,10 @@
 // on every call, and the edge cases (empty picture, opaque picture, several islands, holes, corners that touch, strips) hold.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <vector>
 
@@ -35,7 +38,9 @@ bool in_triangles(const CardCutResult& r, double px, double py) {
             q[k][0] = r.positions[std::size_t(r.indices[t + std::size_t(k)]) * 2];
             q[k][1] = r.positions[std::size_t(r.indices[t + std::size_t(k)]) * 2 + 1];
         }
-        auto edge = [&](int a, int b) { return (q[b][0] - q[a][0]) * (py - q[a][1]) - (q[b][1] - q[a][1]) * (px - q[a][0]); };
+        auto edge = [&](int a, int b) {
+            return (q[b][0] - q[a][0]) * (py - q[a][1]) - (q[b][1] - q[a][1]) * (px - q[a][0]);
+        };
         if (edge(0, 1) >= -eps && edge(1, 2) >= -eps && edge(2, 0) >= -eps) return true;
     }
     return false;
@@ -59,7 +64,8 @@ double tri_area(const CardCutResult& r) {
         const float* p0 = &r.positions[std::size_t(r.indices[t]) * 2];
         const float* p1 = &r.positions[std::size_t(r.indices[t + 1]) * 2];
         const float* p2 = &r.positions[std::size_t(r.indices[t + 2]) * 2];
-        a += 0.5 * ((double(p1[0]) - p0[0]) * (double(p2[1]) - p0[1]) - (double(p1[1]) - p0[1]) * (double(p2[0]) - p0[0]));
+        a += 0.5 *
+             ((double(p1[0]) - p0[0]) * (double(p2[1]) - p0[1]) - (double(p1[1]) - p0[1]) * (double(p2[0]) - p0[0]));
     }
     return a;
 }
@@ -95,7 +101,8 @@ TEST_CASE("card cut: a disc is covered whatever the budget, the budget holds, th
         last = r.areaTexels;
     }
     const CardCutResult r16 = cut(img, 16);
-    CHECK(r16.savedTexels() > 0.15 * r16.quadAreaTexels);  // a disc fills 60% of its square: an octagon saves most of the rest
+    CHECK(r16.savedTexels() >
+          0.15 * r16.quadAreaTexels);  // a disc fills 60% of its square: an octagon saves most of the rest
 }
 
 TEST_CASE("card cut: the same picture and parameters give the same bytes") {
@@ -245,4 +252,81 @@ TEST_CASE("card cut: errors name the value and the way out") {
     Image broken = img;
     broken.rgba.resize(10);
     CHECK_FALSE(cut_card(broken, p).ok());
+}
+
+namespace {
+
+// A small deterministic generator (no rand(): the same masks on every platform).
+struct Lcg {
+    std::uint64_t s;
+    explicit Lcg(std::uint64_t seed) : s(seed * 6364136223846793005ull + 1442695040888963407ull) {}
+    int next(int n) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        return int((s >> 33) % std::uint64_t(n));
+    }
+};
+
+// A random mask: a few discs and rectangles, some holes and specks, so islands, holes, diagonals and concave outlines all occur.
+Image random_mask(std::uint64_t seed, int w, int h) {
+    Lcg rng(seed);
+    std::vector<std::uint8_t> m(std::size_t(w) * std::size_t(h), 0);
+    const int shapes = 1 + rng.next(5);
+    for (int s = 0; s < shapes; ++s) {
+        const int kind = rng.next(3);
+        const int cx = rng.next(w), cy = rng.next(h), r = 1 + rng.next(std::max(2, std::min(w, h) / 3));
+        const std::uint8_t value = kind == 2 ? 0 : 1;  // kind 2 digs a hole
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const bool in = kind == 1 ? (std::abs(x - cx) <= r && std::abs(y - cy) <= r / 2 + 1)
+                                          : ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r);
+                if (in) m[std::size_t(y) * std::size_t(w) + std::size_t(x)] = value;
+            }
+    }
+    const int specks = rng.next(6);
+    for (int s = 0; s < specks; ++s) m[std::size_t(rng.next(h)) * std::size_t(w) + std::size_t(rng.next(w))] = 1;
+    return make(w, h, [&](int x, int y) { return m[std::size_t(y) * std::size_t(w) + std::size_t(x)] != 0; });
+}
+
+}  // namespace
+
+TEST_CASE(
+    "card cut: random masks are always covered, inside the budget and deterministic (budgets 4..32, strips 1..4)") {
+    int cases = 0;
+    for (std::uint64_t seed = 1; seed <= 60; ++seed) {
+        Lcg rng(seed * 7919);
+        const int w = 8 + rng.next(40), h = 8 + rng.next(40);
+        const Image img = random_mask(seed, w, h);
+        const int strips = 1 + rng.next(4);
+        const int budget = std::max(kCardCutMinBudget * strips, kCardCutMinBudget + rng.next(29));  // 4..32
+        INFO("seed " << seed << " size " << w << "x" << h << " budget " << budget << " strips " << strips);
+        const CardCutResult r = cut(img, budget, strips);
+        CHECK(int(r.vertex_count()) <= budget);
+        CHECK(covers_all(img, r));
+        CHECK(r.areaTexels == doctest::Approx(tri_area(r)).epsilon(1e-4));
+        CHECK(r.areaTexels <= r.quadAreaTexels + 1e-6);
+        const CardCutResult again = cut(img, budget, strips);
+        CHECK(again.positions == r.positions);
+        CHECK(again.indices == r.indices);
+        ++cases;
+    }
+    CHECK(cases == 60);
+}
+
+TEST_CASE("card cut: a big picture with a noisy edge and thousands of specks finishes within the vertex budget") {
+    // 768 x 768: a disc whose radius wobbles per angle step plus a lattice of one-texel specks: thousands of outline vertices and
+    // islands, the work the quadratic spots used to multiply.
+    const int n = 768;
+    const Image img = make(n, n, [](int x, int y) {
+        const double dx = x + 0.5 - n / 2, dy = y + 0.5 - n / 2;
+        const double wobble = double((x * 31 + y * 17) % 7);
+        if (dx * dx + dy * dy <= (300 + wobble) * (300 + wobble)) return true;
+        return x % 5 == 2 && y % 5 == 2;
+    });
+    for (int budget : {8, 32, 256}) {
+        INFO("budget " << budget);
+        const CardCutResult r = cut(img, budget);
+        CHECK(int(r.vertex_count()) <= budget);
+        CHECK(r.areaTexels >= double(r.visibleTexels));  // the polygon holds at least every visible texel
+        CHECK(r.areaTexels <= r.quadAreaTexels);
+    }
 }

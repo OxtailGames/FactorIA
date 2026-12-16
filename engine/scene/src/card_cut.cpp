@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include "fa/core/image.h"
 
@@ -37,7 +39,8 @@ bool segments_touch(const P& a, const P& b, const P& c, const P& d) {
         return std::min(p.x, q.x) <= r.x && r.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= r.y &&
                r.y <= std::max(p.y, q.y);
     };
-    const int o1 = sgn(cross3(a, b, c)), o2 = sgn(cross3(a, b, d)), o3 = sgn(cross3(c, d, a)), o4 = sgn(cross3(c, d, b));
+    const int o1 = sgn(cross3(a, b, c)), o2 = sgn(cross3(a, b, d)), o3 = sgn(cross3(c, d, a)),
+              o4 = sgn(cross3(c, d, b));
     if (o1 != o2 && o3 != o4) return true;
     if (o1 == 0 && on(a, b, c)) return true;
     if (o2 == 0 && on(a, b, d)) return true;
@@ -46,24 +49,41 @@ bool segments_touch(const P& a, const P& b, const P& c, const P& d) {
     return false;
 }
 
-// Removes repeated and collinear vertices (a polygon in either direction).
+// Removes repeated and collinear vertices (a polygon in either direction). One pass over a doubly linked ring: a vertex that goes
+// hands its two neighbours back to the work list, so the cost is linear (a traced outline of a big picture has thousands of vertices).
 std::vector<P> clean(std::vector<P> p) {
-    bool changed = true;
-    while (changed && p.size() >= 3) {
-        changed = false;
-        for (std::size_t i = 0; i < p.size() && p.size() >= 3; ++i) {
-            const P& a = p[(i + p.size() - 1) % p.size()];
-            const P& b = p[i];
-            const P& c = p[(i + 1) % p.size()];
-            const bool same = (a.x == b.x && a.y == b.y);
-            if (same || std::fabs(cross3(a, b, c)) <= 1e-12) {
-                p.erase(p.begin() + std::ptrdiff_t(i));
-                changed = true;
-                break;
-            }
-        }
+    const std::size_t n = p.size();
+    if (n < 3) return p;
+    std::vector<int> prv(n), nxt(n);
+    std::vector<std::uint8_t> dead(n, 0);
+    std::vector<int> work(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        prv[i] = int((i + n - 1) % n);
+        nxt[i] = int((i + 1) % n);
+        work[i] = int(n - 1 - i);  // popped from the back: vertex 0 first
     }
-    return p;
+    std::size_t alive = n;
+    while (!work.empty() && alive >= 3) {
+        const int i = work.back();
+        work.pop_back();
+        if (dead[std::size_t(i)]) continue;
+        const P& a = p[std::size_t(prv[std::size_t(i)])];
+        const P& b = p[std::size_t(i)];
+        const P& c = p[std::size_t(nxt[std::size_t(i)])];
+        const bool same = (a.x == b.x && a.y == b.y);
+        if (!same && !(std::fabs(cross3(a, b, c)) <= 1e-12)) continue;
+        const int pi = prv[std::size_t(i)], ni = nxt[std::size_t(i)];
+        nxt[std::size_t(pi)] = ni;
+        prv[std::size_t(ni)] = pi;
+        dead[std::size_t(i)] = 1;
+        --alive;
+        work.push_back(ni);
+        work.push_back(pi);
+    }
+    std::vector<P> out;
+    for (std::size_t i = 0; i < n; ++i)
+        if (!dead[i]) out.push_back(p[i]);
+    return out;
 }
 
 // The outline simplifier. Every step only adds area, so the polygon always contains the one it started from.
@@ -77,6 +97,19 @@ struct Simplifier {
     std::vector<double> costRemove, costCollapse;
     std::vector<P> corner;  // x of the collapse of vertex i
     int count = 0;
+    // The finite costs, ordered (cost, vertex, 0 = remove / 1 = collapse): the first entry is the step to try, so picking it costs
+    // log n instead of a scan of every vertex (ties: the lowest vertex, remove before collapse, as the scan did).
+    std::set<std::tuple<double, int, int>> queue;
+
+    void set_costs(int i, double remove, double collapse) {
+        const std::size_t s = std::size_t(i);
+        if (costRemove[s] < kInf) queue.erase({costRemove[s], i, 0});
+        if (costCollapse[s] < kInf) queue.erase({costCollapse[s], i, 1});
+        costRemove[s] = remove;
+        costCollapse[s] = collapse;
+        if (remove < kInf) queue.insert({remove, i, 0});
+        if (collapse < kInf) queue.insert({collapse, i, 1});
+    }
 
     explicit Simplifier(std::vector<P> poly) : v(std::move(poly)) {
         const int n = int(v.size());
@@ -95,11 +128,11 @@ struct Simplifier {
 
     void refresh(int i) {
         const std::size_t s = std::size_t(i);
-        costRemove[s] = costCollapse[s] = kInf;
+        set_costs(i, kInf, kInf);
         if (count <= 3) return;
         const int p = prev[s], n = next[s];
         const double c = cross3(v[std::size_t(p)], v[s], v[std::size_t(n)]);
-        if (c <= 0) costRemove[s] = -c * 0.5;
+        if (c <= 0) set_costs(i, -c * 0.5, kInf);
         const int q = next[std::size_t(n)];
         if (count < 4 || q == p) return;
         const P a = v[s], b = v[std::size_t(n)];
@@ -115,13 +148,14 @@ struct Simplifier {
         const double side = cross3(a, b, x);  // the outside of a CCW polygon is on the right of a -> b
         if (!(side < 0)) return;
         corner[s] = x;
-        costCollapse[s] = -side * 0.5;
+        set_costs(i, costRemove[s], -side * 0.5);
     }
 
     // Would the new segment (s0, s1) (s0 and s1 being vertices or the corner) touch an edge that stays?
     bool blocked_remove(int i) const {
         const int p = prev[std::size_t(i)], n = next[std::size_t(i)];
-        for (int k = next[std::size_t(n)]; k != p; k = next[std::size_t(k)]) {  // edges n2.. -> .. p, minus those at p and n
+        for (int k = next[std::size_t(n)]; k != p;
+             k = next[std::size_t(k)]) {  // edges n2.. -> .. p, minus those at p and n
             const int e = next[std::size_t(k)];
             if (e == p) break;
             if (segments_touch(v[std::size_t(p)], v[std::size_t(n)], v[std::size_t(k)], v[std::size_t(e)])) return true;
@@ -134,7 +168,8 @@ struct Simplifier {
         // edges that stay: q -> ... -> p (start q, up to the edge that ends at p)
         for (int k = q; k != p; k = next[std::size_t(k)]) {
             const int e = next[std::size_t(k)];
-            if (k != q && segments_touch(x, v[std::size_t(q)], v[std::size_t(k)], v[std::size_t(e)]) && e != q) return true;
+            if (k != q && segments_touch(x, v[std::size_t(q)], v[std::size_t(k)], v[std::size_t(e)]) && e != q)
+                return true;
             if (e != p && segments_touch(v[std::size_t(p)], x, v[std::size_t(k)], v[std::size_t(e)])) return true;
         }
         return false;
@@ -143,18 +178,15 @@ struct Simplifier {
     // Steps until `target` vertices are left or no step is possible.
     bool run(int target) {
         while (count > target) {
-            int best = -1;
-            bool collapse = false;
-            double bestCost = kInf;
-            for (std::size_t i = 0; i < v.size(); ++i) {
-                if (next[i] < 0) continue;  // dead
-                if (costRemove[i] < bestCost) bestCost = costRemove[i], best = int(i), collapse = false;
-                if (costCollapse[i] < bestCost) bestCost = costCollapse[i], best = int(i), collapse = true;
-            }
-            if (best < 0) return false;
+            if (queue.empty()) return false;
+            const int best = std::get<1>(*queue.begin());
+            const bool collapse = std::get<2>(*queue.begin()) == 1;
             const std::size_t b = std::size_t(best);
             if (collapse ? blocked_collapse(best) : blocked_remove(best)) {
-                (collapse ? costCollapse : costRemove)[b] = kInf;
+                if (collapse)
+                    set_costs(best, costRemove[b], kInf);
+                else
+                    set_costs(best, kInf, costCollapse[b]);
                 continue;
             }
             const int p = prev[b], n = next[b];
@@ -164,10 +196,12 @@ struct Simplifier {
                 next[b] = q;
                 prev[std::size_t(q)] = best;
                 next[std::size_t(n)] = -1;
+                set_costs(n, kInf, kInf);
             } else {
                 next[std::size_t(p)] = n;
                 prev[std::size_t(n)] = p;
                 next[b] = -1;
+                set_costs(best, kInf, kInf);
             }
             --count;
             // the neighbourhood changed: recompute three vertices each way
@@ -201,7 +235,8 @@ struct Simplifier {
 
 std::vector<P> convex_hull(std::vector<P> pts) {  // Andrew's monotone chain, counter-clockwise, no collinear points
     std::sort(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
-    pts.erase(std::unique(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.x == b.x && a.y == b.y; }), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.x == b.x && a.y == b.y; }),
+              pts.end());
     if (pts.size() < 3) return pts;
     std::vector<P> h(pts.size() * 2);
     std::size_t k = 0;
@@ -219,15 +254,22 @@ std::vector<P> convex_hull(std::vector<P> pts) {  // Andrew's monotone chain, co
 
 std::vector<P> bounding_box(const std::vector<P>& pts) {
     double lx = kInf, ly = kInf, hx = -kInf, hy = -kInf;
-    for (const P& p : pts) lx = std::min(lx, p.x), ly = std::min(ly, p.y), hx = std::max(hx, p.x), hy = std::max(hy, p.y);
+    for (const P& p : pts)
+        lx = std::min(lx, p.x), ly = std::min(ly, p.y), hx = std::max(hx, p.x), hy = std::max(hy, p.y);
     return {{lx, ly}, {hx, ly}, {hx, hy}, {lx, hy}};
 }
+
+// The longest outline the simplifier works on: each step checks the new edge against every other edge, so the work grows with the
+// square of the vertices. A longer outline (a noisy edge of a big picture) starts from its convex hull, which has far fewer.
+constexpr int kSimplifyMaxVertices = 4096;
+// The most islands of one band that are compared with each other for nesting (over it the band is cut as one hull, which holds them all).
+constexpr std::size_t kNestedFilterMaxIslands = 2048;
 
 // `outline` (counter-clockwise, simple) to at most `target` vertices (>= 4) that still contain it.
 std::vector<P> simplify_to(const std::vector<P>& outline, int target) {
     std::vector<P> p = clean(outline);
     if (int(p.size()) <= target) return p;
-    {
+    if (int(p.size()) <= kSimplifyMaxVertices) {  // beyond that the hull is the start (a deterministic cap on the work)
         Simplifier s(p);
         if (s.run(target)) return clean(s.result());
     }
@@ -254,9 +296,12 @@ bool inside_polygon(const std::vector<P>& poly, const P& pt) {  // even-odd
 // (two texels that only touch at a corner are two outlines); holes are not returned (they are filled); an island inside a hole of
 // another is dropped (the filled outline already covers it).
 std::vector<std::vector<P>> trace_outlines(const std::vector<std::uint8_t>& vis, int w, int h) {
-    auto V = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && vis[std::size_t(y) * std::size_t(w) + std::size_t(x)] != 0; };
+    auto V = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < w && y < h && vis[std::size_t(y) * std::size_t(w) + std::size_t(x)] != 0;
+    };
     const int vw = w + 1;
-    std::vector<std::uint8_t> out(std::size_t(vw) * std::size_t(h + 1), 0);  // bit d: an edge leaves this vertex in direction d
+    std::vector<std::uint8_t> out(std::size_t(vw) * std::size_t(h + 1),
+                                  0);  // bit d: an edge leaves this vertex in direction d
     auto at = [&](int x, int y) -> std::uint8_t& { return out[std::size_t(y) * std::size_t(vw) + std::size_t(x)]; };
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -279,7 +324,8 @@ std::vector<std::vector<P>> trace_outlines(const std::vector<std::uint8_t>& vis,
                     loop.push_back({double(x), double(y)});
                     x += dx[d];
                     y += dy[d];
-                    const int pref[3] = {(d + 1) % 4, d, (d + 3) % 4};  // the leftmost turn first: islands that touch at a corner split
+                    const int pref[3] = {(d + 1) % 4, d,
+                                         (d + 3) % 4};  // the leftmost turn first: islands that touch at a corner split
                     int nd = -1;
                     for (int c : pref)
                         if (at(x, y) & (1 << c)) {
@@ -296,7 +342,11 @@ std::vector<std::vector<P>> trace_outlines(const std::vector<std::uint8_t>& vis,
                 if (loop.size() >= 3 && area2(loop) > 0) loops.push_back(std::move(loop));
             }
         }
-    // An island inside the filled outline of a bigger one adds nothing.
+    // An island inside the filled outline of a bigger one adds nothing. Compared pairwise with the areas computed once; with more
+    // islands than kNestedFilterMaxIslands the comparison is skipped (the caller then cuts one hull around all of them anyway).
+    if (loops.size() < 2 || loops.size() > kNestedFilterMaxIslands) return loops;
+    std::vector<double> areas(loops.size());
+    for (std::size_t i = 0; i < loops.size(); ++i) areas[i] = area2(loops[i]);
     std::vector<std::vector<P>> kept;
     for (std::size_t i = 0; i < loops.size(); ++i) {
         const auto& l = loops[i];
@@ -305,16 +355,16 @@ std::vector<std::vector<P>> trace_outlines(const std::vector<std::uint8_t>& vis,
         const double ux = ex / len, uy = ey / len;
         const P sample{l[0].x + ux * 0.5 - uy * 0.25, l[0].y + uy * 0.5 + ux * 0.25};
         bool nested = false;
-        const double a = area2(l);
         for (std::size_t j = 0; j < loops.size() && !nested; ++j)
-            if (j != i && area2(loops[j]) > a && inside_polygon(loops[j], sample)) nested = true;
+            if (j != i && areas[j] > areas[i] && inside_polygon(loops[j], sample)) nested = true;
         if (!nested) kept.push_back(l);
     }
     return kept;
 }
 
 // Ear clipping of a counter-clockwise simple polygon. Appends the vertices to `positions` and the triangles to `indices`.
-void triangulate(const std::vector<P>& poly, double ox, double oy, std::vector<float>& positions, std::vector<std::uint32_t>& indices) {
+void triangulate(const std::vector<P>& poly, double ox, double oy, std::vector<float>& positions,
+                 std::vector<std::uint32_t>& indices) {
     const std::uint32_t base = std::uint32_t(positions.size() / 2);
     for (const P& p : poly) {
         positions.push_back(float(p.x + ox));
@@ -359,12 +409,13 @@ void triangulate(const std::vector<P>& poly, double ox, double oy, std::vector<f
 
 }  // namespace
 
-Result<CardCutResult> cut_card(const std::uint8_t* rgba, int width, int height, const CardCutParams& params, int x0, int y0, int x1,
-                               int y1) {
+Result<CardCutResult> cut_card(const std::uint8_t* rgba, int width, int height, const CardCutParams& params, int x0,
+                               int y0, int x1, int y1) {
     if (x1 < 0) x1 = width;
     if (y1 < 0) y1 = height;
     if (!rgba || width <= 0 || height <= 0)
-        return make_error("card cut: the picture is empty (" + std::to_string(width) + " x " + std::to_string(height) + ").",
+        return make_error("card cut: the picture is empty (" + std::to_string(width) + " x " + std::to_string(height) +
+                              ").",
                           "Give an RGBA picture with at least one texel.");
     if (width > kCardCutMaxSide || height > kCardCutMaxSide)
         return make_error("card cut: the picture is " + std::to_string(width) + " x " + std::to_string(height) +
@@ -372,23 +423,25 @@ Result<CardCutResult> cut_card(const std::uint8_t* rgba, int width, int height, 
                           "Cut a smaller picture (a card needs far less).");
     if (x0 < 0 || y0 < 0 || x1 > width || y1 > height || x0 >= x1 || y0 >= y1)
         return make_error("card cut: the rectangle [" + std::to_string(x0) + ", " + std::to_string(y0) + ") - [" +
-                              std::to_string(x1) + ", " + std::to_string(y1) + ") is not inside the " + std::to_string(width) +
-                              " x " + std::to_string(height) + " picture.",
+                              std::to_string(x1) + ", " + std::to_string(y1) + ") is not inside the " +
+                              std::to_string(width) + " x " + std::to_string(height) + " picture.",
                           "Pass x0 < x1 and y0 < y1 inside the picture.");
     if (params.alpha < 0 || params.alpha > 255)
         return make_error("card cut: alpha " + std::to_string(params.alpha) + " is outside 0..255.",
                           "Pass the alpha (0..255) a texel needs to count as visible, e.g. 128.");
     if (params.budget < kCardCutMinBudget || params.budget > kCardCutMaxBudget)
-        return make_error("card cut: budget " + std::to_string(params.budget) + " is outside " + std::to_string(kCardCutMinBudget) +
-                              ".." + std::to_string(kCardCutMaxBudget) + ".",
+        return make_error("card cut: budget " + std::to_string(params.budget) + " is outside " +
+                              std::to_string(kCardCutMinBudget) + ".." + std::to_string(kCardCutMaxBudget) + ".",
                           "The quad has 4 vertices, so a budget under 4 cannot hold a card; 12 to 32 suits a leaf.");
     if (params.strips < 1 || params.strips > kCardCutMaxStrips)
-        return make_error("card cut: strips " + std::to_string(params.strips) + " is outside 1.." + std::to_string(kCardCutMaxStrips) + ".",
+        return make_error("card cut: strips " + std::to_string(params.strips) + " is outside 1.." +
+                              std::to_string(kCardCutMaxStrips) + ".",
                           "Use 1 for one region or 2 to 16 bands of rows for a tall plant.");
     if (params.budget < kCardCutMinBudget * params.strips)
-        return make_error("card cut: budget " + std::to_string(params.budget) + " is too small for " + std::to_string(params.strips) +
-                              " strips (each needs at least 4 vertices).",
-                          "Raise the budget to " + std::to_string(kCardCutMinBudget * params.strips) + " or more, or use fewer strips.");
+        return make_error("card cut: budget " + std::to_string(params.budget) + " is too small for " +
+                              std::to_string(params.strips) + " strips (each needs at least 4 vertices).",
+                          "Raise the budget to " + std::to_string(kCardCutMinBudget * params.strips) +
+                              " or more, or use fewer strips.");
 
     const int rw = x1 - x0, rh = y1 - y0;
     CardCutResult res;
@@ -402,7 +455,8 @@ Result<CardCutResult> cut_card(const std::uint8_t* rgba, int width, int height, 
         std::int64_t seen = 0;
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < rw; ++x) {
-                const std::uint8_t a = rgba[(std::size_t(y0 + ra + y) * std::size_t(width) + std::size_t(x0 + x)) * 4 + 3];
+                const std::uint8_t a =
+                    rgba[(std::size_t(y0 + ra + y) * std::size_t(width) + std::size_t(x0 + x)) * 4 + 3];
                 if (a >= params.alpha) vis[std::size_t(y) * std::size_t(rw) + std::size_t(x)] = 1, ++seen;
             }
         res.visibleTexels += seen;
@@ -416,20 +470,21 @@ Result<CardCutResult> cut_card(const std::uint8_t* rgba, int width, int height, 
             for (const auto& l : islands) all.insert(all.end(), l.begin(), l.end());
             polys.push_back(simplify_to(convex_hull(all), budget));
         } else {
+            std::vector<double> areas(static_cast<std::size_t>(k));
             double total = 0;
-            for (const auto& l : islands) total += area2(l);
+            for (int i = 0; i < k; ++i) total += (areas[std::size_t(i)] = area2(islands[std::size_t(i)]));
             const int spare = budget - k * kCardCutMinBudget;
             std::vector<int> extra(static_cast<std::size_t>(k), 0);
             int given = 0;
             for (int i = 0; i < k; ++i) {
-                extra[std::size_t(i)] = int(std::floor(double(spare) * area2(islands[std::size_t(i)]) / total));
+                extra[std::size_t(i)] = int(std::floor(double(spare) * areas[std::size_t(i)] / total));
                 given += extra[std::size_t(i)];
             }
             // what the rounding left goes to the biggest islands first (ties: the first)
             std::vector<int> order(static_cast<std::size_t>(k), 0);
             for (int i = 0; i < k; ++i) order[std::size_t(i)] = i;
             std::stable_sort(order.begin(), order.end(),
-                             [&](int a, int b) { return area2(islands[std::size_t(a)]) > area2(islands[std::size_t(b)]); });
+                             [&](int a, int b) { return areas[std::size_t(a)] > areas[std::size_t(b)]; });
             for (int i = 0; given < spare && i < k; ++i, ++given) ++extra[std::size_t(order[std::size_t(i)])];
             for (int i = 0; i < k; ++i)
                 polys.push_back(simplify_to(islands[std::size_t(i)], kCardCutMinBudget + extra[std::size_t(i)]));

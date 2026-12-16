@@ -339,8 +339,12 @@ void register_tree_command(CommandRegistry& registry, const std::string& project
         "`<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, \"Foliage\"); the decimation of leaf "
         "cards is "
         "rough, so for a better lower level bake another document with fewer leaves (docs/modeling/MODELING_SHAPES.md, "
-        "\"Trees\"). Existing files are replaced only with overwrite true; dryRun checks everything and writes nothing "
-        "(the result lists the files it would write). The document is an ordinary model document: edit its `tree` node "
+        "\"Trees\"). Existing files are replaced only with overwrite true; dryRun checks everything and writes "
+        "nothing: "
+        "`wouldWrite` lists every file a real run writes (the document, the textures, the .glb, the .lod1.glb, the "
+        "prefab and, with "
+        "`impostor`, the atlas files) and `conflicts` those of them that are already there (a real run needs overwrite "
+        "true then). The document is an ordinary model document: edit its `tree` node "
         "for "
         "more fields (levels, leaves, roots), model.info {} lists them.";
     info.inputSchema = Json::object(

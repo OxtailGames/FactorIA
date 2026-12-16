@@ -185,10 +185,20 @@ TEST_CASE("tree.create: a height that makes more branches or leaves than a node 
         "tree.create",
         Json{{"path", "assets/models/tiny.model.json"}, {"preset", "bush"}, {"height", 0.05}, {"dryRun", true}});
     REQUIRE_MESSAGE(small.ok, small.error.dump());
-    CommandResult huge =
-        p.reg.call("tree.create", Json{{"path", "assets/models/giant.model.json"}, {"preset", "oak"}, {"height", 100}});
-    if (!huge.ok) {  // the tree is too big for one node: nothing is left behind
-        CHECK(!p.exists("assets/models/giant.model.json"));
-        CHECK(!p.exists("assets/textures/giant_bark.png"));
-    }
+    // A 100 m bush has 52800 leaves, more than the 50000 of a node (an oak or a conifer of that height fits). dryRun checks the
+    // document before any file, so this is cheap.
+    CommandResult huge = p.reg.call(
+        "tree.create",
+        Json{{"path", "assets/models/giant.model.json"}, {"preset", "bush"}, {"height", 100}, {"dryRun", true}});
+    REQUIRE(!huge.ok);  // the tree is too big for one node
+    CHECK(huge.error.value("code", std::string()) == "invalid_document");
+    CHECK(huge.error.dump().find("leaves") != std::string::npos);
+    CHECK(!p.exists("assets/models/giant.model.json"));
+    CHECK(!p.exists("assets/textures/giant_bark.png"));
+    // the real call fails the same way and leaves nothing behind
+    CommandResult real = p.reg.call(
+        "tree.create", Json{{"path", "assets/models/giant.model.json"}, {"preset", "bush"}, {"height", 100}});
+    REQUIRE(!real.ok);
+    CHECK(!p.exists("assets/models/giant.model.json"));
+    CHECK(!p.exists("assets/textures/giant_bark.png"));
 }

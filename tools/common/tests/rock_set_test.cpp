@@ -100,6 +100,7 @@ TEST_CASE("rock.create_set: dryRun writes nothing, overwrite is needed to replac
     const Json dry = p.ok(args);
     CHECK(dry["dryRun"] == true);
     CHECK(dry["meshes"].size() == 2);
+    CHECK(dry["conflicts"].empty());  // nothing is there yet
     CHECK_FALSE(p.exists("assets/models/r/boulder_1.model.json"));
     args.erase("dryRun");
     args["bake"] = false;
@@ -109,6 +110,12 @@ TEST_CASE("rock.create_set: dryRun writes nothing, overwrite is needed to replac
     CommandResult again = p.reg.call("rock.create_set", args);
     REQUIRE_FALSE(again.ok);
     CHECK(again.error.value("code", std::string()) == "exists");
+    // a dryRun over the written documents answers what a real run would refuse: the files that are there
+    Json dryAgain = args;
+    dryAgain["dryRun"] = true;
+    const Json conflicts = p.ok(dryAgain)["conflicts"];
+    CHECK(conflicts.size() == 2);  // bake is false: the two documents
+    CHECK(conflicts[0].get<std::string>() == "assets/models/r/boulder_1.model.json");
     args["overwrite"] = true;
     p.ok(args);
 }

@@ -704,6 +704,35 @@ TEST_CASE("sdf strata: model_strata_at is continuous across a boundary and the a
     CHECK(model_strata_at({}, 1, 0).recess == 0);
 }
 
+TEST_CASE("sdf strata: the most layers (16), thin ones, give a closed surface and a continuous recess") {
+    // 16 layers 0.1 m thick, alternately hard and soft: every band is 0.2 * 0.1 = 0.02 m wide, near the size of a voxel
+    std::vector<ModelSdfStratum> layers;
+    for (int i = 0; i < 16; ++i)
+        layers.push_back(layer(0.1f * float(i + 1), {float(i % 2), 0.5f, 1.0f - float(i % 2), 1}, i % 2 ? 0.0f : 1.0f,
+                               i % 2 ? 1.0f : 0.0f));
+    float last = model_strata_at(layers, 0.1f, 0.0f).recess;
+    for (float a = 0.0f; a < 1.8f; a += 0.0005f) {
+        const float r = model_strata_at(layers, 0.1f, a).recess;
+        CHECK(std::fabs(r - last) < 0.02f);  // never a jump of the whole depth between two samples 0.5 mm apart
+        last = r;
+    }
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.5f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    ModelSdfMeshParams p;
+    p.cells = 96;
+    p.maxError = 0;
+    p.strata = layers;
+    p.strataDepth = 0.1f;
+    const ModelMesh m = mesh_of(sdf, p);
+    CHECK(model_mesh_stats(m).closed());
+    CHECK(model_mesh_stats(m).triangles > 200);
+    CHECK(same_bits(m, mesh_of(sdf, p)));
+}
+
 TEST_CASE("sdf strata: the node reads strata and strataAxis, and mistakes name the pointer") {
     auto built = build_doc(R"({"format":"factoria.model/1","nodes":[{"op":"sdf","strata":[
         {"height":-0.2,"color":"#ff0000","hardness":1},{"height":0.2,"color":[0,1,0],"hardness":0,"erosion":1}],

@@ -67,6 +67,23 @@ struct CliffProject {
 
 bool has(const std::string& s, const std::string& needle) { return s.find(needle) != std::string::npos; }
 
+// Adds a Terrain entity `id` (size x size metres) to the scene of the project; `heightmap` names its file ("" = flat).
+void add_terrain(CliffProject& p, const std::string& id, double size, const std::string& heightmap,
+                 double heightScale) {
+    Json scene = parse_json(read_all(p.file(p.scene_path)), "scene").value();
+    Json terrain = Json::object({{"size", Json::array({size, size})}, {"heightOffset", 1}});
+    if (!heightmap.empty()) {
+        terrain["heightmap"] = heightmap;
+        terrain["heightScale"] = heightScale;
+    }
+    scene["entities"].push_back(Json::object(
+        {{"id", id},
+         {"name", id},
+         {"components",
+          Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})}, {"Terrain", terrain}})}}));
+    p.write(p.scene_path, scene.dump(2));
+}
+
 }  // namespace
 
 TEST_CASE("rock.cliff: a Spline becomes a cliff document, a baked mesh with a LOD1 and an entity in the scene") {
@@ -132,10 +149,13 @@ TEST_CASE("rock.cliff: the edge of a terrain follows its height, and place:false
 
 TEST_CASE("rock.cliff: a long line raises the step and says so; dryRun writes nothing") {
     CliffProject p;
+    // a 24 m square is a 96 m ring: 192 points at step 0.5, three times the cap of 64 (a small terrain keeps a Debug build quick)
+    add_terrain(p, "plot", 24, "", 0);
     const Json r = p.ok(Json::object({{"scene", p.scene_path},
                                       {"path", "assets/models/ring.model.json"},
-                                      {"terrain", "ground"},
+                                      {"terrain", "plot"},
                                       {"step", 0.5},
+                                      {"voxelSize", 0.5},
                                       {"dryRun", true}}));
     CHECK(r["points"].get<int>() <= 64);
     CHECK(r["step"].get<double>() > 0.5);
@@ -221,4 +241,74 @@ TEST_CASE("rock.cliff: no two consecutive points of the line sit closer than a q
         // a closed line ends where it began
         CHECK(pts.front() == pts.back());
     }
+}
+
+TEST_CASE("rock.cliff: the whole edge of a terrain (edge all) bakes into a closed ring with a mesh collider") {
+    CliffProject p;
+    add_terrain(p, "plot", 24, "", 0);
+    const Json r = p.ok(Json::object({{"scene", p.scene_path},
+                                      {"path", "assets/models/ring.model.json"},
+                                      {"terrain", "plot"},
+                                      {"edge", "all"},
+                                      {"height", 4},
+                                      {"depth", 2},
+                                      {"step", 6},
+                                      {"strata", false}}));
+    CHECK(r["placed"] == true);
+    CHECK(r["triangles"].get<int>() > 200);
+    CHECK(p.exists("assets/models/ring.glb"));
+    CHECK(p.exists("assets/models/ring.lod1.glb"));
+    // the line goes round the four corners and ends where it began; the document keeps the corners as points
+    const Json doc = parse_json(read_all(p.file("assets/models/ring.model.json")), "doc").value();
+    const Json& pts = doc["nodes"][0]["points"];
+    REQUIRE(pts.size() >= 5);
+    CHECK(pts.front() == pts.back());
+    // the scene entity carries the mesh and a mesh collider of the baked file
+    const Json scene = parse_json(read_all(p.file(p.scene_path)), "scene").value();
+    bool collider = false;
+    for (const Json& e : scene["entities"])
+        if (e.value("id", std::string()) == r["entity"].get<std::string>() && e["components"].contains("Collider3D"))
+            collider = e["components"]["Collider3D"].value("mesh", std::string()) == "assets/models/ring.glb";
+    CHECK(collider);
+    // the ring is one closed surface where its two ends meet (the corner pads close the sampled field), with no hole in it
+    CommandResult info = p.reg.call("model.info", Json::object({{"path", "assets/models/ring.model.json"}}));
+    REQUIRE_MESSAGE(info.ok, info.error.dump());
+    CHECK(info.result["measurements"]["closed"] == true);
+    CHECK(info.result["measurements"]["boundaryEdges"].get<int>() == 0);
+}
+
+TEST_CASE("rock.cliff: along the edge of a terrain with a real heightmap the line follows the ground") {
+    CliffProject p;
+    // 33 x 33 raw 16-bit samples, a ramp rising along x: 0 at the west edge, white at the east one
+    std::string raw;
+    for (int row = 0; row < 33; ++row)
+        for (int col = 0; col < 33; ++col) {
+            const int v = col * 65535 / 32;
+            raw.push_back(char(v & 0xff));
+            raw.push_back(char((v >> 8) & 0xff));
+        }
+    p.write("assets/terrain/ramp.r16", raw);
+    add_terrain(p, "hill", 40, "assets/terrain/ramp.r16", 20);
+    const Json r = p.ok(Json::object({{"scene", p.scene_path},
+                                      {"path", "assets/models/hillwall.model.json"},
+                                      {"terrain", "hill"},
+                                      {"edge", "north"},
+                                      {"height", 4},
+                                      {"step", 5},
+                                      {"strata", false},
+                                      {"bake", false},
+                                      {"place", false}}));
+    // the entity stands at the north-west end, 1.5 m in (half the default depth 3), on the ground there
+    CHECK(r["position"][0].get<double>() == doctest::Approx(-18.5));
+    const double west = r["position"][1].get<double>();
+    CHECK(west > 1.0);  // heightOffset 1 plus the ramp at x = -18.5 (0.75 m)
+    CHECK(west < 3.5);
+    const Json doc = parse_json(read_all(p.file("assets/models/hillwall.model.json")), "doc").value();
+    const Json& pts = doc["nodes"][0]["points"];
+    REQUIRE(pts.size() >= 3);
+    // points are relative to the first: the last one is 37 m east and about 19.5 m higher
+    CHECK(pts.back()[0].get<double>() == doctest::Approx(37.0).epsilon(0.02));
+    CHECK(pts.back()[1].get<double>() > 15.0);
+    CHECK(pts.back()[1].get<double>() < 20.0);
+    for (std::size_t k = 1; k < pts.size(); ++k) CHECK(pts[k][1].get<double>() > pts[k - 1][1].get<double>());
 }
