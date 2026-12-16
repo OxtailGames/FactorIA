@@ -3,6 +3,7 @@
 // TerrainHeights alone is enough.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -629,6 +630,19 @@ TEST_CASE(
     CHECK(same(f.heights->data, f.expected()));
 }
 
+// Releases a held worker when a test leaves early (a failed REQUIRE), so the job's destructor can join instead of hanging.
+struct ReleaseOnExit {
+    std::promise<void>& promise;
+    bool done = false;
+    void now() {
+        if (!done) {
+            done = true;
+            promise.set_value();
+        }
+    }
+    ~ReleaseOnExit() { now(); }
+};
+
 TEST_CASE("world map job: a newer change ends a whole rebuild between two bands and its bands are never delivered") {
     BandFixture f(false);
     std::promise<void> reached, release;
@@ -636,6 +650,7 @@ TEST_CASE("world map job: a newer change ends a whole rebuild between two bands 
     std::atomic<std::uint64_t> firstGen{0};
     std::atomic<int> firstBands{0}, secondBands{0};
     WorldMapJob job;
+    ReleaseOnExit guard{release};  // declared after the job: destroyed first
     WorldMapJob::Hooks hooks;
     std::atomic<bool> held{false};
     hooks.beforeTile = [&](std::uint64_t gen, WorldRect r) {
@@ -650,14 +665,14 @@ TEST_CASE("world map job: a newer change ends a whole rebuild between two bands 
     job.set_hooks(hooks);
     REQUIRE(job.configure(f.params, BandFixture::kBandSamples, f.mapping).ok());
     REQUIRE(job.rebuild_all(f.model.elevation()).ok());
-    reached.get_future().wait();
+    REQUIRE(reached.get_future().wait_for(std::chrono::seconds(120)) == std::future_status::ready);
     // A stroke while the first band is done: the whole map is wanted again from the newest snapshot.
     f.model.begin_stroke(MapLayer::Elevation);
     const WorldRect r = f.model.stamp(brush(MapLayer::Elevation, MapTool::Raise, 48.0f), std::vector<Vec2>{{256, 256}});
     f.model.end_stroke();
     REQUIRE_FALSE(r.empty());
     REQUIRE(job.rebuild_region(f.model.elevation(), r).ok());
-    release.set_value();
+    guard.now();
     job.wait_idle();
     CHECK(firstBands.load() == 1);    // the second band of the superseded rebuild never ran
     CHECK(secondBands.load() == 2);   // the newest one ran whole
@@ -678,6 +693,7 @@ TEST_CASE("world map job: cancel and the destructor do not wait for a whole rebu
     std::atomic<int> bands{0};
     {
         WorldMapJob job;
+        ReleaseOnExit guard{release};
         WorldMapJob::Hooks hooks;
         hooks.beforeTile = [&](std::uint64_t, WorldRect r) {
             if (r.y > 0 && !held.exchange(true)) {
@@ -689,12 +705,12 @@ TEST_CASE("world map job: cancel and the destructor do not wait for a whole rebu
         job.set_hooks(hooks);
         REQUIRE(job.configure(f.params, BandFixture::kBandSamples, f.mapping).ok());
         REQUIRE(job.rebuild_all(f.model.elevation()).ok());
-        reached.get_future().wait();
+        REQUIRE(reached.get_future().wait_for(std::chrono::seconds(120)) == std::future_status::ready);
         job.cancel();  // returns while the worker is still held between the bands
         CHECK(job.pending_tiles() == 0);
         const WorldMapPoll poll = job.poll(*f.heights, f.model);
         CHECK(poll.tilesApplied == 0);
-        release.set_value();
+        guard.now();
         // The destructor joins the worker: it must end before the second band.
     }
     CHECK(bands.load() == 1);

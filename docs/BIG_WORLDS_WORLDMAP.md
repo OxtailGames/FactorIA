@@ -211,6 +211,8 @@ adds half the map size.
 - **A whole-map rebuild** (Build, or every tile still pending) of a terrain with more than four tile rows (more than 513 samples a
   side) is built in bands of four tile rows, each with `refine_detail_tile`, and applied as one result when the last band is done.
   A newer stroke or a cancel is noticed between two bands: the rest of the old rebuild never runs and none of its bands is applied.
+  A banded rebuild costs somewhat more than one `refine_detail` (each band recomputes the overlap with its neighbours: erosion
+  droplets and noise), and gives the same heights.
   Within a stroke the terrain follows the brush at most four times a second (each update copies the painted map); the end of the
   stroke sends what is left.
 - **Writing the heights.** On the main thread each finished tile is converted to raw `uint16` (generated height plus the sculpt
