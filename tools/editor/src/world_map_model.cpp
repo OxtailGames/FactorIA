@@ -1,6 +1,7 @@
 #include "world_map_model.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -58,7 +59,8 @@ Result<GrayImage16> read_gray(const std::string& path, const char* what) {
     auto bytes = fs::read_bytes(path);
     if (!bytes)
         return make_error(std::format("{}: cannot read the {} picture: {}", path, what, bytes.error().message),
-                          bytes.error().hint.empty() ? "Check the path in the world map document." : bytes.error().hint);
+                          bytes.error().hint.empty() ? "Check the path in the world map document."
+                                                     : bytes.error().hint);
     auto img = decode_gray16(bytes->data(), bytes->size(), {}, path);
     if (!img) return img.error();
     return std::move(*img);
@@ -76,8 +78,8 @@ Vec2 terrain_local_to_map(Vec2 local, float size) { return {local.x + 0.5f * siz
 Vec2 map_to_terrain_local(Vec2 map, float size) { return {map.x - 0.5f * size, map.y - 0.5f * size}; }
 
 // ----------------------------------------------------------------------------------------------------------------- loading
-Result<WorldMapModel> WorldMapModel::from_data(WorldMapDoc doc, WorldGrid elevation, WorldGrid rainfall, SculptGrid sculpt,
-                                               BiomesDoc biomes, int terrainSamples) {
+Result<WorldMapModel> WorldMapModel::from_data(WorldMapDoc doc, WorldGrid elevation, WorldGrid rainfall,
+                                               SculptGrid sculpt, BiomesDoc biomes, int terrainSamples) {
     if (terrainSamples < 2 || terrainSamples > kMaxHeightfieldSide ||
         std::uint64_t(terrainSamples) * std::uint64_t(terrainSamples) > kMaxWorldGridSamples)
         return make_error(std::format("terrain resolution {} is not a heightfield size", terrainSamples),
@@ -92,8 +94,9 @@ Result<WorldMapModel> WorldMapModel::from_data(WorldMapDoc doc, WorldGrid elevat
     if (!sculpt.empty()) {
         if (sculpt.w < 2 || sculpt.h < 2 || std::uint64_t(sculpt.w) * std::uint64_t(sculpt.h) > kMaxWorldGridSamples ||
             sculpt.v.size() != std::size_t(sculpt.w) * std::size_t(sculpt.h))
-            return make_error(std::format("the sculpt layer is {} x {} with {} samples", sculpt.w, sculpt.h, sculpt.v.size()),
-                              "A sculpt layer needs width x height 16-bit samples, at least 2 x 2.");
+            return make_error(
+                std::format("the sculpt layer is {} x {} with {} samples", sculpt.w, sculpt.h, sculpt.v.size()),
+                "A sculpt layer needs width x height 16-bit samples, at least 2 x 2.");
     } else {
         sculpt = SculptGrid{};
     }
@@ -116,8 +119,8 @@ Result<WorldMapModel> WorldMapModel::load(std::string_view docPath, int terrainS
     if (!doc) return doc.error();
     auto eImg = read_gray(doc->elevation, "elevation");
     if (!eImg) return eImg.error();
-    auto elevation = world_grid_from_u16(eImg->samples, eImg->width, eImg->height,
-                                         doc->size / float(std::max(eImg->width - 1, 1)));
+    auto elevation =
+        world_grid_from_u16(eImg->samples, eImg->width, eImg->height, doc->size / float(std::max(eImg->width - 1, 1)));
     if (!elevation)
         return make_error(std::format("{}: {}", doc->elevation, elevation.error().message), elevation.error().hint);
     WorldGrid rainfall;
@@ -149,7 +152,8 @@ Result<WorldMapModel> WorldMapModel::load(std::string_view docPath, int terrainS
 
 Result<void> WorldMapModel::set_doc(const WorldMapDoc& doc) {
     if (auto r = validate_world_map_params(world_map_params(doc), "/"); !r) return r.error();
-    const bool pathsChanged = doc.elevation != doc_.elevation || doc.rainfall != doc_.rainfall || doc.sculpt != doc_.sculpt;
+    const bool pathsChanged =
+        doc.elevation != doc_.elevation || doc.rainfall != doc_.rainfall || doc.sculpt != doc_.sculpt;
     if (doc == doc_) return {};
     doc_ = doc;
     elevation_.cellSize = doc_.size / float(elevation_.w - 1);
@@ -172,14 +176,14 @@ float WorldMapModel::sculpt_metres(int column, int row, int samples) const {
         return sculpt_.v[std::size_t(y) * std::size_t(sculpt_.w) + std::size_t(x)];
     };
     const float hs = doc_.heightScale;
-    if (sculpt_.w == samples && sculpt_.h == samples)
-        return sculpt_delta_metres(at(column, row), hs);
+    if (sculpt_.w == samples && sculpt_.h == samples) return sculpt_delta_metres(at(column, row), hs);
     // Another size: bilinear at the same position of the map (first and last sample are the edges).
     const float fx = float(std::clamp(column, 0, samples - 1)) * float(sculpt_.w - 1) / float(samples - 1);
     const float fy = float(std::clamp(row, 0, samples - 1)) * float(sculpt_.h - 1) / float(samples - 1);
     const int x0 = std::min(int(std::floor(fx)), sculpt_.w - 1), y0 = std::min(int(std::floor(fy)), sculpt_.h - 1);
     const float tx = fx - float(x0), ty = fy - float(y0);
-    const float a = float(at(x0, y0)), b = float(at(x0 + 1, y0)), c = float(at(x0, y0 + 1)), d = float(at(x0 + 1, y0 + 1));
+    const float a = float(at(x0, y0)), b = float(at(x0 + 1, y0)), c = float(at(x0, y0 + 1)),
+                d = float(at(x0 + 1, y0 + 1));
     const float top = a + (b - a) * tx, bottom = c + (d - c) * tx;
     const float v = top + (bottom - top) * ty;
     return (v - float(kSculptNeutral)) * hs / 65535.0f;
@@ -196,7 +200,8 @@ WorldGrid WorldMapModel::sculpt_metres_grid(int samples) const {
     if (!any) return {};
     WorldGrid g = make_world_grid(samples, samples, doc_.size / float(samples - 1), 0.0f);
     for (int y = 0; y < samples; ++y)
-        for (int x = 0; x < samples; ++x) g.v[std::size_t(y) * std::size_t(samples) + std::size_t(x)] = sculpt_metres(x, y, samples);
+        for (int x = 0; x < samples; ++x)
+            g.v[std::size_t(y) * std::size_t(samples) + std::size_t(x)] = sculpt_metres(x, y, samples);
     return g;
 }
 
@@ -271,12 +276,15 @@ void WorldMapModel::begin_stroke(MapLayer layer) {
         rainfall_ = make_world_grid(elevation_.w, elevation_.h, elevation_.cellSize, kDefaultRainfall);
         if (doc_.rainfall.empty()) doc_.rainfall = stem_of(doc_.elevation) + ".rain.png";
         docUnsaved_ = true;
+        rainfallUnsaved_ =
+            true;  // the document now names the picture: save must write it even if the stroke is cancelled
     }
     if (layer == MapLayer::Sculpt && sculpt_.empty()) {
         sculpt_.w = sculpt_.h = samples_;
         sculpt_.v.assign(std::size_t(samples_) * std::size_t(samples_), kSculptNeutral);
         if (doc_.sculpt.empty()) doc_.sculpt = stem_of(doc_.elevation) + ".sculpt.png";
         docUnsaved_ = true;
+        sculptUnsaved_ = true;  // see the rainfall above
     }
     strokeOpen_ = true;
     strokeLayer_ = layer;
@@ -340,8 +348,11 @@ WorldRect WorldMapModel::stamp(const MapBrush& brushIn, std::span<const Vec2> po
     const std::size_t ww = std::size_t(workRect.w);
     std::vector<float> work(ww * std::size_t(workRect.h));
     for (int y = 0; y < workRect.h; ++y)
-        for (int x = 0; x < workRect.w; ++x) work[std::size_t(y) * ww + std::size_t(x)] = get(layer, workRect.x + x, workRect.y + y);
-    auto at = [&](int x, int y) -> float& { return work[std::size_t(y - workRect.y) * ww + std::size_t(x - workRect.x)]; };
+        for (int x = 0; x < workRect.w; ++x)
+            work[std::size_t(y) * ww + std::size_t(x)] = get(layer, workRect.x + x, workRect.y + y);
+    auto at = [&](int x, int y) -> float& {
+        return work[std::size_t(y - workRect.y) * ww + std::size_t(x - workRect.x)];
+    };
 
     WorldRect changed;
     std::vector<float> before;
@@ -350,7 +361,8 @@ WorldRect WorldMapModel::stamp(const MapBrush& brushIn, std::span<const Vec2> po
         if (b.tool == MapTool::Smooth) {
             before.resize(std::size_t(margin.w) * std::size_t(margin.h));
             for (int y = 0; y < margin.h; ++y)
-                for (int x = 0; x < margin.w; ++x) before[std::size_t(y) * std::size_t(margin.w) + std::size_t(x)] = at(margin.x + x, margin.y + y);
+                for (int x = 0; x < margin.w; ++x)
+                    before[std::size_t(y) * std::size_t(margin.w) + std::size_t(x)] = at(margin.x + x, margin.y + y);
         }
         int minX = w, minY = h, maxX = -1, maxY = -1;
         for (int y = s.box.y; y < s.box.y + s.box.h; ++y)
@@ -369,8 +381,10 @@ WorldRect WorldMapModel::stamp(const MapBrush& brushIn, std::span<const Vec2> po
                         float sum = 0.0f;
                         int n = 0;
                         for (int ny = std::max(y - 1, margin.y); ny <= std::min(y + 1, margin.y + margin.h - 1); ++ny)
-                            for (int nx = std::max(x - 1, margin.x); nx <= std::min(x + 1, margin.x + margin.w - 1); ++nx) {
-                                sum += before[std::size_t(ny - margin.y) * std::size_t(margin.w) + std::size_t(nx - margin.x)];
+                            for (int nx = std::max(x - 1, margin.x); nx <= std::min(x + 1, margin.x + margin.w - 1);
+                                 ++nx) {
+                                sum += before[std::size_t(ny - margin.y) * std::size_t(margin.w) +
+                                              std::size_t(nx - margin.x)];
                                 ++n;
                             }
                         v += (sum / float(n) - v) * strength * f;
@@ -519,16 +533,19 @@ std::optional<MapChange> WorldMapModel::redo() {
 
 // ------------------------------------------------------------------------------------------------------------------- saving
 Result<void> WorldMapModel::save(std::string_view docPath, std::vector<std::string>* written) {
-    const auto write_layer = [&](const std::string& path, const std::vector<std::uint16_t>& samples, int w, int h) -> Result<void> {
+    const auto write_layer = [&](const std::string& path, const std::vector<std::uint16_t>& samples, int w,
+                                 int h) -> Result<void> {
         GrayImage16 img;
         img.width = w;
         img.height = h;
         img.sixteenBit = true;
         img.samples = samples;
         const std::vector<std::uint8_t> png = encode_png_gray16(img);
-        if (png.empty()) return make_error(std::format("{}: the picture could not be encoded", path), "Check the grid size.");
+        if (png.empty())
+            return make_error(std::format("{}: the picture could not be encoded", path), "Check the grid size.");
         auto r = write_file(path, png.data(), png.size());
-        if (!r) return make_error(std::format("{}: cannot write the picture: {}", path, r.error().message), r.error().hint);
+        if (!r)
+            return make_error(std::format("{}: cannot write the picture: {}", path, r.error().message), r.error().hint);
         if (written) written->push_back(path);
         return {};
     };
@@ -551,7 +568,8 @@ Result<void> WorldMapModel::save(std::string_view docPath, std::vector<std::stri
     }
     const std::string text = dump_json(worldmap_to_json(doc_)) + "\n";  // the document is small: always written, last
     auto r = write_file(docPath, text.data(), text.size());
-    if (!r) return make_error(std::format("{}: cannot write the document: {}", docPath, r.error().message), r.error().hint);
+    if (!r)
+        return make_error(std::format("{}: cannot write the document: {}", docPath, r.error().message), r.error().hint);
     if (written) written->push_back(std::string(docPath));
     docUnsaved_ = false;
     return {};

@@ -12,8 +12,9 @@
 // STROKES. One brush stroke is one undo step: `begin_stroke`, any number of `stamp` calls (a frame each: the new points of a
 // BrushStroke), `end_stroke`. Each stamp returns the pixel rectangle it changed, in the layer's own pixels (the painted layers: the
 // pixels of the painted map, what refine_detail_affected_tiles takes; the sculpt layer: the pixels of the sculpt grid). The model
-// keeps the original of every part of the map a stroke touches (copy on first touch, in chunks), so a stroke costs memory in proportion
-// to the area it touched, never to the map. `undo` / `redo` restore a whole stroke and return the rectangle that changed; a panel
+// keeps the original of every part of the map a stroke touches (copy on first touch, in chunks) while it runs; when it ends, the undo
+// step stores the before and after pixels of the stroke's BOUNDING rectangle (a long diagonal stroke costs the area of its box, and
+// the history is capped, see kMapHistoryBytes). `undo` / `redo` restore a whole stroke and return the rectangle that changed; a panel
 // that keeps its own undo list calls them from its entries, or takes the `MapSnapshot`s itself (`snapshot` / `restore`).
 #pragma once
 
@@ -36,8 +37,8 @@ namespace fa::editor {
 
 enum class MapLayer : std::uint8_t {
     Elevation,  // the painted elevation, 0..1 of heightScale
-    Rainfall,   // the painted rainfall, 0..1 (created at the elevation's size, all kDefaultRainfall, by the first stroke on it)
-    Sculpt      // the hand-sculpt layer: metres on top of the generated terrain
+    Rainfall,  // the painted rainfall, 0..1 (created at the elevation's size, all kDefaultRainfall, by the first stroke on it)
+    Sculpt  // the hand-sculpt layer: metres on top of the generated terrain
 };
 
 enum class MapTool : std::uint8_t {
@@ -189,8 +190,9 @@ private:
 
     bool strokeOpen_ = false;
     MapLayer strokeLayer_ = MapLayer::Elevation;
-    WorldRect strokeRect_;                                            // the union of what the stamps changed
-    std::unordered_map<std::uint64_t, std::vector<float>> original_;  // chunk key -> the chunk's pixels before the stroke
+    WorldRect strokeRect_;  // the union of what the stamps changed
+    std::unordered_map<std::uint64_t, std::vector<float>>
+        original_;  // chunk key -> the chunk's pixels before the stroke
     std::vector<MapEdit> undo_, redo_;
     std::size_t historyBytes_ = 0;
 };

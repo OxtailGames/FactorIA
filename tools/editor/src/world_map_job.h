@@ -61,10 +61,10 @@ inline constexpr const char* kWorldMapStepLabel = "worldmap.stroke";
 
 // What one `poll` did.
 struct WorldMapPoll {
-    int tilesApplied = 0;               // result tiles written into the heights
-    std::vector<WorldRect> rects;       // the sample rectangles written (one per applied result)
-    bool stepStarted = false;           // a new TerrainStep was made (false: the pieces joined the stroke's open step)
-    std::string error;                  // "" or why a result could not be built or applied (its tiles are given up)
+    int tilesApplied = 0;          // result tiles written into the heights
+    std::vector<WorldRect> rects;  // the sample rectangles written (one per applied result)
+    bool stepStarted = false;      // a new TerrainStep was made (false: the pieces joined the stroke's open step)
+    std::string error;             // "" or why a result could not be built or applied (its tiles are given up)
 };
 
 class WorldMapJob {
@@ -90,10 +90,13 @@ public:
     Result<void> rebuild_region(const WorldGrid& elevation, WorldRect changed);
 
     // MAIN THREAD, once a frame: takes the finished results of the current generation and writes them into `heights`: the sculpt
-    // layer of `model` is added to each sample, the sum is quantized, and the changed samples go in as ONE TerrainStep per stroke (the
-    // first result of a stroke applies it, the others extend it; `heights.mark_dirty` is called by the step for each tile's own
-    // rectangle, so the renderer uploads only those). Results of an older generation are dropped. A tile whose bytes did not change
-    // adds nothing.
+    // layer of `model` is added to each sample, the sum is quantized, and the changed samples go in as a TerrainStep (the first
+    // result after `begin_stroke` applies it, the others extend it; `heights.mark_dirty` is called by the step for each tile's own
+    // rectangle, so the renderer uploads only those). The step groups by stroke only when the previous stroke finished applying:
+    // tiles of stroke 1 still pending when stroke 2 begins land in stroke 2's step. Do NOT use `TerrainHeights::undo` as the panel's
+    // undo: it never reverts the painted map, so the next rebuild or save would bring the stroke back. The panel's undo is the
+    // model's (`WorldMapModel::undo` / `redo` and then `rebuild_region` of the rectangle they return). Results of an older generation
+    // are dropped. A tile whose bytes did not change adds nothing.
     WorldMapPoll poll(TerrainHeights& heights, const WorldMapModel& model);
 
     // MAIN THREAD, after a sculpt stroke: re-adds the sculpt layer to the refined heights of the samples the changed sculpt pixels
@@ -148,9 +151,10 @@ private:
     int samples_ = 0;
     int tilesX_ = 0, tileCount_ = 0;
     HeightMapping mapping_;
-    std::map<int, WorldRect> pending_;   // tile index -> rectangle, not applied yet
-    std::vector<float> refined_;         // the refined heights WITHOUT the sculpt, where a tile was applied (samples x samples)
-    std::vector<char> built_;            // per tile: refined_ holds it
+    std::map<int, WorldRect> pending_;  // tile index -> rectangle, not applied yet
+    std::vector<float>
+        refined_;              // the refined heights WITHOUT the sculpt, where a tile was applied (samples x samples)
+    std::vector<char> built_;  // per tile: refined_ holds it
     bool stepOpen_ = false;
     std::atomic<std::uint64_t> gen_{0};
 
@@ -185,7 +189,8 @@ struct WorldMapOverlays {
     std::vector<RiverPath> rivers;
     std::vector<LakeBasin> lakes;
     std::vector<LakeOutline> lakeOutlines;  // one per lake, in the same order
-    std::vector<std::string> problems;      // a pass that failed (for example more rivers than the cap): what and how to fix it
+    std::vector<std::string>
+        problems;  // a pass that failed (for example more rivers than the cap): what and how to fix it
 };
 
 inline constexpr int kMinOverlayResolution = 33;
@@ -193,8 +198,8 @@ inline constexpr int kMaxOverlayResolution = 1025;
 
 struct WorldMapOverlayRequest {
     WorldGrid elevation;
-    WorldGrid rainfall;       // empty = none
-    WorldGrid sculptMetres;   // `resolution` x `resolution` (WorldMapModel::sculpt_metres_grid), or empty
+    WorldGrid rainfall;      // empty = none
+    WorldGrid sculptMetres;  // `resolution` x `resolution` (WorldMapModel::sculpt_metres_grid), or empty
     WorldMapParams params;
     std::vector<BiomeRule> rules;
     int resolution = 257;

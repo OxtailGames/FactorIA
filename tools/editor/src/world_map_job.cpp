@@ -110,9 +110,12 @@ int WorldMapJob::stale_dropped() const {
 }
 
 Result<void> WorldMapJob::rebuild_all(const WorldGrid& elevation) {
-    if (!configured()) return make_error("the world map job is not configured", "Call configure() with the parameters and the terrain resolution first.");
+    if (!configured())
+        return make_error("the world map job is not configured",
+                          "Call configure() with the parameters and the terrain resolution first.");
     if (auto r = validate_world_grid(elevation, "elevation"); !r) return r.error();
-    auto tiles = refine_detail_affected_tiles(params_, samples_, elevation.w, elevation.h, WorldRect{0, 0, elevation.w, elevation.h});
+    auto tiles = refine_detail_affected_tiles(params_, samples_, elevation.w, elevation.h,
+                                              WorldRect{0, 0, elevation.w, elevation.h});
     if (!tiles) return tiles.error();
     for (const WorldRect& t : *tiles) pending_[tile_of(t.x, t.y)] = t;
     submit(elevation);
@@ -120,7 +123,9 @@ Result<void> WorldMapJob::rebuild_all(const WorldGrid& elevation) {
 }
 
 Result<void> WorldMapJob::rebuild_region(const WorldGrid& elevation, WorldRect changed) {
-    if (!configured()) return make_error("the world map job is not configured", "Call configure() with the parameters and the terrain resolution first.");
+    if (!configured())
+        return make_error("the world map job is not configured",
+                          "Call configure() with the parameters and the terrain resolution first.");
     auto tiles = refine_detail_affected_tiles(params_, samples_, elevation.w, elevation.h, changed);
     if (!tiles) return tiles.error();
     for (const WorldRect& t : *tiles) pending_[tile_of(t.x, t.y)] = t;
@@ -194,16 +199,25 @@ void WorldMapJob::run() {
 
 WorldMapPoll WorldMapJob::poll(TerrainHeights& heights, const WorldMapModel& model) {
     WorldMapPoll out;
+    // The terrain is checked BEFORE the results are taken: on a mismatch they stay queued (their tiles stay pending) and the next
+    // poll with the right terrain applies them, instead of losing them while the tiles wait for a rebuild that never comes.
+    if (!configured() || heights.samples != samples_ || !heights.valid()) {
+        bool any = false;
+        {
+            std::lock_guard lock(mu_);
+            any = !results_.empty();
+        }
+        if (any)
+            out.error = std::format("the terrain has {} samples a side, the world map job builds {}", heights.samples,
+                                    samples_);
+        return out;
+    }
     std::vector<TileResult> results;
     {
         std::lock_guard lock(mu_);
         results.swap(results_);
     }
     if (results.empty()) return out;
-    if (!configured() || heights.samples != samples_ || !heights.valid()) {
-        out.error = std::format("the terrain has {} samples a side, the world map job builds {}", heights.samples, samples_);
-        return out;
-    }
     std::vector<TerrainPatch> patches;
     for (TileResult& r : results) {
         if (r.gen != gen_.load()) {  // cannot happen after the swap above unless a rebuild came between: never applied
@@ -264,8 +278,9 @@ WorldMapPoll WorldMapJob::poll(TerrainHeights& heights, const WorldMapModel& mod
 
 Result<int> WorldMapJob::apply_sculpt(TerrainHeights& heights, const WorldMapModel& model, WorldRect sculptPixels) {
     if (!configured() || heights.samples != samples_ || !heights.valid())
-        return make_error(std::format("the terrain has {} samples a side, the world map job builds {}", heights.samples, samples_),
-                          "Call configure() with the terrain's resolution.");
+        return make_error(
+            std::format("the terrain has {} samples a side, the world map job builds {}", heights.samples, samples_),
+            "Call configure() with the terrain's resolution.");
     const SculptGrid& sg = model.sculpt();
     if (sg.empty() || sculptPixels.empty()) return 0;
     // The samples that read the pixels in their bilinear lookup.
@@ -310,21 +325,25 @@ Result<int> WorldMapJob::apply_sculpt(TerrainHeights& heights, const WorldMapMod
 }
 
 // ------------------------------------------------------------------------------------------------------------------- overlays
-Result<WorldMapOverlays> compute_world_map_overlays(const WorldMapOverlayRequest& q, const std::function<bool()>& cancelled) {
+Result<WorldMapOverlays> compute_world_map_overlays(const WorldMapOverlayRequest& q,
+                                                    const std::function<bool()>& cancelled) {
     const auto stop = [&] { return cancelled && cancelled(); };
     const Error kCancelled = make_error("cancelled");
     const int n = q.resolution;
     if (n < kMinOverlayResolution || n > kMaxOverlayResolution)
-        return make_error(std::format("overlay resolution {} is outside {} to {}", n, kMinOverlayResolution, kMaxOverlayResolution),
-                          "Use a reduced size such as 257: the whole-map passes run on this grid every time the painting changes.");
+        return make_error(
+            std::format("overlay resolution {} is outside {} to {}", n, kMinOverlayResolution, kMaxOverlayResolution),
+            "Use a reduced size such as 257: the whole-map passes run on this grid every time the painting changes.");
     if (auto r = validate_world_map_params(q.params, "/"); !r) return r.error();
     if (auto r = validate_world_grid(q.elevation, "elevation"); !r) return r.error();
     if (!q.rainfall.empty())
         if (auto r = validate_world_grid(q.rainfall, "rainfall"); !r) return r.error();
     if (auto r = validate_biome_rules(q.rules, "/biomes"); !r) return r.error();
-    if (!q.sculptMetres.empty() && (q.sculptMetres.w != n || q.sculptMetres.h != n || q.sculptMetres.v.size() != std::size_t(n) * std::size_t(n)))
-        return make_error(std::format("the sculpt grid is {} x {}, the overlay {} x {}", q.sculptMetres.w, q.sculptMetres.h, n, n),
-                          "Pass WorldMapModel::sculpt_metres_grid(resolution), or an empty grid.");
+    if (!q.sculptMetres.empty() &&
+        (q.sculptMetres.w != n || q.sculptMetres.h != n || q.sculptMetres.v.size() != std::size_t(n) * std::size_t(n)))
+        return make_error(
+            std::format("the sculpt grid is {} x {}, the overlay {} x {}", q.sculptMetres.w, q.sculptMetres.h, n, n),
+            "Pass WorldMapModel::sculpt_metres_grid(resolution), or an empty grid.");
     if (stop()) return kCancelled;
 
     WorldMapOverlays o;

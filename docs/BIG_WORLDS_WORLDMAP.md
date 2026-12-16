@@ -183,10 +183,13 @@ adds half the map size.
   there). A tile that finishes while a newer stroke has made it obsolete is dropped and counted, never applied; the tiles that
   were still wanted are rebuilt from the newest copy, so the result equals a full `refine_detail` of the final painting, bit for
   bit.
-- **One undo step.** On the main thread each finished tile is converted to raw `uint16` (generated height plus the sculpt layer)
-  and written into the live `TerrainHeights`, all the tiles of a stroke in one `TerrainStep`, with a dirty rectangle per tile.
-  `terrain.undo` therefore undoes the whole stroke. The model's own undo restores the painted pixels and returns their rectangle,
-  to be rebuilt the same way; use one of the two undo paths in the panel, not both.
+- **Writing the heights.** On the main thread each finished tile is converted to raw `uint16` (generated height plus the sculpt
+  layer) and written into the live `TerrainHeights`, with a dirty rectangle per tile. The tiles that finish after `begin_stroke`
+  join one `TerrainStep`, so the step groups by stroke only when the previous stroke finished applying: tiles of stroke 1 still
+  pending when stroke 2 begins land in stroke 2's step.
+- **Undo is the model's.** The panel's undo is `WorldMapModel::undo` / `redo`: they restore the painted pixels and return their
+  rectangle, which is rebuilt with `rebuild_region` like a stroke. `terrain.undo` is not a panel undo path: it never reverts the
+  painted map, so the next rebuild or save would bring the stroke back.
 - **Whole-map overlays.** Flow, rivers, lakes, rain shadow and biomes depend on the whole map, so they run on request, on a
   reduced grid (`WorldMapOverlayRequest::resolution`, 33 to 1025 samples, 257 by default) on their own worker, and give overlays
   only: river polylines, lake outlines and a biome id grid, in the sample units of that grid. They are not turned into entities

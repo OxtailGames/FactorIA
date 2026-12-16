@@ -75,8 +75,8 @@ std::vector<std::uint16_t> reference(const WorldMapModel& m, int samples, const 
     std::vector<std::uint16_t> out(g->v.size());
     for (int y = 0; y < samples; ++y)
         for (int x = 0; x < samples; ++x)
-            out[std::size_t(y) * std::size_t(samples) + std::size_t(x)] =
-                quantize_height(g->v[std::size_t(y) * std::size_t(samples) + std::size_t(x)] + m.sculpt_metres(x, y, samples), mapping);
+            out[std::size_t(y) * std::size_t(samples) + std::size_t(x)] = quantize_height(
+                g->v[std::size_t(y) * std::size_t(samples) + std::size_t(x)] + m.sculpt_metres(x, y, samples), mapping);
     return out;
 }
 
@@ -186,7 +186,9 @@ TEST_CASE("world map model: one stroke is one undo step, and undo and cancel put
     const WorldGrid original = m.elevation();
     m.begin_stroke(MapLayer::Elevation);
     // A long stroke over several chunks of the map, in several stamp calls.
-    for (int i = 0; i < 8; ++i) m.stamp(brush(MapLayer::Elevation, MapTool::Raise, 60.0f, 0.2f), std::vector<Vec2>{{40.0f + 60.0f * float(i), 100.0f + 40.0f * float(i)}});
+    for (int i = 0; i < 8; ++i)
+        m.stamp(brush(MapLayer::Elevation, MapTool::Raise, 60.0f, 0.2f),
+                std::vector<Vec2>{{40.0f + 60.0f * float(i), 100.0f + 40.0f * float(i)}});
     const WorldRect r = m.end_stroke();
     CHECK_FALSE(r.empty());
     CHECK(m.undo_depth() == 1);
@@ -297,6 +299,33 @@ TEST_CASE("world map model: save and load give the same maps back") {
     CHECK(err.error().message.find("nowhere.png") != std::string::npos);
 }
 
+TEST_CASE("world map model: a layer made by a cancelled or empty first stroke is still written by save") {
+    auto dir = fs::make_temp_dir_until_exit("fa_worldmap_model");
+    REQUIRE(dir.ok());
+    const std::string root = fs::path_to_utf8(*dir);
+    WorldMapDoc d = test_doc();
+    d.elevation = root + "/cancel.png";
+    auto m = WorldMapModel::from_data(d, hill(17), {}, {}, default_biomes(), 65);
+    REQUIRE(m.ok());
+    stroke(*m, brush(MapLayer::Elevation, MapTool::Raise, 60.0f, 0.2f),
+           {{100, 100}});  // the elevation picture does not exist yet
+    // Rainfall: the first stroke is cancelled. Sculpt: the first stroke stamps outside the map.
+    m->begin_stroke(MapLayer::Rainfall);
+    m->stamp(brush(MapLayer::Rainfall, MapTool::Raise, 60.0f, 0.2f), std::vector<Vec2>{{256, 256}});
+    m->cancel_stroke();
+    CHECK(stroke(*m, brush(MapLayer::Sculpt, MapTool::Raise, 10.0f, 2.0f), {{-100, -100}}).empty());
+    CHECK(m->unsaved(MapLayer::Rainfall));
+    CHECK(m->unsaved(MapLayer::Sculpt));
+    const std::string docPath = root + "/cancel.worldmap.json";
+    std::vector<std::string> written;
+    REQUIRE(m->save(docPath, &written).ok());
+    CHECK(written.size() == 4);
+    auto loaded = WorldMapModel::load(docPath, 65);
+    REQUIRE(loaded.ok());  // the document names pictures that exist
+    CHECK(loaded->rainfall().at(3, 3) == doctest::Approx(kDefaultRainfall).epsilon(1.0 / 65535.0));
+    CHECK(loaded->sculpt().v == m->sculpt().v);
+}
+
 // ------------------------------------------------------------------------------------------------------------------- the job
 TEST_CASE("world map job: a stroke rebuilds only the affected tiles and equals a full refine bit for bit") {
     Fixture f;
@@ -316,7 +345,8 @@ TEST_CASE("world map job: a stroke rebuilds only the affected tiles and equals a
     };
     f.job.set_hooks(hooks);
     const WorldRect pixels = f.paint({40, 40});
-    auto expected = refine_detail_affected_tiles(f.model.params(), kSamples, f.model.elevation().w, f.model.elevation().h, pixels);
+    auto expected =
+        refine_detail_affected_tiles(f.model.params(), kSamples, f.model.elevation().w, f.model.elevation().h, pixels);
     REQUIRE(expected.ok());
     REQUIRE_FALSE(expected->empty());
     CHECK(expected->size() < 9);
@@ -401,7 +431,8 @@ TEST_CASE("world map job: a newer stroke obsoletes the job in flight and the sta
     const WorldRect b = stroke(f.model, brush(MapLayer::Elevation, MapTool::Lower, 48.0f), {{460, 460}});
     REQUIRE(f.job.rebuild_region(f.model.elevation(), b).ok());
     CHECK(f.job.generation() == firstGen + 1);
-    CHECK(f.job.pending_tiles() > tilesOfA);  // the tiles of the first stroke are still wanted, now from the newest snapshot
+    CHECK(f.job.pending_tiles() >
+          tilesOfA);  // the tiles of the first stroke are still wanted, now from the newest snapshot
     release.set_value();
     f.job.wait_idle();
     CHECK(f.job.stale_dropped() == 1);  // the finished tile of the first stroke was dropped
@@ -428,7 +459,8 @@ TEST_CASE("world map job: the sculpt layer survives repainting the map") {
     const SculptGrid sculptBefore = f.model.sculpt();
     // The sculpt is higher than the generated terrain at its centre and equal far away.
     WorldMapModel plain = make_model();
-    CHECK(f.heights->data[std::size_t(192 * kSamples + 192)] > reference(plain, kSamples, f.mapping)[std::size_t(192 * kSamples + 192)]);
+    CHECK(f.heights->data[std::size_t(192 * kSamples + 192)] >
+          reference(plain, kSamples, f.mapping)[std::size_t(192 * kSamples + 192)]);
     CHECK(f.heights->data[0] == reference(plain, kSamples, f.mapping)[0]);
 
     // Repaint the map, in the same place and elsewhere: the sculpt is still added.
@@ -491,8 +523,8 @@ TEST_CASE("world map job: undo of a stroke gives the bytes back") {
 TEST_CASE("world map job: the thread count does not change the terrain or the overlays") {
     std::vector<std::uint16_t> first;
     std::vector<std::uint8_t> firstBiomes;
-    const jobs::Settings settings[] = {jobs::Settings::inline_jobs(), jobs::Settings::threads(0), jobs::Settings::threads(1),
-                                       jobs::Settings::threads(4)};
+    const jobs::Settings settings[] = {jobs::Settings::inline_jobs(), jobs::Settings::threads(0),
+                                       jobs::Settings::threads(1), jobs::Settings::threads(4)};
     for (const jobs::Settings& s : settings) {
         PoolScope pool(s);
         Fixture f;
@@ -530,7 +562,7 @@ TEST_CASE("world map job: configure and the rebuild calls refuse what cannot wor
     CHECK_FALSE(job.configure(p, 129, {}).ok());
     p.heightScale = 100.0f;
     REQUIRE(job.configure(p, 129, {}).ok());
-    CHECK_FALSE(job.rebuild_region(hill(17), WorldRect{}).ok());           // nothing changed
+    CHECK_FALSE(job.rebuild_region(hill(17), WorldRect{}).ok());              // nothing changed
     CHECK_FALSE(job.rebuild_region(hill(17), WorldRect{20, 20, 3, 3}).ok());  // outside the map
     auto heights = TerrainHeights::flat(65, 0);
     WorldMapModel model = make_model(129);
@@ -572,7 +604,8 @@ TEST_CASE("world map overlays: a basin gives a lake with an outline, and the new
     CHECK(o->lakeOutlines[0].level == o->lakes[0].level);
     CHECK_FALSE(o->lakeOutlines[0].segments.empty());
     // Each segment is one side of a cell: of length 1, on half-integer coordinates.
-    for (const auto& [a, b] : o->lakeOutlines[0].segments) CHECK(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) == doctest::Approx(1.0f));
+    for (const auto& [a, b] : o->lakeOutlines[0].segments)
+        CHECK(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) == doctest::Approx(1.0f));
 
     // The same request twice gives the same bits; a request that cannot work is refused before any work.
     auto again = compute_world_map_overlays(req);
