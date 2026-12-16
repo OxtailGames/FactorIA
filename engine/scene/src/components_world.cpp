@@ -787,6 +787,20 @@ static void register_terrain_components(TypeRegistry& r) {
                "adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. "
                "docs/OUTDOORS.md, \"Wind\".")
         .range(0, 4)
+        .field("branchWind", &Foliage::branchWind,
+               "How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) "
+               "swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and "
+               "sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "
+               "\"Wind\".")
+        .range(0, 4)
+        .field("leafWind", &Foliage::leafWind,
+               "How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The "
+               "graphics preset's vegetationQuality draws it only at full.")
+        .range(0, 4)
+        .field("windStiffness", &Foliage::windStiffness,
+               "0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. "
+               "Applies to both the shear of a mesh without the wind channel and the three levels of one with it.")
+        .range(0, 1)
         .field("lodDistance", &Foliage::lodDistance,
                "Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "
                "\"assets/models/grass.glb\" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake "

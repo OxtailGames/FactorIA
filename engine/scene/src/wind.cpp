@@ -13,29 +13,34 @@ namespace {
 constexpr float kMaxWind = 1000.0f;        // metres per second, each component
 constexpr double kGustCellMetres = 30.0;   // length of a gust along the wind
 constexpr double kGustWidthMetres = 20.0;  // and across it
+constexpr std::int32_t kLatticeOffset =
+    4194304;  // 2^22: above the largest |lattice coordinate| (2.3 * kNoiseRange + 18)
+constexpr double kNoiseRange =
+    1.0e6;  // the noise coordinates stay far inside a 32-bit integer (the GLSL twin floors them to an int)
 
 float finite_clamp(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
 }
 
-// A hash of an integer lattice point to -1..1. Integer arithmetic only, so it is the same on every machine.
-double lattice(std::int64_t i, std::int64_t j, std::uint32_t salt) {
-    std::uint64_t h = std::uint64_t(i) * 0x9E3779B97F4A7C15ULL ^
-                      (std::uint64_t(j) + 0x7F4A7C15ULL) * 0xC2B2AE3D27D4EB4FULL ^
-                      std::uint64_t(salt) * 0x165667B19E3779F9ULL;
-    h ^= h >> 32;
-    h *= 0xD6E8FEB86659FD93ULL;
-    h ^= h >> 32;
-    h *= 0xD6E8FEB86659FD93ULL;
-    h ^= h >> 32;
-    return double(h >> 11) * (2.0 / 9007199254740992.0) - 1.0;  // 53 bits -> [-1, 1)
+// A hash of an integer lattice point to -1..1. 32-bit integer arithmetic only, so it is the same on every machine AND the same in the GLSL
+// twin of the vertex stage (engine/render/shaders/mesh_common.glsl, fa_wind_lattice), which has no 64-bit integers.
+double lattice(std::int32_t i, std::int32_t j, std::uint32_t salt) {
+    // The offset keeps the integers positive (a negative int converted to uint is not defined the same way on every GLSL compiler).
+    std::uint32_t h = std::uint32_t(i + kLatticeOffset) * 0x9E3779B1u ^
+                      (std::uint32_t(j + kLatticeOffset) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    return double(h >> 8) * (2.0 / 16777216.0) - 1.0;  // 24 bits -> [-1, 1), exact in a float
 }
 
 double fade(double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
 
 double value_noise(double u, double v, std::uint32_t salt) {
     const double fu = std::floor(u), fv = std::floor(v);
-    const std::int64_t iu = std::int64_t(fu), iv = std::int64_t(fv);
+    const std::int32_t iu = std::int32_t(fu), iv = std::int32_t(fv);
     const double su = fade(u - fu), sv = fade(v - fv);
     const double a = lattice(iu, iv, salt), b = lattice(iu + 1, iv, salt);
     const double c = lattice(iu, iv + 1, salt), d = lattice(iu + 1, iv + 1, salt);
@@ -52,8 +57,8 @@ float wind_gust_noise(Vec3 position, Vec3 direction, double time, float gustFreq
     const Vec3 side = cross(position, direction);
     // Along the wind the pattern slides back at gustFrequency * kGustCellMetres metres per second: the gusts travel with the wind.
     const double u =
-        std::clamp(time * double(freq) - double(dot(position, direction)) / kGustCellMetres, -1.0e9, 1.0e9);
-    const double v = std::clamp(double(side.y + side.z + 0.5f * side.x) / kGustWidthMetres, -1.0e9, 1.0e9);
+        std::clamp(time * double(freq) - double(dot(position, direction)) / kGustCellMetres, -kNoiseRange, kNoiseRange);
+    const double v = std::clamp(double(side.y + side.z + 0.5f * side.x) / kGustWidthMetres, -kNoiseRange, kNoiseRange);
     const double n = 0.65 * value_noise(u, v, 1) + 0.35 * value_noise(2.3 * u + 17.1, 2.3 * v + 3.7, 2);
     return float(std::clamp(n, -1.0, 1.0));
 }

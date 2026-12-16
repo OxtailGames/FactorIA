@@ -374,6 +374,11 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
 - `sceneWind` (0..4, default 1) scales what the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") adds to
   that sway: a lean along the wind of about 0.04 m per m/s (at most 3 m) with a flutter of a third on top, read at each
   instance's own place. 0 ignores the scene wind; with no scene wind nothing changes.
+- `branchWind`, `leafWind` (0..4, default 1) and `windStiffness` (0..1, default 0) belong to the GPU wind of a mesh with the
+  wind channel (a model with `COLOR_1` from the `tree` op, docs/OUTDOORS.md "Three levels of wind for plants"): the instances of such a
+  mesh are NOT sheared on the CPU, the vertex stage moves the trunk, the branches and the leaves, and the chunk bounds grow by the reach of
+  the three levels. `windStiffness` also scales down the CPU shear of a mesh without the channel. The graphics preset's
+  `vegetationQuality` `off` stops all of it, `cheap` keeps the trunk level.
 - `castShadows` puts the instances (with the wind and the fade) in the shadow maps; false (default) leaves them out.
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera

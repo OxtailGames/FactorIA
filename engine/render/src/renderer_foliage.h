@@ -2,8 +2,10 @@
 // thread (a job of the job system: the frame never waits for it), and per camera the chunks in view become MeshItems, one per instance, that
 // the ordinary mesh pipeline batches into instanced draws per (mesh, LOD): the prepass, the shadow maps, the clustered lights and the fog
 // treat them as they treat any MeshRenderer. What an instance needs on top of that is done on the CPU, so no program is added (nothing grows
-// in the players, and every backend draws it): the wind is a shear of the instance's matrix, the distance fade is the dither of the LOD
-// cross-fade in kFoliageFadeSteps steps, the thinning of `density` a stable rank per instance.
+// in the players, and every backend draws it): the wind of a mesh WITHOUT the wind channel is a shear of the instance's matrix, the distance
+// fade is the dither of the LOD cross-fade in kFoliageFadeSteps steps, the thinning of `density` a stable rank per instance. A mesh WITH the
+// wind channel (MeshAsset::hasWind, COLOR_1 of a `tree` model, M111.2b) is not sheared: its items carry the Foliage's wind fields in their
+// MeshRenderer and the GPU moves the vertices (trunk, branches and leaves; mesh_common.glsl fa_wind_offset), in every pass alike.
 #pragma once
 
 #include <cstdint>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include "fa/core/jobs.h"
+#include "fa/render/graphics_preset.h"
 #include "foliage_chunks.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
@@ -47,6 +50,8 @@ public:
         std::uint64_t serial = 0;  // Renderer::Impl::frameSerial
         const OcclusionBuffer* occlusion =
             nullptr;  // this camera's CPU depth buffer (null: no Occluder, nothing is tested)
+        VegetationQuality vegetation = VegetationQuality::
+            Full;  // the graphics preset: Off = nothing sways, Cheap = the trunk only (GPU), Full = all
         std::size_t maxItems = kFoliageMaxItems;  // the cap of items for this camera (tests lower it)
         float density = 1.0f;   // the graphics preset's factor on Foliage.density (QualityLimits.foliageDensity)
         float distance = 1.0f;  // ... and on lodDistance, fadeStart and fadeEnd (foliageDistance)

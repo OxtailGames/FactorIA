@@ -38,8 +38,10 @@ constexpr std::string_view graphics_preset_name(GraphicsPreset p) {
 // "low", "Low" or "LOW" -> Low; anything else -> nullopt (the caller teaches with did_you_mean over kGraphicsPresetNames).
 std::optional<GraphicsPreset> parse_graphics_preset(std::string_view name);
 
-// What the vegetation may cost (QualityLimits::vegetationQuality, M111.2): Off draws plants with no vegetation effect at all, Cheap keeps
-// the cheap ones (the wind), Full adds the light that passes through leaves (MeshRenderer.leafTransmission).
+// What the vegetation may cost (QualityLimits::vegetationQuality, M111.2 and M111.2b). Off: plants draw with no vegetation effect at all, no
+// wind (a mesh with the wind channel and a Foliage stand still) and no light through leaves. Cheap: the wind of the trunk only (windStrength
+// and sceneWind; no branch swing, no leaf flutter) and no light through leaves. Full: the three levels of wind (trunk, branches, leaves) and the
+// light that passes through leaves (MeshRenderer.leafTransmission).
 enum class VegetationQuality : std::int32_t { Off, Cheap, Full };
 
 // The limits of one quality layer. Every field is a cap on what the scene asks for; the defaults are the loosest value, i.e. no limit.
@@ -72,8 +74,9 @@ struct QualityLimits {
         1.0f;  // >= 1: the distance a mesh or a LodGroup picks its level at is multiplied by it (levels switch sooner)
     float foliageDensity = 1.0f;   // 0..1: multiplies Foliage.density
     float foliageDistance = 1.0f;  // 0..1: multiplies Foliage.lodDistance, fadeStart and fadeEnd
-    // What vegetation draws (M111.2): off = no vegetation effect on any mesh, cheap = only the wind of plants, full = also the light that passes through
-    // leaves (MeshRenderer.leafTransmission, a model's `leaf` material block). A limit: a scene without leaf materials pays nothing under any value.
+    // What vegetation draws (M111.2, M111.2b): off = no vegetation effect on any mesh (no wind, no light through leaves), cheap = only the trunk
+    // level of the wind of plants, full = also the branch and leaf levels and the light that passes through leaves (MeshRenderer.leafTransmission,
+    // a model's `leaf` material block). A limit: a scene without such plants pays nothing under any value.
     VegetationQuality vegetationQuality = VegetationQuality::Full;
     // Layers of a Shells component (fur, grass over a surface; a later package reads it): multiplies its layer count, 0..1; 1 = every layer
     // the component asks for, the fewest layers the component allows at 0.
