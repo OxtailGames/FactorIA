@@ -29,14 +29,17 @@ std::vector<std::uint8_t> disc(int w, int h, double r) {
 bool inside(const SpriteCutShape& s, double fx, double fy) {
     constexpr double eps = 1e-4;
     for (std::size_t q = 0; q + 3 < s.quads.size(); q += 4) {
-        const std::uint32_t tri[2][3] = {{s.quads[q], s.quads[q + 1], s.quads[q + 2]}, {s.quads[q], s.quads[q + 2], s.quads[q + 3]}};
+        const std::uint32_t tri[2][3] = {{s.quads[q], s.quads[q + 1], s.quads[q + 2]},
+                                         {s.quads[q], s.quads[q + 2], s.quads[q + 3]}};
         for (const auto& t : tri) {
             double p[3][2];
             for (int k = 0; k < 3; ++k) {
                 p[k][0] = s.positions[std::size_t(t[k]) * 2];
                 p[k][1] = s.positions[std::size_t(t[k]) * 2 + 1];
             }
-            auto edge = [&](int a, int b) { return (p[b][0] - p[a][0]) * (fy - p[a][1]) - (p[b][1] - p[a][1]) * (fx - p[a][0]); };
+            auto edge = [&](int a, int b) {
+                return (p[b][0] - p[a][0]) * (fy - p[a][1]) - (p[b][1] - p[a][1]) * (fx - p[a][0]);
+            };
             const double e0 = edge(0, 1), e1 = edge(1, 2), e2 = edge(2, 0);
             if ((e0 >= -eps && e1 >= -eps && e2 >= -eps) || (e0 <= eps && e1 <= eps && e2 <= eps)) return true;
         }
@@ -46,7 +49,8 @@ bool inside(const SpriteCutShape& s, double fx, double fy) {
 
 }  // namespace
 
-TEST_CASE("sprite cut: Sprite.cutBudget is reflected with a doc string and a range, defaults to the quad and survives a save") {
+TEST_CASE("sprite cut: Sprite.cutBudget is reflected with a doc string and a range, defaults to the quad and survives "
+          "a save") {
     ensure_builtin_components();
     const TypeInfo* t = TypeRegistry::global().find("Sprite");
     REQUIRE(t != nullptr);
@@ -69,8 +73,7 @@ TEST_CASE("sprite cut: Sprite.cutBudget is reflected with a doc string and a ran
     CHECK(save_scene(again) == saved);
 
     World bad;
-    CHECK_FALSE(load_scene(bad,
-                           Json::parse(R"({"format":"factoria.scene/1",
+    CHECK_FALSE(load_scene(bad, Json::parse(R"({"format":"factoria.scene/1",
       "entities":[{"id":"tree","components":{"Sprite":{"texture":"assets/tree.png","cutBudget":5000}}}]})"),
                            "bad.scene.json")
                     .ok());
@@ -99,8 +102,7 @@ TEST_CASE("sprite cut: a disc saves area, keeps every visible texel inside and i
         for (int x = 0; x < w; ++x) {
             if (!a[std::size_t(y) * std::size_t(w) + std::size_t(x)]) continue;
             for (double dy : {0.0, 0.5, 1.0})
-                for (double dx : {0.0, 0.5, 1.0})
-                    CHECK(inside(*shape, (x + dx) / w, (y + dy) / h));
+                for (double dx : {0.0, 0.5, 1.0}) CHECK(inside(*shape, (x + dx) / w, (y + dy) / h));
         }
     // the vertices are fractions of the rectangle
     for (float p : shape->positions) {
@@ -172,7 +174,9 @@ TEST_CASE("sprite cut: the triangles are paired into quads without losing or dou
             const float* p0 = &shape->positions[std::size_t(tr[0]) * 2];
             const float* p1 = &shape->positions[std::size_t(tr[1]) * 2];
             const float* p2 = &shape->positions[std::size_t(tr[2]) * 2];
-            area += std::abs((double(p1[0]) - p0[0]) * (double(p2[1]) - p0[1]) - (double(p2[0]) - p0[0]) * (double(p1[1]) - p0[1])) * 0.5;
+            area += std::abs((double(p1[0]) - p0[0]) * (double(p2[1]) - p0[1]) -
+                             (double(p2[0]) - p0[0]) * (double(p1[1]) - p0[1])) *
+                    0.5;
         }
     }
     CHECK(area == doctest::Approx(1.0 - shape->savedFraction).epsilon(0.001));

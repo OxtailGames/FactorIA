@@ -1304,7 +1304,8 @@ TEST_CASE("velocity: a material's vertex() runs for the previous position with t
     CHECK(std::fabs(still.at(x, y).x) < 5.0e-4f);
 }
 
-TEST_CASE("velocity: the layers of a skinned Shells coat hold the motion of the pose, and none while it stays still (M111.5b)") {
+TEST_CASE("velocity: the layers of a skinned Shells coat hold the motion of the pose, and none while it stays still "
+          "(M111.5b)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     install_file_from_repo("engine/render/tests/data/skinned_two_bone_uv.gltf", "assets/rig_uv.gltf");
@@ -1349,10 +1350,11 @@ TEST_CASE("velocity: the layers of a skinned Shells coat hold the motion of the 
                 if (std::fabs(v.at(x, y).x) > 4.0e-3f || std::fabs(v.at(x, y).y) > 4.0e-3f) ++moving[shells];
             }
     }
-    INFO("bare: " << drawn[0] << " drawn, " << moving[0] << " moving; coat: " << drawn[1] << " drawn, " << moving[1] << " moving");
-    CHECK(moving[0] > 100);                 // the pose moves the column
+    INFO("bare: " << drawn[0] << " drawn, " << moving[0] << " moving; coat: " << drawn[1] << " drawn, " << moving[1]
+                  << " moving");
+    CHECK(moving[0] > 100);  // the pose moves the column
     CHECK(stillMoving[0] == 0);
-    CHECK(stillMoving[1] <= 2);             // the layers of a still pose have no motion either
-    CHECK(moving[1] >= moving[0]);          // and the layers' do not hide the column's
+    CHECK(stillMoving[1] <= 2);     // the layers of a still pose have no motion either
+    CHECK(moving[1] >= moving[0]);  // and the layers' do not hide the column's
     CHECK(drawn[1] >= drawn[0]);
 }

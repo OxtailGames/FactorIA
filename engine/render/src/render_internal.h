@@ -1512,8 +1512,8 @@ public:
     // sprite_cut() for the sprite of the entity with this index, without the lookups of the path and the key every frame: the last polygon
     // each entity got is kept (with what it was asked for) until a picture is reloaded or the assets are cleared. An entity index past
     // kMaxSpriteCutMemo is asked the long way. Main thread only.
-    const SpriteCutShape* sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex, int x, int y,
-                                        int w, int h, int budget, int margin);
+    const SpriteCutShape* sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                        int x, int y, int w, int h, int budget, int margin);
     static constexpr std::uint32_t kMaxSpriteCutMemo = 1u << 20;
     std::size_t
     sprite_cut_count() const;  // the polygons made (and the failed or too small cuts remembered), for the tests

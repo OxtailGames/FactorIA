@@ -318,7 +318,7 @@ TEST_CASE("shells: a skinned mesh carries its layers with the bones") {
         bent[shells] = g.render(w);
         if (shells) CHECK(shells_of(g).last_layers() == 8);
     }
-    CHECK(differing(straight[0], straight[1]) > 100);                     // the strands show on the skinned mesh
+    CHECK(differing(straight[0], straight[1]) > 100);  // the strands show on the skinned mesh
     // 0.3 m is about 13 px here: the mask reaches 18, so a pixel or two of the rasteriser (llvmpipe, WARP) stays inside it
     const std::vector<char> nearBent = covered(bent[0], background, 18);
     const std::vector<char> nearStraight = covered(straight[0], background, 4);

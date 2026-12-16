@@ -604,16 +604,19 @@ TEST_CASE(
         CHECK(quadFragments > 0);
         // a disc of 26 in 32 half-width fills about 52% of its square, with the margin and the polygon around it well under 90%;
         // a sprite shrunk 3 times (side 20) has a margin of 8 texels, which reaches the corners of the square: the cut is the quad then
-        if (k.side >= 32.0f) CHECK(cutFragments < quadFragments * 0.9);
-        else CHECK(cutFragments <= quadFragments);
+        if (k.side >= 32.0f)
+            CHECK(cutFragments < quadFragments * 0.9);
+        else
+            CHECK(cutFragments <= quadFragments);
         CHECK(cutFragments > quadFragments * 0.5);
         // the same picture: at most 0.1% of the pixels of the frame differ (the edge of a polygon on llvmpipe and WARP)
         CHECK(differing_pixels(quadImage, cutImage) <= kW * kH / 1000);
     }
 }
 
-TEST_CASE("sprite cut: a sprite shrunk 8 times keeps its faint edge (the margin follows the reduction), and a transparent "
-          "region draws nothing (M111.4c)") {
+TEST_CASE(
+    "sprite cut: a sprite shrunk 8 times keeps its faint edge (the margin follows the reduction), and a transparent "
+    "region draws nothing (M111.4c)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     write_cut_disc("assets/cut_disc.png");
@@ -699,7 +702,8 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
     tex = assets.texture("assets/cut_cache.png");
     const SpriteCutShape* again = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
     REQUIRE(again != nullptr);
-    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == again);  // the memo did not keep the erased one
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) ==
+          again);  // the memo did not keep the erased one
     CHECK(again->positions == positions);
     // ... and a picture that changed is cut again: a small square instead of the disc
     Image square;
@@ -729,7 +733,8 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
 // M111.2b: a plant with the wind channel (COLOR_1) and a wind strength is drawn by the wind variants of the programs; the debug views draw
 // it with their own programs and must still show it, at the place the wind moved it to (the sway is a small part of the plant's width).
 // ---------------------------------------------------------------------------------------------------------------------------------
-TEST_CASE("debug views: a plant with the wind channel under wind is drawn by every view, and its count is the still plant's (M111.2b)") {
+TEST_CASE("debug views: a plant with the wind channel under wind is drawn by every view, and its count is the still "
+          "plant's (M111.2b)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     write_wind_bar_gltf("assets/wind_bar.gltf", true, 1.0f);
@@ -749,7 +754,8 @@ TEST_CASE("debug views: a plant with the wind channel under wind is drawn by eve
         m.windFrequency = 1.0f;
         w.advance_clock(0.35);
     };
-    for (DebugView view : {DebugView::Overdraw, DebugView::Cost}) {  // (the bar has no UVs: uvDensity has nothing to say)
+    for (DebugView view :
+         {DebugView::Overdraw, DebugView::Cost}) {  // (the bar has no UVs: uvDensity has nothing to say)
         INFO("view " << int(view));
         World still, windy;
         build(still, 0.0f);

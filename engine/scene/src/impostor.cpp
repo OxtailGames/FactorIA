@@ -380,7 +380,8 @@ ImpostorCardCut impostor_card_cut(const ImpostorAtlas& a) {
     const int maxLod = std::max(std::min(3, int(std::floor(det::f64::log2(double(std::max(a.frameSize, 1))))) - 1), 0);
     const double padK = 2.0 * (1.0 + 0.5 * double(1 << maxLod)) / double(std::max(a.frameSize, 1));
     // (2) the axes: a point x of a frame's polygon can sit at x + (growth) * |x| on the card
-    const double rollMargin = 2.0 * det::f64::sin(double(kImpostorCutRollDegrees) * 0.5 * 3.14159265358979323846 / 180.0);
+    const double rollMargin =
+        2.0 * det::f64::sin(double(kImpostorCutRollDegrees) * 0.5 * 3.14159265358979323846 / 180.0);
     const CardFrameGrowth frames = card_frame_growth(a);
     const double eta = frames.eta;
     result.maxUp = float(frames.maxUp);
@@ -429,7 +430,9 @@ Json impostor_to_json(const ImpostorAtlas& a) {
         Json frames = Json::array();
         for (const std::vector<float>& poly : a.cut) {
             Json one = Json::array();
-            for (float f : poly) one.push_back(round4(double(f)));  // the file holds 4 decimals, not the double of the float (a big atlas is 1.5 MB otherwise)
+            for (float f : poly)
+                one.push_back(round4(double(
+                    f)));  // the file holds 4 decimals, not the double of the float (a big atlas is 1.5 MB otherwise)
             frames.push_back(one);
         }
         j["cut"] = frames;

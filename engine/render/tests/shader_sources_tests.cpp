@@ -33,8 +33,9 @@ std::string read_without_cr(const fs::path& p) {
 TEST_CASE("shader sources: every .glsl matches the hash the last run of tools/shaders/compile_shaders.sh recorded") {
     const fs::path root = fs::path(FA_REPO_ROOT);
     const fs::path manifest = root / "engine" / "render" / "src" / "shaders" / "shader_sources.sha256";
-    REQUIRE_MESSAGE(fs::exists(manifest), "engine/render/src/shaders/shader_sources.sha256 is missing: run tools/shaders/compile_shaders.sh "
-                                          "and commit it with the generated headers");
+    REQUIRE_MESSAGE(fs::exists(manifest),
+                    "engine/render/src/shaders/shader_sources.sha256 is missing: run tools/shaders/compile_shaders.sh "
+                    "and commit it with the generated headers");
     std::map<std::string, std::string> recorded;  // path (forward slashes, from the repository root) -> sha256
     {
         std::ifstream in(manifest);
@@ -45,7 +46,8 @@ TEST_CASE("shader sources: every .glsl matches the hash the last run of tools/sh
             std::istringstream fields(line);
             std::string hash, path;
             fields >> hash >> path;
-            REQUIRE_MESSAGE((hash.size() == 64 && !path.empty()), "shader_sources.sha256: not '<sha256>  <path>': " << line);
+            REQUIRE_MESSAGE((hash.size() == 64 && !path.empty()),
+                            "shader_sources.sha256: not '<sha256>  <path>': " << line);
             recorded[path] = hash;
         }
     }
@@ -53,21 +55,25 @@ TEST_CASE("shader sources: every .glsl matches the hash the last run of tools/sh
     for (const char* dir : {"engine/render/shaders", "engine/render/tests/shaders"}) {
         std::error_code ec;
         for (fs::directory_iterator it(root / dir, ec), end; !ec && it != end; it.increment(ec))
-            if (it->path().extension() == ".glsl") present.push_back(std::string(dir) + "/" + it->path().filename().generic_string());
+            if (it->path().extension() == ".glsl")
+                present.push_back(std::string(dir) + "/" + it->path().filename().generic_string());
     }
     REQUIRE(present.size() > 20);
     std::sort(present.begin(), present.end());
     for (const std::string& rel : present) {
         const auto found = recorded.find(rel);
         if (found == recorded.end()) {
-            FAIL_CHECK(rel << " is not in shader_sources.sha256: run tools/shaders/compile_shaders.sh and commit the regenerated headers");
+            FAIL_CHECK(rel << " is not in shader_sources.sha256: run tools/shaders/compile_shaders.sh and commit the "
+                              "regenerated headers");
             continue;
         }
         const std::string have = fa::sha256_hex(read_without_cr(root / rel));
-        CHECK_MESSAGE(have == found->second, rel << " changed since the generated shader headers were made: run "
-                                                 << "tools/shaders/compile_shaders.sh and commit the regenerated headers");
+        CHECK_MESSAGE(have == found->second,
+                      rel << " changed since the generated shader headers were made: run "
+                          << "tools/shaders/compile_shaders.sh and commit the regenerated headers");
     }
     for (const auto& [path, hash] : recorded)
-        CHECK_MESSAGE(std::binary_search(present.begin(), present.end(), path),
-                      path << " is in shader_sources.sha256 but the file is gone: run tools/shaders/compile_shaders.sh");
+        CHECK_MESSAGE(
+            std::binary_search(present.begin(), present.end(), path),
+            path << " is in shader_sources.sha256 but the file is gone: run tools/shaders/compile_shaders.sh");
 }

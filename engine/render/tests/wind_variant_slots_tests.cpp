@@ -37,8 +37,8 @@ using DescFn = const sg_shader_desc* (*)(sg_backend);
 // Every backend the generated header holds a desc for must agree; at least one has to exist.
 void same_slots(const char* what, DescFn plain, DescFn variant) {
     int compared = 0;
-    for (sg_backend b : {SG_BACKEND_GLCORE, SG_BACKEND_GLES3, SG_BACKEND_D3D11, SG_BACKEND_METAL_MACOS, SG_BACKEND_METAL_IOS,
-                         SG_BACKEND_METAL_SIMULATOR, SG_BACKEND_WGPU, SG_BACKEND_VULKAN}) {
+    for (sg_backend b : {SG_BACKEND_GLCORE, SG_BACKEND_GLES3, SG_BACKEND_D3D11, SG_BACKEND_METAL_MACOS,
+                         SG_BACKEND_METAL_IOS, SG_BACKEND_METAL_SIMULATOR, SG_BACKEND_WGPU, SG_BACKEND_VULKAN}) {
         const sg_shader_desc* p = plain(b);
         const sg_shader_desc* v = variant(b);
         if (!p || !v) continue;
@@ -56,7 +56,8 @@ void same_slots(const char* what, DescFn plain, DescFn variant) {
 
 }  // namespace
 
-TEST_CASE("wind variants: the shadow, prepass and G-buffer wind programs declare the slots of the programs they vary (M111.2b)") {
+TEST_CASE("wind variants: the shadow, prepass and G-buffer wind programs declare the slots of the programs they vary "
+          "(M111.2b)") {
     same_slots("shadow", &mesh_shadow_shader_desc, &mesh_shadow_wind_shader_desc);
     same_slots("prepass", &mesh_prepass_shader_desc, &mesh_prepass_wind_shader_desc);
     // the dither variants declare the slots of the plain prepass (Gpu::prepass_program), the wind one of them too

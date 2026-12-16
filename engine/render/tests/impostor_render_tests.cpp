@@ -609,7 +609,8 @@ TEST_CASE("impostor render: a card cut to the silhouette draws the same picture 
     g.renderer.clear_asset_cache();
 }
 
-TEST_CASE("impostor render: a tree off the view axis keeps every pixel (the card is in the camera's plane, the frames across the line to it)") {
+TEST_CASE("impostor render: a tree off the view axis keeps every pixel (the card is in the camera's plane, the frames "
+          "across the line to it)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const std::string cut = write_atlas("tiltcard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
@@ -627,7 +628,8 @@ TEST_CASE("impostor render: a tree off the view axis keeps every pixel (the card
     for (int y = 0; y < inAxisQuad.image.height; ++y)
         for (int x = 0; x < inAxisQuad.image.width; ++x) {
             const Color q = inAxisQuad.image.pixel(x, y);
-            if (std::fabs(q.r - background.r) + std::fabs(q.g - background.g) + std::fabs(q.b - background.b) < 0.06f) continue;
+            if (std::fabs(q.r - background.r) + std::fabs(q.g - background.g) + std::fabs(q.b - background.b) < 0.06f)
+                continue;
             ++shown;
             const Color p = inAxis.image.pixel(x, y);
             if (std::fabs(p.r - q.r) > 3.0f / 255.0f || std::fabs(p.g - q.g) > 3.0f / 255.0f ||

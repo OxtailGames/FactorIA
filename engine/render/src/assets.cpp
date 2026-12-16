@@ -1704,8 +1704,8 @@ const SpriteCutShape* Assets::sprite_cut(const std::string& path, const TextureA
     return cut->second.shape.empty() && !cut->second.shape.transparent ? nullptr : &cut->second.shape;
 }
 
-const SpriteCutShape* Assets::sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex, int x,
-                                            int y, int w, int h, int budget, int margin) {
+const SpriteCutShape* Assets::sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                            int x, int y, int w, int h, int budget, int margin) {
     if (entityIndex >= kMaxSpriteCutMemo) return sprite_cut(path, tex, x, y, w, h, budget, margin);
     if (entityIndex >= spriteCutMemo_.size()) spriteCutMemo_.resize(std::size_t(entityIndex) + 1);
     SpriteCutMemo& m = spriteCutMemo_[entityIndex];
