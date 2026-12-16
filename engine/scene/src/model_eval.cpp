@@ -14,6 +14,7 @@
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_sdf.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_strata.h"
 #include "fa/scene/model_tree.h"
 
 namespace fa {
@@ -844,6 +845,12 @@ bool eval_sdf(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& me
     q.noiseFrequency = f(p, "noiseFrequency");
     q.noiseOctaves = i(p, "noiseOctaves");
     q.noiseSeed = i(p, "noiseSeed");
+    if (p.contains("strata")) {
+        q.strata = model_strata_parse(p["strata"]);
+        const std::string axis = p.contains("strataAxis") ? p["strataAxis"].get<std::string>() : "y";
+        q.strataAxis = axis == "x" ? 0 : axis == "z" ? 2 : 1;
+        q.strataDepth = f(p, "strataDepth");
+    }
     if (p.contains("targetTriangles")) q.targetTriangles = static_cast<std::size_t>(i(p, "targetTriangles"));
     if (p.contains("maxError")) q.maxError = f(p, "maxError");
     ModelSdfMeshInfo info;

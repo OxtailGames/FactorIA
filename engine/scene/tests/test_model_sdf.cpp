@@ -620,3 +620,105 @@ TEST_CASE("sdf node: mistakes name the pointer and teach") {
     CHECK(schema["$defs"]["sdf"]["properties"].contains("align"));
     CHECK_FALSE(schema["$defs"]["sdf_sphere"]["properties"].contains("align"));
 }
+
+// ---- strata -----------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+ModelSdfStratum layer(float top, Vec4 color, float hardness, float erosion) {
+    ModelSdfStratum s;
+    s.height = top;
+    s.color = color;
+    s.hardness = hardness;
+    s.erosion = erosion;
+    return s;
+}
+
+// hard (red) below 0, soft (green) from 0 to 0.4, hard (blue) above
+ModelSdfMeshParams strata_params() {
+    ModelSdfMeshParams p;
+    p.cells = 64;
+    p.maxError = 0;
+    p.strata = {layer(0, {1, 0, 0, 1}, 1, 0), layer(0.4f, {0, 1, 0, 1}, 0, 1), layer(0.8f, {0, 0, 1, 1}, 1, 0)};
+    p.strataDepth = 0.15f;
+    return p;
+}
+
+float radius_at(const ModelMesh& m, float y, float band) {
+    float r = 0;
+    for (const Vec3& v : m.positions)
+        if (std::fabs(v.y - y) < band) r = std::max(r, std::sqrt(v.x * v.x + v.z * v.z));
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("sdf strata: the surface is closed, deterministic and bit identical in a second run") {
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.6f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    ModelSdfMeshParams p = strata_params();
+    p.noiseAmplitude = 0.03f;
+    p.noiseOctaves = 2;
+    const ModelMesh a = mesh_of(sdf, p), b = mesh_of(sdf, p);
+    CHECK(model_mesh_stats(a).closed());
+    CHECK(model_mesh_stats(a).triangles > 100);
+    CHECK(same_bits(a, b));
+}
+
+TEST_CASE("sdf strata: a soft layer steps back and leaves a ledge, and each layer has its colour") {
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.6f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    const ModelMesh m = mesh_of(sdf, strata_params());
+    REQUIRE(m.colors.size() == m.positions.size());
+    const float hard = radius_at(m, -0.3f, 0.05f), soft = radius_at(m, 0.2f, 0.05f), top = radius_at(m, 0.6f, 0.05f);
+    CHECK(hard == doctest::Approx(0.6f).epsilon(0.05));
+    CHECK(top == doctest::Approx(0.6f).epsilon(0.05));
+    CHECK(soft < hard - 0.1f);  // worn back by about 0.15: the layer above overhangs it
+    // colours by height
+    for (std::size_t i = 0; i < m.positions.size(); ++i) {
+        const float y = m.positions[i].y;
+        if (y < -0.1f) CHECK(m.colors[i].x > 0.9f);
+        if (y > 0.1f && y < 0.3f) CHECK(m.colors[i].y > 0.9f);
+        if (y > 0.5f && y < 0.7f) CHECK(m.colors[i].z > 0.9f);
+    }
+}
+
+TEST_CASE("sdf strata: model_strata_at is continuous across a boundary and the axis picks the coordinate") {
+    const ModelSdfMeshParams p = strata_params();
+    float last = model_strata_at(p.strata, p.strataDepth, -0.5f).recess;
+    for (float a = -0.5f; a < 1.2f; a += 0.002f) {
+        const float r = model_strata_at(p.strata, p.strataDepth, a).recess;
+        CHECK(std::fabs(r - last) < 0.03f);
+        last = r;
+    }
+    CHECK(model_strata_at(p.strata, p.strataDepth, 0.2f).recess == doctest::Approx(0.15f));
+    CHECK(model_strata_at(p.strata, p.strataDepth, 5.0f).recess == doctest::Approx(0));
+    CHECK(model_strata_at({}, 1, 0).recess == 0);
+}
+
+TEST_CASE("sdf strata: the node reads strata and strataAxis, and mistakes name the pointer") {
+    auto built = build_doc(R"({"format":"factoria.model/1","nodes":[{"op":"sdf","strata":[
+        {"height":-0.2,"color":"#ff0000","hardness":1},{"height":0.2,"color":[0,1,0],"hardness":0,"erosion":1}],
+        "strataDepth":0.1,"children":[{"op":"sdf_ellipsoid","radii":[0.6,0.5,0.6]}]}]})");
+    REQUIRE(built.ok());
+    CHECK(built->stats.closed());
+    CHECK(built->data.colors.size() == built->data.positions.size() / 3 * 4);
+    const char* head =
+        R"({"format":"factoria.model/1","nodes":[{"op":"sdf","children":[{"op":"sdf_sphere"}],"strata":)";
+    auto issues = [&](const std::string& strata) { return issues_of((std::string(head) + strata + "}]}").c_str()); };
+    CHECK(has_issue(issues(R"([{"height":0.5},{"height":0.2}])"), "/nodes/0/strata/1/height", "not above"));
+    CHECK(has_issue(issues(R"([{"hight":0.5}])"), "/nodes/0/strata/0/hight", "unknown"));
+    CHECK(has_issue(issues(R"([{"height":0.5,"hardness":2}])"), "/nodes/0/strata/0/hardness", "outside"));
+    CHECK(has_issue(issues(R"([{"color":"#fff"}])"), "/nodes/0/strata/0/height", "needs"));
+    CHECK(has_issue(issues(R"({"height":1})"), "/nodes/0/strata", "list"));
+    CHECK(has_issue(issues(R"([])"), "/nodes/0/strata", "1 to"));
+    CHECK(model_doc_schema()["$defs"]["sdf"]["properties"].contains("strata"));
+}

@@ -119,6 +119,23 @@ inline constexpr std::size_t kModelSdfMaxCost = 300000000;
 // The most triangles meshing may make before decimation.
 inline constexpr std::size_t kModelSdfMaxRawTriangles = 3000000;
 
+// One layer of rock (the `strata` of an sdf node). `height` is the TOP of the layer along the strata axis, in the sdf's own space;
+// the layers go from the bottom up and the last one extends upwards without end. A soft layer (low hardness) is worn back from the
+// harder ones around it by `erosion * (1 - hardness) * depth`, so the hard layer above it overhangs as a ledge.
+struct ModelSdfStratum {
+    float height = 0;
+    Vec4 color{1, 1, 1, 1};
+    float hardness = 0.5f;  // 0..1: 1 does not wear back at all
+    float erosion = 0.5f;   // 0..1: how much of `depth` a fully soft layer is worn back
+};
+struct ModelStrataSample {
+    float recess = 0;  // metres the surface is worn back here (>= 0)
+    Vec4 color{1, 1, 1, 1};
+};
+// The strata at the coordinate `a` along the axis: a pure function of position (so a mesh stays closed), blended between two layers
+// over a band of a tenth of the thinner one (0.05 m when both are open ended) with a smoothstep. Empty `strata`: no recess, white.
+ModelStrataSample model_strata_at(const std::vector<ModelSdfStratum>& strata, float depth, float a);
+
 struct ModelSdfMeshParams {
     float voxelSize = 0;  // > 0: the size of a sampling cell, metres. 0: `cells` decides.
     int cells = 96;       // cells along the longest side of the shape's bounding box (when voxelSize is 0)
@@ -127,6 +144,11 @@ struct ModelSdfMeshParams {
     float noiseFrequency = 3;  // features per metre
     int noiseOctaves = 1;
     int noiseSeed = 0;
+    // Layers of rock (see ModelSdfStratum): the field is raised by the recess of the layer at the point (the surface moves inward) and
+    // vertex colours come from the layers (multiplying the shapes' colours). `strataAxis` 0 x, 1 y, 2 z; `strataDepth` metres.
+    std::vector<ModelSdfStratum> strata;
+    int strataAxis = 1;
+    float strataDepth = 0.08f;
     // Decimation (model_decimate.h). targetTriangles 0 = no target. maxError < 0: when there is no target, a quarter of the voxel; with a target,
     // no limit. maxError 0 with no target: not decimated. Both: whichever is reached first.
     std::size_t targetTriangles = 0;

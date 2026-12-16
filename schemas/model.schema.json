@@ -15586,6 +15586,73 @@
           "description": "Chooses the noise pattern; change it for another rock.",
           "default": 0
         },
+        "strata": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "height": {
+                    "type": "number"
+                  },
+                  "color": {},
+                  "hardness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "erosion": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Layers of rock, from the bottom up: a list of {\"height\": top of the layer in metres (in the sdf's own space, each higher than the last; the last layer goes on upwards), \"color\": the layer's vertex colour (default white; it multiplies the shapes' colours), \"hardness\": 0 to 1 (default 0.5), \"erosion\": 0 to 1 (default 0.5)}. A soft layer is worn back from the hard ones around it by erosion * (1 - hardness) * `strataDepth`, so the harder layer above it overhangs as a ledge. 1 to 16 layers. Left out: no strata."
+        },
+        "strataAxis": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".",
+          "default": "y"
+        },
+        "strataDepth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 5.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
+          "default": 0.08
+        },
         "children": {
           "type": "array",
           "items": {

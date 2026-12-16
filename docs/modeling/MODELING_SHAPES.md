@@ -377,7 +377,7 @@ the solid into a triangle mesh. The result is an ordinary mesh node: `align` and
 
 | Node | What it is |
 |---|---|
-| `sdf` | The mesh of its children. `quality` or `voxelSize`, `targetTriangles` or `maxError`, and the noise fields. |
+| `sdf` | The mesh of its children. `quality` or `voxelSize`, `targetTriangles` or `maxError`, the noise fields and `strata`. |
 | `sdf_sphere` | `radius`. |
 | `sdf_capsule` | `radius`, `radiusTop` (left out: the same, a capsule; otherwise a round cone), `height` tip to tip, along Y. |
 | `sdf_ellipsoid` | `radii` [x, y, z]. |
@@ -437,6 +437,35 @@ surface moves along its normal by up to about the amplitude. It is for rock, bar
 platform. Normals are the gradient of the whole field, noise included, so the result is smooth without a `shade` node. UV coordinates are a box
 projection, one unit per metre, with vertices split where the projection changes axis.
 
+### Strata
+
+`strata` makes a rock out of layers. It is a list of layers from the bottom up; each is an object with `height` (the top of the layer in
+metres, in the sdf's own space, every top above the one before; the last layer goes on upwards), `color` (default white), `hardness` (0 to 1,
+default 0.5) and `erosion` (0 to 1, default 0.5). `strataAxis` (`y` by default, or `x`, `z`) says which way the layers stack and
+`strataDepth` (metres, default 0.08) how far a fully soft layer is worn back.
+
+A layer is worn back by `erosion * (1 - hardness) * strataDepth`: a soft layer between two hard ones retreats and the hard layer above it
+overhangs as a ledge, the way sandstone weathers. The layer colour goes into the vertex colours (multiplying the colours of the shapes), so a
+material with a white `color` shows the bands. The wear is added to the field as a function of the height alone, with a smooth step over a tenth of the
+thinner layer where two layers meet, so the mesh is as closed and as deterministic as without strata; a 2 to 6 layers rock needs no more cells
+than the same rock without them. The pointer of a problem is the layer's own, for example `/nodes/0/strata/2/height` ("not above the layer before
+it") or `/nodes/0/strata/1/hardnes` (with "did you mean").
+
+### Rocks and rock sets
+
+`rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` writes a family of rocks for a `Foliage`.
+`kinds` are `boulder` (1 to 2.2 m, 1500 triangles, strata), `stone` (0.3 to 0.7 m, 600 triangles, strata) and `gravel` (5 to 15 cm, 160 triangles, the
+`pebbles` texture of `assets.generate_texture`, written once to `<path>/pebbles.png`). Each kind is one kit (an `sdf` of two or three lumps with
+noise): width, height, depth, roughness, noise seed and wear are knobs, and the `count` rocks of the kind are knob values drawn from `seed` with
+the logic of `model.variants` (the same seed, the same rocks). It writes `<path>/<kind>_<n>.model.json`, bakes `<kind>_<n>.glb` and
+`<kind>_<n>.lod1.glb` (the LOD1 name a `Foliage` draws beyond `lodDistance`), with the origin at the middle of the base. The result lists the
+rocks and `meshes`: `[{mesh, weight}]`, the list of a `ScatterRule` (at most 16 rocks in all; weights boulder 1, stone 3, gravel 6 unless `weights`
+says otherwise). `sizes` is `{kind: [min, max]}`, the longest side in metres. The documents are ordinary kits: change a knob or a layer with `model.edit`.
+
+```json
+{"path": "assets/models/rocks", "kinds": ["boulder", "stone", "gravel"], "count": 3, "seed": 5}
+```
+
 ### Examples
 
 Each was checked with `model.info` (all `valid`, `closed` with no boundary or non-manifold edge, no warnings). The numbers are what the
@@ -484,6 +513,28 @@ shapes on the +Z side are written.
       {"op": "sdf_ellipsoid", "id": "base", "radii": [0.8, 0.5, 0.6]},
       {"op": "sdf_ellipsoid", "id": "lump", "radii": [0.5, 0.4, 0.45], "position": [0.3, 0.2, 0.1], "rotation": [0, 30, 0], "smooth": 0.1},
       {"op": "sdf_sphere", "id": "pit", "radius": 0.22, "position": [0.55, 0.15, 0.4], "blend": "subtract", "smooth": 0.08}]}
+  ]
+}
+```
+
+**Rock with strata.** The same kind of shape with four layers: a hard base, a soft band that wears back, a hard cap and a soft top. `strataDepth` 0.12 sets how far the soft band retreats.
+
+```json
+{
+  "format": "factoria.model/1",
+  "doc": "A layered boulder: hard and soft bands, the soft ones worn back under the hard ledges.",
+  "materials": {"stone": {"color": [1, 1, 1, 1], "roughness": 1}},
+  "nodes": [
+    {"op": "sdf", "id": "layered", "align": "bottom", "material": "stone", "part": "rock", "noiseAmplitude": 0.03, "noiseFrequency": 3,
+     "noiseOctaves": 3, "noiseSeed": 4, "targetTriangles": 2500, "strataDepth": 0.12,
+     "strata": [
+       {"height": -0.3, "color": "#8d8374", "hardness": 0.9, "erosion": 0.3},
+       {"height": -0.05, "color": "#6d6558", "hardness": 0.2, "erosion": 0.9},
+       {"height": 0.25, "color": "#a39a88", "hardness": 0.85, "erosion": 0.4},
+       {"height": 0.6, "color": "#7a7164", "hardness": 0.35, "erosion": 0.8}],
+     "children": [
+       {"op": "sdf_ellipsoid", "id": "base", "radii": [0.8, 0.6, 0.7]},
+       {"op": "sdf_ellipsoid", "id": "lump", "radii": [0.5, 0.45, 0.45], "position": [0.3, 0.2, 0.1], "smooth": 0.1}]}
   ]
 }
 ```
