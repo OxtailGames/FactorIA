@@ -66,13 +66,13 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
          "wind and "
          "the biomes file; `rainfall`, `biomes` and `seed` given here replace the document's. `width` and `height` "
          "default "
-         "to the size of the elevation picture (at most 4096 each, 1,048,576 cells in all); the Tilemap does not have "
+         "to the size of the elevation picture (2 to 4096 each, 1,048,576 cells in all); the Tilemap does not have "
          "to "
          "be that size: cells that fall outside it are skipped and counted in `outside`. The elevation is sampled so "
          "that the first and last pixel sit on the edges of the region. `changed` counts every cell whose tile is now "
          "different, which includes the neighbours the retiling touched. Without `biomes` the built-in default set is "
-         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the cell, the "
-         "biome "
+         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the biome, the "
+         "terrain "
          "and the terrains the Tilemap has. Terrains are placed with their first tile and then re-tiled over the whole "
          "map: terrain cells outside the region can be re-tiled too if they touch it.",
          parse_schema(R"json({"type":"object","additionalProperties":false,"required":["entity"],"properties":{
@@ -81,9 +81,9 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
                "elevation":{"type":"string","x-fa-path":"read","description":"Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`."},
                "rainfall":{"type":"string","x-fa-path":"read","description":"Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5."},
                "biomes":{"type":"string","x-fa-path":"read","description":"Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used."},
-               "seed":{"type":"integer","minimum":0,"description":"World seed handed to the map algorithms (replaces the map's). The result is deterministic for a seed."},
-               "width":{"type":"integer","minimum":1,"maximum":4096,"description":"Cells of the region across (default: the width of the elevation picture)."},
-               "height":{"type":"integer","minimum":1,"maximum":4096,"description":"Cells of the region down (default: the height of the elevation picture)."},
+               "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"World seed handed to the map algorithms (replaces the map's). The result is deterministic for a seed."},
+               "width":{"type":"integer","minimum":2,"maximum":4096,"description":"Cells of the region across (default: the width of the elevation picture)."},
+               "height":{"type":"integer","minimum":2,"maximum":4096,"description":"Cells of the region down (default: the height of the elevation picture)."},
                "origin":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"description":"[column, row] of the Tilemap cell that gets the top-left cell of the region. Default [0, 0]."},
                "dryRun":{"type":"boolean","description":"Report what would be written (counts per terrain and biome) and change nothing."}}})json"),
          false, "scene"},
@@ -136,8 +136,8 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
             auto elevation = load_painted_grid(doc.elevation, I.world.import_limits());
             if (!elevation.ok())
                 throw CommandError("invalid_argument", elevation.error().message, elevation.error().hint);
-            const int width = world_map_whole_arg(a, "width", 1, kMaxSide, std::min(elevation->w, kMaxSide));
-            const int height = world_map_whole_arg(a, "height", 1, kMaxSide, std::min(elevation->h, kMaxSide));
+            const int width = world_map_whole_arg(a, "width", 2, kMaxSide, std::min(elevation->w, kMaxSide));
+            const int height = world_map_whole_arg(a, "height", 2, kMaxSide, std::min(elevation->h, kMaxSide));
             if (std::uint64_t(width) * std::uint64_t(height) > kMaxTileEditCells)
                 bad("/width",
                     "the region is " + std::to_string(width) + " x " + std::to_string(height) + " cells, more than " +

@@ -1,5 +1,5 @@
 // Worlds from a painted map (fa/core/world_map.h): the grid, its validation and bilinear sampling, the parameters, the biome
-// classifier, and the placeholder algorithms (callable, deterministic, final shapes).
+// classifier, and the algorithms (detail, rivers, lakes, rain shadow).
 #include <doctest.h>
 
 #include <algorithm>
@@ -721,6 +721,21 @@ TEST_CASE("world map: every algorithm gives the same bits on 0, 1 and many job t
     }
 }
 
+TEST_CASE("world map: refined heights are never below 0, also over a flat sea with erosion") {
+    WorldMapParams p;
+    p.size = 64.0f;
+    p.heightScale = 100.0f;
+    p.seed = 3;
+    p.hydraulic.droplets = 20000;
+    WorldGrid base = make_world_grid(8, 8, 1.0f);
+    for (float& v : base.v) v = 0.0f;  // a flat sea
+    for (int y = 5; y < 8; ++y)
+        for (int x = 5; x < 8; ++x) base.v[std::size_t(y * 8 + x)] = 0.6f;  // with a coast
+    auto land = refine_detail(base, p, 65);
+    REQUIRE(land.ok());
+    for (float v : land->v) CHECK(v >= 0.0f);
+}
+
 TEST_CASE("world map: small grids are pinned bit for bit") {
     WorldMapParams p;
     p.size = 64.0f;
@@ -770,9 +785,15 @@ TEST_CASE("world map: bad input is refused before any work, with a hint") {
     CHECK_FALSE(capped.error().hint.empty());
     WorldMapParams noisy = p;
     noisy.noise.octaves = 16;
+    noisy.noise.dimension = 3;  // the warp costs 3 evaluations per octave
     noisy.noise.warpAmplitude = 10.0f;
     noisy.noise.warpOctaves = 8;
-    CHECK_FALSE(refine_detail(base, noisy, 16385 > kMaxHeightfieldSide ? 8193 : 8193).ok());
+    noisy.erode = false;                               // so that only the noise work can refuse it
+    auto noisyBig = refine_detail(base, noisy, 8000);  // 64M samples (under the grid cap) x 40 evaluations
+    REQUIRE_FALSE(noisyBig.ok());
+    CHECK_MESSAGE(noisyBig.error().message.find(std::to_string(kMaxNoiseFillWork)) != std::string::npos,
+                  noisyBig.error().message);
+    CHECK_FALSE(noisyBig.error().hint.empty());
 
     const WorldGrid none;
     WorldGrid h = hill(16, 1.0f, 10.0f);

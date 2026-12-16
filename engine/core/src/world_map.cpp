@@ -428,6 +428,8 @@ Result<WorldGrid> compute_region(const WorldGrid& base, const WorldMapParams& p,
         std::copy_n(field.begin() +
                         std::ptrdiff_t(std::size_t(rect.y - tw.y + y) * std::size_t(tw.w) + std::size_t(rect.x - tw.x)),
                     std::size_t(rect.w), out.v.begin() + std::ptrdiff_t(std::size_t(y) * std::size_t(rect.w)));
+    for (float& v : out.v)
+        if (!(v > 0.0f)) v = 0.0f;  // the droplet brush can dig below 0 where the land is flat at 0
     return out;
 }
 

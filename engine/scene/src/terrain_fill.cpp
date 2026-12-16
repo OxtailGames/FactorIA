@@ -29,7 +29,8 @@ Result<TerrainFillResult> fill_terrain_region(Tilemap& tm, int col, int row, int
     if (grid.empty())
         return make_error("The tilemap has no cells",
                           "Give the Tilemap a size first (width, height and tiles, e.g. fill `tiles` with -1).");
-    if (!tilemap_cells_ok(tm)) return make_error("The tilemap is too large to edit", "Split the map into smaller ones.");
+    if (!tilemap_cells_ok(tm))
+        return make_error("The tilemap is too large to edit", "Split the map into smaller ones.");
 
     std::vector<std::string> known;
     std::map<std::string, int> indexOf;
@@ -42,9 +43,10 @@ Result<TerrainFillResult> fill_terrain_region(Tilemap& tm, int col, int row, int
         const std::string where = "cell (" + std::to_string(int(i % std::size_t(w))) + ", " +
                                   std::to_string(int(i / std::size_t(w))) + ") of the grid";
         if (known.empty())
-            return make_error("Unknown terrain '" + names[i] + "' at " + where + ": this tilemap has no terrains",
-                              "Add rules to the Tilemap component's \"terrains\" (tilemap.set_terrains, or "
-                              "image.tileset.build writes them), e.g. {\"name\": \"grass\", \"mode\": \"blob47\", \"first\": 0}.");
+            return make_error(
+                "Unknown terrain '" + names[i] + "' at " + where + ": this tilemap has no terrains",
+                "Add rules to the Tilemap component's \"terrains\" (tilemap.set_terrains, or "
+                "image.tileset.build writes them), e.g. {\"name\": \"grass\", \"mode\": \"blob47\", \"first\": 0}.");
         return make_error("Unknown terrain '" + names[i] + "' at " + where, did_you_mean(names[i], known));
     }
 
@@ -77,7 +79,8 @@ Result<TerrainFillResult> fill_terrain_region(Tilemap& tm, int col, int row, int
     for (std::size_t i = 0; i < terrains.size(); ++i)
         if (count[i] > 0) out.perTerrain.push_back({terrains[i].name, count[i]});
     for (const TileCell& cell : changes)
-        out.previous.push_back({cell.col, cell.row, grid.tiles[std::size_t(cell.row) * std::size_t(grid.width) + std::size_t(cell.col)]});
+        out.previous.push_back(
+            {cell.col, cell.row, grid.tiles[std::size_t(cell.row) * std::size_t(grid.width) + std::size_t(cell.col)]});
     if (apply && !changes.empty()) {
         auto written = tilemap_set_cells(tm, TileLayer::Tiles, changes, 0);
         if (!written.ok()) return written.error();

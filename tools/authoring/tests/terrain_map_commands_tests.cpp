@@ -390,3 +390,15 @@ TEST_CASE("terrain.from_map: rivers false and lakes false make neither") {
     CHECK(a["lakes"] == 0);
     CHECK(p.count_prefix("world_map_") == 0);
 }
+
+TEST_CASE("terrain.from_map: a rerun warns about a user entity that shares the prefix of the ones it deletes") {
+    Project p;
+    p.ok("terrain.from_map", kArgs);
+    p.ok("scene.spawn", R"({"id":"world_map_river_mine"})");
+    const Json again = p.ok("terrain.from_map", kArgs);
+    bool warned = false;
+    for (const Json& w : again["warnings"])
+        if (w.get<std::string>().find("world_map_river_mine") != std::string::npos) warned = true;
+    CHECK(warned);
+    CHECK_FALSE(p.e.world().find_by_id("world_map_river_mine"));
+}

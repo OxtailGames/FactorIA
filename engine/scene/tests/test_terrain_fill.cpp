@@ -17,8 +17,8 @@ Tilemap two_terrains(int w, int h) {
     tm.height = h;
     tm.tileSize = {16, 16};
     set_tilemap_grid(tm, w, h, std::vector<int>(std::size_t(w) * std::size_t(h), -1));
-    tm.terrains = Json::parse(
-        R"([{"name":"water","mode":"blob47","first":0},{"name":"grass","mode":"blob47","first":100}])");
+    tm.terrains =
+        Json::parse(R"([{"name":"water","mode":"blob47","first":0},{"name":"grass","mode":"blob47","first":100}])");
     return tm;
 }
 
