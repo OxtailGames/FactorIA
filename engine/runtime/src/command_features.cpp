@@ -28,6 +28,8 @@ constexpr std::array kTable = {
     CommandFeature{"nav.find_path", Feature::Physics3D},
     CommandFeature{"nav.find_paths", Feature::Physics3D},
     CommandFeature{"nav.info", Feature::Physics3D},
+    // spline.connect adds a SplineJunction, a component that draws a 3D mesh.
+    CommandFeature{"spline.connect", Feature::Mesh3D},
     // The fake platform's controls and the services behind them.
     CommandFeature{"platform.", Feature::PlatformServices},
 };

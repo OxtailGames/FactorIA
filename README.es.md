@@ -5,7 +5,7 @@
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés.
 
-> **Esta traducción va por detrás del texto inglés** ([README.md](README.md), al día en la versión 0.64; este texto sigue
+> **Esta traducción va por detrás del texto inglés** ([README.md](README.md), al día en la versión 0.65; este texto sigue
 > en la 0.1). Lo que falta aquí: el estado actual (versión 0.32 y los 11 juegos de ejemplo, no siete), el estado de la
 > firma en «Descarga» (las descargas de Windows no están firmadas todavía), las licencias de terceros (además de MIT, zlib
 > y dominio público hay Apache-2.0, BSL-1.0 y BSD-3-Clause) y la estructura del repositorio con `skills/` y el contenido
@@ -177,6 +177,7 @@ Temas, una página cada uno (en inglés):
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (varios idiomas: tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md), [docs/UI.md](docs/UI.md) (movimiento declarado de la UI).
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas desde un reloj, curvas `*.daycycle.json` por horas, eventos de hora; un viento de escena para follaje, sprites, partículas, pelo y nubes; estados de clima que se mezclan con el día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion, ids de línea, localización, voz y el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas de datos tipadas en `*.table.json`).
+- Splines: [docs/SPLINES.md](docs/SPLINES.md) (curvas por puntos, `SplineFollower` para trenes, plataformas móviles, patrullas y cámaras sobre raíl, `spline.info`, `spline.sample` y `spline.nearest`).
 - Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md)), [docs/NETWORKING.md](docs/NETWORKING.md), [docs/PLATFORM.md](docs/PLATFORM.md), [docs/ANALYTICS.md](docs/ANALYTICS.md).
 
 ### Terminar y publicar un juego

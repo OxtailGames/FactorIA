@@ -64,6 +64,75 @@ These are primitives (they take `align`) that build a surface from a list of poi
   every section: point i of one is joined to point i of the next. `closed` true treats each section as a ring (3 points or more); `smooth` passes a curve through three or more
   sections with `steps` rows between each pair; `cap` closes the first and last section of ring sections.
 
+## Buildings: `building`
+
+A primitive (it takes `align`, which only moves it up or down: the footprint keeps its own x and z) that builds a whole building
+from its outline seen from above: walls of real thickness with the window and door openings cut through them (with reveals), a
+glass pane recessed in every window, a door leaf, window sills, ceilings and a roof. Put the numbers in knobs and the building
+re-evaluates when they change; `model.variants` draws other buildings from them. `building.generate` writes such a document for
+you (below).
+
+```json
+{"op": "building", "id": "house", "footprint": [[0, 0], [10, 0], [10, 6], [0, 6]], "floors": 2, "floorHeight": 3,
+ "roof": "gabled", "roofPitch": 35, "windowSpacing": 2.6, "door": 0, "seed": 4}
+```
+
+- `footprint`: 3 to 64 `[x, z]` points in metres on the ground (y = 0), in order round the building, clockwise or anticlockwise.
+  It must be a simple polygon: an edge that crosses or touches another, a repeated point or a point that doubles back is an error
+  at `/footprint` that names the edges. Edge k runs from point k to point k + 1 (the last to the first), numbered as you wrote the
+  points whatever the direction. Keep points of 180 degrees (a corner that is not one) out: they give thin triangles in the caps.
+- `floors` (1 to 64), `floorHeight` (2.2 to 8 m, floor to floor), `wallThickness` (0.05 to 2 m: too thick for the footprint is an
+  error). The ground floor starts with a 0.2 m slab and 0.2 m of ceiling closes the top storey, so the walls are `floors *
+  floorHeight` high. `floorSlabs: true` adds a 15 cm slab at every upper floor as a separate closed solid.
+- Windows: `windowWidth` (0 for none), `windowHeight`, `sillHeight` above the floor of their storey, `windowSpacing` between centres
+  (at least `windowWidth` + 0.2). On every wall the windows form one group centred on it, with 0.3 m of wall left at each corner; a
+  wall too short for one has none. The window must fit under the ceiling with 0.25 m to spare: `/windowHeight` gives the window's top and the room there is. A window has a sill (part `trim`). `blindChance` (0 to 1) turns that share of the windows into plain wall with only the
+  sill; `seed` picks which ones, from a hash of the seed, the wall and the window, so the same document gives the same building.
+- `door`: the footprint edge with the door on the ground floor (default 0; -1 for none), `doorWidth`, `doorHeight` (it starts on a
+  5 cm threshold). It is centred on the wall; a window that would touch it is left out. A wall too short for the door is an error.
+- `roof`: `flat`, `gabled`, `shed` or `hipped`.
+  - `flat`: a slab at the top of the walls with a `parapet` (height in metres, 0 for none) whose coping is part `trim`.
+  - `gabled`: two slopes of `roofPitch` degrees (1 to 75) meeting at a ridge over the middle of the longer side. The ridge stands
+    `(short side / 2 + roofOverhang) * tan(roofPitch)` above the walls. `roofOverhang` reaches past the walls on every side.
+  - `shed`: one slope of `roofPitch` that falls towards the first of the longest walls and rises `2 * (short side / 2 + roofOverhang)
+    * tan(roofPitch)` across the building.
+  - `hipped`: every wall has its own slope of `roofPitch`; the slopes meet at ridges and hips. It takes ANY footprint (an L, a U, a
+    T, a plus, a polygon with notches): the roof is the straight skeleton of the eave outline (the edges move inwards at one speed;
+    each slope is the region its edge sweeps), so every slope has the same pitch, a corner that points into the building (a reflex
+    corner) makes a valley, and the highest point stands over the widest part of the building. On a rectangle the ridge runs along the
+    longer side; a square is a pyramid. `roofOverhang` moves the eave outline outwards on every side, and is an error when it is large
+    enough to make the outline fold over itself (the message says to lower it or set it to 0). Two edges that face each other and are
+    almost, but not exactly, parallel have no reliable skeleton: the node is refused with a message
+    that names the edge, so make them parallel or clearly apart. The skeleton itself is `straight_skeleton` in
+    `fa/scene/model_modifiers.h`.
+  - Gabled and shed roofs need a rectangle: four square corners, turned any way. Any other footprint (an L, a polygon with more
+    corners) gets a flat roof and a warning in the model's `warnings` that says so and suggests `hipped`. Another kind of roof is one
+    more function (`roof_flat`, `roof_gabled`, `roof_shed`, `roof_hipped` are the four now) in
+    `engine/scene/src/model_building.cpp`, chosen by `BuildingRoof`.
+- Parts and material slots: `wall`, `roof`, `window` (the recessed pane), `door` and `trim`. When the node has a `part`, the slots
+  are named `<part>_wall` and so on. `material` and `color` on the node apply to all of them; `wallMaterial`, `roofMaterial`,
+  `windowMaterial`, `doorMaterial` and `trimMaterial` (keys of `materials`) override one slot.
+- UVs are in metres: a wall runs along its own length and down, a floor or a roof along its slope, so a tiling texture keeps its
+  scale whatever the size of the building.
+- The body (walls, ceilings, a flat roof) is one closed surface, and every pane, the door leaf, sills, floor slabs and a sloped roof
+  are closed solids of their own on or in it (`model.info` reports `closed`). Limits: at most 4096 windows (counting blind ones) and the
+  model's triangle limit; both are errors that say what to change.
+
+`building.generate {"path": "assets/models/house.model.json", "footprint": [[0,0],[10,0],[10,6],[0,6]], "floors": 2, "roof":
+"gabled"}` writes a document with one `building` node and the knobs `floors`, `floorHeight`, `roof`, `roofPitch`, `windowSpacing`
+and `seed` (the node refers to them with `{"$knob": ...}`); the other fields and the five `*Material` keys are put on the node, `materials`
+works as in `model.create`, and it checks and bakes like it. Then `model.variants {"path": ..., "vary": ["floors", "roof", "seed"]}`
+draws a street of different buildings from it.
+
+## Mesh along a spline: `spline`
+
+A primitive that makes what a `SplineMesh` component makes (a profile swept along a curve, a piece repeated along it, or cables) from the
+points and settings it holds, so a model can ship the mesh without the live component. `spline.bake_mesh` writes it from an entity of a
+scene; the fields, the local space and the options are in [Modeling: meshes along a spline](MODELING_SPLINES.md), "Baking".
+
+`building.street` makes the street itself: it takes the lots that `building_lots` lays along a Spline (docs/SPLINES.md, "A street of
+buildings"), draws the variants, writes and bakes one document per variant and puts one entity per lot in the scene.
+
 ## Modifiers
 
 A modifier is a node that takes the mesh of its `children`, changes it and passes the result up, with the node's own transform

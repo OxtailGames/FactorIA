@@ -13,6 +13,7 @@
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_sdf.h"
+#include "fa/scene/model_spline_op.h"
 
 namespace fa {
 
@@ -252,6 +253,135 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
                         "the default material (add entries with these names, or set `material` on the node)",
                         n.pointer, names, source));
     }
+    return true;
+}
+
+bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
+
+// A `spline` node (model_spline_op.h): the kernels of SplineMesh, so the mesh is the one the live component draws. A `repeat` reads its
+// piece from a project file (a .glb/.gltf, or a *.model.json evaluated on its own, at most three levels deep).
+bool build_spline(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    static thread_local int depth = 0;
+    const ModelSplineOp op = model_spline_op_read(n.params);
+    MeshData piece;
+    if (op.mesh.kind == SplineMeshKind::Repeat) {
+        const std::string source = op.mesh.piece;
+        const std::string lower = to_lower(source);
+        if (lower.ends_with(".model.json")) {
+            if (depth >= 3) {
+                fail(eval, n, "the piece '" + source + "' nests model documents more than 3 deep",
+                     "A piece that is itself a spline of a piece of a piece is probably a cycle: bake the inner model "
+                     "to a .glb first.");
+                return false;
+            }
+            auto inner = load_model_doc(source);
+            if (!inner) {
+                fail(eval, n, "/piece: " + inner.error().message, inner.error().hint);
+                return false;
+            }
+            ++depth;
+            auto built = evaluate_model(*inner, eval.options);
+            --depth;
+            if (!built) {
+                fail(eval, n, "the piece '" + source + "' does not evaluate: " + built.error().message,
+                     built.error().hint);
+                return false;
+            }
+            piece = std::move(built->data);
+            for (const std::string& file : built->inputs) eval.inputs.insert(file);
+        } else {
+            auto read = read_gltf_mesh(source, eval.options.importLimits);
+            if (!read) {
+                fail(eval, n, "/piece: " + read.error().message,
+                     read.error().hint.empty() ? "Check the path; the file must be inside the project."
+                                               : read.error().hint);
+                return false;
+            }
+            piece = std::move(read->data);
+        }
+        eval.inputs.insert(fs::normalize(source));
+    }
+    auto made = model_spline_op_mesh(op, op.mesh.kind == SplineMeshKind::Repeat ? &piece : nullptr);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    const MeshData& d = *made;
+    if (d.triangle_count() > kModelMaxTriangles) {
+        fail(eval, n,
+             std::format("the spline would make {} triangles, more than the {} a node may make", d.triangle_count(),
+                         kModelMaxTriangles),
+             "Raise `maxStep` or `step`, shorten the range, or tile a lighter piece.");
+        return false;
+    }
+    const std::size_t verts = d.vertex_count();
+    mesh.positions.resize(verts);
+    mesh.normals.resize(verts);
+    mesh.uvs.resize(verts);
+    for (std::size_t v = 0; v < verts; ++v) {
+        mesh.positions[v] = {d.positions[v * 3], d.positions[v * 3 + 1], d.positions[v * 3 + 2]};
+        mesh.normals[v] = {d.normals[v * 3], d.normals[v * 3 + 1], d.normals[v * 3 + 2]};
+        mesh.uvs[v] = {d.uvs[v * 2], d.uvs[v * 2 + 1]};
+    }
+    mesh.indices = d.indices;
+    mesh.triParts.assign(d.indices.size() / 3, eval.group_of(in));
+    return true;
+}
+
+// A `building` node: the generator's five slots become parts (`wall`, `roof`, `window`, `door`, `trim`; after the node's own part and an
+// underscore when it names one), each with its own material when the node gives one, else the inherited one.
+bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    const Json& p = n.params;
+    ModelBuildingParams q;
+    for (const Json& pt : p["footprint"]) q.footprint.push_back({pt[0].get<float>(), pt[1].get<float>()});
+    q.floors = i(p, "floors");
+    q.floorHeight = f(p, "floorHeight");
+    q.wallThickness = f(p, "wallThickness");
+    const std::string roof = p["roof"].get<std::string>();
+    if (roof == "flat")
+        q.roof = BuildingRoof::Flat;
+    else if (roof == "shed")
+        q.roof = BuildingRoof::Shed;
+    else if (roof == "hipped")
+        q.roof = BuildingRoof::Hipped;
+    else if (roof == "gabled")
+        q.roof = BuildingRoof::Gabled;
+    else {
+        fail(eval, n, "unknown roof '" + roof + "'", "Use \"flat\", \"gabled\", \"shed\" or \"hipped\".");
+        return false;
+    }
+    q.roofPitch = f(p, "roofPitch");
+    q.roofOverhang = f(p, "roofOverhang");
+    q.parapet = f(p, "parapet");
+    q.windowWidth = f(p, "windowWidth");
+    q.windowHeight = f(p, "windowHeight");
+    q.sillHeight = f(p, "sillHeight");
+    q.windowSpacing = f(p, "windowSpacing");
+    q.door = i(p, "door");
+    q.doorWidth = f(p, "doorWidth");
+    q.doorHeight = f(p, "doorHeight");
+    q.blindChance = f(p, "blindChance");
+    q.floorSlabs = p["floorSlabs"].get<bool>();
+    q.seed = i(p, "seed");
+    auto made = model_building(q);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    if (!within_limit(eval, n, "the building", made->mesh.triangle_count(),
+                      "Raise `windowSpacing`, lower `floors` or use a smaller footprint."))
+        return false;
+    for (const std::string& w : made->warnings) eval.out.warnings.push_back(n.pointer + ": " + w);
+    mesh = std::move(made->mesh);
+    std::uint32_t groupOf[kBuildingSlots];
+    for (std::size_t k = 0; k < kBuildingSlots; ++k) {
+        Inherited g = in;
+        g.part = in.part ? *in.part + "_" + kBuildingSlotNames[k] : std::string(kBuildingSlotNames[k]);
+        const std::string key = std::string(kBuildingSlotNames[k]) + "Material";
+        if (p.contains(key)) g.material = p[key].get<std::string>();
+        groupOf[k] = eval.group_of(g);
+    }
+    for (std::uint32_t& part : mesh.triParts) part = groupOf[part];
     return true;
 }
 
@@ -712,6 +842,28 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
             mesh.transform(Mat4::translate({0, -bmax.y, 0}));
     } else if (n.op == "mesh") {
         if (!build_mesh_node(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
+        if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "building") {
+        if (!build_building(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
+        if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "spline") {
+        if (!build_spline(eval, n, in, mesh)) return false;
         if (mesh.empty()) return true;
         Vec3 bmin, bmax;
         mesh.bounds(bmin, bmax);

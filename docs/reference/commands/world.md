@@ -90,6 +90,35 @@ Puts the instances file, Foliage.meshes and Foliage.instances back as they were 
 |---|---|---|---|
 | `entity` | string | yes | Entity id of the Foliage. |
 
+## `terrain.apply_spline` (modifies state)
+
+Since 0.65.0.
+
+Flatten a Terrain under a Spline (a road) or carve a bed into it (a river), with a falloff; optionally paint a layer and clear foliage.
+
+Capabilities: read, state, writeProject
+
+Shapes the heights of a Terrain along the curve of an entity's Spline, non-destructively. Every terrain sample whose distance on the ground to the curve is at most half the width there gets the curve's height (`mode` flatten) or `depth` metres below it (`carve`: never raises the ground); over the next `falloff` metres the height blends back to the original ground (`falloffShape` linear or smooth); farther away nothing changes, bit for bit. The width is the width of the spline's points (Spline.width, points[i].width) unless `width` overrides it. `paintLayer` (0..7) also paints that layer of the splat maps over the band and its falloff (`paintStrength`; the maps are created like terrain.paint does). `clearFoliage` removes the instances of the foliage files (every Foliage entity with an instances file, or the ids of `foliage`) that stand inside the flat band; terrain.remove_spline, or applying again, puts them back. Details: docs.read BIG_WORLDS_TERRAIN, "Terrain under a spline".
+
+The terrain keeps the original samples under every modifier in memory, so editing the Spline (scene.set_component, the editor's gizmos), moving it or moving the terrain re-applies the modifier on the next frame (also while the editor is paused), terrain.remove_spline restores the ground bit for bit, and several splines compose in order of `priority` (ascending), then by entity id, whatever order they were applied in. Only the samples a modifier wrote (its band and falloff) are ever put back: a terrain.sculpt or terrain.paint stroke made elsewhere, even inside the curve's bounding box, stays, while one inside a band is replaced the next time the modifier applies. Applying the same spline again replaces its modifier. The terrain's transform is honoured. The colliders and the renderer follow. The modifiers are session memory, not saved in the scene: a saved terrain holds the shaped samples, and terrain.undo does not know them (remove the modifier instead); a sculpt under a modifier is replaced when the modifier re-applies. `dryRun` counts and writes nothing. A curve (minus depth) outside Terrain.heightOffset .. + heightScale is cut at the end of the range: `clamped` counts those samples and `warnings` says so. Result: {terrain, spline, mode, changedSamples, paintedTexels, clamped, warnings?, foliageRemoved, foliageRestored, rect (sample indices), bounds ([minX, minZ, maxX, maxZ] world), modifiers, created?, saved?, unsaved, dryRun, undo}. Example: terrain.apply_spline {"spline":"road","mode":"flatten","width":8,"falloff":10,"paintLayer":1,"clearFoliage":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `spline` | string | yes | Entity id of the Spline (the road or river centreline). |
+| `terrain` | string | no | Entity id of the Terrain (default: the only Terrain of the scene). |
+| `mode` | string ["flatten","carve"] | no | flatten: the band follows the curve's height (a road). carve: the band is `depth` metres below the curve and never raises the ground (a river bed). Default "flatten". |
+| `width` | number | no | Metres of the flat band. Default (0 or left out): the width of the spline's points. |
+| `falloff` | number | no | Metres of blend back to the original ground on each side of the band. Default 6. |
+| `falloffShape` | string ["linear","smooth"] | no | The curve of the blend: linear, or smooth (flat at both ends). Default "smooth". |
+| `depth` | number | no | carve: metres below the curve's height. Default 1.5. |
+| `paintLayer` | integer | no | Paint this Terrain layer over the band and its falloff (map = layer / 4, channel = layer % 4). Left out: no paint. |
+| `paintStrength` | number | no | How much of the layer a texel on the curve gets (1 = all). Default 1. |
+| `clearFoliage` | boolean | no | Remove the foliage instances inside the flat band (kept in memory; terrain.remove_spline brings them back). Default false. |
+| `foliage` | array | no | With clearFoliage: the ids of the Foliage entities to clear (default: every Foliage with an instances file). |
+| `priority` | integer | no | The modifiers of a terrain apply in ascending priority, then in entity order: the last one wins where bands meet. Default 0. |
+| `dryRun` | boolean | no | Count the samples, texels and instances it would change and write nothing. Default false. |
+| `save` | boolean | no | Also write the changed terrain files now (atomic). Default false. |
+
 ## `terrain.create` (modifies state)
 
 Since 0.35.0.
@@ -186,12 +215,28 @@ Redo the terrain edit the last terrain.undo took back.
 
 Capabilities: read, state, writeProject
 
-Applies the undone edit again. Each terrain keeps the last 64 edits (and at most 256 MB of before/after samples) since the scene loaded; a new edit clears the redo list. Only the data changes: components set by a command (a Terrain.holes or splatMaps path a first edit chose) stay. `save` writes the files afterwards. Result: {undone|redone, undoDepth, redoDepth, unsaved}. Example: terrain.redo {"entity":"ground"}
+Applies the undone edit again. Each terrain keeps the last 64 edits (and at most 256 MB of before/after samples) since the scene loaded; a new edit clears the redo list. Only the data changes: components set by a command (a Terrain.holes or splatMaps path a first edit chose) stay. Spline modifiers (terrain.apply_spline) are not in the history: a `note` says so when the terrain has some. `save` writes the files afterwards. Result: {undone|redone, undoDepth, redoDepth, unsaved, note?}. Example: terrain.redo {"entity":"ground"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | yes | Entity id of the Terrain. |
 | `save` | boolean | no | Also write the changed files now. Default false. |
+
+## `terrain.remove_spline` (modifies state)
+
+Since 0.65.0.
+
+Take a spline's modifier off a Terrain: the ground (and the foliage it cleared) comes back.
+
+Capabilities: read, state, writeProject
+
+Removes the modifier terrain.apply_spline added for `spline`: the heights and the painted splat texels it covered go back to what they were, bit for bit, wherever it wrote them and no other modifier covers them (the others apply again, in order; every other sample, such as a later sculpt outside its band, stays), and the foliage instances it cleared are put back in their files. Result: {terrain, spline, restoredSamples, rect, foliageRestored, modifiers, saved?, unsaved}. A sculpt or paint stroke made inside the band is replaced by the restored ground (and by the next re-apply of any modifier there). The modifiers are in memory: they follow their spline by id when the scene is loaded again, and only reading the terrain's heightmap from disk again drops them. Example: terrain.remove_spline {"spline":"road"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `spline` | string | yes | Entity id of the Spline whose modifier to remove. |
+| `terrain` | string | no | Entity id of the Terrain (default: the only Terrain of the scene). |
+| `save` | boolean | no | Also write the changed terrain files now (atomic). Default false. |
 
 ## `terrain.save` (modifies state)
 
@@ -239,7 +284,7 @@ Undo the last terrain edit of a Terrain (one command's worth of heights, holes a
 
 Capabilities: read, state, writeProject
 
-Puts back the samples the newest sculpt, paint, holes or generate command changed, bit for bit. Each terrain keeps the last 64 edits (and at most 256 MB of before/after samples) since the scene loaded; a new edit clears the redo list. Only the data changes: components set by a command (a Terrain.holes or splatMaps path a first edit chose) stay. `save` writes the files afterwards. Result: {undone|redone, undoDepth, redoDepth, unsaved}. Example: terrain.undo {"entity":"ground"}
+Puts back the samples the newest sculpt, paint, holes or generate command changed, bit for bit. Each terrain keeps the last 64 edits (and at most 256 MB of before/after samples) since the scene loaded; a new edit clears the redo list. Only the data changes: components set by a command (a Terrain.holes or splatMaps path a first edit chose) stay. Spline modifiers (terrain.apply_spline) are not in the history: a `note` says so when the terrain has some. `save` writes the files afterwards. Result: {undone|redone, undoDepth, redoDepth, unsaved, note?}. Example: terrain.undo {"entity":"ground"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

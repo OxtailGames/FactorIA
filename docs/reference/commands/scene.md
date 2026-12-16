@@ -589,6 +589,75 @@ Capabilities: read, state
 | `weight` | number | no | set: the new weight 0..1. add: the amount to add (may be negative). smooth: how far toward the neighbours' average, 0..1 (default 0.5). |
 | `mode` | string ["set","add","smooth"] | no | How the weight is applied. Default "set". |
 
+## `spline.connect` (modifies state)
+
+Since 0.65.0.
+
+Join the ends of 2 to 6 splines at one point and add the junction that fills the gap.
+
+Capabilities: read, state
+
+Moves one end of each named spline (the first or the last point) to one point, creates an entity with a SplineJunction that names them (the engine then builds the rounded surface and cuts every SplineMesh on those splines back, docs/modeling/MODELING_SPLINES.md, "Junctions"). `splines`: a list of ids or names, or of {"spline", "end": "start"|"end"|"auto"}. `end` auto (default) takes the end nearest to `point`; without `point` every end must be named, and the point is the mean of the named ends. A spline end that is more than `maxMove` metres (default 20) from the point is refused, so a wrong name does not drag a road across the map. Result: {junction, point, arms:[{spline, end, moved}]}. Example: spline.connect {"splines": [{"spline": "north", "end": "end"}, {"spline": "east", "end": "start"}, "south"], "point": [0, 0, 0], "cornerRadius": 3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `splines` | array | yes | 2 to 6 roads: ids or names of entities with a Spline, or {"spline": id, "end": "start"\|"end"\|"auto"}. |
+| `point` | array | no | [x, y, z] world position of the junction. Default: the mean of the named ends (every end must then be named). |
+| `maxMove` | number | no | The farthest, in metres, an end may be moved. Default 20. |
+| `cornerRadius` | number | no | Radius of the rounded corners, metres. Default 2. |
+| `id` | string | no | Id of the junction entity. Default: Junction, Junction2, ... |
+
+## `spline.info`
+
+Since 0.65.0.
+
+The length, shape and bounds of the Spline on an entity.
+
+Capabilities: read
+
+Returns {entity, length, closed, space ("3d" or "2d"), points (how many are used), bounds {min, max}} for the Spline component of `entity`. `length` is in the spline's own metres (a scaled entity is longer or shorter in the world); `bounds` is the box around the centreline, in `space` "local" (default) or "world" (the box of the world-space curve's corners: a rotated spline gets a looser box). Use it before spline.sample to know the range of `distance`. Example: spline.info {"entity":"road"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id (or name) of the entity that has the Spline. |
+| `space` | string ["local","world"] | no | The space of bounds. Default "local". |
+
+## `spline.nearest`
+
+Since 0.65.0.
+
+The point of a Spline nearest to a point.
+
+Capabilities: read
+
+Returns {entity, distance, position, squaredDistance} for the point of the curve nearest to `point` ([x, y, z], or [x, y] with z = 0; a 2d spline ignores z): `distance` along the curve, `position` on it and the squared metres between them, all in `space` "local" (default) or "world" (the point is given in the world and the Transform of the entity applied; `distance` stays in the spline's own metres). `from` and `to` (distances) look only at that part of the curve. Cheap: about log(table) steps, so call it per texel or per frame. Example: spline.nearest {"entity":"road","point":[3,0,4],"space":"world"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id (or name) of the entity that has the Spline. |
+| `point` | array | yes | The query point [x, y, z]. |
+| `space` | string ["local","world"] | no | The space of point and results. Default "local". |
+| `from` | number | no | Look only at the curve from this distance on (metres). |
+| `to` | number | no | Look only at the curve up to this distance (metres). |
+
+## `spline.sample`
+
+Since 0.65.0.
+
+Places and frames along a Spline: by distance, a list of distances, or every `step` metres.
+
+Capabilities: read
+
+Give exactly one of `distance` (a number), `distances` (a list) or `step` (metres between samples, from 0 to the end). Returns {entity, length, closed, space, samples: [{distance, position, tangent, up, right, roll, width}]}: the place, the unit direction of travel, the frame (`up` has the roll of the points applied, `right` is cross(tangent, up); in a 2d spline `up` is +Z) and the width there. A distance past the end of an open spline clamps to it, on a closed one wraps. `space` "local" (default) is the spline's own space; "world" applies the entity's Transform (the distance stays in the spline's own metres). At most 5000 samples a call. Errors name the entity that has no Spline. Example: spline.sample {"entity":"road","distance":12.5,"space":"world"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id (or name) of the entity that has the Spline. |
+| `distance` | number | no | One distance along the curve, metres. |
+| `distances` | array | no | Several distances, metres. |
+| `step` | number | no | Samples every step metres from 0 (an open curve also at its end). |
+| `space` | string ["local","world"] | no | The space of the results. Default "local". |
+
 ## `tilemap.apply_rules` (modifies state)
 
 Since 0.56.0.

@@ -86,6 +86,10 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 - [Footprints](components/scene.md#footprints): Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/OUTDOORS.md, "Footprints"). _Since 0.64.0._
 - [SceneSettings](components/scene.md#scenesettings): Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
+- [Spline](components/scene.md#spline): A curve through points, in the entity's local space (so the entity's Transform moves, turns and scales the whole curve). _Since 0.65.0._
+- [SplineFollower](components/scene.md#splinefollower): Moves its own entity along the curve of a Spline (another entity's `spline`), `speed` metres per second, until the end (`once`), round again (`loop`) or back and forth (`pingPong`). _Since 0.65.0._
+- [SplineJunction](components/scene.md#splinejunction): Where 2 to 6 roads (Splines with a SplineMesh) meet: a filled surface with rounded corners that joins the road edges, and the roads stop short of it so the meshes meet edge to edge, without a gap or an overlap. _Since 0.65.0._
+- [SplineMesh](components/scene.md#splinemesh): A mesh that follows a Spline: a road, a path, a rail, a wall, a fence, a pipe (kind "extrude": a cross-section swept along the curve), a model repeated along it (kind "repeat": fence posts, a rail piece, lamps) or hanging cables (kind "cable": wires between poles). _Since 0.65.0._
 - [TimeOfDay](components/scene.md#timeofday): The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). _Since 0.64.0._
 - [Weather](components/scene.md#weather): The weather of the scene (docs/OUTDOORS.md, "Weather"): blends weather STATES (the built-in clear, cloudy, rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. _Since 0.64.0._
 
@@ -268,6 +272,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.edit`](commands/assets.md#audioedit-modifies-state): Add, change, remove or move one step of an audio document (or change its source, seed or output), then bake it. _Since 0.16.0._
 - [`audio.info`](commands/assets.md#audioinfo): Check an audio document and say what its chain renders to; with no arguments, list the step types and their fields. _Since 0.16.0._
 - [`audio.render`](commands/assets.md#audiorender-modifies-state): Render an audio document in memory: measurements, what each step did, and a waveform/spectrogram picture. Writes no sound. _Since 0.16.0._
+- [`building.generate`](commands/assets.md#buildinggenerate-modifies-state): Write a model document with one building built from a footprint (walls with windows and a door, floors, a roof) and bake it to a .glb. _Since 0.65.0._
+- [`building.street`](commands/assets.md#buildingstreet-modifies-state): Line a Spline (a road) with buildings: lots on one or both sides, a building model per variant, one entity per lot under a parent entity of the scene file. _Since 0.65.0._
 - [`dialogue.add_node`](commands/assets.md#dialogueadd_node-modifies-state): Add a node to a dialogue file, after another node or at the end. _Since 0.57.0._
 - [`dialogue.check`](commands/assets.md#dialoguecheck): Read dialogue files and list every problem, with file, line, column, code, message and fix. _Since 0.57.0._
 - [`dialogue.cover`](commands/assets.md#dialoguecover): Which dialogue lines a play session showed and which it never did. _Since 0.57.0._
@@ -404,6 +410,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin3d.preview`](commands/assets.md#skin3dpreview-modifies-state): Draw the skin weights of a rig: a heat map of one bone or one colour per bone, and optionally the model bent at a bone to see how the skin deforms; returns the PNG. _Since 0.16.0._
 - [`skin3d.set`](commands/assets.md#skin3dset-modifies-state): Give a bone an exact weight on the vertices of a part or a selection; the other bones share the rest. _Since 0.16.0._
 - [`skin3d.smooth`](commands/assets.md#skin3dsmooth-modifies-state): Smooth the weights over the surface on the vertices of a part or a selection, to soften a crease at a joint. _Since 0.16.0._
+- [`spline.bake_mesh`](commands/assets.md#splinebake_mesh-modifies-state): Bake the SplineMesh of an entity of a scene file into a model document and a .glb (with LODs), and optionally make the entity draw it. _Since 0.65.0._
 - [`sprite.generate`](commands/assets.md#spritegenerate-modifies-state): Draw a procedural pixel-art sprite (creature, fish, ship, plant, face or creature_parts) from a seed, or 2..16 variants on a review sheet to choose from; creature_parts writes a folder with one picture per bone of a 2D rig template. _Since 0.63.0._
 - [`sprite.generators`](commands/assets.md#spritegenerators): List the procedural sprite generators (creature, fish, ship, plant, face, creature_parts) with the parameters of each: type, range, default and what it does. _Since 0.63.0._
 - [`sprite.restore`](commands/assets.md#spriterestore-modifies-state): Put a picture back as sprite.generate found it: the previous file, or no file. This is sprite.generate's undo. _Since 0.63.0._
@@ -767,6 +774,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
 - [`skin.bind`](commands/scene.md#skinbind-modifies-state): Skin a Sprite to bones: add the SpriteSkin, name its bones and bind it at the pose they have now. _Since 0.7.0._
 - [`skin.set_weights`](commands/scene.md#skinset_weights-modifies-state): Paint the bone weights of chosen vertices: set, add or smooth. _Since 0.7.0._
+- [`spline.connect`](commands/scene.md#splineconnect-modifies-state): Join the ends of 2 to 6 splines at one point and add the junction that fills the gap. _Since 0.65.0._
+- [`spline.info`](commands/scene.md#splineinfo): The length, shape and bounds of the Spline on an entity. _Since 0.65.0._
+- [`spline.nearest`](commands/scene.md#splinenearest): The point of a Spline nearest to a point. _Since 0.65.0._
+- [`spline.sample`](commands/scene.md#splinesample): Places and frames along a Spline: by distance, a list of distances, or every `step` metres. _Since 0.65.0._
 - [`tilemap.apply_rules`](commands/scene.md#tilemapapply_rules-modifies-state): Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle. _Since 0.56.0._
 - [`tilemap.cell_at`](commands/scene.md#tilemapcell_at): The cell of a Tilemap under a world point (orthogonal squares or isometric diamonds). _Since 0.3.0._
 - [`tilemap.cell_to_world`](commands/scene.md#tilemapcell_to_world): The world position of the centre of a Tilemap cell (orthogonal squares or isometric diamonds). _Since 0.3.0._
@@ -845,11 +856,13 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`foliage.redo`](commands/world.md#foliageredo-modifies-state): Redo the foliage edit the last foliage.undo took back. _Since 0.35.0._
 - [`foliage.scatter`](commands/world.md#foliagescatter-modifies-state): Fill a Foliage's instances by a ScatterRule over a terrain, deterministically. _Since 0.35.0._
 - [`foliage.undo`](commands/world.md#foliageundo-modifies-state): Undo the last foliage.scatter, foliage.paint or foliage.clear of a Foliage. _Since 0.35.0._
+- [`terrain.apply_spline`](commands/world.md#terrainapply_spline-modifies-state): Flatten a Terrain under a Spline (a road) or carve a bed into it (a river), with a falloff; optionally paint a layer and clear foliage. _Since 0.65.0._
 - [`terrain.create`](commands/world.md#terraincreate-modifies-state): Create a Terrain entity with a new flat 16-bit heightmap file, or one that imports a heightmap. _Since 0.35.0._
 - [`terrain.generate`](commands/world.md#terraingenerate-modifies-state): Fill a Terrain's heightmap with seeded procedural noise and optional erosion (one undo step). _Since 0.35.0._
 - [`terrain.holes`](commands/world.md#terrainholes-modifies-state): Cut or fill holes (caves, tunnels) in a Terrain with a circle brush (live, one undo step). _Since 0.35.0._
 - [`terrain.paint`](commands/world.md#terrainpaint-modifies-state): Paint a material layer of a Terrain with a brush (splat maps, live, one undo step). _Since 0.35.0._
 - [`terrain.redo`](commands/world.md#terrainredo-modifies-state): Redo the terrain edit the last terrain.undo took back. _Since 0.35.0._
+- [`terrain.remove_spline`](commands/world.md#terrainremove_spline-modifies-state): Take a spline's modifier off a Terrain: the ground (and the foliage it cleared) comes back. _Since 0.65.0._
 - [`terrain.save`](commands/world.md#terrainsave-modifies-state): Write the edited files of one Terrain, or of every Terrain, to the project. _Since 0.35.0._
 - [`terrain.sculpt`](commands/world.md#terrainsculpt-modifies-state): Raise, lower, smooth or flatten the heights of a Terrain with a brush (live, one undo step). _Since 0.35.0._
 - [`terrain.undo`](commands/world.md#terrainundo-modifies-state): Undo the last terrain edit of a Terrain (one command's worth of heights, holes and splat maps). _Since 0.35.0._

@@ -12,6 +12,7 @@
 // its output size BEFORE building it, so a typo (count 100000) fails at once instead of eating memory.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -209,5 +210,126 @@ struct ModelLoftParams {
     float creaseAngle = 50;
 };
 Result<ModelMesh> model_loft(const ModelLoftParams& p);
+
+// ---- buildings ---------------------------------------------------------------------------------------------------------------
+
+inline constexpr int kBuildingMaxFootprint = 64;  // points of a footprint
+inline constexpr int kBuildingMaxFloors = 64;
+inline constexpr int kBuildingMaxWindows = 4096;  // windows (blind ones included) of one building
+// The submesh slots of a building: ModelMesh::triParts of its result holds one of these indices.
+enum class BuildingSlot : std::uint32_t { Wall = 0, Roof, Window, Door, Trim };
+inline constexpr const char* kBuildingSlotNames[] = {"wall", "roof", "window", "door", "trim"};
+inline constexpr std::size_t kBuildingSlots = 5;
+
+enum class BuildingRoof { Flat, Gabled, Shed, Hipped };
+
+struct ModelBuildingParams {
+    std::vector<Vec2> footprint;  // [x, z] in metres, a simple polygon, any winding
+    int floors = 2;
+    float floorHeight = 3;
+    float wallThickness = 0.3f;
+    BuildingRoof roof = BuildingRoof::Gabled;
+    float roofPitch = 30;       // degrees; gabled, shed and hipped
+    float roofOverhang = 0.4f;  // metres past the walls; gabled, shed and hipped
+    float parapet = 0.3f;       // metres above the flat roof
+    float windowWidth = 1.2f;   // 0: no windows
+    float windowHeight = 1.4f;
+    float sillHeight = 0.9f;     // above the floor of the storey
+    float windowSpacing = 2.4f;  // centre to centre
+    int door = 0;  // the footprint edge (point `door` to point `door + 1`) with the door on the ground floor; -1 none
+    float doorWidth = 1.0f;
+    float doorHeight = 2.1f;
+    float blindChance = 0.1f;  // share of the windows left as plain wall (with their sill)
+    bool floorSlabs = false;   // a slab inside at every upper floor
+    int seed = 1;
+};
+struct ModelBuildingResult {
+    ModelMesh mesh;  // triParts = BuildingSlot
+    std::vector<std::string> warnings;
+    int windows = 0, blindWindows = 0, doors = 0;  // counted over every wall and floor
+    float wallHeight = 0;                          // floors * floorHeight
+    BuildingRoof roof =
+        BuildingRoof::Flat;  // the roof really built (a gabled or shed roof on a footprint that is not a
+                             // rectangle falls back to flat, with a warning; a hipped roof is built on any footprint)
+};
+// What is wrong with a footprint (fewer than 3 or more than kBuildingMaxFootprint points, two points in the same place, no area, edges
+// that cross or touch): the message and the fix, or an empty message when it is a simple polygon.
+Error model_building_footprint_problem(const std::vector<Vec2>& footprint);
+// Walls with window and door openings (reveals through the wall thickness), a recessed glass pane per window, a door leaf, and a flat,
+// gabled, shed or hipped roof, from a footprint. Deterministic: the same parameters give the same bytes. Errors (wall thickness too large for
+// the footprint, a door wall too short...) teach the fix.
+Result<ModelBuildingResult> model_building(const ModelBuildingParams& p);
+
+// ---- straight skeleton (the hipped roof) ----------------------------------------------------------------------------------------
+
+struct SkeletonNode {
+    double x = 0, y = 0;  // the polygon's plane
+    double t =
+        0;  // time: the distance the edges moved to get here (0 for a corner of the polygon); a roof's height is t * tan(pitch)
+};
+// The straight skeleton of a simple polygon: the edges move inwards at one speed, and the places where the moving outline changes (an edge
+// vanishes, a reflex corner cuts an edge) are the nodes. `faces[i]` is the region the edge i sweeps: node indexes counter-clockwise, the
+// first two are the edge's own corners (node i, node i + 1), the rest are the skeleton nodes on its far side. Nodes 0 .. n - 1 are the
+// polygon's corners. Every face is planar when lifted by `t`, with the slope of all of them equal; every arc is shared by two faces.
+struct StraightSkeleton {
+    std::vector<SkeletonNode> nodes;
+    std::vector<std::vector<int>> faces;
+};
+// `polygon` must be simple and counter-clockwise (positive area in (x, y)); corners on a straight line and any number of events at the same
+// time are fine. An outline it cannot resolve (edges folding onto each other, more than 8n + 32 events) is an error that says so.
+Result<StraightSkeleton> straight_skeleton(const std::vector<Vec2>& polygon);
+
+// ---- lots along a road (building.street) -----------------------------------------------------------------------------------------
+
+struct SplineCurve;  // fa/scene/spline.h
+
+enum class BuildingLotSide : std::int32_t { Left, Right, Both };
+
+inline constexpr int kBuildingLotsMax =
+    2000;  // at most this many lots from one call (more is an error that says to widen the lots)
+
+struct BuildingLotParams {
+    BuildingLotSide side = BuildingLotSide::
+        Both;                // looking along the curve's direction: Right is the side `SplineSample::right` points to
+    float lotWidth = 12.0f;  // metres along the road (> 0)
+    float lotDepth = 16.0f;  // metres away from the road (> 0)
+    float setback = 2.0f;    // metres between the road's edge (the centre line plus half the width there) and the lot
+    float gap = 1.0f;        // metres between two lots along the road (>= 0)
+    float minLength =
+        0.0f;  // 0 = off; else the stretch left at the end of the curve gets one narrower lot when it is at least this long
+    std::uint32_t seed = 1;  // every lot's own `seed` comes from it and the lot's place
+};
+
+// One lot: a rectangle on the ground (the x, z plane of the spline's space; the curve's height is kept in `position.y`).
+struct BuildingLot {
+    Vec3 position{};  // the centre of the rectangle, at the height of the curve beside it
+    float yaw =
+        0.0f;  // degrees about +Y (Mat4::rotate_y_deg): the lot's local +Z points at the road, local +X runs along the road's side
+    float width = 0.0f;  // metres along the road (lotWidth, or less for the last lot of minLength)
+    float depth = 0.0f;  // metres away from the road
+    Vec2 corners
+        [4];  // (x, z) of the corners in the spline's space, positive area in (x, z) like a footprint: back -X, back +X, front +X,
+    // front -X of the lot's own frame, so the edge from corner 2 to corner 3 is the one that faces the road
+    BuildingLotSide side = BuildingLotSide::Right;  // Left or Right, never Both
+    int index = 0;           // the lot's number along its side, from 0 (counting the ones that were skipped)
+    float distance = 0.0f;   // metres along the curve of the lot's centre
+    std::uint32_t seed = 0;  // a number of its own: the same for the same params and curve
+};
+
+struct BuildingLots {
+    std::vector<BuildingLot> lots;  // left side first, each side in the curve's direction
+    int skippedOverlap = 0;         // lots left out because they overlapped a lot placed before (the inside of a bend)
+    int skippedRoad = 0;            // lots left out because a corner came nearer to the road than its edge
+    int skippedVertical = 0;        // lots left out where the curve runs straight up or down (no side on the ground)
+};
+
+// Lots along both or one side of `curve`. Cell i of a side spans [i * (lotWidth + gap), (i + 1) * (lotWidth + gap)) metres of the curve
+// and holds a lot of lotWidth centred in it, so a curve of length L has floor(L / (lotWidth + gap)) lots per side (a closed curve: the
+// same, over its whole length). The lot's rectangle lies across the curve at its centre (the tangent seen from above), `setback` metres
+// beyond the road's edge (half the widest width of the curve under the lot). A lot is left out when one of its corners is nearer to
+// the curve than half the road's width there, or when it overlaps a lot placed before it (sides in the order left then right, along
+// the curve): so on the inside of a tight bend the first lot stays and the ones it covers go. Deterministic. A 2D curve is an error
+// (lots are on the ground). Errors: sizes not > 0, a gap below 0, more than kBuildingLotsMax lots.
+Result<BuildingLots> building_lots(const SplineCurve& curve, const BuildingLotParams& params);
 
 }  // namespace fa

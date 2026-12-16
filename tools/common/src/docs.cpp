@@ -234,6 +234,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Outdoors: TimeOfDay (sun, moon, stars, events), *.daycycle.json, the 2D day, wind, and Weather (rain, "
          "snow...).",
          aud({kGameAi})},
+        {"splines", "Splines: the Spline component, SplineFollower (trains, platforms, patrols) and spline.* commands.",
+         aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
         {"editor-assistant", "Editor pages: the AI Assistant panel and the Sharing feedback window.",
          aud({kUser, kEngineDev})},
@@ -317,6 +319,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"modeling-shapes", "3D models: primitives, profile shapes, modifiers and sdf.", aud({kGameAi})},
         {"modeling-editing", "3D models: selections and edits, UVs, parts, materials and texturing.", aud({kGameAi})},
         {"modeling-game", "3D models: game-ready models, preview and check, cleaning an imported mesh.",
+         aud({kGameAi})},
+        {"modeling-splines", "3D models: roads, rails, walls, fences, pipes and cables along a Spline (SplineMesh).",
          aud({kGameAi})},
         {"music", "Music as data: song documents (*.song.json), stems and playback.", aud({kGameAi})},
         {"music-songs",

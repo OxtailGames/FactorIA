@@ -30,6 +30,7 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
+#include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
@@ -580,6 +581,8 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
+    splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
+    splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();
@@ -739,6 +742,8 @@ void Engine::Impl::settle_visuals(bool stepped) {
     // The layers of a CharacterAppearance take the frame the animators just settled; once per frame the kit and the recoloured
     // pictures are looked at again.
     update_character_appearance(world, &characterAppearance, true);
+    update_spline_meshes(world, splineMeshes,
+                         cfg.editorMode && paused);  // the meshes along splines follow an edit at once
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
@@ -938,6 +943,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
+    terrain_splines_refresh(
+        world);  // a Spline that shapes a Terrain moved or changed: its modifier applies again (M110)
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
     // "reduce motion" for the actions that start this frame (fa/scene/feel.h).
     feel_begin_frame(world, dt, scripts.system_reduce_motion());
@@ -948,6 +955,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
+        update_spline_meshes(world, splineMeshes,
+                             false);  // a SplineMesh edited since the last step: its mesh and colliders now
         {
             ProfSystemScope prof(ProfSystem::Physics);
             physics.sync(world);  // entities spawned since the last step get bodies before scripts query physics
@@ -964,6 +973,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
+            // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
+            update_spline_followers(world, splines, fixedDt * scale);
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 physics.step(world, float(fixedDt * scale));
@@ -1922,6 +1933,8 @@ void Engine::frame(double dt) {
         jobs::run_main_thread_tasks();
         I.audio.service();  // the sounds a paused game (or the editor) still plays keep their streams decoded
         I.world.interp().clear_poses();  // a paused game (and the editor's pause / step) shows the real pose
+        terrain_splines_refresh(
+            I.world);  // the editor edits splines and terrains while paused: the ground follows them
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;

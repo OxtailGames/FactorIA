@@ -259,6 +259,13 @@ Not here yet: panning or zooming the view independently of the game camera, a lo
 axis switch. With several entities selected the gizmo moves, rotates or scales all of them about the primary
 ([Selecting things](#selecting-things)).
 
+**Who owns the viewport's clicks.** The transform gizmos are the default. A tool that owns the clicks while it is on takes
+them from the gizmos (the handles are hidden and cannot be grabbed meanwhile): the bone tools, then the terrain, foliage and
+tilemap brushes, then the **spline tool** (View > Spline tool, [panel](editor/EDITOR_PANELS_WORLD.md#spline-tool)). The spline tool
+is on while its panel is open, "Edit points in the viewport" is ticked and the selected entity has a `Spline`; **P** turns it
+off and on with the mouse over the viewport, and **W, E, R or Q** turn it off so the gizmos move the whole entity (the same
+key then sets the gizmo mode). With nothing selected, or an entity with no `Spline`, the gizmos work as always.
+
 ## Hierarchy and Inspector
 
 Hand editing uses the commands the AI uses (`scene.set_component`, `scene.set_parent`, `scene.spawn`, `scene.destroy`...), so
@@ -325,6 +332,8 @@ Undo step).
 ## Selecting things
 
 Clicking in the viewport selects the entity under the cursor; the selection is how you point at something ("make this one bigger").
+An entity with a `Spline` has no mesh to hit, so a click within about 7 screen pixels of its curve selects it (in 3D a mesh in
+front of the curve keeps the click; in 2D the curve wins over the sprites under it).
 
 Inside the editor the selection is a set (`tools/editor/src/selection.h`): an ordered list of entity ids (the `World::id_of` strings,
 so it survives an undo or a scene load) and one primary, the id selected last. `Editor::selected()` and `selected_id()` are the

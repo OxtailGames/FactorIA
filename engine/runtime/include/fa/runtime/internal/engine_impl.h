@@ -27,6 +27,8 @@
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
+#include "fa/runtime/spline_follower.h"
+#include "fa/runtime/spline_mesh_system.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
@@ -187,6 +189,8 @@ struct Engine::Impl {
     CharacterAppearanceCache characterAppearance{&characterTextures};
     FootprintCache footprints{
         &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
+    SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
+    SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer
@@ -454,6 +458,8 @@ void register_terrain_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // terrain_commands.cpp: tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+void register_spline_commands(Engine& engine,
+                              Engine::Impl& impl);  // spline_commands.cpp: spline.info, spline.sample, spline.nearest
 void register_tilemap_edit_commands(
     Engine& engine,
     Engine::Impl& impl);  // tilemap_edit_commands.cpp: tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
@@ -488,8 +494,9 @@ void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
 void register_timeofday_commands(Engine& engine,
-                                 Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
-void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
+                                 Engine::Impl& impl);                      // timeofday_commands.cpp: timeofday.evaluate
+void register_weather_commands(Engine& engine, Engine::Impl& impl);        // weather_commands.cpp: weather.covered
+void register_spline_connect_command(Engine& engine, Engine::Impl& impl);  // spline_connect_command.cpp: spline.connect
 void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost

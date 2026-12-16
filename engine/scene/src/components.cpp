@@ -14,6 +14,9 @@
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/footprints.h"
+#include "fa/scene/spline.h"
+#include "fa/scene/spline_junction.h"
+#include "fa/scene/spline_mesh.h"
 #include "fa/scene/weather.h"
 
 namespace fa {
@@ -5533,6 +5536,11 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_puppet2d_components(r);              // fa/scene/puppet2d.h (M106)
     register_character_appearance_components(r);  // fa/scene/character_appearance.h (M106.4)
     register_footprints_components(r);            // fa/scene/footprints.h (M109)
+    register_spline_components(r);                // fa/scene/spline.h (M110)
+    if (feature_on(fs, Feature::Mesh3D))
+        register_spline_mesh_components(r);  // fa/scene/spline_mesh.h (M110): a mesh needs Mesh3D
+    if (feature_on(fs, Feature::Mesh3D))
+        register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
