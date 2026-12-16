@@ -59,8 +59,10 @@ Color frame_colour(int i, int j) {
 
 // Writes assets/imp/<name>.impostor.json and its two pictures: 3 x 3 frames of 16 pixels, each one colour inside a disc of half the frame
 // (transparent around it), radius 1 around the origin. Returns the project path of the json.
+// `cutBudget` > 0 adds the polygons of the frames (impostor_frame_polygon) to the json, as model.bake_impostor does; the colours repeat every 3
+// frames so a bigger atlas still has 8-bit colours.
 std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMode::Octahedral, int views = 3,
-                        int frame = 16) {
+                        int frame = 16, int cutBudget = 0) {
     Gfx& g = gfx();
     std::filesystem::create_directories(g.projectDir / "assets" / "imp");
     ImpostorAtlas a;
@@ -81,7 +83,7 @@ std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMod
             const std::size_t at = (std::size_t(y) * std::size_t(side) + std::size_t(x)) * 4;
             const float fx = float(x % frame) + 0.5f - float(frame) * 0.5f,
                         fy = float(y % frame) + 0.5f - float(frame) * 0.5f;
-            const Color c = frame_colour(x / frame, y / frame);
+            const Color c = frame_colour((x / frame) % 3, (y / frame) % 3);
             const bool inside = std::sqrt(fx * fx + fy * fy) < float(frame) * 0.25f;
             albedo.rgba[at] = std::uint8_t(std::lround(c.r * 255.0f));
             albedo.rgba[at + 1] = std::uint8_t(std::lround(c.g * 255.0f));
@@ -92,6 +94,12 @@ std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMod
             normal.rgba[at + 2] = 128;
             normal.rgba[at + 3] = 255;
         }
+    if (cutBudget > 0) {
+        a.cutBudget = cutBudget;
+        for (int j = 0; j < views; ++j)
+            for (int i = 0; i < views; ++i)
+                a.cut.push_back(impostor_frame_polygon(albedo.rgba.data(), side, frame, i, j, cutBudget));
+    }
     for (auto [img, path] : {std::pair<const Image*, std::string>{&albedo, a.albedo}, {&normal, a.normal}}) {
         const auto png = encode_png(*img);
         REQUIRE(
@@ -513,5 +521,112 @@ TEST_CASE("impostor render: the proxy fades in over the child's card with one cr
     CHECK(g.renderer.stats().hlodProxies == 1);
     CHECK(g.renderer.stats().impostors == 0);
     CHECK(g.renderer.stats().meshes == 1);
+    g.renderer.clear_asset_cache();
+}
+
+// ---- the cards cut to the silhouette (M111.4b) ----
+
+namespace {
+
+// A hemi atlas of 9 x 9 frames of 128 pixels: the grid is fine enough for a cut card and the frame big enough for its filtering margin.
+constexpr int kCutViews = 9, kCutFrame = 128;
+
+// The camera at `from` looking at the origin (no roll) and the tree at the origin; returns the image and the triangles drawn.
+struct CutShot {
+    Image image;
+    int triangles = 0, impostors = 0;
+};
+CutShot cut_shot(const std::string& atlas, Vec3 from, float roll = 0.0f, Vec3 scale = {1, 1, 1}) {
+    Gfx& g = gfx();
+    World w;
+    // looking down is a negative rotation about x (a camera above the tree has -90)
+    const float pitch = -std::atan2(from.y, std::sqrt(from.x * from.x + from.z * from.z)) * 57.29578f;
+    add_camera(w, from, {pitch, 0, roll});
+    Entity e = add_tree(w, {0, 0, 0}, atlas, 10.0f);
+    w.get<Transform>(e)->scale = scale;
+    CutShot out;
+    out.image = g.render(w);
+    out.triangles = g.renderer.stats().triangles;
+    out.impostors = g.renderer.stats().impostors;
+    return out;
+}
+
+// Pixels whose colour differs between two pictures by more than `tol` (of 1) in any channel.
+int differing(const Image& a, const Image& b, float tol) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            if (std::fabs(p.r - q.r) > tol || std::fabs(p.g - q.g) > tol || std::fabs(p.b - q.b) > tol) ++n;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("impostor render: a card cut to the silhouette draws the same picture with a polygon instead of the quad") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("cutcard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string plain = write_atlas("plaincard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    // The polygon the renderer reads from the json: the same function the test calls.
+    auto text = fs::read_text(fs::path_to_utf8(g.projectDir / "assets" / "imp" / "cutcard.impostor.json"));
+    REQUIRE(text.ok());
+    auto parsed = impostor_from_json(parse_json(*text, "cutcard.impostor.json").value(), "cutcard.impostor.json");
+    REQUIRE(parsed.ok());
+    const ImpostorCardCut card = impostor_card_cut(*parsed);
+    REQUIRE(card.polygon.size() >= 8);
+    const int verts = int(card.polygon.size() / 2);
+    CHECK(card.areaFraction < 0.97f);
+    // 12.4 m away and 14 degrees above the horizon: inside the elevations the polygon is made for (maxUp), no roll
+    const Vec3 from{0, 3, 12};
+    CHECK(normalize(from).y < card.maxUp);
+    const CutShot a = cut_shot(cut, from);
+    const CutShot b = cut_shot(plain, from);
+    REQUIRE(a.impostors == 1);
+    REQUIRE(b.impostors == 1);
+    // the quad is 2 triangles and the polygon `verts - 2`: the renderer drew the cut card, and only that one differs
+    CHECK(a.triangles - b.triangles == verts - 4);
+    // the pixels are the same: the polygon holds everything the frames draw
+    CHECK(differing(a.image, b.image, 3.0f / 255.0f) == 0);
+    // the picture is not empty: the disc is there
+    const Color mid = a.image.pixel(160, 90);
+    CHECK(std::fabs(mid.b - 200.0f / 255.0f) < 0.1f);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: an atlas with no polygons (an older bake) keeps drawing the quad, and every case that does "
+          "not hold keeps it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("keepquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string old = write_atlas("oldquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    const Vec3 from{0, 3, 12};
+    const int quadTriangles = cut_shot(old, from).triangles;
+    const int cutTriangles = cut_shot(cut, from).triangles;
+    REQUIRE(cutTriangles > quadTriangles);  // the polygon is in use
+    // a camera rolled by 20 degrees: the frames' axes and the card's differ, the polygon would cut the picture: the quad
+    CHECK(cut_shot(cut, from, 20.0f).triangles == quadTriangles);
+    // a mirrored entity
+    CHECK(cut_shot(cut, from, 0.0f, {-1, 1, 1}).triangles == quadTriangles);
+    // a camera high above (the frames' axes turn from one to the next near the vertical)
+    CHECK(cut_shot(cut, {0, 12, 3}).triangles == quadTriangles);
+    // below the horizon of a hemi atlas
+    CHECK(cut_shot(cut, {0, -3, 12}).triangles == quadTriangles);
+    // the atlas replaced by one with no polygons and back: the card follows, and nothing dangles after the meshes are freed
+    World w;
+    add_camera(w, from, {-14.0f, 0, 0});
+    add_tree(w, {0, 0, 0}, cut, 10.0f);
+    g.render(w);
+    CHECK(g.renderer.stats().triangles == cutTriangles);
+    for (int round = 0; round < 3; ++round) {
+        write_atlas("keepquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, round % 2 == 0 ? 0 : 8);
+        g.renderer.reload_asset(cut);
+        g.renderer.reload_asset("assets/imp/keepquad.impostor.png");
+        g.renderer.reload_asset("assets/imp/keepquad.impostor.normal.png");
+        for (int i = 0; i < 4; ++i) g.render(w);
+        CHECK(g.renderer.stats().impostors == 1);
+        CHECK(g.renderer.stats().triangles == (round % 2 == 0 ? quadTriangles : cutTriangles));
+    }
     g.renderer.clear_asset_cache();
 }

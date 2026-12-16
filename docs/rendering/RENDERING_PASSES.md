@@ -79,6 +79,9 @@ discarded texels count too and a foliage-heavy scene reads hotter than the pictu
 the fragments it covers: the same leaf card, a disc in a square, reads 1 over about 60% of the square after the cut against 1
 over all of it before (a render test measures the sum of the counts of a 16-vertex cut against its quad). Take the view before
 and after the command to see the saving on a real scene.
+Impostor cards are drawn as a polygon of the silhouette (`model.bake_impostor`'s `cutBudget`, docs/BIG_WORLDS_LOD.md "Impostors") but
+the views skip them, so they cannot show that saving; a render test measures the polygon as an ordinary mesh against the card's quad (a
+round silhouette: about half the fragments) and the renderer's `triangles` count shows which cards use the polygon.
 
 **Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,

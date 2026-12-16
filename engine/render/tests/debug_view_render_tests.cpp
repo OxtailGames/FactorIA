@@ -22,6 +22,7 @@
 #include "fa/core/image.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/card_cut.h"
+#include "fa/scene/impostor.h"
 
 #include "glsl_source.h"
 #include "render_internal.h"
@@ -404,6 +405,81 @@ TEST_CASE("debug view overdraw: a card cut to its picture shades fewer fragments
     // A disc fills 60% of its square and the 16-gon around it about 65%: far fewer fragments, and the saving is real, not noise.
     CHECK(polygon < quad * 0.8);
     CHECK(polygon > quad * 0.5);
+}
+
+TEST_CASE("debug view overdraw: the polygon of an impostor card shades fewer fragments than its quad (M111.4b)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The atlas of the bake: 9 x 9 frames of 128 pixels, each a disc of a quarter of the frame in radius. impostor_card_cut is the polygon
+    // the renderer gives every card of the atlas; the debug view does not draw the cards themselves (renderer_draw.cpp: an impostor is
+    // skipped), so the same card is measured as an ordinary mesh of that polygon, 4 m a side, against the 4 m quad it replaces.
+    const int views = 9, frame = 128, side = views * frame;
+    std::vector<std::uint8_t> rgba(std::size_t(side) * std::size_t(side) * 4, 0);
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            const double dx = double(x % frame) + 0.5 - frame * 0.5, dy = double(y % frame) + 0.5 - frame * 0.5;
+            if (dx * dx + dy * dy <= double(frame) * frame / 16.0)
+                rgba[(std::size_t(y) * side + std::size_t(x)) * 4 + 3] = 255;
+        }
+    ImpostorAtlas atlas;
+    atlas.mode = ImpostorMode::HemiOctahedral;
+    atlas.views = views;
+    atlas.frameSize = frame;
+    atlas.albedo = "a.png";
+    atlas.normal = "n.png";
+    atlas.radius = 2.0f;
+    atlas.cutBudget = 8;
+    for (int j = 0; j < views; ++j)
+        for (int i = 0; i < views; ++i) atlas.cut.push_back(impostor_frame_polygon(rgba.data(), side, frame, i, j, 8));
+    const ImpostorCardCut card = impostor_card_cut(atlas);
+    REQUIRE(card.polygon.size() >= 8);
+
+    auto fragments = [&](bool cutCard) {
+        World w;
+        add_camera_down(w);
+        MeshInput in;
+        if (cutCard) {
+            for (std::size_t i = 0; i < card.polygon.size() / 2; ++i) {
+                const float kx = card.polygon[i * 2], ky = card.polygon[i * 2 + 1];
+                in.positions.insert(in.positions.end(), {kx * 2.0f, 0.0f, -ky * 2.0f});
+                in.uvs.insert(in.uvs.end(), {kx * 0.5f + 0.5f, 0.5f - ky * 0.5f});
+            }
+            for (std::size_t i = 2; i < card.polygon.size() / 2; ++i)
+                in.indices.insert(in.indices.end(), {0u, std::uint32_t(i - 1), std::uint32_t(i)});
+        } else {
+            in.positions = {-2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2};
+            in.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+            in.indices = {0, 1, 2, 0, 2, 3};
+        }
+        in.hasIndices = true;
+        MeshSubmesh sm;
+        sm.count = kSubmeshToEnd;
+        sm.material.doubleSided = true;
+        in.submeshes = {sm};
+        auto id = w.meshes().create(in);
+        REQUIRE_MESSAGE(id.ok(), id.error().to_string());
+        Entity e = make(w, "card", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = *id;
+        m.color = Color::white();
+        m.unlit = true;
+        Own o(g, DebugView::Overdraw);
+        REQUIRE(o.ok);
+        o.draw(w);
+        const Counts c = read(o);
+        long total = 0;
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) total += c.count(x, y);
+        return total;
+    };
+    const long quad = fragments(false);
+    const long polygon = fragments(true);
+    INFO("quad " << quad << " fragments, polygon mesh " << polygon << ", area fraction " << card.areaFraction);
+    CHECK(quad > 3000);
+    CHECK(polygon > 0);
+    // the fragments follow the polygon's area (a few percent for the pixel edges), and are fewer than the quad's by that share
+    CHECK(double(polygon) / double(quad) == doctest::Approx(double(card.areaFraction)).epsilon(0.08));
+    CHECK(polygon < quad * 0.9);
 }
 
 TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {
