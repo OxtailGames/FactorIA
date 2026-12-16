@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.65](chang
 
 ## Unreleased
 
+- Shells (M111): a `Shells` component next to a `MeshRenderer` draws fur, short grass or moss over a static mesh as layers of the mesh (`layers`, `height`, `density`, `thickness`, `rootColor`, `tipColor`, `noise`, `gravity`, `curl`, `windStrength`, `sceneWind`, `castShadows`, off by default). All layers of an entity are one instanced draw through the mesh pipeline (prepass, shadows, fog, clustered lights), with fewer layers from `lodDistance` and none at `fadeEnd`; no texture is read. Skinned and morph meshes and ray tracing are not covered yet. docs/OUTDOORS.md, "Shells".
 - Foliage atlas (M111): `foliage.pack_atlas` packs the leaf and grass textures of a scene's `Foliage` species into one atlas with a margin against mip bleeding, refuses and names the textures that tile, edits and bakes again the models that a `*.model.json` makes (the new material field `textureRect` says which part of the atlas a material uses), only reports imported `.glb` files, and tells how many draw calls (mesh, LOD level, material batches) it saves. `dryRun` only reports. docs/BIG_WORLDS_TERRAIN.md, "Foliage atlas".
 
 ## 0.66.0

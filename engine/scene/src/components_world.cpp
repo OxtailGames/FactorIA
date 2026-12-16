@@ -9,6 +9,7 @@
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/scene/component_features.h"
+#include "fa/scene/shells.h"
 
 namespace fa {
 
@@ -850,9 +851,10 @@ static void register_terrain_components(TypeRegistry& r) {
 }
 
 void register_world_components(TypeRegistry& r, FeatureSet fs) {
-    if (feature_on(fs, Feature::Mesh3D))
+    if (feature_on(fs, Feature::Mesh3D)) {
         register_mesh_world_components(r);
-    else
+        register_shells_components(r);  // shells.cpp (M111.5)
+    } else
         mark_feature_components_unavailable(r, Feature::Mesh3D);
     if (feature_on(fs, Feature::Terrain))
         register_terrain_components(r);

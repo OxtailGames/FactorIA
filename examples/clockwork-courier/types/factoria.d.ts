@@ -14091,6 +14091,87 @@ declare module "factoria" {
     open: boolean;
   }
   /**
+   * Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. The strands are a procedural pattern over the mesh's UVs (`density`, `thickness`, `noise`), coloured from `rootColor` to `tipColor`, pulled by `gravity` and `curl`, and moved by the wind. Fewer layers are drawn with distance (`lodDistance`, `fadeEnd`), and the layers are skipped past `fadeEnd`: only the entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the distance. For a static mesh with a MeshRenderer on the same entity (skinned and morphing meshes show no shells yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep `layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers do not cast shadows unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, "Shells".
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface ShellsComponent {
+    /**
+     * How many shell copies of the mesh are drawn up to lodDistance, 2..64. More layers make a smoother, denser coat and cost more (each is a full draw of the mesh). Default 16.
+     * @since unreleased
+     */
+    layers: number;
+    /**
+     * Metres from the surface to the tip of the longest strand, 0.001..2: the layers are spread evenly over this height along the surface normal, in world metres whatever the entity's scale. Default 0.05.
+     * @since unreleased
+     */
+    height: number;
+    /**
+     * Strands per UV unit along each side of the mesh's UV square (so density 100 on a mesh whose UVs cover 0..1 once is 100 x 100 strands); a mesh whose UVs repeat or are small shows more or fewer strands per metre. 1..4000. Past about 8 strands per screen pixel the pattern turns to noise: lower it or give the mesh larger UVs. Default 120.
+     * @since unreleased
+     */
+    density: number;
+    /**
+     * The width of a strand at its root as a share of its cell, 0.05..1: strands taper to a point at their tips. Thin strands look like hair, 1 fills the layer like moss. Default 0.6.
+     * @since unreleased
+     */
+    thickness: number;
+    /**
+     * Colour of the strands at the surface (the alpha is not used). The roots are also shaded darker, as the light does not reach them. Default a dark brown.
+     * @since unreleased
+     */
+    get rootColor(): Color;
+    set rootColor(value: ColorLike);
+    /**
+     * Colour of the strands at their tips; each strand also varies a little around the blend. Default a light brown.
+     * @since unreleased
+     */
+    get tipColor(): Color;
+    set tipColor(value: ColorLike);
+    /**
+     * Seed of the strand pattern (which cell has which strand, its length, its slight offset and shade): the same seed on the same mesh always gives the same coat. Default 1.
+     * @since unreleased
+     */
+    noise: number;
+    /**
+     * World-space metres the strand tips are pulled by, [x, y, z], -10..10: the top layer moves by the whole vector, the layers below by the square of their share of the height, so the strands bend and the roots stay put. [0, -0.02, 0] (default) droops slightly; [0, 0, 0] stands straight.
+     * @since unreleased
+     */
+    get gravity(): Vec3;
+    set gravity(value: Vec3Like);
+    /**
+     * 0..1: how far the strands wave sideways along the surface (a wave around the strand's height, in phase with its place), as a share of `height`. 0 (default) = straight.
+     * @since unreleased
+     */
+    curl: number;
+    /**
+     * Metres from the camera up to which every layer is drawn, 0..100000; from there to fadeEnd the number of layers falls linearly (never below 2). The height of the coat does not change, the layers just get further apart. Default 12.
+     * @since unreleased
+     */
+    lodDistance: number;
+    /**
+     * Metres from the camera beyond which no layer is drawn, 0..100000; above lodDistance (an error otherwise). Default 30.
+     * @since unreleased
+     */
+    fadeEnd: number;
+    /**
+     * Whether the layers cast shadows (each into every shadow map: expensive, and the cut-out strands make a noisy shadow). false (default): the fur darkens toward its roots instead, and the entity's own mesh keeps the MeshRenderer.castShadows it has.
+     * @since unreleased
+     */
+    castShadows: boolean;
+    /**
+     * Metres the tips sway in a breeze of the component's own, 0..2, with a phase that follows the surface so neighbouring strands move together; the roots stay put. 0 (default) = no sway of its own.
+     * @since unreleased
+     */
+    windStrength: number;
+    /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts) leans the strands, 0..4: at 1 (default) the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of `height`), along the wind's horizontal direction, with a slight flutter; it adds to windStrength. 0 = ignores the wind. docs/OUTDOORS.md, "Wind".
+     * @since unreleased
+     */
+    sceneWind: number;
+  }
+  /**
    * Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the `world.cells` command lists them), and the cells nearer than loadRadius to any enabled anchor are loaded, those farther than unloadRadius from all of them are unloaded. Put it on the player or on the camera. A scene with no anchor loads every cell. Streaming (M75.3): see docs/BIG_WORLDS_STREAMING.md, "Streaming".
    * 
    * Category: World
@@ -15848,6 +15929,7 @@ declare module "factoria" {
     Occluder: OccluderComponent;
     OcclusionArea: OcclusionAreaComponent;
     OcclusionPortal: OcclusionPortalComponent;
+    Shells: ShellsComponent;
     StreamingAnchor: StreamingAnchorComponent;
     StreamedWorld: StreamedWorldComponent;
     Terrain: TerrainComponent;
@@ -15940,6 +16022,7 @@ declare module "factoria" {
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
     OcclusionPortal: { size?: Vec3Like; areaA?: number; areaB?: number; open?: boolean };
+    Shells: { layers?: number; height?: number; density?: number; thickness?: number; rootColor?: ColorLike; tipColor?: ColorLike; noise?: number; gravity?: Vec3Like; curl?: number; lodDistance?: number; fadeEnd?: number; castShadows?: boolean; windStrength?: number; sceneWind?: number };
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };

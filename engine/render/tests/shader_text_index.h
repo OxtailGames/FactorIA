@@ -38,6 +38,7 @@
 #include "shaders/rt_denoise.glsl.h"
 #include "shaders/rt_skin.glsl.h"
 #include "shaders/screen.glsl.h"
+#include "shaders/shells.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/sky_physical.glsl.h"
 #include "shaders/ssao.glsl.h"
@@ -106,6 +107,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &rt_skin_glsl430_pack_texts,
     &screen_glsl300es_pack_texts,
     &screen_glsl430_pack_texts,
+    &shells_glsl300es_pack_texts,
+    &shells_glsl430_pack_texts,
     &sky_glsl300es_pack_texts,
     &sky_glsl430_pack_texts,
     &sky_physical_glsl300es_pack_texts,
@@ -250,6 +253,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &rt_denoise_up_shader_desc,
     &rt_skin_rt_skin_shader_desc,
     &screen_screen_shader_desc,
+    &shells_prepass_shader_desc,
+    &shells_shadow_shader_desc,
+    &shells_shells_shader_desc,
     &sky_sky_shader_desc,
     &skyphys_multiscatter_shader_desc,
     &skyphys_sky_shader_desc,

@@ -131,6 +131,10 @@ struct MeshItem {
     // An instance of a Foliage (renderer_foliage.h): its `lodFade` is the distance fade (a share of the screen pattern that stays, not a
     // cross-fade), so the pass counts it as foliage, not as a LOD cross-fade, and it never shares a batch with a mesh that is not one.
     bool foliage = false;
+    // A layer of a Shells (renderer_shells.h): a copy of the entity's item drawn with the shells program; `terrainNode[0]` is its instance
+    // data (the layer's share of the height). Not a mesh of the scene (renderStats.meshes does not count it); never in the G-buffer or the ray
+    // tracing scene.
+    bool shell = false;
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
