@@ -443,7 +443,8 @@ Json model_vertex_colors_schema() {
 // ---- material fields ----------------------------------------------------------------------------------------------------------
 
 const std::vector<std::string>& model_material_texturing_keys() {
-    static const std::vector<std::string> v = {"mapping", "textureScale", "textureOffset", "sharpness", "tint"};
+    static const std::vector<std::string> v = {"mapping",   "textureScale", "textureOffset",
+                                               "sharpness", "tint",         "textureRect"};
     return v;
 }
 
@@ -468,6 +469,24 @@ ModelMaterialTexturing parse_model_material_texturing(const Json& material, cons
               "How fast the three projections hand over to each other where the surface turns: 1 is soft, 16 almost a "
               "hard edge. Default 4.");
     if (auto c = r.color(material, "tint", at)) m.tint = *c;
+    if (auto it = material.find("textureRect"); it != material.end()) {
+        const char* hint =
+            "[x, y, w, h] as fractions of the picture, from its top-left, for example [0.5, 0, 0.5, 0.25] for the "
+            "top-right quarter's upper half. foliage.pack_atlas writes it.";
+        bool good = it->is_array() && it->size() == 4;
+        for (std::size_t i = 0; good && i < 4; ++i) good = (*it)[i].is_number();
+        if (!good) {
+            r.err(at + "/textureRect", "textureRect must be [x, y, w, h], got " + describe_json_value(*it), hint);
+        } else {
+            const double x = (*it)[0].get<double>(), y = (*it)[1].get<double>(), w = (*it)[2].get<double>(),
+                         h = (*it)[3].get<double>();
+            if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1.000001 && y + h <= 1.000001))
+                r.err(at + "/textureRect",
+                      "textureRect " + describe_json_value(*it) + " does not lie inside the picture (0..1)", hint);
+            else
+                m.rect = Vec4{float(x), float(y), float(w), float(h)};
+        }
+    }
     return m;
 }
 
@@ -500,6 +519,16 @@ Json model_material_texturing_schema_properties() {
                {"default", 4},
                {"description",
                 "triplanar: how hard the three projections hand over to each other (1 soft .. 16 almost hard)."}})},
+         {"textureRect",
+          Json::object(
+              {{"type", "array"},
+               {"minItems", 4},
+               {"maxItems", 4},
+               {"items", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}})},
+               {"description",
+                "mapping \"uv\": the part of `texture` (an atlas) this material uses, [x, y, w, h] as fractions "
+                "of the picture from its top-left. The bake maps the uvs of the material's submeshes into it. "
+                "foliage.pack_atlas writes it."}})},
          {"tint",
           Json::object(
               {{"description", "A colour that multiplies the texture (and the material colour) in the bake."},

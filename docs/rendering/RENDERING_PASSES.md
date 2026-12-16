@@ -73,7 +73,11 @@ the game's own picture is unchanged.
 **What is left out:** terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
 built-in 2D effects and clipped quads. A custom material is drawn with the engine's vertex stage, so its `vertex()` does not run.
 An alpha-clipped cutout (a leaf card, a fence) counts as a whole quad in `overdraw` and `cost`: the views run no alpha test, so the
-discarded texels count too and a foliage-heavy scene reads hotter than the picture is.
+discarded texels count too and a foliage-heavy scene reads hotter than the picture is. A card cut to its picture
+(`foliage.cut_cards`, docs/BIG_WORLDS_TERRAIN.md "Cards cut to the picture") is a mesh of its own shape, so the views count only
+the fragments it covers: the same leaf card, a disc in a square, reads 1 over about 60% of the square after the cut against 1
+over all of it before (a render test measures the sum of the counts of a 16-vertex cut against its quad). Take the view before
+and after the command to see the saving on a real scene.
 
 **Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,

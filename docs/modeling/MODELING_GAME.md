@@ -255,3 +255,16 @@ unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bo
 fine `remeshCells` is an error. The decimator will not open non-manifold edges, so a thin shell or an open mesh may stay above
 the budget; the report says so and `remesh` helps. Skins and animations of the source are not read. `gameReady` (LODs, collider)
 is not written for you: add it with `model.game_ready` when the model is final.
+
+## Foliage cards cut to the picture: `foliage.cut_cards`
+
+A leaf or grass card is a quad whose texture is mostly transparent: the GPU shades the whole quad before the alpha test drops the
+corners. `foliage.cut_cards {path, budget, alpha, strips, dryRun}` rewrites a `.glb` so each such card is a polygon of at most
+`budget` vertices that covers every texel with alpha >= `alpha` (no visible pixel is lost) and reports the texels saved per card
+and in total. `strips: true` cuts a tall plant in bands. A `*.model.json` is not edited: its leaf cards take the field
+`cut: {budget, alpha}` (`leaves.cut` of the `tree` op, which arrives in a later release) that the bake reads with the same cutter.
+Details, limits and the result: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
+```
+factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"strips":true}'
+```

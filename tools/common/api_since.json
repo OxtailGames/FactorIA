@@ -1892,6 +1892,8 @@
     "feel.squash": "0.17.0",
     "feel.state": "0.17.0",
     "foliage.clear": "0.35.0",
+    "foliage.cut_cards": "unreleased",
+    "foliage.pack_atlas": "unreleased",
     "foliage.paint": "0.35.0",
     "foliage.redo": "0.35.0",
     "foliage.scatter": "0.35.0",

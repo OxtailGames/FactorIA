@@ -19,6 +19,45 @@ A Foliage with no file, or a file with nothing in the region, changes nothing (n
 | `entity` | string | yes | Entity id of the Foliage. |
 | `region` | array | no | [minX, minZ, maxX, maxZ] in world metres; omit for all. |
 
+## `foliage.cut_cards` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.
+
+Capabilities: read, state, writeProject
+
+Rewrites the quads of the foliage cards of the .glb `path` as polygons of at most `budget` vertices (4..256) that cover every texel with alpha >= `alpha` (0..1), so no visible pixel is lost. `strips` cuts a tall plant in bands; `dryRun` only reports; a *.model.json is not changed (it answers `cut: {budget, alpha}`). Reports the texels saved per card and in total. Example: foliage.cut_cards {"path":"assets/models/fern.glb","budget":12}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
+A card is two triangles that make a flat quad, whose material has a base color texture, draws its alpha (alphaMode clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1. `alpha` omitted: the material's alphaCutoff for clip, 0.05 for blend. The polygon has uvs = positions; the new vertices take position, normal and color from the quad. `strips` makes 2 to 8 bands (a card taller than wide), each with its own polygon and a share of the budget. Other triangles, other materials and cards that do not fit (bent, rotated uvs, tiled, no visible texel) are copied as they are and listed in `skipped` with the reason. The file is rewritten in place (like model.import_clean: skins and animations are not kept, so cut a static model); a .glb with embedded images is refused. savedTexels = the card's rectangle in texels minus the polygon's area. Result: {path, kind, dryRun, written, cardsCut, cards: [{submesh, material, texture, texels, alphaMin, strips, polygons, vertices, triangles, quadTexels, polygonTexels, savedTexels}], quadTexels, polygonTexels, savedTexels, trianglesBefore, trianglesAfter, skipped, warnings}. There is no backup: keep the source in version control. A card with no visible texel and a texture the project cannot read are left as they are.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A .glb with foliage cards (rewritten in place), or a *.model.json (not changed). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `budget` | integer | no | Most vertices of one card (4 = the quad). Default 16. |
+| `alpha` | number | no | A texel with alpha >= this is visible and stays inside the polygon. Omitted: the material's alphaCutoff (clip) or 0.05 (blend). |
+| `strips` | boolean | no | Cut a tall card in 2 to 8 bands (about one per card width of height), each with its own polygon. Default false. |
+| `dryRun` | boolean | no | Only report the cards and the texels saved: nothing is written. Default false. |
+
+## `foliage.pack_atlas` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved.
+
+Capabilities: read, state, writeProject
+
+Reads every Foliage entity of the scene (its `meshes` and their LOD 1 files, materials and base textures) and packs the textures with alpha clip or blend, or `leaf`/`grass` in the name, into ONE picture, `assets/atlases/<scene>_foliage.png`, with `padding` pixels of edge repeated around each against mip bleeding. A texture that repeats is refused and named in `rejected`. A model baked from a `*.model.json` is edited (material `texture` and `textureRect`) and baked again; an imported .glb is only reported. Draw calls are counted from the meshes (mesh, LOD level, material batches), not from a frame. `dryRun` writes nothing. Result: {atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, drawCallsAfter, saved, dryRun, written, note?}. Details: docs/BIG_WORLDS_TERRAIN.md, "Foliage atlas". Example: foliage.pack_atlas {"dryRun":true}
+
+A model with a document: its `materials.<name>.texture` becomes the atlas and `textureRect` ([x, y, w, h] as fractions of the picture) the part it uses; model.bake maps the uvs into it, in the .glb and its LOD files. Writes the atlas PNG, the model documents (`materials.<name>.texture` and `textureRect`) and, through model.bake, their .glb and LOD files. A document whose bake fails is put back as it was and the command stops with the error (documents done before it stay done). A model with its own `texturing` section, a triplanar material, a texture given by a knob, or a .glb with no document is not changed. Edits no scene field: Foliage.meshes keep their paths, the renderer reloads the changed files. Run `dryRun` first.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | no | Project-relative .png to write. Default assets/atlases/<scene file name>_foliage.png. Replaced if it exists. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `maxSize` | integer | no | Largest side of the atlas page in pixels (2048 is what every phone samples, 4096 what desktops do). Pictures that do not fit are an error. Default 2048. |
+| `padding` | integer | no | Pixels of each picture's own edge repeated around it, against mipmap bleeding. 8 keeps the first three mip levels clean. Default 8. |
+| `dryRun` | boolean | no | Only report the entries, the models that would change and the draw calls: no atlas, document or model is written. Default false. |
+
 ## `foliage.paint` (modifies state)
 
 Since 0.35.0.

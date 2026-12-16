@@ -859,6 +859,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [world](commands/world.md)
 
 - [`foliage.clear`](commands/world.md#foliageclear-modifies-state): Remove every instance of a Foliage, or those in a rectangle. _Since 0.35.0._
+- [`foliage.cut_cards`](commands/world.md#foliagecut_cards-modifies-state): Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha. _Not released yet._
+- [`foliage.pack_atlas`](commands/world.md#foliagepack_atlas-modifies-state): Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved. _Not released yet._
 - [`foliage.paint`](commands/world.md#foliagepaint-modifies-state): Add or remove foliage instances by hand in a circle on the ground. _Since 0.35.0._
 - [`foliage.redo`](commands/world.md#foliageredo-modifies-state): Redo the foliage edit the last foliage.undo took back. _Since 0.35.0._
 - [`foliage.scatter`](commands/world.md#foliagescatter-modifies-state): Fill a Foliage's instances by a ScatterRule over a terrain, deterministically. _Since 0.35.0._
