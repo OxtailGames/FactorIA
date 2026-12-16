@@ -215,9 +215,9 @@ Json do_cut(Engine::Impl& I, const Json& a) {
         std::map<std::pair<int, int>, int> edgeOwner;  // an edge (sorted corner ids) -> the first triangle that has it
         for (std::size_t t = 0; t < triCount; ++t)
             for (int k = 0; k < 3; ++k) {
-                const int a = corner[t][std::size_t(k)], b = corner[t][std::size_t((k + 1) % 3)];
-                if (a == b) continue;
-                auto [it, fresh] = edgeOwner.try_emplace({std::min(a, b), std::max(a, b)}, int(t));
+                const int ca = corner[t][std::size_t(k)], cb = corner[t][std::size_t((k + 1) % 3)];
+                if (ca == cb) continue;
+                auto [it, fresh] = edgeOwner.try_emplace({std::min(ca, cb), std::max(ca, cb)}, int(t));
                 if (!fresh) parent[std::size_t(find(int(t)))] = find(it->second);
             }
         std::map<int, std::vector<std::size_t>>
