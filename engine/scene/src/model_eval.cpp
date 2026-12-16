@@ -14,6 +14,7 @@
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_sdf.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_tree.h"
 
 namespace fa {
 
@@ -228,6 +229,11 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
         mesh.colors.resize(verts);
         for (std::size_t v = 0; v < verts; ++v)
             mesh.colors[v] = {d.colors[v * 4], d.colors[v * 4 + 1], d.colors[v * 4 + 2], d.colors[v * 4 + 3]};
+    }
+    if (!d.windData.empty()) {
+        mesh.windData.resize(verts);
+        for (std::size_t v = 0; v < verts; ++v)
+            mesh.windData[v] = {d.windData[v * 4], d.windData[v * 4 + 1], d.windData[v * 4 + 2], d.windData[v * 4 + 3]};
     }
     std::set<std::string> unknown;
     for (const MeshSubmesh& sm : d.submeshes) {
@@ -862,6 +868,22 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
             mesh.transform(Mat4::translate({0, -bmax.y, 0}));
         if (in.color) mesh.set_color(*in.color);
         probe(eval, n, mesh, in);
+    } else if (n.op == "tree") {
+        auto grown = model_tree(model_tree_op_read(n.params));
+        if (!grown.ok()) {
+            fail(eval, n, grown.error().message, grown.error().hint);
+            return false;
+        }
+        mesh = std::move(*grown);
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
+        if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
     } else if (n.op == "spline") {
         if (!build_spline(eval, n, in, mesh)) return false;
         if (mesh.empty()) return true;
@@ -983,6 +1005,8 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
     for (const Vec3& n : mesh.normals) in.normals.insert(in.normals.end(), {n.x, n.y, n.z});
     for (const Vec2& t : mesh.uvs) in.uvs.insert(in.uvs.end(), {t.x, t.y});
     for (const Vec4& c : mesh.colors) in.colors.insert(in.colors.end(), {c.x, c.y, c.z, c.w});
+    if (mesh.windData.size() == mesh.vertex_count())
+        for (const Vec4& c : mesh.windData) in.windData.insert(in.windData.end(), {c.x, c.y, c.z, c.w});
     in.indices = std::move(sorted);
     in.hasIndices = true;
     for (std::size_t g = 0; g < groupCount; ++g) {

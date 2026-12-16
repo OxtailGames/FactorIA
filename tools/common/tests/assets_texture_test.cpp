@@ -32,8 +32,9 @@ double line_diff(const Image& img, int ax, int ay, int bx, int by, bool column) 
 
 TEST_CASE("assets.generate_texture: every preset writes a PNG of the asked size with provenance") {
     AssetsProject p;
-    const char* presets[] = {"paper", "parchment", "wood", "planks",   "leather",  "fabric", "linen",
-                             "stone", "value",     "fbm",  "cellular", "gradient", "radial", "vignette"};
+    const char* presets[] = {"paper", "parchment", "wood",  "planks",   "leather",  "fabric", "linen",
+                             "stone", "value",     "fbm",   "cellular", "gradient", "radial", "vignette",
+                             "bark",  "leaf",      "grass", "moss",     "pebbles",  "strata"};
     for (const char* name : presets) {
         INFO(std::string(name));
         const std::string path = std::string("assets/t/") + name + ".png";
@@ -72,7 +73,8 @@ TEST_CASE("assets.generate_texture: every preset writes a PNG of the asked size 
 
 TEST_CASE("assets.generate_texture: the same arguments give the same bytes; another seed another picture") {
     AssetsProject p;
-    for (const char* preset : {"paper", "wood", "leather", "stone", "fabric", "planks", "parchment"}) {
+    for (const char* preset : {"paper", "wood", "leather", "stone", "fabric", "planks", "parchment", "bark", "leaf",
+                               "grass", "moss", "pebbles", "strata"}) {
         INFO(std::string(preset));
         Json a = texture_args("assets/a.png", preset);
         a["seed"] = 7;
@@ -93,8 +95,8 @@ TEST_CASE("assets.generate_texture: the same arguments give the same bytes; anot
 
 TEST_CASE("assets.generate_texture: tileable pictures meet at their edges") {
     AssetsProject p;
-    for (const char* preset :
-         {"paper", "parchment", "wood", "planks", "leather", "fabric", "stone", "value", "fbm", "cellular"}) {
+    for (const char* preset : {"paper", "parchment", "wood", "planks", "leather", "fabric", "stone", "value", "fbm",
+                               "cellular", "bark", "moss", "pebbles", "strata"}) {
         INFO(std::string(preset));
         Json a = texture_args(std::string("assets/") + preset + ".png", preset);
         a["width"] = 96;
@@ -122,6 +124,43 @@ TEST_CASE("assets.generate_texture: tileable pictures meet at their edges") {
              Json{{"path", "assets/g.png"}, {"preset", "gradient"}, {"width", 32}, {"height", 32}, {"tileable", true}});
     CHECK(g["tileable"] == false);
     CHECK(has_warning(g, "tileable was ignored"));
+}
+
+TEST_CASE("assets.generate_texture: leaf and grass are cut out of a transparent ground and do not tile") {
+    AssetsProject p;
+    for (const char* preset : {"leaf", "grass"}) {
+        INFO(std::string(preset));
+        const std::string path = std::string("assets/") + preset + ".png";
+        Json a = texture_args(path, preset);
+        a["width"] = 128;
+        a["height"] = 128;
+        a["normalMap"] = true;
+        const Json r = p.ok("assets.generate_texture", a);
+        CHECK(r["tileable"] == false);
+        const Image img = read_png(p.file(path));
+        int clear = 0, solid = 0;
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) {
+                const int al = get(img, x, y).a;
+                clear += al == 0;
+                solid += al == 255;
+            }
+        CHECK(clear > 128 * 128 / 5);   // the ground around the shape
+        CHECK(solid > 128 * 128 / 20);  // the shape itself
+        CHECK(get(img, 0, 0).a == 0);
+        Json t = texture_args(std::string("assets/t_") + preset + ".png", preset);
+        t["tileable"] = true;
+        CHECK(has_warning(p.ok("assets.generate_texture", t), "tileable was ignored"));
+    }
+    // the leaf has its blade in the middle and a stem at the bottom
+    const Image leaf = read_png(p.file("assets/leaf.png"));
+    CHECK(get(leaf, 64, 64).a == 255);
+    CHECK(get(leaf, 64, 120).a > 0);
+    // the grass starts at the bottom middle
+    const Image grass = read_png(p.file("assets/grass.png"));
+    int bottom = 0;
+    for (int x = 0; x < grass.width; ++x) bottom += get(grass, x, grass.height - 2).a > 128;
+    CHECK(bottom > 6);
 }
 
 TEST_CASE("assets.generate_texture: colours, gradient angle, vignette and sizes") {

@@ -113,13 +113,15 @@ Drawn drawn_triangles(const MeshData& m) {
 
 // A MeshInput for a vertex set and triangles grouped by submesh (ascending). `sub` per triangle; submeshes without triangles are left out.
 Result<MeshData> assemble(const MeshData& like, std::vector<float> positions, std::vector<float> normals,
-                          std::vector<float> uvs, std::vector<float> colors, const std::vector<std::uint32_t>& indices,
-                          const std::vector<std::uint32_t>& sub, const std::vector<std::string>* partNames) {
+                          std::vector<float> uvs, std::vector<float> colors, std::vector<float> windData,
+                          const std::vector<std::uint32_t>& indices, const std::vector<std::uint32_t>& sub,
+                          const std::vector<std::string>* partNames) {
     MeshInput in;
     in.positions = std::move(positions);
     in.normals = std::move(normals);
     if (like.hasUvs) in.uvs = std::move(uvs);
     in.colors = std::move(colors);
+    in.windData = std::move(windData);
     in.indices = indices;
     in.hasIndices = true;
     std::size_t t = 0;
@@ -601,7 +603,9 @@ Result<MeshData> model_merge_by_material(const MeshData& m, ModelMergeInfo* info
     // weld identical vertices: the interleaved vertex is position, normal, uv and colour
     const std::size_t n = m.vertex_count();
     const bool hasColor = m.colors.size() == n * 4;
-    const std::size_t stride = 8 + (hasColor ? 4 : 0);
+    const bool hasWind = m.windData.size() == n * 4;
+    const std::size_t windAt = 8 + (hasColor ? 4 : 0);
+    const std::size_t stride = windAt + (hasWind ? 4 : 0);
     std::vector<float> packed(n * stride);
     for (std::size_t v = 0; v < n; ++v) {
         float* p = &packed[v * stride];
@@ -609,6 +613,7 @@ Result<MeshData> model_merge_by_material(const MeshData& m, ModelMergeInfo* info
         std::memcpy(p + 3, &m.normals[v * 3], 12);
         std::memcpy(p + 6, &m.uvs[v * 2], 8);
         if (hasColor) std::memcpy(p + 8, &m.colors[v * 4], 16);
+        if (hasWind) std::memcpy(p + windAt, &m.windData[v * 4], 16);
     }
     std::vector<unsigned int> remap(n);
     const std::size_t unique =
@@ -630,18 +635,21 @@ Result<MeshData> model_merge_by_material(const MeshData& m, ModelMergeInfo* info
                                                          unique, stride * sizeof(float));
     fetched.resize(used * stride);
 
-    std::vector<float> pos(used * 3), nrm(used * 3), uv(used * 2), col(hasColor ? used * 4 : 0);
+    std::vector<float> pos(used * 3), nrm(used * 3), uv(used * 2), col(hasColor ? used * 4 : 0),
+        wind(hasWind ? used * 4 : 0);
     for (std::size_t v = 0; v < used; ++v) {
         const float* p = &fetched[v * stride];
         std::memcpy(&pos[v * 3], p, 12);
         std::memcpy(&nrm[v * 3], p + 3, 12);
         std::memcpy(&uv[v * 2], p + 6, 8);
         if (hasColor) std::memcpy(&col[v * 4], p + 8, 16);
+        if (hasWind) std::memcpy(&wind[v * 4], p + windAt, 16);
     }
     MeshData like = m;
     like.submeshes.clear();
     for (std::size_t g = 0; g < firstSub.size(); ++g) like.submeshes.push_back(m.submeshes[firstSub[g]]);
-    auto out = assemble(like, std::move(pos), std::move(nrm), std::move(uv), std::move(col), welded, grp, &partNames);
+    auto out = assemble(like, std::move(pos), std::move(nrm), std::move(uv), std::move(col), std::move(wind), welded,
+                        grp, &partNames);
     if (out.ok() && info) {
         info->submeshesBefore = m.submeshes.size();
         info->submeshesAfter = out->submeshes.size();
@@ -666,12 +674,14 @@ Result<MeshData> model_make_lod(const MeshData& m, const ModelLodSpec& spec, Mod
     const Drawn d = drawn_triangles(m);
     const std::size_t n = m.vertex_count();
     const bool hasColor = m.colors.size() == n * 4;
-    // attributes per vertex: normal (3), uv (2 when the mesh has them), colour (4 when it has them)
-    const std::size_t stride = 3 + (m.hasUvs ? 2 : 0) + (hasColor ? 4 : 0);
+    const bool hasWind = m.windData.size() == n * 4;
+    // attributes per vertex: normal (3), uv (2 when the mesh has them), colour (4 when it has them), wind data (4 when it has them)
+    const std::size_t stride = 3 + (m.hasUvs ? 2 : 0) + (hasColor ? 4 : 0) + (hasWind ? 4 : 0);
     std::vector<float> attr(n * stride), weights;
     weights.insert(weights.end(), 3, float(spec.normalWeight));
     if (m.hasUvs) weights.insert(weights.end(), 2, float(spec.uvWeight));
     if (hasColor) weights.insert(weights.end(), 4, 0.25f);
+    if (hasWind) weights.insert(weights.end(), 4, 0.25f);
     for (std::size_t v = 0; v < n; ++v) {
         float* a = &attr[v * stride];
         std::memcpy(a, &m.normals[v * 3], 12);
@@ -680,7 +690,11 @@ Result<MeshData> model_make_lod(const MeshData& m, const ModelLodSpec& spec, Mod
             std::memcpy(a, &m.uvs[v * 2], 8);
             a += 2;
         }
-        if (hasColor) std::memcpy(a, &m.colors[v * 4], 16);
+        if (hasColor) {
+            std::memcpy(a, &m.colors[v * 4], 16);
+            a += 4;
+        }
+        if (hasWind) std::memcpy(a, &m.windData[v * 4], 16);
     }
     std::vector<Vec3> pos(n);
     for (std::size_t v = 0; v < n; ++v) pos[v] = {m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]};
@@ -698,7 +712,8 @@ Result<MeshData> model_make_lod(const MeshData& m, const ModelLodSpec& spec, Mod
         return make_error("the reduction removed every triangle", "Raise ratio or triangles, or lower error.");
 
     const std::size_t vn = r.positions.size();
-    std::vector<float> opos(vn * 3), onrm(vn * 3), ouv(vn * 2, 0.0f), ocol(hasColor ? vn * 4 : 0);
+    std::vector<float> opos(vn * 3), onrm(vn * 3), ouv(vn * 2, 0.0f), ocol(hasColor ? vn * 4 : 0),
+        owind(hasWind ? vn * 4 : 0);
     for (std::size_t v = 0; v < vn; ++v) {
         std::memcpy(&opos[v * 3], &r.positions[v], 12);
         const float* a = &r.attributes[v * stride];
@@ -713,10 +728,14 @@ Result<MeshData> model_make_lod(const MeshData& m, const ModelLodSpec& spec, Mod
         }
         if (hasColor) {
             for (int k = 0; k < 4; ++k) ocol[v * 4 + std::size_t(k)] = std::clamp(a[k], 0.0f, 1.0f);
+            a += 4;
+        }
+        if (hasWind) {
+            for (int k = 0; k < 4; ++k) owind[v * 4 + std::size_t(k)] = std::clamp(a[k], 0.0f, 1.0f);
         }
     }
-    auto out =
-        assemble(m, std::move(opos), std::move(onrm), std::move(ouv), std::move(ocol), r.indices, r.triParts, nullptr);
+    auto out = assemble(m, std::move(opos), std::move(onrm), std::move(ouv), std::move(ocol), std::move(owind),
+                        r.indices, r.triParts, nullptr);
     if (out.ok() && info) {
         info->triangles = out->triangle_count();
         info->vertices = out->vertex_count();

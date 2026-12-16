@@ -292,7 +292,9 @@ assets.generate_texture {"path":"assets/textures/page.png","preset":"parchment",
 assets.generate_texture {"path":"assets/textures/floor.png","preset":"stone","tileable":true,"scale":2}
 ```
 
-`preset` is `paper`, `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, the noises `value`, `fbm` and `cellular`,
+`preset` is `paper`, `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, the nature textures `bark`, `moss`,
+`pebbles` (gravel) and `strata` (horizontal rock layers; all four tile), `leaf` (one leaf with veins) and `grass` (a tuft of
+blades), which are cut out on a transparent ground for cards and never tile, the noises `value`, `fbm` and `cellular`,
 and `gradient`, `radial` and `vignette`. The command description lists what each one is and its default colours. The
 size is `width` x `height` (up to 2048; the height defaults to the width; 512 when neither is given). Options:
 

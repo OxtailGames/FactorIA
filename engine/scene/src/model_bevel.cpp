@@ -221,6 +221,7 @@ Result<ModelMesh> model_bevel(const ModelMesh& m, const ModelBevelParams& p, std
     // ---- build ----------------------------------------------------------------------------------------------------------------
     Soup out;
     out.colors = s.colors;
+    out.wind = s.wind;
     std::vector<Vec3> outN;
     std::vector<std::uint32_t> gid(gc);
     std::vector<std::uint32_t> keptVertex(s.pos.size(), UINT32_MAX);
@@ -405,16 +406,19 @@ Result<ModelMesh> model_bevel(const ModelMesh& m, const ModelBevelParams& p, std
             Attr cattr;
             cattr.uv = {0, 0};
             cattr.color = {0, 0, 0, 0};
+            cattr.wind = {0, 0, 0, 0};
             for (const Pt& pt : loop) {
                 avg += out.pos[pt.id];
                 avgN += pt.normal;
                 cattr.uv = cattr.uv + pt.attr.uv;
                 cattr.color = cattr.color + pt.attr.color;
+                cattr.wind = cattr.wind + pt.attr.wind;
             }
             const float inv = 1.0f / float(loop.size());
             avg = avg * inv;
             cattr.uv = cattr.uv * inv;
             cattr.color = cattr.color * inv;
+            cattr.wind = cattr.wind * inv;
             const std::uint32_t centre =
                 out.add_vertex(avg + (s.pos[v] - avg) * (0.5f * clamp(p.roundness, 0.0f, 1.0f)));
             const Vec3 cn = unit_or(avgN, gnormal[gs[cycle[0]]]);

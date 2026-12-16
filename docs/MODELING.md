@@ -29,7 +29,7 @@ returns the same catalog this page describes, with every field, range and defaul
 
 ## Pages
 
-- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, buildings from a footprint, modifiers and sdf.
+- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, buildings from a footprint, trees, modifiers and sdf.
 - [Modeling: editing, UVs and texturing](modeling/MODELING_EDITING.md): Selections and edits, UVs, parts, materials and texturing.
 - [Modeling: game-ready models and tools](modeling/MODELING_GAME.md): Game-ready models, preview and check, the Model panel and cleaning an imported mesh.
 - [Modeling: meshes along a spline](modeling/MODELING_SPLINES.md): Roads, rails, walls, fences, pipes, repeated models and cables that follow a `Spline`, with colliders, made again when the spline is edited.
@@ -70,6 +70,24 @@ applies to everything inside it.
 Metres, right-handed, +Y up, as everywhere in the engine. Triangles are counter-clockwise seen from outside and every
 normal points out of the solid. A mirrored node keeps that. Every primitive is built centred on its origin (`text` starts at its
 baseline); use `align` and `position` to place it.
+
+## Wind data
+
+A mesh can carry four wind weights per vertex, for a vertex shader that moves trees and plants (`ModelMesh.windData`,
+`MeshData.windData`). A baked `.glb` writes them as `COLOR_1` (the second vertex colour, RGBA floats), and `read_gltf_mesh` reads them
+back, so a custom material that lists `"color1"` in its `vertexAttributes` (docs/SHADERS.md) sees them in `vertex()`:
+
+| Channel | Meaning |
+|---|---|
+| `r` | Trunk bend: 0 at the foot of the trunk, 1 at the top. The whole tree leans with it. |
+| `g` | Branch weight: 0 where a branch starts, 1 at its tip. |
+| `b` | Leaf flutter: 0 on wood, up to 1 on a leaf. |
+| `a` | Phase from 0 to 1, one value per branch, so neighbouring branches do not move together. |
+
+A mesh with no wind data has no `COLOR_1` at all. The `tree` node makes the channel when its `windData` is on. The model kernel keeps it
+through `append` (a mesh that has none gives zeros), the modifiers that work on the welded surface (`bevel`, `subdivide`, the edits),
+`weld`, `gameReady` merging and the LODs (a reduction weighs it like the vertex colours, so a surviving vertex keeps data that follows
+the surface), and `mesh.update` keeps it when the new data gives none. `boolean` does not carry it: do not cut a tree.
 
 ## Knobs
 

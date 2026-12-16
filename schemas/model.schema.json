@@ -7189,6 +7189,394 @@
         }
       }
     },
+    "tree": {
+      "type": "object",
+      "description": "A tree, bush, palm or tuft of grass grown from a few numbers: a trunk that tapers, branches in up to 4 levels, roots and leaves (crossed cards or small meshes). The same `seed` and fields give the same tree. The result has the parts `trunk`, `branches`, `leaves` and `roots`, uvs in metres along the bark, and (`windData` on) a per-vertex wind channel for a wind material. Put `seed`, `height` and the branching in knobs and model.variants makes a forest from one document. It is a primitive: `align` places it vertically. The grower itself lands in a later package: until then a document with a `tree` node reads and validates, but evaluating it fails with an error that says so.",
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "tree",
+          "description": "Always \"tree\" for this node."
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A name for this node that stays the same when the tree changes: model.edit finds nodes by it. Letters, digits, `_`, `-` and `.`, at most 64 characters, unique in the document."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A comment for the next person (or AI) reading the document; it has no effect."
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "false leaves the node (and everything below it) out without deleting it.",
+          "default": true
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The part of the model this node and the nodes below it belong to (\"door\", \"left_wheel\"). Parts become submeshes of the baked .glb, named in the primitive's extras, so tools and scripts can find them. A name may not contain \"+\" (rig.bake mergeParts joins names with it). Left out: the part of the group above, else none."
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials`. Left out: the material of the group above, else the default (white). Nodes with the same part and material share a submesh."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 4
+                },
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Vertex colour, [r, g, b] or [r, g, b, a] in 0..1, or \"#rrggbb\" / \"#rrggbbaa\". Multiplies the material's colour when drawn. Left out: the colour of the group above, else none."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the node's origin goes, [x, y, z] in metres, relative to the group above.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Rotation in degrees, [pitch (X), yaw (Y), roll (Z)], applied roll first, then pitch, then yaw.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Scale: one number, or [x, y, z]. A negative entry mirrors the node (the triangles are turned so they still face out). Never 0.",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "align": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom",
+                "top"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the primitive sits against its origin, along Y, before `position` moves it: \"center\" (its bounding box is centred; text keeps its baseline at 0), \"bottom\" (it stands on y = 0) or \"top\" (it hangs from y = 0).",
+          "default": "center"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "oak",
+                "conifer",
+                "palm",
+                "bush",
+                "dead",
+                "grass"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The kind of plant; it decides every field left out. oak: a broad trunk, spreading branches and a round crown. conifer: a straight trunk with whorls of drooping branches, narrow at the top. palm: a bare curved trunk with fronds at the top. bush: no trunk, many stems from the ground. dead: bare branches, no leaves. grass: a tuft of blades (cards).",
+          "default": "oak"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Picks the shapes: the same seed and fields give the same tree, vertex for vertex.",
+          "default": 1
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 200.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Height of the trunk in metres (the crown comes on top). Left out: the preset's (oak 6, conifer 9, palm 7, bush 1.2, dead 5, grass 0.5)."
+        },
+        "trunkRadius": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Radius of the trunk at the ground in metres. Left out: the preset's (about height / 24)."
+        },
+        "trunkTaper": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How much the trunk narrows going up: 0 keeps its radius, 1 ends in a point at the top. Left out: the preset's."
+        },
+        "levels": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "minItems": 0,
+              "maxItems": 4
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The branching, a list of up to 4 levels: level 0 grows on the trunk, level 1 on the branches of level 0, and so on. Each level is an object with `count` (branches per parent, 1 to 64, default 6), `angle` (degrees from the parent, 0 to 180, default 50), `length` (fraction of the parent's length, 0.02 to 2, default 0.6), `radius` (fraction of the parent's radius where it starts, 0.05 to 1, default 0.5), `curl` (degrees of random bend per segment, 0 to 90, default 10), `gravity` (-1 rises to 1 droops, default 0), `lightPull` (0 to 1: turns up towards the sky, default 0.2) and `children` (twigs that fork near the tip of each branch and carry the leaves, 0 to 16, default 0). Left out: the preset's levels; [] is a bare trunk."
+        },
+        "rootCount": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Roots that spread over the ground at the foot of the trunk (part `roots`). 0: none. Left out: the preset's."
+        },
+        "rootSpread": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 20.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far the roots reach from the trunk, in metres. Left out: the preset's (about the trunk radius times 4)."
+        },
+        "leaves": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The foliage, an object: `mode` (\"cards\": crossed quads for a leaf texture, the default; \"mesh\": a small leaf mesh; \"none\"), `size` (metres, 0.01 to 5, default 0.3: the side of a card or the length of a leaf), `density` (leaves per metre of the thinnest branches, 0 to 400, default 20), `count` (at most this many leaves in all, 0 to 50000; 0 = as many as `density` gives) and `material` (a key of the document's `materials`; left out: \"leaf\" when the document has it, else the node's own). Left out: the preset's foliage."
+        },
+        "windData": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Write the wind channel: per vertex, r = trunk bend (0 at the foot, 1 at the top), g = branch weight (0 where the branch starts, 1 at its tip), b = leaf flutter, a = a phase from 0 to 1 per branch. It is saved as COLOR_1 of the baked .glb and read by a wind material (docs/MODELING.md, \"Wind data\"). false: no wind data.",
+          "default": true
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 32
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Pieces along the trunk and along each branch: more is smoother and heavier.",
+          "default": 8
+        },
+        "sides": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 32
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Sides round the trunk (branches and roots use fewer): more is rounder and heavier.",
+          "default": 8
+        },
+        "barkMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the `trunk`, `branches` and `roots` parts. Left out: \"bark\" when the document has it, else the node's own `material`."
+        }
+      }
+    },
     "boolean": {
       "type": "object",
       "description": "Combines the solids made by its children: union (all of them together), difference (the first enabled child minus all the others) or intersection (only what all have in common). Each child is one operand with its own transform; a child that is a group is merged into one solid first. Every operand must be a closed solid with its faces out (box, sphere, cylinder with caps, torus, lathe, another boolean...); the error names the operand that is not. Exact for faces that touch or lie in the same plane. Parts, uvs and colours stay with the surface they were on; the new faces cut inside the first operand by a difference take the part and material of the operand that cut them.",
@@ -16081,6 +16469,9 @@
         },
         {
           "$ref": "#/$defs/spline"
+        },
+        {
+          "$ref": "#/$defs/tree"
         },
         {
           "$ref": "#/$defs/boolean"

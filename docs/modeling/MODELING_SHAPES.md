@@ -124,6 +124,21 @@ and `seed` (the node refers to them with `{"$knob": ...}`); the other fields and
 works as in `model.create`, and it checks and bakes like it. Then `model.variants {"path": ..., "vary": ["floors", "roof", "seed"]}`
 draws a street of different buildings from it.
 
+## Trees: `tree`
+
+A primitive that grows a tree, bush, palm or tuft of grass from a few numbers: `preset` (`oak`, `conifer`, `palm`, `bush`, `dead`,
+`grass`) picks the species and every field left out, `seed` the individual, `height`, `trunkRadius` and `trunkTaper` the trunk, `levels`
+the branching (up to 4 levels, each with `count`, `angle`, `length`, `radius`, `curl`, `gravity`, `lightPull` and `children`),
+`rootCount` and `rootSpread` the roots, `leaves` the foliage (`mode` `cards`, `mesh` or `none`, `size`, `density`, `count`, `material`),
+`windData` the per-vertex wind channel ([Wind data](../MODELING.md#wind-data)) and `segments` and `sides` the detail. The parts are
+`trunk`, `branches`, `leaves` and `roots`; the materials a document usually has are `bark` and `leaf` (`barkMaterial` and
+`leaves.material` name others). `model.info {}` lists every field with its range and default. The `bark`, `leaf` and `grass` presets of
+`assets.generate_texture` make textures for them.
+
+What exists today is the node itself: it is in the catalog and the schema, a document with a `tree` node reads, its fields are checked
+(`/nodes/0/levels/1/angle`, `/nodes/0/leaves/mode`) and it takes knobs. The grower is not there yet: evaluating or baking a document that
+has an enabled `tree` node fails with an error that says so. Set `"enabled": false` on the node until then.
+
 ## Mesh along a spline: `spline`
 
 A primitive that makes what a `SplineMesh` component makes (a profile swept along a curve, a piece repeated along it, or cables) from the

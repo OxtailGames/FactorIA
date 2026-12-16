@@ -28,7 +28,11 @@ struct ModelMesh {
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;  // unit length, pointing out of the solid
     std::vector<Vec2> uvs;
-    std::vector<Vec4> colors;             // empty, or one RGBA per vertex
+    std::vector<Vec4> colors;  // empty, or one RGBA per vertex
+    // Wind weights for a vertex shader, empty (no wind data) or one per vertex; saved as COLOR_1 of the .glb.
+    // r = trunk bend weight (0 at the base, 1 at the top), g = branch weight (0 at the base of the branch, 1 at its tip),
+    // b = leaf flutter weight, a = phase 0..1 (one value per branch). docs/MODELING.md, "Wind data".
+    std::vector<Vec4> windData;
     std::vector<std::uint32_t> indices;   // three per triangle, counter-clockwise seen from outside
     std::vector<std::uint32_t> triParts;  // one per triangle
 
@@ -37,6 +41,7 @@ struct ModelMesh {
     bool empty() const { return indices.empty(); }
 
     // Adds `other` after this mesh (its indices are shifted). Colours: when only one of the two has them, the other's vertices are white.
+    // Wind data: when only one of the two has it, the other's vertices get zeros (no wind).
     void append(const ModelMesh& other);
     // Applies `m` (a rigid, scaling or mirroring matrix) to the positions and the matching normal matrix to the normals; a mirror
     // (negative determinant) reverses the winding so the triangles keep facing out.

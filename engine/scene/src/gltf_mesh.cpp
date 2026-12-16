@@ -255,8 +255,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         return materialIndex[m] = out.materials.size() - 1;
     };
 
-    std::vector<float> positions, normals, uvs, colors;
-    bool allNormals = true, anyUvs = false, allUvs = true, anyColors = false, allColors = true;
+    std::vector<float> positions, normals, uvs, colors, windData;
+    bool allNormals = true, anyUvs = false, allUvs = true, anyColors = false, allColors = true, anyWind = false;
     std::vector<Group> groups;
     std::vector<std::string> plusParts;  // part names with a "+" already warned about
     std::size_t skipped = 0, skinned = 0, morphed = 0, indexTotal = 0;
@@ -322,9 +322,11 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 ++skipped;
                 continue;
             }
-            const cgltf_accessor *pos = nullptr, *nrm = nullptr, *uv = nullptr, *col = nullptr;
+            const cgltf_accessor *pos = nullptr, *nrm = nullptr, *uv = nullptr, *col = nullptr, *wind = nullptr;
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 const cgltf_attribute& at = prim.attributes[a];
+                if (at.type == cgltf_attribute_type_color && at.index == 1)
+                    wind = at.data;  // COLOR_1: the wind weights
                 if (at.index != 0) continue;
                 if (at.type == cgltf_attribute_type_position)
                     pos = at.data;
@@ -377,12 +379,21 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 } else {
                     colors.insert(colors.end(), {1, 1, 1, 1});
                 }
+                if (wind) {
+                    float c[4] = {0, 0, 0, 0};
+                    cgltf_accessor_read_float(wind, i, c, cgltf_num_components(wind->type) >= 4 ? 4 : 3);
+                    windData.insert(windData.end(),
+                                    {c[0], c[1], c[2], cgltf_num_components(wind->type) >= 4 ? c[3] : 0.0f});
+                } else {
+                    windData.insert(windData.end(), {0, 0, 0, 0});
+                }
             }
             if (!nrm) allNormals = false;
             if (uv)
                 anyUvs = true;
             else
                 allUvs = false;
+            if (wind) anyWind = true;
             if (col)
                 anyColors = true;
             else
@@ -455,6 +466,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         in.colors = std::move(colors);
         if (!allColors) out.warnings.push_back("some primitives have no vertex colours (white is used for them)");
     }
+    if (anyWind) in.windData = std::move(windData);
     in.hasIndices = true;
     // groups in order of first use; the material list follows the same order
     for (const Group& g : groups) {
