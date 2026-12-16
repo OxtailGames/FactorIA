@@ -391,6 +391,52 @@ bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMe
     return true;
 }
 
+// A `tree` node: its four parts (`trunk`, `branches`, `leaves`, `roots`, after the node's own part and an underscore when it names
+// one). The bark parts take `barkMaterial`, else the document's "bark" material, else the inherited one; the leaves take
+// `leaves.material`, else "leaf", else the inherited one.
+bool build_tree(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    auto grown = model_tree(model_tree_op_read(n.params));
+    if (!grown.ok()) {
+        fail(eval, n, grown.error().message, grown.error().hint);
+        return false;
+    }
+    if (!within_limit(eval, n, "the tree", grown->mesh.triangle_count(),
+                      "Lower `leaves.density` or the branch counts."))
+        return false;
+    auto has_material = [&](const std::string& key) {
+        for (const auto& m : eval.doc.materials)
+            if (m.first == key) return true;
+        return false;
+    };
+    auto pick = [&](const Json& v, const char* key, const char* fallback) -> std::optional<std::string> {
+        if (v.is_object() && v.contains(key) && v[key].is_string() && !v[key].get<std::string>().empty())
+            return v[key].get<std::string>();
+        if (has_material(fallback)) return std::string(fallback);
+        return in.material;
+    };
+    const std::optional<std::string> bark = pick(n.params, "barkMaterial", "bark");
+    const std::optional<std::string> leaf =
+        pick(n.params.contains("leaves") ? n.params["leaves"] : Json::object(), "material", "leaf");
+    std::uint32_t groupOf[4];
+    for (std::size_t k = 0; k < 4; ++k) {
+        Inherited g = in;
+        g.part = in.part ? *in.part + "_" + kTreePartNames[k] : std::string(kTreePartNames[k]);
+        g.material = k == 2 ? leaf : bark;
+        groupOf[k] = eval.group_of(g);
+    }
+    ModelTreeReport report;
+    report.pointer = n.pointer;
+    report.branches = grown->stats.branches;
+    report.twigs = grown->stats.twigs;
+    report.roots = grown->stats.roots;
+    report.leaves = grown->stats.leaves;
+    report.triangles = grown->stats.triangles;
+    eval.out.trees.push_back(report);
+    mesh = std::move(grown->mesh);
+    for (std::uint32_t& part : mesh.triParts) part = groupOf[part];
+    return true;
+}
+
 bool eval_nodes(Eval& eval, const std::vector<ModelNode>& nodes, const Inherited& in, ModelMesh& into);
 bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMesh& into);
 
@@ -869,12 +915,7 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
         if (in.color) mesh.set_color(*in.color);
         probe(eval, n, mesh, in);
     } else if (n.op == "tree") {
-        auto grown = model_tree(model_tree_op_read(n.params));
-        if (!grown.ok()) {
-            fail(eval, n, grown.error().message, grown.error().hint);
-            return false;
-        }
-        mesh = std::move(*grown);
+        if (!build_tree(eval, n, in, mesh)) return false;
         if (mesh.empty()) return true;
         Vec3 bmin, bmax;
         mesh.bounds(bmin, bmax);

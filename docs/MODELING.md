@@ -147,6 +147,20 @@ giving other values for the knobs. A document with no `knobs` section reads, bak
   in its field names the knob and the value that gave it. An override for a knob the document does not declare is
   reported at `/knobs/<name>`. A knob that nothing refers to is a WARNING, not an error: `knobWarnings` in
   `model.info` and `model.edit`, and a warning in `project.validate`.
+- **Example: a tree you can vary.** A `tree` node reads knobs in every field, nested ones too, so one document is a whole forest:
+
+  ```json
+  {"format": "factoria.model/1",
+   "knobs": {"seed": {"default": 1, "min": 0, "max": 999, "step": 1, "doc": "Which tree: each seed grows a different one."},
+             "height": {"default": 6, "min": 3, "max": 14, "doc": "Height of the trunk in metres."},
+             "spread": {"default": 55, "min": 20, "max": 90, "doc": "Angle in degrees of the main branches from the trunk."}},
+   "materials": {"bark": {"color": [0.45, 0.35, 0.27, 1]}, "leaf": {"color": [0.3, 0.55, 0.2, 1], "doubleSided": true}},
+   "nodes": [{"op": "tree", "preset": "oak", "seed": {"$knob": "seed"}, "height": {"$knob": "height"},
+              "levels": [{"count": 7, "angle": {"$knob": "spread"}, "length": 0.5, "gravity": 0.1}]}]}
+  ```
+
+  `model.bake {path, knobs: {seed: 7, height: 9}}` writes that tree; `model.variants` bakes a row of them. The `tree` node is described in
+  [Modeling: shapes](modeling/MODELING_SHAPES.md#trees-tree).
 - **Baking.** `model.bake {path, knobs}` writes the `.glb` of that member of the kit and records the overrides in the
   recipe in `assets.json`, so `assets.regenerate` and `factoria export` rebuild the same member when the document
   changes (if the recorded values no longer fit the document, the bake uses the defaults and says so in a warning).

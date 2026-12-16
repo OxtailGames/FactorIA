@@ -467,8 +467,7 @@ TEST_CASE("model doc: the schema covers the modifiers") {
         validate_json(schema, J(R"({"format":"factoria.model/1","nodes":[{"op":"mirror","axis":"q"}]})")).empty());
 }
 
-TEST_CASE(
-    "model doc: the tree op reads, validates its nested fields with pointers, and says the grower is not there yet") {
+TEST_CASE("model doc: the tree op reads, validates its nested fields with pointers, and grows") {
     const ModelOpInfo* tree = nullptr;
     for (const ModelOpInfo& op : model_ops())
         if (op.op == "tree") tree = &op;
@@ -487,9 +486,11 @@ TEST_CASE(
     CHECK(doc->nodes[0].params["windData"] == true);
     CHECK(doc->nodes[0].params["segments"] == 8);
     auto built = evaluate_model(*doc);
-    REQUIRE_FALSE(built.ok());
-    CHECK(built.error().message.find("/nodes/0") != std::string::npos);
-    CHECK(built.error().message.find("later package") != std::string::npos);
+    REQUIRE(built.ok());
+    CHECK(built->stats.triangles > 100);
+    REQUIRE(built->trees.size() == 1);
+    CHECK(built->trees[0].pointer == "/nodes/0");
+    CHECK(built->trees[0].leaves > 0);
 
     CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"oakk"}]})"),
                     "/nodes/0/preset", "oak"));
