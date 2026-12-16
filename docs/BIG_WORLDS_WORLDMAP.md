@@ -12,7 +12,7 @@ marked where a later package of the milestone adds them.
 | [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document, parser, `worldmap.create` and validation built |
 | [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document, parser, `biomes.create` and validation built |
 | [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | built (pure functions on grids, `fa/core/world_map.h`) |
-| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `tilemap.from_map`, `biomes.create` and `worldmap.create` built; `terrain.from_map` coming in this milestone |
+| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `terrain.from_map`, `tilemap.from_map`, `biomes.create` and `worldmap.create` built |
 | The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
 
 ## The pictures
@@ -200,12 +200,69 @@ adds half the map size.
 
 | Command | State | What it does |
 |---|---|---|
-| `terrain.from_map` | coming in this milestone | builds a `Terrain3D` from a `*.worldmap.json` (or its fields as arguments): one undo step for the heights and the biome layers, rivers as `Spline` + `Water` entities, lakes, `ScatterRule`s per biome, with counters and `dryRun` |
+| `terrain.from_map` | built | builds a `Terrain3D` from a `*.worldmap.json` (or its pictures as arguments): one undo step for the heights and the biome layers, rivers as `Spline` + `Water` entities, lakes, `ScatterRule`s per biome, with counters and `dryRun` (see [3D terrain](#a-3d-terrain-from-the-map)) |
 | `tilemap.from_map` | built | the same map as a 2D overworld `Tilemap`: a biome per cell, painted with the `tilemapTerrain` of each biome and re-tiled, one write (see [2D overworld](#a-2d-overworld-tilemap)) |
 | `biomes.create` | built | writes a `*.biomes.json` with the default set (`preset`, `overwrite`, `dryRun`) |
 | `worldmap.create` | built | writes a `*.worldmap.json` with the defaults and the paths of the pictures you name (`elevation`, `rainfall`, `size`, `heightScale`, `seed`, `biomes`); without `elevation` it also writes a blank gentle-island 16-bit PNG (`resolution`, default 129) next to it to paint on. `overwrite` and `dryRun` as for every writer |
 
 `biomes.create` and `worldmap.create` check what they write with the same parsers the game uses. `project.validate` checks both kinds of file (parse errors with the JSON pointer, a picture or biomes file a world map names that is not in the project (a missing `sculpt` picture is only a warning: the panel writes it on the first stroke), a biome `layer` above 7, an elevation or rainfall PNG that is not grayscale as a warning), and the project graph treats a world map as using its pictures and biomes file, so moves and "unused" checks see them. Floats are written rounded to 4 decimals.
+
+## A 3D terrain from the map
+
+```
+terrain.from_map {"entity":"world","map":"assets/maps/island.worldmap.json","resolution":513}
+```
+
+`entity` is a `Terrain3D` entity; when no entity has that id the command makes it. Give `map` (the document supplies the
+pictures, seed, size, `heightScale`, sea level, latitudes, wind, biomes and sculpt layer) or `elevation` (the picture itself); `rainfall`,
+`biomes` and `seed` given as arguments replace the document's. What it does, in order:
+
+1. **Heights.** The painting is refined to `resolution` samples per side (`refine_detail`: noise and erosion add the detail; the
+   painted mountains stay), the sculpt layer is added when the document names one (`add_sculpt_layer` in
+   `tools/authoring/src/world_map_load.h`: the sum is cut at 0 metres, so neither the detail nor a sculpted dent goes below 0), and
+   the result is stored in the heightmap as one `TerrainStep`. The command sets `Terrain.size` to `[size, size]`,
+   `Terrain.heightOffset` to 0 and `Terrain.heightScale` to the document's `heightScale` (higher, in whole metres, when the detail
+   rises above it): the terrain's range is the map's. `resolution` is `2^k + 1` (33 to 4097); by default 4 times the picture's longer
+   side, between 129 and 1025. A terrain that already has a heightmap keeps its size (a different `resolution` is an error).
+   **Orientation:** row 0 of the picture is the `-Z` edge and its first column the `-X` edge, and the terrain is centred on its
+   entity: a mountain painted in the top-left corner stands at the north-west corner (`-X`, `-Z`).
+2. **Biomes and paint.** The moisture is the rainfall dried behind the mountains (`rain_shadow`) and `classify_biomes` gives every
+   sample its biome. Each splat texel takes the layers of the biomes of the four nearest samples (bilinear, so a border is one sample
+   wide), written in the same step. Splat maps are made when missing (`assets/terrain/<entity>.splat0.png`, a second one when a biome
+   uses a layer 4 to 7), at the heightmap's cells up to 1024 texels. A biome with no `layer` keeps the weights its texels have. A biome
+   whose `layer` the terrain's `Terrain.layers` lacks is an error at `/biomes/<i>/layer` (an empty `layers` accepts any: the paint is
+   stored and a warning says nothing shows it until the layers have textures).
+3. **Rivers.** Every river of the map, the largest flow first (a terrain holds 64 spline modifiers; `riversLeftOut` counts the rest),
+   becomes a `Spline` entity `<entity>_map_river_<n>` and a river `Water` (`water.add_river`: it carves the bed into the heights it finds
+   under it, non-destructively). The river's curve is the lowest ground met so far from its source, so the water only runs downhill, and
+   it widens towards the mouth. `rivers: false` skips them.
+4. **Lakes.** Each basin becomes a `Water` plane `<entity>_map_lake_<n>` (`water.add_lake`) at the basin's level over its bounding box
+   (on a rotated terrain: the world-axis box of that box's four corners; at most 64, the largest first). `lakes: false` skips them. The ocean is yours: `seaLevel` in the result is the sea height in metres
+   for `water.add_ocean`.
+5. **Scatter.** Every `scatter` rule of a biome that has a `layer` becomes an entity `<entity>_map_scatter_<biomeIndex>_<biomeName>_<k>` (`biomeIndex` is the biome's 0-based position in the file) with a
+   `Foliage` and a `ScatterRule` limited to the biome's layer (`layerMask = 1 << layer`) and to this terrain. `scatter: true` also runs
+   `foliage.scatter` on each and reports `instances`.
+
+**Running it again replaces, it does not stack.** Before changing anything the command removes every entity whose id starts with
+`<entity>_map_river_`, `<entity>_map_lake_` or `<entity>_map_scatter_` (with each river's carve: `terrain.remove_spline`), then makes the
+new ones; the same input gives the same heights, so the result is the same terrain. Do not give your own entities those prefixes.
+`replaced` in the result counts what was removed. A foliage file written by an earlier `scatter` stays on disk.
+
+**Undo.** The heights and the splat maps are ONE terrain step: one `terrain.undo` takes them back (with the splat maps the run made).
+The result's `undo` lists, in order, the command lines that also remove what the run made (scatter rules, rivers, lakes) and restore the
+`Terrain` fields; run them in that order. The entities of an earlier run are not brought back by them. `dryRun` computes everything and
+reports the counts (`biomes`, `rivers`, `lakes`, `scatterRules`, `layersPainted`) and writes nothing; `save` writes the terrain files
+at the end.
+
+Recipe, a whole island:
+
+```
+worldmap.create {"path":"assets/maps/island.worldmap.json","size":2048}   // a blank island picture to paint on (or your own PNG)
+biomes.create {"path":"assets/maps/island.biomes.json"}                      // optional: edit the copy, name it in the worldmap
+terrain.from_map {"entity":"island","map":"assets/maps/island.worldmap.json","dryRun":true}   // look at the counts
+terrain.from_map {"entity":"island","map":"assets/maps/island.worldmap.json","scatter":true,"save":true}
+water.add_ocean {"level": <seaLevel from the result>}
+```
 
 ## A 2D overworld Tilemap
 

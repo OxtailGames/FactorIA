@@ -14,6 +14,7 @@
 #include "fa/core/world_map.h"
 #include "fa/scene/terrain_fill.h"
 #include "fa/scene/world_map_doc.h"
+#include "world_map_load.h"
 
 namespace fa {
 
@@ -31,51 +32,6 @@ Json parse_schema(const char* text) {
     throw CommandError("invalid_argument", pointer + ": " + message, hint);
 }
 
-// A project-relative path the caller names (read only: a dry run needs no write rules).
-std::string read_path(const Json& a, const char* key, const char* extension) {
-    const std::string pointer = std::string("/") + key;
-    if (!a[key].is_string() || a[key].get<std::string>().empty())
-        bad(pointer, "'" + std::string(key) + "' is " + describe_json_value(a[key]) + ", not a path",
-            std::string("Give a project path such as assets/maps/island") + extension + ".");
-    auto norm = fs::normalize_checked(a[key].get<std::string>());
-    if (!norm.ok()) bad(pointer, norm.error().message, norm.error().hint);
-    if (fs::is_absolute(*norm))
-        bad(pointer, "'" + *norm + "' is an absolute path", "Use a project-relative path such as assets/maps/island.png.");
-    return *norm;
-}
-
-Result<WorldGrid> load_painted(const std::string& path, const ImportLimits& limits) {
-    auto bytes = fs::read_bytes(path);
-    if (!bytes.ok())
-        return make_error(path + ": cannot read the picture: " + bytes.error().message,
-                          bytes.error().hint.empty() ? "Check the path: maps are gray PNG files of the project."
-                                                     : bytes.error().hint);
-    auto img = decode_gray16(bytes->data(), bytes->size(), limits, path);
-    if (!img.ok()) return img.error();
-    return world_grid_from_u16(img->samples, img->width, img->height, 1.0f);
-}
-
-// `src` resampled to w x h with the sample() convention (first and last sample on the edges).
-WorldGrid resample(const WorldGrid& src, int w, int h, float cellSize) {
-    WorldGrid out = make_world_grid(w, h, cellSize);
-    for (int r = 0; r < h; ++r)
-        for (int c = 0; c < w; ++c)
-            out.v[std::size_t(r) * std::size_t(w) + std::size_t(c)] =
-                src.sample(w > 1 ? float(c) / float(w - 1) : 0.5f, h > 1 ? float(r) / float(h - 1) : 0.5f);
-    return out;
-}
-
-int whole_arg(const Json& a, const char* key, int lo, int hi, int fallback) {
-    if (!a.contains(key) || a[key].is_null()) return fallback;
-    const Json& v = a[key];
-    if (!v.is_number() || v.get<double>() != std::floor(v.get<double>()) || v.get<double>() < lo ||
-        v.get<double>() > hi)
-        bad(std::string("/") + key, std::string("'") + key + "' is " + describe_json_value(v) + ", not a whole number " +
-                                        std::to_string(lo) + ".." + std::to_string(hi),
-            "Use an integer in that range.");
-    return int(v.get<double>());
-}
-
 Json counts_json(const std::vector<std::pair<std::string, int>>& v) {
     Json out = Json::object();
     for (const auto& [name, n] : v) out[name] = n;
@@ -89,23 +45,34 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
         {"tilemap.from_map",
          "Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains.",
          "Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` "
-         "and `biomes`), resamples it to `width` x `height` cells, dries the rainfall behind the mountains, classifies every "
-         "cell into a biome (the same rules as terrain.from_map) and writes the terrain the biome's `tilemapTerrain` names "
-         "into the Tilemap on `entity`, starting at cell `origin` ([column, row], default [0, 0]). The grid's row 0 (north, "
+         "and `biomes`), resamples it to `width` x `height` cells, dries the rainfall behind the mountains, classifies "
+         "every "
+         "cell into a biome (the same rules as terrain.from_map) and writes the terrain the biome's `tilemapTerrain` "
+         "names "
+         "into the Tilemap on `entity`, starting at cell `origin` ([column, row], default [0, 0]). The grid's row 0 "
+         "(north, "
          "the top of the picture) is the Tilemap's row `origin[1]`, its top. The terrains must be in Tilemap.terrains "
-         "(tilemap.set_terrains). The transitions between terrains are re-tiled with their autotile rules. A biome with "
+         "(tilemap.set_terrains). The transitions between terrains are re-tiled with their autotile rules. A biome "
+         "with "
          "no `tilemapTerrain` leaves its cells as they are. One write, one undo: run the lines of `undo` in order. "
-         "`dryRun` computes and reports without writing. Result: {entity, width, height, origin, cells, filled, outside, "
-         "changed, terrains {name: cells}, biomes {name: cells}, untouchedBiomes {name: cells}, dryRun, undo}. Example: "
-         "tilemap.from_map {\"entity\":\"map\",\"map\":\"assets/maps/island.worldmap.json\",\"width\":128,\"height\":128}"
-         FA_COMMAND_DETAILS
-         "Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, sea level, latitudes, wind and "
-         "the biomes file; `rainfall`, `biomes` and `seed` given here replace the document's. `width` and `height` default "
-         "to the size of the elevation picture (at most 4096 each, 1,048,576 cells in all); the Tilemap does not have to "
+         "`dryRun` computes and reports without writing. Result: {entity, width, height, origin, cells, filled, "
+         "outside, "
+         "changed, terrains {name: cells}, biomes {name: cells}, untouchedBiomes {name: cells}, dryRun, undo}. "
+         "Example: "
+         "tilemap.from_map "
+         "{\"entity\":\"map\",\"map\":\"assets/maps/"
+         "island.worldmap.json\",\"width\":128,\"height\":128}" FA_COMMAND_DETAILS
+         "Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, sea level, latitudes, "
+         "wind and "
+         "the biomes file; `rainfall`, `biomes` and `seed` given here replace the document's. `width` and `height` "
+         "default "
+         "to the size of the elevation picture (at most 4096 each, 1,048,576 cells in all); the Tilemap does not have "
+         "to "
          "be that size: cells that fall outside it are skipped and counted in `outside`. The elevation is sampled so "
          "that the first and last pixel sit on the edges of the region. `changed` counts every cell whose tile is now "
          "different, which includes the neighbours the retiling touched. Without `biomes` the built-in default set is "
-         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the cell, the biome "
+         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the cell, the "
+         "biome "
          "and the terrains the Tilemap has. Terrains are placed with their first tile and then re-tiled over the whole "
          "map: terrain cells outside the region can be re-tiled too if they touch it.",
          parse_schema(R"json({"type":"object","additionalProperties":false,"required":["entity"],"properties":{
@@ -136,19 +103,23 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
                     "Pass `map` (assets/maps/island.worldmap.json) or `elevation` (assets/maps/island.png).");
             const bool dryRun = a.contains("dryRun") && a["dryRun"].is_boolean() && a["dryRun"].get<bool>();
             if (a.contains("dryRun") && !a["dryRun"].is_boolean())
-                bad("/dryRun", "'dryRun' is " + describe_json_value(a["dryRun"]) + ", not true or false", "Use true or false.");
+                bad("/dryRun", "'dryRun' is " + describe_json_value(a["dryRun"]) + ", not true or false",
+                    "Use true or false.");
 
             WorldMapDoc doc;
             if (hasMap) {
-                auto loaded = load_worldmap(read_path(a, "map", ".worldmap.json"));
+                auto loaded = load_worldmap(world_map_read_path(a, "map", ".worldmap.json"));
                 if (!loaded.ok()) throw CommandError("invalid_argument", loaded.error().message, loaded.error().hint);
                 doc = *loaded;
             } else {
-                doc.elevation = read_path(a, "elevation", ".png");
+                doc.elevation = world_map_read_path(a, "elevation", ".png");
             }
-            if (a.contains("rainfall") && !a["rainfall"].is_null()) doc.rainfall = read_path(a, "rainfall", ".rain.png");
-            if (a.contains("biomes") && !a["biomes"].is_null()) doc.biomes = read_path(a, "biomes", ".biomes.json");
-            if (a.contains("seed") && !a["seed"].is_null()) doc.seed = std::uint64_t(whole_arg(a, "seed", 0, 2147483647, 0));
+            if (a.contains("rainfall") && !a["rainfall"].is_null())
+                doc.rainfall = world_map_read_path(a, "rainfall", ".rain.png");
+            if (a.contains("biomes") && !a["biomes"].is_null())
+                doc.biomes = world_map_read_path(a, "biomes", ".biomes.json");
+            if (a.contains("seed") && !a["seed"].is_null())
+                doc.seed = std::uint64_t(world_map_whole_arg(a, "seed", 0, 2147483647, 0));
 
             int originCol = 0, originRow = 0;
             if (a.contains("origin") && !a["origin"].is_null()) {
@@ -162,35 +133,33 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
             }
 
             // The pictures and the biomes: everything is read and checked before the Tilemap is touched.
-            auto elevation = load_painted(doc.elevation, I.world.import_limits());
-            if (!elevation.ok()) throw CommandError("invalid_argument", elevation.error().message, elevation.error().hint);
-            const int width = whole_arg(a, "width", 1, kMaxSide, std::min(elevation->w, kMaxSide));
-            const int height = whole_arg(a, "height", 1, kMaxSide, std::min(elevation->h, kMaxSide));
+            auto elevation = load_painted_grid(doc.elevation, I.world.import_limits());
+            if (!elevation.ok())
+                throw CommandError("invalid_argument", elevation.error().message, elevation.error().hint);
+            const int width = world_map_whole_arg(a, "width", 1, kMaxSide, std::min(elevation->w, kMaxSide));
+            const int height = world_map_whole_arg(a, "height", 1, kMaxSide, std::min(elevation->h, kMaxSide));
             if (std::uint64_t(width) * std::uint64_t(height) > kMaxTileEditCells)
-                bad("/width", "the region is " + std::to_string(width) + " x " + std::to_string(height) +
-                                  " cells, more than " + std::to_string(kMaxTileEditCells),
+                bad("/width",
+                    "the region is " + std::to_string(width) + " x " + std::to_string(height) + " cells, more than " +
+                        std::to_string(kMaxTileEditCells),
                     "Use a smaller `width` and `height`, or fill the map in several regions with `origin`.");
             WorldGrid rainfall;
             if (!doc.rainfall.empty()) {
-                auto r = load_painted(doc.rainfall, I.world.import_limits());
+                auto r = load_painted_grid(doc.rainfall, I.world.import_limits());
                 if (!r.ok()) throw CommandError("invalid_argument", r.error().message, r.error().hint);
                 rainfall = std::move(*r);
             }
-            BiomesDoc biomes;
-            if (doc.biomes.empty()) {
-                biomes = default_biomes();
-            } else {
-                auto b = load_biomes(doc.biomes);
-                if (!b.ok()) throw CommandError("invalid_argument", b.error().message, b.error().hint);
-                biomes = std::move(*b);
-            }
+            auto loadedBiomes = load_biomes_or_default(doc.biomes);
+            if (!loadedBiomes.ok())
+                throw CommandError("invalid_argument", loadedBiomes.error().message, loadedBiomes.error().hint);
+            const BiomesDoc biomes = std::move(*loadedBiomes);
 
             const WorldMapParams params = world_map_params(doc);
             const float cell = params.size / float(std::max(std::max(width, height) - 1, 1));
-            WorldGrid heights = resample(*elevation, width, height, cell);
+            WorldGrid heights = resample_grid(*elevation, width, height, cell);
             for (float& v : heights.v) v *= params.heightScale;  // painted 0..1 -> metres
             const WorldGrid rain = rainfall.empty() ? make_world_grid(width, height, cell, kDefaultRainfall)
-                                                    : resample(rainfall, width, height, cell);
+                                                    : resample_grid(rainfall, width, height, cell);
             auto moisture = rain_shadow(heights, rain, params);
             if (!moisture.ok()) throw CommandError("invalid_argument", moisture.error().message, moisture.error().hint);
             const std::vector<BiomeRule> rules = biome_rules(biomes);
@@ -218,11 +187,13 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
                 bad("/biomes/" + std::to_string(b) + "/tilemapTerrain",
                     "biome '" + biomes.biomes[b].name + "' paints the terrain '" + t + "' but Tilemap '" +
                         I.world.id_of(e) + "' has " + (have.empty() ? "no terrains" : "only " + join(have, ", ")),
-                    have.empty() ? "Add the terrain rules with tilemap.set_terrains (image.tileset.build writes them), "
-                                   "or leave tilemapTerrain empty in the biome."
-                                 : did_you_mean(t, have) + " Add the terrain to Tilemap.terrains, or change the biome's "
-                                                           "tilemapTerrain in " +
-                                       (doc.biomes.empty() ? std::string("a copy of the default biomes") : doc.biomes) + ".");
+                    have.empty()
+                        ? "Add the terrain rules with tilemap.set_terrains (image.tileset.build writes them), "
+                          "or leave tilemapTerrain empty in the biome."
+                        : did_you_mean(t, have) +
+                              " Add the terrain to Tilemap.terrains, or change the biome's "
+                              "tilemapTerrain in " +
+                              (doc.biomes.empty() ? std::string("a copy of the default biomes") : doc.biomes) + ".");
             }
 
             auto filled = fill_terrain_region(*tm, originCol, originRow, width, height, names, !dryRun);
