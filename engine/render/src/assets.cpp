@@ -1066,6 +1066,7 @@ void Assets::clear() {
         if (g.tex) destroy_texture(*g.tex);
     generatedNormals_.clear();
     generatedNormalMemo_.clear();
+    spriteCuts_.clear();
     for (auto& [k, v] : videoTextures_) destroy_texture(*v.tex);
     videoTextures_.clear();
     for (auto& [k, t] : textures_) destroy_texture(*t);
@@ -1642,6 +1643,56 @@ TextureAsset* Assets::generated_normal(const std::string& path, bool fromHeight,
     memo.push_back({fromHeight, milli,
                     &it->second});  // (the map's nodes do not move; the memo is cleared where entries are erased)
     return it->second.tex.get();
+}
+
+const SpriteCutShape* Assets::sprite_cut(const std::string& path, const TextureAsset& tex, int x, int y, int w, int h,
+                                         int budget, int margin) {
+    if (path.empty() || tex.placeholder || tex.live || is_target_id(path) || is_runtime_id(path) || is_compute_id(path))
+        return nullptr;
+    if (tex.width < 1 || tex.height < 1 || tex.width > kCardCutMaxSide || tex.height > kCardCutMaxSide) return nullptr;
+    if (w < 1 || h < 1 || x < 0 || y < 0 || x > tex.width - w || y > tex.height - h) return nullptr;
+    auto it = spriteCuts_.find(path);
+    if (it == spriteCuts_.end()) {
+        SpriteCutSource src;
+        src.source = fs::normalize(path);
+        if (src.source.empty()) src.source = path;
+        auto img = project_decal_source(importLimits_).load(src.source);
+        if (!img || img->empty() || img->width != tex.width || img->height != tex.height ||
+            img->rgba.size() < std::size_t(img->width) * std::size_t(img->height) * 4) {
+            src.failed = true;
+            FA_WARN("render",
+                    "Sprite.cutBudget: '{}' is drawn as its quad: {} (reported once per picture; reloading it tries "
+                    "again).",
+                    path,
+                    !img           ? img.error().message
+                    : img->empty() ? std::string("the picture is empty")
+                                   : std::string("the file's size is not the texture's"));
+        } else {
+            src.width = img->width;
+            src.height = img->height;
+            src.alpha.resize(std::size_t(src.width) * std::size_t(src.height));
+            for (std::size_t i = 0; i < src.alpha.size(); ++i) src.alpha[i] = img->rgba[i * 4 + 3];
+        }
+        it = spriteCuts_.emplace(path, std::move(src)).first;
+    }
+    SpriteCutSource& src = it->second;
+    if (src.failed || src.width != tex.width || src.height != tex.height) return nullptr;
+    const std::array<int, 6> key{x, y, w, h, budget, margin};
+    auto cut = src.cuts.find(key);
+    if (cut == src.cuts.end()) {
+        if (int(src.cuts.size()) >= kMaxSpriteCuts) return nullptr;
+        SpriteCutSource::Entry entry;
+        auto shape = cut_sprite(src.alpha.data(), src.width, src.height, x, y, w, h, budget, margin);
+        if (shape) entry.shape = std::move(*shape);  // an error leaves the quad (the arguments were checked above)
+        cut = src.cuts.emplace(key, std::move(entry)).first;
+    }
+    return cut->second.shape.empty() ? nullptr : &cut->second.shape;
+}
+
+std::size_t Assets::sprite_cut_count() const {
+    std::size_t n = 0;
+    for (const auto& [k, s] : spriteCuts_) n += s.cuts.size();
+    return n;
 }
 
 std::string Assets::make_runtime_texture(const Image& img, bool keepCpuCopy) {
@@ -2633,6 +2684,13 @@ void Assets::reload(const std::string& pathIn) {
         }
         make_generated_normal(g->first, g->second);
         ++g;
+    }
+    // M111.4c: the sprite polygons cut from this picture are cut again from the new one (the next frame that draws the sprite does it).
+    for (auto c = spriteCuts_.begin(); c != spriteCuts_.end();) {
+        if (c->second.source == path || c->second.source + kTextureTwinExtension == path)
+            c = spriteCuts_.erase(c);
+        else
+            ++c;
     }
     if (auto pl = palettes_.find(path); pl != palettes_.end()) {  // a palette file: forgotten like a LUT
         destroy_palette(*pl->second);
