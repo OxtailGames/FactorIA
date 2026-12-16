@@ -52,7 +52,7 @@ The settings are read from `factoria.json` at the start and changed while the ga
 
 ## Graphics presets, the editor and the menu kit
 
-The graphics preset (`render.graphicsPreset`, the command `graphics.preset`; [UPSCALING.md](UPSCALING.md), "Graphics presets") caps ray
+The graphics preset (`render.graphicsPreset`, the command `graphics.preset`; [UPSCALING_PRESETS.md](UPSCALING_PRESETS.md), "Graphics presets") caps ray
 tracing like it caps the other costly effects: it only lowers what the project asks for and **never turns ray tracing on**. A project
 with `render.rayTracing.enabled` false traces nothing at any preset.
 
@@ -264,6 +264,14 @@ now lets the screen-space march look for the reflection (before, the pixel kept 
 **Cost.** Off: nothing, and no denoiser history. On: one compute dispatch (a ray per sharp pixel and `raysPerPixel` per glossy pixel, each with
 three more rays at a hit: two parallel rays for the normal and one shadow ray), one image (RGBA32F, the camera's size), the denoiser's history
 for two signals (four images each), plus the acceleration structures.
+
+**Water.** A visible 3D `Water` with `reflection` above 0 gets its own mirror ray per pixel from the same kernel: its surfaces are drawn into an
+image of their own (they are blended, so not in the prepass), and the hit replaces its screen-space walk (docs/rendering/RENDERING_3D_WATER.md,
+"Reflections"). The cost, in the camera's size: one extra draw of the surfaces into a prepass-format image (depth and normal), one RGBA8 image of
+their material, one more dispatch of one ray per water pixel and one more RGBA32F image (no denoiser); the rays are the same kernel, so a scene
+with many water pixels pays for them as it does for glossy ones. It needs `Water`'s `waterDepth` on (the graphics preset), the G-buffer of the
+frame, and a camera over the surface: under the water it is not asked for. It does not need `ssr` on. A device that refuses the kernel or the
+images keeps the screen-space walk and warns once.
 
 ## Translucency
 

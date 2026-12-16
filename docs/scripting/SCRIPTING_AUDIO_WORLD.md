@@ -150,7 +150,7 @@ is silent. Give `fade` when you switch a low-pass or reverb on or off in the mid
   const room = hit ? hit.distance : 10;   // move at most this far
   ```
 -  `overlapCircle(center, r)` · `overlapBox(rect)` · `overlapSphere(center, r)`
-- `applyImpulse(entity, v)` · `applyForce(entity, v)` · `setVelocity(entity, v)`
+- `applyImpulse(entity, v)` · `applyForce(entity, v)` · `applyForceAtPoint(entity, force, point)` · `applyTorque(entity, torque)` · `setVelocity(entity, v)`
 
 
 ### nav

@@ -15,7 +15,7 @@ widget see docs/MENUS.md, "A camera inside the UI".
 
 ## Pages
 
-This page has the render targets, the depth and normals prepass, capture and HDR output. The rest is on fifteen pages (`docs.read rendering-postprocess`, `docs.read rendering-2d-shadows`, `rendering-2d-emission`, `rendering-2d-gi`, `rendering-2d-water`, `rendering-effects`, `rendering-passes`, `rendering-screen-effects`, `rendering-lighting`, `rendering-lightmaps`, `rendering-decals-fog`, `rendering-probes`, `rendering-light-probes`, `rendering-transmission`, `rendering-retro3d`):
+This page has the render targets, the depth and normals prepass, capture and HDR output. The rest is on these pages (`docs.read rendering-postprocess`, `docs.read rendering-2d-shadows`, `rendering-2d-emission`, `rendering-2d-gi`, `rendering-2d-water`, `rendering-effects`, `rendering-passes`, `rendering-screen-effects`, `rendering-lighting`, `rendering-lightmaps`, `rendering-decals-fog`, `rendering-probes`, `rendering-light-probes`, `rendering-transmission`, `rendering-retro3d`, `rendering-3d-water`):
 
 - 2D global illumination (`GlobalIllumination2D`, M74): a player can switch it Off, Low, Medium or High from the Graphics tab of the menu kit's options (the "2D lighting" button writes `enabled` and `quality` of every `GlobalIllumination2D` of the scene and of scenes loaded later, docs/MENUS.md); where `render.supports` says `2dGlobalIllumination` is not available the scene is drawn without it whatever the setting.
 - [2D emission and light masks (M74.2)](rendering/RENDERING_2D_EMISSION.md): `Sprite.emissive` and the bloom, `lightLayers`, `Light2D.cookie`, the rim light and the normal maps generated from a sprite.
@@ -31,12 +31,13 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Transmission, volume and the material cost](rendering/RENDERING_TRANSMISSION.md): glass and liquids (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`), what the refraction costs, and the `render.material_cost` view.
 - [The retro 3D look (M80.4)](rendering/RENDERING_RETRO3D.md): vertex snapping, affine mapping, nearest filter, colour depth with dither and linear fog, per mesh or per scene.
 - [Sprites in 3D (billboards)](rendering/RENDERING_BILLBOARDS.md): `Billboard`, lit and shadow-casting sprites with an alpha cutout, the three modes.
+- [3D water (M109)](rendering/RENDERING_3D_WATER.md): how `Water` (plane, mesh and spline shapes) is drawn: the Gerstner waves on the GPU, the colour, the grid density per quality tier, the far-from-origin anchor and what is not drawn yet.
 - [2D water, distortion and the scene colour (M74.4)](rendering/RENDERING_2D_WATER.md): `Water2D`, `DistortionZone2D`, `fa_scene_color` in sprite materials, the copy of the picture and its cap.
 - [The post-processing stack](rendering/RENDERING_POSTPROCESS.md): bloom, exposure, tonemap, colour grading, lens effects, colour filter, the LUT, and the commands, looks and panel that read and change the stack.
 - [Frame generation (M78)](FRAME_GENERATION.md): `render.frameGeneration`, a vendor SDK's generated frames between two rendered ones (the seam and the AMD FSR 3 provider; DLSS and XeSS land in their own packages), the `minBaseFps` rule and the readout.
 - [Ray tracing (M79)](RAY_TRACING.md): `render.rayTracing` and `render.ray_tracing`, the `raytracing` rows of `render.supports` per backend, and the effects traced with rays: shadows, ambient occlusion, reflections, translucency, global illumination and the path tracer.
 - [Low latency (M78)](LATENCY.md): `render.latency`, the sleep before the input is read (AMD Anti-Lag 2, Intel XeLL, the engine's own pacing) and the input-to-present readout.
-- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets.
+- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets ([UPSCALING_PRESETS.md](UPSCALING_PRESETS.md)).
 - [Transient screen effects](rendering/RENDERING_SCREEN_EFFECTS.md): Shockwave, heat haze, radial blur pulse, flash and fade of the camera, drawn by its post pass.
 - [Display screens (M80.3)](rendering/RENDERING_SCREENS.md): `render.screen`, `window.screen`: CRT, LCD, composite, VHS and text (a grid of glyphs) looks in one last pass, with the cost of each.
 

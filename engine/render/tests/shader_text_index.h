@@ -29,6 +29,7 @@
 #include "shaders/mesh_clip.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
+#include "shaders/ocean_fft.glsl.h"
 #include "shaders/post.glsl.h"
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/probe.glsl.h"
@@ -46,11 +47,13 @@
 #include "shaders/taa.glsl.h"
 #include "shaders/terrain.glsl.h"
 #include "shaders/ui2d.glsl.h"
+#include "shaders/underwater.glsl.h"
 #include "shaders/upscale_mfx.glsl.h"
 #include "shaders/upscale_rr.glsl.h"
 #include "shaders/upscale_spatial.glsl.h"
 #include "shaders/volumetric.glsl.h"
 #include "shaders/water2d.glsl.h"
+#include "shaders/water3d.glsl.h"
 #include "shaders/xmit.glsl.h"
 
 static const fa::shader_text::Texts* const kShaderTexts[] = {
@@ -87,6 +90,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &motion_blur_glsl430_pack_texts,
     &motion_object_glsl300es_pack_texts,
     &motion_object_glsl430_pack_texts,
+    &ocean_fft_glsl430_pack_texts,
     &post_glsl300es_pack_texts,
     &post_glsl430_pack_texts,
     &prepass_view_glsl300es_pack_texts,
@@ -120,6 +124,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &terrain_glsl430_pack_texts,
     &ui2d_glsl300es_pack_texts,
     &ui2d_glsl430_pack_texts,
+    &underwater_glsl300es_pack_texts,
+    &underwater_glsl430_pack_texts,
     &upscale_mfx_glsl300es_pack_texts,
     &upscale_mfx_glsl430_pack_texts,
     &upscale_rr_glsl300es_pack_texts,
@@ -130,6 +136,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &volumetric_glsl430_pack_texts,
     &water2d_glsl300es_pack_texts,
     &water2d_glsl430_pack_texts,
+    &water3d_glsl300es_pack_texts,
+    &water3d_glsl430_pack_texts,
     &xmit_glsl300es_pack_texts,
     &xmit_glsl430_pack_texts,
 };
@@ -214,6 +222,8 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,
     &motion_object_vel_shader_desc,
+    &ocean_fft_cols_shader_desc,
+    &ocean_fft_rows_shader_desc,
     &post_post_shader_desc,
     &prepass_view_prepass_view_shader_desc,
     &probe_blit_shader_desc,
@@ -262,6 +272,8 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &terrain_shadow_shader_desc,
     &terrain_terrain_shader_desc,
     &ui2d_ui2d_shader_desc,
+    &underwater_copy_shader_desc,
+    &underwater_fx_shader_desc,
     &upscale_mfx_mfx_shader_desc,
     &upscale_rr_rr_shader_desc,
     &upscale_rr_rr_albedo_shader_desc,
@@ -272,5 +284,8 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &volumetric_march_shader_desc,
     &water2d_copy_shader_desc,
     &water2d_fx_shader_desc,
+    &water3d_prepass_shader_desc,
+    &water3d_shadow_shader_desc,
+    &water3d_water_shader_desc,
     &xmit_copy_shader_desc,
 };

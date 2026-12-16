@@ -381,6 +381,14 @@ the rays that hit, each shaded and times `lerp(1, albedo, metalness)`. The reque
 reflections and warns once (`rtWarnedReflectGbuffer`), a device that refuses the kernel or the image warns once (`rtWarnedReflect`); both are
 re-armed when ray tracing goes off.
 
+The same kernel serves a second request, `water-reflections`, for the 3D water surfaces: they are blended, so the
+prepass and the G-buffer do not hold them, and the frame draws them into their own water prepass (depth and normal, the prepass format) and an
+RGBA8 material image of the camera's size; the kernel then traces one ray per water pixel into a second RGBA32F image (no denoiser), and the water
+shader reads it instead of its screen-space walk. It is asked for when a water is in view with `reflection` above 0, `waterDepth` is on, the frame
+has the G-buffer and the camera is not under the surface (`UnderwaterMode::Under`: nobody would read the rays there, so the water prepass is skipped too); it does
+not depend on `ssr`. A device that refuses the kernel or its images warns once (`rtWarnedWaterReflect`, re-armed with the other two when ray
+tracing goes off) and the water keeps its walk.
+
 **Rays (M79-P3a-2).** Under the cutoff a pixel gets ONE ray along `reflect(view, n)`, as in P3a-1 (a sharp pixel's bits do not change; the Metal
 test compares them with the frame without glossy). From the cutoff to the limit it gets `clamp(frame.z, 1, 16)` rays (`raysPerPixel` of the
 settings): the directions are GGX visible-normal samples (Heitz 2018, `ggx_vndf_reflect`) with alpha = roughness squared, in the tangent basis of

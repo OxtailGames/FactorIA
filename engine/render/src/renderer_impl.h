@@ -41,12 +41,15 @@
 #include "renderer_clip.h"
 #include "renderer_impostor.h"
 #include "renderer_terrain.h"
+#include "renderer_water.h"
+#include "renderer_ocean_fft.h"
 #include "renderer_probes.h"
 #include "renderer_ssr.h"
 #include "renderer_xmit.h"
 #include "water2d.h"
 #include "renderer_dof.h"
 #include "renderer_fog.h"
+#include "renderer_underwater.h"
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
@@ -192,11 +195,22 @@ struct Renderer::Impl {
     ImpostorRenderer impostors;  // the impostor atlases, card and program (renderer_impostor.h)
     ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
-    FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
-    GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
-    double fxClock = -1.0;       // Renderer::set_fx_clock
-    float textScale = 1.0f;      // Renderer::set_text_scale
-    float uiScale = 1.0f;        // Renderer::set_ui_scale
+    WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)
+    // The ocean's FFT detail (renderer_ocean_fft.h): one tile a frame. The job that planned it first claims the frame (oceanFftFrame) and records
+    // the passes; `oceanFftPlan` is what it records (the spectrum of the first ocean it found, the water clock, the scale of the tile).
+    render::OceanFft oceanFft;
+    std::uint64_t oceanFftFrame = 0;
+    struct OceanFftPlan {
+        int n = 0;
+        render::OceanFftSpectrum spectrum;
+        double seconds = 0.0;
+        float scale = 1.0f;
+    } oceanFftPlan;
+    FoliageRenderer foliage;  // the Foliage components: instances file, chunks and items (renderer_foliage.h)
+    GradientRamps ramps;      // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
+    double fxClock = -1.0;    // Renderer::set_fx_clock
+    float textScale = 1.0f;   // Renderer::set_text_scale
+    float uiScale = 1.0f;     // Renderer::set_ui_scale
 
     // The game target (make_target): gameTarget.colorAtt / resolveAtt / depthAtt are what the passes draw into, gameTarget.texView what
     // bloom, the colour filter and present() sample; gameTarget.resolveColorAtt (MSAA) is the resolved image as a colour
@@ -218,7 +232,10 @@ struct Renderer::Impl {
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
     Gi2dSystem
         gi2d;  // the 2D GI field of each 2D camera (gi2d.h): its shaders, pipelines and the images of the field slots
-    FogFx fogFx;         // distance and height fog and sun shafts (renderer_fog.h): its shaders and pipelines
+    FogFx fogFx;              // distance and height fog and sun shafts (renderer_fog.h): its shaders and pipelines
+    Underwater underwaterFx;  // the view from under a Water (renderer_underwater.h): its shaders and pipelines
+    WaterCache
+        waterCache;  // what water_sample_at keeps for the underwater view's query of each camera (the mesh bounds come from the assets)
     VolumetricFx volFx;  // SceneSettings.volumetricFog (renderer_volumetric.h): its shaders and pipelines
     SssFx sssFx;         // MeshRenderer.subsurface (renderer_subsurface.h): the blur and add shaders and pipelines
     CustomPost
@@ -569,6 +586,10 @@ struct Renderer::Impl {
     std::vector<float>
         prevPalTexels;  // upload_prev_palettes' CPU copy of the palette image (the capacity stays from frame to frame)
     std::vector<float> skinPalTexels;  // the same for upload_skin_palettes
+    std::vector<float> rippleTexels;   // the same for upload_water_ripples
+    std::uint64_t rippleTexelsFrame =
+        ~std::uint64_t(0);            // the frameSerial rippleTexels were packed in: the cameras of a frame pack once
+    bool warnedRippleFormat = false;  // one warning for a GPU that cannot sample RGBA32F while a Water asks for ripples
     // The game time (World::time, seconds) of the last frame that kept the histories (`clockCur`, the postSerial `clockFrame`) and of the one
     // before (`clockPrev`): what a material's vertex() sees as fa_time.x in the second run of the motion vectors.
     float clockPrev = 0.0f, clockCur = 0.0f;
@@ -612,6 +633,7 @@ struct Renderer::Impl {
     const std::vector<Mat4>& prev_palette(const DrawContext& ctx, const MeshItem& mi, int skin) const;
     void upload_prev_palettes(DrawContext& ctx);
     void upload_skin_palettes(DrawContext& ctx);
+    void upload_water_ripples(DrawContext& ctx);
     // Tests (renderer_test_access.h): called once per frame when everything is gathered and the passes are about to
     // run, so a test can change the world's resources (destroy a compute buffer) between the gather and the draw.
     std::function<void()> beforeFrameGraph;
@@ -874,6 +896,7 @@ struct Renderer::Impl {
     static constexpr std::uint32_t kRtLocalSignalId = 6;  // DenoiseSignal::id of the local lights' visibilities
     bool rtWarnedEffect = false;
     bool rtWarnedReflect = false, rtWarnedReflectGbuffer = false;  // M79-P3a-1: the reflections' one-time messages
+    bool rtWarnedWaterReflect = false;                             // M109-W2e: the water's traced mirror refused
     // The denoiser of the ray traced effects (rt_denoise.h), empty and free until an effect asks: the soft sun shadow (P2a-2, signal id 1) and the
     // ambient occlusion (P2b, signal id 2); each signal keeps its own history per camera.
     RtDenoiser rtDenoiser;
@@ -1323,6 +1346,8 @@ struct Renderer::Impl {
     void shadow_bounds(DrawContext& ctx);
     void cull_and_batch(DrawContext& ctx);
     void plan_transmission(DrawContext& ctx);
+    void plan_water3d(DrawContext& ctx, bool draws);
+    void plan_ocean_fft(DrawContext& ctx);
     void build_quad_stream(DrawContext& ctx);
     void upload_instances(DrawContext& ctx);
     void scene_uniforms(DrawContext& ctx);
@@ -1363,7 +1388,9 @@ struct Renderer::Impl {
     void quad_motion_pass(DrawContext& ctx, const Target& t, bool reactive, const Target* depth, bool clear);
     // `backFaces`: draws the back faces only (the realtime GI's distance pictures).
     // `velocity`: the second attachment of the pass (VelocityRef's image), null for a pass that does not write the motion vectors.
-    void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr);
+    // `water` (M109-W2e): draws the Water surfaces of the blended meshes instead (the image the ray traced mirror of the water starts from).
+    void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr,
+                      bool water = false);
     // M73.5: the meshes that scatter again with the sss program of the mesh shader, into `a` (diffuse light + depth) and `b` (radius + strength);
     // `pre` is the prepass the shader's visibility test reads.
     void sss_draw_pass(DrawContext& ctx, const Target& a, const Target& b, const Target& pre);

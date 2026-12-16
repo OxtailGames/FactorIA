@@ -1,4 +1,4 @@
-// The graphics quality presets of M76 (docs/UPSCALING.md, "Graphics presets"): Low, Medium, High, Ultra, and "custom" for the
+// The graphics quality presets of M76 (docs/UPSCALING_PRESETS.md, "Graphics presets"): Low, Medium, High, Ultra, and "custom" for the
 // game's own look.
 //
 // A preset is a QUALITY LAYER of the engine, not a change of the scene: every knob below is a LIMIT the renderer applies to what the
@@ -45,8 +45,10 @@ struct QualityLimits {
     bool temporalAA = true;
     bool ssao = true;
     SsaoQuality ssaoQuality = SsaoQuality::Ultra;  // the most directions and steps of the ambient occlusion
-    bool ssr = true;
-    int ssrSteps = 128;  // steps along a reflection ray (the effect's own range is 8..128)
+    bool ssr =
+        true;  // also the screen-space walk of the 3D water's mirror (Water.reflection): off, its mirror is the probes and the sky
+    int ssrSteps =
+        128;  // steps along a reflection ray (the effect's own range is 8..128; the water's walk takes at most 64 of them)
     bool sunShafts = true;
     bool depthOfField = true;
     bool depthOfFieldBokeh = true;  // false: the smooth blur, even where the scene asks for the bokeh discs
@@ -68,6 +70,10 @@ struct QualityLimits {
     float foliageDistance = 1.0f;  // 0..1: multiplies Foliage.lodDistance, fadeStart and fadeEnd
     float terrainLodQuality =
         1.0f;  // 0..1: multiplies Terrain.lodQuality (the mesh density and the distances of the coarser rings)
+    float waterDetail =
+        1.0f;  // 0..1: the grid density of a 3D Water surface (vertices per wavelength) its vertex budget and how many waves its pixels sum (docs/rendering/RENDERING_3D_WATER.md)
+    bool waterDepth =
+        true;  // a 3D Water surface reads the scene depth (depth colour, refraction, shore foam, caustics); off = its look without depth
     // 2D lighting and global illumination.
     bool gi2d = true;  // GlobalIllumination2D
     GI2DQuality gi2dQuality = GI2DQuality::High;

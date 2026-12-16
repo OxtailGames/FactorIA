@@ -453,6 +453,10 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             ++stats_.candidates;
             if (!mi.mesh || !mi.mr) continue;
             const bool casts = mi.mr->castShadows;
+            if (mi.water) {  // a moving surface the ray tracing scene does not hold (renderer_water.h)
+                if (casts) ++stats_.untracedCasters;
+                continue;
+            }
             if (mi.terrain) {
                 ++stats_.skippedTerrain;
                 if (casts) ++stats_.untracedCasters;

@@ -44,7 +44,7 @@ export function lightingChoice(s = load(), platform = game.platform) {
 }
 
 /**
- * The choices of the "Preset" row of the graphics tab's second page (docs/UPSCALING.md, "Graphics presets"): "auto" asks game.graphics.detect()
+ * The choices of the "Preset" row of the graphics tab's second page (docs/UPSCALING_PRESETS.md, "Graphics presets"): "auto" asks game.graphics.detect()
  * once and keeps its pick (settings.graphics.detected), "custom" is no preset (the game's own look), the rest are game.graphics.preset(name).
  */
 export const GRAPHICS_PRESETS = ["auto", "low", "medium", "high", "ultra", "custom"];
@@ -76,7 +76,7 @@ export const FRAMEGEN_MIN_FPS_MAX = 240;
 export const FRAMEGEN_DEFAULT_MIN_FPS = 60;
 
 /**
- * The "Ray tracing" row (render.rayTracing, docs/RAY_TRACING.md): off or on, and a quality that follows the graphics presets' tiers (docs/UPSCALING.md, "Graphics presets"): "high" traces hard shadows and ambient occlusion
+ * The "Ray tracing" row (render.rayTracing, docs/RAY_TRACING.md): off or on, and a quality that follows the graphics presets' tiers (docs/UPSCALING_PRESETS.md, "Graphics presets"): "high" traces hard shadows and ambient occlusion
  * (what the High preset allows), "ultra" soft shadows, ambient occlusion, reflections, glass refraction and the global illumination probes (what Ultra allows). RAYTRACING_TIERS are the keys of render.ray_tracing each one sets.
  * The graphics preset caps what is drawn and never turns an effect on (rayTracingState().capped says so); a device that cannot trace (render.supports "raytracing") draws none of it.
  */

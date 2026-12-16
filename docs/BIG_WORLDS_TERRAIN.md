@@ -201,7 +201,7 @@ terrain.remove_spline {"spline":"river"}
 - `mode: "flatten"` (default) sets the height to the curve's height, blended by the weight, so the road can also raise
   the ground. `mode: "carve"` sets the height to `curve height - depth` (`depth` in metres, default 1.5) and never raises
   the ground: a curve that runs above the terrain changes nothing. The bank of a river is the curve itself, so draw it
-  where you want the water level and the bed is `depth` under it.
+  where you want the water level and the bed is `depth` under it (`water.add_river` carves it this way and adds the water).
 - `paintLayer` (0 to 7) paints that layer along the band with `paintStrength` (0 to 1, default 1) times the weight, in
   the splat maps like `terrain.paint`; the maps are created when the terrain has none. `clearFoliage: true` removes the
   instances of the `Foliage` entities (`foliage`: a list of ids, default every one with an instances file) that stand
@@ -251,7 +251,8 @@ Limits:
   applied (its result carries a note when the terrain has modifiers). Use `terrain.remove_spline` to undo a road.
 - Destroying the spline entity restores the terrain but not the foliage; call `terrain.remove_spline` first for that. The
   history of `foliage.*` commands goes stale after a clear (its state differs from the one it recorded).
-- The water surface of a river is not made: the command shapes the bed.
+- The water surface of a river is not made by this command: it shapes the bed. `water.add_river` calls it and adds the
+  `Water` along the same spline.
 
 ### Editing in the editor
 

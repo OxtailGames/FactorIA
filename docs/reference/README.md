@@ -35,6 +35,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 ### [3D](components/3d.md)
 
 - [Billboard](components/3d.md#billboard): Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha shape. _Since 0.64.0._
+- [Buoyancy](components/3d.md#buoyancy): How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at the point, so the body rights itself and rolls with the waves; the water slows the body (`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). _Since 0.66.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
@@ -51,6 +52,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [ScatterRule](components/3d.md#scatterrule): The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of the entity named by `terrain`'s) with instances: which meshes, how dense, on which slopes, heights and painted layers. _Since 0.35.0._
 - [SpringBones](components/3d.md#springbones): Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. _Since 0.48.0._
 - [Terrain](components/3d.md#terrain): A large landscape: a heightmap drawn as a mesh that coarsens with distance, painted with up to 8 material layers weighted by splat maps, with holes (caves, wells) and an automatic collider. _Since 0.35.0._
+- [Water](components/3d.md#water): A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). _Since 0.66.0._
 
 ### [Audio](components/audio.md)
 
@@ -61,7 +63,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 ### [Camera](components/camera.md)
 
 - [Camera](components/camera.md#camera): Renders the scene to the screen.
-- [PostProcess](components/camera.md#postprocess): A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, radial blur, temporal antialiasing, colour filter), every one off by default. _Since 0.31.0._
+- [PostProcess](components/camera.md#postprocess): A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default except the view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a PostProcess or not, and switching it off here turns it off for this camera). _Since 0.31.0._
 
 ### [Core](components/core.md)
 
@@ -796,6 +798,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.stamp`](commands/scene.md#tilemapstamp-modifies-state): Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated. _Since 0.56.0._
 - [`tilemap.terrains`](commands/scene.md#tilemapterrains): The autotile rules of a Tilemap: its terrains, their slots and how many cells belong to each. _Since 0.16.0._
 - [`timeofday.evaluate`](commands/scene.md#timeofdayevaluate): What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars. _Since 0.64.0._
+- [`water.add_lake`](commands/scene.md#wateradd_lake-modifies-state): Make a lake or pond: a rectangle of water at a height. _Since 0.66.0._
+- [`water.add_ocean`](commands/scene.md#wateradd_ocean-modifies-state): Make the ocean: one infinite sea per scene, driven by the wind. _Since 0.66.0._
+- [`water.add_river`](commands/scene.md#wateradd_river-modifies-state): Make a river along a Spline: a Water bound to it and, on a Terrain, a carved bed. _Since 0.66.0._
+- [`water.ripple`](commands/scene.md#waterripple-modifies-state): Make a ripple on a 3D Water at a world point: a dropped stone, a drop, a fish, an oar. Visual only. _Since 0.66.0._
+- [`water.sample`](commands/scene.md#watersample): Where is the water surface at a world point? Height, depth, normal and current of the Water components, waves included. _Since 0.66.0._
 - [`weather.covered`](commands/scene.md#weathercovered): Is a world point under a roof? Read from the cover map of the weather's precipitation. _Since 0.64.0._
 - [`weather.create`](commands/scene.md#weathercreate-modifies-state): Write a new weather state file (*.weather.json) that starts from a built-in state. _Since 0.64.0._
 

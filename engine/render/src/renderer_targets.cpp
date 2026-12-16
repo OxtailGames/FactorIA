@@ -230,6 +230,7 @@ void Renderer::Impl::destroy_targets() {
     taa.forget_targets(scaleStepOnly);
     gi2d.free_images();
     fogFx.forget_targets();
+    underwaterFx.forget_targets();
     volFx.forget_targets();
     sssFx.forget_targets();
     customPost.forget_targets();

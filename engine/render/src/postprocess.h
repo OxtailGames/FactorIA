@@ -26,6 +26,7 @@
 #include "renderer_custom_post.h"
 #include "renderer_dof.h"
 #include "renderer_fog.h"
+#include "renderer_underwater.h"
 #include "renderer_taa.h"
 #include "renderer_volumetric.h"
 #include "subsurface.h"
@@ -242,6 +243,9 @@ struct PostPlan {
     TaaPlan taa;
     // Distance and height fog and sun shafts of this camera (renderer_fog.h): drawn on the scene colour before depth of field; empty when neither is on.
     FogFxPlan fogFx;
+    // The underwater view of this camera (renderer_underwater.h): drawn on the scene colour after the sun shafts, whatever the stack says, while the camera
+    // is in a Water; empty (any() false) otherwise. Its prepass bit is in needsDepth (plan_job).
+    UnderwaterPlan underwater;
     // The volumetric fog of this camera (renderer_volumetric.h): the march is declared in the camera's own job (it reads the shadow atlas of that job), the apply pass
     // with the stack after the main pass; `volImage` is the march image between them. Off (vol.on false) when the camera draws no volumetric fog.
     VolPlan vol;

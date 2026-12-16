@@ -6,6 +6,12 @@ The maths lives in `fa/scene/spline.h`; everything is deterministic (no clock, n
 give the same bits on every platform and a replay stays in sync. The meshes built along a spline (roads, fences, cables,
 repeated pieces) are in [modeling/MODELING_SPLINES.md](modeling/MODELING_SPLINES.md).
 
+In the small player of a playable ad (`factoria export --platform playable`) the `Spline` and the `SplineFollower` work as
+here (a path in a 2D game), and `spline.info`, `spline.sample` and `spline.nearest` too. The 3D parts are not in it: the
+`SplineMesh` and the `SplineJunction` (roads, fences, cables, junctions), `spline.connect`, and a Spline that shapes a
+`Terrain` (the small player has no `Terrain`). The export warns about a project that uses those components or
+`spline.connect`; the full web player (`--platform web`) has them all.
+
 ## The `Spline` component
 
 | Field | Meaning |
@@ -162,6 +168,21 @@ are options of `SplineMesh` (`cableShape`, `sag`, `collider: "segments"`).
 A spline can also shape the terrain: `terrain.apply_spline` flattens it for a road or carves a river bed, clears the
 foliage and paints a layer along the band, and `terrain.remove_spline` gives the ground back
 ([Terrain under a spline](BIG_WORLDS_TERRAIN.md#terrain-under-a-spline)).
+
+### A river
+
+`water.add_river {"spline":"river","depth":2,"flowSpeed":1.5}` makes the whole river from one Spline: a `Water` of shape
+`spline` (a sibling entity `river_water`, same parent as the spline) and, when the scene has a Terrain, the bed, carved by
+the same code as `terrain.apply_spline` with `mode: "carve"` (so it stays a modifier that follows the spline). The water
+surface is at the height of the curve: draw the curve just under the banks. The bed is `depth` metres below it, `falloff`
+metres of bank blend into the ground, `layer` paints a Terrain layer along the bed, `width` overrides the spline's width
+and `carve: false` makes only the water; `save: true` writes the terrain files. `width` is 0.01 to 100 times the spline's
+width (a wrong one is refused at `/width` with the range in metres). Calling it again on the same spline updates the river
+and the carve instead of adding a second one, and what you leave out keeps its value: the width (`Water.widthScale` times
+`Spline.width`), the depth and the falloff of the bed. `water.sample` over the curve answers `covered` with the current.
+The result's `undo` is a list of command lines to run in order: for a new river `scene.destroy` and
+`terrain.remove_spline`; for an update the old Water fields and the old bed come back (a bed the spline had before the
+call is restored, never removed). See docs.read `outdoors`, "Water".
 
 ## A street of buildings
 

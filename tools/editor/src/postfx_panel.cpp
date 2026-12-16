@@ -310,7 +310,9 @@ void Editor::draw_postfx_panel() {
         const FieldInfo* enabledField = type->field(enabledName);
         if (!enabledField) continue;
         const Json* entry = effect_entry(postFx_.report, effect);
-        const bool running = entry && entry->value("enabled", false);
+        // The view under a Water is on by default and drawn for a camera that no PostProcess reaches too (it has no stack to run it).
+        const bool noStack = !resolved.contains("layers") || resolved["layers"].empty();
+        const bool running = (entry && entry->value("enabled", false)) || (effect == "underwater" && noStack);
         const bool ownOn = own_value(*enabledField).is_boolean() && own_value(*enabledField).get<bool>();
         const EffectSupport support = support_of(postFx_.support, effect);
         const bool blocked = support.known && !support.supported;  // unsupported on this GPU or backend

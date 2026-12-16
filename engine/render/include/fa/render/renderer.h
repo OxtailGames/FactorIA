@@ -525,7 +525,7 @@ public:
     // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
     int render_width() const;
     int render_height() const;
-    // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING.md "Graphics presets"): limits the renderer applies
+    // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies
     // to what the scene, its cameras' PostProcess and its lights ask for, from the next frame on. The default (QualityLimits{}) limits nothing.
     // Nothing of the scene is changed, so setting the default again brings the game's own look back unchanged; the simulation never reads it.
     void set_quality(const render::QualityLimits& limits);

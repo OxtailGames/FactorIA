@@ -23,6 +23,8 @@ int post_field_effect(std::string_view fieldName) {
 const PostProcess& postprocess_neutral() {
     static const PostProcess neutral = [] {
         PostProcess p;
+        p.underwaterEnabled =
+            false;  // the component's default is on (the view under a Water); a stack starts with every effect off
         p.tonemapMode = TonemapMode::None;
         p.bloomIntensity = 0.0f;
         p.bloomLensDirtIntensity = 0.0f;
@@ -58,7 +60,12 @@ void register_postprocess_component(TypeRegistry& r) {
          "grain, lens "
          "distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, "
          "reflections, fog, sun "
-         "shafts, radial blur, temporal antialiasing, colour filter), every one off by default. On the entity of a "
+         "shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default "
+         "except the "
+         "view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a "
+         "PostProcess "
+         "or not, and switching it off here turns it off for this camera). "
+         "On the entity of a "
          "Camera it is that camera's "
          "own stack. "
          "On any other entity it is a VOLUME: shape \"global\" applies to every camera, \"box\", \"circle\" (2D, x and "
@@ -72,7 +79,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, "
          "vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named "
          "`<effect><Parameter>`. "
-         "The effects run in a fixed order: ssao, ssr, fog, sunShafts, exposure, temporalAA, depthOfField, motionBlur, "
+         "The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, "
+         "motionBlur, "
          "radialBlur, "
          "lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, "
          "outline, "
@@ -694,6 +702,21 @@ void register_postprocess_component(TypeRegistry& r) {
         .range(0, 1)
         .field("sunShaftsColor", &PostProcess::sunShaftsColor,
                "Only used when sunShaftsEnabled. Tint of the rays (rgb).")
+
+        // underwater
+        .field(
+            "underwaterEnabled", &PostProcess::underwaterEnabled,
+            "The view from under a Water for this camera, ON by default (the one effect that is). A perspective 3D "
+            "camera under a Water sees the world through it (fog and absorption of that Water's underwaterColor, "
+            "underwaterFogDensity and absorption, light thinning with the depth, a slight wobble of the picture): a "
+            "camera with no PostProcess sees it too, and nothing is drawn while no camera is under water. Set false on "
+            "the camera's own PostProcess to turn the view off for that camera (a volume cannot turn it back on). A "
+            "camera with no PostProcess of its own but reached by volumes has it off only when every one of them "
+            "sets it false. While it is on, underwaterDistortion sets the wobble.")
+        .field("underwaterDistortion", &PostProcess::underwaterDistortion,
+               "Only used when underwaterEnabled. 0..4: the scale of the wobble of the picture under water (1 = the "
+               "default, 0 = a steady picture). It follows the engine clock, so it is the same on every run.")
+        .range(0, 4)
 
         // radialBlur
         .field("radialBlurEnabled", &PostProcess::radialBlurEnabled,

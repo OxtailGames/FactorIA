@@ -68,11 +68,13 @@ TEST_CASE("resolve_post_stack: a global volume applies everywhere, exactly at we
     CHECK(st.has(PostEffect::Bloom));
     CHECK(st.has(PostEffect::Tonemap));
     CHECK_FALSE(st.has(PostEffect::Vignette));
-    CHECK(st.effect_count() == 2);
+    CHECK(st.has(PostEffect::Underwater));  // the view under a Water is on in every PostProcess until it says false
+    CHECK(st.effect_count() == 3);
     CHECK(st.fx.bloomEnabled);
     CHECK(st.fx.bloomIntensity == 2.0f);
     CHECK(st.fx.tonemapMode == TonemapMode::Aces);
-    CHECK(st.mask == ((1u << int(PostEffect::Bloom)) | (1u << int(PostEffect::Tonemap))));
+    CHECK(st.mask ==
+          ((1u << int(PostEffect::Bloom)) | (1u << int(PostEffect::Tonemap)) | (1u << int(PostEffect::Underwater))));
 }
 
 TEST_CASE("resolve_post_stack: the camera's own PostProcess is its stack, another camera's is nobody's volume") {
@@ -534,8 +536,8 @@ TEST_CASE("resolve_post_stack: custom passes of the camera and of volumes, in or
     s.pp(v).weight = 0.4f;
     st = s.resolve();
     CHECK(st.custom.size() == 2);
-    CHECK(st.effect_count() == 0);
-    CHECK(st.mask == 0);
+    CHECK(st.effect_count() == 1);  // only the camera's own PostProcess, with its default (on) view under a Water
+    CHECK(st.mask == (1u << int(PostEffect::Underwater)));
 
     // The same world resolves to the same list every time.
     const PostStack again = s.resolve();
@@ -671,9 +673,9 @@ bool supported(const FeatureEnv& env, const char* name, std::string* why = nullp
 
 TEST_CASE("features: the table has the capabilities, the engine features and every post effect once") {
     const std::vector<std::string> names = feature_names();
-    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the effects
+    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the effects
     CHECK(names.size() ==
-          4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 2 + 5 + 1 + 1 + std::size_t(kPostEffectCount));
+          4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 2 + 5 + 1 + 1 + 1 + std::size_t(kPostEffectCount));
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
     for (const char* n : {"floatTargets", "r11g11b10", "linearColor", "hdrOutput", "sampledDepth", "computeShaders",
                           "postMaterials", "float32Targets"})
@@ -746,6 +748,7 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
                                       "ssr",
                                       "fog",
                                       "sunShafts",
+                                      "underwater",
                                       "temporalAA"};
     for (const std::string_view e : kPostEffectOrder) {
         CAPTURE(e);
@@ -753,7 +756,7 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
             CHECK(supported(full, std::string(e).c_str(), &why));
             // A GPU without float targets draws them too: they need nothing of it (the exposure stays manual there). The outline, the depth of field
             // and the motion blur read the depth prepass, so it needs a GPU that can sample the scene's depth: the answer names that, not the plan.
-            if (e == "outline" || e == "motionBlur" || e == "fog") {
+            if (e == "outline" || e == "motionBlur" || e == "fog" || e == "underwater") {
                 CHECK_FALSE(
                     supported(gpu_env(FeatureBackend::Gles3, false, false, false), std::string(e).c_str(), &why));
                 CHECK(why.find("depth") != std::string::npos);

@@ -325,7 +325,7 @@ file: test_nav_script.cpp
 # test_playable_natives.cpp: 2 of 3 cases
 case: script natives by feature: the playable profile throws the teaching error, the 2D natives work
 case: script natives by feature: the full profile keeps the real natives
-# test_script.cpp: 15 of 103 cases
+# test_script.cpp: 16 of 105 cases
 case: tests: fresh modules, empty memory storage and session per test file; real save untouched
 case: tests: game.setStorageText drives the damaged-save path
 case: storage: setAsync encrypts (and compresses) off the frame; the secret never shows in game.project
@@ -334,6 +334,7 @@ case: particles, ui.measureText and raycast options without a renderer
 case: ui.textScale: every test file starts at 1, and the game's value comes back after the run
 case: physics.shapeCast sweeps a 2D shape, honours the raycast options and teaches on bad shapes
 case: physics.moveCharacter walks a CharacterController3D, reads its fields and teaches when it is missing
+case: physics.applyForceAtPoint and applyTorque turn a dynamic 3D body and teach on bad input
 case: game.loadJson, touch input and default host without scene JSON support
 case: audio.play at a position is attenuated and panned by the listener
 case: tests: game.audioLog and toContainPlayed assert which sounds played
@@ -505,3 +506,5 @@ case: render.captureTexture({ entity | rect, scale }) from a script
 case: world.* streaming commands: registered, documented, and built (not stubs)
 # world_streaming_tests.cpp: the playable profile has no terrain, foliage and big-world streaming
 file: world_streaming_tests.cpp
+# buoyancy_tests.cpp: builds components the playable profile leaves out (Buoyancy is Physics3D, Water is Mesh3D) and stops in World::add or a null type
+file: buoyancy_tests.cpp

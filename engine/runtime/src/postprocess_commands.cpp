@@ -238,7 +238,8 @@ void register_postprocess_commands(Engine&, Engine::Impl& I) {
         {"postprocess.presets", "List the named post-processing looks that postprocess.apply_preset can apply.",
          "A preset is a named set of PostProcess fields (a look). The list is data "
          "(engine/runtime/data/postprocess_presets.json): "
-         "neutral (everything off), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only "
+         "neutral (everything off but the view under a Water), cinematic, retro, noir, dreamy, vivid, horror, 1bit and "
+         "handheld4, each using only "
          "fields that "
          "exist. Result: "
          "{presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order "
@@ -271,7 +272,7 @@ void register_postprocess_commands(Engine&, Engine::Impl& I) {
          "depth-of-field focus target, are never touched). With `keep` "
          "true only "
          "the preset's own fields are written and every other effect stays as it was. `neutral` switches every effect "
-         "off. "
+         "off but the view under a Water, which is on by default (underwaterEnabled). "
          "Result: {id, preset, effects, value, drawnChecked, notDrawn, note}. Example: postprocess.apply_preset "
          "{\"id\":\"camera\",\"preset\":\"cinematic\"}" FA_COMMAND_DETAILS
          "`effects` are the effects now on. A preset that names an effect the renderer does not draw yet "

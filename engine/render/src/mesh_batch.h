@@ -18,6 +18,7 @@ namespace fa::render {
 
 struct TerrainDraw;
 struct ImpostorDraw;
+struct WaterDraw;
 
 // The sort key of every node of a Terrain (renderer_terrain.cpp): after any key a scene's items get, so they follow the scene's own
 // batches and, the sort being stable, stay in the order they were gathered (one terrain after the other). Without it one terrain made
@@ -125,6 +126,8 @@ struct MeshItem {
     // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w).
     const ImpostorDraw* impostor = nullptr;
     std::array<float, 8> terrainNode{};
+    // A chunk, a ribbon or a model of a Water (renderer_water.h): the draw it belongs to (its material block). Always a blended item.
+    const WaterDraw* water = nullptr;
     // An instance of a Foliage (renderer_foliage.h): its `lodFade` is the distance fade (a share of the screen pattern that stays, not a
     // cross-fade), so the pass counts it as foliage, not as a LOD cross-fade, and it never shares a batch with a mesh that is not one.
     bool foliage = false;

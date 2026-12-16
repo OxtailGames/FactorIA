@@ -123,6 +123,8 @@ TEST_CASE("command features: a playable-like profile leaves the cut commands out
     CHECK(cmds.call("platform.state", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("nav.bake", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("spline.connect", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    CHECK(cmds.call("water.sample", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    CHECK(cmds.call("water.ripple", Json::object()).error.value("code", std::string()) == "feature_unavailable");
 
     // What stays: the game, the scene, 2D physics and tile navigation, the 2D look.
     CHECK(cmds.call("engine.info", Json::object()).ok);

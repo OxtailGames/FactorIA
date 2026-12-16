@@ -1728,7 +1728,7 @@ Attaches JavaScript behaviour to the entity. `path` is an ES module whose defaul
 
 Since 0.31.0.
 
-A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, radial blur, temporal antialiasing, colour filter), every one off by default. On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssr, fog, sunShafts, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened.
+A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default except the view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a PostProcess or not, and switching it off here turns it off for this camera). On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -1851,6 +1851,8 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `sunShaftsThreshold` | float | `0.8` | Only used when sunShaftsEnabled. Brightness the sky needs to cast rays. Range 0.0..20.0. |
 | `sunShaftsLength` | float | `0.5` | Only used when sunShaftsEnabled. 0..1: how far the rays reach, as a fraction of the screen. Range 0.0..1.0. |
 | `sunShaftsColor` | color | `[1.0,0.95,0.8,1.0]` | Only used when sunShaftsEnabled. Tint of the rays (rgb). |
+| `underwaterEnabled` | bool | `true` | The view from under a Water for this camera, ON by default (the one effect that is). A perspective 3D camera under a Water sees the world through it (fog and absorption of that Water's underwaterColor, underwaterFogDensity and absorption, light thinning with the depth, a slight wobble of the picture): a camera with no PostProcess sees it too, and nothing is drawn while no camera is under water. Set false on the camera's own PostProcess to turn the view off for that camera (a volume cannot turn it back on). A camera with no PostProcess of its own but reached by volumes has it off only when every one of them sets it false. While it is on, underwaterDistortion sets the wobble. (since 0.66.0) |
+| `underwaterDistortion` | float | `1.0` | Only used when underwaterEnabled. 0..4: the scale of the wobble of the picture under water (1 = the default, 0 = a steady picture). It follows the engine clock, so it is the same on every run. Range 0.0..4.0. (since 0.66.0) |
 | `radialBlurEnabled` | bool | `false` | Switches the radial blur on: the picture streaks away from a point (speed, impact, a dash). |
 | `radialBlurIntensity` | float | `0.3` | Only used when radialBlurEnabled. 0..1: how far the streaks reach. Range 0.0..1.0. |
 | `radialBlurCenter` | vec2 | `[0.5,0.5]` | Only used when radialBlurEnabled. The centre of the blur [x, y] as fractions of the picture, (0, 0) the top-left corner and (0.5, 0.5) the middle. |
@@ -2199,6 +2201,72 @@ Where 2 to 6 roads (Splines with a SplineMesh) meet: a filled surface with round
 | `castShadows` | bool | `true` | false: the surface casts no shadow. Default true. |
 | `collider` | bool | `false` | true: a static mesh collider over the surface (the roads have their own colliders, from their SplineMesh). Default false. |
 
+## 3D
+
+### Water
+
+Since 0.66.0.
+
+A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y) and, for a plane, the centre, yaw and scale of the rectangle. The surface is a sum of Gerstner waves (docs/OUTDOORS.md, "Water"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is at a point. The renderer draws every shape (docs/rendering/RENDERING_3D_WATER.md), the ocean out to the camera's far plane with a level of detail that follows `waterDetail`; with the scene depth (not on the lowest graphics preset) the surface also shows the depth colour, absorption, refraction, shore foam and caustics, and the view from under the surface is not drawn yet. Several Water may overlap: a point belongs to the lowest surface above it, else to the highest below it.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `shape` | enum: plane \| mesh \| spline \| ocean | `"plane"` | What the water covers. `plane`: a rectangle `size` around the entity (its yaw and scale turn and stretch it; the level is its y). `mesh`: the model `mesh` (covered like a plane of the model's bounds, at the entity's height; the renderer draws the model's own triangles, flattened to that height). `spline`: a river along the Spline of the entity `spline`, as wide as the curve times `widthScale`, at the height of the curve, flowing along it. `ocean`: everywhere, drawn from the camera to its far plane at the level of the entity's y (its x, z, turn and scale do not matter). Default plane. |
+| `size` | vec2 | `[100.0,100.0]` | [x, z] metres of a `plane` (and of a `mesh` whose bounds are unknown), centred on the entity, before its scale; each above 0 and at most 100000. Default [100, 100]. |
+| `mesh` | asset (mesh) | `""` | Project-relative model whose footprint is the water (shape `mesh`). "" (default) = none. |
+| `spline` | entity |  | Shape `spline`: the id or name of the entity with the Spline the river follows. The river is as high as the curve, as wide as the curve (times `widthScale`) and its current runs along the curve's tangent at `flowSpeed`. Empty (default) = none. |
+| `widthScale` | float | `1.0` | Shape `spline`: multiplies the width of the curve (0.01..100). 1 (default) = as wide as the curve. Range 0.01..100.0. |
+| `waveHeight` | float | `0.4` | Lakes and rivers: height from trough to crest of the main wave, in metres, 0..50. The other waves of the set are shorter and lower. 0 = a still surface. A wave cannot be steeper than 0.25 of its length: a taller one is cut. Default 0.4. Range 0.0..50.0. |
+| `waveLength` | float | `12.0` | Lakes and rivers: distance between two crests of the main wave, in metres, 0.1..2000. Default 12. Range 0.1..2000.0. |
+| `waveDirection` | float | `0.0` | Lakes and rivers: the way the main wave travels, degrees from +X towards +Z (90 = +Z); the other waves turn up to 55 degrees away from it. Also the way a `plane` or `mesh` flows when flowSpeed is not 0 (a river's flow follows its curve instead). Default 0. |
+| `choppiness` | float | `0.5` | 0..1: how sharp the crests are (the Gerstner steepness: the waves push points of the surface sideways, so crests are pointed and troughs flat). 0 = round sine waves, 1 = crests about to fold over. Also the share of the surface the foam covers. Default 0.5. Range 0.0..1.0. |
+| `waveCount` | int | `4` | Lakes and rivers: how many waves are summed, 1..8. More waves look less regular and cost a little more. The first waves do not change when the count does. Default 4. Range 1..8. |
+| `seed` | int | `1` | Seeds the directions, wavelengths and phases of the waves (and the ocean's phases): the same seed gives the same sea on every machine, another seed another one. Default 1. |
+| `flowSpeed` | float | `0.0` | Metres per second the current runs, -50..50 (negative = against the curve). A river follows its Spline; Plane and Mesh flow along `waveDirection`; the Ocean has no current. The current is what water.sample reports as `flow` and what a Buoyancy's flowForce scales; the waves themselves do not travel with it. Default 0. Range -50.0..50.0. |
+| `windSpeed` | float | `10.0` | Ocean: the wind that raises the sea, in metres per second, 0..200 (a gale is 20, a storm 30). NEGATIVE (-1) = read the scene's wind (SceneSettings.wind, which Weather also drives) times sceneWind, so the sea grows with the storm. Default 10. Range -1.0..200.0. |
+| `windDirection` | float | `0.0` | Ocean: the way the wind blows, degrees from +X towards +Z, 0..360. NEGATIVE (-1) = the direction of the scene's wind (0 while it is calm). The waves travel up to 85 degrees away from it. Default 0. Range -1.0..360.0. |
+| `fetch` | float | `100.0` | Ocean: kilometres of open water the wind has blown over, 0.1..10000. A short fetch (a bay: 5) is a short, steep sea, a long one (200 and more) a fully developed one with long waves. Default 100. Range 0.1..10000.0. |
+| `swellHeight` | float | `0.0` | Ocean: height from trough to crest of the swell, the long regular waves that arrive from far away whatever the wind does, in metres, 0..30. 0 (default) = no swell. The swell uses 2 of oceanWaveCount. Range 0.0..30.0. |
+| `swellDirection` | float | `0.0` | Ocean: the way the swell travels, degrees from +X towards +Z. Default 0. |
+| `swellLength` | float | `150.0` | Ocean: distance between two crests of the swell, in metres, 5..1000. Default 150. Range 5.0..1000.0. |
+| `whitecaps` | float | `0.5` | Ocean: 0..1, how readily the crests of the sea break into foam. The share of the surface in foam grows with the wind: none under 3 m/s, up to 60% of it at 22 m/s and over with whitecaps 1 (water_whitecap_coverage); the foam sits where the waves fold, and `foamAmount` is how white it is (0.5 and over: fully). 0 = a sea with no foam whatever the wind. Default 0.5. Range 0.0..1.0. |
+| `oceanWaveCount` | int | `16` | Ocean: how many waves the CPU and the vertex shader sum, 4..32, the swell's included: they sample the wind's spectrum from 1 m to 1 km waves. More is a richer sea and more work for every water.sample, every floating point and every vertex of the ocean (the short waves fade with the distance, the long ones reach the horizon). Default 16. Range 4..32. |
+| `shallowColor` | color | `[0.1,0.55,0.55,1.0]` | Look: the colour of the water seen from above (the surface looking down: it mixes into `deepColor` as the view turns towards the horizon). Default a turquoise. |
+| `deepColor` | color | `[0.02,0.1,0.2,1.0]` | Look: the colour of the surface seen at a grazing angle (it mixes with `shallowColor` by the angle of the view). Default a dark blue. |
+| `absorption` | vec3 | `[0.4,0.08,0.04]` | Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first), 0..100: what is under the water is multiplied by exp(-absorption * metres of water along the view). Needs the scene depth (docs/rendering/RENDERING_3D_WATER.md); without it the surface does not know how deep it is. A camera under the surface uses the same numbers along its view. Default [0.4, 0.08, 0.04]. |
+| `clarity` | float | `8.0` | Look: metres a diver sees through the water before it is murky, 0.05..1000: the water turns from `shallowColor` to `deepColor` and hides what is under it over about this many metres. Needs the scene depth. Default 8. Range 0.05..1000.0. |
+| `foamColor` | color | `[1.0,1.0,1.0,1.0]` | Look: the colour of the foam the crests carry. Default white. |
+| `shoreFoamWidth` | float | `0.6` | Look: metres of foam where the water meets the shore (where what is under the surface comes within this many metres of it), 0..20. 0 = none. Needs the scene depth. Default 0.6. Range 0.0..20.0. |
+| `foamAmount` | float | `0.5` | Look: 0..1, how much foam the crests carry. An ocean counts it double (0.5 and over: the foam of its whitecaps is fully white). Default 0.5. Range 0.0..1.0. |
+| `refraction` | float | `0.6` | Look: 0..1, how much what is under the water is bent by the slope of the waves (0 = seen straight through). Needs the scene depth and the copy of the opaque picture. Default 0.6. Range 0.0..1.0. |
+| `reflection` | float | `1.0` | Look: 0..1, the strength of the mirror: the scene's meshes seen in the surface (a screen-space reflection of the opaque picture, where the quality's ssr is on and the frame has the depth), else the reflection probes that reach the water and the sky, and the sun's glint (at grazing angles most of it); 0 = no specular reflection. Default 1. Range 0.0..1.0. |
+| `caustics` | float | `0.5` | Look: 0..1, the strength of the light patterns the waves throw on the bottom; they follow the sun (the directional Light that casts shadows, else the brightest one) and fade with the depth. Needs the scene depth and the copy of the opaque picture. Default 0.5. Range 0.0..1.0. |
+| `underwaterColor` | color | `[0.05,0.25,0.35,1.0]` | Look: the colour of the fog a perspective 3D camera under the surface sees (what the water scatters toward it, thinned by the light that reaches that depth). Drawn by the underwater view, which needs the scene depth (docs/rendering/RENDERING_3D_WATER.md, "The underwater view"). Default a blue green. |
+| `underwaterFogDensity` | float | `0.08` | Look: how thick that fog is, per metre, 0..5: the share of the light that is scattered, and so the distance that is seen under water, falls as exp(-density * metres). 0 = no fog (the absorption still tints). Default 0.08. Range 0.0..5.0. |
+| `ripples` | bool | `true` | true (default): bodies that enter, leave or move through the surface (a RigidBody3D with its Collider3D, a CharacterController3D; not triggers) leave ripples that bend the water's normal near them: a splash at a crossing, stronger the faster the body goes, and a wake while it moves through the surface. Only the picture changes: water.sample, Buoyancy and the physics do not see the ripples. The ripples live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F (the engine logs a warning once when that is the case), nor at the low graphics preset (it has no waterDepth). The command water.ripple asks for one from a script. false = this surface takes none. |
+| `castShadows` | bool | `false` | true: the water surface casts shadows. Default false: water does not shade what is under it. |
+| `receiveShadows` | bool | `true` | true (default): the surface receives shadows from shadow-casting lights. |
+| `sceneWind` | float | `1.0` | 0..4: multiplies the scene wind where this Water reads it (an ocean with windSpeed or windDirection negative). 0 = reads none: a calm sea. Default 1. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. |
+
+### Buoyancy
+
+Since 0.66.0.
+
+How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at the point, so the body rights itself and rolls with the waves; the water slows the body (`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). For a dynamic RigidBody3D, usually with a Collider3D on the same entity (it gives the default points and volume). `buoyancyScale` 0 switches it off. `water.sample` reports the surface a point sees. docs/WATER_PHYSICS.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `points` | json | `[]` | Array of at most 64 local offsets [x, y, z] (metres, rotated and scaled with the entity) where the body samples the water: a boat wants 4 to 8 around the hull, at the bottom of it. [] (default) = the four bottom corners of the Collider3D's bounding box (a sphere: its bottom pole). |
+| `volume` | float | `0.0` | Cubic metres the body displaces when fully under, 0..100000. 0 (default) = the volume of the Collider3D. Range 0.0..100000.0. |
+| `waterDensity` | float | `1000.0` | Kilograms per cubic metre of the water, 1..20000. 1000 (default) = fresh water, 1025 = the sea. A body lighter than this floats. Range 1.0..20000.0. |
+| `buoyancyScale` | float | `1.0` | Multiplies the lift, 0..10. 1 (default) = physical; more floats higher, 0 = no lift and no drag: the body ignores the water. Range 0.0..10.0. |
+| `linearDrag` | float | `1.0` | How strongly the water slows the body's movement through it, per second, 0..100. Default 1. Range 0.0..100.0. |
+| `angularDrag` | float | `0.5` | How strongly the water slows its spin, per second, 0..100. Default 0.5. Range 0.0..100.0. |
+| `flowForce` | float | `1.0` | 0..10: how much the current of the Water (a river's flowSpeed) pushes the body. 0 = it is not carried. Default 1. Range 0.0..10.0. |
+| `water` | entity |  | The entity of the Water that holds this body up (its id or name). Empty (default) = any Water that covers the point. |
+
+## Scene
+
 ### TimeOfDay
 
 Since 0.64.0.
@@ -2315,7 +2383,7 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `volumetricQuality` | enum: low \| medium \| high | `"medium"` | Volumetric fog quality, the size of the fog image and the samples per pixel: low = a quarter of the picture's size (a 16th of its pixels), 16 steps, at most 4 shaft lights, for mobile and the web; medium (default) = half the size, 32 steps, 8 shaft lights: desktop and a good phone; high = half the size, 48 steps, 16 shaft lights. The cost grows with the steps and the lights, never with the number of lights in the scene. Only used with volumetricFog. (since 0.33.0) |
 | `occlusionMode` | enum: cpu \| gpu \| auto | `"cpu"` | Which occlusion culling the 3D cameras use (docs/BIG_WORLDS_LOD.md, "Occlusion"): cpu (default) = the Occluder entities are rasterised on the CPU into a small depth buffer and the meshes behind them are left out of the picture; gpu = the opaque meshes of the last frame (their depth and normal prepass) are reduced to a hierarchical depth image by a compute shader, read back without waiting, and every mesh is tested against it, so the Occluders are not needed and a mesh hides what is behind it. The depth is one frame old (a mesh that comes out from behind another can show one frame late, a camera cut draws everything for a frame) and the camera draws the prepass every frame: it costs one more pass over the opaque meshes, so use it for scenes with thousands of meshes behind buildings and hills. A camera culled this way does not use the Occluders. Where the backend has no compute shaders (GLES3, WebGL2, macOS OpenGL; render.supports occlusionGpu says no) gpu falls back to cpu with one warning and auto to cpu silently. Perspective cameras only (an orthographic one keeps the cpu culling); a camera that draws into a CameraView, a render target or a capture is not culled by the pyramid (the Occluders cull it), and a reflection probe's or realtime GI capture never is. Shadows are never culled by it. (since 0.35.0) |
 | `lightmaps` | asset (any) | `""` | The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, next to its .hdr pages) that says, per entity, which rectangle of which page lights it. The renderer loads it with the scene and reloads it when a file changes; an entity listed in it (and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient light, and lights with mode baked stop lighting it. "" (default) = no lightmap. A missing or invalid manifest is reported (render.assets) and the scene is drawn without it. docs/rendering/RENDERING_LIGHTMAPS.md. (since 0.33.0) |
-| `wind` | vec3 | `[0.0,0.0,0.0]` | The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it. docs/OUTDOORS.md, "Wind". (since 0.64.0) |
+| `wind` | vec3 | `[0.0,0.0,0.0]` | The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it; a 3D Water ocean reads it when its windSpeed or windDirection is negative. docs/OUTDOORS.md, "Wind". (since 0.64.0) |
 | `windGust` | float | `0.0` | How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that travels along the wind (a gust crosses a field instead of everything swaying together), driven by the game clock and the position only, never the wall clock or a random number, so a replay gusts the same. The clouds drift by the steady wind (the gusts would make them jump). Needs `wind` above 0. Range 0.0..1.0. (since 0.64.0) |
 | `windGustFrequency` | float | `0.25` | How often gusts pass a point, per second, 0..10 (default 0.25 = one every four seconds). A gust travels along the wind at 30 metres times this per second. Only used with windGust above 0. Range 0.0..10.0. (since 0.64.0) |
 | `fogMode` | enum: exp2 \| linear | `"exp2"` | How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d). (since 0.46.0) |
@@ -6849,7 +6917,7 @@ Reads or applies a graphics preset (low, medium, high, ultra, custom): a quality
 
 Capabilities: read, state
 
-A preset is a set of limits on what the scene, its cameras' PostProcess and its lights ask for (shadows, ambient occlusion, reflections, depth of field, motion blur, fog, level of detail, foliage, terrain, 2D lighting, global illumination) plus the upscaler. A limit only lowers; nothing is written into the scene or factoria.json. `custom` is no layer: the game looks as its author made it. With `name` it applies that preset; with no argument it reads the current one. Returns {preset, previous, changed, changes: [{knob, from, to}], limits, capped: [{knob, wanted, effective, reason}], upscaler, headless}. Example: graphics.preset {"name":"high"} With no argument it only reads and changes nothing (the command is not marked read-only because it also writes). The table of each preset: docs/UPSCALING.md, "Graphics presets".
+A preset is a set of limits on what the scene, its cameras' PostProcess and its lights ask for (shadows, ambient occlusion, reflections, depth of field, motion blur, fog, level of detail, foliage, terrain, 2D lighting, global illumination) plus the upscaler. A limit only lowers; nothing is written into the scene or factoria.json. `custom` is no layer: the game looks as its author made it. With `name` it applies that preset; with no argument it reads the current one. Returns {preset, previous, changed, changes: [{knob, from, to}], limits, capped: [{knob, wanted, effective, reason}], upscaler, headless}. Example: graphics.preset {"name":"high"} With no argument it only reads and changes nothing (the command is not marked read-only because it also writes). The table of each preset: docs/UPSCALING_PRESETS.md, "Graphics presets".
 
 A limit only lowers: a scene that asks for 2 cascades under a limit of 4 still draws 2, and the simulation never reads a preset. The presets also write the upscaler (mode auto, a quality; ultra none); `custom` puts back the one the game had before the first preset, and a render.upscaler or window.upscaler change while a preset is on applies at once and becomes what `custom` brings back (its keys over the setting from before the preset). Knobs the GPU cannot draw are capped (render.supports says which) and `capped` names each with the reason; `limits` is the layer in force after the caps (a limit at its largest value means no limit), `changes` the limits and the upscaler that differ from before. `headless` is true when the engine runs without graphics: the preset is remembered, nothing is drawn and no GPU cap was looked at. The default preset of a game is factoria.json "render": {"graphicsPreset": "high"}; the engine does not remember the player's choice (keep it with storage.set(); graphics.detect suggests one for a first run). Errors: `invalid_argument` for an unknown name (with a "did you mean") or argument; nothing changes. The same is game.graphics.preset() in scripts.
 
@@ -10118,7 +10186,7 @@ Apply a named look (cinematic, retro, noir...) to the PostProcess of an entity.
 
 Capabilities: read, state
 
-Sets the fields of the preset on the PostProcess of `id` (added when missing). By default the look REPLACES the effects: every effect field the component has goes back to its default first, so the result is exactly the preset (the meta fields of a volume - enabled, shape, size, blendDistance, priority, weight - and the entity fields, such as a depth-of-field focus target, are never touched). With `keep` true only the preset's own fields are written and every other effect stays as it was. `neutral` switches every effect off. Result: {id, preset, effects, value, drawnChecked, notDrawn, note}. Example: postprocess.apply_preset {"id":"camera","preset":"cinematic"}
+Sets the fields of the preset on the PostProcess of `id` (added when missing). By default the look REPLACES the effects: every effect field the component has goes back to its default first, so the result is exactly the preset (the meta fields of a volume - enabled, shape, size, blendDistance, priority, weight - and the entity fields, such as a depth-of-field focus target, are never touched). With `keep` true only the preset's own fields are written and every other effect stays as it was. `neutral` switches every effect off but the view under a Water, which is on by default (underwaterEnabled). Result: {id, preset, effects, value, drawnChecked, notDrawn, note}. Example: postprocess.apply_preset {"id":"camera","preset":"cinematic"}
 
 `effects` are the effects now on. A preset that names an effect the renderer does not draw yet (render.supports says "planned" or why it is unsupported here) is still applied: its fields are stored and `notDrawn` lists {effect, status} for each such effect, with a `note` saying it will show once drawn; `drawnChecked` is false (and `notDrawn` empty) when there is no renderer to ask (graphics=false). The call is one edit: the editor undoes it in one step. Errors: `not_found` for an unknown entity, `invalid_argument` for an unknown preset (with a did-you-mean).
 
@@ -10154,7 +10222,7 @@ List the named post-processing looks that postprocess.apply_preset can apply.
 
 Capabilities: read
 
-A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
+A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off but the view under a Water), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
 
 A preset may switch on an effect the renderer does not draw yet: apply_preset still stores its fields and says which effects are not drawn (render.supports lists the effects a renderer draws).
 
@@ -10406,7 +10474,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING.md, "Graphics presets" and "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -11075,7 +11143,7 @@ Capabilities: read
 
 Answers from the renderer's table per backend (GL, GLES3, WebGL2, D3D11, Metal, headless) and from what the GPU reports, so a game or a tool can ask before it relies on a feature. Without `feature`: {backend, backendLabel, features: [{name, kind, supported, status, doc, backends}]}; with `feature`: {feature, backend, supported, status}. A feature the renderer does not draw is false with the status "planned (<milestone>)" (the lighting of M73 is, until each part lands): this command never claims what is not drawn. Example: render.supports {"feature":"floatTargets"}
 
-`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets), engine (linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, iesProfiles, cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, lightmaps, lightProbes, volumetricFog, decals, subsurface, realtimeGI, clearCoat, sheen, anisotropy, transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, 2dLightCookies, 2dRimLight, 2dGeneratedNormals, 2dGlobalIllumination, 2dWater, spriteSceneColor, and the big-world rows of M75: lodCrossFade, hlod, impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, the retro 3D row of M80 (retro3d), and the upscaling rows of M76, drawn: motionVectors, spatialUpscaler, lowRes, temporalUpscaler, dynamicResolution, metalfx (Metal only: the reason says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); temporalAA is the effect row of the same name) or effect (one per PostProcess effect: ssao, ssr, fog, sunShafts, exposure, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); `backends` says on which backends the feature can ever run. `status` is "supported", "planned (<milestone>)" for an engine feature or effect the renderer does not draw (the M73 lighting rows until their step lands; clusteredLights, areaLights, lightCookies, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, subsurface and transmission are drawn), or one sentence that names the backend or the missing GPU capability. hdrOutput is true when the display the window showed its last frame on can show HDR in an encoding the renderer writes (EDR on Metal, scRGB or HDR10 on D3D11), whatever the scene asks; its status otherwise says why (the display or the OS setting); render.output says what the window shows. The headless dummy backend (no GPU) answers false to everything; a headless run with Mesa/EGL is a GL or GLES3 backend like any other. Errors: `invalid_argument` for a `feature` that is not in the list (with a did-you-mean); `unavailable` without graphics (graphics=false). The same answer is Renderer::supports(name) in C++. The whole list also has `limits` {maxTextureSize, maxArrayLayers, maxArrayTextureSize}: the sizes this GPU reports (the Terrain's heightmap, layers, splat maps and holes must fit them).
+`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets), engine (linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, iesProfiles, cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, lightmaps, lightProbes, volumetricFog, decals, subsurface, realtimeGI, clearCoat, sheen, anisotropy, transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, 2dLightCookies, 2dRimLight, 2dGeneratedNormals, 2dGlobalIllumination, 2dWater, spriteSceneColor, and the big-world rows of M75: lodCrossFade, hlod, impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, the retro 3D row of M80 (retro3d), and the upscaling rows of M76, drawn: motionVectors, spatialUpscaler, lowRes, temporalUpscaler, dynamicResolution, metalfx (Metal only: the reason says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); temporalAA is the effect row of the same name) or effect (one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); `backends` says on which backends the feature can ever run. `status` is "supported", "planned (<milestone>)" for an engine feature or effect the renderer does not draw (the M73 lighting rows until their step lands; clusteredLights, areaLights, lightCookies, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, subsurface and transmission are drawn), or one sentence that names the backend or the missing GPU capability. hdrOutput is true when the display the window showed its last frame on can show HDR in an encoding the renderer writes (EDR on Metal, scRGB or HDR10 on D3D11), whatever the scene asks; its status otherwise says why (the display or the OS setting); render.output says what the window shows. The headless dummy backend (no GPU) answers false to everything; a headless run with Mesa/EGL is a GL or GLES3 backend like any other. Errors: `invalid_argument` for a `feature` that is not in the list (with a did-you-mean); `unavailable` without graphics (graphics=false). The same answer is Renderer::supports(name) in C++. The whole list also has `limits` {maxTextureSize, maxArrayLayers, maxArrayTextureSize}: the sizes this GPU reports (the Terrain's heightmap, layers, splat maps and holes must fit them).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14879,6 +14947,125 @@ Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_tit
 
 ## scene
 
+### `water.add_lake` (modifies state)
+
+Since 0.66.0.
+
+Make a lake or pond: a rectangle of water at a height.
+
+Capabilities: read, state, writeProject
+
+Creates an entity with a Water of shape plane centred on `position` ([x, z] or [x, y, z], metres) at height `level` (or position y; default 0), `size` [x, z] metres (default 100 x 100), optional `yaw` degrees. Passing `id` of a lake that exists moves and resizes it instead of adding another (with position [x, z] and no `level` it keeps its height). Result: {water, created, updated, level, size, note, undo}: `undo` is command lines to run in order (destroy a new lake; put an updated one's old fields back). Example: water.add_lake {"position":[40,-12],"size":[60,40],"level":3.5}
+
+The lake is a flat rectangle: it does not dig. Shape the ground yourself so the basin below `level` holds the water (terrain.sculpt, or terrain.apply_spline mode carve), and put `level` just under the rim. The waves are Water.waveHeight, waveLength, waveDirection, choppiness (a lake is calm by default: waveHeight 0.4); `water` is an object of any other Water fields. water.sample over the lake answers the surface height and depth. Undo: run the lines of `undo` (they destroy a new lake and put an updated one's old fields and Transform back).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | Centre [x, z] or [x, y, z] in world metres. |
+| `size` | array | no | Extent [x, z] in metres (default [100, 100]). |
+| `level` | number | no | World height of the surface (default: position y, else 0). Must agree with position y when both are given. |
+| `yaw` | number | no | Rotation about the vertical axis, degrees. |
+| `id` | string | no | Id for the new lake (default "lake"); the id of an existing lake updates it. |
+| `name` | string | no | Display name of a new lake. |
+| `waveHeight` | number | no | Water.waveHeight, metres. |
+| `waveLength` | number | no | Water.waveLength, metres. |
+| `waveDirection` | number | no | Water.waveDirection, degrees. |
+| `choppiness` | number | no | Water.choppiness, 0..1. |
+| `waveCount` | integer | no | Water.waveCount, 1..8. |
+| `seed` | integer | no | Water.seed. |
+| `flowSpeed` | number | no | Current in m/s along waveDirection. |
+| `water` | object | no | Any other Water fields. |
+
+### `water.add_ocean` (modifies state)
+
+Since 0.66.0.
+
+Make the ocean: one infinite sea per scene, driven by the wind.
+
+Capabilities: read, state, writeProject
+
+Creates the scene's ocean (a Water of shape ocean, id "ocean") at height `level` (default 0); a second call updates it instead of adding another. `windSpeed` m/s and `windDirection` degrees drive the waves (a negative value reads the scene's wind), `fetch` km, `swellHeight`, `swellDirection`, `swellLength`, `whitecaps` 0..1 and `oceanWaveCount` 4..32 shape them; `water` takes any other Water fields. Result: {water, created, updated, level, windSpeed, oceanWaveCount, undo (command lines: destroy a new ocean, restore an updated one's old fields)}. Example: water.add_ocean {"level":0,"windSpeed":14,"swellHeight":1.5}
+
+The ocean covers every point of the world (water.sample says covered everywhere), so land is whatever stands above `level`: put a Terrain or meshes there. Lakes and rivers are separate Waters; where several cover a point the lowest surface above it wins. Only the fields you pass change on an update. Undo: run the lines of `undo` (they destroy a new ocean and put an updated one's old fields and height back).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `level` | number | no | World height of the still sea (default 0). |
+| `windSpeed` | number | no | m/s; negative = the scene wind (default 10). |
+| `windDirection` | number | no | Degrees from +X towards +Z; negative = the scene wind direction. |
+| `fetch` | number | no | Kilometres of open water the wind blows over. |
+| `swellHeight` | number | no | Metres, crest to trough, of the long swell (default 0). |
+| `swellDirection` | number | no | Degrees. |
+| `swellLength` | number | no | Metres. |
+| `whitecaps` | number | no | Amount of whitecaps 0..1. |
+| `oceanWaveCount` | integer | no | Waves in the set, 4..32. |
+| `seed` | integer | no | Water.seed. |
+| `water` | object | no | Any other Water fields. |
+
+### `water.add_river` (modifies state)
+
+Since 0.66.0.
+
+Make a river along a Spline: a Water bound to it and, on a Terrain, a carved bed.
+
+Capabilities: read, state, writeProject
+
+Binds a Water (shape spline) to the entity `spline` and, when the scene has a Terrain and `carve` is not false, carves the bed with terrain.apply_spline (mode carve), so the bed stays a modifier that follows the spline. The river is as wide as the Spline (Spline.width, points[i].width); `width` overrides it. Calling it again on the same spline updates the river and the carve. Example: water.add_river {"spline":"river","depth":2,"flowSpeed":1.5}
+
+The Water entity is a SIBLING of the spline (same parent, identity Transform), id "<spline>_water"; the surface sits at the height of the curve, so draw the curve at the water level, just under the banks: the carve digs `depth` metres below it and never raises the ground, and the falloff blends the banks back to the original ground. `width` also sets the carved band; Water.widthScale = width / Spline.width. `layer` (0..7) paints that Terrain layer along the bed (a muddy bed). The current is `flowSpeed` m/s along the curve (what water.sample reports as `flow` and a Buoyancy follows). `water` is an object of any other Water fields (waveHeight, shallowColor, clarity, ...; the command owns shape and spline). With no Terrain in the scene, or `carve` false, only the Water is made. The carve is checked first (a dry run), so a refusal changes nothing. A call on a river that exists changes only what it names: width, depth and falloff you leave out keep the river's own (the width from Water.widthScale * Spline.width, depth and falloff from the bed's modifier); a width of 0 counts as left out. The bed also keeps `clearFoliage` and clears only the Foliage entities the old modifier took instances from (the modifier keeps no list of its own; one that cleared nothing is no longer named, so a repeat that finds none clears every Foliage with a file). `width` must be 0.01 to 100 times Spline.width (error at /width, with the range in metres). `save` writes the terrain files now. Result: {water, spline, created, updated, carved, terrain?, carve? {changedSamples, paintedTexels, modifiers}, warnings? (height samples cut by the terrain's range), createdFiles? (splat maps made for `layer`), saved? (files written), unsavedTerrain? (true while the changed terrain files are not on disk), note? (no Terrain: nothing carved), widthScale, flowSpeed, surface (a reminder where the water surface is: the height of the curve), undo}. `undo` is a list of command lines to run in order: a new river is destroyed and its new bed modifier removed; an update puts the old Water fields back and gives the previous bed modifier back (a modifier that existed before the call is restored, never removed; foliage it had cleared is not brought back). With `save` true the undo restores the terrain in memory only, not on disk: run terrain.save (or save the scene) after it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `spline` | string | yes | Entity id of the Spline (the river centreline) the water follows. |
+| `terrain` | string | no | Entity id of the Terrain to carve (default: the only Terrain of the scene). |
+| `width` | number | no | River width in metres, 0.01 to 100 times Spline.width (0 or left out = keep the river's width; a new river uses the Spline's own). |
+| `save` | boolean | no | Also write the changed terrain files now (atomic), so the bed reaches the disk. Default false. |
+| `depth` | number | no | Metres of bed below the curve (default 1.5; on a river that already has a bed, the depth it has). |
+| `carve` | boolean | no | false = only the Water, leave the Terrain alone. Default true. |
+| `falloff` | number | no | Metres of bank blended back to the original ground (default 6; on a river that already has a bed, the falloff it has). |
+| `layer` | integer | no | Terrain layer to paint along the bed (default: none). |
+| `flowSpeed` | number | no | Current in m/s along the curve (Water.flowSpeed). |
+| `waveHeight` | number | no | Water.waveHeight, metres. |
+| `waveLength` | number | no | Water.waveLength, metres. |
+| `waveDirection` | number | no | Water.waveDirection, degrees. |
+| `choppiness` | number | no | Water.choppiness, 0..1. |
+| `waveCount` | integer | no | Water.waveCount, 1..8. |
+| `seed` | integer | no | Water.seed. |
+| `water` | object | no | Any other Water fields, such as {"clarity":12,"shallowColor":"#2a8"}. |
+
+### `water.ripple` (modifies state)
+
+Since 0.66.0.
+
+Make a ripple on a 3D Water at a world point: a dropped stone, a drop, a fish, an oar. Visual only.
+
+Capabilities: read, state
+
+Asks the water renderer for a ripple at `position` ([x, z] or [x, y, z] in metres) of the Water that covers it (or of `entity`): a bump of `radius` metres and `strength` 0..1 (0.3 = a stone dropped from a few metres, 1 = the strongest a ripple gets) that spreads out as rings, in the next frame the camera draws that Water. It is only a picture: water.sample, Buoyancy and the physics do not see it. Result: {queued, visible, water, position, radius, strength, reason?, note}. `queued` is false (with a `reason`) when no Water covers the point, the Water has `ripples` off or 64 requests already wait. `visible` is false when this run cannot draw ripples: headless, or the graphics preset has no waterDepth (low); a GPU that cannot sample RGBA32F draws none either (the engine warns once). Example: water.ripple {"position": [4, 0, -2], "radius": 0.8, "strength": 0.4}
+
+The ripples live in a field of 128 x 128 cells of 25 cm (a 32 m square) around the camera: a request outside it is ignored when the frame is drawn. The renderer takes the requests of a frame at the point where it makes the splashes of the bodies; a request that waits more than half a second of the engine clock for a frame (nothing drew) is dropped. The push is strength * 0.08 m of velocity per step over the cells within `radius`, the same scale as the splash of a body (ripple_splash_amount). The same calls on the same frames give the same field (a request is applied on the frame that draws it, so another frame rate moves it by a step). Not an error: no covering Water, `ripples` false, a full queue (the result says it).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | World point [x, z] or [x, y, z] in metres. With y, the Water that covers the point is chosen like water.sample does; without it, the highest Water that covers [x, z]. |
+| `radius` | number | no | Metres: the size of the bump. 0.1..6. Default 0.5. |
+| `strength` | number | no | 0..1: how hard it pushes the surface; 1 is the most a ripple gets (the splash of a body falling in at about 25 m/s), 0.3 a stone dropped from a few metres. Default 0.3. |
+| `entity` | string | no | Entity (id or name) of a Water: it takes the ripple whether or not it covers `position`. Default: the Water that covers the point. |
+
+### `water.sample`
+
+Since 0.66.0.
+
+Where is the water surface at a world point? Height, depth, normal and current of the Water components, waves included.
+
+Capabilities: read
+
+Asks the Water components (docs/OUTDOORS.md, "Water") about the world point `position` [x, y, z] in metres, at the engine clock: the same deterministic waves the water renderer draws and a Buoyancy floats on. Result: {covered, height, depth, normal, flow, water}. `covered` is false when no active Water covers the point (then the other fields are null). `height` is the world y of the surface there, waves included; `depth` is height minus position y (positive = the point is under water); `normal` is the unit surface normal; `flow` is the current [x, z] in m/s; `water` is the id of the entity of the Water. When several Water cover the point, the lowest surface above it wins (the water it is in), else the highest below it. A river covers a strip as wide as its Spline, a plane its rectangle, an ocean everything. Example: water.sample {"position": [4, 1.5, -2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | yes | World point [x, y, z] in metres. |
+
 ### `weather.covered`
 
 Since 0.64.0.
@@ -16714,7 +16901,7 @@ declare module "factoria" {
   }
 
   /**
-   * A graphics preset (M76, docs/UPSCALING.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
+   * A graphics preset (M76, docs/UPSCALING_PRESETS.md): low, medium, high, ultra, or custom (no preset: the game as its author made it).
    * @since 0.36.0
    */
   export type GraphicsPresetName = "low" | "medium" | "high" | "ultra" | "custom";
@@ -16732,7 +16919,7 @@ declare module "factoria" {
   export type GraphicsDetection = { preset: GraphicsPresetName; reason: string; gpu: { backend: string; name: string; vendor: string; driver: string; memoryMB: number; unifiedMemory: boolean; software: boolean }; benchmark: { ran: boolean; why?: string; samples: number; width: number; height: number }; device: { tier: string; formFactor: string; handheld: boolean } };
 
   /**
-   * The graphics presets (game.graphics, M76, docs/UPSCALING.md "Graphics presets").
+   * The graphics presets (game.graphics, M76, docs/UPSCALING_PRESETS.md "Graphics presets").
    * @since 0.36.0
    */
   export interface GraphicsAPI {
@@ -16872,6 +17059,16 @@ declare module "factoria" {
      * Force applied to a dynamic body for the current step.
      */
     applyForce(entity: Entity, v: Vec3Like): void;
+    /**
+     * Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it.
+     * @since 0.66.0
+     */
+    applyForceAtPoint(entity: Entity, force: Vec3Like, point: Vec3Like): void;
+    /**
+     * Torque (newton metres, world axes) on a dynamic 3D body for the current step. Bodies that do not turn (lockRotation, a rolling sphere) and 2D bodies ignore it.
+     * @since 0.66.0
+     */
+    applyTorque(entity: Entity, torque: Vec3Like): void;
     /**
      * Sets a body's velocity (same as writing RigidBody.velocity).
      */
@@ -17926,7 +18123,7 @@ declare module "factoria" {
      */
     readonly device: Readonly<{ formFactor: "desktop" | "phone" | "tablet"; gpuBackend: string; memoryGB: number; tier: "low" | "medium" | "high"; steamDeck: boolean; handheld: boolean }>;
     /**
-     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING.md, "Graphics presets").
+     * The graphics presets: game.graphics.preset("high") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING_PRESETS.md, "Graphics presets").
      * @since 0.36.0
      */
     readonly graphics: GraphicsAPI;
@@ -28378,7 +28575,7 @@ declare module "factoria" {
     enabled: boolean;
   }
   /**
-   * A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, radial blur, temporal antialiasing, colour filter), every one off by default. On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssr, fog, sunShafts, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened.
+   * A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default except the view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a PostProcess or not, and switching it off here turns it off for this camera). On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened.
    * 
    * Category: Camera
    * @since 0.31.0
@@ -28994,6 +29191,16 @@ declare module "factoria" {
      */
     get sunShaftsColor(): Color;
     set sunShaftsColor(value: ColorLike);
+    /**
+     * The view from under a Water for this camera, ON by default (the one effect that is). A perspective 3D camera under a Water sees the world through it (fog and absorption of that Water's underwaterColor, underwaterFogDensity and absorption, light thinning with the depth, a slight wobble of the picture): a camera with no PostProcess sees it too, and nothing is drawn while no camera is under water. Set false on the camera's own PostProcess to turn the view off for that camera (a volume cannot turn it back on). A camera with no PostProcess of its own but reached by volumes has it off only when every one of them sets it false. While it is on, underwaterDistortion sets the wobble.
+     * @since 0.66.0
+     */
+    underwaterEnabled: boolean;
+    /**
+     * Only used when underwaterEnabled. 0..4: the scale of the wobble of the picture under water (1 = the default, 0 = a steady picture). It follows the engine clock, so it is the same on every run.
+     * @since 0.66.0
+     */
+    underwaterDistortion: number;
     /**
      * Switches the radial blur on: the picture streaks away from a point (speed, impact, a dash).
      * @since 0.31.0
@@ -30036,6 +30243,250 @@ declare module "factoria" {
     collider: boolean;
   }
   /**
+   * A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y) and, for a plane, the centre, yaw and scale of the rectangle. The surface is a sum of Gerstner waves (docs/OUTDOORS.md, "Water"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is at a point. The renderer draws every shape (docs/rendering/RENDERING_3D_WATER.md), the ocean out to the camera's far plane with a level of detail that follows `waterDetail`; with the scene depth (not on the lowest graphics preset) the surface also shows the depth colour, absorption, refraction, shore foam and caustics, and the view from under the surface is not drawn yet. Several Water may overlap: a point belongs to the lowest surface above it, else to the highest below it.
+   * 
+   * Category: 3D
+   * @since 0.66.0
+   */
+  export interface WaterComponent {
+    /**
+     * What the water covers. `plane`: a rectangle `size` around the entity (its yaw and scale turn and stretch it; the level is its y). `mesh`: the model `mesh` (covered like a plane of the model's bounds, at the entity's height; the renderer draws the model's own triangles, flattened to that height). `spline`: a river along the Spline of the entity `spline`, as wide as the curve times `widthScale`, at the height of the curve, flowing along it. `ocean`: everywhere, drawn from the camera to its far plane at the level of the entity's y (its x, z, turn and scale do not matter). Default plane.
+     * @since 0.66.0
+     */
+    shape: "plane" | "mesh" | "spline" | "ocean";
+    /**
+     * [x, z] metres of a `plane` (and of a `mesh` whose bounds are unknown), centred on the entity, before its scale; each above 0 and at most 100000. Default [100, 100].
+     * @since 0.66.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Project-relative model whose footprint is the water (shape `mesh`). "" (default) = none. (asset path: mesh)
+     * @since 0.66.0
+     */
+    mesh: string;
+    /**
+     * Shape `spline`: the id or name of the entity with the Spline the river follows. The river is as high as the curve, as wide as the curve (times `widthScale`) and its current runs along the curve's tangent at `flowSpeed`. Empty (default) = none.
+     * @since 0.66.0
+     */
+    get spline(): Entity | null;
+    set spline(value: EntityLike);
+    /**
+     * Shape `spline`: multiplies the width of the curve (0.01..100). 1 (default) = as wide as the curve.
+     * @since 0.66.0
+     */
+    widthScale: number;
+    /**
+     * Lakes and rivers: height from trough to crest of the main wave, in metres, 0..50. The other waves of the set are shorter and lower. 0 = a still surface. A wave cannot be steeper than 0.25 of its length: a taller one is cut. Default 0.4.
+     * @since 0.66.0
+     */
+    waveHeight: number;
+    /**
+     * Lakes and rivers: distance between two crests of the main wave, in metres, 0.1..2000. Default 12.
+     * @since 0.66.0
+     */
+    waveLength: number;
+    /**
+     * Lakes and rivers: the way the main wave travels, degrees from +X towards +Z (90 = +Z); the other waves turn up to 55 degrees away from it. Also the way a `plane` or `mesh` flows when flowSpeed is not 0 (a river's flow follows its curve instead). Default 0.
+     * @since 0.66.0
+     */
+    waveDirection: number;
+    /**
+     * 0..1: how sharp the crests are (the Gerstner steepness: the waves push points of the surface sideways, so crests are pointed and troughs flat). 0 = round sine waves, 1 = crests about to fold over. Also the share of the surface the foam covers. Default 0.5.
+     * @since 0.66.0
+     */
+    choppiness: number;
+    /**
+     * Lakes and rivers: how many waves are summed, 1..8. More waves look less regular and cost a little more. The first waves do not change when the count does. Default 4.
+     * @since 0.66.0
+     */
+    waveCount: number;
+    /**
+     * Seeds the directions, wavelengths and phases of the waves (and the ocean's phases): the same seed gives the same sea on every machine, another seed another one. Default 1.
+     * @since 0.66.0
+     */
+    seed: number;
+    /**
+     * Metres per second the current runs, -50..50 (negative = against the curve). A river follows its Spline; Plane and Mesh flow along `waveDirection`; the Ocean has no current. The current is what water.sample reports as `flow` and what a Buoyancy's flowForce scales; the waves themselves do not travel with it. Default 0.
+     * @since 0.66.0
+     */
+    flowSpeed: number;
+    /**
+     * Ocean: the wind that raises the sea, in metres per second, 0..200 (a gale is 20, a storm 30). NEGATIVE (-1) = read the scene's wind (SceneSettings.wind, which Weather also drives) times sceneWind, so the sea grows with the storm. Default 10.
+     * @since 0.66.0
+     */
+    windSpeed: number;
+    /**
+     * Ocean: the way the wind blows, degrees from +X towards +Z, 0..360. NEGATIVE (-1) = the direction of the scene's wind (0 while it is calm). The waves travel up to 85 degrees away from it. Default 0.
+     * @since 0.66.0
+     */
+    windDirection: number;
+    /**
+     * Ocean: kilometres of open water the wind has blown over, 0.1..10000. A short fetch (a bay: 5) is a short, steep sea, a long one (200 and more) a fully developed one with long waves. Default 100.
+     * @since 0.66.0
+     */
+    fetch: number;
+    /**
+     * Ocean: height from trough to crest of the swell, the long regular waves that arrive from far away whatever the wind does, in metres, 0..30. 0 (default) = no swell. The swell uses 2 of oceanWaveCount.
+     * @since 0.66.0
+     */
+    swellHeight: number;
+    /**
+     * Ocean: the way the swell travels, degrees from +X towards +Z. Default 0.
+     * @since 0.66.0
+     */
+    swellDirection: number;
+    /**
+     * Ocean: distance between two crests of the swell, in metres, 5..1000. Default 150.
+     * @since 0.66.0
+     */
+    swellLength: number;
+    /**
+     * Ocean: 0..1, how readily the crests of the sea break into foam. The share of the surface in foam grows with the wind: none under 3 m/s, up to 60% of it at 22 m/s and over with whitecaps 1 (water_whitecap_coverage); the foam sits where the waves fold, and `foamAmount` is how white it is (0.5 and over: fully). 0 = a sea with no foam whatever the wind. Default 0.5.
+     * @since 0.66.0
+     */
+    whitecaps: number;
+    /**
+     * Ocean: how many waves the CPU and the vertex shader sum, 4..32, the swell's included: they sample the wind's spectrum from 1 m to 1 km waves. More is a richer sea and more work for every water.sample, every floating point and every vertex of the ocean (the short waves fade with the distance, the long ones reach the horizon). Default 16.
+     * @since 0.66.0
+     */
+    oceanWaveCount: number;
+    /**
+     * Look: the colour of the water seen from above (the surface looking down: it mixes into `deepColor` as the view turns towards the horizon). Default a turquoise.
+     * @since 0.66.0
+     */
+    get shallowColor(): Color;
+    set shallowColor(value: ColorLike);
+    /**
+     * Look: the colour of the surface seen at a grazing angle (it mixes with `shallowColor` by the angle of the view). Default a dark blue.
+     * @since 0.66.0
+     */
+    get deepColor(): Color;
+    set deepColor(value: ColorLike);
+    /**
+     * Look: [r, g, b] how fast each colour fades with the depth, per metre of water (red goes first), 0..100: what is under the water is multiplied by exp(-absorption * metres of water along the view). Needs the scene depth (docs/rendering/RENDERING_3D_WATER.md); without it the surface does not know how deep it is. A camera under the surface uses the same numbers along its view. Default [0.4, 0.08, 0.04].
+     * @since 0.66.0
+     */
+    get absorption(): Vec3;
+    set absorption(value: Vec3Like);
+    /**
+     * Look: metres a diver sees through the water before it is murky, 0.05..1000: the water turns from `shallowColor` to `deepColor` and hides what is under it over about this many metres. Needs the scene depth. Default 8.
+     * @since 0.66.0
+     */
+    clarity: number;
+    /**
+     * Look: the colour of the foam the crests carry. Default white.
+     * @since 0.66.0
+     */
+    get foamColor(): Color;
+    set foamColor(value: ColorLike);
+    /**
+     * Look: metres of foam where the water meets the shore (where what is under the surface comes within this many metres of it), 0..20. 0 = none. Needs the scene depth. Default 0.6.
+     * @since 0.66.0
+     */
+    shoreFoamWidth: number;
+    /**
+     * Look: 0..1, how much foam the crests carry. An ocean counts it double (0.5 and over: the foam of its whitecaps is fully white). Default 0.5.
+     * @since 0.66.0
+     */
+    foamAmount: number;
+    /**
+     * Look: 0..1, how much what is under the water is bent by the slope of the waves (0 = seen straight through). Needs the scene depth and the copy of the opaque picture. Default 0.6.
+     * @since 0.66.0
+     */
+    refraction: number;
+    /**
+     * Look: 0..1, the strength of the mirror: the scene's meshes seen in the surface (a screen-space reflection of the opaque picture, where the quality's ssr is on and the frame has the depth), else the reflection probes that reach the water and the sky, and the sun's glint (at grazing angles most of it); 0 = no specular reflection. Default 1.
+     * @since 0.66.0
+     */
+    reflection: number;
+    /**
+     * Look: 0..1, the strength of the light patterns the waves throw on the bottom; they follow the sun (the directional Light that casts shadows, else the brightest one) and fade with the depth. Needs the scene depth and the copy of the opaque picture. Default 0.5.
+     * @since 0.66.0
+     */
+    caustics: number;
+    /**
+     * Look: the colour of the fog a perspective 3D camera under the surface sees (what the water scatters toward it, thinned by the light that reaches that depth). Drawn by the underwater view, which needs the scene depth (docs/rendering/RENDERING_3D_WATER.md, "The underwater view"). Default a blue green.
+     * @since 0.66.0
+     */
+    get underwaterColor(): Color;
+    set underwaterColor(value: ColorLike);
+    /**
+     * Look: how thick that fog is, per metre, 0..5: the share of the light that is scattered, and so the distance that is seen under water, falls as exp(-density * metres). 0 = no fog (the absorption still tints). Default 0.08.
+     * @since 0.66.0
+     */
+    underwaterFogDensity: number;
+    /**
+     * true (default): bodies that enter, leave or move through the surface (a RigidBody3D with its Collider3D, a CharacterController3D; not triggers) leave ripples that bend the water's normal near them: a splash at a crossing, stronger the faster the body goes, and a wake while it moves through the surface. Only the picture changes: water.sample, Buoyancy and the physics do not see the ripples. The ripples live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F (the engine logs a warning once when that is the case), nor at the low graphics preset (it has no waterDepth). The command water.ripple asks for one from a script. false = this surface takes none.
+     * @since 0.66.0
+     */
+    ripples: boolean;
+    /**
+     * true: the water surface casts shadows. Default false: water does not shade what is under it.
+     * @since 0.66.0
+     */
+    castShadows: boolean;
+    /**
+     * true (default): the surface receives shadows from shadow-casting lights.
+     * @since 0.66.0
+     */
+    receiveShadows: boolean;
+    /**
+     * 0..4: multiplies the scene wind where this Water reads it (an ocean with windSpeed or windDirection negative). 0 = reads none: a calm sea. Default 1. docs/OUTDOORS.md, "Wind".
+     * @since 0.66.0
+     */
+    sceneWind: number;
+  }
+  /**
+   * How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at the point, so the body rights itself and rolls with the waves; the water slows the body (`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). For a dynamic RigidBody3D, usually with a Collider3D on the same entity (it gives the default points and volume). `buoyancyScale` 0 switches it off. `water.sample` reports the surface a point sees. docs/WATER_PHYSICS.md.
+   * 
+   * Category: 3D
+   * @since 0.66.0
+   */
+  export interface BuoyancyComponent {
+    /**
+     * Array of at most 64 local offsets [x, y, z] (metres, rotated and scaled with the entity) where the body samples the water: a boat wants 4 to 8 around the hull, at the bottom of it. [] (default) = the four bottom corners of the Collider3D's bounding box (a sphere: its bottom pole). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.66.0
+     */
+    points: any;
+    /**
+     * Cubic metres the body displaces when fully under, 0..100000. 0 (default) = the volume of the Collider3D.
+     * @since 0.66.0
+     */
+    volume: number;
+    /**
+     * Kilograms per cubic metre of the water, 1..20000. 1000 (default) = fresh water, 1025 = the sea. A body lighter than this floats.
+     * @since 0.66.0
+     */
+    waterDensity: number;
+    /**
+     * Multiplies the lift, 0..10. 1 (default) = physical; more floats higher, 0 = no lift and no drag: the body ignores the water.
+     * @since 0.66.0
+     */
+    buoyancyScale: number;
+    /**
+     * How strongly the water slows the body's movement through it, per second, 0..100. Default 1.
+     * @since 0.66.0
+     */
+    linearDrag: number;
+    /**
+     * How strongly the water slows its spin, per second, 0..100. Default 0.5.
+     * @since 0.66.0
+     */
+    angularDrag: number;
+    /**
+     * 0..10: how much the current of the Water (a river's flowSpeed) pushes the body. 0 = it is not carried. Default 1.
+     * @since 0.66.0
+     */
+    flowForce: number;
+    /**
+     * The entity of the Water that holds this body up (its id or name). Empty (default) = any Water that covers the point.
+     * @since 0.66.0
+     */
+    get water(): Entity | null;
+    set water(value: EntityLike);
+  }
+  /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
    * 
    * Category: Scene
@@ -30524,7 +30975,7 @@ declare module "factoria" {
      */
     lightmaps: string;
     /**
-     * The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it. docs/OUTDOORS.md, "Wind".
+     * The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of gravity2D to gravity3D). The things that move in it each have a multiplier of their own, `sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the horizontal wind. Water2D does not read it; a 3D Water ocean reads it when its windSpeed or windDirection is negative. docs/OUTDOORS.md, "Wind".
      * @since 0.64.0
      */
     get wind(): Vec3;
@@ -30666,6 +31117,8 @@ declare module "factoria" {
     SplineFollower: SplineFollowerComponent;
     SplineMesh: SplineMeshComponent;
     SplineJunction: SplineJunctionComponent;
+    Water: WaterComponent;
+    Buoyancy: BuoyancyComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -30737,7 +31190,7 @@ declare module "factoria" {
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };
-    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; depthOfFieldMode?: "depth" | "tiltShift"; depthOfFieldTiltCenter?: number; depthOfFieldTiltBand?: number; depthOfFieldTiltAngle?: number; depthOfFieldTiltFalloff?: number; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
+    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; depthOfFieldMode?: "depth" | "tiltShift"; depthOfFieldTiltCenter?: number; depthOfFieldTiltBand?: number; depthOfFieldTiltAngle?: number; depthOfFieldTiltFalloff?: number; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; underwaterEnabled?: boolean; underwaterDistortion?: number; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
     LodGroup: { mode?: "distance" | "screenSize"; thresholds?: Float32Array; crossFade?: number; hlodProxy?: string; hlodThreshold?: number };
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
@@ -30756,6 +31209,8 @@ declare module "factoria" {
     SplineFollower: { spline?: EntityLike; speed?: number; mode?: "once" | "loop" | "pingPong"; orient?: "none" | "tangent" | "tangentAndRoll"; offset?: Vec3Like; startDistance?: number; playing?: boolean; distance?: number; direction?: number };
     SplineMesh: { enabled?: boolean; spline?: EntityLike; kind?: "extrude" | "repeat" | "cable"; profile?: string; profilePoints?: any; closedProfile?: boolean; useWidth?: "auto" | "on" | "off"; referenceWidth?: number; caps?: boolean; flipFaces?: boolean; piece?: string; axis?: "x" | "y" | "z"; repeatMode?: "bend" | "place"; fit?: "stretch" | "keepSize"; spacing?: number; centered?: boolean; seed?: number; jitterSide?: number; jitterUp?: number; jitterYaw?: number; jitterScale?: number; sag?: number; sagIsRatio?: boolean; radius?: number; sides?: number; segments?: number; everyMetres?: number; cableShape?: "catenary" | "parabola"; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; sampling?: "adaptive" | "fixed"; maxStep?: number; maxAngleDeg?: number; step?: number; rangeStart?: number; rangeEnd?: number; collider?: "none" | "mesh" | "pieces" | "segments"; pieceLength?: number; castShadows?: boolean };
     SplineJunction: { enabled?: boolean; arms?: any; cornerRadius?: number; cornerSegments?: number; minTrim?: number; maxGap?: number; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; castShadows?: boolean; collider?: boolean };
+    Water: { shape?: "plane" | "mesh" | "spline" | "ocean"; size?: Vec2Like; mesh?: string; spline?: EntityLike; widthScale?: number; waveHeight?: number; waveLength?: number; waveDirection?: number; choppiness?: number; waveCount?: number; seed?: number; flowSpeed?: number; windSpeed?: number; windDirection?: number; fetch?: number; swellHeight?: number; swellDirection?: number; swellLength?: number; whitecaps?: number; oceanWaveCount?: number; shallowColor?: ColorLike; deepColor?: ColorLike; absorption?: Vec3Like; clarity?: number; foamColor?: ColorLike; shoreFoamWidth?: number; foamAmount?: number; refraction?: number; reflection?: number; caustics?: number; underwaterColor?: ColorLike; underwaterFogDensity?: number; ripples?: boolean; castShadows?: boolean; receiveShadows?: boolean; sceneWind?: number };
+    Buoyancy: { points?: any; volume?: number; waterDensity?: number; buoyancyScale?: number; linearDrag?: number; angularDrag?: number; flowForce?: number; water?: EntityLike };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };

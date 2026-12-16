@@ -1783,7 +1783,7 @@
      "kind": "alias",
      "name": "GraphicsPresetName",
      "type": "\"low\" | \"medium\" | \"high\" | \"ultra\" | \"custom\"",
-     "doc": "A graphics preset (M76, docs/UPSCALING.md): low, medium, high, ultra, or custom (no preset: the game as its author made it)."
+     "doc": "A graphics preset (M76, docs/UPSCALING_PRESETS.md): low, medium, high, ultra, or custom (no preset: the game as its author made it)."
     },
     {
      "kind": "alias",
@@ -1800,7 +1800,7 @@
     {
      "kind": "interface",
      "name": "GraphicsAPI",
-     "doc": "The graphics presets (game.graphics, M76, docs/UPSCALING.md \"Graphics presets\").",
+     "doc": "The graphics presets (game.graphics, M76, docs/UPSCALING_PRESETS.md \"Graphics presets\").",
      "members": [
       {
        "sig": "preset(name?: GraphicsPresetName): GraphicsPresetInfo",
@@ -1926,6 +1926,14 @@
       {
        "sig": "applyForce(entity: Entity, v: Vec3Like): void",
        "doc": "Force applied to a dynamic body for the current step."
+      },
+      {
+       "sig": "applyForceAtPoint(entity: Entity, force: Vec3Like, point: Vec3Like): void",
+       "doc": "Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it."
+      },
+      {
+       "sig": "applyTorque(entity: Entity, torque: Vec3Like): void",
+       "doc": "Torque (newton metres, world axes) on a dynamic 3D body for the current step. Bodies that do not turn (lockRotation, a rolling sphere) and 2D bodies ignore it."
       },
       {
        "sig": "setVelocity(entity: Entity, v: Vec3Like): void",
@@ -2865,7 +2873,7 @@
       },
       {
        "sig": "readonly graphics: GraphicsAPI",
-       "doc": "The graphics presets: game.graphics.preset(\"high\") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING.md, \"Graphics presets\")."
+       "doc": "The graphics presets: game.graphics.preset(\"high\") applies one, game.graphics.detect() suggests the one that suits this machine (M76, docs/UPSCALING_PRESETS.md, \"Graphics presets\")."
       },
       {
        "sig": "readonly accessibility: Readonly<{ textScale: number; reduceMotion: boolean; highContrast: boolean; screenReader: boolean }>",

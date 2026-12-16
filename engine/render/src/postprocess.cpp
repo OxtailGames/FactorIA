@@ -73,6 +73,9 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
             drawn &= ~(1u << int(PostEffect::Fog));
         if ((drawn & (1u << int(PostEffect::SunShafts))) != 0 && !shafts_has_effect(*cam.postStack))
             drawn &= ~(1u << int(PostEffect::SunShafts));
+        // The underwater view is drawn by the engine whenever a camera is in a Water, not by the stack's switch (which only tunes the wobble):
+        // the bit alone reads nothing. plan_job asks for the prepass of a camera that is in the water.
+        drawn &= ~(1u << int(PostEffect::Underwater));
         read |= drawn;
         // The per-object motion blur reads the velocity image (every other effect asks through post_effect_needs_velocity, which cannot see
         // a setting). It asks on the frames that do not blur yet too (the first, a cut): the history of the objects' models is only kept for

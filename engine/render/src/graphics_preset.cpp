@@ -38,6 +38,8 @@ namespace {
 //   foliageDensity        0.4     0.7     1       1
 //   foliageDistance       0.5     0.75    1       1
 //   terrainLodQuality     0.5     0.75    1       1
+//   waterDetail           0.5     0.75    1       1
+//   waterDepth            off     on      on      on
 //   gi2d (qual, res)      off     low .25 medium .5  high 1
 //   lightScale            0.5     0.75    1       1
 //   maxActiveMorphTargets 4       8       16      64 (no limit)
@@ -76,6 +78,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.foliageDensity = 0.4f;
             q.foliageDistance = 0.5f;
             q.terrainLodQuality = 0.5f;
+            q.waterDetail = 0.5f;
+            q.waterDepth = false;
             q.gi2d = false;
             q.gi2dQuality = GI2DQuality::Low;
             q.gi2dResolutionScale = 0.25f;
@@ -113,6 +117,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.foliageDensity = 0.7f;
             q.foliageDistance = 0.75f;
             q.terrainLodQuality = 0.75f;
+            q.waterDetail = 0.75f;
+            q.waterDepth = true;
             q.gi2d = true;
             q.gi2dQuality = GI2DQuality::Low;
             q.gi2dResolutionScale = 0.25f;
@@ -150,6 +156,8 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.foliageDensity = 1.0f;
             q.foliageDistance = 1.0f;
             q.terrainLodQuality = 1.0f;
+            q.waterDetail = 1.0f;
+            q.waterDepth = true;
             q.gi2d = true;
             q.gi2dQuality = GI2DQuality::Medium;
             q.gi2dResolutionScale = 0.5f;
@@ -246,6 +254,8 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(foliageDensity),
         FA_KNOB_NUM(foliageDistance),
         FA_KNOB_NUM(terrainLodQuality),
+        FA_KNOB_NUM(waterDetail),
+        FA_KNOB_BOOL(waterDepth),
         FA_KNOB_BOOL(gi2d),
         FA_KNOB_ENUM(gi2dQuality, gi2d_name),
         FA_KNOB_NUM(gi2dResolutionScale),

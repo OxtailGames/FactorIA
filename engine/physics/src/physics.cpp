@@ -242,6 +242,21 @@ void Physics::apply_force(World& world, Entity e, Vec3 force) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get(); p3 && p3->has_body(e)) p3->apply_force(world, e, force);
 }
+void Physics::apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint) {
+    if (impl_->p2d.has_body(e)) {
+        impl_->p2d.apply_force(world, e, force);  // 2D: the force goes through the centre (no torque)
+        return;
+    }
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get(); p3 && p3->has_body(e)) p3->apply_force_at_point(world, e, force, worldPoint);
+}
+void Physics::apply_torque(World& world, Entity e, Vec3 torque) {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get(); p3 && p3->has_body(e)) p3->apply_torque(world, e, torque);
+    (void)world;
+    (void)e;
+    (void)torque;
+}
 void Physics::set_velocity(World& world, Entity e, Vec3 velocity) {
     if (impl_->p2d.has_body(e)) {
         impl_->p2d.set_velocity(world, e, velocity);

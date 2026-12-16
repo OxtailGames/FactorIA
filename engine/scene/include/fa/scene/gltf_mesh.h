@@ -46,4 +46,15 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& lim
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
                                       const ImportLimits& limits = {});
 
+// The bounding box of the model (every mesh node placed by its world transform, like read_gltf_mesh) from the min/max of the POSITION
+// accessors, with no buffer decoded and no mesh built. The file is still read whole (fa::fs has no ranged read, and the file may live in a
+// pack), so the first call on a big model costs one file read: callers keep the answer. An error when a POSITION accessor has no min/max
+// (the spec requires them), is not float32 (KHR_mesh_quantization or a normalised accessor: its min/max are not metres) or the file has no
+// triangles: the caller then falls back to read_gltf_mesh.
+struct GltfBounds {
+    Vec3 lo{};
+    Vec3 hi{};
+};
+Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits& limits = {});
+
 }  // namespace fa

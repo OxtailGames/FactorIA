@@ -22,8 +22,10 @@
 #include "fa/core/log.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/components.h"
+#include "fa/scene/water.h"
 #include "gpu/recording_device.h"
 #include "renderer_test_access.h"
+#include "renderer_water.h"
 #include "rt_denoise.h"
 #include "rt_effect.h"
 #include "rt_scene.h"
@@ -430,6 +432,14 @@ void make_scene(World& w, bool sunShadow = true, bool sun = true) {
         l.type = LightType::Directional;
         l.castShadows = sunShadow;
     }
+}
+
+// The text of the first dispatch line at or after `from` (empty when there is none): where the dispatch sits relative to the pass's begin
+// line depends on how many binds the pass records, which this does not pin.
+std::string dispatch_after(const std::vector<std::string>& lines, int from) {
+    for (std::size_t i = std::size_t(std::max(from, 0)); i < lines.size(); ++i)
+        if (lines[i].find("dispatch ") != std::string::npos) return lines[i];
+    return {};
 }
 
 int index_of(const std::vector<std::string>& lines, const std::string& needle) {
@@ -1407,7 +1417,7 @@ TEST_CASE("rt reflect: reflections declare the G-buffer and one compute pass aft
     CHECK(lines[std::size_t(refl) + 1].find("set_pipeline") != std::string::npos);
     CHECK(lines[std::size_t(refl) + 3].find("set_uniforms 0 400B") != std::string::npos);
     CHECK(lines[std::size_t(refl) + 4].find("set_uniforms 1 96B") != std::string::npos);
-    CHECK(lines[std::size_t(refl) + 5].find("dispatch 20 12 1") != std::string::npos);
+    CHECK(dispatch_after(lines, refl).find("dispatch 20 12 1") != std::string::npos);
     CHECK(r.count(gpu::CommandKind::Dispatch) == 1);
     CHECK(r.effects().image_count() == 1);
     CHECK(r.effects().kernel_count() == 1);
@@ -1422,6 +1432,120 @@ TEST_CASE("rt reflect: reflections declare the G-buffer and one compute pass aft
     r.frame(w);
     CHECK(r.compute_passes().empty());
     CHECK(index_of(r.lines(), "ssr-trace") < 0);
+}
+
+namespace {
+
+// M109-W2e: the reflection scene with a lake over the floor (the box stands out of it); `mirror` = Water.reflection.
+void make_water_reflect_scene(World& w, float mirror = 1.0f) {
+    make_reflect_scene(w);
+    Entity lake = make(w, "lake", {0, 0.3f, 0});
+    auto& water = w.add<Water>(lake);
+    water.shape = WaterShape::Plane;
+    water.size = {16, 16};
+    water.reflection = mirror;
+}
+
+}  // namespace
+
+TEST_CASE("rt reflect water: a visible lake adds its own prepass and a second rt_reflect pass, read by the main pass") {
+    Rig r;
+    render::RayTracingSettings s;
+    s.enabled = true;
+    s.shadows = render::RtShadows::Off;
+    s.reflections = true;
+    r.renderer.set_ray_tracing(s);
+    World w;
+    make_water_reflect_scene(w);
+    r.frame(w);
+    r.dev->clear_commands();
+    r.frame(w);
+    INFO(r.errors());
+    CHECK(r.errors().empty());
+    const std::vector<std::string> passes = r.compute_passes();
+    REQUIRE(passes.size() == 2);
+    CHECK(passes[0].find("rt-reflections") != std::string::npos);
+    CHECK(passes[1].find("rt-water-reflections") != std::string::npos);
+    const std::vector<std::string> lines = r.lines();
+    const int tlas = index_of(lines, "build_tlas");
+    const int prepass = index_of(lines, "begin_pass 'water-prepass'");
+    const int material = index_of(lines, "begin_pass 'water-rt-material'");
+    const int refl = index_of(lines, "rt-water-reflections");
+    const int game = index_of(lines, "begin_pass 'game'");
+    REQUIRE(tlas >= 0);
+    REQUIRE(prepass >= 0);
+    REQUIRE(material >= 0);
+    REQUIRE(refl >= 0);
+    REQUIRE(game >= 0);
+    CHECK(tlas < refl);
+    CHECK(prepass < material);
+    CHECK(material < refl);
+    CHECK(refl < game);
+    // The lake is drawn into its prepass (one draw between the pass's begin and its end), and the mirror is one ray a pixel of the camera.
+    int draws = 0;
+    for (int i = prepass + 1; i < material && i < int(lines.size()); ++i)
+        draws += lines[std::size_t(i)].find(": draw ") != std::string::npos ? 1 : 0;
+    CHECK(draws >= 1);
+    REQUIRE(std::size_t(refl) + 5 < lines.size());
+    CHECK(dispatch_after(lines, refl).find("dispatch 20 12 1") != std::string::npos);
+    CHECK(r.count(gpu::CommandKind::Dispatch) == 2);
+    CHECK(r.effects().image_count() == 2);
+    CHECK(r.effects().kernel_count() == 1);  // the same kernel as the meshes' reflections
+    CHECK(RendererTestAccess::waters(r.renderer)->prepass_built());
+}
+
+TEST_CASE("rt reflect water: no mirror, no lake, no reflections or no ray tracing: no water pass, image or program") {
+    auto frames = [](Rig& r, World& w) {
+        for (int i = 0; i < 3; ++i) r.frame(w);
+        r.dev->clear_commands();
+        r.frame(w);
+        INFO(r.errors());
+        CHECK(r.errors().empty());
+        CHECK(index_of(r.lines(), "water-prepass") < 0);
+        CHECK(index_of(r.lines(), "rt-water-reflections") < 0);
+        CHECK(index_of(r.lines(), "water-rt-material") < 0);
+    };
+    render::RayTracingSettings s;
+    s.enabled = true;
+    s.shadows = render::RtShadows::Off;
+    s.reflections = true;
+    SUBCASE("a lake whose reflection is 0") {
+        Rig r;
+        r.renderer.set_ray_tracing(s);
+        World w;
+        make_water_reflect_scene(w, 0.0f);
+        frames(r, w);
+        CHECK(r.effects().image_count() == 1);  // the meshes' reflections only
+        CHECK_FALSE(RendererTestAccess::waters(r.renderer)->prepass_built());
+    }
+    SUBCASE("no lake") {
+        Rig r;
+        r.renderer.set_ray_tracing(s);
+        World w;
+        make_reflect_scene(w);
+        frames(r, w);
+        CHECK(r.effects().image_count() == 1);
+    }
+    SUBCASE("reflections off") {
+        Rig r;
+        s.reflections = false;
+        s.translucency = true;  // another effect keeps ray tracing on
+        r.renderer.set_ray_tracing(s);
+        World w;
+        make_water_reflect_scene(w);
+        frames(r, w);
+        CHECK(r.effects().image_count() == 0);
+        CHECK_FALSE(RendererTestAccess::waters(r.renderer)->prepass_built());
+    }
+    SUBCASE("a device that does not trace rays") {
+        Rig r(false);
+        r.renderer.set_ray_tracing(s);
+        World w;
+        make_water_reflect_scene(w);
+        frames(r, w);
+        CHECK(r.effects().empty());
+        CHECK_FALSE(RendererTestAccess::waters(r.renderer)->prepass_built());
+    }
 }
 
 // M79 POLISH-last-D: the three programs of a half size chain are made when a half size signal asks. A backend that

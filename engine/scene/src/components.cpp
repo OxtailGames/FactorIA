@@ -16,6 +16,7 @@
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
+#include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/weather.h"
 
@@ -5541,6 +5542,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_spline_mesh_components(r);  // fa/scene/spline_mesh.h (M110): a mesh needs Mesh3D
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
+    register_water_components(r, fs);            // fa/scene/water.h (M109): Water needs Mesh3D, Buoyancy Physics3D
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
@@ -6064,7 +6066,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "gravity2D to gravity3D). The things that move in it each have a multiplier of their own, "
                "`sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a "
                "SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the "
-               "horizontal wind. Water2D does not read it. docs/OUTDOORS.md, \"Wind\".")
+               "horizontal wind. Water2D does not read it; a 3D Water ocean reads it when its windSpeed or "
+               "windDirection is negative. docs/OUTDOORS.md, \"Wind\".")
         .field("windGust", &SceneSettings::windGust,
                "How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to "
                "place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that "

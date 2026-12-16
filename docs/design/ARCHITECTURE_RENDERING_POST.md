@@ -161,6 +161,14 @@ each.
   multiplying one to 1). `shafts-rays` makes the half resolution rays and `shafts-add` adds them; they run after the SSR passes and
   before the depth of field, on the same destination as the bloom. A camera with only fog forces no `hudAfterBloom`: only shafts, SSR,
   depth of field and motion blur do, because they work on the picture after the main pass.
+- **The underwater view** (`src/renderer_underwater.*`, `shaders/underwater.glsl`, docs/rendering/RENDERING_3D_WATER.md). `Underwater` (a member
+  of `Impl`) is laid out like `Ssr`: `underwater-fx` draws the picture and the prepass into a scratch image of the camera's rectangle,
+  `underwater-copy` draws it back; they run after the sun shafts and before the temporal antialiasing. Unlike the other effects it is planned from the
+  WORLD, not from the stack: `plan_job` calls `make_underwater_plan` (`detect_underwater`: `water_sample_at` at the camera, under / crossing / none by
+  the reach of the near plane) after `plan_water3d`, sets `needsDepth` when the camera is in the water, and the plan is dropped when the quality's
+  `waterDepth` is off, the prepass is missing or the shaders failed. `PostEffect::Underwater` is in `kPostEffectOrder` and has a feature row, but
+  `make_post_plan` never draws it from the stack's bit: the bit only lets `underwaterDistortion` scale the wobble. The effect makes the HUD wait
+  (`hudAfterBloom`) like the shafts. A frame with no camera in the water has no pass, image or shader.
 
 ## MetalFX (M76)
 

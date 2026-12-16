@@ -234,6 +234,9 @@ const std::vector<DocManifestEntry>& manifest() {
          "Outdoors: TimeOfDay (sun, moon, stars, events), *.daycycle.json, the 2D day, wind, and Weather (rain, "
          "snow...).",
          aud({kGameAi})},
+        {"water-physics",
+         "Floating: how a RigidBody3D with a Buoyancy floats on Water (points, lift, drag, the current, limits).",
+         aud({kGameAi})},
         {"splines", "Splines: the Spline component, SplineFollower (trains, platforms, patrols) and spline.* commands.",
          aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
@@ -411,6 +414,10 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"rendering-billboards",
          "Rendering, part: Billboard, a Sprite drawn as a lit, shadow-casting quad in a 3D scene.", aud({kGameAi})},
+        {"rendering-3d-water",
+         "Rendering, part: how a 3D Water (plane, mesh, spline) is drawn: waves, colour, grid density, what is not "
+         "drawn yet.",
+         aud({kGameAi})},
         {"rendering-retro3d",
          "Rendering, part: the retro 3D look: vertex snapping, affine mapping, nearest filter, colour depth, linear "
          "fog.",
@@ -425,6 +432,10 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"upscaling-vendors",
          "DLSS, XeSS and FSR 3.1: where the SDKs are looked for, the Streamline runtime, fallbacks, NVIDIA's terms.",
+         aud({kGameAi})},
+        {"upscaling-presets",
+         "Graphics presets (low, medium, high, ultra): the limits of each, graphics.preset, game.graphics, the menu "
+         "rows.",
          aud({kGameAi})},
         {"latency",
          "Low latency (render.latency): AMD Anti-Lag 2, Intel XeLL, the engine's own pacing, the input-to-present "

@@ -1367,6 +1367,27 @@ TEST_CASE("physics.shapeCast sweeps a 2D shape, honours the raycast options and 
           std::string::npos);
 }
 
+TEST_CASE("physics.applyForceAtPoint and applyTorque turn a dynamic 3D body and teach on bad input") {
+    TestHost h("applytorque");
+    REQUIRE(h.start());
+    ev_ok(h, "world.spawn({id:'a', components:{Transform:{position:[0,50,0]}, Collider3D:{size:[1,1,1]}, "
+             "RigidBody3D:{gravityScale:0}}})");
+    ev_ok(h, "world.spawn({id:'b', components:{Transform:{position:[10,50,0]}, Collider3D:{size:[1,1,1]}, "
+             "RigidBody3D:{gravityScale:0}}})");
+    h.step_frames(2);  // the bodies exist
+    ev_ok(h, "physics.applyTorque(world.find('a'), [0, 5, 0])");
+    ev_ok(h, "physics.applyForceAtPoint('b', {x: 0, y: 0, z: 10}, [10.5, 50, 0])");
+    h.step_frames(2);
+    CHECK(std::fabs(h.w.get<RigidBody3D>(h.w.find("a"))->angularVelocity.y) > 0.0f);
+    CHECK(h.w.get<RigidBody3D>(h.w.find("a"))->velocity.z == doctest::Approx(0.0f).epsilon(0.001));
+    const RigidBody3D* b = h.w.get<RigidBody3D>(h.w.find("b"));
+    CHECK(b->velocity.z > 0.0f);                    // pushed
+    CHECK(std::fabs(b->angularVelocity.y) > 0.0f);  // and turned: the point is off the centre
+    const std::string m = ev_err(h, "physics.applyForceAtPoint('a', [0, 1, 0], 'oops')");
+    CHECK(m.find("physics.applyForceAtPoint") != std::string::npos);
+    CHECK(!ev_err(h, "physics.applyTorque('a', {x: 'q'})").empty());
+}
+
 TEST_CASE("physics.moveCharacter walks a CharacterController3D, reads its fields and teaches when it is missing") {
     TestHost h("movecharacter");
     REQUIRE(h.start());

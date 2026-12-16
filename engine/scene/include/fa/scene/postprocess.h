@@ -68,6 +68,7 @@ enum class PostEffect : std::int32_t {
     Ssr,
     Fog,
     SunShafts,
+    Underwater,
     Exposure,
     TemporalAA,
     DepthOfField,
@@ -92,28 +93,11 @@ inline constexpr int kPostEffectCount = int(PostEffect::Count);
 
 // The name of each effect, in canonical order: the prefix of its PostProcess fields and the name `render.supports` and the
 // postprocess.* commands use.
-inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {"ssao",
-                                                                                    "ssr",
-                                                                                    "fog",
-                                                                                    "sunShafts",
-                                                                                    "exposure",
-                                                                                    "temporalAA",
-                                                                                    "depthOfField",
-                                                                                    "motionBlur",
-                                                                                    "radialBlur",
-                                                                                    "lensDistortion",
-                                                                                    "chromaticAberration",
-                                                                                    "bloom",
-                                                                                    "tonemap",
-                                                                                    "colorGrading",
-                                                                                    "vignette",
-                                                                                    "sharpen",
-                                                                                    "outline",
-                                                                                    "pixelate",
-                                                                                    "posterize",
-                                                                                    "filmGrain",
-                                                                                    "palette",
-                                                                                    "colorFilter"};
+inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {
+    "ssao",       "ssr",          "fog",          "sunShafts",  "underwater",     "exposure",
+    "temporalAA", "depthOfField", "motionBlur",   "radialBlur", "lensDistortion", "chromaticAberration",
+    "bloom",      "tonemap",      "colorGrading", "vignette",   "sharpen",        "outline",
+    "pixelate",   "posterize",    "filmGrain",    "palette",    "colorFilter"};
 
 constexpr std::string_view post_effect_name(PostEffect e) { return kPostEffectOrder[std::size_t(e)]; }
 // True for the effects that run on scene-linear HDR colour (up to and including the bloom), false after the tonemap.
@@ -123,7 +107,7 @@ PostEffect post_effect_from_name(std::string_view name);
 
 // A stack of screen effects. On an entity WITH a Camera it is that camera's own stack (the shape, size, blendDistance and priority
 // do nothing there). On an entity without one it is a VOLUME: global (every camera) or box / circle / sphere (the cameras inside it
-// or within blendDistance), blended into each camera's stack by priority and weight. Every effect is off by default; a volume only
+// or within blendDistance), blended into each camera's stack by priority and weight. Every effect is off by default but the view under a Water (underwaterEnabled); a volume only
 // ever adds to or changes the effects it switches on (to remove an effect inside a volume, switch it on there with its neutral values:
 // bloomIntensity 0, vignetteIntensity 0, ...). The effects run in the canonical order of kPostEffectOrder.
 struct PostProcess {
@@ -309,6 +293,13 @@ struct PostProcess {
     float sunShaftsThreshold = 0.8f;  // brightness the sky needs to cast rays
     float sunShaftsLength = 0.5f;     // 0..1: how far the rays reach, as a fraction of the screen
     Color sunShaftsColor{1.0f, 0.95f, 0.8f, 1.0f};
+
+    // --- underwater: the view from under a Water (M109-W2c, renderer_underwater.h). The one switch that is ON by default: a camera under a
+    // Water sees it with or without a PostProcess (a camera that has none is not asked), and underwaterEnabled = false on a camera's own
+    // PostProcess turns it off for that camera (a volume cannot turn it back on; a camera with none but reached by volumes has it off
+    // only when every one of them sets it false). Its other field sets the wobble.
+    bool underwaterEnabled = true;
+    float underwaterDistortion = 1.0f;  // 0..4: the scale of the wobble of the picture (1 = the default, 0 = none)
 
     // --- radialBlur: a blur spreading from a point (speed lines, impact) ----------------------------------------------------------------
     bool radialBlurEnabled = false;

@@ -190,7 +190,13 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
         ci.bloom = bloom_from_stack(*stack);
         ci.colorFilter = stack->has(PostEffect::ColorFilter) ? std::clamp(int(stack->fx.colorFilterMode), 0, 5) : 0;
         if (screenLive) std::swap(ci.colorFilter, ci.screenFilter);  // the screen pass runs it (render.screen)
-        if (stack->any()) ci.postStack = std::move(stack);
+        // The view under a Water (on by default) alone is no reason to keep a stack: a camera without one sees it too, with the default
+        // wobble. A stack that says more is kept, however few other effects it has: renderer_underwater.h reads the switch and the wobble
+        // from it (a PostProcess that switched the view off, or changed its distortion).
+        const bool onlyUnderwater = (stack->mask & ~(1u << int(PostEffect::Underwater))) == 0 && !stack->has_custom();
+        const bool says =
+            stack->sources > 0 && (!stack->has(PostEffect::Underwater) || stack->fx.underwaterDistortion != 1.0f);
+        if (!onlyUnderwater || says) ci.postStack = std::move(stack);
     }
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
     // the game's frames, so a run draws the same jitter on every machine. The size is the camera's image in render pixels.
@@ -740,6 +746,7 @@ void Renderer::shutdown() {
         im.ssr.release();
         im.xmit.release();
         im.waterFx.release();
+        im.oceanFft.release(im.gpu);
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
@@ -769,10 +776,12 @@ void Renderer::shutdown() {
         }
         im.gi2d.release();
         im.fogFx.release();
+        im.underwaterFx.release();
         im.volFx.release();
         im.sssFx.release();
         im.ramps.destroy();
         im.terrains.destroy();
+        im.waters.destroy();
         im.impostors.destroy();
         im.clipMaterial.destroy();
         im.foliage.destroy();
@@ -1090,7 +1099,7 @@ std::uint64_t Renderer::foliage_loads() const { return impl_ ? impl_->foliage.lo
 
 std::uint64_t Renderer::texture_bytes() const {
     return impl_ && impl_->assets ? impl_->assets->texture_bytes() + impl_->ramps.bytes() + impl_->terrains.bytes() +
-                                        impl_->foliage.bytes() + impl_->decalAtlas.bytes
+                                        impl_->foliage.bytes() + impl_->waters.bytes() + impl_->decalAtlas.bytes
                                   : 0;
 }
 
@@ -1491,6 +1500,7 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
     render::TransientPoolStats out;
@@ -1590,6 +1600,7 @@ render::SkyBuilds RendererTestAccess::sky_builds(Renderer& r) {
     return {r.impl_->physSky.air_builds(), r.impl_->physSky.view_builds(0), r.impl_->physSky.view_builds(1)};
 }
 int RendererTestAccess::hiz_reduces(Renderer& r) { return r.impl_ ? r.impl_->hizReduces : 0; }
+render::WaterRenderer* RendererTestAccess::waters(Renderer& r) { return r.impl_ ? &r.impl_->waters : nullptr; }
 render::RtScene* RendererTestAccess::rt_scene(Renderer& r) { return r.impl_ ? &r.impl_->rtScene : nullptr; }
 render::RtEffects* RendererTestAccess::rt_effects(Renderer& r) { return r.impl_ ? &r.impl_->rtEffects : nullptr; }
 render::RtGiProbes* RendererTestAccess::rt_gi(Renderer& r) { return r.impl_ ? &r.impl_->rtGi : nullptr; }

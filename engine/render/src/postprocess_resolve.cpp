@@ -337,6 +337,12 @@ PostStack resolve_post_stack(World& world, const CameraGeometry& cam, PostTrace*
         add_custom_passes(out, world, *v.component, v.strength, v.entity, trace, layer);
         ++out.sources;
     }
+    // The view under a Water is on by default, so every volume would switch it back on: the camera's own switch has the last word.
+    constexpr int kUnderwater = int(PostEffect::Underwater);
+    if (own && strength_of(*own) > 0.0f && !enabled_flag(*own, kUnderwater)) {
+        enabled_flag(out.fx, kUnderwater) = false;
+        if (trace) trace->effectLayers[std::size_t(kUnderwater)].clear();
+    }
     for (int e = 0; e < kPostEffectCount; ++e)
         if (enabled_flag(out.fx, e)) out.mask |= 1u << e;
     return out;

@@ -160,7 +160,8 @@ camera; with no directional light, a sun of intensity 0, or when the camera ligh
 - **Fixed cost.** 48 taps per half resolution pixel, whatever the settings; two passes and a half resolution one channel image per camera
   (RGBA16F), made only while the effect draws.
 - **With the fog.** The fog leaves the sky alone, so the sky keeps the brightness the shafts need; both run before the exposure, depth of
-  field and bloom, in this order: `ssao`, `ssr`, `fog`, `sunShafts`.
+  field and bloom, in this order: `ssao`, `ssr`, `fog`, `sunShafts`. The underwater view of a camera in a `Water` runs right after them
+  (docs/rendering/RENDERING_3D_WATER.md, "The underwater view").
 
 ## The outline
 
