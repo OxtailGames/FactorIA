@@ -55,26 +55,30 @@ void vertex(inout VertexData v) {
     v.world_pos = p;
 }
 #else
+// Precision: `i.uv * density` reaches thousands and the hash multiplies and dots them, far beyond what fp16 holds (mediump, the default
+// of a GLSL ES 3.00 fragment shader on Mali and Adreno): fract would be quantised and the strands would repeat or turn to noise. Every
+// declaration of the hash and of surface() is highp; a test of shells_render_tests.cpp scans the generated glsl300es source and fails
+// if one loses it. Do not write mediump or lowp here.
 // Three hashes in 0..1 of a point (a cell and the seed).
-vec3 fa_s_hash(vec3 p3) {
+highp vec3 fa_s_hash(highp vec3 p3) {
     p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yxz + 33.33);
     return fract((p3.xxy + p3.yxx) * p3.zyx);
 }
 
 void surface(in SurfaceInput i, inout Surface s) {
-    float t = fa_id0.x;
-    vec2 g = i.uv * fa_s_c.w;
-    vec2 cell = floor(g);
-    vec2 f = fract(g) - vec2(0.5);
-    vec3 h = fa_s_hash(vec3(cell, fa_s_d.x * 0.0137));
-    float len = mix(0.35, 1.0, h.x);                   // each strand has its own length
-    float r0 = fa_s_b.w * 0.5;                         // the radius at the root, in cells
-    vec2 centre = (h.yz - vec2(0.5)) * (1.0 - fa_s_b.w);  // the strand stays inside its cell
-    float r = r0 * (1.0 - t / len);                    // tapering to a point at its tip
+    highp float t = fa_id0.x;
+    highp vec2 g = i.uv * fa_s_c.w;
+    highp vec2 cell = floor(g);
+    highp vec2 f = fract(g) - vec2(0.5);
+    highp vec3 h = fa_s_hash(vec3(cell, fa_s_d.x * 0.0137));
+    highp float len = mix(0.35, 1.0, h.x);                   // each strand has its own length
+    highp float r0 = fa_s_b.w * 0.5;                         // the radius at the root, in cells
+    highp vec2 centre = (h.yz - vec2(0.5)) * (1.0 - fa_s_b.w);  // the strand stays inside its cell
+    highp float r = r0 * (1.0 - t / len);                    // tapering to a point at its tip
     bool alive = t < len && length(f - centre) < r;
     s.alpha = alive ? 1.0 : 0.0;
-    float shade = 0.85 + 0.3 * h.z;                    // a slight shade of its own
+    highp float shade = 0.85 + 0.3 * h.z;                    // a slight shade of its own
     s.albedo = mix(fa_s_a.rgb, fa_s_b.rgb, t) * shade;
     s.occlusion = mix(0.35, 1.0, t);                   // the light hardly reaches the roots
     s.normal = normalize(i.world_normal);

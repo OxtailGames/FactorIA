@@ -27,23 +27,26 @@ int shells_layers_at(const Shells& s, float distance, float quality) {
 std::vector<WorldProblem> shells_problems(const Shells& s) {
     std::vector<WorldProblem> out;
     if (!(s.fadeEnd > s.lodDistance))
-        out.push_back({true, "/fadeEnd",
-                       std::format("Shells.fadeEnd is {:g}, not above lodDistance ({:g}), so the layers cannot thin out "
-                                   "between them",
-                                   s.fadeEnd, s.lodDistance),
-                       "Set fadeEnd above lodDistance, e.g. lodDistance 12 and fadeEnd 30."});
+        out.push_back(
+            {true, "/fadeEnd",
+             std::format("Shells.fadeEnd is {:g}, not above lodDistance ({:g}), so the layers cannot thin out "
+                         "between them",
+                         s.fadeEnd, s.lodDistance),
+             "Set fadeEnd above lodDistance, e.g. lodDistance 12 and fadeEnd 30."});
     if (s.castShadows && s.layers > 32)
-        out.push_back({false, "/castShadows",
-                       std::format("Shells.castShadows with {} layers draws every layer into every shadow map", s.layers),
-                       "Lower layers (16 is usually enough) or leave castShadows false: the fur shades itself with its "
-                       "own darker roots."});
+        out.push_back(
+            {false, "/castShadows",
+             std::format("Shells.castShadows with {} layers draws every layer into every shadow map", s.layers),
+             "Lower layers (16 is usually enough) or leave castShadows false: the fur shades itself with its "
+             "own darker roots."});
     return out;
 }
 
 void register_shells_components(TypeRegistry& r) {
     r.add<Shells>(
          "Shells",
-         "Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, "
+         "Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more "
+         "times, "
          "each copy pushed a little further out along the surface normal (up to `height` metres), and every layer "
          "keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no "
          "hair geometry. The strands are a procedural pattern over the mesh's UVs (`density`, `thickness`, `noise`), "
@@ -52,7 +55,8 @@ void register_shells_components(TypeRegistry& r) {
          "entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the "
          "distance. For a static mesh with a MeshRenderer on the same entity (skinned and morphing meshes show no "
          "shells yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep "
-         "`layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers do not cast shadows "
+         "`layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers "
+         "do not cast shadows "
          "unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, \"Shells\".",
          "3D")
         .field("layers", &Shells::layers,

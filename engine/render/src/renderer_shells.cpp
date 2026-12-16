@@ -150,7 +150,8 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
     for (std::size_t i = 0; i < n0; ++i) {
         const MeshItem& base = meshes[i];
         if (blended[i] || !base.mesh || !base.mr || base.entity.is_null()) continue;
-        if (base.foliage || base.terrain || base.impostor || base.water || base.lm.mesh || base.lodFade < 0.0f) continue;
+        if (base.foliage || base.terrain || base.impostor || base.water || base.lm.mesh || base.lodFade < 0.0f)
+            continue;
         const Shells* sh = world.get<Shells>(base.entity);
         if (!sh) continue;
         std::unique_ptr<Entry>& slot = entries_[{view.world, base.entity.bits()}];
@@ -201,8 +202,10 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
             lean = w * (kWindLeanPerMetreSecond * sceneWind);
             const float cap = kWindLeanMaxShare * height;
             const float len = length(lean);
-            if (!std::isfinite(len)) lean = {};
-            else if (len > cap) lean = lean * (cap / len);
+            if (!std::isfinite(len))
+                lean = {};
+            else if (len > cap)
+                lean = lean * (cap / len);
         }
         const Color root = to_scene(sh->rootColor, view.linear);
         const Color tip = to_scene(sh->tipColor, view.linear);
@@ -225,7 +228,8 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
             visible = box_in_frustum(view.viewProj, view.z01, lo, hi, model);
         if (!visible && !sh->castShadows) continue;
 
-        if (en.copiedAt != view.serial) {  // the copy of the MeshRenderer the layers point at: once a frame, whichever camera asks first
+        if (en.copiedAt !=
+            view.serial) {  // the copy of the MeshRenderer the layers point at: once a frame, whichever camera asks first
             en.copiedAt = view.serial;
             en.mr = *base.mr;
             en.mr.castShadows = sh->castShadows && base.mr->castShadows;
@@ -249,7 +253,6 @@ ShellsRenderer::Counts ShellsRenderer::gather(const View& view, std::vector<Mesh
         it.bmin = lo;
         it.bmax = hi;
         it.terrainNode = {};
-        made.reserve(made.size() + std::size_t(n));
         for (int k = 0; k < n; ++k) {
             it.terrainNode[0] = float(k + 1) / float(n);
             made.push_back(it);

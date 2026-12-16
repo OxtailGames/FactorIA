@@ -27,7 +27,7 @@ TEST_CASE("shells: every layer up to lodDistance, then fewer to fadeEnd, then no
     s.fadeEnd = 30;
     CHECK(shells_layers_at(s, 0) == 16);
     CHECK(shells_layers_at(s, 10) == 16);
-    CHECK(shells_layers_at(s, 20) == 8);  // half way: half the layers
+    CHECK(shells_layers_at(s, 20) == 8);     // half way: half the layers
     CHECK(shells_layers_at(s, 29.9f) == 2);  // never below 2 while any is drawn
     CHECK(shells_layers_at(s, 30) == 0);
     CHECK(shells_layers_at(s, 1000) == 0);
@@ -76,8 +76,8 @@ TEST_CASE("shells: every field is reflected with a doc string and the defaults a
     const TypeInfo* t = TypeRegistry::global().find("Shells");
     if (!t) return;  // a tree built without Mesh3D leaves the component out (fa_test_scene_playable checks that half)
     CHECK(t->doc.size() > 100);
-    for (const char* n : {"layers", "height", "density", "thickness", "rootColor", "tipColor", "noise", "gravity", "curl",
-                          "lodDistance", "fadeEnd", "castShadows", "windStrength", "sceneWind"}) {
+    for (const char* n : {"layers", "height", "density", "thickness", "rootColor", "tipColor", "noise", "gravity",
+                          "curl", "lodDistance", "fadeEnd", "castShadows", "windStrength", "sceneWind"}) {
         const FieldInfo* f = nullptr;
         for (const FieldInfo& fi : t->fields)
             if (fi.name == n) f = &fi;

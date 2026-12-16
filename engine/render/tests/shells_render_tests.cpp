@@ -5,6 +5,7 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "renderer_shells.h"
@@ -99,7 +100,8 @@ TEST_CASE("shells: strands stand above the base surface and the layers are one i
     const RenderStats st = g.renderer.stats();
     CHECK(shells_of(g).program_ok());
     CHECK(shells_of(g).last_layers() == 16);
-    CHECK(changed_above(img, base, edge) > 30);  // strands rise over the far edge of the ground, which the plain ground does not
+    CHECK(changed_above(img, base, edge) >
+          30);  // strands rise over the far edge of the ground, which the plain ground does not
     CHECK(differing(base, img) > 200);
     CHECK(st.meshes == 1);  // the layers are not meshes of the scene
     CHECK(st.drawCalls >= baseStats.drawCalls + 1);
@@ -182,4 +184,47 @@ TEST_CASE("shells: castShadows puts the layers into the shadow maps, and is off 
     g.render(w);
     CHECK(g.renderer.stats().shadowCasters > casters);  // the entity's own mesh, then its sixteen layers too
     (void)cam;
+}
+
+TEST_CASE("shells: the strand hash and surface() of the fragment shader stay highp on GLES3 and WebGL2") {
+    // `uv * density` reaches thousands and the hash dots and multiplies it: in fp16 (mediump, the default of a GLSL ES 3.00 fragment shader
+    // on Mali and Adreno) fract would be quantised and the strands would repeat or turn to noise. This reads the generated sources of the
+    // three programs and checks every float, vector and matrix declaration of fa_s_hash and of surface() (the shadow and prepass programs
+    // run the same surface()).
+    for (const char* program : {"shells", "shells_shadow", "shells_prepass"}) {
+        CAPTURE(program);
+        const std::string src = glsl_source_from_header("shells.glsl.h", std::string(program) + "_fs_source_glsl300es");
+        REQUIRE(!src.empty());
+        for (const char* fn : {"fa_s_hash(", "void surface("}) {
+            CAPTURE(fn);
+            const std::size_t at = src.find(fn);
+            REQUIRE(at != std::string::npos);
+            const std::size_t end =
+                src.find("\n}\n", at) != std::string::npos ? src.find("\n}\n", at) : src.find("\n    }\n", at);
+            REQUIRE(end != std::string::npos);
+            const std::size_t lineStart = src.rfind('\n', at) + 1;
+            const std::string body = src.substr(lineStart, end - lineStart);
+            CHECK(body.find("mediump") == std::string::npos);
+            CHECK(body.find("lowp") == std::string::npos);
+            int declared = 0;
+            for (const char* type : {"float", "vec2", "vec3", "vec4"}) {
+                const std::string t = type;
+                for (std::size_t p = body.find(t); p != std::string::npos; p = body.find(t, p + 1)) {
+                    if (p > 0 && (std::isalnum(static_cast<unsigned char>(body[p - 1])) || body[p - 1] == '_'))
+                        continue;
+                    std::size_t after = p + t.size();
+                    if (after < body.size() &&
+                        (std::isalnum(static_cast<unsigned char>(body[after])) || body[after] == '_'))
+                        continue;
+                    while (after < body.size() && body[after] == ' ') ++after;
+                    if (after < body.size() && body[after] == '(') continue;  // a constructor
+                    ++declared;
+                    const bool highp = p >= 6 && body.compare(p - 6, 6, "highp ") == 0;
+                    if (!highp) MESSAGE("not highp: " << body.substr(body.rfind('\n', p) + 1, 100));
+                    CHECK(highp);
+                }
+            }
+            CHECK(declared >= 2);
+        }
+    }
 }

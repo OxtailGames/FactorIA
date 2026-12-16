@@ -462,8 +462,10 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (casts) ++stats_.untracedCasters;
                 continue;
             }
-            if (mi.shell)
+            if (mi.shell) {
+                if (casts) ++stats_.untracedCasters;
                 continue;  // a layer of a Shells: the ray tracing scene holds the mesh itself, not its strands (docs/OUTDOORS.md)
+            }
             if (mi.impostor) {
                 ++stats_.skippedImpostor;
                 if (casts) ++stats_.untracedCasters;

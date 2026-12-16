@@ -71,7 +71,7 @@ public:
 
 private:
     struct Entry {
-        MeshRenderer mr;              // the copy of the entity's MeshRenderer the layers point at, made once a frame
+        MeshRenderer mr;               // the copy of the entity's MeshRenderer the layers point at, made once a frame
         Json params = Json::object();  // its materialParams (the draw's block, in the order of the material's params)
         std::uint64_t copiedAt = ~std::uint64_t(0);  // the frame serial `mr` was made in
         std::uint64_t seen = 0;
