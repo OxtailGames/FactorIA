@@ -7,6 +7,7 @@
 #include "doctest.h"
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/terrain.h"
@@ -1118,6 +1119,58 @@ TEST_CASE("undo inverse: a tilemap edit that changes no cell makes no step, and 
     CHECK(run("tilemap.retile", R"({"id":"map"})"));  // already re-tiled: nothing left to change
     CHECK_FALSE(plan_undo(s.world(), "tilemap.fill", Json::parse(R"({"id":"nobody","value":1})")).has_value());
     CHECK_FALSE(plan_undo(s.world(), "tilemap.fill", Json::parse(R"({"value":1})")).has_value());
+}
+
+TEST_CASE("undo inverse: tilemap.from_map is one set_tiles of the old cells, a dry run makes no step (M112)") {
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "map", "name": "Map", "components": { "Tilemap": {
+        "tileSize": [16, 16], "width": 8, "height": 8,
+        "tiles": [ 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+                   0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0 ],
+        "terrains": [ { "name": "grass", "mode": "basic16", "first": 0, "seed": 1 },
+                      { "name": "water", "mode": "basic16", "first": 16, "seed": 1 } ] } } }
+  ]
+})";
+    Session s(scene);
+    // an 8 x 8 map: the west half low, the east half high
+    fa::GrayImage16 img;
+    img.width = 8;
+    img.height = 8;
+    img.samples.assign(64, 0);
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c) img.samples[std::size_t(r) * 8 + std::size_t(c)] = c < 4 ? 6554 : 45875;
+    const auto png = fa::encode_png_gray16(img);
+    stdfs::create_directories(s.dir / "assets/maps");
+    std::ofstream(s.dir / "assets/maps/m.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    std::ofstream(s.dir / "assets/maps/m.biomes.json", std::ios::binary)
+        << R"({"format":"factoria.biomes/1","biomes":[
+                {"name":"sea","maxHeight":0.5,"tilemapTerrain":"water"},
+                {"name":"land","tilemapTerrain":"grass"}]})";
+    std::ofstream(s.dir / "assets/maps/m.worldmap.json", std::ios::binary)
+        << R"({"format":"factoria.worldmap/1","elevation":"assets/maps/m.png","biomes":"assets/maps/m.biomes.json"})";
+
+    CHECK(has_undo_builder("tilemap.from_map"));
+    const Json args = Json::parse(R"({"entity":"Map","map":"assets/maps/m.worldmap.json"})");
+    const UndoPlan p = s.edit_round_trip("tilemap.from_map", args);
+    REQUIRE(p.forward.size() == 1);
+    CHECK(p.forward[0].cmd == "tilemap.from_map");
+    CHECK(p.forward[0].args["entity"] == "map");  // the live id, not the name the caller typed
+    REQUIRE(p.inverse.size() == 1);
+    CHECK(p.inverse[0].cmd == "tilemap.set_tiles");
+    CHECK(p.tilesBefore.empty());
+
+    // a dry run changes nothing: a plan, but no step
+    const Json dry = Json::parse(R"({"entity":"map","map":"assets/maps/m.worldmap.json","dryRun":true})");
+    std::optional<UndoPlan> plan = plan_undo(s.world(), "tilemap.from_map", dry);
+    REQUIRE(plan.has_value());
+    const CommandResult r = s.engine.commands().call("tilemap.from_map", dry);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(finish_undo_plan(s.world(), "tilemap.from_map", *plan, r.result));
+    CHECK(plan->noop);
+    CHECK_FALSE(plan_undo(s.world(), "tilemap.from_map", Json::parse(R"({"entity":"nobody","map":"x"})")).has_value());
 }
 
 TEST_CASE("undo inverse: a large fill undoes with the cells it changed, not a copy of the scene") {

@@ -110,6 +110,7 @@
 #include "setup_job.h"
 #include "undo_stack.h"
 #include "spline_ui.h"
+#include "world_map_ui.h"
 
 struct sapp_event;
 
@@ -1153,6 +1154,29 @@ public:
     void terrain_stroke_end();
     void terrain_stroke_cancel();
     TerrainUi terrain_;
+    // World Map panel (world_map_panel.cpp; View > World Map): paint the elevation, the rainfall and a sculpt layer of a
+    // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
+    // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
+    void draw_world_map_panel();
+    void draw_world_map_project_ask();      // the question before a project switch drops a map with unsaved strokes
+    void worldmap_update();                 // every frame: the overlays and the terrain tiles the workers finished
+    bool worldmap_tool_active();            // the panel is open, "Paint in the viewport" is on, a map is open and built
+    bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
+    bool has_unsaved_world_map();
+    bool worldmap_open(const std::string& path);
+    void worldmap_close_map();
+    bool worldmap_build();
+    bool worldmap_save();
+    void worldmap_stroke_begin(Vec2 mapMetres, bool from3d);
+    bool worldmap_stroke_flush();
+    void worldmap_stroke_end();
+    void worldmap_stroke_cancel();
+    void worldmap_apply_change(const MapChange& c);
+    void worldmap_request_overlays();
+    Entity worldmap_target();
+    WorldMapUi worldMap_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
@@ -1719,7 +1743,7 @@ public:
     bool showTable_ = false;
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false;
+         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2478,6 +2502,7 @@ public:
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
+    void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view

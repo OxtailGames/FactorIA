@@ -723,6 +723,7 @@ bool Editor::boot(const std::string& dirIn) {
     timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
     table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
+    worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1283,7 +1284,8 @@ void Editor::on_frame(double dt) {
     poll_browser_action();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if ((!pendingOpen_.empty() || pendingWelcome_) &&
-        !has_unsaved_dialogue()) {  // with dialogue edits draw_dialogue_project_ask() asks first
+        !has_unsaved_dialogue() &&  // with dialogue edits draw_dialogue_project_ask() asks first
+        !has_unsaved_world_map()) {  // and with strokes of a world map draw_world_map_project_ask()
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
         pendingWelcome_ = false;
@@ -1959,6 +1961,7 @@ void Editor::step_history(bool forward) {
         {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
         {"$table", &Editor::table_apply_undo},        // table_panel.cpp
         {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
+        {"$worldmap", &Editor::worldmap_apply_undo},  // world_map_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2045,7 +2048,7 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_};
+        showTable_,       showDressup_,   showSplineTool_,  showWorldMap_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2059,7 +2062,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_};
+        &showTable_,       &showDressup_,   &showSplineTool_,  &showWorldMap_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2303,6 +2306,8 @@ void Editor::build_ui() {
             draw_spline_tool_panel();
         else
             spline_end_drag(false);
+        worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
+        if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;
@@ -2339,10 +2344,13 @@ void Editor::build_ui() {
             ImGui::Text("Scene '%s' has unsaved changes%s.", scenePath_.c_str(),
                         dirty() ? "" : " (terrain edits that are not written yet)");
         if (dialogueUnsaved) ImGui::Text("Dialogue '%s' has unsaved changes.", dialogue_.model.path().c_str());
+        const bool worldMapUnsaved = has_unsaved_world_map();
+        if (worldMapUnsaved) ImGui::Text("World map '%s' has unsaved strokes.", worldMap_.openPath.c_str());
         if (ImGui::Button("Save and quit")) {
             // a failed save (a toast says why) keeps the editor open: nothing is lost
             bool saved = !sceneUnsaved || save_scene_now();
             if (saved && dialogueUnsaved) saved = dialogue_save(dialogue_.writeIds);
+            if (saved && worldMapUnsaved) saved = worldmap_save();
             showQuitDialog_ = false;
             ImGui::CloseCurrentPopup();
             if (saved) {
@@ -2356,6 +2364,7 @@ void Editor::build_ui() {
             cells_.reset();  // the loaded cells' changes are given up too, or the quit would ask again
             forget_unsaved_terrain();
             dialogue_ = DialogueUi{};  // the dialogue buffer too
+            worldMap_ = WorldMapUi{};  // and the world map's strokes
             showQuitDialog_ = false;
             ImGui::CloseCurrentPopup();
             sapp_request_quit();
@@ -2370,6 +2379,7 @@ void Editor::build_ui() {
         ImGui::EndPopup();
     }
     draw_dialogue_project_ask();
+    draw_world_map_project_ask();
     if (!pendingScene_.empty()) ImGui::OpenPopup("Unsaved changes##open");
     if (ImGui::BeginPopupModal("Unsaved changes##open", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Scene '%s' has unsaved changes.", scenePath_.c_str());
