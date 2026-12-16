@@ -5,7 +5,7 @@ if(POLICY CMP0141)
 endif()
 
 project(FactorIA
-    VERSION 0.67.0
+    VERSION 0.68.0
     DESCRIPTION "AI-native 2D/3D game engine"
     LANGUAGES C CXX)
 

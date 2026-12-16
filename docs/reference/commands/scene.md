@@ -4,7 +4,7 @@
 
 ## `biomes.create` (modifies state)
 
-Not released yet (on main after 0.67.0).
+Since 0.68.0.
 
 Write a new biome set file (*.biomes.json) from a preset.
 
@@ -774,7 +774,7 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 
 ## `tilemap.from_map` (modifies state)
 
-Not released yet (on main after 0.67.0).
+Since 0.68.0.
 
 Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains.
 
@@ -1178,7 +1178,7 @@ Creates the document that Weather.state (or a schedule or pool entry) names (doc
 
 ## `worldmap.create` (modifies state)
 
-Not released yet (on main after 0.67.0).
+Since 0.68.0.
 
 Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture.
 

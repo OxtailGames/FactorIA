@@ -745,7 +745,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [scene](commands/scene.md)
 
-- [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Not released yet._
+- [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Since 0.68.0._
 - [`bones.create`](commands/scene.md#bonescreate-modifies-state): Create a chain of Bone2D entities along points, under a parent. _Since 0.7.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
@@ -791,7 +791,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.check_rules`](commands/scene.md#tilemapcheck_rules): Check the rules of a Tilemap: what is wrong in them and what they never do. _Since 0.56.0._
 - [`tilemap.copy`](commands/scene.md#tilemapcopy): Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere. _Since 0.56.0._
 - [`tilemap.fill`](commands/scene.md#tilemapfill-modifies-state): Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value. _Since 0.56.0._
-- [`tilemap.from_map`](commands/scene.md#tilemapfrom_map-modifies-state): Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains. _Not released yet._
+- [`tilemap.from_map`](commands/scene.md#tilemapfrom_map-modifies-state): Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains. _Since 0.68.0._
 - [`tilemap.generate`](commands/scene.md#tilemapgenerate-modifies-state): Generate a level from an example with Wave Function Collapse: a grid that only contains the patterns of the sample. _Since 0.17.0._
 - [`tilemap.generate_cancel`](commands/scene.md#tilemapgenerate_cancel-modifies-state): Drop a generation started with tilemap.generate_start and free its memory. _Since 0.17.0._
 - [`tilemap.generate_start`](commands/scene.md#tilemapgenerate_start-modifies-state): Check the arguments of tilemap.generate and start a generation that you advance yourself with tilemap.generate_step. _Since 0.17.0._
@@ -811,7 +811,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`water.sample`](commands/scene.md#watersample): Where is the water surface at a world point? Height, depth, normal and current of the Water components, waves included. _Since 0.66.0._
 - [`weather.covered`](commands/scene.md#weathercovered): Is a world point under a roof? Read from the cover map of the weather's precipitation. _Since 0.64.0._
 - [`weather.create`](commands/scene.md#weathercreate-modifies-state): Write a new weather state file (*.weather.json) that starts from a built-in state. _Since 0.64.0._
-- [`worldmap.create`](commands/scene.md#worldmapcreate-modifies-state): Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture. _Not released yet._
+- [`worldmap.create`](commands/scene.md#worldmapcreate-modifies-state): Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture. _Since 0.68.0._
 
 ### [screen](commands/screen.md)
 
@@ -875,7 +875,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`foliage.undo`](commands/world.md#foliageundo-modifies-state): Undo the last foliage.scatter, foliage.paint or foliage.clear of a Foliage. _Since 0.35.0._
 - [`terrain.apply_spline`](commands/world.md#terrainapply_spline-modifies-state): Flatten a Terrain under a Spline (a road) or carve a bed into it (a river), with a falloff; optionally paint a layer and clear foliage. _Since 0.65.0._
 - [`terrain.create`](commands/world.md#terraincreate-modifies-state): Create a Terrain entity with a new flat 16-bit heightmap file, or one that imports a heightmap. _Since 0.35.0._
-- [`terrain.from_map`](commands/world.md#terrainfrom_map-modifies-state): Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules. _Not released yet._
+- [`terrain.from_map`](commands/world.md#terrainfrom_map-modifies-state): Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules. _Since 0.68.0._
 - [`terrain.generate`](commands/world.md#terraingenerate-modifies-state): Fill a Terrain's heightmap with seeded procedural noise and optional erosion (one undo step). _Since 0.35.0._
 - [`terrain.holes`](commands/world.md#terrainholes-modifies-state): Cut or fill holes (caves, tunnels) in a Terrain with a circle brush (live, one undo step). _Since 0.35.0._
 - [`terrain.paint`](commands/world.md#terrainpaint-modifies-state): Paint a material layer of a Terrain with a brush (splat maps, live, one undo step). _Since 0.35.0._

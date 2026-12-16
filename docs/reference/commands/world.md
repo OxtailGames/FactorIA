@@ -204,7 +204,7 @@ Writes a flat 16-bit greyscale PNG heightmap of `resolution` x `resolution` samp
 
 ## `terrain.from_map` (modifies state)
 
-Not released yet (on main after 0.67.0).
+Since 0.68.0.
 
 Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules.
 
