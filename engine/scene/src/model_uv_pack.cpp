@@ -366,6 +366,7 @@ ModelMesh rebuild_mesh(const Work& w) {
     out.triParts = src.triParts;
     out.indices.reserve(src.indices.size());
     const bool normals = src.normals.size() == src.positions.size(), colors = src.colors.size() == src.positions.size();
+    const bool wind = src.windData.size() == src.positions.size();
     std::unordered_map<VertexKey, std::uint32_t, VertexKeyHash> ids;
     ids.reserve(src.vertex_count());
     for (std::size_t t = 0; t < w.triangle_count(); ++t)
@@ -379,6 +380,7 @@ ModelMesh rebuild_mesh(const Work& w) {
                 out.positions.push_back(src.positions[v]);
                 if (normals) out.normals.push_back(src.normals[v]);
                 if (colors) out.colors.push_back(src.colors[v]);
+                if (wind) out.windData.push_back(src.windData[v]);
                 out.uvs.push_back(uv);
             }
             out.indices.push_back(it->second);

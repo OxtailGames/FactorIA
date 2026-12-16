@@ -143,8 +143,8 @@ same fields give the same mesh bit for bit on every platform, and changing one b
 ### What it makes
 
 - **Parts.** `trunk`, `branches` (every level and the twigs), `leaves` and `roots`, after the node's own `part` and an underscore when it
-  has one (`oak_trunk`). The bark parts take the material `barkMaterial` names, else the document's `bark`, else the node's own; the
-  leaves take `leaves.material`, else `leaf`, else the node's own. A part with no triangles (a bush has no trunk) makes no submesh.
+  has one (`oak_trunk`). The bark parts take the material `barkMaterial` names (`""` is the same as leaving it out), else the document's `bark`, else the node's own; the
+  leaves take `leaves.material` (`""` too), else `leaf`, else the node's own. A part with no triangles (a bush has no trunk) makes no submesh.
 - **Colours.** Every vertex has a colour: bark tinted brown with a little variation per branch (roots darker), leaves green with
   variation per leaf and darker at the attached edge. The vertex colour multiplies the texture.
 - **UVs.** Bark: `u` goes round the branch in whole turns, `v` along its length, scaled so a square texture is square at the base of
@@ -447,8 +447,8 @@ default 0.5) and `erosion` (0 to 1, default 0.5). `strataAxis` (`y` by default, 
 
 A layer is worn back by `erosion * (1 - hardness) * strataDepth`: a soft layer between two hard ones retreats and the hard layer above it
 overhangs as a ledge, the way sandstone weathers. The layer colour goes into the vertex colours (multiplying the colours of the shapes), so a
-material with a white `color` shows the bands. The wear is added to the field as a function of the height alone, with a smooth step over a tenth of the
-thinner layer where two layers meet, so the mesh is as closed and as deterministic as without strata; a 2 to 6 layers rock needs no more cells
+material with a white `color` shows the bands. The wear is added to the field as a function of the height alone, with a smooth step over a band centred on the boundary where two
+layers meet, a fifth of the thinner layer wide (a tenth on each side; 0.1 m wide when both are open ended), so the mesh is as closed and as deterministic as without strata; a 2 to 6 layers rock needs no more cells
 than the same rock without them. The pointer of a problem is the layer's own, for example `/nodes/0/strata/2/height` ("not above the layer before
 it") or `/nodes/0/strata/1/hardnes` (with "did you mean").
 
@@ -461,7 +461,11 @@ noise): width, height, depth, roughness, noise seed and wear are knobs, and the 
 the logic of `model.variants` (the same seed, the same rocks). It writes `<path>/<kind>_<n>.model.json`, bakes `<kind>_<n>.glb` and
 `<kind>_<n>.lod1.glb` (the LOD1 name a `Foliage` draws beyond `lodDistance`), with the origin at the middle of the base. The result lists the
 rocks and `meshes`: `[{mesh, weight}]`, the list of a `ScatterRule` (at most 16 rocks in all; weights boulder 1, stone 3, gravel 6 unless `weights`
-says otherwise). `sizes` is `{kind: [min, max]}`, the longest side in metres. The documents are ordinary kits: change a knob or a layer with `model.edit`.
+says otherwise). `sizes` is `{kind: [min, max]}`, the longest side in metres; `sizes` and `weights` may only name kinds that `kinds`
+lists (another is an error at `/sizes/<kind>` or `/weights/<kind>`). The bake also writes `<kind>_<n>.prefab.json` for each rock (a MeshRenderer with
+the LODs and the collider; named in the result). Without `overwrite` a leftover `.model.json`, `.glb`, `.lod1.glb` or `.prefab.json` is an error before
+anything is written; with it they are replaced and so is `<path>/pebbles.png` (`textureWritten` says whether it was made now), so keep a picture you painted
+there under another name. `texture: false` leaves the gravel plain and writes no `pebbles.png`. The documents are ordinary kits: change a knob or a layer with `model.edit`.
 
 ```json
 {"path": "assets/models/rocks", "kinds": ["boulder", "stone", "gravel"], "count": 3, "seed": 5}

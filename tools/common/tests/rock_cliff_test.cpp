@@ -2,6 +2,7 @@
 // the entity put in the scene, determinism and the errors with their JSON pointers.
 #include <doctest.h>
 
+#include <cmath>
 #include <filesystem>
 
 #include "asset_test_helpers.h"
@@ -180,4 +181,44 @@ TEST_CASE("rock.cliff: a long spline up a slope (30 m of climb) bakes with the a
         p.ok(Json::object({{"scene", p.scene_path}, {"path", "assets/models/slope.model.json"}, {"spline", "slope"}}));
     CHECK(r["triangles"].get<int>() > 200);
     CHECK(p.exists("assets/models/slope.glb"));
+}
+
+TEST_CASE("rock.cliff: no two consecutive points of the line sit closer than a quarter of a step") {
+    CliffProject p;
+    Json scene = parse_json(read_all(p.file(p.scene_path)), "scene").value();
+    Json ring = Json::object(
+        {{"id", "loop"},
+         {"name", "Loop"},
+         {"components",
+          Json::object(
+              {{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
+               {"Spline",
+                Json::object({{"closed", true},
+                              {"points", Json::array({Json::object({{"position", Json::array({0, 0, 0})}}),
+                                                      Json::object({{"position", Json::array({13, 0, 0})}}),
+                                                      Json::object({{"position", Json::array({13, 0, 9})}}),
+                                                      Json::object({{"position", Json::array({0, 0, 9})}})})}})}})}});
+    scene["entities"].push_back(ring);
+    p.write(p.scene_path, scene.dump(2));
+    for (double step : {3.0, 4.0, 5.0, 6.0}) {
+        const Json r = p.ok(Json::object({{"scene", p.scene_path},
+                                          {"path", "assets/models/loop.model.json"},
+                                          {"spline", "loop"},
+                                          {"step", step},
+                                          {"overwrite", true},
+                                          {"strata", false}}));
+        const Json doc = parse_json(read_all(p.file("assets/models/loop.model.json")), "doc").value();
+        const Json& pts = doc["nodes"][0]["points"];
+        REQUIRE(pts.size() >= 3);
+        for (std::size_t k = 1; k < pts.size(); ++k) {
+            double d2 = 0;
+            for (int c = 0; c < 3; ++c) {
+                const double dd = pts[k][c].get<double>() - pts[k - 1][c].get<double>();
+                d2 += dd * dd;
+            }
+            CHECK_MESSAGE(std::sqrt(d2) >= 0.25 * r["step"].get<double>() - 1e-3, "step ", step, " point ", k);
+        }
+        // a closed line ends where it began
+        CHECK(pts.front() == pts.back());
+    }
 }

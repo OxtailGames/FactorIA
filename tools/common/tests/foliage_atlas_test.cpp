@@ -39,7 +39,8 @@ const char* kBush = R"({"format": "factoria.model/1", "doc": "a bush of two leaf
 
 }  // namespace
 
-TEST_CASE("foliage.pack_atlas: a model document gets the atlas and a textureRect, and its uvs are baked into the rectangle") {
+TEST_CASE(
+    "foliage.pack_atlas: a model document gets the atlas and a textureRect, and its uvs are baked into the rectangle") {
     ScratchShareHome home;
     TempDir tmp;
     REQUIRE(create_project(tmp.str(), "3d-empty").ok());
@@ -105,8 +106,45 @@ TEST_CASE("foliage.pack_atlas: a model document gets the atlas and a textureRect
     e.shutdown();
 }
 
+TEST_CASE("foliage.pack_atlas: a second run with a big atlas does not pack the atlas into a page") {
+    ScratchShareHome home;
+    TempDir tmp;
+    REQUIRE(create_project(tmp.str(), "3d-empty").ok());
+    authoring::install();
+    Engine e;
+    EngineConfig c;
+    c.projectDir = tmp.str();
+    c.headless = true;
+    c.hotReload = false;
+    c.memoryStorage = true;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    register_tooling_commands(e.commands(), tmp.str());
+    // Two pictures of 1004 pixels and the default 8 pixels of padding fill a 2048 page almost to its edge (2040 wide): the
+    // atlas as a candidate of its own would need 2056 and no longer fit.
+    write_test_png("assets/leaf_a.png", 1004, 1004);
+    write_test_png("assets/leaf_b.png", 1004, 1004);
+    write_all(stdfs::path(tmp.str()) / "assets/models/bush.model.json", kBush);
+    REQUIRE(e.commands().call("model.bake", Json::parse(R"({"path":"assets/models/bush.model.json"})")).ok);
+    REQUIRE(e.commands()
+                .call("scene.spawn",
+                      Json::parse(R"({"id":"bush","components":{"Foliage":{"meshes":["assets/models/bush.glb"]}}})"))
+                .ok);
+    auto first = e.commands().call("foliage.pack_atlas", Json::parse("{}"));
+    REQUIRE_MESSAGE(first.ok, first.error.dump());
+    CHECK(first.result["written"] == true);
+    CHECK(first.result["size"][0] == 2040);
+    auto again = e.commands().call("foliage.pack_atlas", Json::parse("{}"));
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    CHECK(again.result["written"] == false);
+    CHECK(again.result["entries"].size() == 0);
+    CHECK(again.result["saved"] == 0);
+    e.shutdown();
+}
+
 TEST_CASE("model document: textureRect must lie inside the picture, with a pointer") {
-    const char* text = R"({"format": "factoria.model/1", "materials": {"m": {"texture": "a.png", "textureRect": [0.5, 0, 0.75, 1]}},
+    const char* text =
+        R"({"format": "factoria.model/1", "materials": {"m": {"texture": "a.png", "textureRect": [0.5, 0, 0.75, 1]}},
         "nodes": [{"op": "box"}]})";
     auto json = parse_json(text, "doc");
     REQUIRE(json.ok());
