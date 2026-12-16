@@ -184,10 +184,25 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(!at_visible("wm:fit"), "...and the warning goes");
         at_check(undo_depth() == m->undo0 + 1, "...as one undo step");
     });
+    // The map was opened for another sample count than the target's (as when no terrain was picked at Open): Build opens it
+    // again for this terrain, and the path of the map must survive that.
+    step(2, [this] {
+        auto other = WorldMapModel::load(kMapPath, 129);
+        at_check(static_cast<bool>(other), "the map loads for another sample count");
+        if (other) worldMap_.model = std::make_unique<WorldMapModel>(std::move(*other));
+        at_check(worldMap_.model && worldMap_.model->terrain_samples() != kSamples, "...which is not the terrain's");
+    });
     click("wm:build");
     step(3, [this] { at_check(at_visible("wm:confirm:yes"), "Build asks first (it replaces every height)"); });
     click("wm:confirm:yes");
     settle();
+    step(3, [this] {
+        at_check(worldMap_.openPath == kMapPath && worldMap_.path == kMapPath,
+                 "Build that opened the map again kept its path: '" + worldMap_.openPath + "'");
+        at_check(worldMap_.model && worldMap_.model->terrain_samples() == kSamples,
+                 "...for the terrain's sample count");
+        at_check(worldMap_.error.empty() && worldmap_save(), "...and Save works: " + worldMap_.error);
+    });
     step(3, [this, heights, m] {
         const std::shared_ptr<TerrainHeights> h = heights();
         at_check(worldMap_.built && h && h->samples == kSamples,
@@ -204,6 +219,7 @@ void Editor::at_section_WM(AtScript& at) {
         m->undo0 = undo_depth();
         m->strokes0 = worldMap_.strokes;
         m->tiles0 = worldMap_.tilesApplied;
+        worldMap_.lastRebuildMs = -1.0;  // the stroke below must set it again
         at_check(!has_unsaved_world_map(), "...and the map is not changed by a build");
     });
 

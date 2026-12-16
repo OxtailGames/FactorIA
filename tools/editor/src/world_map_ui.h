@@ -37,6 +37,9 @@ struct WorldMapUi {
     bool built = false;    // the job is configured for `builtHeightsId` and has been asked to build the whole terrain
     std::uint64_t builtHeightsId = 0;
     int builtSamples = 0;
+    float builtOffset = 0.0f;  // the Terrain's heightOffset, heightScale and size the job was configured with
+    float builtScale = 0.0f;
+    Vec2 builtSize{0.0f, 0.0f};
     int confirm = 0;  // the question the modal asks (0 = none; the panel names the others)
     // ---- the brush
     MapLayer layer = MapLayer::Elevation;

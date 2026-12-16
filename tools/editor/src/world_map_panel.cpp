@@ -130,7 +130,8 @@ void Editor::worldmap_close_map() {
     W.tilesApplied = 0;
 }
 
-bool Editor::worldmap_open(const std::string& path) {
+bool Editor::worldmap_open(
+    std::string path) {  // by value: callers pass W.openPath / W.path, which closing the map clears
     WorldMapUi& W = worldMap_;
     if (!engine_) return false;
     W.error.clear();
@@ -239,6 +240,9 @@ bool Editor::worldmap_build() {
     W.built = true;
     W.builtHeightsId = h->id;
     W.builtSamples = h->samples;
+    W.builtOffset = tc->heightOffset;
+    W.builtScale = tc->heightScale;
+    W.builtSize = tc->size;
     W.rebuildStart = ImGui::GetTime();
     W.error.clear();
     W.note = "Building the terrain from the map...";
@@ -416,7 +420,10 @@ void Editor::worldmap_apply_undo(const Json& entry, bool forward) {
 void Editor::worldmap_update() {
     WorldMapUi& W = worldMap_;
     if (!engine_ || !W.model) return;
-    if (W.stroke.active() && (play_ != PlayState::Edit || !showWorldMap_)) worldmap_stroke_end();
+    if (W.stroke.active() &&
+        (play_ != PlayState::Edit || !showWorldMap_ ||
+         (!W.strokeFrom3d && !ImGui::GetIO().MouseDown[0])))  // a collapsed panel never sees the release
+        worldmap_stroke_end();
     if (W.overlayJob && W.overlaysAsked) {
         std::string err;
         std::shared_ptr<const WorldMapOverlays> o = W.overlayJob->take(&err);
@@ -433,8 +440,11 @@ void Editor::worldmap_update() {
     if (!W.built || !W.job) return;
     const Entity e = worldmap_target();
     const std::shared_ptr<TerrainHeights> h = e.is_null() ? nullptr : world().terrain().find(e);
-    if (!h || h->id != W.builtHeightsId ||
-        h->samples != W.builtSamples) {  // another terrain, or the terrain was loaded again
+    const Terrain3D* tc = e.is_null() ? nullptr : world().get<Terrain3D>(e);
+    // another terrain, the terrain was loaded again, or its range or size changed (Ctrl+Z of Fit, the Inspector): the job was
+    // configured with the old mapping
+    if (!h || !tc || h->id != W.builtHeightsId || h->samples != W.builtSamples || tc->heightOffset != W.builtOffset ||
+        tc->heightScale != W.builtScale || tc->size.x != W.builtSize.x || tc->size.y != W.builtSize.y) {
         W.built = false;
         W.job->cancel();
         W.note = "The terrain changed: press Build to build it from the map again.";

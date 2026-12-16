@@ -1127,8 +1127,8 @@ TEST_CASE("undo inverse: tilemap.from_map is one set_tiles of the old cells, a d
   "entities": [
     { "id": "map", "name": "Map", "components": { "Tilemap": {
         "tileSize": [16, 16], "width": 8, "height": 8,
-        "tiles": [ 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
-                   0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0 ],
+        "tiles": [ 15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15,
+                   15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15 ],
         "terrains": [ { "name": "grass", "mode": "basic16", "first": 0, "seed": 1 },
                       { "name": "water", "mode": "basic16", "first": 16, "seed": 1 } ] } } }
   ]
@@ -1152,7 +1152,10 @@ TEST_CASE("undo inverse: tilemap.from_map is one set_tiles of the old cells, a d
         << R"({"format":"factoria.worldmap/1","elevation":"assets/maps/m.png","biomes":"assets/maps/m.biomes.json"})";
 
     CHECK(has_undo_builder("tilemap.from_map"));
-    const Json args = Json::parse(R"({"entity":"Map","map":"assets/maps/m.worldmap.json"})");
+    // a region of 4 x 4 cells at [2, 2] of the 8 x 8 Tilemap: the grass around it is re-tiled where it touches the water, and
+    // the inverse (checked by edit_round_trip to give the scene back, `tiles` included) must hold those cells too
+    const Json args =
+        Json::parse(R"({"entity":"Map","map":"assets/maps/m.worldmap.json","width":4,"height":4,"origin":[2,2]})");
     const UndoPlan p = s.edit_round_trip("tilemap.from_map", args);
     REQUIRE(p.forward.size() == 1);
     CHECK(p.forward[0].cmd == "tilemap.from_map");
@@ -1160,6 +1163,12 @@ TEST_CASE("undo inverse: tilemap.from_map is one set_tiles of the old cells, a d
     REQUIRE(p.inverse.size() == 1);
     CHECK(p.inverse[0].cmd == "tilemap.set_tiles");
     CHECK(p.tilesBefore.empty());
+    bool outside = false;  // a cell the inverse puts back that lies outside the region
+    for (const Json& c : p.inverse[0].args["cells"]) {
+        const int col = c["col"].get<int>(), row = c["row"].get<int>();
+        outside = outside || col < 2 || col > 5 || row < 2 || row > 5;
+    }
+    CHECK_MESSAGE(outside, "the cells re-tiled around the region are in the undo too");
 
     // a dry run changes nothing: a plan, but no step
     const Json dry = Json::parse(R"({"entity":"map","map":"assets/maps/m.worldmap.json","dryRun":true})");

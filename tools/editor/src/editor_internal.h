@@ -1165,7 +1165,7 @@ public:
     void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
     bool has_unsaved_world_map();
-    bool worldmap_open(const std::string& path);
+    bool worldmap_open(std::string path);  // by value: a caller passes W.openPath, which closing the old map clears
     void worldmap_close_map();
     bool worldmap_build();
     bool worldmap_save();
