@@ -462,6 +462,37 @@ TEST_CASE("terrain commands: results are pinned bit for bit (the same on every C
     CHECK(checksum(p.heights("b")->data) == 11291136079281194523ull);
 }
 
+TEST_CASE("terrain.from_map: the heights, the water and the paint are pinned bit for bit (the same on every CPU)") {
+    Project p;
+    // a 33 x 33 picture: a slope from the west (high) to the east (low) with a round bowl, as the tests of terrain.from_map use
+    GrayImage16 img;
+    img.width = 33;
+    img.height = 33;
+    img.samples.assign(33 * 33, 0);
+    for (int r = 0; r < 33; ++r)
+        for (int c = 0; c < 33; ++c) {
+            double v = 0.15 + 0.6 * (1.0 - double(c) / 32.0);
+            const double dx = c - 22.0, dy = r - 16.0;
+            if (dx * dx + dy * dy < 36.0) v -= 0.12 * (1.0 - (dx * dx + dy * dy) / 36.0);
+            img.samples[std::size_t(r) * 33 + std::size_t(c)] = std::uint16_t(v * 65535.0);
+        }
+    const auto png = encode_png_gray16(img);
+    stdfs::create_directories(p.dir / u8"assets/maps");
+    std::ofstream(p.dir / u8"assets/maps/w.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    std::ofstream(p.dir / u8"assets/maps/w.worldmap.json", std::ios::binary)
+        << R"({"format":"factoria.worldmap/1","elevation":"assets/maps/w.png","size":256,"heightScale":100,"seaLevel":0,"seed":3})";
+    const Json r = p.ok("terrain.from_map", R"({"entity":"w","map":"assets/maps/w.worldmap.json","resolution":129})");
+    CHECK(checksum(p.heights("w")->data) == 2865951495557972065ull);
+    CHECK(r["rivers"] == 12);
+    CHECK(r["lakes"] == 1);
+    CHECK(r["biomes"]["beach"] == 22);
+    CHECK(r["biomes"]["forest"] == 1946);
+    CHECK(r["biomes"]["grassland"] == 11805);
+    CHECK(r["biomes"]["rock"] == 2868);
+    CHECK(r["maxHeight"] == 77.397);
+}
+
 TEST_CASE("terrain commands: every file is written inside the project") {
     Project p;
     CommandCapabilityScope scope(capability_sets::mcp());  // an agent: it may write the project, not anywhere

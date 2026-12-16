@@ -875,6 +875,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`foliage.undo`](commands/world.md#foliageundo-modifies-state): Undo the last foliage.scatter, foliage.paint or foliage.clear of a Foliage. _Since 0.35.0._
 - [`terrain.apply_spline`](commands/world.md#terrainapply_spline-modifies-state): Flatten a Terrain under a Spline (a road) or carve a bed into it (a river), with a falloff; optionally paint a layer and clear foliage. _Since 0.65.0._
 - [`terrain.create`](commands/world.md#terraincreate-modifies-state): Create a Terrain entity with a new flat 16-bit heightmap file, or one that imports a heightmap. _Since 0.35.0._
+- [`terrain.from_map`](commands/world.md#terrainfrom_map-modifies-state): Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules. _Not released yet._
 - [`terrain.generate`](commands/world.md#terraingenerate-modifies-state): Fill a Terrain's heightmap with seeded procedural noise and optional erosion (one undo step). _Since 0.35.0._
 - [`terrain.holes`](commands/world.md#terrainholes-modifies-state): Cut or fill holes (caves, tunnels) in a Terrain with a circle brush (live, one undo step). _Since 0.35.0._
 - [`terrain.paint`](commands/world.md#terrainpaint-modifies-state): Paint a material layer of a Terrain with a brush (splat maps, live, one undo step). _Since 0.35.0._
