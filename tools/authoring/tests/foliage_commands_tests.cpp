@@ -754,18 +754,31 @@ TEST_CASE(
 
 TEST_CASE("foliage.paint_wind: the same calls write the same bytes, points are the stamps one by one, dryRun writes "
           "nothing") {
-    Project a(false), b(false);
-    spawn_forest(a);
-    spawn_forest(b);
-    a.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
-    b.ok("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":5,"strength":0.25})");
-    b.ok("foliage.paint_wind", R"({"entity":"w","center":[10,4],"radius":5,"strength":0.25})");
-    b.ok("foliage.paint_wind", R"({"entity":"w","center":[-8,-20],"radius":5,"strength":0.25})");
-    CHECK(a.bytes("assets/foliage/w.windmask.png") == b.bytes("assets/foliage/w.windmask.png"));
-    Project c(false);
-    spawn_forest(c);
-    c.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
-    CHECK(a.bytes("assets/foliage/w.windmask.png") == c.bytes("assets/foliage/w.windmask.png"));
+    // One engine at a time: several live GL contexts at once tripped a GL error in sokol on llvmpipe (CI).
+    std::vector<std::uint8_t> stamped, one_by_one, again;
+    {
+        Project a(false);
+        spawn_forest(a);
+        a.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
+        stamped = a.bytes("assets/foliage/w.windmask.png");
+    }
+    {
+        Project b(false);
+        spawn_forest(b);
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":5,"strength":0.25})");
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[10,4],"radius":5,"strength":0.25})");
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[-8,-20],"radius":5,"strength":0.25})");
+        one_by_one = b.bytes("assets/foliage/w.windmask.png");
+    }
+    {
+        Project c(false);
+        spawn_forest(c);
+        c.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
+        again = c.bytes("assets/foliage/w.windmask.png");
+    }
+    CHECK_FALSE(stamped.empty());
+    CHECK(stamped == one_by_one);
+    CHECK(stamped == again);
     // dryRun: the report of the real call, no file and no field.
     Project d(false);
     spawn_forest(d);
