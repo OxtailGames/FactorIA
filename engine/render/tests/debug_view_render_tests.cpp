@@ -21,6 +21,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/card_cut.h"
 
 #include "glsl_source.h"
 #include "render_internal.h"
@@ -338,6 +339,71 @@ TEST_CASE("debug view: every float of the GLES3 and WebGL2 prepass view fragment
     }
     for (const std::string& l : bad) MESSAGE("not highp: " << l);
     CHECK(bad.empty());
+}
+
+TEST_CASE("debug view overdraw: a card cut to its picture shades fewer fragments than its quad (M111.4a)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The picture of a leaf: a disc of alpha in a 64 x 64 card. The quad covers all of it, the cut polygon (16 vertices) only the disc.
+    Image leaf;
+    leaf.width = leaf.height = 64;
+    leaf.rgba.assign(64 * 64 * 4, 0);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const double dx = x + 0.5 - 32, dy = y + 0.5 - 32;
+            leaf.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3] = dx * dx + dy * dy <= 28 * 28 ? 255 : 0;
+        }
+    CardCutParams cp;
+    cp.budget = 16;
+    auto cut = cut_card(leaf, cp);
+    REQUIRE(cut.ok());
+
+    auto fragments = [&](bool cutCard) {
+        World w;
+        add_camera_down(w);
+        // 4 m square at the origin, lying flat; texel (tx, ty) is at x = (tx / 64 - 0.5) * 4, z = (ty / 64 - 0.5) * 4.
+        MeshInput in;
+        if (cutCard) {
+            for (std::size_t i = 0; i < cut->vertex_count(); ++i) {
+                in.positions.insert(in.positions.end(), {(cut->positions[i * 2] / 64.0f - 0.5f) * 4.0f, 0.0f,
+                                                         (cut->positions[i * 2 + 1] / 64.0f - 0.5f) * 4.0f});
+                in.uvs.insert(in.uvs.end(), {cut->positions[i * 2] / 64.0f, cut->positions[i * 2 + 1] / 64.0f});
+            }
+            in.indices.assign(cut->indices.begin(), cut->indices.end());
+        } else {
+            in.positions = {-2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2};
+            in.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+            in.indices = {0, 1, 2, 0, 2, 3};
+        }
+        in.hasIndices = true;
+        MeshSubmesh sm;
+        sm.count = kSubmeshToEnd;
+        sm.material.doubleSided = true;  // the winding of either mesh is not what this test is about
+        in.submeshes = {sm};
+        auto id = w.meshes().create(in);
+        REQUIRE_MESSAGE(id.ok(), id.error().to_string());
+        Entity e = make(w, "card", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = *id;
+        m.color = Color::white();
+        m.unlit = true;
+        Own o(g, DebugView::Overdraw);
+        REQUIRE(o.ok);
+        o.draw(w);
+        const Counts c = read(o);
+        long total = 0;
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) total += c.count(x, y);
+        return total;
+    };
+    const long quad = fragments(false);
+    const long polygon = fragments(true);
+    INFO("quad " << quad << " fragments, cut mesh " << polygon);
+    CHECK(quad > 3000);  // 4 m at about 15.6 px/m: about 62 x 62
+    CHECK(polygon > 0);
+    // A disc fills 60% of its square and the 16-gon around it about 65%: far fewer fragments, and the saving is real, not noise.
+    CHECK(polygon < quad * 0.8);
+    CHECK(polygon > quad * 0.5);
 }
 
 TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {

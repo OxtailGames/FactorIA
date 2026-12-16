@@ -6492,6 +6492,26 @@ A Foliage with no file, or a file with nothing in the region, changes nothing (n
 | `entity` | string | yes | Entity id of the Foliage. |
 | `region` | array | no | [minX, minZ, maxX, maxZ] in world metres; omit for all. |
 
+### `foliage.cut_cards` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.
+
+Capabilities: read, state, writeProject
+
+Rewrites the quads of the foliage cards of the .glb `path` as polygons of at most `budget` vertices (4..256) that cover every texel with alpha >= `alpha` (0..1), so no visible pixel is lost. `strips` cuts a tall plant in bands; `dryRun` only reports; a *.model.json is not changed (it answers `cut: {budget, alpha}`). Reports the texels saved per card and in total. Example: foliage.cut_cards {"path":"assets/models/fern.glb","budget":12}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
+A card is two triangles that make a flat quad, whose material has a base color texture, draws its alpha (alphaMode clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1. `alpha` omitted: the material's alphaCutoff for clip, 0.05 for blend. The polygon has uvs = positions; the new vertices take position, normal and color from the quad. `strips` makes 2 to 8 bands (a card taller than wide), each with its own polygon and a share of the budget. Other triangles, other materials and cards that do not fit (bent, rotated uvs, tiled, no visible texel) are copied as they are and listed in `skipped` with the reason. The file is rewritten in place (like model.import_clean: skins and animations are not kept, so cut a static model); a .glb with embedded images is refused. savedTexels = the card's rectangle in texels minus the polygon's area. Result: {path, kind, dryRun, written, cardsCut, cards: [{submesh, material, texture, texels, alphaMin, strips, polygons, vertices, triangles, quadTexels, polygonTexels, savedTexels}], quadTexels, polygonTexels, savedTexels, trianglesBefore, trianglesAfter, skipped, warnings}. There is no backup: keep the source in version control. A card with no visible texel and a texture the project cannot read are left as they are.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A .glb with foliage cards (rewritten in place), or a *.model.json (not changed). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `budget` | integer | no | Most vertices of one card (4 = the quad). Default 16. |
+| `alpha` | number | no | A texel with alpha >= this is visible and stays inside the polygon. Omitted: the material's alphaCutoff (clip) or 0.05 (blend). |
+| `strips` | boolean | no | Cut a tall card in 2 to 8 bands (about one per card width of height), each with its own polygon. Default false. |
+| `dryRun` | boolean | no | Only report the cards and the texels saved: nothing is written. Default false. |
+
 ### `foliage.paint` (modifies state)
 
 Since 0.35.0.

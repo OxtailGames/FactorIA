@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.65](chang
 
 ## Unreleased
 
+- Foliage cards cut to the picture (M111): `foliage.cut_cards {path, budget, alpha, strips, dryRun}` replaces the quads of the foliage cards of a `.glb` (a clip or blend material with a texture of alpha) by a polygon of at most `budget` vertices that covers every texel with alpha at or above `alpha`, so no visible pixel is lost and the GPU stops shading the transparent corners; `strips` cuts a tall plant in bands; the result reports the texels saved per card and in total. The kernel is `cut_card` in `fa/scene/card_cut.h` (GPU-free, deterministic: marching squares, simplification that only adds area, ear clipping). On a `*.model.json` the command writes nothing and answers the field `cut: {budget, alpha}` that the leaf cards of the coming `tree` op take. docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
 ## 0.66.0
 
 Water and the ocean in 3D (M109): a `Water` component for lakes, ponds, a model's footprint, rivers along a `Spline` and the open sea, with deterministic Gerstner waves that `water.sample` reads the same as the GPU draws them; an ocean to the horizon on a morphing world grid with whitecaps and, where compute shaders exist, an FFT tile of short waves; colour by depth, refraction, shore foam, caustics, screen-space or ray traced reflections and ripples from the bodies that cross it; `Buoyancy` that makes rigid bodies float, roll and drift; an underwater view; and `water.add_river`, `water.add_lake`, `water.add_ocean` and `water.ripple`.

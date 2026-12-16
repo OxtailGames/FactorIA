@@ -457,3 +457,39 @@ foliage in the editor" below) calls `foliage.paint`; a script, the Console and t
   left, and so does any change of them made outside the foliage commands (a text edit, a script, a version-control
   restore): the next editing command says `historyReset`, and `foliage.undo` answers `stale_history`. `foliage.restore`
   (with the whole file as base64) no longer exists.
+
+### Cards cut to the picture: `foliage.cut_cards`
+
+A grass tuft, a leaf or a fern is a card: a quad with a texture whose alpha leaves most of the corners transparent. The GPU
+still shades every pixel of the quad (the alpha test comes after), and a thousand overlapping cards make overdraw the cost of
+a forest. `foliage.cut_cards {path, budget?, alpha?, strips?, dryRun?}` replaces each such quad of a `.glb` by a polygon that
+follows the picture, so those pixels are never drawn.
+
+```
+factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"dryRun":true}'
+```
+
+- **What is a card.** Two triangles that make a flat quad, whose material has a base colour texture, draws its alpha
+  (`alphaMode` clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1 (a part of an atlas is fine). Every other
+  triangle and every card that does not fit is copied as it is and listed in `skipped` with the reason (an opaque material, a
+  bent card, uvs that tile, a card with no visible texel).
+- **What the polygon covers.** Every texel with alpha >= `alpha` (0..1; left out: the material's `alphaCutoff` for a clip
+  material, 0.05 for a blend one), the whole texel square: no visible pixel is cut, whatever `budget` is (4..256 vertices; 4 is
+  the quad). The outline of the visible texels is traced (marching squares, holes filled), simplified to the budget with steps
+  that only add area, and triangulated. Separate islands each get a share of the budget; when there are more islands than the
+  budget has room for (4 vertices each) one polygon holds them all. The new vertices take their position, normal, uv and colour from the quad;
+  the uv is the position of the vertex on the card.
+- **`strips: true`** is for a tall plant (a reed, a blade, a fern frond): the card is cut into 2 to 8 bands of rows, about one per
+  card width of height, and each band gets its own polygon, so a plant that bends or leans is followed instead of boxed.
+- **The report.** Per card and in total: the card's rectangle in texels, the polygon's area and `savedTexels` (the difference), plus the triangles
+  before and after. Pixels on screen are those texels scaled by the card's size and distance; the overdraw view
+  ([RENDERING_PASSES.md](rendering/RENDERING_PASSES.md), "Overdraw, cost and texel density") shows the count change: it counts
+  the fragments of the cut mesh, not those of the quad.
+- **What it writes.** The same `.glb`, in place (like `model.import_clean`: a rigged or animated file loses its skin, so cut a
+  static model; an `.glb` with images embedded in the file is refused). `dryRun` writes nothing.
+- **A model document.** `foliage.cut_cards` on a `*.model.json` writes nothing and answers `cut: {budget, alpha}`: the name of
+  the field the leaf cards of the `tree` op take (`leaves.cut`) so the bake cuts them with the same kernel
+  (`cut_card` in `fa/scene/card_cut.h`, GPU-free and deterministic). That op comes later; until then cut the baked `.glb`.
+
+The cut costs vertices for pixels: a 12-vertex polygon is 10 triangles against 2. It pays when the transparent part of the card
+is big (a leaf, a frond, a tuft of grass); a card that is mostly opaque gains nothing and `savedTexels` says so.
