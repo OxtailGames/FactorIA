@@ -7632,6 +7632,481 @@
         }
       }
     },
+    "cliff": {
+      "type": "object",
+      "description": "A wall of rock along a line of points: `height` above them, `depth` thick, one signed-distance piece per segment joined smoothly and meshed like an `sdf` (a closed manifold surface), so `strata` and the noise fields work as they do there. For the edge of a plateau, a quarry face or the side of a canyon; `rock.cliff` writes one along a Spline of the scene or the edge of a terrain at a height. It is a primitive: `align` places it.",
+      "required": [
+        "op",
+        "points"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "cliff",
+          "description": "Always \"cliff\" for this node."
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A name for this node that stays the same when the tree changes: model.edit finds nodes by it. Letters, digits, `_`, `-` and `.`, at most 64 characters, unique in the document."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A comment for the next person (or AI) reading the document; it has no effect."
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "false leaves the node (and everything below it) out without deleting it.",
+          "default": true
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The part of the model this node and the nodes below it belong to (\"door\", \"left_wheel\"). Parts become submeshes of the baked .glb, named in the primitive's extras, so tools and scripts can find them. A name may not contain \"+\" (rig.bake mergeParts joins names with it). Left out: the part of the group above, else none."
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials`. Left out: the material of the group above, else the default (white). Nodes with the same part and material share a submesh."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 4
+                },
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Vertex colour, [r, g, b] or [r, g, b, a] in 0..1, or \"#rrggbb\" / \"#rrggbbaa\". Multiplies the material's colour when drawn. Left out: the colour of the group above, else none."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the node's origin goes, [x, y, z] in metres, relative to the group above.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Rotation in degrees, [pitch (X), yaw (Y), roll (Z)], applied roll first, then pitch, then yaw.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Scale: one number, or [x, y, z]. A negative entry mirrors the node (the triangles are turned so they still face out). Never 0.",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "align": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "center",
+                "bottom",
+                "top"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the primitive sits against its origin, along Y, before `position` moves it: \"center\" (its bounding box is centred; text keeps its baseline at 0), \"bottom\" (it stands on y = 0) or \"top\" (it hangs from y = 0).",
+          "default": "center"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -10000.0,
+                      "maximum": 10000.0
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "minItems": 2,
+              "maxItems": 64
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The foot of the wall: [x, y, z] points in metres, at least 2 and no two in a row in the same place. The wall runs through them in straight pieces; its base follows their heights."
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 500.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far the wall rises above the points, metres.",
+          "default": 6.0
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 200.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Thickness of the wall, metres, centred on the line of the points.",
+          "default": 2.0
+        },
+        "sink": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 100.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far the wall goes below the points, metres, so its foot is buried in uneven ground.",
+          "default": 0.5
+        },
+        "round": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 50.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Radius of the rounded edges of each piece, metres (at most half the depth).",
+          "default": 0.3
+        },
+        "smooth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 50.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Metres over which two pieces melt into each other at a bend of the line (0: a hard crease).",
+          "default": 0.5
+        },
+        "voxelSize": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 20.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Size of a sampling cell, metres: smaller is more detailed and slower. A wall that would need more than 12 million samples is a problem that names the voxel size that fits.",
+          "default": 0.25
+        },
+        "targetTriangles": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 1000000
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Decimate down to about this many triangles. Left out: only `maxError` limits the decimation."
+        },
+        "maxError": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Largest error decimation may introduce, metres. 0: no decimation. Left out: a quarter of a cell when there is no `targetTriangles`."
+        },
+        "noiseAmplitude": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Roughness: seeded noise of about this size in metres moves the rock face. 0: smooth.",
+          "default": 0.3
+        },
+        "noiseFrequency": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Noise features per metre.",
+          "default": 0.8
+        },
+        "noiseOctaves": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Layers of noise: each doubles the frequency and halves the amplitude.",
+          "default": 3
+        },
+        "noiseSeed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000000000
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Chooses the noise pattern; change it for another cliff.",
+          "default": 0
+        },
+        "strata": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "height": {
+                    "type": "number"
+                  },
+                  "color": {},
+                  "hardness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "erosion": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Layers of rock, from the bottom up, as in `sdf`: a list of {\"height\": top of the layer in metres above the lowest point of `points` (each higher than the last; the last goes on upwards), \"color\": vertex colour (default white), \"hardness\": 0 to 1 (default 0.5), \"erosion\": 0 to 1 (default 0.5)}. A soft layer is worn back by erosion * (1 - hardness) * `strataDepth`, so the harder layer above it overhangs as a ledge. 1 to 16 layers. Left out: no strata."
+        },
+        "strataAxis": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".",
+          "default": "y"
+        },
+        "strataDepth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 5.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
+          "default": 0.08
+        }
+      }
+    },
     "boolean": {
       "type": "object",
       "description": "Combines the solids made by its children: union (all of them together), difference (the first enabled child minus all the others) or intersection (only what all have in common). Each child is one operand with its own transform; a child that is a group is merged into one solid first. Every operand must be a closed solid with its faces out (box, sphere, cylinder with caps, torus, lathe, another boolean...); the error names the operand that is not. Exact for faces that touch or lie in the same plane. Parts, uvs and colours stay with the surface they were on; the new faces cut inside the first operand by a difference take the part and material of the operand that cut them.",
@@ -16594,6 +17069,9 @@
         },
         {
           "$ref": "#/$defs/tree"
+        },
+        {
+          "$ref": "#/$defs/cliff"
         },
         {
           "$ref": "#/$defs/boolean"

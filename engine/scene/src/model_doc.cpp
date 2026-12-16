@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_cliff.h"
 #include "fa/scene/model_strata.h"
 #include "fa/scene/model_tree.h"
 #include "fa/scene/model_doc.h"
@@ -388,6 +389,7 @@ std::vector<ModelOpInfo> build_ops() {
 
     ops.push_back(model_spline_op_info());  // a mesh along a curve (model_spline_op.cpp)
     ops.push_back(model_tree_op_info());    // a tree, bush, palm or grass tuft (model_tree.cpp)
+    ops.push_back(model_cliff_op_info());   // a wall of rock along a line (model_cliff.cpp)
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
     ops.push_back(
@@ -1359,6 +1361,9 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
               "Say where the faces go, e.g. \"toPart\": \"lid\" or \"toMaterial\": \"glass\".");
     if (n.op == "spline")
         for (const WorldProblem& w : model_spline_op_problems(model_spline_op_read(p)))
+            r.err(at + w.pointer, w.message, w.hint);
+    if (n.op == "cliff")
+        for (const ModelIssue& w : model_cliff_problems(model_cliff_op_read(p)))
             r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "tree")
         for (const ModelIssue& w : model_tree_problems(model_tree_op_read(p))) r.err(at + w.pointer, w.message, w.hint);
