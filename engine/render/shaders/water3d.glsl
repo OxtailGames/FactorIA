@@ -37,7 +37,7 @@
 //   fa_water_depth_tex (view 6, the first material texture)  the depth prepass: r = the view depth along the camera's axis, a = 1 on a mesh
 //   fa_screen_tex (view 28)                                  the atlas of the opaque picture (renderer_xmit.h), level 0 at (0, 0)
 //   fa_tr_b.w = 1 when the depth is bound: the surface knows how thick the water is, colours it by that, fades its edge and carries foam on
-//                the shore. 0 = the look without depth (also seen from below the surface: the underwater view is not drawn yet)
+//                the shore. 0 = the look without depth (also seen from below the surface, where the underwater view draws the fog over this plain blend)
 //   fa_tr_a.w = 1 when the picture is bound too: the surface shows the picture behind it (refracted, tinted by the absorption and lit by
 //                the caustics) with the water's own colour over it; 0 = the picture behind shows through the blend alone
 //

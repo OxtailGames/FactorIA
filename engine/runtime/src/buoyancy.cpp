@@ -124,11 +124,12 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
     std::sort(bodies.begin(), bodies.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });  // a stable order
     cache(world);
     const World& cw = world;
-    if (!cw.any<Water>()) return;  // water_sample_at lists the waters on every call: not once per point of every body
+    if (!cw.any<Water>()) return;  // water_sample_many lists the waters once per body: not at all with none
     const float fdt = float(dt);
     const float g = length(cw.settings().gravity3D);
     if (!(g > 0.0f) || !std::isfinite(g)) return;  // no gravity, nothing to hold up
 
+    std::vector<std::optional<WaterSample>> samples;
     for (const Entity e : bodies) {
         if (!cw.alive(e) || cw.pending_destroy(e) || !cw.active_in_hierarchy(e)) continue;
         const Buoyancy* bu = cw.get<Buoyancy>(e);
@@ -226,9 +227,12 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
         std::vector<Wet> wet;
         Vec3 flow{};
         float fractionSum = 0.0f;
-        for (const Vec3& p : fb.points) {
-            if (!finite3(p)) continue;
-            const std::optional<WaterSample> s = water_sample_at(cw, p, &cache_);
+        // One query for all the points of the body: the waters, the clock and the wind are found once, not once per point.
+        samples.assign(fb.points.size(), std::nullopt);
+        water_sample_many(cw, fb.points, samples, &cache_);
+        for (std::size_t pi = 0; pi < fb.points.size(); ++pi) {
+            const Vec3& p = fb.points[pi];
+            const std::optional<WaterSample>& s = samples[pi];  // empty for a non-finite point
             if (!s || (restrict_to && s->water != only)) continue;
             const float depth = s->height - p.y;
             if (!(depth > 0.0f)) continue;

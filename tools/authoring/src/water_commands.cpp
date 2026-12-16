@@ -14,6 +14,7 @@
 #include "authoring_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/strings.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/terrain_spline.h"
@@ -154,8 +155,22 @@ Json set_line(Engine::Impl& I, Entity e, const char* comp, const Json& fields) {
     return Json::object({{"id", I.world.id_of(e)}, {"component", comp}, {"fields", fields}});
 }
 
+// The Foliage entities an older modifier cleared something from (the `foliage` list that call may have named; the modifier keeps
+// no list of its own, only what it took out). Gone entities and ones without a file are left out: apply_spline refuses them.
+Json cleared_foliage(Engine::Impl& I, const TerrainSplineEntry& e) {
+    Json ids = Json::array();
+    for (const TerrainSplineFoliage& r : e.foliage) {
+        if (!I.world.alive(r.foliage)) continue;
+        const Foliage* f = I.world.get<Foliage>(r.foliage);
+        if (!f || f->instances.empty()) continue;
+        const std::string id = I.world.id_of(r.foliage);
+        if (std::find(ids.begin(), ids.end(), Json(id)) == ids.end()) ids.push_back(id);
+    }
+    return ids;
+}
+
 // The terrain.apply_spline arguments that put an older modifier back.
-Json restore_args(const TerrainSplineEntry& e, const std::string& terrainId) {
+Json restore_args(Engine::Impl& I, const TerrainSplineEntry& e, const std::string& terrainId) {
     const TerrainSplineParams& p = e.params;
     Json a = Json::object({{"spline", e.splineId},
                            {"terrain", terrainId},
@@ -167,7 +182,10 @@ Json restore_args(const TerrainSplineEntry& e, const std::string& terrainId) {
                            {"paintStrength", double(p.paintStrength)},
                            {"priority", int(p.priority)}});
     if (p.paintLayer >= 0) a["paintLayer"] = p.paintLayer;
-    if (p.clearFoliage) a["clearFoliage"] = true;
+    if (p.clearFoliage) {
+        a["clearFoliage"] = true;
+        if (Json ids = cleared_foliage(I, e); !ids.empty()) a["foliage"] = std::move(ids);
+    }
     return a;
 }
 
@@ -259,8 +277,10 @@ Json do_river(Engine::Impl& I, const Json& a) {
             carveArgs["falloff"] = a["falloff"];
         else if (before)
             carveArgs["falloff"] = double(before->params.falloff);
-        if (before && before->params.clearFoliage)
-            carveArgs["clearFoliage"] = true;  // the bed keeps clearing what it cleared
+        if (before && before->params.clearFoliage) {
+            carveArgs["clearFoliage"] = true;  // the bed keeps clearing what it cleared, and only from the same Foliage
+            if (Json ids = cleared_foliage(I, *before); !ids.empty()) carveArgs["foliage"] = std::move(ids);
+        }
         if (save) carveArgs["save"] = true;
         if (a.contains("layer") && !a["layer"].is_null()) carveArgs["paintLayer"] = a["layer"];
         // Everything the carve can refuse is found before the first change.
@@ -300,7 +320,7 @@ Json do_river(Engine::Impl& I, const Json& a) {
         const Json c = run(I, "terrain.apply_spline", carveArgs);
         // An undo gives back the modifier there was, or removes the one this call added.
         undo.push_back(
-            before ? line("terrain.apply_spline", restore_args(*before, terrainId))
+            before ? line("terrain.apply_spline", restore_args(I, *before, terrainId))
                    : line("terrain.remove_spline", Json::object({{"terrain", terrainId}, {"spline", splineId}})));
         out["terrain"] = terrainId;
         out["carve"] = Json::object({{"changedSamples", c.value("changedSamples", 0)},
@@ -496,6 +516,9 @@ void register_water_commands_authoring(Engine& engine, Engine::Impl& I) {
          "width "
          "from Water.widthScale * Spline.width, depth and falloff from the bed's modifier); a width of 0 counts as "
          "left out. "
+         "The bed also keeps `clearFoliage` and clears only the Foliage entities the old modifier took instances "
+         "from (the modifier keeps no list of its own; one that cleared nothing is no longer named, so a repeat that "
+         "finds none clears every Foliage with a file). "
          "`width` must be 0.01 to 100 times Spline.width (error at /width, with the range in metres). `save` writes "
          "the "
          "terrain files now. Result: {water, spline, created, updated, carved, terrain?, carve? {changedSamples, "

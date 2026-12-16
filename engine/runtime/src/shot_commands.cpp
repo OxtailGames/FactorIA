@@ -1091,7 +1091,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of "
          "M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); "
          "temporalAA is the effect row of the same name) or effect "
-         "(one per PostProcess effect: ssao, ssr, fog, sunShafts, exposure, "
+         "(one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "
          "vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); "
          "`backends` says on which backends "

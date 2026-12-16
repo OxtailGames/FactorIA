@@ -3,7 +3,7 @@
   "presets": [
     {
       "name": "neutral",
-      "doc": "Every effect off: the picture as the scene draws it. Applied without `keep` it clears the stack, so it is the way back from any other look.",
+      "doc": "Every effect off (the view under a Water stays on, its default): the picture as the scene draws it. Applied without `keep` it clears the stack, so it is the way back from any other look.",
       "fields": {}
     },
     {

@@ -92,7 +92,7 @@ TEST_CASE("postprocess.get reads the component, and only the fields asked for") 
     auto r = c.call("postprocess.get", Json::parse(R"({"id":"cam"})"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["id"] == "cam");
-    CHECK(r.result["effects"] == Json::parse(R"(["bloom"])"));
+    CHECK(r.result["effects"] == Json::parse(R"(["underwater","bloom"])"));  // the view under a Water is on by default
     CHECK(r.result["order"].size() == std::size_t(kPostEffectCount));
     CHECK(r.result["order"][0] == "ssao");
     CHECK(r.result["order"][std::size_t(kPostEffectCount) - 1] == "colorFilter");
@@ -138,7 +138,7 @@ TEST_CASE("postprocess.set adds the component, sets fields and changes nothing o
                     Json::parse(R"({"id":"plain","fields":{"shape":"sphere","size":[7,7,7],"blendDistance":2,
                                     "vignetteEnabled":true,"vignetteIntensity":0.6,"tonemapEnabled":true,"tonemapMode":"agx"}})"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
-    CHECK(r.result["effects"] == Json::parse(R"(["tonemap","vignette"])"));  // in the order they run
+    CHECK(r.result["effects"] == Json::parse(R"(["underwater","tonemap","vignette"])"));  // in the order they run
     CHECK(r.result["value"]["shape"] == "sphere");
     const PostProcess* pp = e.world().get<PostProcess>(e.world().find("plain"));
     REQUIRE(pp);
@@ -289,7 +289,8 @@ TEST_CASE("postprocess.apply_preset replaces or keeps, says what is not drawn, a
     CHECK(e.world().get<PostProcess>(e.world().find("cam"))->colorGradingSaturation == doctest::Approx(1.4f));
     r = c.call("postprocess.apply_preset", Json::parse(R"({"id":"cam","preset":"neutral"})"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
-    CHECK(r.result["effects"].empty());
+    CHECK(r.result["effects"] ==
+          Json::parse(R"(["underwater"])"));  // every effect off but the view under a Water (on by default)
     CHECK_FALSE(e.world().get<PostProcess>(e.world().find("cam"))->pixelateEnabled);
 
     // A volume keeps its meta fields; the component is added where there is none.
@@ -331,7 +332,7 @@ TEST_CASE("postprocess: the palette fields are set and read by the commands, err
         Json::parse(R"({"id":"plain","fields":{"paletteEnabled":true,"palette":"1bit","paletteDither":"clusteredDot",
                                     "paletteDitherStrength":0.5,"paletteDitherScale":3}})"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
-    CHECK(r.result["effects"] == Json::parse(R"(["palette"])"));
+    CHECK(r.result["effects"] == Json::parse(R"(["underwater","palette"])"));
     const PostProcess* pp = e.world().get<PostProcess>(e.world().find("plain"));
     REQUIRE(pp);
     CHECK(pp->palette == "1bit");
@@ -361,7 +362,7 @@ TEST_CASE("postprocess: the palette fields are set and read by the commands, err
         r = c.call("postprocess.apply_preset",
                    Json::parse(std::string(R"({"id":"cam","preset":")") + preset + R"("})"));
         REQUIRE_MESSAGE(r.ok, r.error.dump());
-        CHECK(r.result["effects"] == Json::parse(R"(["palette"])"));
+        CHECK(r.result["effects"] == Json::parse(R"(["underwater","palette"])"));
         const PostProcess* cam = e.world().get<PostProcess>(e.world().find("cam"));
         REQUIRE(cam);
         CHECK(cam->paletteEnabled);
@@ -390,7 +391,7 @@ TEST_CASE("postprocess.get resolved: the stack of a camera with the source of ea
     CHECK(rep["layers"][1]["weight"] == doctest::Approx(1.0));
     REQUIRE(rep["effects"].size() == std::size_t(kPostEffectCount));
     CHECK(rep["effects"][0]["name"] == "ssao");  // canonical order
-    CHECK(rep["count"] == 2);
+    CHECK(rep["count"] == 3);                    // vignette, bloom and the view under a Water (on by default)
     const Json* vignette = nullptr;
     const Json* bloom = nullptr;
     for (const Json& fx : rep["effects"]) {

@@ -111,7 +111,8 @@ UnderwaterPlan make_underwater_plan(const World& world, const CameraGeometry& ca
     const Water* w = world.get<Water>(view.water);
     if (!w) return p;
     const Mat4& P = cam.proj;
-    const float terms[8] = {P.at(0, 0), P.at(1, 1), P.at(2, 0), P.at(2, 1), P.at(3, 0), P.at(3, 1), P.at(2, 3), P.at(3, 3)};
+    const float terms[8] = {P.at(0, 0), P.at(1, 1), P.at(2, 0), P.at(2, 1),
+                            P.at(3, 0), P.at(3, 1), P.at(2, 3), P.at(3, 3)};
     bool ok = std::fabs(terms[0]) > 1e-12f && std::fabs(terms[1]) > 1e-12f;
     for (int i = 0; i < 8; ++i) {
         ok = ok && std::isfinite(terms[i]);
@@ -138,9 +139,11 @@ UnderwaterPlan make_underwater_plan(const World& world, const CameraGeometry& ca
     p.absorption[1] = std::clamp(finite_or(w->absorption.y, 0.0f), 0.0f, 100.0f);
     p.absorption[2] = std::clamp(finite_or(w->absorption.z, 0.0f), 0.0f, 100.0f);
     p.lightK = kLightBase + kLightPerDensity * p.density;
-    float distortion = 1.0f;
-    if (stack && stack->has(PostEffect::Underwater))
+    float distortion = 1.0f;  // a camera with no stack sees the view with the default wobble
+    if (stack) {
+        if (!stack->has(PostEffect::Underwater)) return UnderwaterPlan{};  // PostProcess.underwaterEnabled = false
         distortion = std::clamp(finite_or(stack->fx.underwaterDistortion, 1.0f), 0.0f, 4.0f);
+    }
     p.wobble = kWobble * distortion;
     p.time = float(std::fmod(std::max(world.time(), 0.0), kWobblePeriod) / kWobblePeriod);
     // Nothing to draw: clear water that does not tint, in a still picture.
@@ -166,9 +169,10 @@ bool Underwater::ready(Gpu& gpu) {
             sh = {};
         }
         state_ = -1;
-        FA_ERROR("render", "The underwater view is unavailable: its shaders failed to compile for this graphics backend "
-                           "(see the sokol log lines above). A camera under water sees the plain picture. Hint: update "
-                           "the graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
+        FA_ERROR("render",
+                 "The underwater view is unavailable: its shaders failed to compile for this graphics backend "
+                 "(see the sokol log lines above). A camera under water sees the plain picture. Hint: update "
+                 "the graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
         return false;
     }
     state_ = 1;

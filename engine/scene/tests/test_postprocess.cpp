@@ -82,7 +82,7 @@ TEST_CASE("scene settings: a bad colorSpace teaches the allowed names") {
     CHECK(w.settings().colorSpace == ColorSpace::Gamma);
 }
 
-TEST_CASE("PostProcess: everything is off by default") {
+TEST_CASE("PostProcess: everything is off by default, but the view under a Water") {
     PostProcess p;
     CHECK(p.enabled);
     CHECK(p.shape == PostShape::Global);
@@ -95,7 +95,9 @@ TEST_CASE("PostProcess: everything is off by default") {
         CAPTURE(effect);
         REQUIRE(f);
         CHECK(f->kind == FieldKind::Bool);
-        CHECK(*static_cast<const bool*>(f->ptr(&p)) == false);
+        // The view under a Water is the one effect that is on: the engine draws it for a camera with or without a PostProcess, and the
+        // switch turns it off for one camera.
+        CHECK(*static_cast<const bool*>(f->ptr(&p)) == (effect == "underwater"));
     }
 }
 

@@ -10,6 +10,7 @@
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/scene/water.h"
@@ -236,6 +237,46 @@ TEST_CASE("water.add_river: the bed keeps clearFoliage on a repeat and in its un
     REQUIRE(st->entries.size() == 1);
     CHECK(st->entries[0].params.clearFoliage);
     CHECK(st->entries[0].params.depth == doctest::Approx(1.0f));
+}
+
+TEST_CASE("water.add_river: a repeat keeps the foliage list the bed cleared from, and so does its undo") {
+    Project p;
+    p.spline("river", -1.0);
+    auto foliage = [&](const char* id, float z) {
+        std::vector<FoliageInstance> v(2);
+        v[0].position = {0, 0, z};   // inside the bed (the Spline runs along z = 0)
+        v[1].position = {5, 0, 30};  // far away
+        const std::string file = std::string("assets/foliage/") + id + ".foliage";
+        REQUIRE(write_foliage(file, v, 1).ok());
+        p.ok("scene.spawn", std::string(R"({"id":")") + id + R"(","components":{"Foliage":{"instances":")" + file +
+                                R"(","meshes":["cube"]}}})");
+    };
+    auto count = [&](const char* id) {
+        const Foliage* f = p.e.world().get<Foliage>(p.e.world().find(id));
+        REQUIRE(f);
+        auto r = read_foliage(f->instances, f->meshes.size());
+        REQUIRE(r.ok());
+        return r->size();
+    };
+    foliage("grass", 0.0f);
+    foliage("trees", 0.5f);
+    // the bed was made by a call that named only "grass"
+    p.ok("terrain.apply_spline",
+         R"({"spline":"river","mode":"carve","depth":1,"falloff":3,"clearFoliage":true,"foliage":["grass"]})");
+    CHECK(count("grass") == 1);
+    CHECK(count("trees") == 2);
+    Json r = p.ok("water.add_river", R"({"spline":"river","depth":2})");
+    CHECK(count("trees") == 2);  // the repeat did not widen the list to every Foliage
+    CHECK(count("grass") == 1);
+    bool namesGrass = false;
+    for (const Json& l : r["undo"]) {
+        const std::string text = l.get<std::string>();
+        if (text.find("terrain.apply_spline") == 0 && contains(text, "\"foliage\":[\"grass\"]")) namesGrass = true;
+    }
+    CHECK(namesGrass);
+    p.run_undo(r["undo"]);
+    CHECK(count("trees") == 2);  // nor does the undo
+    CHECK(count("grass") == 1);
 }
 
 TEST_CASE("water.add_river: width range, layer, save, two terrains") {

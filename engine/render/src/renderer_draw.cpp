@@ -6429,7 +6429,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         // What the water does to what is under it (depth colour, absorption, refraction, shore foam, caustics): the Water surfaces
         // (MeshItem::water, renderer_water.h) are blended items drawn after this point, so the opaque picture and its depth are finished here.
         // They read the picture from the atlas below (plan_transmission asks for it when plan_water3d set ctx.water3d.copy) and the depth prepass at the
-        // material view (bind_textures). The underwater view is not drawn yet: that is the place for it too.
+        // material view (bind_textures). The underwater view is no part of this pass: it is a post pass over the finished picture (Underwater::add_passes).
         XmitImages xmitImages;
         if (mesh3d_on() && ctx.xmit.want) {
             cl.end_pass();

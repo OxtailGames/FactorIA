@@ -41,7 +41,8 @@ constexpr EffectRow kEffectRows[kPostEffectCount] = {
      "The view from under a Water: the picture seen through the water (fog of underwaterColor and "
      "underwaterFogDensity, "
      "the absorption of each colour with distance, the light thinning with depth, a slight wobble), drawn on its own "
-     "whenever a perspective 3D camera is under a Water or the waterline crosses its screen. The stack's switch only "
+     "whenever a perspective 3D camera is under a Water or the waterline crosses its screen. On by default, with or "
+     "without a PostProcess: PostProcess.underwaterEnabled = false turns it off for that camera, underwaterDistortion "
      "tunes the wobble. Two fragment passes, none while no camera is in the water; asks for the depth prepass."},
     {"exposure", "", "Exposure, manual or automatic with an adaptation speed."},
     {"temporalAA", "",

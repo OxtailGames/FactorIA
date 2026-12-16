@@ -8,6 +8,8 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -655,6 +657,41 @@ TEST_CASE("water: water_sample_at covers a yawed plane and picks the surface by 
     REQUIRE(load(w2, R"({"id":"lake","components":{"Water":{"size":[10,10],"waveHeight":0}}})"));
     CHECK(water_sample_at(w2, {1, -1, 1}).has_value());
     CHECK_FALSE(water_sample_at(w2, {6, -1, 1}).has_value());
+}
+
+TEST_CASE("water: water_sample_many gives for every point what water_sample_at gives, bit for bit") {
+    if (!mesh3d()) return;
+    World w;
+    REQUIRE(load(w, R"(
+      {"id":"lake","components":{"Transform":{"position":[0,1,0]},
+        "Water":{"size":[40,40],"waveHeight":1.0,"waveLength":8,"seed":5,"choppiness":0.5,"waveCount":4}}},
+      {"id":"upper","components":{"Transform":{"position":[5,4,0]},"Water":{"size":[10,10],"waveHeight":0.3}}},
+      {"id":"off","components":{"Transform":{"position":[0,3,0]},"Water":{"size":[100,100],"waveHeight":0}}})"));
+    w.set_active(w.find_by_id("off"), false);
+    w.set_origin({128.0, 0.0, -64.0});  // the waves are shifted by the origin: the batch must do it the same way
+    WaterCache one, many;
+    const Vec3 pts[] = {{0, 0, 0},  {3, 2, 4},   {5, 5, 1},        {-30, 0, 0},    {19, -2, -19},
+                        {0, 20, 0}, {NAN, 0, 0}, {1, INFINITY, 1}, {4.5f, 3, 0.5f}};
+    std::vector<std::optional<WaterSample>> out(std::size(pts) + 2, WaterSample{});  // the extra entries are emptied
+    for (int step = 0; step < 3; ++step) {
+        w.advance_clock(0.7);
+        water_sample_many(w, pts, out, &many);
+        for (std::size_t i = 0; i < std::size(pts); ++i) {
+            const auto one_s = water_sample_at(w, pts[i], &one);
+            INFO("point " << i << " step " << step);
+            REQUIRE(out[i].has_value() == one_s.has_value());
+            if (!one_s) continue;
+            CHECK(std::memcmp(&*out[i], &*one_s, sizeof(WaterSample)) == 0);
+        }
+        CHECK_FALSE(out[std::size(pts)].has_value());
+        CHECK_FALSE(out[std::size(pts) + 1].has_value());
+    }
+    // fewer slots than points: only those are answered; no points: nothing built
+    std::vector<std::optional<WaterSample>> two(2);
+    water_sample_many(w, pts, two, &many);
+    CHECK(two[0].has_value());
+    water_sample_many(w, std::span<const Vec3>(), two, &many);
+    CHECK_FALSE(two[0].has_value());
 }
 
 TEST_CASE("water: waves move the surface with the engine clock, the same on a replay") {

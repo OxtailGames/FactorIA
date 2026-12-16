@@ -70,7 +70,8 @@ int count_diff(const Image& a, const Image& b, int x0, int y0, int x1, int y1, f
 
 }  // namespace
 
-TEST_CASE("underwater: a camera under a plane is under, over it is out, and the near plane's reach makes the crossing") {
+TEST_CASE(
+    "underwater: a camera under a plane is under, over it is out, and the near plane's reach makes the crossing") {
     World w;
     const Entity lake = add_lake(w, 40.0f);
     const CameraGeometry probe = cam_at({0, 0, 0});
@@ -98,7 +99,8 @@ TEST_CASE("underwater: outside the water's limits, with no Water, for an orthogr
     World w;
     CHECK(detect_underwater(w, cam_at({0, -5, 0}), nullptr).mode == UnderwaterMode::None);  // no Water at all
     add_lake(w, 40.0f);
-    CHECK(detect_underwater(w, cam_at({30, -5, 0}), nullptr).mode == UnderwaterMode::None);  // past the edge of the rect
+    CHECK(detect_underwater(w, cam_at({30, -5, 0}), nullptr).mode ==
+          UnderwaterMode::None);  // past the edge of the rect
     CHECK(detect_underwater(w, cam_at({0, -5, -30}), nullptr).mode == UnderwaterMode::None);
     CHECK(detect_underwater(w, cam_at({15, -5, 15}), nullptr).mode == UnderwaterMode::Under);
     CameraGeometry ortho = cam_at({0, -5, 0});
@@ -192,7 +194,8 @@ TEST_CASE("underwater: an ocean covers everywhere, a river only its width, a mes
     }
 }
 
-TEST_CASE("underwater: the plan carries the water's look, the clock and the stack's wobble, and is empty when there is nothing to draw") {
+TEST_CASE("underwater: the plan carries the water's look, the clock and the stack's wobble, and is empty when there is "
+          "nothing to draw") {
     World w;
     const Entity lake = add_lake(w, 40.0f);
     Water* water = w.get<Water>(lake);
@@ -220,19 +223,26 @@ TEST_CASE("underwater: the plan carries the water's look, the clock and the stac
     CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, true, true, nullptr).color[1] < 0.4f);
     // The clock wraps: 64 s later the picture is the same.
     w.advance_clock(64.0);
-    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, false, true, nullptr).time == doctest::Approx(p.time).epsilon(0.001));
+    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, false, true, nullptr).time ==
+          doctest::Approx(p.time).epsilon(0.001));
 
-    // The stack's switch scales the wobble; its bit alone does nothing else.
+    // The stack's switch scales the wobble.
     PostStack stack;
     stack.mask |= 1u << int(PostEffect::Underwater);
     stack.fx.underwaterDistortion = 3.0f;
-    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble == doctest::Approx(3.0f * wobble));
+    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble ==
+          doctest::Approx(3.0f * wobble));
     stack.fx.underwaterDistortion = std::numeric_limits<float>::quiet_NaN();
     CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble == doctest::Approx(wobble));
     stack.fx.underwaterDistortion = 100.0f;
-    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble == doctest::Approx(4.0f * wobble));
-    stack.mask = 0;  // without the switch the wobble is the default one, whatever the number says
-    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble == doctest::Approx(wobble));
+    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).wobble ==
+          doctest::Approx(4.0f * wobble));
+    // A stack without the effect (PostProcess.underwaterEnabled = false) turns the view off, whatever the number says; a camera with no stack
+    // (no PostProcess) sees it with the default wobble.
+    stack.mask = 0;
+    CHECK_FALSE(make_underwater_plan(w, cam_at({0, -5, 0}), &stack, false, true, nullptr).any());
+    CHECK_FALSE(make_underwater_plan(w, cam_at({0, 0, 0}), &stack, false, true, nullptr).any());  // crossing too
+    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, false, true, nullptr).wobble == doctest::Approx(wobble));
 
     // Out of the water, or with the quality off: no plan.
     CHECK_FALSE(make_underwater_plan(w, cam_at({0, 5, 0}), nullptr, false, true, nullptr).any());
@@ -246,7 +256,45 @@ TEST_CASE("underwater: the plan carries the water's look, the clock and the stac
     still.mask |= 1u << int(PostEffect::Underwater);
     still.fx.underwaterDistortion = 0.0f;
     CHECK_FALSE(make_underwater_plan(w, cam_at({0, -5, 0}), &still, false, true, nullptr).any());
-    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, false, true, nullptr).any());  // the default wobble still shows
+    CHECK(make_underwater_plan(w, cam_at({0, -5, 0}), nullptr, false, true, nullptr)
+              .any());  // the default wobble still shows
+}
+
+TEST_CASE("underwater: the switch is on by default, the camera's own PostProcess wins over the volumes, and a camera "
+          "without one is not asked") {
+    {
+        PostProcess p;
+        CHECK(p.underwaterEnabled);                            // the one effect that is on by default
+        CHECK_FALSE(postprocess_neutral().underwaterEnabled);  // a stack starts with every effect off
+    }
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 0});
+    w.add<Camera>(cam);
+    CameraGeometry geo = cam_at({0, 0, 0});
+    geo.entity = cam;
+    // No PostProcess in the world: the stack is empty (the renderer keeps none for such a camera, and renderer_underwater.h reads that as "on").
+    CHECK_FALSE(resolve_post_stack(w, geo).has(PostEffect::Underwater));
+    // A default PostProcess on the camera has it on; false turns it off.
+    PostProcess& own = w.add<PostProcess>(cam);
+    CHECK(resolve_post_stack(w, geo).has(PostEffect::Underwater));
+    own.underwaterEnabled = false;
+    CHECK_FALSE(resolve_post_stack(w, geo).has(PostEffect::Underwater));
+    // A volume with the default (on) does not turn it back on for a camera that switched it off, and the report does not list it.
+    const Entity vol = make(w, "vol", {0, 0, 0});
+    w.add<PostProcess>(vol).bloomEnabled = true;
+    PostTrace trace;
+    const PostStack both = resolve_post_stack(w, geo, &trace);
+    CHECK(both.has(PostEffect::Bloom));
+    CHECK_FALSE(both.has(PostEffect::Underwater));
+    CHECK(trace.effectLayers[std::size_t(PostEffect::Underwater)].empty());
+    // The camera on (the default) and the volume off: on. A camera with no PostProcess of its own follows its volumes: off only when all are off.
+    own.underwaterEnabled = true;
+    w.get<PostProcess>(vol)->underwaterEnabled = false;
+    CHECK(resolve_post_stack(w, geo).has(PostEffect::Underwater));
+    w.remove<PostProcess>(cam);
+    CHECK_FALSE(resolve_post_stack(w, geo).has(PostEffect::Underwater));
+    w.get<PostProcess>(vol)->underwaterEnabled = true;
+    CHECK(resolve_post_stack(w, geo).has(PostEffect::Underwater));
 }
 
 TEST_CASE("underwater: the stack's switch alone reads no depth, and the effect is drawn and needs the depth") {
@@ -345,7 +393,8 @@ TEST_CASE("underwater: under a lake the far wall is the underwater colour and th
     CHECK(count_diff(img, still, 0, 0, 320, 180, 0.01f) > 0);
 }
 
-TEST_CASE("underwater: above the lake the picture is the same whatever the underwater look is, and nothing extra is drawn") {
+TEST_CASE(
+    "underwater: above the lake the picture is the same whatever the underwater look is, and nothing extra is drawn") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     auto render = [&](float cameraY, float density, Color colour) {
@@ -417,4 +466,70 @@ TEST_CASE("underwater: at the surface the waterline splits the screen, the part 
     CHECK(top.r > 0.8f);  // the white wall
     CHECK(bottom.r < top.r - 0.3f);
     CHECK(bottom.b > bottom.r);
+}
+
+TEST_CASE("underwater: PostProcess.underwaterEnabled switches the view off for its camera, a camera without a "
+          "PostProcess sees it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto render = [&](float y, bool post, bool enabled) {
+        World w;
+        const Entity cam = add_diver(w, y);
+        add_calm_lake(w);
+        add_wall(w, -30.0f, -300.0f, 300.0f);
+        if (post) camera_post(w, cam).underwaterEnabled = enabled;
+        return g.render(w);
+    };
+    const Image above = render(4.0f, false, true);
+    const Image bare = render(-4.0f, false, true);  // under the lake, no PostProcess
+    const Image on = render(-4.0f, true, true);     // under the lake, the default switch
+    const Image off = render(-4.0f, true, false);   // under the lake, switched off
+    // The wall is white in the air, the fog's blue-green under the water (as in "the plain picture" above).
+    CHECK(mean_color(above, 160, 90, 6).r > 0.8f);
+    CHECK(mean_color(bare, 160, 90, 6).r < 0.5f);
+    CHECK(count_diff(bare, on, 0, 0, 320, 180, 0.004f) == 0);  // a PostProcess left at its default is the same picture
+    CHECK(mean_color(off, 160, 90, 6).r > 0.8f);               // no view: the wall as drawn
+    CHECK(count_diff(on, off, 100, 60, 220, 120, 0.1f) > 5000);
+}
+
+TEST_CASE("underwater: with two cameras the half of the one under the lake is the underwater view and the other half "
+          "does not change") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The left camera is at `leftY` (with a PostProcess whose switch is on or off, or none), the right one 4 m over the lake.
+    enum class Left { NoPost, On, Off };
+    auto render = [&](float leftY, Left left, bool rightPost) {
+        World w;
+        const Entity l = add_diver(w, leftY);
+        w.get<Camera>(l)->viewport = Rect{0.0f, 0.0f, 0.5f, 1.0f};
+        const Entity r = make(w, "right", {0, 4.0f, 0});
+        auto& rc = w.add<Camera>(r);
+        rc.projection = Projection::Perspective;
+        rc.fov = 60.0f;
+        rc.nearPlane = 0.1f;
+        rc.farPlane = 300.0f;
+        rc.viewport = Rect{0.5f, 0.0f, 0.5f, 1.0f};
+        rc.depth = 1;
+        add_calm_lake(w);
+        add_wall(w, -30.0f, -300.0f, 300.0f);
+        if (left != Left::NoPost) camera_post(w, l).underwaterEnabled = left == Left::On;
+        if (rightPost) camera_post(w, r).bloomEnabled = false;  // a PostProcess with the default switch
+        return g.render(w);
+    };
+    const Image dry = render(4.0f, Left::NoPost, false);   // both over the lake
+    const Image wet = render(-4.0f, Left::NoPost, false);  // the left one under it
+    const Image wetPost = render(-4.0f, Left::On, true);
+    const Image wetOff = render(-4.0f, Left::Off, true);
+    // The right half is the same picture whatever the left camera sees.
+    CHECK(count_diff(dry, wet, 160, 0, 320, 180, 0.004f) == 0);
+    CHECK(count_diff(dry, wetPost, 160, 0, 320, 180, 0.004f) == 0);
+    CHECK(count_diff(dry, wetOff, 160, 0, 320, 180, 0.004f) == 0);
+    // The left half: the white wall of the air, or the fog's colour under the water, with or without a PostProcess; switched off it is the
+    // picture as drawn (the white wall, seen through the surface).
+    CHECK(mean_color(dry, 80, 90, 6).r > 0.8f);
+    CHECK(mean_color(wet, 80, 90, 6).r < 0.5f);
+    CHECK(count_diff(dry, wet, 20, 40, 140, 140, 0.1f) > 5000);
+    CHECK(count_diff(wet, wetPost, 0, 0, 160, 180, 0.004f) == 0);
+    CHECK(mean_color(wetOff, 80, 90, 6).r > 0.8f);
+    CHECK(count_diff(wet, wetOff, 20, 40, 140, 140, 0.1f) > 5000);
 }

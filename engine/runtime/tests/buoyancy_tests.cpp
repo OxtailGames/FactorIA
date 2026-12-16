@@ -16,6 +16,7 @@
 #include "fa/runtime/buoyancy.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/scene/gltf_mesh.h"
 #include "fa/scene/water.h"
 
 using namespace fa;
@@ -45,6 +46,13 @@ std::string scene(const std::string& water, const std::string& body, const std::
           "Buoyancy": { )" +
            buoyancy + R"( } } } )" + extra + R"( ] })";
 }
+
+// Sets the run-time profile for one test and puts the full one back, whatever the test does.
+struct ProfileScope {
+    explicit ProfileScope(const FeatureSet& fs) { set = set_player_features(fs); }
+    ~ProfileScope() { set_player_features(FeatureSet::full()); }
+    bool set = false;
+};
 
 struct TempProject {
     stdfs::path dir;
@@ -326,7 +334,49 @@ TEST_CASE("buoyancy: an unreadable model warns once per path and is read again w
     e.shutdown();
 }
 
-TEST_CASE("playable profile: the spline meshes and the buoyancy are never looked at") {
+TEST_CASE("buoyancy: a model with quantized (normalized short) positions is measured by reading the whole mesh") {
+    // A triangle whose POSITION accessor is a normalized SHORT (KHR_mesh_quantization), under a node scaled by 10: the accessor's min/max
+    // are stored integers, not metres, so read_gltf_bounds refuses it and bounds_of reads the mesh, which decodes it: 20 x 10 m.
+    const std::string model =
+        R"({ "asset": { "version": "2.0" }, "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
+      "scene": 0, "scenes": [ { "nodes": [0] } ], "nodes": [ { "mesh": 0, "scale": [10, 10, 10] } ],
+      "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 } } ] } ],
+      "buffers": [ { "byteLength": 24, "uri": "data:application/octet-stream;base64,AYAAAADAAAD/fwAAAMAAAAAAAAAAQAAA" } ],
+      "bufferViews": [ { "buffer": 0, "byteLength": 24, "byteStride": 8 } ],
+      "accessors": [ { "bufferView": 0, "componentType": 5122, "normalized": true, "count": 3, "type": "VEC3",
+                       "min": [-32767, 0, -16384], "max": [32767, 0, 16384] } ] })";
+    TempProject p(R"({ "format": "factoria.scene/1", "entities": [] })");
+    p.put("pond.gltf", model);
+    const std::string path = (p.dir / "pond.gltf").generic_string();
+    p.put("scenes/main.scene.json", R"({ "format": "factoria.scene/1", "entities": [
+      { "id": "pond", "components": { "Transform": {}, "Water": { "shape": "mesh", "mesh": ")" +
+                                        path + R"(" } } } ] })");
+    // The fast path says why it cannot read the file, and the full read does decode it.
+    auto fast = read_gltf_bounds(path);
+    REQUIRE_FALSE(fast.ok());
+    CHECK(fast.error().message.find("not float32") != std::string::npos);
+    auto full = read_gltf_mesh(path);
+    REQUIRE_MESSAGE(full.ok(), full.error().message);
+    CHECK(full.value().data.bmax.x == doctest::Approx(10.0f).epsilon(0.01));
+    CHECK(full.value().data.bmax.z == doctest::Approx(5.0f).epsilon(0.01));
+
+    Engine e;
+    std::string err;
+    const std::uint64_t seq = log_last_seq();
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    auto at = [&](double x, double z) {
+        auto r = e.commands().call("water.sample", Json{{"position", Json::array({x, -1.0, z})}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result["covered"].get<bool>();
+    };
+    CHECK(at(5, 2));
+    CHECK_FALSE(at(30, 0));  // inside the 100 x 100 plane of `size`, outside the model: the bounds were read
+    CHECK_FALSE(at(0, 8));
+    CHECK(buoyancy_warnings(seq, "pond.gltf") == 0);
+    e.shutdown();
+}
+
+TEST_CASE("playable profile: the spline meshes are never looked at") {
     if (kFeaturesFixed) return;  // a tree built with a fixed profile cannot switch it
     const std::string sceneText = R"({ "format": "factoria.scene/1", "entities": [
       { "id": "thing", "components": { "Transform": {} } } ] })";
@@ -340,7 +390,8 @@ TEST_CASE("playable profile: the spline meshes and the buoyancy are never looked
               0);  // the full player looks every step: the check below means something
         e.shutdown();
     }
-    REQUIRE(set_player_features(FeatureSet::playable()));
+    ProfileScope scope(FeatureSet::playable());
+    REQUIRE(scope.set);
     {
         TempProject p(sceneText);
         Engine e;
@@ -348,8 +399,6 @@ TEST_CASE("playable profile: the spline meshes and the buoyancy are never looked
         REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
         e.step(30);
         CHECK(e.runtime_impl().splineMeshes.calls() == 0);  // Mesh3D is not in the small player
-        CHECK(e.runtime_impl().buoyancy.floating() == 0);
         e.shutdown();
     }
-    set_player_features(FeatureSet::full());
 }

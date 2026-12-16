@@ -621,8 +621,8 @@ side have the same waves, and a floating-origin rebase does not move them), do n
 - **Look** (`shallowColor`, `deepColor`, `absorption`, `clarity`, `foamColor`, `shoreFoamWidth`, `foamAmount`, `refraction`,
   `reflection`, `caustics`, `underwaterColor`, `underwaterFogDensity`, `ripples`, `castShadows`, `receiveShadows`,
   `whitecaps`) is data. The renderer reads `shallowColor`, `deepColor`, `foamColor`, `foamAmount`, `reflection`, `castShadows`
-  and `receiveShadows`, and with the scene depth `absorption`, `clarity`, `shoreFoamWidth`, `refraction` and `caustics`; `underwaterColor`,
-  `underwaterFogDensity` and `ripples` do nothing in the picture yet (3D water page, "Not drawn yet").
+  and `receiveShadows`, and with the scene depth `absorption`, `clarity`, `shoreFoamWidth`, `refraction` and `caustics`; `underwaterColor`
+  and `underwaterFogDensity` are the fog of the view from under the water (3D water page, "The underwater view") and `ripples` the waves a body leaves.
 
 `water.sample {"position": [x, y, z]}` (read-only) answers `{covered, height, depth, normal, flow, water}` at the engine
 clock: `height` is the world y of the surface (waves included), `depth` is `height - y` (positive = under water), `flow`

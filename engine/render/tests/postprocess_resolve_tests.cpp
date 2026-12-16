@@ -68,11 +68,13 @@ TEST_CASE("resolve_post_stack: a global volume applies everywhere, exactly at we
     CHECK(st.has(PostEffect::Bloom));
     CHECK(st.has(PostEffect::Tonemap));
     CHECK_FALSE(st.has(PostEffect::Vignette));
-    CHECK(st.effect_count() == 2);
+    CHECK(st.has(PostEffect::Underwater));  // the view under a Water is on in every PostProcess until it says false
+    CHECK(st.effect_count() == 3);
     CHECK(st.fx.bloomEnabled);
     CHECK(st.fx.bloomIntensity == 2.0f);
     CHECK(st.fx.tonemapMode == TonemapMode::Aces);
-    CHECK(st.mask == ((1u << int(PostEffect::Bloom)) | (1u << int(PostEffect::Tonemap))));
+    CHECK(st.mask ==
+          ((1u << int(PostEffect::Bloom)) | (1u << int(PostEffect::Tonemap)) | (1u << int(PostEffect::Underwater))));
 }
 
 TEST_CASE("resolve_post_stack: the camera's own PostProcess is its stack, another camera's is nobody's volume") {
@@ -534,8 +536,8 @@ TEST_CASE("resolve_post_stack: custom passes of the camera and of volumes, in or
     s.pp(v).weight = 0.4f;
     st = s.resolve();
     CHECK(st.custom.size() == 2);
-    CHECK(st.effect_count() == 0);
-    CHECK(st.mask == 0);
+    CHECK(st.effect_count() == 1);  // only the camera's own PostProcess, with its default (on) view under a Water
+    CHECK(st.mask == (1u << int(PostEffect::Underwater)));
 
     // The same world resolves to the same list every time.
     const PostStack again = s.resolve();

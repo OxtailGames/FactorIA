@@ -799,45 +799,65 @@ Cover cover_spline(const World& world, const Water& w, Vec3 p, WaterCache& cache
 
 }  // namespace
 
-std::optional<WaterSample> water_sample_at(const World& world, Vec3 worldPos, WaterCache* cachePtr) {
+void water_sample_many(const World& world, std::span<const Vec3> points, std::span<std::optional<WaterSample>> out,
+                       WaterCache* cachePtr) {
     thread_local WaterCache local;
     WaterCache& cache = cachePtr ? *cachePtr : local;
+    for (std::optional<WaterSample>& o : out) o.reset();
+    const std::size_t count = std::min(points.size(), out.size());
+    if (count == 0) return;
     WaterCacheAccess::bind(cache, world);
-    if (!std::isfinite(worldPos.x) || !std::isfinite(worldPos.y) || !std::isfinite(worldPos.z)) return std::nullopt;
+    // What every point shares is found once: the waters, the clock and the wind.
     const std::vector<Entity> waters = world.entities_with<Water>();
-    if (waters.empty()) return std::nullopt;
+    if (waters.empty()) return;
     const double time = world.time();
     const WindField wind = scene_wind_field(world.settings(), time);
-    std::optional<WaterSample> above, below;  // the lowest surface at or above the point; the highest below it
-    for (const Entity e : waters) {
-        if (!world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e)) continue;
-        const Water* w = world.get<Water>(e);
-        if (!w) continue;
-        Cover c;
-        switch (w->shape) {
-            case WaterShape::Plane:
-            case WaterShape::Mesh: c = cover_plane(world, e, *w, worldPos, cache); break;
-            case WaterShape::Spline: c = cover_spline(world, *w, worldPos, cache); break;
-            case WaterShape::Ocean:
-                c.covered = true;
-                c.level = world.world_matrix(e).translation().y;
-                break;
+    // The wave set of each Water in absolute coordinates (after a floating-origin rebase the same point of the world has the same
+    // surface), made the first time a point is covered by it.
+    std::vector<std::optional<WaterWaveSet>> shifted(waters.size());
+    for (std::size_t n = 0; n < count; ++n) {
+        const Vec3 worldPos = points[n];
+        if (!std::isfinite(worldPos.x) || !std::isfinite(worldPos.y) || !std::isfinite(worldPos.z)) continue;
+        std::optional<WaterSample> above, below;  // the lowest surface at or above the point; the highest below it
+        for (std::size_t k = 0; k < waters.size(); ++k) {
+            const Entity e = waters[k];
+            if (!world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e)) continue;
+            const Water* w = world.get<Water>(e);
+            if (!w) continue;
+            Cover c;
+            switch (w->shape) {
+                case WaterShape::Plane:
+                case WaterShape::Mesh: c = cover_plane(world, e, *w, worldPos, cache); break;
+                case WaterShape::Spline: c = cover_spline(world, *w, worldPos, cache); break;
+                case WaterShape::Ocean:
+                    c.covered = true;
+                    c.level = world.world_matrix(e).translation().y;
+                    break;
+            }
+            if (!c.covered) continue;
+            if (!shifted[k])
+                shifted[k] =
+                    water_waves_shifted(WaterCacheAccess::set(cache, e, *w, wind), world.origin().x, world.origin().z);
+            WaterWaveSet set = *shifted[k];
+            set.level = c.level;
+            if (c.hasFlow) set.flow = c.flow;
+            WaterSample s = water_sample_waves(set, worldPos.x, worldPos.z, time);
+            s.water = e;
+            if (s.height >= worldPos.y) {
+                if (!above || s.height < above->height) above = s;
+            } else if (!below || s.height > below->height) {
+                below = s;
+            }
         }
-        if (!c.covered) continue;
-        WaterWaveSet set = WaterCacheAccess::set(cache, e, *w, wind);
-        // The waves live in absolute coordinates: after a floating-origin rebase the same point of the world has the same surface.
-        set = water_waves_shifted(set, world.origin().x, world.origin().z);
-        set.level = c.level;
-        if (c.hasFlow) set.flow = c.flow;
-        WaterSample s = water_sample_waves(set, worldPos.x, worldPos.z, time);
-        s.water = e;
-        if (s.height >= worldPos.y) {
-            if (!above || s.height < above->height) above = s;
-        } else if (!below || s.height > below->height) {
-            below = s;
-        }
+        out[n] = above ? above : below;
     }
-    return above ? above : below;
+}
+
+std::optional<WaterSample> water_sample_at(const World& world, Vec3 worldPos, WaterCache* cache) {
+    std::optional<WaterSample> out;
+    water_sample_many(world, std::span<const Vec3>(&worldPos, 1), std::span<std::optional<WaterSample>>(&out, 1),
+                      cache);
+    return out;
 }
 
 }  // namespace fa

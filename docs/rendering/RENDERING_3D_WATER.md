@@ -62,7 +62,7 @@ the distance along the view ray from the surface to the opaque mesh behind it. A
 
 These effects need the scene depth (the prepass image) in the blended pass. Where the frame has none the water draws exactly as above ("What it draws"): the plain blended look, with no depth colour,
 refraction, shore foam or caustics, and no copy is asked for. That is the case when the graphics preset's `waterDepth` knob is off (the `low` preset; `medium`, `high` and `ultra` have it on), when the
-studio view draws, in a player built without the 3D post effects, and when the frame makes no depth prepass. (A camera under the surface does not see this surface's look at all: see "The underwater view".) The effects are plain
+studio view draws, in a player built without the 3D post effects, and when the frame makes no depth prepass. (A camera under the surface sees this surface as the plain blend, without depth colour, refraction, foam or caustics, and the fog of "The underwater view" over it.) The effects are plain
 fragment maths: GL 3.3, GLES 3, WebGL 2, Direct3D 11 and Metal draw them the same. The water reads the prepass at its own texture slot (the first material one), because the
 blended phase has the opaque picture's atlas at the screen slot. An orthographic camera reads the depth like a perspective one. The pass the depth comes from is the one the contact shadows
 and the screen-space effects share, so a scene already using them pays nothing more for it.
@@ -236,7 +236,7 @@ engine clock, not the `RigidBody3D` velocity, so a body moved by a script counts
 
 A perspective 3D camera under a `Water` sees the world through the water: fog of `underwaterColor`, the colours of `absorption` lost with
 the distance, a slight wobble of the picture and the light that dims with the camera's depth. The engine draws it on its own (the game needs no
-`PostProcess`); it is the effect `underwater`, which runs right after the sun shafts and before the exposure, the temporal antialiasing and the bloom,
+`PostProcess`; it is the one effect that is on by default); it is the effect `underwater`, which runs right after the sun shafts and before the exposure, the temporal antialiasing and the bloom,
 on the scene colour, so those see the underwater picture. The HUD and other screen-space items are drawn after it and are never put through it.
 
 - **Which water.** Every frame, for each camera that draws the 3D world, the CPU asks `water_sample_at` (the query of `water.sample` and of the
@@ -254,15 +254,24 @@ on the scene colour, so those see the underwater picture. The HUD and other scre
   faster in a thicker water, with `0.02 + 0.35 * underwaterFogDensity` per metre). The sky counts as
   very far. Clear water (`underwaterFogDensity` 0 and `absorption` 0) only wobbles. The wobble is a sum of sines of the screen position and the engine clock (wrapped
   every 64 s, so it is the same on every machine and every replay), about a quarter of a percent of the picture.
-- **Tuning.** `PostProcess.underwaterEnabled` with `underwaterDistortion` (0..4, default 1) scales the wobble of a camera whose stack says so; 0 holds
-  the picture still. They do not switch the view on or off: the water does.
+- **Switch and tuning.** `PostProcess.underwaterEnabled` is a real switch per camera, and the one effect that is ON by default (every other
+  `<effect>Enabled` is off). A camera with no `PostProcess` sees the view; a camera whose own `PostProcess` has `underwaterEnabled` true (the default) sees it; with
+  `underwaterEnabled` false on the camera's own `PostProcess` that camera does not (it sees the plain picture), whatever the volumes say. A camera with no `PostProcess`
+  of its own that volumes reach follows them, as the other effects do: the view is off only when every volume that reaches it sets `underwaterEnabled` false. The
+  `neutral` preset of `postprocess.apply_preset` puts the switch back to its default, on. `underwaterDistortion` (0..4, default 1) scales the wobble of a camera whose
+  stack has the effect on; 0 holds the picture still, and a camera with no `PostProcess` has the default 1. Whether a camera is under water is the water's business, not
+  the switch's: with it on and no camera in the water nothing is drawn.
 - **Cost.** A frame in which no camera is under water draws no pass, makes no image and builds no shader (the only cost is one `water_sample_at`
   per camera, and none in a scene without a `Water`). A camera in the water adds two passes (`underwater-fx` into a scratch image of the camera's rectangle,
   `underwater-copy` back: 2 draw calls) and asks for the depth prepass, which the other effects share. The same fragment maths runs on every backend,
   and cost does not depend on the settings.
-- **What turns it off.** The graphics preset's `waterDepth` knob (off in `low`) also turns the underwater view off: the camera sees the plain
-  picture. So do an orthographic camera (it has no view rays of a perspective camera), the studio view, a player built without the 3D post
-  effects and a GPU that cannot make the prepass.
+- **What turns it off.** `PostProcess.underwaterEnabled` false on the camera's own `PostProcess`. The graphics preset's `waterDepth` knob (off in `low`) also turns the
+  underwater view off: the camera sees the plain picture. So do an orthographic camera (it has no view rays of a perspective camera), the studio view, a player
+  built without the 3D post effects and a GPU that cannot make the prepass. The jobs that draw into an image of their own never draw it either: a camera with a
+  `Camera.renderTarget` (and so a mirror or a portal built on one), a `CameraView`, `Renderer::capture_camera` (the camera captures of the tools) and the faces of the
+  realtime GI probes (`plan.view` in the renderer: they draw no post effects). A render-target camera under a lake draws the plain picture
+  of what it sees, with the lake's surface as the plain blend. Where two cameras share the screen (split screen) each one decides for itself: the half of the camera under the
+  water has the view and the other half is not touched.
 
 ## Not drawn yet
 

@@ -48,6 +48,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -275,5 +276,12 @@ private:
 // HIGHEST of those below it (the point is in the air over it). Inactive entities and entities being destroyed are ignored. Reads the World
 // only; no renderer. `cache` null = a thread_local one.
 std::optional<WaterSample> water_sample_at(const World& world, Vec3 worldPos, WaterCache* cache = nullptr);
+
+// water_sample_at for many points: out[i] is what water_sample_at gives for points[i] (the same bits; empty for a non-finite point),
+// for the first min(points.size(), out.size()) points, the others of `out` are emptied. The list of the waters, the clock, the wind and the
+// shifted wave set of each Water are made once for the call, not once per point: a caller that asks about many points of one frame
+// (the buoyancy points of a body) should use this.
+void water_sample_many(const World& world, std::span<const Vec3> points, std::span<std::optional<WaterSample>> out,
+                       WaterCache* cache = nullptr);
 
 }  // namespace fa
