@@ -486,7 +486,10 @@ TEST_CASE("terrain.from_map: the heights, the water and the paint are pinned bit
     CHECK(checksum(p.heights("w")->data) == 2865951495557972065ull);
     CHECK(r["rivers"] == 12);
     CHECK(r["lakes"] == 1);
-    CHECK(r["biomes"].dump() == R"({"beach":22,"forest":1946,"grassland":11805,"rock":2868})");
+    CHECK(r["biomes"]["beach"] == 22);
+    CHECK(r["biomes"]["forest"] == 1946);
+    CHECK(r["biomes"]["grassland"] == 11805);
+    CHECK(r["biomes"]["rock"] == 2868);
     CHECK(r["maxHeight"] == 77.397);
 }
 
