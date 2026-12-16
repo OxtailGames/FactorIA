@@ -170,6 +170,32 @@ layer keeps it apart: a 16-bit gray PNG at the terrain's resolution, **32768 mea
 metres (`sculpt_delta_metres`), and it is added after the generation. Repaint the map, rebuild, and the sculpting is still there.
 The World Map panel (coming in this milestone) will write this file when you sculpt on a terrain it generated.
 
+## The World Map panel
+
+The model behind the panel is `WorldMapModel` (`tools/editor/src/world_map_model.h`, no UI) with `WorldMapJob`
+(`world_map_job.h`). The painted elevation and rainfall are float grids; a brush stroke (raise, lower, smooth, set; rainfall;
+sculpt) edits them in memory and returns the rectangle of painted pixels it changed, and a stroke is one undo step of the model.
+Map coordinates start at the north-west corner; a `Terrain3D` is centred on its entity with row 0 at -Z, so `terrain_local_to_map`
+adds half the map size.
+
+- **Tile by tile.** After a stroke the job asks `refine_detail_affected_tiles` which 128-sample tiles the pixels reach and
+  rebuilds only those with `refine_detail_tile` on a copy of the painted grid, on a worker thread (the terrain is never touched
+  there). A tile that finishes while a newer stroke has made it obsolete is dropped and counted, never applied; the tiles that
+  were still wanted are rebuilt from the newest copy, so the result equals a full `refine_detail` of the final painting, bit for
+  bit.
+- **One undo step.** On the main thread each finished tile is converted to raw `uint16` (generated height plus the sculpt layer)
+  and written into the live `TerrainHeights`, all the tiles of a stroke in one `TerrainStep`, with a dirty rectangle per tile.
+  `terrain.undo` therefore undoes the whole stroke. The model's own undo restores the painted pixels and returns their rectangle,
+  to be rebuilt the same way; use one of the two undo paths in the panel, not both.
+- **Whole-map overlays.** Flow, rivers, lakes, rain shadow and biomes depend on the whole map, so they run on request, on a
+  reduced grid (`WorldMapOverlayRequest::resolution`, 33 to 1025 samples, 257 by default) on their own worker, and give overlays
+  only: river polylines, lake outlines and a biome id grid, in the sample units of that grid. They are not turned into entities
+  (`terrain.from_map` does that). A newer request obsoletes the one in flight.
+- **Sculpt layer.** Sculpt strokes edit the layer, in metres, at the terrain's resolution; painting the map never changes it, and
+  only the samples a sculpt stroke reaches are written again.
+- **Files.** Saving writes the 16-bit PNGs of the layers that changed (a first rainfall or sculpt stroke names them
+  `<elevation>.rain.png` and `<elevation>.sculpt.png` unless the document already does) and the document.
+
 ## Commands
 
 | Command | State | What it does |
