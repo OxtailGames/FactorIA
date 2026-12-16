@@ -78,6 +78,10 @@ public:
     // whenever it is reloaded.
     bool resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const MeshRenderer& mr, Entity entity,
                  ImpostorUse& out);
+    // The same for the atlas file `impostor`, for a user other than a MeshRenderer (a Foliage): the warning reads "<owner> '<file>' (entity N):
+    // <problem> <fallback> Hint: bake it again with model.bake_impostor (...), <clearHint>".
+    bool resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const std::string& impostor, Entity entity,
+                 const char* owner, const char* fallback, const char* clearHint, ImpostorUse& out);
 
     // Turns `item` (the entity's MeshItem as the scene gathered it) into its card: the quad (or `use.card`, the polygon cut to the silhouettes,
     // where its axes are the frames' to within kImpostorCutRollDegrees of roll: a mirrored entity, a camera with roll, a model turned
