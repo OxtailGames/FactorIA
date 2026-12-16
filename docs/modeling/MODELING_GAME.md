@@ -268,3 +268,16 @@ Details, limits and the result: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the pi
 ```
 factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"strips":true}'
 ```
+
+## Impostor cards cut to the silhouette: `model.bake_impostor {cutBudget}`
+
+The impostor of a far tree or rock is a card with its picture (docs/BIG_WORLDS_LOD.md, "Impostors"). A round tree fills about
+half of its square, so the bake also cuts a polygon around each frame's picture: `cutBudget` (4 to 32 vertices, default 8, 0 = no
+polygon) is written to `<name>.impostor.json` as `cutBudget` and `cut`, and the renderer draws the card as the polygon that holds all
+of them, so the GPU skips the transparent corners. The picture is the same; a card the polygon does not suit (a rolled camera, a
+mirrored entity, a hemi atlas seen from below, a camera near the vertical) keeps the whole quad, and an older `.impostor.json`
+with no `cut` draws the quad too. Bake again to add the polygons to an old atlas:
+
+```
+factoria call model.bake_impostor '{"model":"assets/models/tree.glb","views":8,"resolution":1024,"cutBudget":8,"overwrite":true}'
+```

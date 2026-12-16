@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <vector>
 
 #include "asset_test_helpers.h"
 #include "fa/scene/impostor.h"
@@ -187,4 +188,84 @@ TEST_CASE("model.bake_impostor: apply with no scene says so, and the command is 
     REQUIRE(info);
     CHECK_FALSE(info->readOnly);
     CHECK(info->inputSchema["properties"]["resolution"]["default"] == 1024);
+}
+
+TEST_CASE("model.bake_impostor: every frame gets a polygon of at most cutBudget vertices that holds its picture") {
+    AssetsProject p;
+    write_all(p.file("assets/models/ball.model.json"), kBall);
+    p.ok("model.bake", {{"path", "assets/models/ball.model.json"}});
+    const Json r =
+        p.ok("model.bake_impostor", {{"model", "assets/models/ball.glb"}, {"views", 4}, {"resolution", 128}});
+    CHECK(r["cutBudget"] == 8);  // the default
+    const Json doc = parse_json(read_all(p.file("assets/models/ball.impostor.json")), "impostor").value();
+    CHECK(doc["cutBudget"] == 8);
+    auto parsed = impostor_from_json(doc, "ball.impostor.json");
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed->cut.size() == 16);
+    const Image albedo = read_png(p.file("assets/models/ball.impostor.png"));
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i) {
+            const std::vector<float>& poly = parsed->cut[std::size_t(j * 4 + i)];
+            INFO("frame " << i << ", " << j);
+            REQUIRE(poly.size() >= 6);
+            CHECK(poly.size() / 2 <= 8);
+            // every opaque pixel centre of the frame is inside the polygon (convex, either winding)
+            const std::size_t n = poly.size() / 2;
+            long outside = 0, opaque = 0;
+            for (int y = 0; y < 32; ++y)
+                for (int x = 0; x < 32; ++x) {
+                    if (get(albedo, i * 32 + x, j * 32 + y).a < 128) continue;
+                    ++opaque;
+                    const float u = (float(x) + 0.5f) / 32.0f, v = (float(y) + 0.5f) / 32.0f;
+                    bool neg = false, pos = false;
+                    for (std::size_t k = 0; k < n; ++k) {
+                        const float ax = poly[k * 2], ay = poly[k * 2 + 1], bx = poly[((k + 1) % n) * 2],
+                                    by = poly[((k + 1) % n) * 2 + 1];
+                        const float c = (bx - ax) * (v - ay) - (by - ay) * (u - ax);
+                        if (c < -1e-4f) neg = true;
+                        if (c > 1e-4f) pos = true;
+                    }
+                    if (neg && pos) ++outside;
+                }
+            CHECK(opaque > 0);
+            CHECK(outside == 0);
+        }
+    // determinism: the same bytes again
+    const std::string j1 = read_all(p.file("assets/models/ball.impostor.json"));
+    p.ok("model.bake_impostor", {{"model", "assets/models/ball.glb"}, {"views", 4}, {"resolution", 128}});
+    CHECK(read_all(p.file("assets/models/ball.impostor.json")) == j1);
+    // another budget: fewer vertices
+    p.ok("model.bake_impostor",
+         {{"model", "assets/models/ball.glb"}, {"views", 4}, {"resolution", 128}, {"cutBudget", 4}});
+    auto four =
+        impostor_from_json(parse_json(read_all(p.file("assets/models/ball.impostor.json")), "impostor").value(), "b");
+    REQUIRE(four.ok());
+    CHECK(four->cutBudget == 4);
+    for (const std::vector<float>& poly : four->cut) CHECK(poly.size() / 2 <= 4);
+}
+
+TEST_CASE("model.bake_impostor: cutBudget 0 writes no polygons (the whole quad), and a bad budget says where") {
+    AssetsProject p;
+    make_box(p);
+    const Json r = p.ok("model.bake_impostor",
+                        {{"model", "assets/models/box.glb"}, {"views", 2}, {"resolution", 64}, {"cutBudget", 0}});
+    CHECK(r["cutBudget"] == 0);
+    const Json doc = parse_json(read_all(p.file("assets/models/box.impostor.json")), "impostor").value();
+    CHECK_FALSE(doc.contains("cut"));
+    CHECK_FALSE(doc.contains("cutBudget"));
+    auto parsed = impostor_from_json(doc, "box.impostor.json");
+    REQUIRE(parsed.ok());
+    CHECK(parsed->cut.empty());
+    for (int bad : {1, 3, 33, -1}) {
+        const CommandResult f = p.call("model.bake_impostor", {{"model", "assets/models/box.glb"},
+                                                               {"views", 2},
+                                                               {"resolution", 64},
+                                                               {"cutBudget", bad},
+                                                               {"overwrite", true}});
+        REQUIRE_FALSE(f.ok);
+        CHECK(f.error.dump().find("/cutBudget") != std::string::npos);
+    }
+    const CommandInfo* info = p.registry.info("model.bake_impostor");
+    REQUIRE(info);
+    CHECK(info->inputSchema["properties"]["cutBudget"]["default"] == 8);
 }

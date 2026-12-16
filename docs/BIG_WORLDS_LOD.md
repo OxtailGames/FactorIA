@@ -135,6 +135,12 @@ beforehand: the model drawn from `views` x `views` directions around it.
      (delete them by hand, or bake again with `overwrite`).
    - The bake can be long (`views` x `views` frames): it reports progress (`impostor bake: row N of M`) and a cancelled command
      stops between frames and writes nothing.
+   - `cutBudget`: vertices of the polygon the bake cuts every frame to (4 to 32, default 8; 0 = none, the card stays a whole quad).
+     The polygon is the convex hull of the frame's pixels with alpha 128 or more (the cut-out of the shader), reduced to the budget
+     by steps that only add area, so it never loses a visible pixel. It is written to `<name>.impostor.json` as `cutBudget` and
+     `cut`: `views * views` polygons, frame (i, j) at index `j * views + i` (the order of the atlas), each a flat list of `u, v`
+     pairs in 0..1 of the frame with `v` downwards, at most `cutBudget` vertices (an empty list = nothing visible in that frame).
+     A file with no `cut` (baked before the field existed) is read as before and draws the quad.
    - `overwrite`: replaces files at the output paths that this command did not write itself (without it the command refuses).
    - Files, next to the model: `<name>.impostor.json` (the data, `"format": "factoria.impostor/1"`), `<name>.impostor.png` (the
      colour atlas, straight alpha: the transparent part of a frame is the cutout) and `<name>.impostor.normal.png` (model-space
@@ -168,6 +174,17 @@ What is drawn:
   with the pixels and does not get smoother with MSAA. Frames are read with the mip level of the card's footprint, kept inside a
   frame's own pixels by a margin, so a small card does not blend the neighbour's colour. A mirroring scale (a negative `scale`
   component) shows the frame of the mirrored side.
+- The card cut to the silhouette (`cutBudget` above): the renderer draws the card as a polygon instead of a quad, so the GPU does not
+  shade the transparent corners (an 8-vertex polygon of a round tree covers about half of the quad). One polygon serves the whole
+  atlas: the common envelope of the polygons of every frame, grown by the margin of the filtering (a pixel of bilinear reach and
+  half a texel of the coarsest mip the shader reads), by how far the frames' axes can differ from the card's between two
+  neighbouring frames and by a 5 degree roll. The shader and the picture do not change (it still maps the uv by position on the card,
+  with no extra sampler), and the picture is the same as the quad's, to the pixel, where the polygon is used. The card keeps the whole
+  quad where that envelope does not hold: a camera rolled by more than 5 degrees from the horizon, a mirrored entity, a hemi atlas
+  seen from below its horizon, a camera near the vertical (the frames' axes turn from one frame to the next there, so the envelope is
+  made only for the directions below the `maxUp` of `impostor_card_cut`, about 22 degrees of elevation for 9 views of a hemi atlas), an
+  atlas of too few views (the frames of 3 views are 90 degrees apart) or a silhouette that fills the frame (the polygon would save
+  less than 3% of the quad). Cards that use the polygon and cards that use the quad of the same atlas are two batches.
 - Several entities with the same atlas draw as one instanced batch of cards (one draw), whatever the mesh they replace.
 - `renderStats.impostors` counts the cards drawn in the main pass; they are not in `meshes`. `renderer.supports` `impostors` is
   true on every backend that draws them (GL, GLES3 and WebGL2, D3D11, Metal).

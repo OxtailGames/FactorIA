@@ -11,6 +11,7 @@
 #include "assets_internal.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/scene/card_cut.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/impostor.h"
 #include "fa/scene/model_doc.h"
@@ -324,7 +325,7 @@ Json apply_to_scene(const CommandRegistry& registry, const std::string& meshPath
 }
 
 Json bake_impostor_command(const CommandRegistry& registry, const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "", {"model", "views", "resolution", "mode", "apply", "overwrite"});
+    check_arg_keys(kCommand, a, "", {"model", "views", "resolution", "mode", "cutBudget", "apply", "overwrite"});
     const std::string arg = tooling_detail::arg_string(a, "model", true);
     const int views =
         int_arg(a, "views", 8, kImpostorMinViews, kImpostorMaxViews,
@@ -348,6 +349,16 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
                       " pixels for each of the " + std::to_string(views) + " x " + std::to_string(views) +
                       " frames (at least " + std::to_string(kImpostorMinFrame) + " are needed).",
                   "Raise resolution to " + std::to_string(views * kImpostorMinFrame) + " or more, or lower views.");
+    // The silhouette of every frame (M111.4b): 0 draws the whole quad, otherwise the vertices of each frame's polygon.
+    const int cutBudget =
+        int_arg(a, "cutBudget", 8, 0, kImpostorMaxCutBudget,
+                "0 draws every card as the whole quad; 4 to 32 cuts it to the model's silhouette (8 is a good start).");
+    if (cutBudget != 0 && cutBudget < kCardCutMinBudget)
+        arg_error(kCommand, "/cutBudget",
+                  "is " + std::to_string(cutBudget) + ", fewer than the " + std::to_string(kCardCutMinBudget) +
+                      " of a quad.",
+                  "Use 0 for the whole quad, or " + std::to_string(kCardCutMinBudget) + " to " +
+                      std::to_string(kImpostorMaxCutBudget) + " vertices for the silhouette.");
     const bool apply = tooling_detail::arg_bool(a, "apply", false);
     const bool overwrite = tooling_detail::arg_bool(a, "overwrite", false);
 
@@ -514,6 +525,13 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     out.center = sc.center;
     out.radius = float(sc.radius);
     out.source = meshPath;
+    if (cutBudget > 0) {
+        out.cutBudget = cutBudget;
+        for (int j = 0; j < views; ++j)
+            for (int i = 0; i < views; ++i)
+                out.cut.push_back(
+                    impostor_frame_polygon(atlas.albedo.rgba.data(), atlas.size, frameSize, i, j, cutBudget));
+    }
     Json file = impostor_to_json(out);
     file["triangles"] = sc.triangles;
     file["bounds"] = Json::object({{"min", Json::array({lo.x, lo.y, lo.z})}, {"max", Json::array({hi.x, hi.y, hi.z})}});
@@ -535,6 +553,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
                                 {"views", views},
                                 {"frameSize", frameSize},
                                 {"resolution", views * frameSize},
+                                {"cutBudget", cutBudget},
                                 {"radius", std::round(sc.radius * 1000.0) / 1000.0},
                                 {"triangles", sc.triangles}});
     if (apply) result["applied"] = apply_to_scene(registry, meshPath, docPath, jsonRel, warnings);
@@ -569,6 +588,15 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
         "trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. "
         "Same model and arguments give the same files on one build (the bytes can differ between platforms and "
         "compilers). "
+        "`cutBudget` (default 8, 0 or 4 to 32) writes, for every frame, the convex polygon of its visible pixels "
+        "(alpha >= 0.5) "
+        "with at most that many vertices; the renderer then draws every card as one polygon around the model's "
+        "silhouettes "
+        "instead of a whole quad, so it shades fewer transparent pixels (the picture is the same; a card seen with "
+        "roll, "
+        "mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws "
+        "the "
+        "quad). 0 writes none. "
         "Transparent materials are cut out at alpha 0.5. A model of "
         "more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from "
         "a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. "
@@ -578,7 +606,7 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
         "those scene changes but never the three files written (delete them, or bake again). A long bake reports "
         "its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, "
         "albedo, normal, mode, views, "
-        "frameSize, resolution, radius, triangles, applied?, warnings?}.";
+        "frameSize, resolution, cutBudget, radius, triangles, applied?, warnings?}.";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"model"})},
@@ -607,6 +635,16 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
                                       {"default", "octahedral"},
                                       {"description", "octahedral: every direction. hemiOctahedral: only from above (y "
                                                       ">= 0), twice the resolution."}})},
+               {"cutBudget",
+                Json::object(
+                    {{"type", "integer"},
+                     {"minimum", 0},
+                     {"maximum", kImpostorMaxCutBudget},
+                     {"default", 8},
+                     {"description",
+                      "Vertices of the polygon each frame's silhouette is cut to (0 = none, the card is a whole "
+                      "quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer "
+                      "transparent pixels shaded, the same picture."}})},
                {"apply",
                 Json::object(
                     {{"type", "boolean"},
