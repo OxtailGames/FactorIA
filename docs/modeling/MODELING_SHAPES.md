@@ -138,6 +138,7 @@ same fields give the same mesh bit for bit on every platform, and changing one b
 ```
 
 `assets.generate_texture` has the `bark` and `leaf` presets (and `grass`) for those two materials.
+`tree.create` writes such a document, with knobs, textures, a lower level and a trunk collider, and bakes it (docs/MODELING.md, "Trees").
 
 ### What it makes
 

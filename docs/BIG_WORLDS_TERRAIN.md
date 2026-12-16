@@ -364,6 +364,9 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level; `grass.GLB` looks for
   `grass.lod1.glb`); when that file does not exist the mesh stays. There is no cross-fade between the two (the switch is
   one hard step). Instances of the same mesh and LOD are drawn as one instanced draw, like any other meshes.
+  A tree from `tree.create` (docs/MODELING.md, "Trees") fits: put `assets/models/oak.glb` in `meshes` and its far level
+  `oak.lod1.glb` is used beyond `lodDistance`. Foliage draws only that ONE lower level (`.lod2.glb` and the later ones of a
+  chain, and the impostor atlas, are not used by it).
 - `density` keeps the instances whose fixed pseudo-random rank (from the instance index) is below it: the same instances
   stay when you raise or lower it, so nothing flickers.
 - `windStrength` shears the instance sideways in proportion to its height: the base is fixed, the top moves by up to
