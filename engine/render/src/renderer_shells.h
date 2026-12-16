@@ -87,7 +87,7 @@ private:
     std::map<std::pair<const void*, std::uint64_t>, std::unique_ptr<Entry>> entries_;  // by (world, Entity::bits())
     std::uint64_t pruned_ = ~std::uint64_t(0);
     std::unique_ptr<MaterialAsset> material_;
-    gpu::Shader shaders_[3]{};
+    gpu::Shader shaders_[6]{};  // shells, shells_skin, shadow, shadow_skin, prepass, prepass_skin
     gpu::Device* device_ = nullptr;
     int matState_ = 0;  // 0 = not tried, 1 = built, -1 = failed (said once)
     int lastLayers_ = 0;
