@@ -1172,6 +1172,7 @@
     "Sprite.anchor": "0.1.0",
     "Sprite.blend": "0.1.0",
     "Sprite.color": "0.1.0",
+    "Sprite.cutBudget": "unreleased",
     "Sprite.flipX": "0.1.0",
     "Sprite.flipY": "0.1.0",
     "Sprite.instances": "0.32.0",

@@ -214,6 +214,8 @@ struct Sprite {
         0;  // 0 = the sprite's one quad; N > 0 = N quads in ONE draw, placed by the material's vertex() from its compute buffers
     float reactive =
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
+    std::int32_t cutBudget =
+        0;  // M111: 0 = the sprite's quad; N >= 4 = a polygon of up to N vertices around the picture's opaque pixels (docs/rendering/RENDERING_PASSES.md, "Sprites cut to the silhouette")
 };
 
 // How a Billboard turns toward the camera (Billboard.mode).

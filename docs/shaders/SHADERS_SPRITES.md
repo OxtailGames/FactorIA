@@ -278,7 +278,8 @@ dissolve and the burn is the same every frame and practically the same on every 
   on what it left in `s.color`, before the item's `flash`, the multiply conversion and the fog. A material needs no change.
 - **What grows.** The outer effects (outline, glow, shadow) need room around the picture: a plain sprite rectangle grows by their reach
   (the quad only, the `Sprite.size` and the collider are untouched). A 9-slice sprite (`slice`), a mesh sprite (`meshColumns`), a skinned
-  sprite, a sprite drawn from buffers (`instances`) and the tiles of a `Tilemap` keep their quad, so their outline, glow and shadow are
+  sprite, a sprite drawn from buffers (`instances`) and the tiles of a `Tilemap` keep their quad (a sprite with an effect also keeps
+  the quad when it has `cutBudget`, docs/rendering/RENDERING_PASSES.md "Sprites cut to the silhouette"), so their outline, glow and shadow are
   clipped at its edge: the other effects work as everywhere.
 - **Tilemap.** The effects work per tile (the whole map shares the values), never past the tile's own edge.
 - **Distortions.** Glitch, colour split, wave, wobble, wind and pixelate move where the picture is read, and everything after them follows:
