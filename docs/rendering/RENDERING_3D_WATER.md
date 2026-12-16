@@ -133,7 +133,8 @@ limits, docs/UPSCALING.md):
 
 ## The ocean
 
-A `Water` of shape `ocean` has no edge: it is drawn from under the camera to the camera's far plane (`Camera.farPlane`, at most 100 km), at the height
+A `Water` of shape `ocean` has no edge: it is drawn from under the camera to the camera's far plane (`Camera.farPlane`, at most 100 km: with a farther plane the nodes stop at 100 km, and the haze, measured along the
+view axis, can leave a thin arc of the edge in the corners of a wide view seen from high up), at the height
 of its entity (the entity's x, z, turn and scale do not matter). The renderer picks the squares ("nodes") that cover the water every frame
 (`engine/render/src/ocean_lod.h`, the same idea as the terrain's level of detail):
 
@@ -218,7 +219,8 @@ gives there.
 The waves are defined at the ABSOLUTE position (`World::origin()` plus the local one, docs/BIG_WORLDS.md): the CPU (`water.sample`) and the draw
 both add the origin to the phases, in double, so when the floating origin rebases the world the surface keeps its pattern: the same point of the
 world has the same height before and after, and nothing jumps. The surface's own position is still a float in world metres: far away the vertices step by the float's spacing at that distance
-(1 cm at 100 km).
+(1 cm at 100 km). An ocean is not drawn while the camera is more than 1000 km from the local origin on any axis (or its level is): turn the
+floating origin on for a world that big.
 
 ## Ripples
 

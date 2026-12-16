@@ -161,6 +161,8 @@ TEST_CASE("ocean lod: a node covers more of the water as the camera is farther f
     // a camera nowhere (not finite, or far from the origin) selects nothing
     CHECK(select({std::nanf(""), 5, 0}, 0.0f, 100.0f).nodes.empty());
     CHECK(select({3.0e7f, 5, 0}, 0.0f, 100.0f).nodes.empty());
+    CHECK(select({2.0e6f, 5, 0}, 0.0f, 100.0f).nodes.empty());  // past 1000 km (kLimit)
+    CHECK_FALSE(select({5.0e5f, 5, 0}, 0.0f, 100.0f).nodes.empty());
 }
 
 TEST_CASE(

@@ -528,7 +528,7 @@ bool WaterRenderer::build_ribbon(gpu::Device& device, Ribbon& r, const World& wo
     for (int c = 0; same && c < 3; ++c)
         for (int row = 0; same && row < 3; ++row) {
             const float was = r.turn[c * 3 + row];
-            same = std::fabs(m.at(c, row) - was) <= 1e-4f * std::max(1.0f, std::fabs(was));
+            same = !(std::fabs(m.at(c, row) - was) > 1e-4f * std::max(1.0f, std::fabs(was)));  // a NaN matrix keeps its ribbon
         }
     if (same) return true;
 

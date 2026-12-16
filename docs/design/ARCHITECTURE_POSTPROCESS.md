@@ -38,7 +38,8 @@ display output.
   (`fa/scene/postprocess.h`) is flat: the meta fields `enabled`, `shape` (`global`, `box`, `circle`, `sphere`), `size`,
   `blendDistance`, `priority`, `weight`, then for each effect `<effect>Enabled` and its parameters (`bloomIntensity`,
   `tonemapMode`, ...). A field belongs to the effect whose name its own starts with (`post_field_effect`), so the resolver blends a
-  parameter added later without being edited. Everything is off by default. On a Camera it is that camera's own stack; on any other
+  parameter added later without being edited. Everything is off by default except `underwaterEnabled` (the view from under a `Water`
+  is drawn with no PostProcess at all; `false` turns it off). On a Camera it is that camera's own stack; on any other
   entity it is a volume.
 - **Effect order, one list.** `kPostEffectOrder` (and `enum PostEffect`, same order) is the order the passes run, HDR effects first,
   display effects after the tonemap: `ssao`, `ssr`, `fog`, `sunShafts`, `underwater`, `exposure`, `temporalAA`, `depthOfField`, `motionBlur`, `radialBlur`,
@@ -48,14 +49,18 @@ display output.
 - **The CPU resolve, in `engine/render` (`src/postprocess_resolve.h`).** `resolve_post_stack(world, camera)` returns the one
   `PostStack` of a frame: `fx` (a PostProcess whose values are already blended), `mask` (bit i = effect `PostEffect(i)` runs),
   `sources` (how many components contributed). `build_camera` fills `CameraInfo::postStack`; the passes of the last job read it (`make_post_plan`, `src/postprocess.h`). It is pure CPU and
-  deterministic: it starts from the neutral stack (`postprocess_neutral()`, every effect off at its identity values), applies the
+  deterministic: it starts from the neutral stack (`postprocess_neutral()`, every effect off at its identity values, `underwater` too), applies the
   camera's own PostProcess, then the enabled volumes active in the hierarchy in ascending `priority`, equal priorities by entity id
   (so the last id wins), each with strength `weight * influence`. The influence is 1 inside the shape and falls linearly to 0 over
   `blendDistance` outside it (box: half extents `size * scale / 2` in the entity's rotated frame; circle: radius `size.x`; sphere:
   radius `size.x`; scale by the largest axis; a 2D camera tests x and y only). A component switching an effect on that the stack has
   off first sets it to the neutral values, so it fades in; numbers, vectors and colours are mixed `stack * (1 - s) + value * s`
   (integers rounded); switches, modes, textures, curves and the autofocus entity switch at `s >= 0.5`. A component that leaves an
-  effect off never switches it off. A world without a PostProcess costs one count.
+  effect off never switches it off. A world without a PostProcess costs one count. The underwater view is the one exception: a
+  camera with no PostProcess of its own sees it unless every volume that reaches it says `underwaterEnabled` false, and the
+  camera's own `underwaterEnabled` has the last word over the volumes; `build_camera` drops a stack that holds only the default
+  `underwater` (the pass reads its defaults then), so `postprocess.get {resolved:true}` of a camera with no PostProcess lists it off
+  although the view draws.
 - **What the GPU can do, `Renderer::supports(name)` and the `render.supports` command (`src/render_features.h`).** One table of
   named features: the GPU capabilities `floatTargets` (RGBA16F renders, blends and filters), `r11g11b10`, `sampledDepth`,
   `computeShaders`, `float32Targets` (R32F and RGBA32F render and sample: the shadow atlas of M73.2); the engine features `linearColor` and `hdrOutput`; the 21 lighting rows of M73 (`clusteredLights` ... `transmission`, planned "M73" until their package lands, `clusteredLights` landed with M73.1a: docs/design/ARCHITECTURE_RENDERING_LIGHTING.md); and one per effect (the names above). Each row says the
