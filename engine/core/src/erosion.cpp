@@ -482,10 +482,19 @@ void random_direction(Rng& rng, float& dx, float& dy) {
 }  // namespace
 
 Result<ErosionResult> erode_hydraulic(const HeightfieldView& field, const HydraulicErosionParams& params,
-                                      const ErosionMasks& masks) {
+                                      const ErosionMasks& masks, const HydraulicStart& start) {
     if (auto r = validate_hydraulic_params(params); !r) return r.error();
     if (auto r = check_field(field, "erode_hydraulic"); !r) return r.error();
     const int w = field.width, h = field.height;
+    const bool hasStart = start.width != 0 || start.height != 0;
+    if (hasStart && (start.x < 0 || start.y < 0 || start.width <= 0 || start.height <= 0 ||
+                     std::int64_t(start.x) + start.width > w - 1 || std::int64_t(start.y) + start.height > h - 1))
+        return make_error(
+            std::format("erode_hydraulic: the start region x {}, y {}, {} x {} does not lie inside the {} x {} "
+                        "heightfield",
+                        start.x, start.y, start.width, start.height, w, h),
+            "Droplets start at positions from x to x + width and y to y + height, which must stay within "
+            "0 .. width - 1 and 0 .. height - 1 of the grid; leave the region empty for the whole grid.");
     const std::uint64_t cells = std::uint64_t(w) * std::uint64_t(h);
     struct NamedMask {
         const char* name;
@@ -545,7 +554,14 @@ Result<ErosionResult> erode_hydraulic(const HeightfieldView& field, const Hydrau
     };
 
     for (std::int64_t d = 0; d < params.droplets; ++d) {
-        float px = rng.next_float() * maxX, py = rng.next_float() * maxY;
+        float px, py;
+        if (hasStart) {
+            px = float(start.x) + rng.next_float() * float(start.width);
+            py = float(start.y) + rng.next_float() * float(start.height);
+        } else {
+            px = rng.next_float() * maxX;
+            py = rng.next_float() * maxY;
+        }
         float dx = 0.0f, dy = 0.0f, speed = 1.0f, water = 1.0f, sediment = 0.0f;
         bool dropped = false;
         for (int life = 0; life < params.maxLifetime; ++life) {

@@ -4,14 +4,14 @@ Paint a small grayscale picture of a continent, an island or a valley and get a 
 detail a painting cannot hold, rivers that run downhill from the rain, lakes in the basins, dry land behind the mountains, a
 map of biomes that paints the terrain layers and sets the scatter rules, and a 2D overworld `Tilemap` from the same picture.
 This page is the shared reference of the milestone: the two documents (`*.worldmap.json` and `*.biomes.json`), the grid
-conventions every algorithm follows, and the commands. The documents and the algorithms' interface are real; the commands are
+conventions every algorithm follows, and the commands. The documents and the algorithms are real; the commands are
 marked where a later package of the milestone adds them.
 
 | Part | What it is | State |
 |---|---|---|
 | [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document, parser, `worldmap.create` and validation built |
 | [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document, parser, `biomes.create` and validation built |
-| [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | interface built; the algorithms themselves arrive in this milestone |
+| [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | built (pure functions on grids, `fa/core/world_map.h`) |
 | [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `tilemap.from_map`, `biomes.create` and `worldmap.create` built; `terrain.from_map` coming in this milestone |
 | The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
 
@@ -116,20 +116,52 @@ worker thread. Every grid is a `WorldGrid {w, h, cellSize, v}`: `v[row * w + col
 | Function | What it does |
 |---|---|
 | `WorldGrid::sample(u, v)` | bilinear lookup, `u` and `v` from 0 to 1 over the whole grid (clamped at the edges) |
-| `refine_detail(base, params, samples)` | the painted map (0 to 1) becomes a heightfield in metres: the painting stays as the low frequency, noise and erosion add the high frequency |
-| `refine_detail_tile(base, params, samples, rect)` | the same result for one rectangle, bit for bit, computed with a halo: the editor rebuilds only the tiles a stroke touched |
-| `flow_accumulation(heights, rainfall)` | priority-flood and D8: per cell, the fraction of all the rain of the map that drains through it |
-| `trace_rivers(heights, flow, params)` | the cells above `riverThreshold` joined into polylines from source to mouth, ordered by flow |
-| `fill_basins(heights, params)` | the basins that hold water: a surface level and the cells |
-| `rain_shadow(heights, rainfall, params)` | the moisture: the rainfall, dried behind mountains along the wind |
-| `classify_biomes(heights, moisture, params, rules)` | a biome id per cell, first match wins |
+| `refine_detail(base, params, samples)` | the painted map (0 to 1) becomes a heightfield in metres: the painting (bilinear, x `heightScale`) stays as the low frequency; seeded noise (`params.noise`, scaled by `detailAmplitude` x `heightScale`) and hydraulic + thermal erosion add the high frequency. Heights never go below 0 |
+| `refine_detail_tile(base, params, samples, rect)` | the same result for any rectangle of the refined grid, bit for bit (below) |
+| `refine_detail_affected_tiles(params, samples, baseW, baseH, changedPixels)` | the tiles of the refined grid that a change of some painted pixels can alter: the bilinear footprint of the pixels plus the halo. Each rect is valid for `refine_detail_tile` |
+| `refine_detail_halo(params)` | the samples around a tile that its result depends on: `3 x thermal.iterations`, plus `maxLifetime + radius + 2` when there are droplets; 0 with `erode` off |
+| `flow_accumulation(heights, rainfall)` | priority-flood (depressions are filled with a tiny epsilon slope, ties broken by cell index), then D8 accumulation of the rainfall (bilinear, 0.5 without one): per cell, the fraction of all the rain of the map that drains through it. Edge cells are outlets |
+| `trace_rivers(heights, flow, params)` | the cells with `flow >= riverThreshold` that are above the sea and outside a lake become polylines in sample units, from source to the sea, the map edge or a lake. A tributary ends on the larger river it joins (the confluence point is kept by both paths). Points are cell centres smoothed by two 1-2-1 passes. Ordered by flow, largest first; each path carries its flow |
+| `fill_basins(heights, params)` | the basins that hold water: a surface level (the exact spill level) and the cells below it. Basins under `seaLevel`, with fewer than `lakeMinCells` cells or shallower than `lakeMinDepth` metres are dropped. Largest first |
+| `rain_shadow(heights, rainfall, params)` | the moisture: the rainfall dried behind mountains. Per cell the air that comes along `windDirection` is looked at over `rainShadowRange` of the map; the highest rise upwind (damped with the distance) dries it by `rainShadowStrength`. Result clamped to 0..1; strength 0 gives the rainfall itself |
+| `classify_biomes(heights, moisture, params, rules)` | a biome id per cell, first match wins. Height (as a fraction of `heightScale`) and moisture are clamped to 0..1 first, so a cell above the map's top still gets the top biome and one under 0 the bottom biome |
 
 Units: painted grids are 0 to 1; refined heights are metres; moisture is 0 to 1; latitude runs from `latitudeMax` at row 0 to
 `latitudeMin` at the last row. The functions are deterministic: float arithmetic with no contraction, `fa/core/det_math.h`, a
-seeded PCG stream, no clock; the same input gives the same bits on every thread count and platform. Work counts are checked
-before memory is allocated. The whole-map detail is **defined** as the composition of its tiles (128 samples each, computed with
-a halo that covers the noise, the thermal iterations and the droplets' reach), which is what makes a repainted stroke rebuild
-only its tiles and still equal a full rebuild.
+seeded PCG stream, no clock; the same input gives the same bits on every thread count and platform (the tests run each
+algorithm with no pool, an inline pool and 1 and 4 threads and compare hashes). Work counts are checked before memory is
+allocated, with teaching errors that name the cap.
+
+### The tile contract
+
+The whole-map detail is **defined** as the composition of its tiles, so a repainted stroke rebuilds only its tiles and still
+equals a full rebuild.
+
+- The refined grid is cut into tiles of `kWorldMapTile` (128) cells; the last tile of a side also owns the final sample line.
+- The noise is a function of the sample's position alone. Erosion of one tile uses only the tile's own window (the tile
+  grown by the halo) and a seed derived from the tile index, so the tile order never matters. The droplets of a tile start
+  inside the tile (`HydraulicStart` in `fa/core/erosion.h`) and the change they make to the window is added to the result; the
+  thermal erosion then runs over the region grown by `3 x iterations`. The droplet count of a tile is `droplets x its area /
+  1024^2` (at least 1).
+- `refine_detail_tile` accepts any rectangle: it is expanded to the tiles that cover it, each is computed whole, and the
+  result is cropped. A rectangle that is not aligned to the tiles therefore costs the work of its covering tiles and still
+  matches `refine_detail` bit for bit. The tests rebuild interior, edge, corner and unaligned rectangles alone and compare bits.
+- To rebuild after a stroke, pass the painted pixels it changed to `refine_detail_affected_tiles` and call
+  `refine_detail_tile` on each returned rect.
+
+### Cost and whole-map functions
+
+`refine_detail` costs the noise fill (one `sample_noise_2d` per sample, with the warp octaves), the droplets (about `droplets`
+per 1024 x 1024 samples, each up to `maxLifetime` steps) and the thermal passes; the three are checked against the caps of
+`fill_noise` and the erosion before anything is allocated, and the sizes are bounded by `kMaxWorldGridSamples`. The work runs
+on the job system by tile and rows; the result does not depend on the thread count.
+
+`flow_accumulation`, `rain_shadow`, `trace_rivers` and `fill_basins` are whole-map functions: they have no tile variant (a
+change anywhere can move a river across the map). They cost about one priority-flood (O(n log n)) and 17 bytes per sample for
+the flow; `rain_shadow` works on a grid of at most 256 x 256 block means. A caller that rebuilds often (the editor while
+painting) can run them on a lower-resolution grid, since `classify_biomes` accepts any size, and run them on the full
+grid when the stroke ends. `refine_detail`'s base grid is validated whole on every call (a finite-value scan of the painted
+map, small next to the refine itself), also for a single tile.
 
 ## The sculpt layer
 

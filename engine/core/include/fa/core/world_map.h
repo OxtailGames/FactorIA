@@ -4,10 +4,10 @@
 // biome id per cell. Nothing here touches a World, a file or a command: every function takes grids and returns grids, so the
 // editor can run them on a worker thread and the commands can run them in a test.
 //
-// STATUS. This header is the shared interface of the milestone. `WorldGrid` (sampling, validation), the parameter
-// validation, `classify_biomes`, `latitude_of_row` and the sculpt helpers are complete; `refine_detail`,
-// `refine_detail_tile`, `flow_accumulation`, `trace_rivers`, `fill_basins` and `rain_shadow` are deterministic placeholders
-// (documented in world_map.cpp as "filled by M112 P1") with the final signatures and contracts below.
+// WHOLE MAP OR TILES. `refine_detail` has a tile variant (below); `flow_accumulation`, `trace_rivers`, `fill_basins` and
+// `rain_shadow` are WHOLE-MAP functions: water and wind cross every tile, so they have no tile variant. A caller that
+// rebuilds often (the editor panel while painting) runs them on a lower-resolution grid (a 257 x 257 refine of the same
+// painting): `classify_biomes` takes any size, as long as heights and moisture have the same one.
 //
 // ORIENTATION, stated once. Row 0 of every grid is the -Z edge of the terrain, which is the TOP edge of the painted image and
 // the NORTH edge of the world (north is -Z, east is +X, as for the sun of the time of day). Column 0 is the -X (west) edge.
@@ -30,10 +30,13 @@
 // or the clock. The same input gives the same bits on every thread count and platform. Work is counted in 64 bits and checked
 // before memory is allocated (wasm32 safe); a result never depends on the speed of the machine.
 //
-// TILES. `refine_detail` is DEFINED as the composition of `refine_detail_tile` over a grid of tiles of kWorldMapTile
-// samples, each computed with a halo of `refine_detail_halo` samples. So rebuilding one rectangle with
-// `refine_detail_tile` gives, bit for bit, the samples the whole-map call gives for that rectangle: the editor can repaint a
-// stroke and rebuild only the tiles it touches.
+// TILES. The refined map is made of tiles of kWorldMapTile cells (the last one of a row also owns the final sample line).
+// Each tile throws its own droplets (a seed derived from the world seed and the tile's column and row, a droplet count
+// from its area) on the pre-erosion heights of its window, and what they did is added to the heights of every sample the
+// window holds; the thermal erosion then runs on the sum. So `refine_detail_tile` returns, bit for bit, the samples the
+// whole-map call gives for ANY rectangle (aligned to the tiles or not): internally it computes the tiles whose droplets
+// reach the rectangle, each whole, with its own seed and droplet count, and crops the result. The editor repaints a stroke
+// and rebuilds the tiles `refine_detail_affected_tiles` names.
 #pragma once
 
 #include <cstdint>
@@ -50,9 +53,9 @@
 namespace fa {
 
 inline constexpr int kWorldMapTile = 128;  // samples per side of the tiles refine_detail is made of
-inline constexpr int kMaxBiomes = 255;     // a biome id fits a byte and 255 is "no biome" in a BiomeGrid
+inline constexpr int kMaxBiomes = 255;     // a biome id fits a byte; 255 is kNoBiome
 inline constexpr std::uint8_t kNoBiome =
-    255;  // the id of a cell no rule was run on (never produced by classify_biomes)
+    255;  // "no biome": a byte no rule index reaches (classify_biomes never produces it)
 inline constexpr float kDefaultRainfall = 0.5f;         // the rainfall of a map that has none
 inline constexpr std::uint16_t kSculptNeutral = 32768;  // a sculpt PNG sample that changes nothing
 // The most samples of a grid the algorithms accept (the heightfield side cap squared would be a 1 GB grid): 2^26 (8192 x 8192).
@@ -135,8 +138,10 @@ Result<void> validate_world_map_params(const WorldMapParams& params, std::string
 // A grid of one row gives the middle.
 float latitude_of_row(const WorldMapParams& params, int row, int rows);
 
-// The number of samples of halo a tile needs around its rectangle for refine_detail_tile to equal the whole-map result:
-// what the detail noise, the thermal erosion (one sample per iteration) and the droplets' brush reach.
+// How far the erosion of one tile reaches beyond it, in samples: 3 per thermal iteration (one pass reads three samples
+// away) plus what a droplet reaches (maxLifetime + radius + 2) when there are droplets; 0 without erosion. The detail noise
+// needs none (it is a function of the position). Inside, a tile is computed on a window grown by this; use
+// refine_detail_affected_tiles to know which tiles a change touches.
 int refine_detail_halo(const WorldMapParams& params);
 
 // The metres a sculpt PNG sample adds: (sample - kSculptNeutral) * heightScale / 65535. 32768 is 0 (see the document).
@@ -147,15 +152,30 @@ float sculpt_delta_metres(std::uint16_t sample, float heightScale);
 // metres with `params.size` / (samples - 1) metres between samples. The painted map is the low frequency of the result (the
 // bilinear lookup of `base`, times heightScale) and the noise and erosion add the high frequency on top, so a mountain
 // painted here is a mountain in the result. `samples` is 2..kMaxHeightfieldSide (the terrain commands use 2^k + 1, 33..4097).
-// Errors, before any work: an invalid `base` or `params`, a `samples` out of range or over kMaxWorldGridSamples, erosion work
-// over the caps of fa/core/erosion.h (counted per tile).
+// The detail is `detailAmplitude` x heightScale x the noise on top of the painted height (heights never go below 0), then the
+// erosion of the tiles (see TILES above). Work and memory: the noise is `samples^2` evaluations (octaves each), the droplets
+// are `hydraulic.droplets` per 1024 x 1024 samples (serial, a few seconds at the default 50000 for 4097 x 4097), the thermal
+// erosion is `samples^2 x iterations` on the jobs system; memory is about 8 bytes a sample, plus 12 for the thermal erosion.
+// The whole `base` is validated on every call (a pass over the small painted map, never over the refined grid).
+// Errors, before any work: an invalid `base` or `params`, a `samples` out of range or over kMaxWorldGridSamples, noise,
+// droplet (kMaxHydraulicSteps, summed over the whole map) or thermal work over the caps.
 Result<WorldGrid> refine_detail(const WorldGrid& base, const WorldMapParams& params, int samples);
 
 // The samples of `rect` of the result of refine_detail(base, params, samples), alone: a grid of rect.w x rect.h samples with
-// the same cellSize. `rect` must lie inside 0..samples (a teaching error otherwise). The computation runs on the rectangle
-// grown by refine_detail_halo(params) and clamped to the grid, so it equals the whole-map result bit for bit. For the
-// editor: a stroke touches a few tiles, and each is rebuilt with this.
+// the same cellSize. `rect` must lie inside 0..samples (a teaching error otherwise) and need not be aligned to the tiles: the
+// tiles that reach it are computed whole (their own halo window, seed and droplet count) and the result is cropped, so it
+// equals the whole-map result bit for bit. The cost is that of the tiles around the rectangle, never of the whole map.
+// Validates `base` and `params` like refine_detail (the caller that rebuilds many tiles pays one pass over the small base
+// for each).
 Result<WorldGrid> refine_detail_tile(const WorldGrid& base, const WorldMapParams& params, int samples, WorldRect rect);
+
+// The tiles of the refined map (rectangles of kWorldMapTile x kWorldMapTile samples, fewer at the last row and column, in
+// row order; each one is a valid `rect` for refine_detail_tile) whose heights can change when the painted pixels `changed`
+// (columns x .. x + w - 1, rows y .. y + h - 1 of a `baseW` x `baseH` painted elevation) change: the samples that read the
+// pixels in their bilinear lookup, then every tile whose droplets reach them (they change the whole window of a tile) and
+// the reach of the thermal erosion. Errors: invalid `params`, `samples` out of range, `changed` empty or outside the map.
+Result<std::vector<WorldRect>> refine_detail_affected_tiles(const WorldMapParams& params, int samples, int baseW,
+                                                            int baseH, WorldRect changed);
 
 // ----------------------------------------------------------------------------------------------------------- water
 // The water a map collects. `rainfall` is a 0..1 grid of any size (it is sampled bilinearly at each height cell) or EMPTY for
@@ -165,6 +185,8 @@ Result<WorldGrid> refine_detail_tile(const WorldGrid& base, const WorldMapParams
 // neighbour of 8 (D8; ties go to the first in the order N, NE, E, SE, S, SW, W, NW); the rain of a cell is added to every cell
 // downstream. The result is, per cell, the fraction (0..1) of ALL the rain of the map that passes through it: it is 1 at a
 // mouth that drains the whole map, and independent of the grid's resolution, so `riverThreshold` means the same at any size.
+// The map edge is the outlet (an edge cell keeps what reaches it). Cost: O(n log n) priority-flood plus O(n), about 17
+// bytes a sample (see world_map.cpp); a result of zeros when the rainfall is all zero.
 Result<WorldGrid> flow_accumulation(const WorldGrid& heights, const WorldGrid& rainfall);
 
 // One river: a polyline of grid positions in SAMPLE units (fractional, (x, y) = (column, row)) from its source downhill to
@@ -178,8 +200,12 @@ struct RiverPath {
 // cells are joined into paths that follow the drainage, starting at each source (a river cell with no river cell upstream)
 // and ending at the sea (heights <= seaLevel x heightScale), at a lake or at the map edge; a tributary ends where it joins
 // the larger river (its last point is a point of that river). Ordered by decreasing `flow`, ties by the position of the
-// source (row, then column), so the order is stable. The polylines are smoothed lightly but never leave the cells of the
-// drainage. `heights` and `flow` must have the same size.
+// source (row, then column), so the order is stable. A path is its cells' centres smoothed by two light 1-2-1 passes (the
+// source, the mouth and the confluences stay on their cell centres), so it stays within about one sample of its cells and
+// consecutive points are about one sample apart. Cells under the sea or in a lake that `fill_basins` returns for the same
+// parameters are not river: a river ends on the first one (its mouth is that cell) and starts again at the lake's outlet.
+// `heights` and `flow` must have the same size. It recomputes the drainage of `heights` (the same as flow_accumulation's)
+// and the lakes. At most 65536 rivers and 2^24 river cells (errors with the fix: raise riverThreshold).
 Result<std::vector<RiverPath>> trace_rivers(const WorldGrid& heights, const WorldGrid& flow,
                                             const WorldMapParams& params);
 
@@ -190,14 +216,19 @@ struct LakeBasin {
 };
 
 // The basins of a heightfield that would hold water: the pits that priority-flood raises, grouped (8-connected) into one
-// basin each, kept when they are at least lakeMinCells large and lakeMinDepth deep and their level is above the sea.
+// basin each (cells of one basin share one level), kept when they are at least lakeMinCells large, at least lakeMinDepth
+// deep (level minus the lowest cell) and their level is above the sea (seaLevel x heightScale). The level is the exact
+// spill level: the lowest height the water can leave the basin over. Edge cells are outlets, never in a basin.
 // Ordered by decreasing cell count, ties by the lowest cell index.
 Result<std::vector<LakeBasin>> fill_basins(const WorldGrid& heights, const WorldMapParams& params);
 
 // The moisture (0..1) of every cell: the rainfall, dried behind mountains. The air moves along `windDirection`; a cell
 // loses moisture in proportion to the height that the terrain gained upwind within `rainShadowRange` of the map side,
 // scaled by `rainShadowStrength` (windward slopes keep their rain, leeward ones lose it). Strength 0 gives the rainfall
-// itself. The result has the size of `heights`.
+// itself. The result has the size of `heights`. The shadow is computed on a grid of at most 256 x 256 block means of
+// `heights` (so detail noise casts none), walking one block at a time upwind for up to rainShadowRange x the map side:
+// the highest rise (upwind height minus this one, weighted 1 at the cell down to 0 at the range) divided by a quarter of
+// heightScale, up to 1, is the shadow; moisture = rainfall x (1 - strength x shadow). Cost about 256^3 steps plus O(n).
 Result<WorldGrid> rain_shadow(const WorldGrid& heights, const WorldGrid& rainfall, const WorldMapParams& params);
 
 // ----------------------------------------------------------------------------------------------------------- biomes
@@ -218,7 +249,9 @@ Result<void> validate_biome_rules(std::span<const BiomeRule> rules, std::string_
 // The biome id of every cell (an index into `rules`), row by row, the size of `heights`. For each cell: height / heightScale,
 // the cell's moisture and |latitude_of_row| are tested against the rules IN ORDER and the FIRST rule that holds wins, so put
 // the specific biomes (snow, beach) before the general ones. A cell no rule matches takes the LAST rule, which is therefore
-// the fallback of the list. `heights` (metres) and `moisture` (0..1) must have the same size. Complete (not a placeholder).
+// the fallback of the list. Refined heights carry detail and the sculpt, so height / heightScale can leave 0..1: it and the
+// moisture are CLAMPED to 0..1 before the rules are tested (a peak above heightScale is the top biome, a sea floor below 0
+// the bottom one). `heights` (metres) and `moisture` must have the same size, any size.
 Result<std::vector<std::uint8_t>> classify_biomes(const WorldGrid& heights, const WorldGrid& moisture,
                                                   const WorldMapParams& params, std::span<const BiomeRule> rules);
 
