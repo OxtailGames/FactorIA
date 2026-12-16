@@ -189,7 +189,7 @@ Result<BuildingLots> building_lots(const SplineCurve& curve, const BuildingLotPa
 
             BuildingLot lot;
             lot.position = Vec3{float(r.cx), sm.position.y, float(r.cz)};
-            lot.yaw = float(det::atan2(zx, zz) * 57.29577951308232);
+            lot.yaw = float(det::atan2(float(zx), float(zz)) * 57.29577951308232);
             lot.width = float(width);
             lot.depth = float(d);
             for (int k = 0; k < 4; ++k) lot.corners[k] = Vec2{float(cx[k]), float(cz[k])};

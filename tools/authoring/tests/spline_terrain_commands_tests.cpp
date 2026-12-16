@@ -45,8 +45,8 @@ struct Project {
         // a bumpy surface so that restoring is not trivially flat
         auto h = heights();
         for (int r = 0; r < 65; ++r)
-            for (int c = 0; c < 65; ++c)
-                h->data[std::size_t(r) * 65 + std::size_t(c)] = std::uint16_t(32768 + (c * 37 + r * 91) % 600);
+            for (int col = 0; col < 65; ++col)
+                h->data[std::size_t(r) * 65 + std::size_t(col)] = std::uint16_t(32768 + (col * 37 + r * 91) % 600);
         h->mark_dirty({0, 0, 64, 64});
         pristine = h->data;
     }

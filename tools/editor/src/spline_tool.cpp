@@ -623,7 +623,9 @@ void Editor::draw_spline_tool_panel() {
     ImGui::SameLine();
     int space = twoD ? 1 : 0;
     ImGui::SetNextItemWidth(80);
-    if (ImGui::Combo("##splinespace", &space, "3D\0002D\0")) {
+    if (ImGui::Combo("##splinespace", &space,
+                     "3D\0"
+                     "2D\0")) {
         std::string err;
         if (edit_command(spline_edit_key(id, "space"), "scene.set_component",
                          field_edit_args(id, "Spline", "space", Json(space == 1 ? "2d" : "3d")), &err)

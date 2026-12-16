@@ -10,6 +10,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "assets_internal.h"
@@ -32,12 +34,12 @@ namespace {
 Json prop(const char* type, const std::string& what) { return Json::object({{"type", type}, {"description", what}}); }
 
 // The document's field and its default, read from the catalog, so the command and the operation never disagree.
-const ModelFieldInfo& building_field(const std::string& key) {
+const ModelFieldInfo& building_field(std::string_view key) {
     for (const ModelOpInfo& op : model_ops())
         if (op.op == "building")
             for (const ModelFieldInfo& f : op.fields)
                 if (f.key == key) return f;
-    fail("internal", "the catalog has no building field '" + key + "'.", "Report this as an engine bug.");
+    fail("internal", "the catalog has no building field '" + std::string(key) + "'.", "Report this as an engine bug.");
 }
 
 double field_default(const std::string& key) {
@@ -742,9 +744,9 @@ Json building_street_command(const std::string& projectDir, const Json& a) {
                 if (!starts_with(name, slug + "_v") && !starts_with(name, slug + "_end_v")) continue;
                 const std::string rel = folder + "/" + name;
                 if (plannedPaths.count(rel)) continue;
-                const auto text = tooling_detail::read_file(it->path());
-                if (!text) continue;
-                auto j = parse_json(*text, rel);
+                const auto docText = tooling_detail::read_file(it->path());
+                if (!docText) continue;
+                auto j = parse_json(*docText, rel);
                 if (!j.ok() || !same_street_owner(street_owner_of(*j), owner)) continue;
                 found.emplace_back(rel, std::move(*j));
             }
