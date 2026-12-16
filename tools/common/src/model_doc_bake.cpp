@@ -296,6 +296,24 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         model_texture_detail::apply_texture(build->data, doc, texture->png);
         for (const std::string& w : texture->warnings) result.warnings.push_back(w);
     }
+    // textureRect (foliage.pack_atlas): the uvs of a material that uses part of an atlas picture are mapped into that part
+    for (const auto& [name, mt] : doc.materialTexturing) {
+        if (!mt.rect || doc.texturing) continue;
+        std::vector<char> done(build->data.vertex_count(), 0);
+        for (const MeshSubmesh& sm : build->data.submeshes) {
+            if (sm.material.name != name) continue;
+            const std::size_t end = std::min<std::size_t>(build->data.indices.size(), std::size_t(sm.start) + sm.count);
+            for (std::size_t i = sm.start; i < end; ++i) {
+                const std::uint32_t v = build->data.indices[i];
+                if (v >= done.size() || done[v]) continue;
+                done[v] = 1;
+                float& u = build->data.uvs[std::size_t(v) * 2];
+                float& w = build->data.uvs[std::size_t(v) * 2 + 1];
+                u = mt.rect->x + u * mt.rect->z;
+                w = mt.rect->y + w * mt.rect->w;
+            }
+        }
+    }
     auto ready = model_game_ready_files(doc, *build, result.output);
     if (!ready.ok()) return make_error(rel + ": " + ready.error().message, ready.error().hint);
     result.gameReady = ready->report;

@@ -393,6 +393,34 @@ instances) and `terrain` (the entity with the `Terrain`; empty = this entity or 
 into ONE `Foliage` entity: it sets its `meshes` to all the meshes of the rule and fills the instances file with their
 indices.
 
+### Foliage atlas
+
+Each leaf or grass picture is a batch of its own: a species with three textures costs three draw calls per mesh and LOD
+level before a single instance is counted. `foliage.pack_atlas {out?, maxSize?, padding?, dryRun?}` puts the pictures of
+every Foliage entity of the scene into ONE atlas, `assets/atlases/<scene file name>_foliage.png` (or `out`), and reports
+what that saves.
+
+- What goes in: the base textures of the materials of `Foliage.meshes` (and of the `<name>.lod1.glb` of each) that have
+  alpha `clip` or `blend`, or `leaf`, `leaves` or `grass` in the texture or material name. Each picture keeps `padding`
+  pixels (default 8) of its own edge repeated around it, so mip levels (the first three at 8) and bilinear filtering never
+  blend a neighbour; the page is the smallest power of two up to `maxSize` (default 2048) that holds them, a whole number
+  of 4x4 blocks.
+- What is refused: a texture that tiles (a uv outside 0..1 in one of its meshes) cannot share a page. It is named in
+  `rejected` with the models it repeats in; so is a picture that cannot be read.
+- Models from a `*.model.json`: the command edits the document. The material's `texture` becomes the atlas and the new
+  material field `textureRect` (`[x, y, w, h]` as fractions of the picture, from its top-left) says which part of it the
+  material uses; `model.bake` maps the material's uvs into that rectangle, in the `.glb` and in its LOD files, and the
+  command bakes it again. A document that fails to bake is put back as it was. A model with a `texturing` section, a
+  triplanar material, a texture set by a knob, or no document at all (an imported `.glb`) is NOT changed: it is listed in
+  `models` as `report_only` with the reason, and counts the same draw calls after as before.
+- Draw calls are counted from the meshes, not from a frame: the (mesh, LOD level, material) batches the foliage renderer
+  makes over every Foliage entity (materials with the same texture and state are one batch). `drawCallsBefore`,
+  `drawCallsAfter` and `saved` are the same on every machine. Materials that share the atlas and the rest of their state
+  (colour, blend, double sidedness...) become one batch; a mesh that already had one texture saves nothing.
+- `dryRun` reports the entries, the models that would change and the counts, and writes nothing.
+- Result: `{atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, drawCallsAfter, saved, dryRun,
+  written}` (`rect` in pixels).
+
 ### Foliage commands
 
 They live in `fa_authoring` (the editor, the CLI and MCP have them; a shipped game does not) and write the instances

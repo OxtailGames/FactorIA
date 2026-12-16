@@ -264,6 +264,7 @@ A material takes the usual `color`, `texture` (a project image, for instance an 
 | `textureOffset` | `[x, y, z]` metres the texture is shifted by. |
 | `sharpness` | 1 (soft) to 16 (almost a hard edge), default 4: how fast the three projections hand over to each other where the surface turns. |
 | `tint` | A colour multiplying the texture and the material colour in the bake. |
+| `textureRect` | Mapping `"uv"`: `[x, y, w, h]`, the part of `texture` (an atlas) the material uses, as fractions of the picture from its top-left. The bake maps the uvs of the material's submeshes into it. `foliage.pack_atlas` writes it. Not used with a `texturing` section. |
 
 A material with no texture bakes its `color`. A triplanar texture has no seams on the model (the projection is in model space) and does not need the surface to be unwrapped well; the atlas only decides where it is stored.
 

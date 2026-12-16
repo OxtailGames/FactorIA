@@ -567,6 +567,25 @@
             ],
             "description": "triplanar: how hard the three projections hand over to each other (1 soft .. 16 almost hard)."
           },
+          "textureRect": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "mapping \"uv\": the part of `texture` (an atlas) this material uses, [x, y, w, h] as fractions of the picture from its top-left. The bake maps the uvs of the material's submeshes into it. foliage.pack_atlas writes it."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "mapping \"uv\": the part of `texture` (an atlas) this material uses, [x, y, w, h] as fractions of the picture from its top-left. The bake maps the uvs of the material's submeshes into it. foliage.pack_atlas writes it."
+          },
           "tint": {
             "anyOf": [
               {

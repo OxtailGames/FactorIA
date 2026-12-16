@@ -6492,6 +6492,25 @@ A Foliage with no file, or a file with nothing in the region, changes nothing (n
 | `entity` | string | yes | Entity id of the Foliage. |
 | `region` | array | no | [minX, minZ, maxX, maxZ] in world metres; omit for all. |
 
+### `foliage.pack_atlas` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved.
+
+Capabilities: read, state, writeProject
+
+Reads every Foliage entity of the scene (its `meshes` and their LOD 1 files, materials and base textures) and packs the textures with alpha clip or blend, or `leaf`/`grass` in the name, into ONE picture, `assets/atlases/<scene>_foliage.png`, with `padding` pixels of edge repeated around each against mip bleeding. A texture that repeats is refused and named in `rejected`. A model baked from a `*.model.json` is edited (material `texture` and `textureRect`) and baked again; an imported .glb is only reported. Draw calls are counted from the meshes (mesh, LOD level, material batches), not from a frame. `dryRun` writes nothing. Result: {atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, drawCallsAfter, saved, dryRun, written, note?}. Details: docs/BIG_WORLDS_TERRAIN.md, "Foliage atlas". Example: foliage.pack_atlas {"dryRun":true}
+
+A model with a document: its `materials.<name>.texture` becomes the atlas and `textureRect` ([x, y, w, h] as fractions of the picture) the part it uses; model.bake maps the uvs into it, in the .glb and its LOD files. Writes the atlas PNG, the model documents (`materials.<name>.texture` and `textureRect`) and, through model.bake, their .glb and LOD files. A document whose bake fails is put back as it was and the command stops with the error (documents done before it stay done). A model with its own `texturing` section, a triplanar material, a texture given by a knob, or a .glb with no document is not changed. Edits no scene field: Foliage.meshes keep their paths, the renderer reloads the changed files. Run `dryRun` first.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | no | Project-relative .png to write. Default assets/atlases/<scene file name>_foliage.png. Replaced if it exists. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `maxSize` | integer | no | Largest side of the atlas page in pixels (2048 is what every phone samples, 4096 what desktops do). Pictures that do not fit are an error. Default 2048. |
+| `padding` | integer | no | Pixels of each picture's own edge repeated around it, against mipmap bleeding. 8 keeps the first three mip levels clean. Default 8. |
+| `dryRun` | boolean | no | Only report the entries, the models that would change and the draw calls: no atlas, document or model is written. Default false. |
+
 ### `foliage.paint` (modifies state)
 
 Since 0.35.0.
