@@ -32,6 +32,8 @@ constexpr std::array kTable = {
     CommandFeature{"spline.connect", Feature::Mesh3D},
     // water.sample asks the Water component, which needs Mesh3D.
     CommandFeature{"water.sample", Feature::Mesh3D},
+    // water.ripple queues a ripple of the 3D water renderer.
+    CommandFeature{"water.ripple", Feature::Mesh3D},
     // The fake platform's controls and the services behind them.
     CommandFeature{"platform.", Feature::PlatformServices},
 };

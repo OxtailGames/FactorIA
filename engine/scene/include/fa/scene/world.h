@@ -72,6 +72,7 @@ class ParticleStore;             // scene/particle_store.h
 class TerrainStore;              // scene/terrain.h
 class Puppet2DStore;             // scene/puppet2d.h
 class WeatherStore;              // scene/weather.h
+class WaterRippleQueue;          // scene/water.h
 class CharacterAppearanceStore;  // scene/character_appearance.h
 
 class World {
@@ -517,6 +518,9 @@ private:
     // update_weather keeps what Weather wrote and published in weather_; clear() empties it.
     friend WeatherStore& weather_store(World& w);
     friend const WeatherStore& weather_store(const World& w);
+    // water.ripple (fa/scene/water.h) queues the ripples a script asks for in waterRipples_; the water renderer takes them each frame; clear() empties it.
+    friend WaterRippleQueue& water_ripple_queue(World& w);
+    friend const WaterRippleQueue& water_ripple_queue(const World& w);
     // update_character_appearance keeps the runtime state of every CharacterAppearance in characterAppearances_; clear() empties it.
     friend CharacterAppearanceStore& character_appearance_store(World& w);
     friend const CharacterAppearanceStore& character_appearance_store(const World& w);
@@ -552,6 +556,7 @@ private:
     std::unique_ptr<ParticleStore> particles_;
     std::unique_ptr<Puppet2DStore> puppets2d_;
     std::unique_ptr<WeatherStore> weather_;
+    std::unique_ptr<WaterRippleQueue> waterRipples_;
     std::unique_ptr<CharacterAppearanceStore> characterAppearances_;
     std::unique_ptr<TerrainStore> terrain_;
     std::set<std::string> warnedSpriteClips_;

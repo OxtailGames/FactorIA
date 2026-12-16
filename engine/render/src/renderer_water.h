@@ -170,7 +170,7 @@ public:
     std::uint64_t ocean_patch_builds() const { return oceanPatchBuilds_; }
     // Nodes of the ocean the last gather() put in `out` (all oceans, all cameras of that call).
     std::size_t ocean_nodes() const { return oceanNodes_; }
-    // The ripples (water_ripples.h): the field of the frame (the first camera's gather steps it once per frame), whether it holds waves the
+    // The ripples (water_ripples.h): the field of the frame (the gather of the first camera that wants ripples steps it once per frame), whether it holds waves the
     // water draws now (the image is uploaded and bound only then) and the image's texels.
     const WaterRippleField& ripple_field() const { return ripples_; }
     bool ripples_active() const { return ripplesOn_; }
@@ -227,7 +227,10 @@ private:
     WaterRippleField ripples_;
     WaterRippleSources rippleSources_;
     WaterCache rippleCache_;
-    std::uint64_t rippleSerial_ = ~std::uint64_t(0);  // the frame the field was stepped in
+    std::uint64_t rippleSerial_ = ~std::uint64_t(0);  // the frame step_ripples last looked at
+    bool rippleStepped_ = false;      // some camera of that frame wanted the ripples: the field was stepped in it
+    bool rippleCamera_ = false;       // the camera being gathered draws ripples (View::ripples)
+    Assets* rippleAssets_ = nullptr;  // the camera's, for the bounds of a Water mesh (rippleCache_.meshBounds)
     bool ripplesOn_ = false;
     int rippleSplashes_ = 0;
 };

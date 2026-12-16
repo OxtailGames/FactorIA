@@ -47,6 +47,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -275,5 +276,49 @@ private:
 // HIGHEST of those below it (the point is in the air over it). Inactive entities and entities being destroyed are ignored. Reads the World
 // only; no renderer. `cache` null = a thread_local one.
 std::optional<WaterSample> water_sample_at(const World& world, Vec3 worldPos, WaterCache* cache = nullptr);
+
+// ---- ripple requests (water.ripple) -----------------------------------------------------------------------------------------
+// A script's request for a ripple on a Water (a stone that lands, a drop, a fish, an oar): VISUAL ONLY, like the ripples bodies leave
+// (docs/rendering/RENDERING_3D_WATER.md, "Ripples"). The command `water.ripple` pushes it here (the World keeps one queue); the water
+// renderer takes the queue empty each frame, at the point where it makes the splashes of the bodies, and pushes the field of the ripples. Nothing
+// reads the queue when nothing is drawn (a headless run, the low graphics preset, a GPU that cannot sample RGBA32F): it keeps the
+// kWaterRippleQueueMax latest requests and the renderer drops the ones older than kWaterRippleMaxAge seconds of the engine clock.
+inline constexpr int kWaterRippleQueueMax = 64;  // requests waiting at once; more are refused (counted by dropped())
+inline constexpr float kWaterRippleMinRadius = 0.1f;  // metres: the range of WaterRippleRequest::radius
+inline constexpr float kWaterRippleMaxRadius = 6.0f;
+inline constexpr double kWaterRippleMaxAge =
+    0.5;  // seconds of World::time a request waits for a renderer before it is dropped
+
+struct WaterRippleRequest {
+    double
+        x = 0.0,
+        z = 0.0;  // ABSOLUTE metres (World::origin() + the local position): the pattern does not move when the origin is rebased
+    float radius = 0.5f;  // metres, kWaterRippleMinRadius..kWaterRippleMaxRadius
+    float strength =
+        0.3f;  // 0..1; 1 is the strongest push a ripple has (a body falling in at about 25 m/s), 0.2 a stone dropped from a few metres
+    Entity water =
+        kNullEntity;  // the Water it was asked for (the renderer ignores it when that Water is gone or has `ripples` off)
+    double time = 0.0;  // World::time when it was asked
+};
+
+class WaterRippleQueue {
+public:
+    // Appends a request; false (and counted in dropped()) when kWaterRippleQueueMax are waiting.
+    bool push(const WaterRippleRequest& request);
+    // Moves the waiting requests out (oldest first) and leaves the queue empty.
+    std::vector<WaterRippleRequest> take();
+    // Drops the requests asked before World::time `time` (a renderer that draws no ripples calls it each frame, so the queue never fills up).
+    void discard_before(double time);
+    void clear();
+    std::size_t size() const;
+    std::uint64_t dropped() const;  // refused since the World was made
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<WaterRippleRequest> requests_;
+    std::uint64_t dropped_ = 0;
+};
+WaterRippleQueue& water_ripple_queue(World& world);
+const WaterRippleQueue& water_ripple_queue(const World& world);
 
 }  // namespace fa

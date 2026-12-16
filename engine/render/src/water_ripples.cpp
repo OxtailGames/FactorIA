@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -10,13 +11,15 @@ namespace fa::render {
 
 namespace {
 
-constexpr float kWaveSpeed = 3.0f;      // m/s: how fast a ripple travels
-constexpr float kDamping = 0.992f;      // the velocity kept per step: a ripple loses about half its height in 1.5 s
-constexpr int kSpongeCells = 10;        // the cells near the border that soak the waves up (no echo from the edge of the region)
-constexpr float kSpongeLoss = 0.35f;    // of the velocity taken in the outermost cell of the sponge
-constexpr float kSleep = 1.0e-4f;       // m: under this the field is flat again
+constexpr float kWaveSpeed = 3.0f;  // m/s: how fast a ripple travels
+constexpr float kDamping = 0.992f;  // the velocity kept per step: a ripple loses about half its height in 1.5 s
+constexpr int kSpongeCells =
+    10;  // the cells near the border that soak the waves up (no echo from the edge of the region)
+constexpr float kSpongeLoss = 0.35f;  // of the velocity taken in the outermost cell of the sponge
+constexpr float kSleep = 1.0e-4f;     // m: under this the field is flat again
 // (c * step / cell)^2, the Courant number of the scheme: well under the 0.5 it needs.
-constexpr float kCourant2 = (kWaveSpeed * float(kRippleStep) / kRippleCellSize) * (kWaveSpeed * float(kRippleStep) / kRippleCellSize);
+constexpr float kCourant2 =
+    (kWaveSpeed * float(kRippleStep) / kRippleCellSize) * (kWaveSpeed * float(kRippleStep) / kRippleCellSize);
 
 constexpr int N = kRippleCells;
 
@@ -37,7 +40,8 @@ void WaterRippleField::clear() {
 void WaterRippleField::follow(double x, double z) {
     if (!std::isfinite(x) || !std::isfinite(z)) return;
     if (h_.empty()) clear();
-    const double cx = x / double(kRippleCellSize), cz = z / double(kRippleCellSize);  // the camera, in cells of the absolute grid
+    const double cx = x / double(kRippleCellSize),
+                 cz = z / double(kRippleCellSize);  // the camera, in cells of the absolute grid
     auto corner = [&](double c) {
         return (long long)std::floor((c - 0.5 * N) / double(kRippleSnapCells) + 0.5) * kRippleSnapCells;
     };
@@ -91,7 +95,8 @@ bool WaterRippleField::splash(double x, double z, float radius, float amount) {
     const double r2 = double(radius) * double(radius);
     for (int zi = z0; zi <= z1; ++zi)
         for (int xi = x0; xi <= x1; ++xi) {
-            const double dx = (double(xi) + 0.5 - fx) * double(kRippleCellSize), dz = (double(zi) + 0.5 - fz) * double(kRippleCellSize);
+            const double dx = (double(xi) + 0.5 - fx) * double(kRippleCellSize),
+                         dz = (double(zi) + 0.5 - fz) * double(kRippleCellSize);
             const double q = (dx * dx + dz * dz) / r2;
             if (q >= 1.0) continue;
             const float w = float((1.0 - q) * (1.0 - q));
@@ -199,7 +204,8 @@ float ripple_splash_amount(float vertical, float horizontal, bool leaving) {
 
 float ripple_wake_amount(float speed, float vertical, double dt) {
     if (!finite_f(speed) || !finite_f(vertical) || !(dt > 0.0)) return 0.0f;
-    const float a = (0.06f * std::min(std::fabs(speed), 12.0f) + 0.03f * std::min(std::fabs(vertical), 10.0f)) * float(std::min(dt, 0.1));
+    const float a = (0.06f * std::min(std::fabs(speed), 12.0f) + 0.03f * std::min(std::fabs(vertical), 10.0f)) *
+                    float(std::min(dt, 0.1));
     return std::clamp(a, 0.0f, kRippleMaxSplash);
 }
 
@@ -252,7 +258,8 @@ BodyShape body_shape(const World& cw, Entity e) {
                 }
                 case ColliderShape3D::Heightfield: return s;  // terrain: it never moves through the water
                 case ColliderShape3D::Convex:
-                case ColliderShape3D::Mesh: break;  // the size of the model is not known here: the entity's scale stands for it
+                case ColliderShape3D::Mesh:
+                    break;  // the size of the model is not known here: the entity's scale stands for it
             }
         }
     }
@@ -275,7 +282,8 @@ int WaterRippleSources::emit(World& world, WaterCache& cache, WaterRippleField& 
     });
     world.each<CharacterController3D>([&](Entity e, CharacterController3D&) { list.push_back(e); });
     std::sort(list.begin(), list.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
-    list.erase(std::unique(list.begin(), list.end(), [](Entity a, Entity b) { return a.bits() == b.bits(); }), list.end());
+    list.erase(std::unique(list.begin(), list.end(), [](Entity a, Entity b) { return a.bits() == b.bits(); }),
+               list.end());
 
     const double half = 0.5 * double(kRippleCells) * double(kRippleCellSize);
     const double cx = field.origin_x() + half, cz = field.origin_z() + half;
@@ -283,9 +291,17 @@ int WaterRippleSources::emit(World& world, WaterCache& cache, WaterRippleField& 
     for (const Entity e : list) {
         if (looked >= kRippleMaxBodies) break;
         if (!cw.alive(e) || cw.pending_destroy(e) || !cw.active_in_hierarchy(e)) continue;
+        {  // the cheap test first (a position, no matrix of the body): far from the region, nothing else of it is looked at
+            const Vec3 at = cw.world_position(e);
+            if (!std::isfinite(at.x + at.y + at.z)) continue;
+            if (std::fabs(origin.x + double(at.x) - cx) > half + kRippleBodyMargin ||
+                std::fabs(origin.z + double(at.z) - cz) > half + kRippleBodyMargin)
+                continue;
+        }
         const BodyShape s = body_shape(cw, e);
         if (!s.ok) continue;
-        const double ax = origin.x + double(s.center.x), ay = origin.y + double(s.center.y), az = origin.z + double(s.center.z);
+        const double ax = origin.x + double(s.center.x), ay = origin.y + double(s.center.y),
+                     az = origin.z + double(s.center.z);
         const double reach = double(s.halfXZ) + 2.0;
         if (std::fabs(ax - cx) > half + reach || std::fabs(az - cz) > half + reach) continue;
         ++looked;
@@ -320,7 +336,9 @@ int WaterRippleSources::emit(World& world, WaterCache& cache, WaterRippleField& 
             const int pieces = int(std::clamp(std::ceil(len / (0.5 * double(radius))), 1.0, 16.0));
             for (int p = 0; p < pieces; ++p) {
                 const double f = (double(p) + 0.5) / double(pieces);
-                if (field.splash(before.x + (ax - before.x) * f, before.z + (az - before.z) * f, radius, amount / float(pieces))) ++made;
+                if (field.splash(before.x + (ax - before.x) * f, before.z + (az - before.z) * f, radius,
+                                 amount / float(pieces)))
+                    ++made;
             }
         }
     }
@@ -330,6 +348,27 @@ int WaterRippleSources::emit(World& world, WaterCache& cache, WaterRippleField& 
             it = seen_.erase(it);
         else
             ++it;
+    }
+    return made;
+}
+
+float ripple_request_amount(float strength) {
+    if (!finite_f(strength)) return 0.0f;
+    return std::clamp(strength, 0.0f, 1.0f) * kRippleMaxSplash;
+}
+
+int apply_ripple_requests(World& world, WaterRippleField& field, double time) {
+    std::vector<WaterRippleRequest> requests = water_ripple_queue(world).take();
+    if (requests.empty() || !field.placed() || !std::isfinite(time)) return 0;
+    const World& cw = world;
+    int made = 0;
+    for (const WaterRippleRequest& r : requests) {
+        if (time - r.time > kWaterRippleMaxAge) continue;  // asked while nothing drew (a headless run): nobody saw it
+        if (!cw.alive(r.water) || cw.pending_destroy(r.water) || !cw.active_in_hierarchy(r.water)) continue;
+        const Water* water = cw.get<Water>(r.water);
+        if (!water || !water->ripples) continue;
+        const float amount = ripple_request_amount(r.strength);
+        if (amount > 0.0f && field.splash(r.x, r.z, r.radius, amount)) ++made;
     }
     return made;
 }
