@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.66](chang
 
 ## Unreleased
 
-- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md.
+- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md. M112 P2: `*.worldmap.json` and `*.biomes.json` are project documents (known to the project and the project graph, checked by `project.validate`), with the commands `biomes.create` and `worldmap.create` (the latter writes a blank 16-bit elevation PNG to paint on when no `elevation` is named); both documents write floats rounded to 4 decimals.
 
 ## 0.67.0
 

@@ -2,6 +2,23 @@
 
 # Commands: scene
 
+## `biomes.create` (modifies state)
+
+Not released yet (on main after 0.67.0).
+
+Write a new biome set file (*.biomes.json) from a preset.
+
+Capabilities: read, writeProject
+
+Creates the document that a *.worldmap.json names in its `biomes` field (docs/BIG_WORLDS_WORLDMAP.md, "The *.biomes.json document"): an ordered list of biomes, each a box of height, moisture and latitude with a terrain layer, a tilemap terrain and scatter rules; the first biome that holds a cell wins and the last is the fallback. `preset` is default (ocean, beach, snow, tundra, rock, desert, rainforest, forest, grassland; no scatter rules, add your own to a copy). The preset is checked with the game's own parser and nothing is written if it fails. It refuses to replace a file unless `overwrite` is true; with `dryRun` it only reports what it would write. Result: {path, preset, biomes, written, dryRun}. Then edit the file with fs.edit and run project.validate. Example: biomes.create {"path":"assets/maps/island.biomes.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The biome set file (.biomes.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["default"] | no | The starting biomes: default. Default "default". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
+
 ## `bones.create` (modifies state)
 
 Since 0.7.0.
@@ -1133,4 +1150,27 @@ Creates the document that Weather.state (or a schedule or pool entry) names (doc
 | `path` | string | yes | The weather state file (.weather.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `preset` | string ["clear","cloudy","rain","storm","snow","fog","sandstorm"] | no | The built-in state whose values the file starts with. Default "rain". |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+
+## `worldmap.create` (modifies state)
+
+Not released yet (on main after 0.67.0).
+
+Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture.
+
+Capabilities: read, writeProject
+
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The world map file (.worldmap.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `elevation` | string | no | Project path of the elevation PNG (white = heightScale metres). Omit to get a blank gentle island written next to the document. |
+| `rainfall` | string | no | Project path of the rainfall PNG (white = wettest). Omit for uniform moisture. |
+| `size` | number | no | Metres of the terrain side, 1 to 1e6. Default 2048. |
+| `heightScale` | number | no | Metres of a white pixel, 0.001 to 1e5. Default 400. |
+| `seed` | integer | no | Seeds the detail noise and the erosion: the same seed and pictures give the same world. Default 0. |
+| `biomes` | string | no | Project path of a *.biomes.json (see biomes.create). Omit for the built-in default set. |
+| `resolution` | integer | no | Pixels per side of the blank elevation picture; only used when `elevation` is omitted. Default 129. |
+| `overwrite` | boolean | no | Replace the document and the blank picture if they exist. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
 

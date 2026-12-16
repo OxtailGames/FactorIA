@@ -1,6 +1,7 @@
 #include "fa/scene/world_map_doc.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <set>
@@ -255,12 +256,12 @@ Json biomes_to_json(const BiomesDoc& doc) {
     for (const BiomeDef& d : doc.biomes) {
         Json b = Json::object();
         b["name"] = d.name;
-        b["minHeight"] = d.minHeight;
-        b["maxHeight"] = d.maxHeight;
-        b["minMoisture"] = d.minMoisture;
-        b["maxMoisture"] = d.maxMoisture;
-        b["minLatitude"] = d.minLatitude;
-        b["maxLatitude"] = d.maxLatitude;
+        b["minHeight"] = to_json(d.minHeight);
+        b["maxHeight"] = to_json(d.maxHeight);
+        b["minMoisture"] = to_json(d.minMoisture);
+        b["maxMoisture"] = to_json(d.maxMoisture);
+        b["minLatitude"] = to_json(d.minLatitude);
+        b["maxLatitude"] = to_json(d.maxLatitude);
         b["layer"] = d.layer;
         b["tilemapTerrain"] = d.tilemapTerrain;
         if (!d.scatter.empty()) b["scatter"] = d.scatter;
@@ -384,11 +385,11 @@ Json worldmap_to_json(const WorldMapDoc& doc) {
     out["elevation"] = doc.elevation;
     if (!doc.rainfall.empty()) out["rainfall"] = doc.rainfall;
     out["seed"] = doc.seed;
-    out["size"] = doc.size;
-    out["heightScale"] = doc.heightScale;
-    out["seaLevel"] = doc.seaLevel;
-    out["latitude"] = Json::array({doc.latitudeMin, doc.latitudeMax});
-    out["windDirection"] = doc.windDirection;
+    out["size"] = to_json(doc.size);
+    out["heightScale"] = to_json(doc.heightScale);
+    out["seaLevel"] = to_json(doc.seaLevel);
+    out["latitude"] = Json::array({to_json(doc.latitudeMin), to_json(doc.latitudeMax)});
+    out["windDirection"] = to_json(doc.windDirection);
     if (!doc.biomes.empty()) out["biomes"] = doc.biomes;
     if (!doc.sculpt.empty()) out["sculpt"] = doc.sculpt;
     return out;

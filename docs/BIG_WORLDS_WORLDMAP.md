@@ -9,10 +9,10 @@ marked where a later package of the milestone adds them.
 
 | Part | What it is | State |
 |---|---|---|
-| [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document and parser built |
-| [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document and parser built |
+| [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document, parser, `worldmap.create` and validation built |
+| [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document, parser, `biomes.create` and validation built |
 | [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | interface built; the algorithms themselves arrive in this milestone |
-| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | coming in this milestone |
+| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | the two `create` commands built; the other two coming in this milestone |
 | The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
 
 ## The pictures
@@ -144,7 +144,7 @@ The World Map panel (coming in this milestone) will write this file when you scu
 |---|---|---|
 | `terrain.from_map` | coming in this milestone | builds a `Terrain3D` from a `*.worldmap.json` (or its fields as arguments): one undo step for the heights and the biome layers, rivers as `Spline` + `Water` entities, lakes, `ScatterRule`s per biome, with counters and `dryRun` |
 | `tilemap.from_map` | coming in this milestone | the same map as a 2D overworld `Tilemap`: a biome per cell, painted with the `tilemapTerrain` of each biome and re-tiled |
-| `biomes.create` | coming in this milestone | writes a `*.biomes.json` with the default set |
-| `worldmap.create` | coming in this milestone | writes a `*.worldmap.json` with the defaults and the paths of the pictures you name |
+| `biomes.create` | built | writes a `*.biomes.json` with the default set (`preset`, `overwrite`, `dryRun`) |
+| `worldmap.create` | built | writes a `*.worldmap.json` with the defaults and the paths of the pictures you name (`elevation`, `rainfall`, `size`, `heightScale`, `seed`, `biomes`); without `elevation` it also writes a blank gentle-island 16-bit PNG (`resolution`, default 129) next to it to paint on. `overwrite` and `dryRun` as for every writer |
 
-Until they land, the documents can be written by hand and read with `load_worldmap` and `load_biomes`.
+`biomes.create` and `worldmap.create` check what they write with the same parsers the game uses. `project.validate` checks both kinds of file (parse errors with the JSON pointer, a picture or biomes file a world map names that is not in the project, a biome `layer` above 7, an elevation or rainfall PNG that is not grayscale as a warning), and the project graph treats a world map as using its pictures and biomes file, so moves and "unused" checks see them. Floats are written rounded to 4 decimals.
