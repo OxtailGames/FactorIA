@@ -14415,6 +14415,11 @@ declare module "factoria" {
      */
     windStiffness: number;
     /**
+     * Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors".
+     * @since unreleased
+     */
+    impostorDistance: number;
+    /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
      */
@@ -16092,7 +16097,7 @@ declare module "factoria" {
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; impostorDistance?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };

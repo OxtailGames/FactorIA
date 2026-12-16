@@ -50,8 +50,8 @@ TEST_CASE("m75 world: every new field and component is reflected with a doc stri
          {"heightmap", "size", "heightScale", "heightOffset", "splatMaps", "layers", "holes", "lodQuality",
           "castShadows", "collision"}},
         {"Foliage",
-         {"meshes", "instances", "density", "windStrength", "windFrequency", "lodDistance", "fadeStart", "fadeEnd",
-          "castShadows"}},
+         {"meshes", "instances", "density", "windStrength", "windFrequency", "lodDistance", "impostorDistance",
+          "fadeStart", "fadeEnd", "castShadows"}},
         {"ScatterRule",
          {"meshes", "density", "minSpacing", "slopeRange", "heightRange", "scaleRange", "alignToNormal", "layerMask",
           "seed", "terrain"}}};
@@ -329,6 +329,44 @@ TEST_CASE("m75 world: settings that do nothing are warnings, not errors") {
     CHECK(has(text, "warning /entities/1/components/MeshRenderer/impostorDistance"));
     CHECK(has(text, "warning /entities/2/components/OcclusionPortal/areaB"));
     CHECK(has(text, "warning /entities/3/components/LodGroup/hlodThreshold"));
+}
+
+TEST_CASE("m111 foliage: impostorDistance is off by default, names the atlas next to each model and is checked") {
+    ensure_builtin_components();
+    CHECK(Foliage{}.impostorDistance == 0.0f);
+    CHECK(foliage_impostor_name("assets/models/pine.glb") == "assets/models/pine.impostor.json");
+    CHECK(foliage_impostor_name("tree.gltf") == "tree.impostor.json");
+    CHECK(foliage_impostor_name("assets/Pine.GLB") == "assets/Pine.impostor.json");
+    CHECK(foliage_impostor_name("cube").empty());
+    CHECK(foliage_impostor_name(".glb").empty());
+    CHECK(foliage_impostor_name("assets/pine.png").empty());
+    Foliage f;  // the defaults: lodDistance 40, fadeStart 80, fadeEnd 100
+    f.meshes = Json::array({"assets/pine.glb"});
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 60.0f;
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 120.0f;  // beyond fadeEnd: never drawn
+    auto problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    CHECK(!problems[0].error);
+    CHECK(problems[0].message.find("fadeEnd") != std::string::npos);
+    f.impostorDistance = 30.0f;  // below lodDistance: the LOD is never used
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].message.find("lodDistance") != std::string::npos);
+    f.impostorDistance = -5.0f;
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].error);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    f.impostorDistance = 60.0f;
+    f.meshes = Json::array({"cube"});  // no model: nothing to bake an impostor of
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].hint.find("model.bake_impostor") != std::string::npos);
+    f.impostorDistance = 0.0f;
+    CHECK(foliage_problems(f).empty());
 }
 
 TEST_CASE("m75 world: screenSize entries of lods are checked against 0..1") {

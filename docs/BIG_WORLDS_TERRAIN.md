@@ -311,7 +311,7 @@ the collider follows `holesVersion` and the heights follow `dirty_since`. A tool
 with no compute shader (`renderer.supports` `foliage` is `true`). Its fields: `meshes` (an array of 1 to 16 primitive
 names or asset paths; every instance stores the index of its mesh in this array), `instances` (the data file; empty =
 none), `density` (0..1, the share drawn), `windStrength` (metres) and `windFrequency` (swings per second),
-`lodDistance`, `fadeStart` and `fadeEnd` (metres; `fadeEnd` above `fadeStart`) and `castShadows`. The Foliage entity's
+`lodDistance`, `impostorDistance`, `fadeStart` and `fadeEnd` (metres; `fadeEnd` above `fadeStart`) and `castShadows`. The Foliage entity's
 own transform moves and rotates all the instances (their positions are local to it); the floating origin works, as for
 any entity.
 
@@ -366,7 +366,22 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   one hard step). Instances of the same mesh and LOD are drawn as one instanced draw, like any other meshes.
   A tree from `tree.create` (docs/MODELING.md, "Trees") fits: put `assets/models/oak.glb` in `meshes` and its far level
   `oak.lod1.glb` is used beyond `lodDistance`. Foliage draws only that ONE lower level (`.lod2.glb` and the later ones of a
-  chain, and the impostor atlas, are not used by it).
+  chain, are not used by it).
+- beyond `impostorDistance` (metres, 0 = off, the default; above `lodDistance`) an instance is drawn as the impostor card of
+  its mesh, the atlas `model.bake_impostor` writes next to the model (docs/BIG_WORLDS_LOD.md, "Impostors"): for
+  `assets/models/oak.glb` the file `assets/models/oak.impostor.json` (`.glb` and `.gltf` meshes only, in any case; a primitive
+  name has none). A mesh whose atlas file does not exist keeps drawing as a mesh, silently; an atlas that cannot be read or
+  does not validate warns once (`Foliage impostor ...`) and the mesh keeps drawing. The cards are the cards of a
+  `MeshRenderer.impostor`: the same shader, atlas views blending, lighting and cut to the silhouette, the instances of one
+  mesh as one instanced draw, `renderStats.impostors` counts them as it counts those of a `MeshRenderer`, and the instances drawn as cards are not in
+  `foliageInstances`. The mesh crosses over to the card inside a band of 10% of the distance (at least 1 m) with the same
+  dither as the fade (8 steps, nothing stored between frames: it depends on the distance only), and `fadeStart` and
+  `fadeEnd` still fade the card out. `impostorDistance` is scaled by the graphics preset's `foliageDistance` like
+  `lodDistance`. A card does NOT sway: it is the plant at rest (the wind of the mesh, CPU shear or the three GPU levels, is
+  not applied), which is the usual cost of a far impostor; give a Foliage with strong wind a distance where the sway is
+  small. Shadows follow `castShadows`, as for a `MeshRenderer.impostor`: with it on, the card casts a card-shaped shadow
+  (the incoming card inside the band, never the outgoing mesh). Cards of a Foliage are not batched with the cards of a
+  `MeshRenderer` of the same atlas (two draws).
 - `density` keeps the instances whose fixed pseudo-random rank (from the instance index) is below it: the same instances
   stay when you raise or lower it, so nothing flickers.
 - `windStrength` shears the instance sideways in proportion to its height: the base is fixed, the top moves by up to

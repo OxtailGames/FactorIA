@@ -261,6 +261,13 @@ bool ImpostorRenderer::ensure_gbuffer(gpu::Device& device) {
 
 bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const MeshRenderer& mr,
                                Entity entity, ImpostorUse& out) {
+    return resolve(device, assets, serial, mr.impostor, entity, "MeshRenderer.impostor",
+                   "The last level of detail keeps being drawn instead.", "or clear MeshRenderer.impostor.", out);
+}
+
+bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const std::string& impostor,
+                               Entity entity, const char* owner, const char* fallback, const char* clearHint,
+                               ImpostorUse& out) {
     device_ = &device;
     if (!material(device) || !quad(device)) return false;
     for (std::size_t k = 0;
@@ -274,20 +281,20 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
     }
     Entry* slot = nullptr;
     std::string key;  // the normalised path, only where an entry is made or read again
-    if (lastEntry_ && lastRaw_ == mr.impostor) {
+    if (lastEntry_ && lastRaw_ == impostor) {
         slot = lastEntry_;
-    } else if (auto it = byRaw_.find(mr.impostor); it != byRaw_.end()) {
+    } else if (auto it = byRaw_.find(impostor); it != byRaw_.end()) {
         slot = it->second;
     } else {
-        key = fs::normalize(mr.impostor);
+        key = fs::normalize(impostor);
         std::unique_ptr<Entry>& owned = entries_[key];
         if (!owned) owned = std::make_unique<Entry>();
         slot = owned.get();
-        byRaw_.emplace(mr.impostor, slot);
+        byRaw_.emplace(impostor, slot);
     }
-    if (lastEntry_ != slot || lastRaw_ != mr.impostor) {
+    if (lastEntry_ != slot || lastRaw_ != impostor) {
         lastEntry_ = slot;
-        lastRaw_ = mr.impostor;
+        lastRaw_ = impostor;
     }
     Entry& en = *slot;
     const std::uint64_t generation = assets.reload_generation();
@@ -297,7 +304,7 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
     const bool retry = en.loaded && !en.ok && (settling || en.settlePending || serial - en.triedAt >= kRetryFrames);
     std::string problem;
     if (!en.loaded || reloaded || retry) {
-        if (key.empty()) key = fs::normalize(mr.impostor);
+        if (key.empty()) key = fs::normalize(impostor);
         en.loaded = true;
         en.ok = false;
         en.reloadSeen = generation;
@@ -357,12 +364,9 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
     if (!en.ok) {
         if (!problem.empty() && problem != en.note) {
             FA_WARN("render",
-                    "MeshRenderer.impostor '{}' (entity {}): {} The last level of detail keeps being drawn instead. "
-                    "Hint: bake it again "
-                    "with model.bake_impostor (its views, resolution and apply arguments write the files and set this "
-                    "field), or "
-                    "clear MeshRenderer.impostor.",
-                    mr.impostor, entity.bits(), problem);
+                    "{} '{}' (entity {}): {} {} Hint: bake it again with model.bake_impostor (it writes the files next "
+                    "to the model), {}",
+                    owner, impostor, entity.bits(), problem, fallback, clearHint);
             en.note = problem;
         }
         return false;

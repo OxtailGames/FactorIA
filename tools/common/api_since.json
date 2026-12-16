@@ -291,6 +291,7 @@
     "Foliage.windStrength": "0.35.0",
     "Foliage.sceneWind": "0.64.0",
     "Foliage.branchWind": "unreleased",
+    "Foliage.impostorDistance": "unreleased",
     "Foliage.leafWind": "unreleased",
     "Foliage.windStiffness": "unreleased",
     "Footprints": "0.64.0",
