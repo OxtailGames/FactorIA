@@ -629,7 +629,12 @@ Path make_path(Vec3 start, Vec3 dir, float length, float r0, float taper, int se
     const float step = length / float(segs);
     for (int k = 0; k < segs; ++k) {
         const float s = (float(k) + 0.5f) / float(segs);
-        if (gw.curl > 0) d = perturb(d, radians(gw.curl * rng.range(0.25f, 1.0f)), rng.next() * kTau);
+        if (gw.curl > 0) {
+            // one draw per statement: the order of the arguments of a call is not fixed, and the tree must not depend on it
+            const float bend = rng.range(0.25f, 1.0f);
+            const float around = rng.next() * kTau;
+            d = perturb(d, radians(gw.curl * bend), around);
+        }
         if (gw.lean != 0) d = normalize(d + gw.leanDir * gw.lean);
         if (gw.gravity != 0) d = normalize(d + Vec3{0, -1, 0} * (gw.gravity * 0.9f / float(segs) * (0.5f + s)));
         if (gw.lightPull > 0) d = normalize(d + Vec3{0, 1, 0} * (gw.lightPull * 0.7f / float(segs) * (0.5f + s)));
@@ -765,8 +770,9 @@ private:
 
     Vec3 leaf_color(Rng& rng) const {
         const float v = rng.range(0.85f, 1.15f);
-        return clamp01({c_.spec.leaf.x * v * rng.range(0.92f, 1.08f), c_.spec.leaf.y * v,
-                        c_.spec.leaf.z * v * rng.range(0.9f, 1.1f)});
+        const float vr = rng.range(0.92f, 1.08f);
+        const float vb = rng.range(0.9f, 1.1f);
+        return clamp01({c_.spec.leaf.x * v * vr, c_.spec.leaf.y * v, c_.spec.leaf.z * v * vb});
     }
 
     // One card (a quad whose attached edge is at `base`, the long axis along `dir`, facing about `face`).
@@ -847,9 +853,13 @@ private:
             Rng lr(child_id(id, 10, std::uint64_t(i)));
             const float t = n == 1 ? 1.0f : 0.25f + 0.75f * float(i + 1) / float(n);
             const Sample sm = sample_path(br, t);
-            Vec3 dir = perturb(sm.tan, radians(lr.range(25, 70)), float(i) * kGolden + lr.next());
+            const float spread = lr.range(25, 70);
+            const float turn = lr.next();
+            Vec3 dir = perturb(sm.tan, radians(spread), float(i) * kGolden + turn);
             dir = normalize(dir + Vec3{0, 0.25f, 0});
-            const Vec3 face = normalize(Vec3{lr.sym() * 0.5f, 1, lr.sym() * 0.5f});
+            const float faceX = lr.sym() * 0.5f;
+            const float faceZ = lr.sym() * 0.5f;
+            const Vec3 face = normalize(Vec3{faceX, 1, faceZ});
             const float size = c_.size * lr.range(0.8f, 1.15f);
             const Vec3 col = leaf_color(lr);
             Vec3 W = normalize(cross(dir, face));
@@ -872,7 +882,9 @@ private:
             Rng rng(cid);
             const float t = 0.55f + 0.45f * (float(j) + rng.range(0.2f, 0.8f)) / float(L.children);
             const Sample sm = sample_path(br, t);
-            const Vec3 dir = perturb(sm.tan, radians(rng.range(30, 60)), float(j) * kGolden + rng.next() * kTau);
+            const float spread = rng.range(30, 60);
+            const float turn = rng.next() * kTau;
+            const Vec3 dir = perturb(sm.tan, radians(spread), float(j) * kGolden + turn);
             const float len = realLen * 0.4f * rng.range(0.85f, 1.0f);
             Grow gw;
             gw.curl = L.curl;
@@ -1020,7 +1032,9 @@ private:
                 half.push_back(wmax * (0.15f + 0.85f * det::sin(kPi * (0.1f + 0.85f * s))));
             }
             half.push_back(0);
-            ribbon(pts, half, {0, 1, 0}, leaf_color(fr), 0.2f, fr.next());
+            const Vec3 col = leaf_color(fr);
+            const float phase = fr.next();
+            ribbon(pts, half, {0, 1, 0}, col, 0.2f, phase);
             ++stats_.leaves;
         }
     }
@@ -1047,7 +1061,9 @@ private:
                 half.push_back(std::max(c_.size * 0.5f * (1.0f - 0.85f * s * s), 0.0005f));
             }
             half.push_back(0);
-            ribbon(pts, half, radial, leaf_color(br), 0.0f, br.next());
+            const Vec3 col = leaf_color(br);
+            const float phase = br.next();
+            ribbon(pts, half, radial, col, 0.0f, phase);
             ++stats_.leaves;
         }
     }
@@ -1083,7 +1099,12 @@ private:
         }
         float top = 0;
         for (const Vec3& p : m_.positions) top = std::max(top, p.y);
+        std::vector<char> isRoot(m_.windData.size(), 0);
+        for (std::size_t t = 0; t < m_.triParts.size(); ++t)
+            if (m_.triParts[t] == kRoots)
+                for (std::size_t c = 0; c < 3; ++c) isRoot[m_.indices[t * 3 + c]] = 1;
         for (std::size_t k = 0; k < m_.windData.size(); ++k) {
+            if (isRoot[k]) continue;
             const float t = top > 0 ? std::clamp(m_.positions[k].y / top, 0.0f, 1.0f) : 0.0f;
             m_.windData[k].x = t * t;
         }
@@ -1112,6 +1133,14 @@ std::vector<ModelIssue> model_tree_problems(const ModelTreeParams& params) {
     if (c.kind == Kind::Grass && c.mode == "none") {
         out.push_back({"/leaves/mode", "a grass tuft is made of blades, so leaves.mode \"none\" leaves nothing to draw",
                        "Use \"cards\" (or leave `leaves` out)."});
+        return out;
+    }
+    if (t.rawLeaves > 1e7) {  // `leaves.count` keeps few of them, but growing the others still takes the time
+        out.push_back({"/leaves/density",
+                       std::format("this tree would grow {} leaves before `leaves.count` keeps some of them, more than "
+                                   "the 10000000 that can be counted",
+                                   saturate(t.rawLeaves)),
+                       "Lower `leaves.density`, or the branch counts of `levels`."});
         return out;
     }
     if (t.leaves > kTreeMaxLeaves) {

@@ -31,8 +31,7 @@ std::size_t triangles_of(const ModelMesh& m, std::uint32_t part) {
 
 bool same_bits(const ModelMesh& a, const ModelMesh& b) {
     auto eq = [](const auto& x, const auto& y) {
-        return x.size() == y.size() &&
-               (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
+        return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
     };
     return eq(a.positions, b.positions) && eq(a.normals, b.normals) && eq(a.uvs, b.uvs) && eq(a.colors, b.colors) &&
            eq(a.windData, b.windData) && a.indices == b.indices && a.triParts == b.triParts;
@@ -54,8 +53,10 @@ void check_clean(const ModelMesh& m) {
     // the triangles face the way their normals say (a few caps and folds may not)
     std::size_t wrong = 0;
     for (std::size_t t = 0; t < m.triangle_count(); ++t) {
-        const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]], c = m.positions[m.indices[t * 3 + 2]];
-        if (dot(cross(b - a, c - a), m.normals[m.indices[t * 3]] + m.normals[m.indices[t * 3 + 1]] + m.normals[m.indices[t * 3 + 2]]) <= 0)
+        const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]],
+                   c = m.positions[m.indices[t * 3 + 2]];
+        if (dot(cross(b - a, c - a),
+                m.normals[m.indices[t * 3]] + m.normals[m.indices[t * 3 + 1]] + m.normals[m.indices[t * 3 + 2]]) <= 0)
             ++wrong;
     }
     CHECK(wrong * 100 <= m.triangle_count());
@@ -73,6 +74,25 @@ TEST_CASE("tree: the same seed gives the same bytes, another seed another tree")
     }
 }
 
+// FNV-1a over the bytes of the positions and the indices: the tree must be the same on every compiler and platform (GCC,
+// Clang and MSVC evaluate the arguments of a call in another order, so a draw of the random stream inside an argument list
+// would change it).
+std::uint64_t golden_hash(const ModelMesh& m) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto feed = [&](const void* data, std::size_t bytes) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    };
+    feed(m.positions.data(), m.positions.size() * sizeof(m.positions[0]));
+    feed(m.indices.data(), m.indices.size() * sizeof(m.indices[0]));
+    return h;
+}
+
+TEST_CASE("tree: golden hashes of an oak and a palm with a fixed seed are the same on every platform") {
+    CHECK(golden_hash(grow("oak", 7).mesh) == 3395625473304824675ull);
+    CHECK(golden_hash(grow("palm", 7).mesh) == 6240471922061361331ull);
+}
+
 TEST_CASE("tree: every preset stays within its triangle budget and reports what it made") {
     struct Budget {
         const char* preset;
@@ -84,7 +104,8 @@ TEST_CASE("tree: every preset stays within its triangle budget and reports what 
         const ModelTreeResult r = grow(b.preset);
         Vec3 lo, hi;
         r.mesh.bounds(lo, hi);
-        MESSAGE(b.preset, ": ", r.mesh.triangle_count(), " triangles, ", r.mesh.vertex_count(), " vertices, box ", lo.x, " ", lo.y, " ", lo.z, " to ", hi.x, " ", hi.y, " ", hi.z);
+        MESSAGE(b.preset, ": ", r.mesh.triangle_count(), " triangles, ", r.mesh.vertex_count(), " vertices, box ", lo.x,
+                " ", lo.y, " ", lo.z, " to ", hi.x, " ", hi.y, " ", hi.z);
         CHECK(r.mesh.triangle_count() > 20);
         CHECK(r.mesh.triangle_count() <= b.maxTriangles);
         CHECK(r.stats.triangles == r.mesh.triangle_count());
@@ -183,8 +204,8 @@ TEST_CASE("tree: bark uvs run along the length and the leaves map the whole text
                 CHECK((uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1));
             }
         }
-    CHECK(vMax > 2);     // metres of trunk over a tile that is as long as it is wide
-    CHECK(uMax >= 1);    // whole turns round the trunk
+    CHECK(vMax > 2);   // metres of trunk over a tile that is as long as it is wide
+    CHECK(uMax >= 1);  // whole turns round the trunk
 }
 
 TEST_CASE("tree: the wind channel follows the convention and can be left out") {
@@ -193,10 +214,19 @@ TEST_CASE("tree: the wind channel follows the convention and can be left out") {
     REQUIRE(m.windData.size() == m.positions.size());
     std::vector<std::size_t> order(m.positions.size());
     for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return m.positions[a].y < m.positions[b].y; });
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return m.positions[a].y < m.positions[b].y; });
+    std::vector<char> isRoot(m.positions.size(), 0);
+    for (std::size_t t = 0; t < m.triangle_count(); ++t)
+        if (m.triParts[t] == 3)
+            for (std::size_t k = 0; k < 3; ++k) isRoot[m.indices[t * 3 + k]] = 1;
     float lastR = 0;
     for (std::size_t k : order) {
         const Vec4 w = m.windData[k];
+        if (isRoot[k]) {  // the roots are under the ground and do not move: all four are 0
+            CHECK((w.x == 0 && w.y == 0 && w.z == 0 && w.w == 0));
+            continue;
+        }
         CHECK((w.x >= 0 && w.x <= 1));
         CHECK((w.y >= 0 && w.y <= 1));
         CHECK((w.z >= 0 && w.z <= 1));
@@ -210,10 +240,16 @@ TEST_CASE("tree: the wind channel follows the convention and can be left out") {
         for (int k = 0; k < 3; ++k) {
             const Vec4 w = m.windData[m.indices[t * 3 + std::size_t(k)]];
             switch (m.triParts[t]) {
-                case 0: trunkG = std::max(trunkG, w.y); woodB = std::max(woodB, w.z); break;
-                case 1: branchG = std::max(branchG, w.y); woodB = std::max(woodB, w.z); break;
+                case 0:
+                    trunkG = std::max(trunkG, w.y);
+                    woodB = std::max(woodB, w.z);
+                    break;
+                case 1:
+                    branchG = std::max(branchG, w.y);
+                    woodB = std::max(woodB, w.z);
+                    break;
                 case 2: leafB = std::max(leafB, w.z); break;
-                default: rootWind = std::max({rootWind, w.y, w.z, w.w}); break;
+                default: rootWind = std::max({rootWind, w.x, w.y, w.z, w.w}); break;
             }
         }
     CHECK(trunkG == 0);     // the trunk only bends with the height
@@ -259,6 +295,12 @@ TEST_CASE("tree: too many leaves or branches are refused with the field to lower
     ModelTreeParams ok = model_tree_op_read(J(R"({"preset":"oak","leaves":{"density":400,"count":2000}})"));
     CHECK(model_tree_problems(ok).empty());
 
+    // a huge density is refused even when `count` would keep few leaves: the grower would still visit them all
+    ModelTreeParams huge = model_tree_op_read(J(R"({"preset":"oak","leaves":{"density":1000000,"count":100}})"));
+    const auto hp = model_tree_problems(huge);
+    REQUIRE(hp.size() == 1);
+    CHECK(hp[0].pointer == "/leaves/density");
+
     // grass with no leaves is nothing
     ModelTreeParams g = model_tree_op_read(J(R"({"preset":"grass","leaves":{"mode":"none"}})"));
     const auto gp = model_tree_problems(g);
@@ -273,7 +315,8 @@ TEST_CASE("tree: in a document the problems carry their pointer and the parts ta
         {"count":20,"children":8}],"leaves":{"density":400}}]})"),
         "t.model.json", &issues);
     bool found = false;
-    for (const ModelIssue& i : issues) found = found || (i.pointer == "/nodes/0/leaves/density" && i.hint.find("density") != std::string::npos);
+    for (const ModelIssue& i : issues)
+        found = found || (i.pointer == "/nodes/0/leaves/density" && i.hint.find("density") != std::string::npos);
     CHECK(found);
 
     issues.clear();
@@ -284,8 +327,8 @@ TEST_CASE("tree: in a document the problems carry their pointer and the parts ta
     for (const ModelIssue& i : issues) cutFound = cutFound || i.pointer == "/nodes/0/leaves/cut/budget";
     CHECK(cutFound);
     issues.clear();
-    (void)parse_model_doc(
-        J(R"({"format":"factoria.model/1","nodes":[{"op":"tree","leaves":{"material":"leef"}}]})"), "t.model.json", &issues);
+    (void)parse_model_doc(J(R"({"format":"factoria.model/1","nodes":[{"op":"tree","leaves":{"material":"leef"}}]})"),
+                          "t.model.json", &issues);
     for (const ModelIssue& i : issues) matFound = matFound || i.pointer == "/nodes/0/leaves/material";
     CHECK(matFound);
 
