@@ -687,6 +687,10 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
     CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
     CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
     CHECK(assets.sprite_cut_count() == before + 1);  // nothing was made again
+    // an entity of a very high index is memoized as well, without a table as long as its index (it was 90 MB at 1 << 20)
+    CHECK(assets.sprite_cut_of(0x7FFFFFFEu, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_of(0x7FFFFFFEu, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_count() == before + 1);
     // another budget and another region are polygons of their own; a region outside the picture is the quad
     const SpriteCutShape* eight = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 8, 1);
     REQUIRE(eight != nullptr);

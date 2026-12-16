@@ -115,6 +115,7 @@ private:
             impostorNames;  // impostorNames: foliage_impostor_name when that file exists
         std::vector<MeshRenderer> mrs;
         std::uint64_t lodCheck = ~std::uint64_t(0);  // Assets::reload_generation() the lodNames were checked at
+        std::uint64_t impostorCheckedAt = 0;  // the frame (view.serial) the missing impostor files were last looked for
         // The wind mask (Foliage.windMask, M111.2c): the picture as read (once per load or rewrite, never per frame) and the wind of every
         // instance of `data` read from it (255 = full), one byte each, in the order of data->items; empty = no mask, full wind everywhere.
         std::string maskFile, maskWarned;

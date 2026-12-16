@@ -4797,7 +4797,7 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     const int windLvl = prog || mbu.active ? 0
                                                            : wind_level(quality.vegetationQuality, rep, p,
                                                                         pd.mat != nullptr, skinned, morphed);
-                    const bool wind = windLvl > 0 && gpu.shadow_wind_ready();
+                    const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
                     u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
                     cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
                                          : gpu.shadow_pipeline(skinned, {}, false, {}, morphed, wind));
@@ -5303,7 +5303,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             const int windLvl = custom || mbu.active ? 0
                                                      : wind_level(quality.vegetationQuality, mi, part,
                                                                   pd0.mat != nullptr, skinned, morphed);
-            const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f);
+            const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             cl.set_pipeline(gpu.prepass_pipeline(
                 pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
@@ -5420,7 +5420,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             // The wind (M111.2b): the plant is where the depth image has it.
             const int windLvl =
                 custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
-            const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready();
+            const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
@@ -6440,9 +6440,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     }
                     const bool morphed = morphBase >= 0;
                     // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
-                    const int windLvl = mbu.active ? 0
-                                                   : wind_level(quality.vegetationQuality, mi, part, pd.mat != nullptr,
-                                                                skinned, morphed);
+                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
+                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow.
+                    const int windLvl =
+                        mbu.active || gpu.wind_failed()
+                            ? 0
+                            : wind_level(quality.vegetationQuality, mi, part, pd.mat != nullptr, skinned, morphed);
                     vu.fa_wind_a[3] = float(windLvl);
                     if (pd.error && mi.material && mi.material->ok &&
                         std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(), mi.material->path) ==

@@ -446,6 +446,19 @@ std::vector<WorldProblem> foliage_problems(const Foliage& f) {
                 "Foliage.impostorDistance " + num(f.impostorDistance) + " is below lodDistance (" + num(f.lodDistance) +
                     "), so the next LOD of the meshes is never drawn: the impostor takes over first",
                 "Make impostorDistance larger than lodDistance, or lodDistance smaller than impostorDistance.");
+    if (f.impostorDistance > 0.0f && f.impostorDistance < f.fadeEnd && std::isfinite(f.impostorDistance)) {
+        // The mesh -> card cross-fade runs from impostorDistance over max(a tenth of it, 1 m); the distance fade (fadeStart..fadeEnd) takes
+        // over where it starts, and cuts the cross-fade short.
+        const float bandEnd = f.impostorDistance + std::max(f.impostorDistance * 0.1f, 1.0f);
+        if (bandEnd > f.fadeStart)
+            problem(out, false, "/impostorDistance",
+                    "Foliage.impostorDistance " + num(f.impostorDistance) + " plus its cross-fade band (" +
+                        num(bandEnd - f.impostorDistance) + " m, up to " + num(bandEnd) + ") reaches past fadeStart (" +
+                        num(f.fadeStart) + "), where the distance fade starts, so the mesh pops into the card",
+                    "Make impostorDistance at most " +
+                        num(std::max(std::min(f.fadeStart / 1.1f, f.fadeStart - 1.0f), 0.0f)) +
+                        " so that its band ends at fadeStart, or raise fadeStart.");
+    }
     if (f.impostorDistance > 0.0f && f.meshes.is_array()) {
         bool any = false;
         for (const Json& m : f.meshes)
@@ -878,15 +891,19 @@ static void register_terrain_components(TypeRegistry& r) {
         .field("pushTag", &Foliage::pushTag,
                "The tag of the entities that push the plants (EntityInfo tags). \"\" (default) = every entity with a "
                "CharacterController3D.")
-        .field("impostorDistance", &Foliage::impostorDistance,
-               "Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for "
-               "`meshes[i]` = \"assets/models/pine.glb\" the atlas `assets/models/pine.impostor.json` that "
-               "`model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh "
-               "without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance "
-               "(at least 1 m) with the same dither as MeshRenderer, and the card then fades out between fadeStart and "
-               "fadeEnd like a mesh. The impostor is a picture of the mesh at rest: it does not sway in the wind. "
-               "Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance "
-               "and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, \"Impostors\".")
+        .field(
+            "impostorDistance", &Foliage::impostorDistance,
+            "Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for "
+            "`meshes[i]` = \"assets/models/pine.glb\" the atlas `assets/models/pine.impostor.json` that "
+            "`model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh "
+            "without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance "
+            "(at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same "
+            "dither as MeshRenderer, and the card then fades out between fadeStart and "
+            "fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the "
+            "distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the "
+            "mesh at rest: it does not sway in the wind. "
+            "Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance "
+            "and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, \"Impostors\".")
         .range(0, 100000)
         .field("lodDistance", &Foliage::lodDistance,
                "Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "

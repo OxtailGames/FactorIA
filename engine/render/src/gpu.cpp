@@ -811,21 +811,26 @@ static_assert(ATTR_mesh_prepass_wind_lod_fa_prev_r0 == ATTR_mesh_prepass_wind_fa
               "prepass_wind_lod has the attributes of prepass_wind");
 
 bool Gpu::shadow_wind_ready() {
-    return morph_variant(shadowWindShader_, nullptr, mesh_shadow_wind_shader_desc, "mesh_shadow_wind", true);
+    const bool ok = morph_variant(shadowWindShader_, nullptr, mesh_shadow_wind_shader_desc, "mesh_shadow_wind", true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
 }
 
 bool Gpu::prepass_wind_ready(bool lod) {
-    if (!prepass_ready()) return false;
-    const bool plain =
-        morph_variant(prepassWindShader_, nullptr, mesh_prepass_wind_shader_desc, "mesh_prepass_wind", true);
-    if (!plain || !lod) return plain;
-    return morph_variant(prepassWindLodShader_, nullptr, mesh_prepass_wind_lod_shader_desc, "mesh_prepass_wind_lod",
-                         true);
+    bool ok = prepass_ready() &&
+              morph_variant(prepassWindShader_, nullptr, mesh_prepass_wind_shader_desc, "mesh_prepass_wind", true);
+    if (ok && lod)
+        ok = morph_variant(prepassWindLodShader_, nullptr, mesh_prepass_wind_lod_shader_desc, "mesh_prepass_wind_lod",
+                           true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
 }
 
 bool Gpu::gbuffer_wind_ready() {
-    if (!gbuffer_ready()) return false;
-    return morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc, "mesh_gbuffer_wind", true);
+    const bool ok = gbuffer_ready() && morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc,
+                                                     "mesh_gbuffer_wind", true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
 }
 
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,

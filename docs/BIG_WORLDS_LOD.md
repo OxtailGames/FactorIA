@@ -189,7 +189,7 @@ What is drawn:
   less than 3% of the quad). Cards that use the polygon and cards that use the quad of the same atlas are two batches.
 - Several entities with the same atlas draw as one instanced batch of cards (one draw), whatever the mesh they replace.
 - `Foliage.impostorDistance` draws the instances of a `Foliage` as these cards beyond that distance, with the atlas found next to
-  each mesh (`<model>.impostor.json`), a dithered cross-fade band and no wind on the card (docs/BIG_WORLDS_TERRAIN.md, "Foliage").
+  each mesh (`<model>.impostor.json`), a dithered cross-fade band (impostorDistance to impostorDistance + max(a tenth of it, 1 m), which should end at `fadeStart`: `factoria validate` warns when it does not, since the distance fade then cuts the cross-fade short and the mesh pops into the card) and no wind on the card (docs/BIG_WORLDS_TERRAIN.md, "Foliage").
 - `renderStats.impostors` counts the cards drawn in the main pass; they are not in `meshes`. `renderer.supports` `impostors` is
   true on every backend that draws them (GL, GLES3 and WebGL2, D3D11, Metal).
 - Cost. A scene with no `impostor` pays one flag per scene, like `lods`. The `render.frame3d` bench (1600 meshes, a Debug `-O1`

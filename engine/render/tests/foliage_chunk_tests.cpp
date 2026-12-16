@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "foliage_chunks.h"
+#include "render_internal.h"
 #include "renderer_foliage.h"
 
 using namespace fa;
@@ -283,4 +284,63 @@ TEST_CASE("foliage lod name: <name>.lod1.<ext> for a model, nothing for a primit
     CHECK(foliage_lod_name("assets/Grass.GLB") == "assets/Grass.lod1.glb");
     CHECK(foliage_lod_name("Tree.GlTf") == "Tree.lod1.gltf");
     CHECK(foliage_lod_name("assets/grass.LOD1.GLB").empty());
+}
+
+// ---- M111 2d: the wind values packed into the 4th row of an instance (render_internal.h) ----
+
+TEST_CASE("wind packing: the frequency, the strength and the stiffness come back as they were set, so the GPU sway "
+          "keeps the CPU "
+          "sway's phase") {
+    float v[6];
+    // Two decimals are exact: 0.35 swings per second was 0.3519 (1.8 % off, the phases of the two sways parted within a minute).
+    for (const float f : {0.05f, 0.35f, 0.5f, 1.0f, 1.37f, 7.77f, 19.99f, 20.0f}) {
+        unpack_instance_wind(pack_instance_wind(0.4f, f, 0.5f, 1.0f, 1.0f, 1.0f), v);
+        CHECK(std::fabs(v[1] - f) < 1e-4f);
+        // the CPU phase of foliage_sway after two minutes against the one the packed frequency gives: well under a hundredth of a swing
+        CHECK(std::fabs(double(v[1]) - double(f)) * 120.0 < 0.01);
+    }
+    // Any frequency is within half a step (0.005 Hz) of what it was, and never outside 0..20.
+    for (int i = 0; i <= 2000; ++i) {
+        const float f = float(i) * 0.01f + 0.0033f;
+        unpack_instance_wind(pack_instance_wind(0.0f, f, 0.0f, 0.0f, 0.0f, 0.0f), v);
+        CHECK(std::fabs(v[1] - std::min(f, 20.0f)) <= 0.0051f);
+    }
+    // The stiffness: 0.5 is half, and every multiple of 0.05 comes back as it went in.
+    unpack_instance_wind(pack_instance_wind(0.0f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f), v);
+    CHECK(v[2] == 0.5f);
+    for (int i = 0; i <= 20; ++i) {
+        unpack_instance_wind(pack_instance_wind(0.0f, 0.5f, float(i) / 20.0f, 0.0f, 0.0f, 0.0f), v);
+        CHECK(std::fabs(v[2] - float(i) / 20.0f) < 1e-6f);
+    }
+    // The others: the strength in centimetres, and the three levels at 1 (the defaults) and at their ends.
+    unpack_instance_wind(pack_instance_wind(0.05f, 0.5f, 0.0f, 1.0f, 1.0f, 1.0f), v);
+    CHECK(std::fabs(v[0] - 0.05f) < 1e-6f);
+    CHECK(v[3] == 1.0f);
+    CHECK(v[4] == 1.0f);
+    CHECK(v[5] == 1.0f);
+    unpack_instance_wind(pack_instance_wind(10.0f, 20.0f, 1.0f, 4.0f, 4.0f, 4.0f), v);
+    CHECK(v[0] == 10.0f);
+    CHECK(v[1] == 20.0f);
+    CHECK(v[2] == 1.0f);
+    CHECK(v[3] == 4.0f);
+    CHECK(v[4] == 4.0f);
+    CHECK(v[5] == 4.0f);
+    // Out of range and NaN: clamped, NaN counts as 0; both packed numbers stay exact integers below 2^24 (a float holds them).
+    const InstanceWind big = pack_instance_wind(99.0f, 99.0f, 9.0f, 99.0f, 99.0f, 99.0f);
+    CHECK(big.a < 16777216.0f);
+    CHECK(big.b < 16777216.0f);
+    unpack_instance_wind(big, v);
+    CHECK(v[0] == 10.0f);
+    CHECK(v[1] == 20.0f);
+    CHECK(v[2] == 1.0f);
+    CHECK(v[3] == 4.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    unpack_instance_wind(pack_instance_wind(nan, nan, nan, nan, -1.0f, nan), v);
+    for (int i = 0; i < 6; ++i) CHECK(v[i] == 0.0f);
+    // the mask (calm) multiplies the strength, the scene wind and the leaves, never the frequency
+    unpack_instance_wind(pack_instance_wind(1.0f, 0.35f, 0.5f, 1.0f, 1.0f, 1.0f, 0.5f), v);
+    CHECK(std::fabs(v[0] - 0.5f) < 1e-6f);
+    CHECK(std::fabs(v[1] - 0.35f) < 1e-6f);
+    CHECK(v[3] == 0.5f);
+    CHECK(v[5] == 0.5f);
 }

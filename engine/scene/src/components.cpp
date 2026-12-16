@@ -2935,7 +2935,7 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .range(0, 4)
         .field("windStiffness", &MeshRenderer::windStiffness,
                "Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = "
-               "all of it, 0.5 = half, 1 = it stays still. Quantized to 32 steps.")
+               "all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU.")
         .range(0, 1)
         .enum_field("lodMode", &MeshRenderer::lodMode, {"distance", "screenSize"},
                     "What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between "
