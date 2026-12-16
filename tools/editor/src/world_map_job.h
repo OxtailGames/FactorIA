@@ -13,7 +13,10 @@
 // to build are the tiles of THIS change plus the ones no result has been applied for yet (a stale result is dropped, never applied, and
 // its tile stays pending), all built from the newest snapshot. So after a burst of strokes the terrain equals a full `refine_detail` of
 // the final painting, whatever the order the results arrived in, and the work of a tile that a newer stroke made obsolete is thrown
-// away. A tile in flight is not interrupted (refine_detail_tile has no stop): its result is dropped when it arrives.
+// away. A tile in flight is not interrupted (refine_detail_tile has no stop): its result is dropped when it arrives. A whole-map
+// rebuild of more than kWholeBandTiles tile rows is built in bands of that many tile rows (full width, refine_detail_tile each, bit for
+// bit the samples of refine_detail) and published as ONE result when the last band is done: a newer change or cancel() ends it before
+// the next band and publishes nothing.
 //
 // ORIENTATION. TerrainHeights row 0 is the -Z edge and the grid is centred on its entity; the world map's origin is the north-west
 // corner. Both are row 0 = north, column 0 = west, so a refined sample (column, row) is the same place on both: only a brush position in
@@ -67,6 +70,9 @@ struct WorldMapPoll {
     std::string error;             // "" or why a result could not be built or applied (its tiles are given up)
 };
 
+// Tile rows in one band of a whole-map rebuild: the worker looks for a newer change or cancel() between two bands.
+inline constexpr int kWholeBandTiles = 4;
+
 class WorldMapJob {
 public:
     WorldMapJob() = default;
@@ -83,7 +89,7 @@ public:
     // The next results belong to a new undo step (call it when a stroke starts). Without it every result joins the newest step.
     void begin_stroke() { stepOpen_ = false; }
 
-    // Rebuilds the whole terrain from `elevation` (one refine_detail on the worker, applied as one result).
+    // Rebuilds the whole terrain from `elevation` (on the worker, applied as one result; in bands on a big terrain, see THREADS).
     Result<void> rebuild_all(const WorldGrid& elevation);
     // Rebuilds the tiles that the painted pixels `changed` of `elevation` (its CURRENT state, which holds the change) can alter:
     // refine_detail_affected_tiles, each rebuilt with refine_detail_tile. Errors: not configured, `changed` empty or outside the map.

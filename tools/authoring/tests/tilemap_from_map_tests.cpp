@@ -199,7 +199,9 @@ TEST_CASE("tilemap.from_map: rainfall, seed, width 1, a negative origin, no terr
     const Json s1 = p.ok("tilemap.from_map", base + R"(,"seed":1,"dryRun":true})");
     const Json s1b = p.ok("tilemap.from_map", base + R"(,"seed":1,"dryRun":true})");
     CHECK(s1["biomes"] == s1b["biomes"]);
-    p.refused("tilemap.from_map", base + R"(,"seed":2147483648})");
+    const std::string bigSeed = p.refused("tilemap.from_map", base + R"(,"seed":2147483648})");
+    CHECK(contains(bigSeed, "/seed"));
+    CHECK(contains(bigSeed, "2147483647"));  // the message names the largest seed
 
     // A region of one cell has no first and last pixel to sit on: 2 is the least, with a hint.
     const std::string one = p.refused("tilemap.from_map", base + R"(,"width":1})");

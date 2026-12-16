@@ -2,6 +2,8 @@
 // the sculpt layer, undo, files, and the tile-by-tile rebuild of a TerrainHeights off the main thread. No window and no Engine: a
 // TerrainHeights alone is enough.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -572,6 +574,207 @@ TEST_CASE("world map job: configure and the rebuild calls refuse what cannot wor
     CHECK(quantize_height(50.0f, {0.0f, 100.0f}) == 32768);
 }
 
+// -------------------------------------------------------------------------------------------- a whole rebuild is built in bands
+namespace {
+
+// A terrain of 5 tile rows (641 samples): two bands, 4 tile rows and the last one. No erosion unless asked: the cancel cases only
+// need the bands, not the work.
+struct BandFixture {
+    static constexpr int kBandSamples = 641;
+    WorldMapModel model = make_model(kBandSamples, 33);
+    WorldMapParams params = model.params();
+    std::shared_ptr<TerrainHeights> heights = TerrainHeights::flat(kBandSamples, 0);
+    HeightMapping mapping = default_height_mapping(params);
+
+    explicit BandFixture(bool erode) { params.erode = erode; }
+    std::vector<std::uint16_t> expected() const {
+        auto g = refine_detail(model.elevation(), params, kBandSamples);
+        REQUIRE(g.ok());
+        std::vector<std::uint16_t> out(g->v.size());
+        for (int y = 0; y < kBandSamples; ++y)
+            for (int x = 0; x < kBandSamples; ++x)
+                out[std::size_t(y) * kBandSamples + std::size_t(x)] = quantize_height(
+                    g->v[std::size_t(y) * kBandSamples + std::size_t(x)] + model.sculpt_metres(x, y, kBandSamples),
+                    mapping);
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE(
+    "world map job: a whole map of more than four tile rows is built in bands and equals refine_detail bit for bit") {
+    BandFixture f(true);  // droplets and thermal erosion on: the halo of a band reaches into its neighbours
+    std::mutex mu;
+    std::vector<WorldRect> bands;
+    WorldMapJob job;
+    WorldMapJob::Hooks hooks;
+    hooks.beforeTile = [&](std::uint64_t, WorldRect r) {
+        std::lock_guard lock(mu);
+        bands.push_back(r);
+    };
+    job.set_hooks(hooks);
+    REQUIRE(job.configure(f.params, BandFixture::kBandSamples, f.mapping).ok());
+    REQUIRE(job.rebuild_all(f.model.elevation()).ok());
+    job.wait_idle();
+    const WorldMapPoll poll = job.poll(*f.heights, f.model);
+    CHECK(poll.error.empty());
+    CHECK(poll.tilesApplied == 1);  // ONE result, as with a single refine_detail
+    CHECK(job.pending_tiles() == 0);
+    {
+        std::lock_guard lock(mu);
+        REQUIRE(bands.size() == 2);
+        CHECK(bands[0] == WorldRect{0, 0, 641, 4 * kWorldMapTile});
+        CHECK(bands[1] == WorldRect{0, 4 * kWorldMapTile, 641, 641 - 4 * kWorldMapTile});
+    }
+    CHECK(same(f.heights->data, f.expected()));
+}
+
+// Releases a held worker when a test leaves early (a failed REQUIRE), so the job's destructor can join instead of hanging.
+struct ReleaseOnExit {
+    std::promise<void>& promise;
+    bool done = false;
+    void now() {
+        if (!done) {
+            done = true;
+            promise.set_value();
+        }
+    }
+    ~ReleaseOnExit() { now(); }
+};
+
+TEST_CASE("world map job: a newer change ends a whole rebuild between two bands and its bands are never delivered") {
+    BandFixture f(false);
+    std::promise<void> reached, release;
+    std::shared_future<void> releaseFuture = release.get_future().share();
+    std::atomic<std::uint64_t> firstGen{0};
+    std::atomic<int> firstBands{0}, secondBands{0};
+    WorldMapJob job;
+    ReleaseOnExit guard{release};  // declared after the job: destroyed first
+    WorldMapJob::Hooks hooks;
+    std::atomic<bool> held{false};
+    hooks.beforeTile = [&](std::uint64_t gen, WorldRect r) {
+        std::uint64_t none = 0;
+        firstGen.compare_exchange_strong(none, gen);                      // the generation of the first rebuild
+        if (r.y > 0 && gen == firstGen.load() && !held.exchange(true)) {  // its second band: hold it before it starts
+            reached.set_value();
+            releaseFuture.wait();
+        }
+    };
+    hooks.afterTile = [&](std::uint64_t gen, WorldRect) { ++(gen == firstGen.load() ? firstBands : secondBands); };
+    job.set_hooks(hooks);
+    REQUIRE(job.configure(f.params, BandFixture::kBandSamples, f.mapping).ok());
+    REQUIRE(job.rebuild_all(f.model.elevation()).ok());
+    REQUIRE(reached.get_future().wait_for(std::chrono::seconds(120)) == std::future_status::ready);
+    // A stroke while the first band is done: the whole map is wanted again from the newest snapshot.
+    f.model.begin_stroke(MapLayer::Elevation);
+    const WorldRect r = f.model.stamp(brush(MapLayer::Elevation, MapTool::Raise, 48.0f), std::vector<Vec2>{{256, 256}});
+    f.model.end_stroke();
+    REQUIRE_FALSE(r.empty());
+    REQUIRE(job.rebuild_region(f.model.elevation(), r).ok());
+    guard.now();
+    job.wait_idle();
+    CHECK(firstBands.load() == 1);    // the second band of the superseded rebuild never ran
+    CHECK(secondBands.load() == 2);   // the newest one ran whole
+    CHECK(job.stale_dropped() == 0);  // nothing finished that had to be dropped
+    const WorldMapPoll poll = job.poll(*f.heights, f.model);
+    CHECK(poll.error.empty());
+    CHECK(poll.tilesApplied == 1);
+    CHECK(job.pending_tiles() == 0);
+    CHECK(same(f.heights->data, f.expected()));  // the newest painting, not the first
+}
+
+TEST_CASE("world map job: cancel and the destructor do not wait for a whole rebuild, and nothing of it is delivered") {
+    BandFixture f(false);
+    const std::vector<std::uint16_t> flat = f.heights->data;
+    std::promise<void> reached, release;
+    std::shared_future<void> releaseFuture = release.get_future().share();
+    std::atomic<bool> held{false};
+    std::atomic<int> bands{0};
+    {
+        WorldMapJob job;
+        ReleaseOnExit guard{release};
+        WorldMapJob::Hooks hooks;
+        hooks.beforeTile = [&](std::uint64_t, WorldRect r) {
+            if (r.y > 0 && !held.exchange(true)) {
+                reached.set_value();
+                releaseFuture.wait();
+            }
+        };
+        hooks.afterTile = [&](std::uint64_t, WorldRect) { ++bands; };
+        job.set_hooks(hooks);
+        REQUIRE(job.configure(f.params, BandFixture::kBandSamples, f.mapping).ok());
+        REQUIRE(job.rebuild_all(f.model.elevation()).ok());
+        REQUIRE(reached.get_future().wait_for(std::chrono::seconds(120)) == std::future_status::ready);
+        job.cancel();  // returns while the worker is still held between the bands
+        CHECK(job.pending_tiles() == 0);
+        const WorldMapPoll poll = job.poll(*f.heights, f.model);
+        CHECK(poll.tilesApplied == 0);
+        guard.now();
+        // The destructor joins the worker: it must end before the second band.
+    }
+    CHECK(bands.load() == 1);
+    CHECK(same(f.heights->data, flat));
+}
+
+TEST_CASE("world map model: set_doc with changed picture paths marks the layers to write there, and a bad one changes "
+          "nothing") {
+    auto dir = fs::make_temp_dir_until_exit("fa_worldmap_setdoc");
+    REQUIRE(dir.ok());
+    const std::string root = fs::path_to_utf8(*dir);
+    WorldMapDoc d = test_doc();
+    d.elevation = root + "/a.png";
+    auto m = WorldMapModel::from_data(d, hill(17), {}, {}, default_biomes(), 65);
+    REQUIRE(m.ok());
+    stroke(*m, brush(MapLayer::Rainfall, MapTool::Lower, 60.0f, 0.3f), {{400, 100}});  // a rainfall layer exists now
+    const std::string docPath = root + "/a.worldmap.json";
+    REQUIRE(m->save(docPath).ok());
+    CHECK_FALSE(m->unsaved());
+
+    // The same document again: nothing to write.
+    REQUIRE(m->set_doc(m->doc()).ok());
+    CHECK_FALSE(m->unsaved());
+
+    // A value only: the document is unsaved, the pictures are not.
+    WorldMapDoc other = m->doc();
+    other.seed = 99;
+    REQUIRE(m->set_doc(other).ok());
+    CHECK(m->unsaved());
+    CHECK_FALSE(m->unsaved(MapLayer::Elevation));
+    CHECK_FALSE(m->unsaved(MapLayer::Rainfall));
+    REQUIRE(m->save(docPath).ok());
+    CHECK_FALSE(m->unsaved());
+
+    // Moved pictures: the layers that exist (elevation, rainfall; the sculpt has none yet) are written at the new paths.
+    WorldMapDoc moved = m->doc();
+    moved.elevation = root + "/moved.png";
+    moved.rainfall = root + "/moved.rain.png";
+    REQUIRE(m->set_doc(moved).ok());
+    CHECK(m->unsaved(MapLayer::Elevation));
+    CHECK(m->unsaved(MapLayer::Rainfall));
+    CHECK_FALSE(m->unsaved(MapLayer::Sculpt));
+    std::vector<std::string> written;
+    REQUIRE(m->save(docPath, &written).ok());
+    CHECK(std::find(written.begin(), written.end(), root + "/moved.png") != written.end());
+    CHECK(std::find(written.begin(), written.end(), root + "/moved.rain.png") != written.end());
+    CHECK_FALSE(m->unsaved());
+    auto loaded = WorldMapModel::load(docPath, 65);
+    REQUIRE(loaded.ok());
+    CHECK(loaded->doc().elevation == root + "/moved.png");
+
+    // A size changes the cell size of the grids; an invalid document is refused and the model keeps what it had.
+    WorldMapDoc bigger = m->doc();
+    bigger.size = 1024.0f;
+    REQUIRE(m->set_doc(bigger).ok());
+    CHECK(m->elevation().cellSize == doctest::Approx(1024.0f / 16.0f));
+    CHECK(m->rainfall().cellSize == doctest::Approx(1024.0f / float(m->rainfall().w - 1)));
+    WorldMapDoc bad = m->doc();
+    bad.heightScale = -1.0f;
+    bad.elevation = root + "/never.png";
+    CHECK_FALSE(m->set_doc(bad).ok());
+    CHECK(m->doc() == bigger);
+}
+
 // ------------------------------------------------------------------------------------------------------------------ overlays
 TEST_CASE("world map overlays: a basin gives a lake with an outline, and the newest request wins") {
     // A bowl in the middle of a flat table: the rim is at 0.7, the middle at 0.3.
@@ -631,4 +834,41 @@ TEST_CASE("world map overlays: a basin gives a lake with an outline, and the new
     CHECK(taken->resolution == 65);
     CHECK(taken->biomes == o->biomes);
     CHECK(job.take() == nullptr);  // once
+}
+
+TEST_CASE("world map overlays: a failed request gives its error and no result, once, and a newer good one is not "
+          "marked by it") {
+    WorldMapOverlayRequest bad;
+    bad.elevation = hill(17);
+    bad.params = WorldMapParams{};
+    bad.rules = biome_rules(default_biomes());
+    bad.resolution = 5;  // outside kMinOverlayResolution .. kMaxOverlayResolution
+    WorldMapOverlayJob job;
+    job.request(bad);
+    job.wait_idle();
+    std::string error;
+    CHECK(job.take(&error) == nullptr);  // no stale and no half result
+    CHECK_FALSE(error.empty());
+    CHECK(error.find("resolution") != std::string::npos);
+    error = "left over";
+    CHECK(job.take(&error) == nullptr);  // the error is given once
+    CHECK(error.empty());
+
+    // A good result is replaced by a failed request: the earlier result is not given.
+    WorldMapOverlayRequest good = bad;
+    good.resolution = 65;
+    job.request(good);
+    job.wait_idle();
+    job.request(bad);
+    job.wait_idle();
+    CHECK(job.take(&error) == nullptr);
+    CHECK_FALSE(error.empty());
+    // ...and a good one after a failed one carries no error.
+    job.request(bad);
+    job.request(good);
+    job.wait_idle();
+    auto taken = job.take(&error);
+    REQUIRE(taken);
+    CHECK(error.empty());
+    CHECK(taken->resolution == 65);
 }

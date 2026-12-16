@@ -242,6 +242,9 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(worldMap_.model && worldMap_.model->undo_depth() == 1, "...and one step of the map's history");
         at_check(has_unsaved_world_map() && has_unsaved_work() && dirty(), "...and the map and the scene are unsaved");
         at_check(worldMap_.lastRebuildMs >= 0.0, "...and the status line has the time of the rebuild");
+        at_check(worldMap_.unsent.empty() && worldMap_.job && worldMap_.job->pending_tiles() == 0,
+                 "...and the last piece of the stroke was rebuilt too (the drag sends at most every 0.25 s, the end "
+                 "sends the rest)");
     });
     // Ctrl+Z through the keyboard shortcut
     hold_ctrl(true);
