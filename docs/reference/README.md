@@ -745,6 +745,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [scene](commands/scene.md)
 
+- [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Not released yet._
 - [`bones.create`](commands/scene.md#bonescreate-modifies-state): Create a chain of Bone2D entities along points, under a parent. _Since 0.7.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
@@ -810,6 +811,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`water.sample`](commands/scene.md#watersample): Where is the water surface at a world point? Height, depth, normal and current of the Water components, waves included. _Since 0.66.0._
 - [`weather.covered`](commands/scene.md#weathercovered): Is a world point under a roof? Read from the cover map of the weather's precipitation. _Since 0.64.0._
 - [`weather.create`](commands/scene.md#weathercreate-modifies-state): Write a new weather state file (*.weather.json) that starts from a built-in state. _Since 0.64.0._
+- [`worldmap.create`](commands/scene.md#worldmapcreate-modifies-state): Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture. _Not released yet._
 
 ### [screen](commands/screen.md)
 

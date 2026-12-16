@@ -362,6 +362,8 @@ struct Builder {
         if (ends_with(lower, ".timeline.json")) return "timeline";
         if (ends_with(lower, ".daycycle.json")) return "daycycle";
         if (ends_with(lower, ".weather.json")) return "weather";
+        if (ends_with(lower, ".worldmap.json")) return "worldmap";
+        if (ends_with(lower, ".biomes.json")) return "biomes";
         if (ends_with(lower, kTableSuffix)) return "table";
         if (ends_with(lower, ".song.json")) return "song";
         if (ends_with(lower, ".material.json")) return "material";
@@ -724,7 +726,8 @@ bool plain_candidate(const std::string& path) {
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
     return ends_with(lower, ".timeline.json") || ends_with(lower, ".daycycle.json") ||
-           ends_with(lower, ".weather.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
+           ends_with(lower, ".weather.json") || ends_with(lower, ".worldmap.json") ||
+           ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
            ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
@@ -862,7 +865,9 @@ std::vector<std::string> graph_root_descriptions() {
         "file of each language)",
         "every script (*.js): scripts load files by name and run as tools, tests and plugins, so what they name counts "
         "as used",
-        "everything under store/ (the store listing)"};
+        "everything under store/ (the store listing)",
+        "every *.worldmap.json: the world map panel and terrain.from_map read them by path, so the pictures and biomes "
+        "they name count as used"};
 }
 
 std::vector<std::string> graph_unused_files(const ProjectGraph& graph) {
@@ -873,7 +878,8 @@ std::vector<std::string> graph_unused_files(const ProjectGraph& graph) {
     std::vector<std::string> work;
     for (const std::string& f : graph.files) {
         const std::string lower = to_lower(f);
-        if (f == kProjectFileName || ends_with(lower, ".js") || starts_with(lower, "store/")) {
+        if (f == kProjectFileName || ends_with(lower, ".js") || starts_with(lower, "store/") ||
+            ends_with(lower, ".worldmap.json")) {
             reached.insert(f);
             work.push_back(f);
         }
@@ -986,7 +992,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on "
         "Windows and "
         "macOS and breaks on Linux). A reference to a file that is not there has `missing`.\n"
-        "`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A "
+        "`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every "
+        "*.worldmap.json (so the pictures and biomes it names are used). A "
         "candidate is an "
         "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, "
         "dialogue "

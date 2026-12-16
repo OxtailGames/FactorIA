@@ -1715,6 +1715,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_daycycle_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_weather_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_world_map_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_dialogue_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings,
                                          c.projectFileRead && c.localization.ok() ? &c.localization.settings : nullptr);

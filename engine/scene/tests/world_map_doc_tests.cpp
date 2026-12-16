@@ -2,6 +2,8 @@
 // the round trip, and the errors that teach (pointer, what is wrong, how to fix it, a did-you-mean).
 #include <doctest.h>
 
+#include <cmath>
+
 #include <string>
 #include <vector>
 
@@ -259,4 +261,21 @@ TEST_CASE("world map doc: a document that cannot be read says where to look") {
     auto biomes = load_biomes("no/such/file.biomes.json");
     REQUIRE_FALSE(biomes.ok());
     CHECK(has(biomes.error().message, "no/such/file.biomes.json"));
+}
+
+TEST_CASE("world map doc: floats are written rounded to 4 decimals, so a file stays clean") {
+    WorldMapDoc d;
+    d.elevation = "a.png";
+    d.seaLevel = 0.1f;
+    d.size = 2048.12345f;
+    const Json json = worldmap_to_json(d);
+    CHECK(json["seaLevel"].dump() == "0.1");
+    CHECK(std::abs(json["size"].get<double>() - 2048.1235) < 1e-3);
+    auto back = parse_worldmap(json, "w");
+    REQUIRE(back.ok());
+    CHECK(std::abs(back->size - d.size) < 1e-3f);
+    CHECK(worldmap_to_json(*back) == json);
+    BiomesDoc b = default_biomes();
+    b.biomes[0].maxHeight = 0.1f;
+    CHECK(biomes_to_json(b)["biomes"][0]["maxHeight"].dump() == "0.1");
 }
