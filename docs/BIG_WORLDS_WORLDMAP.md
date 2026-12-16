@@ -211,9 +211,9 @@ pictures, seed, size, `heightScale`, sea level, latitudes, wind, biomes and scul
    under it, non-destructively). The river's curve is the lowest ground met so far from its source, so the water only runs downhill, and
    it widens towards the mouth. `rivers: false` skips them.
 4. **Lakes.** Each basin becomes a `Water` plane `<entity>_map_lake_<n>` (`water.add_lake`) at the basin's level over its bounding box
-   (at most 64, the largest first). `lakes: false` skips them. The ocean is yours: `seaLevel` in the result is the sea height in metres
+   (on a rotated terrain: the world-axis box of that box's four corners; at most 64, the largest first). `lakes: false` skips them. The ocean is yours: `seaLevel` in the result is the sea height in metres
    for `water.add_ocean`.
-5. **Scatter.** Every `scatter` rule of a biome that has a `layer` becomes an entity `<entity>_map_scatter_<biome>_<name>_<k>` with a
+5. **Scatter.** Every `scatter` rule of a biome that has a `layer` becomes an entity `<entity>_map_scatter_<biomeIndex>_<biomeName>_<k>` (`biomeIndex` is the biome's 0-based position in the file) with a
    `Foliage` and a `ScatterRule` limited to the biome's layer (`layerMask = 1 << layer`) and to this terrain. `scatter: true` also runs
    `foliage.scatter` on each and reports `instances`.
 

@@ -15,6 +15,9 @@ std::string terrain_file_stem(const std::string& id);
 // argument or field in an error). Throws CommandError.
 std::string terrain_default_path(Engine::Impl& I, const std::string& stem, const std::string& what, const char* ext,
                                  const std::string& where);
+// A path a command is about to write, judged by the project write rules (inside the project unless the caller may write anywhere,
+// not in a managed folder); returns its project spelling. `where` names the argument or Terrain field in the error. Throws CommandError.
+std::string terrain_write_target(const std::string& where, const std::string& path);
 // Whole bytes (sum 255) from `n` (up to 8) non-negative weights that add up to 1, exactly as terrain.paint writes a splat texel.
 void terrain_quantize_weights(const float* w, int n, std::uint8_t* out);
 // `v` as samples per side of a heightmap: 2^k + 1 between 33 and 4097. Throws CommandError at `pointer` with the nearest valid value.

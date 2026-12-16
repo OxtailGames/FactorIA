@@ -1370,6 +1370,9 @@ std::string terrain_default_path(Engine::Impl& I, const std::string& stem, const
                                  const std::string& where) {
     return default_path(I, stem, what, ext, where);
 }
+std::string terrain_write_target(const std::string& where, const std::string& path) {
+    return write_target(where, path);
+}
 void terrain_quantize_weights(const float* w, int n, std::uint8_t* out) { quantize_weights(w, n, out); }
 int terrain_checked_samples(const Json& v, const std::string& pointer) { return checked_samples(v, pointer); }
 

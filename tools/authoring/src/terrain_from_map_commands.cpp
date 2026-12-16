@@ -315,11 +315,10 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
 
     // The Terrain's own range: heights are stored from 0 (heightOffset 0) up to heightScale, which is the map's, or the highest point
     // (rounded up to whole metres) when the detail rose above it. Heights below 0 are cut at 0.
-    float peak = 0.0f, floorH = std::numeric_limits<float>::max();
+    float peak = 0.0f;
     for (float& v : heights.v) {
         v = std::max(v, 0.0f);
         peak = std::max(peak, v);
-        floorH = std::min(floorH, v);
     }
     const float terrainScale = std::max(params.heightScale, std::ceil(peak));
     std::vector<std::uint16_t> raw(heights.v.size());
@@ -446,8 +445,12 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
             if (!path.empty() && fs::exists(path))
                 throw CommandError(
                     "invalid_argument",
-                    where + " '" + path + "' exists but could not be loaded: " + (h ? h->planesProblem : std::string()),
-                    "Fix or delete the file, or point Terrain.splatMaps at another path; painting would overwrite it.");
+                    where + " '" + path + "' exists but could not be loaded: " +
+                        (h ? h->planesProblem
+                           : "'" + id +
+                                 "' has no heightmap yet, so the file is not read and painting would overwrite it"),
+                    "Fix or delete the file, clear Terrain.splatMaps, or point it at another path.");
+            if (!path.empty()) path = terrain_write_target(where, path);  // the project write rules, before any edit
             fresh.push_back({k, path});
         }
     if (!dryRun)
@@ -532,8 +535,7 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     }
 
     // ================================================================================== from here on, the world changes
-    Json undo = Json::array();  // built newest first, reversed at the end
-    std::vector<std::string> undoNewestFirst;
+    std::vector<std::string> undoNewestFirst;  // in the order things were made: the undo runs it backwards
     remove_made(I, e, old);
 
     Json oldFields = Json::object();
@@ -625,6 +627,11 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
         out["sceneChanged"] = true;
     }
     const bool stepped = !step.patches.empty();
+    // The Terrain fields come back AFTER terrain.undo (the lines run backwards): clearing Terrain.heightmap first would drop the
+    // heightmap the step belongs to, and terrain.undo would find no history.
+    if (!oldFields.empty() && !creating)
+        undoNewestFirst.push_back(
+            line("scene.set_component", Json::object({{"id", id}, {"component", "Terrain"}, {"fields", oldFields}})));
     if (stepped) {
         std::string why;
         if (!h->apply_step(std::move(step), &why))
@@ -632,9 +639,6 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
                                "This is a bug: report it.");
         undoNewestFirst.push_back(line("terrain.undo", Json::object({{"entity", id}})));
     }
-    if (!oldFields.empty() && !creating)
-        undoNewestFirst.push_back(
-            line("scene.set_component", Json::object({{"id", id}, {"component", "Terrain"}, {"fields", oldFields}})));
 
     // ---- rivers and lakes (the ground is final: the carve is applied over it)
     TerrainFrame frame;
@@ -774,11 +778,9 @@ Json do_from_map(Engine::Impl& I, const Json& a) {
     }
     out["unsaved"] = h->any_unsaved();
     out["undoDepth"] = h->undo_depth();
+    // the last thing made is the first thing taken away
+    Json undo = Json::array();
     for (auto it = undoNewestFirst.rbegin(); it != undoNewestFirst.rend(); ++it) undo.push_back(*it);
-    // newest first is what the lines must run in: the last thing made is the first thing taken away
-    undo = Json::array();
-    for (const std::string& l : undoNewestFirst) undo.push_back(l);
-    std::reverse(undo.begin(), undo.end());
     out["undo"] = undo;
     out["warnings"] = warnings;
     return out;
@@ -831,8 +833,10 @@ void register_terrain_from_map_commands(Engine&, Engine::Impl& I) {
          "far "
          "(water only runs downhill) and widens from the source to the mouth. Lakes: `<entity>_map_lake_<n>`, the "
          "largest "
-         "basins first (at most 64), a rectangle over the basin's bounding box at its level. Scatter rules: "
-         "`<entity>_map_scatter_<biome>_<k>` (a Foliage with the biome's ScatterRule, limited to the biome's layer and "
+         "basins first (at most 64), a rectangle over the basin's bounding box at its level (on a rotated terrain, the "
+         "axis-aligned world box of the box's four corners). Scatter rules: "
+         "`<entity>_map_scatter_<biomeIndex>_<biomeName>_<k>` (a Foliage with the biome's ScatterRule, limited to the "
+         "biome's layer and "
          "this "
          "terrain). RUNNING IT AGAIN replaces: every entity of those names is removed first and every river's carve is "
          "taken back, so rivers never stack; rename an entity of yours if its id starts with one of those prefixes. A "

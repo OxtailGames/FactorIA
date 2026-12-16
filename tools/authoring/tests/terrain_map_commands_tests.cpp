@@ -3,9 +3,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #include "fa/authoring/authoring.h"
+#include "fa/core/capability.h"
+#include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/runtime/engine.h"
@@ -280,12 +283,28 @@ TEST_CASE("terrain.from_map makes the rivers and the lakes, the rivers carve and
     CHECK(b["replaced"]["lakes"] == a["lakes"]);
     CHECK(b["changedSamples"] == 0);  // the carve is over the pristine heights: the stored ones do not change
     CHECK(p.heights("world")->data == first);
-    // a river sits at its own spline: the carved ground is lower than the pristine one along it
+    // the same map without rivers is the pristine ground: next to the first river's spline the carved ground is lower
     Entity river = p.e.world().find_by_id("world_map_river_1");
     REQUIRE(river);
     const Spline* sp = p.e.world().get<Spline>(river);
     REQUIRE(sp);
-    CHECK(sp->points.size() >= 2);
+    REQUIRE(sp->points.is_array());
+    REQUIRE(sp->points.size() >= 2);
+    const auto carved = p.heights("world")->data;
+    p.ok("terrain.from_map",
+         R"({"entity":"plain","map":"assets/maps/w.worldmap.json","resolution":129,"rivers":false})");
+    const auto pristine = p.heights("plain")->data;
+    REQUIRE(carved.size() == pristine.size());
+    std::size_t lower = 0, higher = 0;
+    for (std::size_t i = 0; i < carved.size(); ++i) {
+        if (carved[i] < pristine[i]) ++lower;
+        if (carved[i] > pristine[i]) ++higher;
+    }
+    CHECK(higher == 0);
+    CHECK(lower > 0);
+    const Json& mid = sp->points[sp->points.size() / 2]["position"];
+    const double x = mid[0].get<double>(), z = mid[2].get<double>();
+    CHECK(p.height("world", x, z) < p.height("plain", x, z));
 }
 
 TEST_CASE("terrain.from_map: the undo lines of a run with rivers and lakes leave only the terrain") {
@@ -300,6 +319,65 @@ TEST_CASE("terrain.from_map: the undo lines of a run with rivers and lakes leave
     }
     CHECK(p.count_prefix("world_map_") == 0);
     CHECK(!p.e.world().find_by_id("world"));  // the terrain was made by the run: it goes too
+}
+
+TEST_CASE("terrain.from_map: the undo lines put an existing terrain back, heights and fields") {
+    Project p;
+    write_valley(p);
+    p.ok("terrain.create", R"({"name":"world","size":[64,64],"resolution":129})");
+    const auto before = p.heights("world")->data;
+    const Json a = p.ok("terrain.from_map", kValley);
+    REQUIRE(a["rivers"].get<int>() > 0);
+    CHECK(p.heights("world")->data != before);
+    for (const Json& l : a["undo"]) {
+        const std::string text = l.get<std::string>();
+        const auto sp = text.find(' ');
+        p.ok(text.substr(0, sp).c_str(), text.substr(sp + 1));
+    }
+    CHECK(p.count_prefix("world_map_") == 0);
+    CHECK(p.heights("world")->data == before);
+    const Terrain3D* t = p.e.world().get<Terrain3D>(p.e.world().find_by_id("world"));
+    REQUIRE(t);
+    CHECK(t->size.x == 64.0f);
+    CHECK(t->heightScale == 100.0f);  // terrain.create's default
+}
+
+TEST_CASE("terrain.from_map: a Terrain with no heightmap gets one, and the undo lines take it away again") {
+    Project p;
+    write_valley(p);
+    p.ok("scene.spawn", R"({"id":"world","components":{"Terrain":{}}})");
+    const Json a = p.ok("terrain.from_map", kValley);
+    REQUIRE(a["rivers"].get<int>() > 0);
+    const Terrain3D* t = p.e.world().get<Terrain3D>(p.e.world().find_by_id("world"));
+    REQUIRE(t);
+    CHECK(!t->heightmap.empty());
+    CHECK(p.heights("world")->splat[0].valid());
+    for (const Json& l : a["undo"]) {
+        const std::string text = l.get<std::string>();
+        const auto sp = text.find(' ');
+        p.ok(text.substr(0, sp).c_str(),
+             text.substr(sp + 1));  // terrain.undo must find its step before the heightmap goes
+    }
+    t = p.e.world().get<Terrain3D>(p.e.world().find_by_id("world"));
+    REQUIRE(t);
+    CHECK(t->heightmap.empty());
+    bool anySplat = false;
+    if (t->splatMaps.is_array())
+        for (const Json& s : t->splatMaps) anySplat = anySplat || (s.is_string() && !s.get<std::string>().empty());
+    CHECK(!anySplat);
+    CHECK(p.count_prefix("world_map_") == 0);
+}
+
+TEST_CASE("terrain.from_map: a Terrain.splatMaps path outside the project is refused before any change") {
+    Project p;
+    CommandCapabilityScope scope(capability_sets::mcp());
+    p.ok("terrain.create", R"({"name":"world","size":[64,64],"resolution":33})");
+    p.ok("scene.set_component",
+         R"({"id":"world","component":"Terrain","fields":{"splatMaps":["../fa_outside_splat.png"]}})");
+    const auto before = p.heights("world")->data;
+    CHECK(contains(p.refused("terrain.from_map", kArgs), "Terrain.splatMaps[0]"));
+    CHECK(p.heights("world")->data == before);
+    CHECK(p.heights("world")->undo_depth() == 0);
 }
 
 TEST_CASE("terrain.from_map: rivers false and lakes false make neither") {
