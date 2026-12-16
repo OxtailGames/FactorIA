@@ -1323,6 +1323,8 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
     if (n.op == "spline")
         for (const WorldProblem& w : model_spline_op_problems(model_spline_op_read(p)))
             r.err(at + w.pointer, w.message, w.hint);
+    if (n.op == "tree")
+        for (const ModelIssue& w : model_tree_problems(model_tree_op_read(p))) r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "building") {
         const Json& fp = p["footprint"];
         std::vector<Vec2> pts;
@@ -1356,8 +1358,17 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
                               p["door"].get<int>(), pts.size(), pts.size() - 1),
                   "Edge k runs from footprint point k to point k + 1. Use -1 for no door.");
     }
+    if (n.op == "tree" && p.contains("leaves") && p["leaves"].is_object() && p["leaves"].contains("material") &&
+        p["leaves"]["material"].is_string()) {
+        const std::string m = p["leaves"]["material"].get<std::string>();
+        if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
+            r.err(at + "/leaves/material", "leaves.material \"" + m + "\" is not in the document's `materials`",
+                  r.materialNames.empty() ? "The document has no materials yet: add {\"materials\": {\"" + m +
+                                                "\": {\"texture\": \"leaf.png\", \"doubleSided\": true}}}."
+                                          : did_you_mean(m, r.materialNames));
+    }
     for (const char* key : {"newMaterial", "toMaterial", "wallMaterial", "roofMaterial", "windowMaterial",
-                            "doorMaterial", "trimMaterial"})
+                            "doorMaterial", "trimMaterial", "barkMaterial"})
         if (p.contains(key)) {
             const std::string m = p[key].get<std::string>();
             if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())

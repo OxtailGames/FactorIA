@@ -126,18 +126,97 @@ draws a street of different buildings from it.
 
 ## Trees: `tree`
 
-A primitive that grows a tree, bush, palm or tuft of grass from a few numbers: `preset` (`oak`, `conifer`, `palm`, `bush`, `dead`,
-`grass`) picks the species and every field left out, `seed` the individual, `height`, `trunkRadius` and `trunkTaper` the trunk, `levels`
-the branching (up to 4 levels, each with `count`, `angle`, `length`, `radius`, `curl`, `gravity`, `lightPull` and `children`),
-`rootCount` and `rootSpread` the roots, `leaves` the foliage (`mode` `cards`, `mesh` or `none`, `size`, `density`, `count`, `material`),
-`windData` the per-vertex wind channel ([Wind data](../MODELING.md#wind-data)) and `segments` and `sides` the detail. The parts are
-`trunk`, `branches`, `leaves` and `roots`; the materials a document usually has are `bark` and `leaf` (`barkMaterial` and
-`leaves.material` name others). `model.info {}` lists every field with its range and default. The `bark`, `leaf` and `grass` presets of
-`assets.generate_texture` make textures for them.
+A primitive that grows a tree, bush, palm or tuft of grass from a few numbers. The grower is the engine's own, recursive and
+deterministic: every random choice comes from a hash of `seed` and the path of the branch (child 3 of child 1 of the trunk), so the
+same fields give the same mesh bit for bit on every platform, and changing one branch's count does not shuffle the others.
 
-What exists today is the node itself: it is in the catalog and the schema, a document with a `tree` node reads, its fields are checked
-(`/nodes/0/levels/1/angle`, `/nodes/0/leaves/mode`) and it takes knobs. The grower is not there yet: evaluating or baking a document that
-has an enabled `tree` node fails with an error that says so. Set `"enabled": false` on the node until then.
+```json
+{"format": "factoria.model/1",
+ "materials": {"bark": {"texture": "assets/textures/bark.png"},
+               "leaf": {"texture": "assets/textures/leaf.png", "alphaMode": "mask", "doubleSided": true}},
+ "nodes": [{"op": "tree", "preset": "oak", "seed": 12, "height": 8, "leaves": {"size": 0.35, "density": 10}}]}
+```
+
+`assets.generate_texture` has the `bark` and `leaf` presets (and `grass`) for those two materials.
+
+### What it makes
+
+- **Parts.** `trunk`, `branches` (every level and the twigs), `leaves` and `roots`, after the node's own `part` and an underscore when it
+  has one (`oak_trunk`). The bark parts take the material `barkMaterial` names, else the document's `bark`, else the node's own; the
+  leaves take `leaves.material`, else `leaf`, else the node's own. A part with no triangles (a bush has no trunk) makes no submesh.
+- **Colours.** Every vertex has a colour: bark tinted brown with a little variation per branch (roots darker), leaves green with
+  variation per leaf and darker at the attached edge. The vertex colour multiplies the texture.
+- **UVs.** Bark: `u` goes round the branch in whole turns, `v` along its length, scaled so a square texture is square at the base of
+  every branch. Leaves: the whole `leaf` texture on each card, `v` = 1 at the attached
+  edge and 0 at the tip; a frond or a blade maps the texture along its length.
+- **Wind data** (`windData` on, the default): `r` grows with the height above the ground (0 at the foot, 1 at the highest vertex,
+  smoothly), `g` runs from the base of each branch to its tip and goes on from the weight where the parent was (the trunk's is 0),
+  `b` is 0 on wood and on leaves 0.25 at the attached edge of a card (0.2 at the base of a frond or blade) and 1 at the free edge, `a` is a phase from 0 to 1 per branch, shared by its leaves.
+  Roots have all four at 0 (the part under the ground does not move). See [Wind data](../MODELING.md#wind-data).
+- **Counts.** `evaluate_model` returns, in `ModelBuild.trees`, the branches, twigs, roots, leaves and triangles of every enabled `tree`
+  node. `fa::model_tree_estimate` gives the same numbers from the fields alone, without growing anything.
+
+### The growth
+
+The trunk is a tube along a curve: `segments` pieces, `sides` sides round, tapering from `trunkRadius` to `trunkRadius * (1 -
+trunkTaper)`, with a flare at the foot and a little random bend (and a constant lean for the palm). A branch of level 0 starts on the
+trunk, a branch of level 1 on a branch of level 0 and so on (up to 4 levels, then the `children` twigs). For each level:
+
+| Field | What it does |
+|---|---|
+| `count` | Branches of this level on each parent. The trunk's branches are spread along the part of it the preset gives, in a spiral (the golden angle), so none line up. |
+| `angle` | Degrees from the direction of the parent at the place it forks (a little random per branch). |
+| `length` | Fraction of the parent's length. On the trunk it also follows the crown: round for an oak (short at both ends), conical for a conifer (long at the bottom). |
+| `radius` | Fraction of the parent's radius where the branch starts. |
+| `curl` | Degrees of random bend at every piece. |
+| `gravity` | -1 to 1. At every piece the direction is pulled towards down (or up when negative), more towards the tip: a branch droops in proportion to its length. |
+| `lightPull` | 0 to 1. The same towards +Y (the sky): the branch turns up as it grows. |
+| `children` | Twigs that fork near the tip of each branch of the level. They are the thin branches that carry the leaves. |
+
+A branch gets about as many pieces as `segments` allows by level (6/8, 4/8, 3/8, 3/8 of `segments`, at least 2) and fewer sides than the trunk
+(`sides` minus 2 per level, at least 3); twigs have 2 pieces and 3 sides. Roots (`rootCount`) are short branches that leave the foot of the
+trunk sideways and bend down (`gravity` 0.9) over `rootSpread` metres; they are the part `roots` and lie partly below y = 0.
+
+### Leaves
+
+`leaves.mode` `cards` makes quads for the `leaf` texture: two crossed quads per leaf (`cross` true, 8 vertices, 4 triangles) or one
+(`cross` false, 4 vertices, 2 triangles: give the leaf material `doubleSided: true`). `mesh` makes a small folded leaf (5 vertices, 4
+triangles, the whole texture mapped on it). `none` makes no leaves. `size` is the side of a card or the length of a leaf mesh in metres.
+
+Leaves grow on the twigs of every level that has `children`, else on the branches of the LAST level (a tree with `levels` of 3 and no
+`children` has its leaves on the level 2 branches). A thin branch gets `ceil(density * its length)` leaves (at least 1), the last at its tip.
+That number uses the length the level's fractions give, not the final length of a bent, random branch, so the count is known before
+anything is grown. `leaves.count` above 0 keeps at most that many leaves in all, evenly over every branch (the others are left out
+deterministically). A tree with `levels` empty has no leaves.
+
+`leaves.cut` is RESERVED: `{"budget": 8, "alpha": 0.5}` is what the command that cuts the cards to the outline of the leaf texture's alpha
+(`budget` vertices at most per card, `alpha` the threshold) will read. Here it is only checked (`budget` 4 to 64, `alpha` 0 to 1) and kept
+in the document; the mesh does not change.
+
+### Presets
+
+| `preset` | Height | Shape |
+|---|---|---|
+| `oak` | 6 m | A broad trunk with a flare and 5 roots; 7 branches on the trunk that spread at 55 degrees (rounded crown), 5 on each of those, 4 on each of those, with 3 twigs on each of the last that carry the leaves (cards, 12 per metre). About 18000 triangles. |
+| `conifer` | 9 m | An excurrent trunk (it reaches the top) that tapers to a point. Whorls: 14 rings of 5 branches each at 80 degrees that droop (`gravity` 0.45), the lower ones longest (a cone), 3 short drooping branches on each carrying the needle cards (5 per metre). About 19000 triangles. `levels[0].count` is the branches PER WHORL; the whorls (1.6 per metre of `height`) are the preset's. |
+| `palm` | 7 m | A bare trunk leaning 30 degrees, with a ring scar every 0.35 m (the radius alternates) and 14 fronds: arched ribbons 2.4 m long that leave the top and droop. `levels` and `roots` do not apply (`rootCount` still can); `leaves.size` is the frond's length and `leaves.density * 0.6` the fronds (so 24 gives 14). About 800 triangles. |
+| `bush` | 1.2 m | No trunk: `levels[0]` are the stems that start at the ground within a small disc (10 of them, 30 degrees from vertical, `length` is a fraction of `height`), `levels[1]` the branches on them; 3 twigs on each of those carry the leaves. About 6900 triangles. |
+| `dead` | 5 m | The oak's skeleton without leaves: a trunk broken off at 88% of its height, and about 45% of the branches broken short with a slanted splinter at the end. 3 levels. The default `leaves.mode` is `none`; give another to add leaves anyway. About 3200 triangles. |
+| `grass` | 0.5 m | A tuft of 36 curved blades (`leaves.density`), each a ribbon of 4 pieces that leans out and bends over, 0.55 to 1 times `height` long and `leaves.size` (0.04 m) wide at the base, darker at the root. No trunk, branches or roots, so `levels` and `rootCount` do not apply, and `leaves.mode` `none` is an error. About 250 triangles. |
+
+A field you give wins over the preset's; `model.info {}` lists every field with its range and default.
+
+### Limits and problems
+
+The numbers are checked from the fields alone, before anything is grown, and a document that would pass a limit is refused with the field
+to lower, at its JSON pointer: more than 50000 leaves (`/nodes/0/leaves/density`), more than 20000 branches, twigs and roots together (the
+`count` of the level that passes it, `/nodes/0/levels/2/count`: the branches multiply from level to level) and a mesh over 1048576 vertices
+(`/nodes/0/leaves/count` or `/nodes/0/segments`). Also reported: a `leaves.material` or `barkMaterial` that is not in `materials`, a `leaves.cut`
+out of range and every wrong nested field (`/nodes/0/levels/1/angle`). Knobs work in every field, nested ones too
+(`"angle": {"$knob": "spread"}`), so `model.variants` makes a forest from one document.
+
+LODs: `model.generate_lods` decimates triangles and does that badly to cards. Bake a tree's lower levels from the same document with a knob that
+lowers `leaves.density` (or `leaves.count`) and `segments`, and with `leaves.mode` `none` for the farthest one, instead of decimating.
 
 ## Mesh along a spline: `spline`
 

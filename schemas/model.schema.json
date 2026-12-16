@@ -7191,7 +7191,7 @@
     },
     "tree": {
       "type": "object",
-      "description": "A tree, bush, palm or tuft of grass grown from a few numbers: a trunk that tapers, branches in up to 4 levels, roots and leaves (crossed cards or small meshes). The same `seed` and fields give the same tree. The result has the parts `trunk`, `branches`, `leaves` and `roots`, uvs in metres along the bark, and (`windData` on) a per-vertex wind channel for a wind material. Put `seed`, `height` and the branching in knobs and model.variants makes a forest from one document. It is a primitive: `align` places it vertically. The grower itself lands in a later package: until then a document with a `tree` node reads and validates, but evaluating it fails with an error that says so.",
+      "description": "A tree, bush, palm or tuft of grass grown from a few numbers: a trunk that tapers, branches in up to 4 levels, roots and leaves (crossed cards or small meshes). The same `seed` and fields give the same tree. The result has the parts `trunk`, `branches`, `leaves` and `roots`, uvs in metres along the bark, and (`windData` on) a per-vertex wind channel for a wind material. Put `seed`, `height` and the branching in knobs and model.variants makes a forest from one document. It is a primitive: `align` places it vertically. A node that would make more than 50000 leaves, 20000 branches or a mesh over the vertex limit is refused with the field to lower.",
       "required": [
         "op"
       ],
@@ -7522,7 +7522,7 @@
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "The foliage, an object: `mode` (\"cards\": crossed quads for a leaf texture, the default; \"mesh\": a small leaf mesh; \"none\"), `size` (metres, 0.01 to 5, default 0.3: the side of a card or the length of a leaf), `density` (leaves per metre of the thinnest branches, 0 to 400, default 20), `count` (at most this many leaves in all, 0 to 50000; 0 = as many as `density` gives) and `material` (a key of the document's `materials`; left out: \"leaf\" when the document has it, else the node's own). Left out: the preset's foliage."
+          "description": "The foliage, an object; each field left out is the preset's. `mode`: \"cards\" (quads that show the `leaf` texture, the usual), \"mesh\" (a small folded leaf mesh) or \"none\". `size` (metres, 0.01 to 5): the side of a card or the length of a leaf mesh; of a palm's frond, its length; of a grass blade, its width. `density` (0 to 400): leaves per metre of the thinnest branches (a palm: fronds, a grass tuft: blades). `count` (0 to 50000): at most this many leaves in all, taken evenly over the tree; 0 = as many as `density` gives. `cross` (true or false): a card is two crossed quads (true) or one quad (false: give the leaf material \"doubleSided\": true). `material`: a key of the document's `materials` (left out: \"leaf\" when the document has it, else the node's own). `cut` {`budget` 4 to 64, `alpha` 0 to 1}: reserved for the command that cuts the cards to the outline of the leaf texture's alpha (at most `budget` vertices per card, pixels above `alpha` inside); it is checked and kept but the grower does not use it. Leaves grow on the twigs of the levels that have `children`, else on the branches of the last level. Left out: the preset's foliage."
         },
         "windData": {
           "anyOf": [

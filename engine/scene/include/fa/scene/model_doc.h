@@ -226,11 +226,19 @@ struct ModelPartInfo {
     Vec3 bmin{}, bmax{};
 };
 
+// What one `tree` node grew (model_tree.h): branches of all levels, twigs, roots and leaves.
+struct ModelTreeReport {
+    std::string pointer;  // the node, e.g. "/nodes/0"
+    int branches = 0, twigs = 0, roots = 0, leaves = 0;
+    std::size_t triangles = 0;
+};
+
 struct ModelBuild {
     MeshData data;  // ready for MeshStore / mesh_to_glb; one submesh per entry of `parts`, in the same order
     std::vector<ModelPartInfo> parts;
     ModelMeshStats stats;  // vertices, triangles, bounds, welded surface checks (closed, volume...)
     std::vector<std::string> warnings;
+    std::vector<ModelTreeReport> trees;  // one per enabled `tree` node, in evaluation order
     MorphSummary
         morphs;  // the morph targets of the `mesh` nodes' source files (`data` keeps none: model.check reports them)
     std::vector<ModelSelectionReport>
