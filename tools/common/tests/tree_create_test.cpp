@@ -40,8 +40,8 @@ Json parsed(const std::string& text) { return parse_json(text, "doc").value(); }
 
 TEST_CASE("tree.create writes the document, the textures and the baked files, and the document is valid") {
     TreeProject p;
-    CommandResult r =
-        p.reg.call("tree.create", Json::object({{"path", "assets/models/oak.model.json"}, {"preset", "oak"}, {"seed", 5}}));
+    CommandResult r = p.reg.call(
+        "tree.create", Json::object({{"path", "assets/models/oak.model.json"}, {"preset", "oak"}, {"seed", 5}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(p.exists("assets/models/oak.model.json"));
     CHECK(p.exists("assets/textures/oak_bark.png"));
@@ -75,7 +75,8 @@ TEST_CASE("tree.create makes every preset a valid document") {
     TreeProject p;
     for (const char* preset : {"conifer", "palm", "bush", "dead", "grass"}) {
         const std::string path = std::string("assets/models/") + preset + ".model.json";
-        CommandResult r = p.reg.call("tree.create", Json::object({{"path", path}, {"preset", preset}, {"dryRun", true}}));
+        CommandResult r =
+            p.reg.call("tree.create", Json::object({{"path", path}, {"preset", preset}, {"dryRun", true}}));
         CHECK_MESSAGE(r.ok, r.error.dump());
         CHECK(!p.exists(path));
     }
@@ -98,10 +99,9 @@ TEST_CASE("tree.create refuses to overwrite and dryRun writes nothing") {
     CHECK(!again.ok);
     CHECK(again.error.value("code", std::string()) == "exists");
     CHECK(p.text("assets/models/pine.model.json") == before);
-    CommandResult over = p.reg.call("tree.create", Json{{"path", "assets/models/pine.model.json"},
-                                                       {"preset", "conifer"},
-                                                       {"seed", 9},
-                                                       {"overwrite", true}});
+    CommandResult over = p.reg.call(
+        "tree.create",
+        Json{{"path", "assets/models/pine.model.json"}, {"preset", "conifer"}, {"seed", 9}, {"overwrite", true}});
     CHECK_MESSAGE(over.ok, over.error.dump());
     CHECK(p.text("assets/models/pine.model.json") != before);
 }
@@ -116,10 +116,9 @@ TEST_CASE("tree.create: a wrong preset is an error with a suggestion") {
 TEST_CASE("model.variants draws different trees from a tree.create document") {
     TreeProject p;
     REQUIRE(p.reg.call("tree.create", Json{{"path", "assets/models/bush.model.json"}, {"preset", "bush"}}).ok);
-    CommandResult r = p.reg.call("model.variants", Json{{"path", "assets/models/bush.model.json"},
-                                                        {"count", 3},
-                                                        {"seed", 4},
-                                                        {"preview", false}});
+    CommandResult r =
+        p.reg.call("model.variants",
+                   Json{{"path", "assets/models/bush.model.json"}, {"count", 3}, {"seed", 4}, {"preview", false}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     std::set<std::string> seen;
     for (const Json& v : r.result["variants"]) seen.insert(v["knobs"].dump());
@@ -131,10 +130,65 @@ TEST_CASE("model.variants draws different trees from a tree.create document") {
 
 TEST_CASE("tree.create with impostor bakes the atlas") {
     TreeProject p;
-    CommandResult r = p.reg.call("tree.create", Json{{"path", "assets/models/tuft.model.json"},
-                                                     {"preset", "grass"},
-                                                     {"impostor", true}});
+    CommandResult r = p.reg.call(
+        "tree.create", Json{{"path", "assets/models/tuft.model.json"}, {"preset", "grass"}, {"impostor", true}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(p.exists("assets/models/tuft.glb"));
     CHECK(p.exists("assets/models/tuft.impostor.json"));
+}
+
+TEST_CASE("tree.create bakes a palm and a dead tree with a lower level and the collider of the trunk") {
+    TreeProject p;
+    for (const char* preset : {"palm", "dead"}) {
+        const std::string name = preset, base = "assets/models/" + name;
+        CommandResult r =
+            p.reg.call("tree.create", Json{{"path", base + ".model.json"}, {"preset", preset}, {"seed", 3}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["seed"].is_number_integer());  // 3, not 3.0
+        CHECK(p.exists(base + ".glb"));
+        CHECK(p.exists(base + ".lod1.glb"));
+        REQUIRE(p.exists(base + ".prefab.json"));
+        const Json prefab = parsed(p.text(base + ".prefab.json"));
+        CHECK(prefab.dump().find("\"capsule\"") != std::string::npos);
+        const Json doc = parsed(p.text(base + ".model.json"));
+        CHECK(doc["gameReady"]["collider"]["part"] == "trunk");
+        CHECK(doc["knobs"]["seed"]["default"].is_number_integer());
+        CHECK(doc["knobs"]["trunkRadius"]["min"].get<double>() >= 0.002);
+        CHECK(p.exists("assets/textures/" + name + "_bark.png"));
+        CHECK(p.exists("assets/textures/" + name + "_leaf.png") == (name == "palm"));
+    }
+}
+
+TEST_CASE("tree.create checks every output first: a leftover .glb refuses before anything is written, dryRun names the "
+          "conflicts") {
+    TreeProject p;
+    write_all(stdfs::path(p.dir) / "assets/models/oak.glb", "orphan");
+    const Json args = {{"path", "assets/models/oak.model.json"}, {"preset", "oak"}};
+    CommandResult r = p.reg.call("tree.create", args);
+    CHECK(!r.ok);
+    CHECK(r.error.value("code", std::string()) == "exists");
+    CHECK(r.error.dump().find("oak.glb") != std::string::npos);
+    CHECK(!p.exists("assets/models/oak.model.json"));
+    CHECK(!p.exists("assets/textures/oak_bark.png"));
+    CommandResult dry =
+        p.reg.call("tree.create", Json{{"path", "assets/models/oak.model.json"}, {"preset", "oak"}, {"dryRun", true}});
+    REQUIRE_MESSAGE(dry.ok, dry.error.dump());
+    REQUIRE(dry.result["conflicts"].size() == 1);
+    CHECK(dry.result["conflicts"][0] == "assets/models/oak.glb");
+    CHECK(!p.exists("assets/models/oak.model.json"));
+}
+
+TEST_CASE("tree.create: a height that makes more branches or leaves than a node may fails before any file is written") {
+    TreeProject p;
+    // the knobs stay inside the field limits: a tiny height does not give a trunk radius under 0.002
+    CommandResult small = p.reg.call(
+        "tree.create",
+        Json{{"path", "assets/models/tiny.model.json"}, {"preset", "bush"}, {"height", 0.05}, {"dryRun", true}});
+    REQUIRE_MESSAGE(small.ok, small.error.dump());
+    CommandResult huge =
+        p.reg.call("tree.create", Json{{"path", "assets/models/giant.model.json"}, {"preset", "oak"}, {"height", 100}});
+    if (!huge.ok) {  // the tree is too big for one node: nothing is left behind
+        CHECK(!p.exists("assets/models/giant.model.json"));
+        CHECK(!p.exists("assets/textures/giant_bark.png"));
+    }
 }

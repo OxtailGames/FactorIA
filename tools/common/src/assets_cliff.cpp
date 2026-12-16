@@ -75,7 +75,17 @@ Line spline_line(const World& world, Entity e, double step, const std::string& n
     const Mat4 m = world.world_matrix(e);
     for (const SplineSample& s : spline_samples_uniform(curve, line.step))
         line.points.push_back(m.transform_point(s.position));
-    if (curve.closed && !line.points.empty()) line.points.push_back(line.points.front());
+    // The last sample can sit just short of the end (an open line) or of the first point (a closed one): a point closer than a
+    // quarter of a step to the one before would give a tiny segment, or two points in the same place. An open line keeps its
+    // end and drops the sample before it; a closed one drops its last sample, as the first point closes it.
+    const float tooClose = float(0.25 * line.step);
+    if (curve.closed) {
+        if (line.points.size() > 2 && length(line.points.back() - line.points.front()) < tooClose)
+            line.points.pop_back();
+        line.points.push_back(line.points.front());
+    } else if (line.points.size() > 2 && length(line.points.back() - line.points[line.points.size() - 2]) < tooClose) {
+        line.points.erase(line.points.end() - 2);
+    }
     return line;
 }
 

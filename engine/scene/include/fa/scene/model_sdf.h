@@ -133,7 +133,8 @@ struct ModelStrataSample {
     Vec4 color{1, 1, 1, 1};
 };
 // The strata at the coordinate `a` along the axis: a pure function of position (so a mesh stays closed), blended between two layers
-// over a band of a tenth of the thinner one (0.05 m when both are open ended) with a smoothstep. Empty `strata`: no recess, white.
+// over a band centred on the boundary, a fifth of the thinner layer wide (a tenth on each side; 0.1 m wide, 0.05 m each side, when both
+// are open ended) with a smoothstep. Empty `strata`: no recess, white.
 ModelStrataSample model_strata_at(const std::vector<ModelSdfStratum>& strata, float depth, float a);
 
 struct ModelSdfMeshParams {

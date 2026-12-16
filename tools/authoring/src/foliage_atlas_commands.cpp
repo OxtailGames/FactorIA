@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "authoring_internal.h"
@@ -64,8 +65,9 @@ bool is_gltf_path(const std::string& p) {
 
 // What makes two materials one batch: the renderer sorts by the base picture and the state of the material.
 std::string batch_key(const MeshMaterial& m, const std::string& texture) {
-    return std::format("{}|{},{},{},{}|{},{}|{}|{}|{}", texture, m.color.r, m.color.g, m.color.b, m.color.a, m.metallic.value_or(-1),
-                       m.roughness.value_or(-1), int(m.doubleSided) * 4 + int(m.blend) * 2 + int(m.clip), m.alphaCutoff,
+    return std::format("{}|{},{},{},{}|{},{}|{}|{}|{}", texture, m.color.r, m.color.g, m.color.b, m.color.a,
+                       m.metallic.value_or(-1), m.roughness.value_or(-1),
+                       int(m.doubleSided) * 4 + int(m.blend) * 2 + int(m.clip), m.alphaCutoff,
                        m.emissive.r + m.emissive.g * 7 + m.emissive.b * 13);
 }
 
@@ -158,7 +160,8 @@ std::map<std::string, DocInfo> find_documents() {
 // Why the material `name` of document `d` cannot take part of an atlas, or "" when it can.
 std::string document_refuses(const DocInfo& d, const std::string& name, const std::string& texture) {
     if (d.json.contains("texturing"))
-        return "its document has a `texturing` section, which bakes its own picture (remove it or use the atlas as a texture of "
+        return "its document has a `texturing` section, which bakes its own picture (remove it or use the atlas as a "
+               "texture of "
                "your own)";
     const Json* mats = d.json.contains("materials") ? &d.json["materials"] : nullptr;
     if (!mats || !mats->is_object() || !mats->contains(name) || !(*mats)[name].is_object())
@@ -167,8 +170,12 @@ std::string document_refuses(const DocInfo& d, const std::string& name, const st
     if (!m.contains("texture") || !m["texture"].is_string())
         return "the texture of material '" + name + "' is not a plain path (a knob reference?)";
     if (m["texture"].get<std::string>() != texture)
-        return "the document's material '" + name + "' names '" + m["texture"].get<std::string>() + "', not '" + texture + "'";
-    if (m.value("mapping", std::string("uv")) != "uv")
+        return "the document's material '" + name + "' names '" + m["texture"].get<std::string>() + "', not '" +
+               texture + "'";
+    if (m.contains("mapping") && !m["mapping"].is_string())
+        return "the mapping of material '" + name +
+               "' is not a plain string, so the command cannot tell that its uvs are used";
+    if (m.contains("mapping") && m["mapping"].get<std::string>() != "uv")
         return "material '" + name + "' is mapped triplanar, so its uvs are not used";
     if (m.contains("textureRect")) return "material '" + name + "' already uses part of a picture (textureRect)";
     return {};
@@ -231,11 +238,13 @@ Image draw_page(const std::vector<Cell>& cells, int w, int h, int pad) {
     page.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
     for (const Cell& c : cells)
         for (int py = -pad; py < c.image.height + pad; ++py)
-            for (int px = -pad; px < c.image.width + pad; ++px) {  // the edge pixels repeat in the margin (no bleeding of mips)
+            for (int px = -pad; px < c.image.width + pad;
+                 ++px) {  // the edge pixels repeat in the margin (no bleeding of mips)
                 const int sx = std::clamp(px, 0, c.image.width - 1), sy = std::clamp(py, 0, c.image.height - 1);
                 const int dx = c.x + px, dy = c.y + py;
                 if (dx < 0 || dy < 0 || dx >= w || dy >= h) continue;
-                const std::uint8_t* s = &c.image.rgba[(std::size_t(sy) * std::size_t(c.image.width) + std::size_t(sx)) * 4];
+                const std::uint8_t* s =
+                    &c.image.rgba[(std::size_t(sy) * std::size_t(c.image.width) + std::size_t(sx)) * 4];
                 std::uint8_t* d = &page.rgba[(std::size_t(dy) * std::size_t(w) + std::size_t(dx)) * 4];
                 std::copy(s, s + 4, d);
             }
@@ -265,14 +274,17 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
     if (a.contains("maxSize")) {
         if (!a["maxSize"].is_number_integer() || a["maxSize"].get<std::int64_t>() < kMinSide ||
             a["maxSize"].get<std::int64_t>() > kMaxSide)
-            bad("/maxSize", "maxSize must be an integer from " + std::to_string(kMinSide) + " to " + std::to_string(kMaxSide),
+            bad("/maxSize",
+                "maxSize must be an integer from " + std::to_string(kMinSide) + " to " + std::to_string(kMaxSide),
                 "2048 is what every phone samples, 4096 what desktops do.");
         maxSide = int(a["maxSize"].get<std::int64_t>());
     }
     if (a.contains("padding")) {
-        if (!a["padding"].is_number_integer() || a["padding"].get<std::int64_t>() < 0 || a["padding"].get<std::int64_t>() > 64)
+        if (!a["padding"].is_number_integer() || a["padding"].get<std::int64_t>() < 0 ||
+            a["padding"].get<std::int64_t>() > 64)
             bad("/padding", "padding must be an integer from 0 to 64 pixels",
-                "The edge pixels of each picture are repeated that far around it; 8 keeps the first 3 mip levels clean.");
+                "The edge pixels of each picture are repeated that far around it; 8 keeps the first 3 mip levels "
+                "clean.");
         pad = int(a["padding"].get<std::int64_t>());
     }
     if (a.contains("dryRun")) {
@@ -282,14 +294,17 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
     std::string atlasPath = "assets/atlases/" + scene_stem(I.currentScene) + "_foliage.png";
     if (a.contains("out")) {
         if (!a["out"].is_string() || !ends_with_ci(a["out"].get<std::string>(), ".png"))
-            bad("/out", "out must be a project-relative .png path", "For example \"assets/atlases/forest_foliage.png\".");
+            bad("/out", "out must be a project-relative .png path",
+                "For example \"assets/atlases/forest_foliage.png\".");
         atlasPath = a["out"].get<std::string>();
     }
     {
-        auto r = fs::resolve_for_write(atlasPath, fs::WriteRoot::Project, caller_capabilities().has(Capability::WriteAnywhere));
+        auto r = fs::resolve_for_write(atlasPath, fs::WriteRoot::Project,
+                                       caller_capabilities().has(Capability::WriteAnywhere));
         if (!r.ok())
-            throw CommandError("invalid_argument", "'" + atlasPath + "' (at /out) cannot be written: " + r.error().message,
-                               "Use a path inside the project, such as assets/atlases/forest_foliage.png. " + r.error().hint);
+            throw CommandError(
+                "invalid_argument", "'" + atlasPath + "' (at /out) cannot be written: " + r.error().message,
+                "Use a path inside the project, such as assets/atlases/forest_foliage.png. " + r.error().hint);
         atlasPath = fs::project_spelling(r.value());
     }
 
@@ -301,9 +316,10 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
     std::vector<Species> species;
     I.world.each<Foliage>([&](Entity e, Foliage& f) { species.push_back({I.world.id_of(e), f.meshes}); });
     if (species.empty())
-        throw CommandError("not_found", "The scene has no Foliage entity.",
-                           "Make one first: foliage.scatter {\"entity\":\"grass\"} (the entity needs a Foliage component with "
-                           "`meshes` naming the .glb models of the species).");
+        throw CommandError(
+            "not_found", "The scene has no Foliage entity.",
+            "Make one first: foliage.scatter {\"entity\":\"grass\"} (the entity needs a Foliage component with "
+            "`meshes` naming the .glb models of the species).");
     std::sort(species.begin(), species.end(), [](const Species& l, const Species& r) { return l.id < r.id; });
 
     std::map<std::string, MeshInfo> infos;  // by mesh path, the LOD level 1 files too
@@ -318,6 +334,11 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
         }
     const std::map<std::string, DocInfo> documents = find_documents();
 
+    // A leaf or grass picture that is not the atlas itself: a second run finds the materials pointing at the atlas (alpha clip)
+    // and must not pack the page into a page.
+    const std::string atlasLower = lower(atlasPath);
+    auto candidate = [&](const MeshMaterial& m) { return is_candidate(m) && lower(m.texture) != atlasLower; };
+
     // ---- which pictures go in, which models change
     struct TextureInfo {
         bool tiled = false;
@@ -329,7 +350,7 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
             auto it = infos.find(file);
             if (file.empty() || it == infos.end()) continue;
             for (const Use& u : it->second.uses)
-                if (is_candidate(u.material)) {
+                if (candidate(u.material)) {
                     TextureInfo& t = textures[u.material.texture];
                     if (u.tiled) {
                         t.tiled = true;
@@ -338,15 +359,15 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
                 }
         }
     Json rejected = Json::array();
-    std::vector<Cell> cells;
+    std::map<std::string, Image> loaded;  // the pictures that can be packed (read, drawn once)
     for (const auto& [tex, t] : textures) {
         if (t.tiled) {
             std::string where;
             for (const std::string& f : t.tiledIn) where += (where.empty() ? "" : ", ") + f;
-            rejected.push_back(Json::object(
-                {{"texture", tex},
-                 {"reason", "tiling: its uvs go outside 0..1 in " + where +
-                                ", so it repeats and cannot share a page. Use a texture drawn once over the leaf, or leave it out"}}));
+            rejected.push_back(Json::object({{"texture", tex},
+                                             {"reason", "tiling: its uvs go outside 0..1 in " + where +
+                                                            ", so it repeats and cannot share a page. Use a texture "
+                                                            "drawn once over the leaf, or leave it out"}}));
             continue;
         }
         auto img = load_image(tex);
@@ -354,60 +375,42 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
             rejected.push_back(Json::object({{"texture", tex}, {"reason", "cannot be read: " + img.error().message}}));
             continue;
         }
-        cells.push_back({tex, std::move(*img), 0, 0});
-    }
-    Json note;
-    std::pair<int, int> size{0, 0};
-    if (!cells.empty()) {
-        size = pack(cells, pad, maxSide);
-        if (size.first == 0) {
-            long area = 0;
-            for (const Cell& c : cells) area += long(c.image.width + 2 * pad) * long(c.image.height + 2 * pad);
-            throw CommandError(
-                "failed",
-                std::format("The {} leaf and grass pictures need about {} pixels and do not fit one {}x{} page.", cells.size(), area,
-                            maxSide, maxSide),
-                "Raise maxSize (up to 8192; 4096 is fine on desktop), lower padding, or scale the pictures down.");
-        }
-    }
-    std::map<std::string, Json> rects;  // texture -> [x, y, w, h] in pixels
-    std::map<std::string, Json> unit;   // texture -> [x, y, w, h] in 0..1
-    for (const Cell& c : cells) {
-        rects[c.texture] = Json::array({c.x, c.y, c.image.width, c.image.height});
-        unit[c.texture] = Json::array({round6(double(c.x) / size.first), round6(double(c.y) / size.second),
-                                       round6(double(c.image.width) / size.first), round6(double(c.image.height) / size.second)});
+        loaded.emplace(tex, std::move(*img));
     }
 
     // ---- the models: edited through their document, or only reported
     struct Plan {
         std::string model;
         const DocInfo* doc = nullptr;
-        Json edited;                            // the document with the new materials
-        std::vector<std::string> materials;     // the document materials that change
-        std::string reason;                     // why it is only reported
+        Json edited;                         // the document with the new materials
+        std::vector<std::string> materials;  // the document materials that change
+        std::set<std::string> textures;      // the pictures of those materials
+        std::string reason;                  // why it is only reported
     };
-    std::vector<Plan> plans;
-    std::set<std::string> editedModels;
-    for (const std::string& m : models) {
+    std::map<std::string, Json> unit;  // texture -> [x, y, w, h] in 0..1 (filled once the page is packed)
+    // The plan of one model. `unit` is empty on the first pass, which only finds the pictures an edited model uses.
+    auto make_plan = [&](const std::string& m) -> std::optional<Plan> {
         Plan p;
         p.model = m;
         const MeshInfo& info = infos[m];
-        std::set<std::string> wanted;  // the candidate materials of the model (and of its LOD 1) that the atlas holds
+        std::set<std::string>
+            wanted;  // the candidate materials of the model (and of its LOD 1) that can go in the atlas
         std::vector<std::pair<std::string, std::string>> perMaterial;
         for (const std::string& file : {m, lod1_of(m)}) {
             auto it = infos.find(file);
             if (file.empty() || it == infos.end()) continue;
             for (const Use& u : it->second.uses)
-                if (is_candidate(u.material) && rects.contains(u.material.texture) &&
+                if (candidate(u.material) && loaded.contains(u.material.texture) &&
                     wanted.insert(u.material.name + "\n" + u.material.texture).second)
                     perMaterial.emplace_back(u.material.name, u.material.texture);
         }
         if (!info.readable) {
             p.reason = "the model cannot be read: " + info.error;
         } else if (perMaterial.empty()) {
-            continue;  // nothing of this model goes into the atlas
+            return std::nullopt;  // nothing of this model goes into the atlas
         } else if (auto d = documents.find(lower(m)); d == documents.end()) {
-            p.reason = "an imported model with no *.model.json: its uvs and materials are in the .glb, so it is only reported. "
+            p.reason = "an imported model with no *.model.json: its uvs and materials are in the .glb, so it is only "
+                       "reported. "
                        "Re-make it as a model document, or set the atlas and the uvs in your modeling tool";
         } else {
             p.doc = &d->second;
@@ -420,11 +423,49 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
                 }
                 Json& mat = p.edited["materials"][name];
                 mat["texture"] = atlasPath;
-                mat["textureRect"] = unit[tex];
+                if (auto u = unit.find(tex); u != unit.end()) mat["textureRect"] = u->second;
                 p.materials.push_back(name);
+                p.textures.insert(tex);
             }
             if (!p.reason.empty()) p.doc = nullptr;
         }
+        return p;
+    };
+    // Only the pictures of the models that are edited go into the page: a picture that only a model that is merely reported
+    // uses would take room and change nothing.
+    std::set<std::string> editedTextures;
+    for (const std::string& m : models)
+        if (auto p = make_plan(m); p && p->doc) editedTextures.insert(p->textures.begin(), p->textures.end());
+    std::vector<Cell> cells;
+    for (auto& [tex, img] : loaded)
+        if (editedTextures.contains(tex)) cells.push_back({tex, std::move(img), 0, 0});
+    std::pair<int, int> size{0, 0};
+    if (!cells.empty()) {
+        size = pack(cells, pad, maxSide);
+        if (size.first == 0) {
+            long area = 0;
+            for (const Cell& c : cells) area += long(c.image.width + 2 * pad) * long(c.image.height + 2 * pad);
+            throw CommandError(
+                "failed",
+                std::format("The {} leaf and grass pictures need about {} pixels and do not fit one {}x{} page.",
+                            cells.size(), area, maxSide, maxSide),
+                "Raise maxSize (up to 8192; 4096 is fine on desktop), lower padding, or scale the pictures down.");
+        }
+    }
+    std::map<std::string, Json> rects;  // texture -> [x, y, w, h] in pixels
+    for (const Cell& c : cells) {
+        rects[c.texture] = Json::array({c.x, c.y, c.image.width, c.image.height});
+        unit[c.texture] =
+            Json::array({round6(double(c.x) / size.first), round6(double(c.y) / size.second),
+                         round6(double(c.image.width) / size.first), round6(double(c.image.height) / size.second)});
+    }
+
+    std::vector<Plan> plans;
+    std::set<std::string> editedModels;
+    for (const std::string& m : models) {
+        auto made = make_plan(m);
+        if (!made) continue;
+        Plan p = std::move(*made);
         if (p.doc) editedModels.insert(m);
         plans.push_back(std::move(p));
     }
@@ -447,7 +488,7 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
                     }
                     std::set<std::string> keys;
                     for (const Use& u : it->second.uses) {
-                        const bool inAtlas = changes && is_candidate(u.material) && rects.contains(u.material.texture);
+                        const bool inAtlas = changes && candidate(u.material) && rects.contains(u.material.texture);
                         keys.insert(batch_key(u.material, inAtlas ? atlasPath : u.material.texture));
                     }
                     total += long(std::max<std::size_t>(keys.size(), 1));
@@ -465,8 +506,9 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
         const std::vector<std::uint8_t> png = encode_png(page);
         if (auto w = fs::write_bytes(atlasPath, png.data(), png.size()); !w.ok())
             throw CommandError("write_failed", atlasPath + ": " + w.error().message,
-                               w.error().hint.empty() ? "Check that the folder is writable and the file is not open elsewhere."
-                                                      : w.error().hint);
+                               w.error().hint.empty()
+                                   ? "Check that the folder is writable and the file is not open elsewhere."
+                                   : w.error().hint);
         written = true;
         for (const Plan& p : plans) {
             if (!p.doc) continue;
@@ -478,11 +520,12 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
             CommandResult r = I.commands.call("model.bake", Json::object({{"path", p.doc->path}}));
             if (!r.ok) {
                 (void)fs::write_text(p.doc->path, p.doc->text);  // the document as it was: never a half-applied model
-                throw CommandError("failed",
-                                   "model.bake of '" + p.doc->path + "' failed after the atlas was set: " +
-                                       r.error.value("message", std::string("see the command's error")) +
-                                       " (the document was put back as it was)",
-                                   r.error.value("hint", std::string("Fix the document and run foliage.pack_atlas again.")));
+                throw CommandError(
+                    "failed",
+                    "model.bake of '" + p.doc->path + "' failed after the atlas was set: " +
+                        r.error.value("message", std::string("see the command's error")) +
+                        " (the document was put back as it was)",
+                    r.error.value("hint", std::string("Fix the document and run foliage.pack_atlas again.")));
             }
         }
     }
@@ -512,8 +555,9 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
                                 {"dryRun", dryRun},
                                 {"written", written}});
     if (cells.empty())
-        result["note"] = "No leaf or grass texture to pack: the meshes of the species have no texture with alpha clip or blend, "
-                         "or named leaf or grass, or every one repeats (see `rejected`).";
+        result["note"] =
+            "No leaf or grass texture to pack: the meshes of the species have no texture with alpha clip or blend, "
+            "or named leaf or grass, or every one repeats (see `rejected`).";
     else if (editedModels.empty())
         result["note"] = "No model could take the atlas (see `models`): nothing was written.";
     return result;
@@ -524,14 +568,22 @@ Json do_pack_atlas(Engine::Impl& I, const Json& a) {
 void register_foliage_atlas_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"foliage.pack_atlas",
-         "Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved.",
-         "Reads every Foliage entity of the scene (its `meshes` and their LOD 1 files, materials and base textures) and packs the "
-         "textures with alpha clip or blend, or `leaf`/`grass` in the name, into ONE picture, `assets/atlases/<scene>_foliage.png`, "
-         "with `padding` pixels of edge repeated around each against mip bleeding. A texture that repeats is refused and named in "
-         "`rejected`. A model baked from a `*.model.json` is edited (material `texture` and `textureRect`) and baked again; an "
-         "imported .glb is only reported. Draw calls are counted from the meshes (mesh, LOD level, material batches), not from a "
-         "frame. `dryRun` writes nothing. Result: {atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, "
-         "drawCallsAfter, saved, dryRun, written, note?}. Details: docs/BIG_WORLDS_TERRAIN.md, \"Foliage atlas\". Example: "
+         "Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls "
+         "saved.",
+         "Reads every Foliage entity of the scene (its `meshes` and their LOD 1 files, materials and base textures) "
+         "and packs the "
+         "textures with alpha clip or blend, or `leaf`/`grass` in the name, into ONE picture, "
+         "`assets/atlases/<scene>_foliage.png`, "
+         "with `padding` pixels of edge repeated around each against mip bleeding. A texture that repeats is refused "
+         "and named in "
+         "`rejected`. A model baked from a `*.model.json` is edited (material `texture` and `textureRect`) and baked "
+         "again; an "
+         "imported .glb is only reported. Draw calls are counted from the meshes (mesh, LOD level, material batches), "
+         "not from a "
+         "frame. `dryRun` writes nothing. Result: {atlas, size, entries: [{texture, rect}], rejected, models, "
+         "drawCallsBefore, "
+         "drawCallsAfter, saved, dryRun, written, note?}. Details: docs/BIG_WORLDS_TERRAIN.md, \"Foliage atlas\". "
+         "Example: "
          "foliage.pack_atlas {\"dryRun\":true}",
          parse_schema(R"({"type":"object","properties":{
                "out":{"type":"string","x-fa-path":"write","description":"Project-relative .png to write. Default assets/atlases/<scene file name>_foliage.png. Replaced if it exists."},
@@ -539,11 +591,16 @@ void register_foliage_atlas_commands(Engine&, Engine::Impl& I) {
                "padding":{"type":"integer","minimum":0,"maximum":64,"default":8,"description":"Pixels of each picture's own edge repeated around it, against mipmap bleeding. 8 keeps the first three mip levels clean."},
                "dryRun":{"type":"boolean","default":false,"description":"Only report the entries, the models that would change and the draw calls: no atlas, document or model is written."}}})"),
          false, "world",
-         "A model with a document: its `materials.<name>.texture` becomes the atlas and `textureRect` ([x, y, w, h] as fractions of "
-         "the picture) the part it uses; model.bake maps the uvs into it, in the .glb and its LOD files. Writes the atlas PNG, the model documents (`materials.<name>.texture` and `textureRect`) and, through model.bake, "
-         "their .glb and LOD files. A document whose bake fails is put back as it was and the command stops with the error "
-         "(documents done before it stay done). A model with its own `texturing` section, a triplanar material, a texture given "
-         "by a knob, or a .glb with no document is not changed. Edits no scene field: Foliage.meshes keep their paths, the renderer "
+         "A model with a document: its `materials.<name>.texture` becomes the atlas and `textureRect` ([x, y, w, h] as "
+         "fractions of "
+         "the picture) the part it uses; model.bake maps the uvs into it, in the .glb and its LOD files. Writes the "
+         "atlas PNG, the model documents (`materials.<name>.texture` and `textureRect`) and, through model.bake, "
+         "their .glb and LOD files. A document whose bake fails is put back as it was and the command stops with the "
+         "error "
+         "(documents done before it stay done). A model with its own `texturing` section, a triplanar material, a "
+         "texture given "
+         "by a knob, or a .glb with no document is not changed. Edits no scene field: Foliage.meshes keep their paths, "
+         "the renderer "
          "reloads the changed files. Run `dryRun` first."},
         [&I](const Json& a) { return do_pack_atlas(I, a); });
     declare_command_capabilities(I.commands, {{"foliage.pack_atlas", capability_sets::edits_project()}});
