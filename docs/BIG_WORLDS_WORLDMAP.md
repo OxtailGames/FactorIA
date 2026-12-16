@@ -12,7 +12,7 @@ marked where a later package of the milestone adds them.
 | [`*.worldmap.json`](#the-worldmapjson-document) | the pictures, the seed and the size of one world | document and parser built |
 | [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document and parser built |
 | [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | interface built; the algorithms themselves arrive in this milestone |
-| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | coming in this milestone |
+| [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `tilemap.from_map` built; the others are coming in this milestone |
 | The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
 
 ## The pictures
@@ -143,8 +143,27 @@ The World Map panel (coming in this milestone) will write this file when you scu
 | Command | State | What it does |
 |---|---|---|
 | `terrain.from_map` | coming in this milestone | builds a `Terrain3D` from a `*.worldmap.json` (or its fields as arguments): one undo step for the heights and the biome layers, rivers as `Spline` + `Water` entities, lakes, `ScatterRule`s per biome, with counters and `dryRun` |
-| `tilemap.from_map` | coming in this milestone | the same map as a 2D overworld `Tilemap`: a biome per cell, painted with the `tilemapTerrain` of each biome and re-tiled |
+| `tilemap.from_map` | built | the same map as a 2D overworld `Tilemap`: a biome per cell, painted with the `tilemapTerrain` of each biome and re-tiled, one write (see [2D overworld](#a-2d-overworld-tilemap)) |
 | `biomes.create` | coming in this milestone | writes a `*.biomes.json` with the default set |
 | `worldmap.create` | coming in this milestone | writes a `*.worldmap.json` with the defaults and the paths of the pictures you name |
 
-Until they land, the documents can be written by hand and read with `load_worldmap` and `load_biomes`.
+Until the other commands land, the documents can be written by hand and read with `load_worldmap` and `load_biomes`.
+
+## A 2D overworld Tilemap
+
+`tilemap.from_map {entity, map | elevation, rainfall?, biomes?, seed?, width?, height?, origin?, dryRun?}` fills the `Tilemap` of
+`entity` from the same pictures. It resamples the elevation (and rainfall) to `width` x `height` cells (default: the size of the
+elevation picture), dries the rainfall behind the mountains, classifies every cell with the biome rules and writes, for each
+cell, the autotile terrain its biome names in `tilemapTerrain`. The terrains are placed and the transitions re-tiled with
+the terrain's own rules, so coasts and borders get their edge tiles. Row 0 of the picture (north) is the top row of the
+Tilemap, starting at `origin` (default `[0, 0]`); cells that fall outside the Tilemap are skipped and counted.
+
+1. Give the Tilemap its terrains: `tilemap.set_terrains` (or `image.tileset.build`, which writes them), with the names the biomes use
+   (`water`, `sand`, `grass`, `forest`, `rock`, `snow`, `dirt` for the default set). A biome with no `tilemapTerrain` leaves its cells as they are.
+2. Make sure the Tilemap has its size (`width`, `height` and `tiles`, e.g. all `-1`).
+3. `tilemap.from_map {"entity": "map", "map": "assets/maps/island.worldmap.json", "dryRun": true}` reports `terrains` (cells per
+   terrain), `biomes` (cells per biome) and `untouchedBiomes` without writing; drop `dryRun` to write.
+4. `undo` in the result is one `tilemap.set_tiles` line that puts every changed cell back. Save the scene as usual.
+
+A biome that names a terrain the Tilemap does not have is an error at `/biomes/<i>/tilemapTerrain` with a "did you mean", and
+nothing is written. The moisture is the rainfall after `rain_shadow`; without a rainfall picture it starts uniform at 0.5.

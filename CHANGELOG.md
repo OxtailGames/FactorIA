@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.66](chang
 
 ## Unreleased
 
-- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md.
+- Worlds from a painted map, interfaces (M112 P0): `fa/core/world_map.h` declares the grid algorithms behind `terrain.from_map` (detail that keeps the painting, flow, rivers, lakes, rain shadow, biome classifier; `WorldGrid` sampling, validation and the classifier are complete, the rest are placeholders until the next package), and `fa/scene/world_map_doc.h` parses and writes `*.worldmap.json` and `*.biomes.json` with teaching errors and a default biome set. docs/BIG_WORLDS_WORLDMAP.md. `tilemap.from_map` (M112 P3) fills a Tilemap with a 2D overworld from the painted map: the same biome classifier as the 3D terrain, each biome's `tilemapTerrain` placed and re-tiled in one write (`fill_terrain_region` in `fa/scene/terrain_fill.h`), with counts per terrain and biome, `dryRun` and an `undo` line.
 
 ## 0.67.0
 
