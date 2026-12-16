@@ -311,7 +311,7 @@ void WaterRenderer::retire(std::unique_ptr<MeshAsset> mesh, std::uint64_t serial
 void WaterRenderer::set_ripple_row(WaterDraw& d, const Water& w, const World& world) const {
     float* r = d.params[kWaterRowRipples];
     r[0] = r[1] = r[2] = r[3] = 0.0f;
-    if (!ripplesOn_ || !w.ripples || !ripples_.placed()) return;
+    if (!ripplesOn_ || !rippleCamera_ || !w.ripples || !ripples_.placed()) return;
     const DVec3 o = world.origin();
     r[0] = float(ripples_.origin_x() - o.x);
     r[1] = float(ripples_.origin_z() - o.z);
@@ -319,23 +319,41 @@ void WaterRenderer::set_ripple_row(WaterDraw& d, const Water& w, const World& wo
     r[3] = 1.0f;
 }
 
-// Advances the ripple field to this frame, once per frame (the first camera's gather): the region follows that camera, the bodies
-// push, the field steps. `wanted`: some Water this camera draws has ripples and the quality draws them; otherwise nothing is simulated or kept.
+// Advances the ripple field to this frame, once per frame: in the gather of the first camera that wants ripples (`wanted`: some Water the camera
+// draws has them and the quality draws them), so a camera that draws none (a minimap) neither stops them for the others nor decides where the
+// region is. The region follows that camera, the bodies and the requests of water.ripple push, the field steps. A frame in which no camera
+// wanted them makes the field forget everything when the next frame starts: nothing is simulated or kept while no water shows ripples.
 void WaterRenderer::step_ripples(const View& v, bool wanted) {
-    if (rippleSerial_ == v.serial) return;
-    rippleSerial_ = v.serial;
     World& world = *v.world;
-    rippleSplashes_ = 0;
-    if (!wanted) {
+    if (rippleSerial_ != v.serial) {  // the first gather of a frame
+        if (!rippleStepped_) {        // ... and the frame before it needed no ripples
+            if (ripples_.active()) ripples_.clear();
+            rippleSources_.clear();
+            water_ripple_queue(world).discard_before(world.time() -
+                                                     kWaterRippleMaxAge);  // what asked for them waited long enough
+        }
+        rippleSerial_ = v.serial;
+        rippleStepped_ = false;
+        rippleSplashes_ = 0;
         ripplesOn_ = false;
-        if (ripples_.active()) ripples_.clear();
-        rippleSources_.clear();
-        return;
     }
+    if (!wanted || rippleStepped_) return;
+    rippleStepped_ = true;
+    if (!rippleCache_.meshBounds)
+        rippleCache_.meshBounds = [this](const std::string& path, Vec3& lo, Vec3& hi) {
+            if (path.empty() || !rippleAssets_) return false;
+            const MeshAsset* a = rippleAssets_->mesh(path);
+            if (!a || a->placeholder || a->parts.empty()) return false;
+            lo = a->bmin;
+            hi = a->bmax;
+            return true;
+        };
+    rippleAssets_ = v.assets;
     const DVec3 o = world.origin();
     ripples_.follow(o.x + double(v.camera.x), o.z + double(v.camera.z));
     const double time = world.time();
     rippleSplashes_ = rippleSources_.emit(world, rippleCache_, ripples_, time);
+    rippleSplashes_ += apply_ripple_requests(world, ripples_, time);
     ripples_.run_to(time);
     ripplesOn_ = ripples_.active();
 }
@@ -345,6 +363,8 @@ void WaterRenderer::destroy() {
     rippleSources_.clear();
     rippleCache_.clear();
     rippleSerial_ = ~std::uint64_t(0);
+    rippleStepped_ = false;
+    rippleAssets_ = nullptr;
     ripplesOn_ = false;
     for (auto& [bits, r] : ribbons_)
         if (r.mesh) free_mesh(*r.mesh);
@@ -715,6 +735,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
             rippleSources_.clear();
             rippleCache_.clear();
             rippleSerial_ = ~std::uint64_t(0);
+            rippleStepped_ = false;
             ripplesOn_ = false;
         }
     }
@@ -764,6 +785,7 @@ int WaterRenderer::gather(const View& v, std::deque<WaterDraw>& draws, std::vect
     });
     {
         bool any = false;
+        rippleCamera_ = v.ripples;
         if (v.ripples)
             for (const Job& j : jobs) any = any || j.water->ripples;
         step_ripples(v, any);

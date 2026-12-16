@@ -1890,8 +1890,21 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (qualityOn) wv.detail = quality.waterDetail;
         if (oceanFft.available(gpu)) wv.fftSize = render::ocean_fft_size(qualityOn ? quality.waterDetail : 1.0f);
         // the cheap tiers draw no ripples (nor the water's depth look), and a GPU that cannot sample RGBA32F has no image to put them in
-        wv.ripples = (!qualityOn || quality.waterDepth) && !noPaletteSampling &&
-                     gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
+        const bool rippleFormat =
+            !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
+        wv.ripples = (!qualityOn || quality.waterDepth) && rippleFormat;
+        if (!rippleFormat && !noPaletteSampling && !warnedRippleFormat && (!qualityOn || quality.waterDepth)) {
+            // say it once, and only when a Water of the scene asks for ripples: this GPU cannot sample RGBA32F, the image the field is uploaded as
+            bool asked = false;
+            world.each<Water>([&](Entity, Water& w) { asked = asked || w.ripples; });
+            if (asked) {
+                warnedRippleFormat = true;
+                FA_WARN("render", "This GPU cannot sample RGBA32F textures: the ripples of the 3D water "
+                                  "(Water.ripples) are not drawn. "
+                                  "Hint: nothing to fix in the scene; set Water.ripples false to stop the engine from "
+                                  "asking for them.");
+            }
+        }
         wv.viewProj = fr.cam.viewProj;
         wv.z01 = z01;
         wv.hasFrustum = true;
@@ -3058,7 +3071,12 @@ void Renderer::Impl::upload_water_ripples(DrawContext& ctx) {
     ctx.rippleView = {};
     if (ctx.waterDraws.empty() || !waters.ripples_active()) return;
     if (noPaletteSampling || !gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample) return;
-    waters.ripple_field().pack(rippleTexels);
+    // The field is stepped once a frame (WaterRenderer::step_ripples) and every camera of the frame sees the same one: pack it for the first camera
+    // that needs it. Impl::rippleTexels keeps the texels for the others (the image itself is one per camera: write_palette_image).
+    if (rippleTexelsFrame != frameSerial || rippleTexels.empty()) {
+        waters.ripple_field().pack(rippleTexels);
+        rippleTexelsFrame = frameSerial;
+    }
     ctx.rippleView = gpu.write_palette_image(kRippleTexelRows, rippleTexels.data()).view;
 }
 

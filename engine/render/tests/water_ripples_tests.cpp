@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 #include "fa/scene/components.h"
@@ -26,7 +28,8 @@ float ring_radius(const WaterRippleField& f) {
     float best = 0.0f, at = 0.0f;
     for (int iz = -60; iz <= 60; ++iz)
         for (int ix = -60; ix <= 60; ++ix) {
-            const double x = (double(ix) + 0.5) * double(kRippleCellSize), z = (double(iz) + 0.5) * double(kRippleCellSize);
+            const double x = (double(ix) + 0.5) * double(kRippleCellSize),
+                         z = (double(iz) + 0.5) * double(kRippleCellSize);
             const float h = std::fabs(f.height_at(x, z));
             if (h > best + 1e-9f) {
                 best = h;
@@ -82,8 +85,8 @@ TEST_CASE("water ripples: a drop spreads out as a ring, loses height and the fie
     const float r20 = ring_radius(f), peak20 = f.max_height();
     advance(40);
     const float r60 = ring_radius(f), peak60 = f.max_height();
-    CHECK(r60 > r20 + 1.0f);      // the ring went outward (3 m/s: about 2 m in 40 steps)
-    CHECK(peak60 < peak20);       // and it is lower
+    CHECK(r60 > r20 + 1.0f);  // the ring went outward (3 m/s: about 2 m in 40 steps)
+    CHECK(peak60 < peak20);   // and it is lower
     CHECK(peak60 > 0.0f);
     // Radially symmetric: the same height one cell either side of the middle (the grid's own symmetry, within the float noise)
     CHECK(std::fabs(f.height_at(0.1 + 1.0, 0.1) - f.height_at(0.1 - 1.0, 0.1)) < 0.2f * peak60 + 1e-6f);
@@ -145,7 +148,8 @@ TEST_CASE("water ripples: the region sits on the grid and the waves stay where t
     CHECK_FALSE(f.active());
 }
 
-TEST_CASE("water ripples: a long pause makes at most kRippleMaxSteps steps and a clock that went back clears the field") {
+TEST_CASE(
+    "water ripples: a long pause makes at most kRippleMaxSteps steps and a clock that went back clears the field") {
     WaterRippleField f;
     f.follow(0.0, 0.0);
     f.run_to(10.0);
@@ -194,7 +198,8 @@ TEST_CASE("water ripples: a body that falls into the water, moves through it and
     CHECK(frame({3, 0.4f, 2}) >= 1);
     CHECK(f.active());
     for (int i = 0; i < 20; ++i) frame({3, 0.4f, 2});
-    const float near = std::fabs(f.height_at(3.0, 2.0)) + std::fabs(f.height_at(3.5, 2.0)) + std::fabs(f.height_at(2.5, 2.0));
+    const float near =
+        std::fabs(f.height_at(3.0, 2.0)) + std::fabs(f.height_at(3.5, 2.0)) + std::fabs(f.height_at(2.5, 2.0));
     CHECK(near > 1e-4f);
     CHECK(std::fabs(f.height_at(-10.0, -10.0)) == 0.0f);
     CHECK(f.max_height() > 1e-3f);
@@ -229,6 +234,83 @@ TEST_CASE("water ripples: a body that falls into the water, moves through it and
     w.advance_clock(1.0 / 60.0);
     w.get<Transform>(ball)->position = {3, 1.2f, 2};
     CHECK(src3.emit(w, cache3, out, w.time()) >= 1);
+}
+
+TEST_CASE("water ripples: the numbers the shader shares with the C++ are equal") {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/shaders/water_ripples.glsl", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string glsl = ss.str();
+    REQUIRE_FALSE(glsl.empty());
+    const std::string key = "const int FA_RIPPLE_CELLS = ";
+    const std::size_t at = glsl.find(key);
+    REQUIRE(at != std::string::npos);
+    CHECK(std::stoi(glsl.substr(at + key.size())) == kRippleCells);
+    // the texel of a cell is read from a 1024 wide image: kRippleTexelRows rows of it hold the field
+    CHECK(glsl.find("idx / 1024") != std::string::npos);
+    CHECK(kRippleCells * kRippleCells == kRippleTexelRows * 1024);
+}
+
+TEST_CASE("water ripples: a request of water.ripple pushes the field where it was asked, the same every time") {
+    CHECK(ripple_request_amount(0.0f) == 0.0f);
+    CHECK(ripple_request_amount(0.5f) == doctest::Approx(0.5f * kRippleMaxSplash));
+    CHECK(ripple_request_amount(1.0f) == kRippleMaxSplash);
+    CHECK(ripple_request_amount(9.0f) == kRippleMaxSplash);
+    CHECK(ripple_request_amount(-1.0f) == 0.0f);
+    CHECK(ripple_request_amount(NAN) == 0.0f);
+
+    auto field_after = [](float strength, double asked, Entity water, bool lakeRipples, int* made) {
+        World w;
+        Entity lake = add_calm_lake(w);
+        w.get<Water>(lake)->ripples = lakeRipples;
+        WaterRippleField f;
+        f.follow(0.0, 0.0);
+        f.run_to(0.0);
+        WaterRippleRequest r;
+        r.x = 3.0;
+        r.z = 2.0;
+        r.radius = 0.8f;
+        r.strength = strength;
+        r.water = water == kNullEntity ? lake : water;
+        r.time = asked;
+        water_ripple_queue(w).push(r);
+        *made = apply_ripple_requests(w, f, 0.0);
+        CHECK(water_ripple_queue(w).size() == 0);  // taken
+        for (int i = 1; i <= 20; ++i) f.run_to(double(i) * kRippleStep);
+        return f;
+    };
+    int made = 0;
+    const WaterRippleField a = field_after(0.5f, 0.0, kNullEntity, true, &made);
+    CHECK(made == 1);
+    CHECK(a.active());
+    CHECK(std::fabs(a.height_at(3.0, 2.0)) + std::fabs(a.height_at(3.5, 2.0)) + std::fabs(a.height_at(2.5, 2.0)) >
+          1e-4f);
+    CHECK(std::fabs(a.height_at(-10.0, -10.0)) == 0.0f);
+    // the same request, the same bits
+    const WaterRippleField b = field_after(0.5f, 0.0, kNullEntity, true, &made);
+    std::vector<float> ta, tb;
+    a.pack(ta);
+    b.pack(tb);
+    CHECK(ta == tb);
+    // stronger, higher
+    const WaterRippleField strong = field_after(1.0f, 0.0, kNullEntity, true, &made);
+    CHECK(strong.max_height() > a.max_height());
+    // nothing for a request that waited too long, a Water with ripples off or one that is gone
+    field_after(0.5f, -kWaterRippleMaxAge - 0.1, kNullEntity, true, &made);
+    CHECK(made == 0);
+    field_after(0.5f, 0.0, kNullEntity, false, &made);
+    CHECK(made == 0);
+    World w;
+    WaterRippleField f;
+    f.follow(0.0, 0.0);
+    WaterRippleRequest dead;
+    dead.x = 1.0;
+    dead.z = 1.0;
+    dead.water = make(w, "gone", {0, 0, 0});
+    w.destroy(dead.water);
+    water_ripple_queue(w).push(dead);
+    CHECK(apply_ripple_requests(w, f, w.time()) == 0);
+    CHECK_FALSE(f.active());
 }
 
 TEST_CASE("water ripples: Water.ripples false, a trigger and a disabled collider make nothing") {
@@ -292,13 +374,17 @@ Image fall_picture(Gfx& g, bool ripples, bool ball, int frames = 14) {
     Image img;
     for (int i = 0; i < frames; ++i) {
         w.advance_clock(1.0 / 60.0);
-        if (ball) w.get<Transform>(b)->position = {0, i == 0 ? 0.8f : 0.4f, 0};  // the first frame in the air, then it touches the surface
+        if (ball)
+            w.get<Transform>(b)->position = {0, i == 0 ? 0.8f : 0.4f,
+                                             0};  // the first frame in the air, then it touches the surface
         img = g.render(w);
     }
     return img;
 }
 
-float diff_between(const Color& a, const Color& b) { return std::max({std::fabs(a.r - b.r), std::fabs(a.g - b.g), std::fabs(a.b - b.b)}); }
+float diff_between(const Color& a, const Color& b) {
+    return std::max({std::fabs(a.r - b.r), std::fabs(a.g - b.g), std::fabs(a.b - b.b)});
+}
 
 int count_differ(const Image& a, const Image& b, int x0, int y0, int x1, int y1, float eps) {
     int n = 0;
@@ -345,4 +431,54 @@ TEST_CASE("water ripples: with Water.ripples false, or on the lowest tier, the w
     // The ripples are visual: they went back on and changed nothing about where the surface is (water.sample reads the waves only).
     const Image back = fall_picture(g, true, true);
     CHECK(count_differ(still, back, 115, 45, 205, 135, 0.01f) > 150);
+}
+
+TEST_CASE("water ripples: a request of water.ripple disturbs the picture near it, and a camera with no water in it "
+          "does not stop it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image still = fall_picture(g, true, false);
+    auto asked = [&](bool minimap) {
+        World w;
+        if (minimap) {  // a camera that hides the lake comes first: it must not decide for the frame
+            Entity mini = make(w, "mini", {200, 50, 200});
+            auto& c = w.add<Camera>(mini);
+            c.projection = Projection::Orthographic;
+            c.orthoSize = 5.0f;
+            c.hideTags = Json::array({"water"});
+            c.viewport = Rect{0, 0, 0.25f, 0.25f};
+            c.primary = true;
+            w.get<Transform>(mini)->rotation = {-90, 0, 0};
+        }
+        add_close_camera(w);
+        Entity lake = add_calm_lake(w);
+        w.info(lake).tags.push_back("water");
+        w.get<Water>(lake)->foamAmount = 0.0f;
+        w.get<Water>(lake)->shoreFoamWidth = 0.0f;
+        w.get<Water>(lake)->caustics = 0.0f;
+        Image img;
+        for (int i = 0; i < 14; ++i) {
+            w.advance_clock(1.0 / 60.0);
+            if (i == 0) {
+                WaterRippleRequest r;
+                r.x = 0.0;
+                r.z = 0.0;
+                r.radius = 1.0f;
+                r.strength = 0.6f;
+                r.water = lake;
+                r.time = w.time();
+                water_ripple_queue(w).push(r);
+            }
+            img = g.render(w);
+        }
+        return img;
+    };
+    const Image rippled = asked(false);
+    CHECK(count_differ(still, rippled, 115, 45, 205, 135, 0.01f) > 150);
+    CHECK(count_differ(still, rippled, 270, 0, 320, 180, 0.003f) == 0);
+    WaterRenderer* waters = RendererTestAccess::waters(g.renderer);
+    REQUIRE(waters != nullptr);
+    CHECK(waters->ripples_active());
+    asked(true);
+    CHECK(waters->ripples_active());
 }

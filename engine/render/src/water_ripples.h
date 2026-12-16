@@ -28,12 +28,16 @@ namespace fa::render {
 inline constexpr int kRippleCells = 128;           // a side of the grid
 inline constexpr float kRippleCellSize = 0.25f;    // metres of one cell: the region is 32 m wide
 inline constexpr double kRippleStep = 1.0 / 60.0;  // seconds of the fixed step of the simulation
-inline constexpr int kRippleMaxSteps = 30;         // the most steps one frame makes (a longer pause drops the rest: nobody sees it)
-inline constexpr int kRippleSnapCells = 8;         // the corner of the region is a multiple of this many cells (2 m)
-inline constexpr float kRippleMaxHeight = 0.3f;    // metres: the field never holds more (a huge splash does not blow up)
+inline constexpr int kRippleMaxSteps =
+    30;  // the most steps one frame makes (a longer pause drops the rest: nobody sees it)
+inline constexpr int kRippleSnapCells = 8;       // the corner of the region is a multiple of this many cells (2 m)
+inline constexpr float kRippleMaxHeight = 0.3f;  // metres: the field never holds more (a huge splash does not blow up)
 inline constexpr int kRippleTexelRows = kRippleCells * kRippleCells / 1024;  // rows of the 1024-wide image of the field
-inline constexpr float kRippleMaxSplash = 0.08f;   // the most one push adds to the velocity of a cell (m per step)
-inline constexpr int kRippleMaxBodies = 256;       // the bodies looked at in one frame (the first by entity id)
+inline constexpr float kRippleMaxSplash = 0.08f;  // the most one push adds to the velocity of a cell (m per step)
+inline constexpr int kRippleMaxBodies =
+    256;  // the bodies near the region whose shape and water are looked at in one frame (the first by entity id)
+inline constexpr double kRippleBodyMargin =
+    24.0;  // metres: a body whose origin is further than this from the edge of the region is not looked at
 
 class WaterRippleField {
 public:
@@ -66,7 +70,7 @@ public:
     float max_height() const;
 
 private:
-    std::vector<float> h_, v_;  // the height and its velocity per step, kRippleCells^2 each
+    std::vector<float> h_, v_;         // the height and its velocity per step, kRippleCells^2 each
     long long cellX_ = 0, cellZ_ = 0;  // the corner of the region, in whole cells of the absolute grid
     bool placed_ = false;
     double clock_ = -1.0;  // the engine clock the field has been stepped to
@@ -77,9 +81,10 @@ private:
 // surface). `emit` gives the field its splashes; nothing is made while no body is near the region.
 class WaterRippleSources {
 public:
-    // Looks at the entities that have a RigidBody3D (its Collider3D gives the size) and the CharacterController3D ones inside the region of
-    // `field`, in entity id order (at most kRippleMaxBodies of them), against the Water components `cache` answers for. `time` = World::time().
-    // Returns the splashes made.
+    // Looks at the entities that have a RigidBody3D (its Collider3D gives the size) and the CharacterController3D ones near the region of
+    // `field`, in entity id order, against the Water components `cache` answers for. `time` = World::time(). Every such entity costs a sort
+    // step and one world position; only the ones whose origin is within kRippleBodyMargin of the region get their shape and their water
+    // looked at, and at most kRippleMaxBodies of those. Returns the splashes made.
     int emit(World& world, WaterCache& cache, WaterRippleField& field, double time);
     // Forgets the bodies seen (a scene load, ripples off).
     void clear() { seen_.clear(); }
@@ -88,8 +93,8 @@ public:
 private:
     struct Seen {
         double time = 0.0;
-        double x = 0.0, y = 0.0, z = 0.0;  // absolute metres
-        int side = 0;  // 1 above the surface, 0 touching it, -1 under it
+        double x = 0.0, y = 0.0, z = 0.0;        // absolute metres
+        int side = 0;                            // 1 above the surface, 0 touching it, -1 under it
         std::uint64_t tick = ~std::uint64_t(0);  // the frame it was last seen in (none yet)
     };
     std::unordered_map<std::uint64_t, Seen> seen_;  // by Entity::bits()
@@ -99,6 +104,11 @@ private:
 // The splash a body entering (or, `leaving`, leaving) the surface makes at `vertical` and `horizontal` m/s: the strength of the push, at most
 // kRippleMaxSplash. The wake of a body that moves at `speed` m/s for `dt` seconds. Pure; tests use them.
 float ripple_splash_amount(float vertical, float horizontal, bool leaving);
+// The push of a script's request (water.ripple, WaterRippleRequest::strength 0..1): strength * kRippleMaxSplash, 0 for a non-finite one.
+float ripple_request_amount(float strength);
+// Takes the requests the World's queue holds (fa/scene/water.h) and pushes the field with each one at its place, at `time` (World::time()):
+// the ones older than kWaterRippleMaxAge, or for a Water that is gone, inactive or has `ripples` off, are dropped. Returns the splashes made.
+int apply_ripple_requests(World& world, WaterRippleField& field, double time);
 float ripple_wake_amount(float speed, float vertical, double dt);
 
 }  // namespace fa::render

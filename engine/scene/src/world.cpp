@@ -14,6 +14,7 @@
 #include "fa/scene/particle_store.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
+#include "fa/scene/water.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/ui_rect.h"
@@ -231,6 +232,7 @@ struct World::Impl {
 World::World()
     : impl_(std::make_unique<Impl>()), particles_(std::make_unique<ParticleStore>()),
       puppets2d_(std::make_unique<Puppet2DStore>()), weather_(std::make_unique<WeatherStore>()),
+      waterRipples_(std::make_unique<WaterRippleQueue>()),
       characterAppearances_(std::make_unique<CharacterAppearanceStore>()), terrain_(std::make_unique<TerrainStore>()) {
     ensure_builtin_components();
     impl_->infoPool = &impl_->pool(type_of<EntityInfo>());
@@ -393,6 +395,7 @@ void World::clear() {
     particles_->clear();
     puppets2d_->clear();
     weather_->clear();
+    waterRipples_->clear();
     characterAppearances_->clear();
     terrain_->clear();
     warnedSpriteClips_.clear();

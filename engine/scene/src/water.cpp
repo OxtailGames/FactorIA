@@ -568,8 +568,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                 "CharacterController3D; not triggers) leave ripples that bend the water's normal near them: a splash "
                 "at a crossing, stronger the faster the body goes, and a wake while it moves through the surface. "
                 "Only the picture changes: water.sample, Buoyancy and the physics do not see the ripples. The ripples "
-                "live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F, "
-                "nor at the low graphics preset (it has no waterDepth). false = this surface takes none.")
+                "live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F "
+                "(the engine logs a warning once when that is the case), nor at the low graphics preset (it has no "
+                "waterDepth). The command water.ripple asks for one from a script. false = this surface takes none.")
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
             .field("receiveShadows", &Water::receiveShadows,
@@ -708,6 +709,49 @@ void WaterCache::clear() {
     sets_.clear();
     world_.reset();
 }
+
+bool WaterRippleQueue::push(const WaterRippleRequest& request) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    // Nothing else empties the queue in a run with no renderer: the requests too old to be drawn go here.
+    const double oldest = request.time - kWaterRippleMaxAge;
+    std::erase_if(requests_, [&](const WaterRippleRequest& r) { return r.time < oldest; });
+    if (requests_.size() >= std::size_t(kWaterRippleQueueMax)) {
+        ++dropped_;
+        return false;
+    }
+    requests_.push_back(request);
+    return true;
+}
+
+std::vector<WaterRippleRequest> WaterRippleQueue::take() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<WaterRippleRequest> out;
+    out.swap(requests_);
+    return out;
+}
+
+void WaterRippleQueue::discard_before(double time) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::erase_if(requests_, [&](const WaterRippleRequest& r) { return r.time < time; });
+}
+
+void WaterRippleQueue::clear() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    requests_.clear();
+}
+
+std::size_t WaterRippleQueue::size() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return requests_.size();
+}
+
+std::uint64_t WaterRippleQueue::dropped() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return dropped_;
+}
+
+WaterRippleQueue& water_ripple_queue(World& world) { return *world.waterRipples_; }
+const WaterRippleQueue& water_ripple_queue(const World& world) { return *world.waterRipples_; }
 
 namespace {
 

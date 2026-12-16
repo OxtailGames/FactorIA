@@ -240,11 +240,23 @@ engine clock, not the `RigidBody3D` velocity, so a body moved by a script counts
   No vertex is displaced. The simulation is on the CPU on purpose: it runs the same on GL 3.3, GLES 3, WebGL 2, Direct3D 11 and Metal (a render-to-texture ping-pong would need float
   colour targets that WebGL 2 and some GLES 3 phones do not have), and the tests check it without a GPU.
 - **Cost.** No drawn `Water` with `ripples` on: nothing runs. Some drawn water has it on but no body touches it: a pass over the entities with a `RigidBody3D` or a
-  `CharacterController3D` each frame (at most 256 near the region are looked at), no stepping, no upload and no texture bound. While the field holds waves: one step is about 16
+  `CharacterController3D` each frame (a sort and one world position each; only the ones whose origin is within 24 m of the region get their shape and water looked at, and at
+  most 256 of those), no stepping, no upload and no texture bound. While the field holds waves: one step is about 16
   thousand cells of arithmetic and the frame makes one 256 KB upload per camera that draws water.
-- **Quality.** The graphics presets without `waterDepth` (`low`) draw no ripples and simulate none; a GPU that cannot sample RGBA32F textures draws none.
+- **Quality.** The graphics presets without `waterDepth` (`low`) draw no ripples and simulate none; a GPU that cannot sample RGBA32F textures draws none (the engine logs a warning
+  once when a `Water` asks for them there).
 - **Visual only.** `water.sample`, `Buoyancy` and the physics never read the field: the surface the physics sees is still the waves alone.
-- **Limits.** One region exists, around the camera of the first job of the frame (a second camera, a render target or a CameraView shares it: where it looks away from the first camera's
+- **From a script: `water.ripple`.** A thrown stone, a drop, a fish or an oar are not bodies that cross the surface, so a script asks for the ripple:
+  `water.ripple {"position": [x, y, z], "radius": 0.8, "strength": 0.4}` (or `fa.call("water.ripple", {...})`). `position` is `[x, z]` or `[x, y, z]` in metres like `water.sample`
+  (with `y` the `Water` is chosen as `water.sample` does, without it the highest one that covers the point; `entity` names one); `radius` is 0.1 to 6 m (default 0.5) and `strength`
+  0 to 1 (default 0.3): the push is `strength * 0.08` (the most a body's splash gets), so 1 is a body falling in at about 25 m/s and 0.3 a stone dropped from a few metres. The command
+  puts the request in a queue of the World (`WaterRippleQueue`, at most 64 waiting: more are answered with `queued: false`) and the renderer empties it in the frame, at the point
+  where it makes the splashes of the bodies; a request in the field is in absolute metres like the bodies' and the waves. It is the same field: it spreads, fades and is bounded
+  like a body's splash, the same calls on the same frames give the same bits (a request is applied on the frame that draws it: another frame rate moves it by a step), and it is visual only. The result says what will not show: `queued` false with a `reason`
+  (no `Water` covers the point, the `Water` has `ripples` off, the queue is full) and `visible` false when this run has no renderer (headless) or the graphics preset has no
+  `waterDepth` (`low`); on a GPU that cannot sample RGBA32F nothing is drawn either (the engine logs a warning once). A request waits at most half a second of the engine clock for a
+  frame that draws ripples and is dropped after that; one outside the 32 m square around the camera has no effect.
+- **Limits.** One region exists, around the first camera of the frame that draws a `Water` with `ripples` (a camera that draws none, a minimap, neither stops them for the others nor places the region; a second camera, a render target or a CameraView shares it: where it looks away from the first camera's
   32 m square it sees no ripples). Ripples are drawn on every `Water` with `ripples` on that the camera draws, even one at another height than the water the body touched, at the
   position of the body.
 

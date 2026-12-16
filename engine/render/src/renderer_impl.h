@@ -587,6 +587,9 @@ struct Renderer::Impl {
         prevPalTexels;  // upload_prev_palettes' CPU copy of the palette image (the capacity stays from frame to frame)
     std::vector<float> skinPalTexels;  // the same for upload_skin_palettes
     std::vector<float> rippleTexels;   // the same for upload_water_ripples
+    std::uint64_t rippleTexelsFrame =
+        ~std::uint64_t(0);            // the frameSerial rippleTexels were packed in: the cameras of a frame pack once
+    bool warnedRippleFormat = false;  // one warning for a GPU that cannot sample RGBA32F while a Water asks for ripples
     // The game time (World::time, seconds) of the last frame that kept the histories (`clockCur`, the postSerial `clockFrame`) and of the one
     // before (`clockPrev`): what a material's vertex() sees as fa_time.x in the second run of the motion vectors.
     float clockPrev = 0.0f, clockCur = 0.0f;

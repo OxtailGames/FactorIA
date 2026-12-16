@@ -630,6 +630,11 @@ is `[x, z]` in m/s and `water` the id of the entity. Where several `Water` cover
 wins (the water it is in), else the highest below it. Nothing covers it: `covered` is false and the rest null. From C++:
 `water_sample_at(world, position, cache)`; a caller that asks many times a step keeps one `WaterCache`.
 
+`water.ripple {"position": [x, z], "radius": 0.8, "strength": 0.4}` makes a ripple on a `Water` from a script (a stone, a drop, a fish, an oar):
+`position` is `[x, z]` or `[x, y, z]`, `radius` 0.1 to 6 m, `strength` 0 to 1, `entity` names a `Water` (default: the one that covers the point). It is
+only a picture (`water.sample` and the physics do not change) and the result says `queued` and `visible`, with a `reason` when the ripple will not
+show (no `Water` there, `ripples` off, headless, the `low` preset). docs/rendering/RENDERING_3D_WATER.md, "Ripples".
+
 The same waves run on the GPU: `pack_water_waves` writes the set as a fixed array of `vec4` (header `(count, flow.x,
 flow.z, level)`, then two `vec4` per wave) and `engine/render/shaders/water_waves.glsl` evaluates the same sum from it
 (a test keeps both in step). Everything is `fa::det` maths and integer random numbers, so a replay is bit-identical.

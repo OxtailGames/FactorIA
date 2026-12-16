@@ -2320,6 +2320,7 @@
     "water.add_lake": "unreleased",
     "water.add_ocean": "unreleased",
     "water.add_river": "unreleased",
+    "water.ripple": "unreleased",
     "water.sample": "unreleased",
     "weather.covered": "0.64.0",
     "weather.create": "0.64.0",
