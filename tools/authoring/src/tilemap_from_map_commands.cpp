@@ -71,8 +71,10 @@ void register_tilemap_from_map_commands(Engine&, Engine::Impl& I) {
          "be that size: cells that fall outside it are skipped and counted in `outside`. The elevation is sampled so "
          "that the first and last pixel sit on the edges of the region. `changed` counts every cell whose tile is now "
          "different, which includes the neighbours the retiling touched. Without `biomes` the built-in default set is "
-         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the terrain and "
-         "the cell of the grid, and suggests the terrains the Tilemap has. Terrains are placed with their first tile and then re-tiled over the whole "
+         "used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the terrain "
+         "and "
+         "the cell of the grid, and suggests the terrains the Tilemap has. Terrains are placed with their first tile "
+         "and then re-tiled over the whole "
          "map: terrain cells outside the region can be re-tiled too if they touch it.",
          parse_schema(R"json({"type":"object","additionalProperties":false,"required":["entity"],"properties":{
                "entity":{"type":"string","description":"Id (or name) of the entity that has the Tilemap to fill."},
