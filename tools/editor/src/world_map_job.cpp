@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <new>
 
 #include "fa/scene/terrain.h"
 #include "world_map_model.h"
@@ -139,9 +140,19 @@ void WorldMapJob::submit(const WorldGrid& elevation) {
     plan->params = params_;
     plan->samples = samples_;
     plan->whole = int(pending_.size()) == tileCount_;
-    if (plan->whole)
-        plan->rects.push_back({0, 0, samples_, samples_});
-    else
+    if (plan->whole) {
+        // A whole map is built in bands of whole tile rows (full width), so a newer change or cancel() is noticed between two bands
+        // and not after the whole map. A map of up to kWholeBandTiles tile rows is one band: one refine_detail, as always.
+        if (tilesX_ <= kWholeBandTiles) {
+            plan->rects.push_back({0, 0, samples_, samples_});
+        } else {
+            for (int ty = 0; ty < tilesX_; ty += kWholeBandTiles) {
+                const int y0 = ty * kWorldMapTile;
+                const int y1 = ty + kWholeBandTiles >= tilesX_ ? samples_ : (ty + kWholeBandTiles) * kWorldMapTile;
+                plan->rects.push_back({0, y0, samples_, y1 - y0});
+            }
+        }
+    } else
         for (const auto& [index, rect] : pending_) plan->rects.push_back(rect);
     {
         std::lock_guard lock(mu_);
@@ -163,32 +174,64 @@ void WorldMapJob::run() {
         const std::shared_ptr<const Plan> plan = plan_;
         const Hooks hooks = hooks_;
         lock.unlock();
+        // A whole map in several bands is one result: the bands are joined here, and nothing is published when a newer change or
+        // cancel() interrupted it between two bands.
+        const bool banded = plan->whole && plan->rects.size() > 1;
+        TileResult joined;
+        joined.gen = plan->gen;
+        joined.rect = WorldRect{0, 0, plan->samples, plan->samples};
+        bool interrupted = false;
         for (const WorldRect& rect : plan->rects) {
-            if (gen_.load() != plan->gen) break;  // a newer change wants the tiles again from its own snapshot
+            if (gen_.load() != plan->gen) {  // a newer change wants the tiles again from its own snapshot
+                interrupted = true;
+                break;
+            }
             if (hooks.beforeTile) hooks.beforeTile(plan->gen, rect);
-            if (gen_.load() != plan->gen) break;
+            if (gen_.load() != plan->gen) {
+                interrupted = true;
+                break;
+            }
             TileResult r;
             r.gen = plan->gen;
             r.rect = rect;
-            if (plan->whole) {
-                auto g = refine_detail(*plan->base, plan->params, plan->samples);
-                if (g)
-                    r.grid = std::move(*g);
-                else
-                    r.error = g.error().to_string();
-            } else {
-                auto g = refine_detail_tile(*plan->base, plan->params, plan->samples, rect);
-                if (g)
-                    r.grid = std::move(*g);
-                else
-                    r.error = g.error().to_string();
-            }
+            auto g = plan->whole && !banded ? refine_detail(*plan->base, plan->params, plan->samples)
+                                            : refine_detail_tile(*plan->base, plan->params, plan->samples, rect);
+            if (g)
+                r.grid = std::move(*g);
+            else
+                r.error = g.error().to_string();
             if (hooks.afterTile) hooks.afterTile(plan->gen, rect);
+            if (banded) {
+                if (!r.error.empty()) {
+                    joined.error = std::move(r.error);
+                    break;
+                }
+                try {
+                    if (joined.grid.v.empty()) {
+                        joined.grid.w = joined.grid.h = plan->samples;
+                        joined.grid.cellSize = r.grid.cellSize;
+                        joined.grid.v.reserve(std::size_t(plan->samples) * std::size_t(plan->samples));
+                    }
+                    joined.grid.v.insert(joined.grid.v.end(), r.grid.v.begin(), r.grid.v.end());
+                } catch (const std::bad_alloc&) {
+                    joined.error = "out of memory while joining the bands of the whole map. Use a smaller terrain.";
+                    break;
+                }
+                continue;
+            }
             lock.lock();
             if (gen_.load() == plan->gen)
                 results_.push_back(std::move(r));
             else
                 ++staleDropped_;  // finished, but a newer change made it obsolete: never applied
+            lock.unlock();
+        }
+        if (banded && !interrupted) {
+            lock.lock();
+            if (gen_.load() == plan->gen)
+                results_.push_back(std::move(joined));
+            else
+                ++staleDropped_;
             lock.unlock();
         }
         lock.lock();

@@ -65,6 +65,7 @@ struct WorldMapUi {
     bool strokeFrom3d = false;
     bool strokeChanged = false;  // a stamp changed a pixel
     WorldRect unsent;            // changed pixels (elevation) not given to the rebuild job yet
+    double lastSend = -1e9;      // ImGui time of the last rebuild_region call made while the mouse was down
     bool jobWasBusy = false;
     int strokes = 0;  // strokes finished (the autotest reads it)
     // ---- the editor's undo

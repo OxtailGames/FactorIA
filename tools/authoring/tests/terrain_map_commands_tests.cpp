@@ -192,6 +192,10 @@ TEST_CASE("terrain.from_map errors name the pointer and teach") {
         "/rivers"));
     CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","seed":-1})"),
                    "seed"));
+    const std::string bigSeed =
+        p.refused("terrain.from_map", R"({"entity":"world","map":"assets/maps/m.worldmap.json","seed":2147483648})");
+    CHECK(contains(bigSeed, "/seed"));
+    CHECK(contains(bigSeed, "2147483647"));  // the message names the largest seed
     CHECK(contains(p.refused("terrain.from_map", R"({"entity":"world","map":"/etc/x.worldmap.json"})"), "/map"));
     CHECK(!p.e.world().find_by_id("world"));  // nothing was made by the refusals
     p.ok("scene.spawn", R"({"id":"plain"})");
@@ -401,4 +405,22 @@ TEST_CASE("terrain.from_map: a rerun warns about a user entity that shares the p
         if (w.get<std::string>().find("world_map_river_mine") != std::string::npos) warned = true;
     CHECK(warned);
     CHECK_FALSE(p.e.world().find_by_id("world_map_river_mine"));
+}
+
+TEST_CASE("terrain.from_map: a rerun warns about a user entity under the lake and the scatter prefixes too") {
+    Project p;
+    p.ok("terrain.from_map", kArgs);
+    p.ok("scene.spawn", R"({"id":"world_map_lake_mine"})");
+    p.ok("scene.spawn", R"({"id":"world_map_scatter_mine"})");
+    const Json again = p.ok("terrain.from_map", kArgs);
+    bool lake = false, scatter = false;
+    for (const Json& w : again["warnings"]) {
+        const std::string text = w.get<std::string>();
+        if (text.find("world_map_lake_mine") != std::string::npos) lake = true;
+        if (text.find("world_map_scatter_mine") != std::string::npos) scatter = true;
+    }
+    CHECK(lake);
+    CHECK(scatter);
+    CHECK_FALSE(p.e.world().find_by_id("world_map_lake_mine"));  // like the river one: a rerun takes it away
+    CHECK_FALSE(p.e.world().find_by_id("world_map_scatter_mine"));
 }

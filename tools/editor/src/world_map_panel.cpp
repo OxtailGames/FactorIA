@@ -29,6 +29,8 @@ namespace fa::editor {
 
 namespace {
 
+constexpr double kSendInterval =
+    0.25;  // seconds between two terrain rebuilds while the mouse is down (each copies the painted map)
 constexpr int kPiecesPerFrame = 4;  // stamps batches a frame applies (each up to kPiecePoints points)
 constexpr std::size_t kPiecePoints = 128;
 constexpr int kOverlayResolution = 129;  // the whole-map passes run at this size (the 2D view shows 96 cells)
@@ -292,14 +294,17 @@ bool Editor::worldmap_stroke_flush() {
             }
         }
     }
-    // The terrain follows while the mouse is down, but only when the last rebuild is done: every call copies the painted map and
-    // obsoletes the tiles still in flight, and the rectangles it has not given yet wait (they are united) for the next frame.
-    if (W.built && W.job && !W.unsent.empty() && W.job->pending_tiles() == 0) {
+    // The terrain follows while the mouse is down, but only when the last rebuild is done and at most every kSendInterval: every
+    // call copies the painted map (64 MB at 4096 x 4096) and obsoletes the tiles still in flight, and the rectangles it has not
+    // given yet wait (they are united) for a later frame. The stroke's end sends what is left, without waiting.
+    const double now = ImGui::GetTime();
+    if (W.built && W.job && !W.unsent.empty() && W.job->pending_tiles() == 0 && now - W.lastSend >= kSendInterval) {
         const auto r = W.job->rebuild_region(W.model->elevation(), W.unsent);
         if (!r)
             W.error = "Rebuild: " + error_text(r.error());
         else
             W.unsent = WorldRect{};
+        W.lastSend = now;
     }
     return true;
 }
