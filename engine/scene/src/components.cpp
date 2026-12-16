@@ -12,6 +12,9 @@
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
+#include "fa/scene/time_of_day.h"
+#include "fa/scene/footprints.h"
+#include "fa/scene/weather.h"
 
 namespace fa {
 
@@ -1067,7 +1070,16 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("windLean", &SpriteFx::windLean,
                "Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the "
                "sway; it stays while reduceMotion is on.")
-        .range(-64, 64);
+        .range(-64, 64)
+        .field("sceneWind", &SpriteFx::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, x and y, with its gusts) adds to the wind sway, 0..4. 1 "
+               "(default) = 0.5 texture pixels of lean towards the wind (+x with a wind blowing right) and 0.25 "
+               "pixels of sway for every m/s of wind at the entity, on top of windLean and windStrength (the sum is "
+               "at most 64 pixels). The sprite and tilemap of the entity only: a UI widget or a Text does not read "
+               "the scene wind. Under reduceMotion the lean stays (of the steady wind, without gusts) and the sway "
+               "is off. 0 = ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "
+               "\"Wind\".")
+        .range(0, 4);
 
     r.add<Tint>(
          "Tint",
@@ -2317,12 +2329,41 @@ static void register_core_and_2d(TypeRegistry& r) {
         .range(0.001f, 100000)
         .field("noiseSpeed", &ParticleEmitter::noiseSpeed,
                "Turbulence: how fast the field changes, in eddies per second (0 = frozen field). Default 0.5.")
+        .field("sceneWind", &ParticleEmitter::sceneWind,
+               "How much the scene's wind (SceneSettings.wind, with its gusts) pushes the particles, 0..10. The wind "
+               "acts through `drag`: the velocity moves towards the wind's, by the same share the drag takes each "
+               "step, so a particle with drag 2 follows the wind within a second or so and one with drag 0 ignores "
+               "it. 1 (default) = the wind as set; 0 = this emitter ignores it. worldSpace emitters only (a local "
+               "space one moves with its emitter), not screen-space emitters; a 2D emitter reads x and y of the wind "
+               "and counts 1 m/s as 100 units a second. With no wind in the scene nothing changes. "
+               "docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
         .field("inheritVelocity", &ParticleEmitter::inheritVelocity,
                "Fraction of the emitter's own velocity (how fast its position moves) added to every new particle, so a "
                "moving "
                "emitter throws what it emits forward (1 = the particle starts as fast as the emitter). worldSpace "
                "emitters only; a "
                "teleport counts as one very fast frame. Default 0.")
+        .field("velocityStretch", &ParticleEmitter::velocityStretch,
+               "Seconds, 0..1: stretches each particle along the direction it flies on screen, by its speed times "
+               "this value, keeping its width (rain streaks, fast sparks, shooting stars: 0.02 makes a particle "
+               "flying at 10 units/s 0.2 units longer). The head stays on the particle and the tail trails behind "
+               "it, so a streak that stops at a wall or the ground ends on it. Setting it above 0 also turns the "
+               "particle to face its velocity (alignToVelocity is implied), on top of startRotation and spin. The "
+               "length is the speed on the screen, so a particle flying straight at the camera has no streak. "
+               "Not applied in pixelMode of a 2D emitter. 0 (default) = off.")
+        .range(0, 1)
+        .field("prewarm", &ParticleEmitter::prewarm,
+               "Seconds, 0..20: when the emitter starts (first appears, or `emitting` goes from false to true "
+               "while it holds no particle) it is simulated for this long at once, so the first frame already shows "
+               "the effect as it looks after that time (a sky already full of rain, a campfire already burning) "
+               "instead of filling over seconds. Deterministic (the emitter's own seed). At most 120 simulated steps "
+               "of at least 1/30 s are run (beyond 4 s the steps get longer), whatever the value, and the particle cap "
+               "still applies. All of it is paid at once, in the step the emitter starts in, and again each time an "
+               "emitter that holds no particle is switched on. The start "
+               "burst fires at the beginning of the pre-warm. 0 (default) = off. The pre-warm moves the particles "
+               "with the emitter where it stands; a moving emitter is not replayed along its path.")
+        .range(0, 20)
         // ---- emission shape ----
         .enum_field("shape", &ParticleEmitter::shape, {"point", "circle", "box", "cone", "edge", "mesh"},
                     "Where particles are born, relative to the entity's Transform (rotation and scale apply). point "
@@ -2473,6 +2514,41 @@ static void register_core_and_2d(TypeRegistry& r) {
 // Feature::Mesh3D
 static void register_meshes_and_lights(TypeRegistry& r) {
     // --------------------------------------------------------------- 3D ---
+    r.add<Billboard>(
+         "Billboard",
+         "Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun "
+         "with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha "
+         "shape. The entity needs a Sprite (texture, region or SpriteAnimator frame, size, pivot, flipX/flipY, "
+         "pixelArt, colour and emissive are read from it) and a perspective Camera. The Sprite then draws only "
+         "through the mesh pipeline, so its 2D-only fields do nothing: `layer`, `space`, `blend`, `lit`, `normalMap`, "
+         "`material`, `skew`, mesh grids, 9-slice and SpriteFx, and the alpha of `color` (the cutout is hard; a "
+         "texel is drawn or not). The Transform places the pivot of the sprite and its scale multiplies the size "
+         "(docs/rendering/RENDERING_BILLBOARDS.md, \"Sprites in 3D (billboards)\"). Needs the Mesh3D feature.",
+         "3D")
+        .enum_field("mode", &Billboard::mode, {"none", "spherical", "cylindrical"},
+                    "How the sprite turns toward the camera. none: a flat quad in the plane of the entity's own "
+                    "Transform (its rotation applies). spherical: always faces the camera, tilting with it. "
+                    "cylindrical (default): turns about the world's Y axis only, so it stays upright like a tree or "
+                    "a character seen from above. Spherical and cylindrical ignore the entity's rotation (its "
+                    "position and scale still apply).")
+        .field("alphaCutoff", &Billboard::alphaCutoff,
+               "0..1: texels of the sprite with an alpha below this are not drawn and cast no shadow; the others "
+               "are fully opaque. Default 0.5. A soft edge needs a higher or lower value to look right.")
+        .range(0, 1)
+        .field("castShadows", &Billboard::castShadows,
+               "true (default) = the sprite shadows the scene, with the shape of its alpha cutout. Needs a light that "
+               "casts shadows.")
+        .field("receiveShadows", &Billboard::receiveShadows,
+               "true (default) = the shadows of the scene darken the sprite.")
+        .field("unlit", &Billboard::unlit,
+               "true = the lights do not shade the sprite: it shows its texture colour (and emissive) as it is. "
+               "Default false.")
+        .field("pixelsPerUnit", &Billboard::pixelsPerUnit,
+               "When the Sprite's `size` is [0, 0], the sprite measures its region (or its whole texture) in pixels "
+               "divided by this, in world units: 100 (default) makes a 64x128 image 0.64 x 1.28 units. 0.001..100000. "
+               "Ignored when `size` is set.")
+        .range(0.001f, 100000);
+
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "
                         "materials are read). Needs a perspective Camera and (unless unlit) "
@@ -2760,6 +2836,17 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` "
                "mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b.")
         .range(0, 15)
+        .field("weatherResponse", &MeshRenderer::weatherResponse,
+               "0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a "
+               "porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow "
+               "white on the faces that look up (snowCover; snow covers the wet); this field scales both, so 0.5 is "
+               "half as wet and snowy and 0 turns the look off: use 0 for an indoor prop, water, glass or a mesh "
+               "whose colours must not change. An unlit mesh never changes (it draws its colour as it is), and a "
+               "material in `full` mode draws its own look (read fa_weather). A material with a surface() and the "
+               "engine's own lighting gets the change after surface() runs; with a custom lighting() it sees the "
+               "changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light "
+               "and the reflections. With no Weather in the scene nothing changes. Drawn since M109.")
+        .range(0, 1)
         .enum_field("lodMode", &MeshRenderer::lodMode, {"distance", "screenSize"},
                     "What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between "
                     "the camera and the entity's origin, as every scene made before M75 has it. screenSize: the "
@@ -5445,8 +5532,231 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_spring_bones_components(r, fs);      // fa/scene/spring_bones.h (M82)
     register_puppet2d_components(r);              // fa/scene/puppet2d.h (M106)
     register_character_appearance_components(r);  // fa/scene/character_appearance.h (M106.4)
+    register_footprints_components(r);            // fa/scene/footprints.h (M109)
 
     // ------------------------------------------------------------ Scene ---
+    r.add<TimeOfDay>(
+         "TimeOfDay",
+         "The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances "
+         "`time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, "
+         "`dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light "
+         "colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), "
+         "fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` "
+         "document (*.daycycle.json) replaces the built-in day with curves over the 24 hours "
+         "and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data "
+         "{hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first "
+         "active one drives and a second one is ignored with a warning. The values it writes are the base the author "
+         "chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient "
+         "light as you always did. The same time at the same steps gives the same sky on every platform.",
+         "Scene")
+        .field("time", &TimeOfDay::time,
+               "The hour of the day, 0..24 (6.5 is half past six in the morning, 12 noon, 0 midnight). Saved with the "
+               "scene, so a saved game resumes the same hour. A script or the editor that sets it moves the clock "
+               "there without sending the events of the hours it skips. Default 12.")
+        .range(0, 24)
+        .field(
+            "dayLength", &TimeOfDay::dayLength,
+            "Real seconds of game time (the game clock: it pauses with time.scale 0) one 24-hour day takes, 0..86400. "
+            "0 means time stands still (the sky still follows `time`, which you can set). 600 (default) is a "
+            "ten-minute day. When the clock passes 24 `dayOfYear` goes up by one.")
+        .range(0, 86400)
+        .field("latitude", &TimeOfDay::latitude,
+               "Degrees north of the equator, -90..90 (negative = south). It sets how high the sun climbs and how long "
+               "the days are: at 0 the sun rises straight up and every day is 12 hours; near 66 the summer sun hardly "
+               "sets. Default 40.")
+        .range(-90, 90)
+        .field("dayOfYear", &TimeOfDay::dayOfYear,
+               "The day of the year, 1..365: it sets the season (the sun's declination: 172 is the northern summer, "
+               "355 the northern winter, 80 and 266 the equinoxes) and the phase of the moon (day 1 is a new moon, "
+               "every 29.53 days again). It goes up by one each day the clock passes 24 and wraps from 365 to 1. "
+               "Default 80.")
+        .range(1, 365)
+        .field("north", &TimeOfDay::north,
+               "The world heading of north, degrees about the +Y axis: 0 (default) means north is -Z and east is +X. "
+               "Turn it to put the sunrise where your level needs it.")
+        .field("sun", &TimeOfDay::sun,
+               "The entity whose directional Light is the sun: its Transform rotation is aimed along the sun's rays "
+               "and its Light colour and intensity follow the day (the intensity you set on the Light is its value at "
+               "full day). Empty = no sun entity is driven (the sky settings still are). An entity without a "
+               "directional Light is ignored with a warning. Give it no rotated parent.")
+        .field("moon", &TimeOfDay::moon,
+               "The entity whose directional Light is the moon, driven like `sun` (the intensity you set on its Light "
+               "is its value at a full moon; it is 0 by day, below the horizon and at a new moon). Empty = none.")
+        .field("tint2D", &TimeOfDay::tint2D,
+               "true (default) = also drive SceneSettings.tint2D, the colour every world-space 2D visual is "
+               "multiplied by: the value you set there is the colour of the day and the night dims it and turns it "
+               "blue (a daycycle curve named tint2D replaces that). Lit 2D visuals also follow the day through "
+               "SceneSettings.ambientLight, which the TimeOfDay always drives. It is on by default, so the "
+               "world-space sprites, text, particles and water of a 3D scene (a billboard, a HUD in the world) are "
+               "dimmed and tinted at night too: turn it off for a 3D scene that lights its sprites, or for a 2D game "
+               "that darkens the night with its own lights only. No effect on a scene without such visuals.")
+        .asset_field(
+            "cycle", &TimeOfDay::cycle, "daycycle",
+            "Project path of a *.daycycle.json, e.g. \"assets/cycles/forest.daycycle.json\": curves over the "
+            "hours 0..24 (sunIntensity, sunColor, moonIntensity, moonColor, ambientLight, fogColor, fogDensity, "
+            "skyExposure, cloudCoverage, skyStars, tint2D) that replace the built-in day, and named events. Empty "
+            "(default) = the built-in day. A file that is missing or has errors is logged and the built-in day "
+            "is used. See docs/OUTDOORS.md.")
+        .field("outdoorBase", &TimeOfDay::outdoorBase,
+               "INTERNAL, written by the system every step, never by hand: the value the author chose for each field "
+               "the TimeOfDay drives and the value it wrote last, as raw float bits. It is saved with the scene so a "
+               "saved game that is loaded keeps the authored base (without it the night values written before the "
+               "save would become the base and the sun would stay dark). Leave it as it is.");
+
+    r.add<Weather>(
+         "Weather",
+         "The weather of the scene (docs/OUTDOORS.md, \"Weather\"): blends weather STATES (the built-in clear, cloudy, "
+         "rain, storm, snow, fog and sandstorm, or your own *.weather.json) on top of the TimeOfDay. Every step it "
+         "moves the blend, then writes SceneSettings.cloudCoverage, cloudDensity, fogDensity (adds), fogColor, wind, "
+         "windGust and skyExposure, and dims the Light of the sun and the moon and the ambient light, starting from "
+         "the "
+         "values the TimeOfDay left (a field no TimeOfDay drives keeps what you authored). It also publishes what "
+         "falls and how wet the world is (fa::weather_output): precipitation and its kind, wetness, snow cover, "
+         "puddles and the lightning flash, which the particles, the ambience and the surface shaders read. The state "
+         "is chosen by hand (set `state` from a script), by a `schedule` of hours, or seeded at random. Give a Weather "
+         "a `shape` to make a region (a rainy valley) that blends over the global one at the camera like a post "
+         "volume. It sends the game events weather.changed, weather.settled and weather.lightning. Everything follows "
+         "the game clock: the same seed and steps give the same weather. Disabling it or removing it gives the "
+         "authored values back.",
+         "Scene")
+        .field("enabled", &Weather::enabled,
+               "false: this Weather drives nothing and the values it wrote are given back (its blend is kept).")
+        .field(
+            "state", &Weather::state,
+            "The state the weather is in or moving to: a built-in name (\"clear\", \"cloudy\", \"rain\", \"storm\", "
+            "\"snow\", \"fog\", \"sandstorm\") or the project path of a *.weather.json. Write it from a script "
+            "(entity.get(\"Weather\").state = \"storm\") to change the weather: it blends over `transition` seconds. "
+            "The system writes the target here, so reading it tells what the weather is heading to; a name that is "
+            "not a state is refused with a warning and the weather stays. Default \"clear\".")
+        .field("transition", &Weather::transition,
+               "Seconds of game time a change of state takes to blend (smooth in and out). 0 = at once. A change "
+               "during a blend starts from the blend as it is. Default 10.")
+        .range(0, 3600)
+        .enum_field(
+            "mode", &Weather::mode, {"manual", "schedule", "seeded"},
+            "Who chooses the state. manual: only `state` (a script). schedule: `schedule` gives a state per hour "
+            "of the day (the TimeOfDay's clock, or this Weather's own day of `dayLength` seconds without one). "
+            "seeded: states picked at random from `pool` with `seed`, each kept between minDuration and "
+            "maxDuration seconds; the same seed and steps give the same sequence. Writing `state` from a script "
+            "works in every mode (the schedule or the pool takes over again at its next change).")
+        .field(
+            "schedule", &Weather::schedule,
+            "mode schedule: JSON array of {\"hour\": 0..24, \"state\": name or path}, e.g. [{\"hour\": 6, \"state\": "
+            "\"clear\"}, {\"hour\": 15, \"state\": \"rain\"}]. The entry in force is the last one at or before the "
+            "hour (before the first one of the day, the last one of the day before). At most 256 entries; "
+            "entries that are not valid are skipped.")
+        .field(
+            "seed", &Weather::seed,
+            "The seed of the random streams (the seeded picks and the lightning). Same seed, same weather. Default 1.")
+        .field("pool", &Weather::pool,
+               "mode seeded: JSON array of {\"state\": name or path, \"weight\": number >= 0 (default 1)}, e.g. "
+               "[{\"state\": \"clear\", \"weight\": 3}, {\"state\": \"rain\", \"weight\": 1}]. At most 64 entries. "
+               "A pool with no weight above 0 leaves the weather as it is, with a warning.")
+        .field("minDuration", &Weather::minDuration,
+               "mode seeded: the shortest time in seconds of game time a picked state is kept. Default 120.")
+        .range(0, 86400)
+        .field("maxDuration", &Weather::maxDuration,
+               "mode seeded: the longest time in seconds a picked state is kept (below minDuration counts as "
+               "minDuration). Default 600.")
+        .range(0, 86400)
+        .field("dayLength", &Weather::dayLength,
+               "Seconds of game time one 24-hour day of the schedule takes WHEN THERE IS NO TimeOfDay (with one, its "
+               "clock is used). Default 600.")
+        .range(1, 86400)
+        .enum_field(
+            "shape", &Weather::shape, {"global", "box", "circle", "sphere"},
+            "Where this weather applies, taken at the active camera (the primary camera of the lowest depth; the "
+            "world origin when there is none). global: everywhere, the base. box, circle, sphere: a region "
+            "that blends over the weights below it, like a PostProcess volume (box: size is the full width, "
+            "height and depth; circle and sphere: size.x is the radius; turned and scaled with the entity; a "
+            "2D camera is tested in x and y).")
+        .field("size", &Weather::size,
+               "Box: full width, height and depth; circle and sphere: x is the radius. World units.")
+        .field("blendDistance", &Weather::blendDistance,
+               "World units outside the shape over which the strength fades from 1 to 0; 0 = a hard edge.")
+        .range(0, 100000)
+        .field("priority", &Weather::priority,
+               "Weathers are applied in ascending priority (equal ones by entity id) and the last one wins where it "
+               "has full strength. The global one of the lowest priority is the base.")
+        .field("weight", &Weather::weight,
+               "0..1: how strongly this Weather applies, multiplied with its region strength. 0 turns it off without "
+               "losing its state.")
+        .range(0, 1)
+        .field(
+            "ambience", &Weather::ambience,
+            "true (default): the looping beds of the states (the `ambience` clip of a *.weather.json, or the clip of "
+            "`ambienceClips`) play and crossfade with the blend, and `thunder` answers each lightning flash. false: "
+            "this Weather makes no sound. The built-in states ship no audio, so with no clip named nothing plays.")
+        .field("ambienceVolume", &Weather::ambienceVolume,
+               "0..1: scales every bed and thunder of this Weather (the bus volume still applies). Default 1.")
+        .range(0, 1)
+        .field(
+            "ambienceBus", &Weather::ambienceBus,
+            "The audio bus the beds and the thunder play on: \"sfx\" (default), \"music\", \"ui\" or a bus of the "
+            "project (factoria.json \"audio.buses\"; declare an \"ambience\" bus there to route and duck the weather "
+            "on its own). The engine has no bus of its own for it.")
+        .field(
+            "ambienceClips", &Weather::ambienceClips,
+            "Object {stateName: clip}: the bed of a state, which wins over the `ambience` of its document and gives "
+            "the "
+            "built-in states a sound, e.g. {\"rain\": \"audio/rain.ogg\", \"storm\": {\"clip\": \"audio/storm.ogg\", "
+            "\"volume\": 0.8}, \"snow\": false}. A value of false (or null, or \"\") turns the bed of that state off. "
+            "The clip loops, at its volume times the strength of the rain or wind of the state. Default {}.")
+        .field(
+            "thunder", &Weather::thunder,
+            "List of clip paths played on a lightning flash, e.g. [\"audio/thunder1.ogg\", \"audio/thunder2.ogg\"] "
+            "(at most 16). Not empty: it replaces the `thunder` list of the state's document. The clip is picked and "
+            "the delay (up to 6 seconds, the farther the strike the later and quieter) is derived from the Weather's "
+            "seeded lightning stream, so a seed gives the same storm every run. Default [] (the document's list).")
+        .field(
+            "precipitationParticles", &Weather::precipitationParticles,
+            "true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the "
+            "engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip "
+            "above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and "
+            "keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 "
+            "drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. "
+            "Read from the first Weather by priority. Docs/OUTDOORS.md, \"Precipitation\".")
+        .field(
+            "precipitationLooks", &Weather::precipitationLooks,
+            "Object {kind: prefab}: your own particles for what falls, e.g. {\"rain\": \"prefabs/rain.prefab.json\", "
+            "\"snow\": \"prefabs/snow.prefab.json\"}. The kinds are rain, snow and dust; the prefab is an entity with "
+            "a "
+            "ParticleEmitter (its first one is used). Its look (texture, colours, sizes, lifetime, gravity, drag, "
+            "turbulence, material, trails...) is kept and `rate` is the rate at precipitation 1; the engine decides "
+            "where the drops are born (a box around the camera), that they live in world space, that they follow the "
+            "scene's wind and that at most 4000 live. A kind with no entry, or a prefab that cannot be read (warned "
+            "once), uses the built-in look. Read once per path. Default {}.")
+        .field("wetnessRise", &Weather::wetnessRise,
+               "How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from "
+               "dry to wet). Default 0.1.")
+        .range(0, 10)
+        .field("wetnessFall", &Weather::wetnessFall,
+               "How fast wetness dries after the rain stops, per second (0.01: a hundred seconds). Default 0.01.")
+        .range(0, 10)
+        .field("snowRise", &Weather::snowRise,
+               "How fast snow cover builds toward the state's target, per second (0.02: fifty seconds). Default 0.02.")
+        .range(0, 10)
+        .field("snowFall", &Weather::snowFall,
+               "How fast snow melts when the state has less of it, per second (0.004: four minutes). Default 0.004.")
+        .range(0, 10)
+        .field("puddleRise", &Weather::puddleRise,
+               "How fast puddles fill toward the state's target, per second. Default 0.05.")
+        .range(0, 10)
+        .field("puddleFall", &Weather::puddleFall, "How fast puddles dry, per second. Default 0.005.")
+        .range(0, 10)
+        .field("sun", &Weather::sun,
+               "The entity whose Light the weather dims as the sun. Empty (default) = the TimeOfDay's `sun`.")
+        .field("moon", &Weather::moon,
+               "The entity whose Light the weather dims as the moon. Empty (default) = the TimeOfDay's `moon`.")
+        .field("weatherState", &Weather::weatherState,
+               "INTERNAL, written by the system every step, never by hand: the blend, the wetness, snow and puddle "
+               "levels, the random streams and the timers. It is saved with the scene so a saved game continues the "
+               "same weather. Leave it as it is.")
+        .field("outdoorBase", &Weather::outdoorBase,
+               "INTERNAL, written by the system on the first Weather of the world, never by hand: the value the author "
+               "chose for each field the weather drives and the value it wrote last, as raw float bits. Saved with the "
+               "scene so a loaded game keeps the authored values. Leave it as it is.");
+
     r.add<SceneSettings>("SceneSettings",
                          "Scene-wide settings stored under \"settings\" in the scene file: lighting, fog, gravity and "
                          "background music.",
@@ -5457,6 +5767,16 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "(Sprite.lit, Tilemap.lit): a lit sprite shows its texture multiplied by this colour plus the Light2D "
                "lights. "
                "Raise it to [1, 1, 1] and the lit sprites look unlit.")
+        .field("tint2D", &SceneSettings::tint2D,
+               "A colour multiplied into every world-space 2D visual (Sprite, Shape2D, Text, Tilemap and particles, "
+               "also the lit ones, which are then lit as usual) like a Tint on the root of the whole scene, without "
+               "touching the screen-space visuals (HUD, UI widgets) or the 3D meshes (a sprite, text or particles "
+               "drawn in a 3D scene "
+               "are tinted, they are world-space visuals). [1, 1, 1, 1] (default) changes "
+               "nothing and costs nothing. A TimeOfDay with `tint2D` on writes it every step (dim and blue at night, "
+               "or a daycycle curve named tint2D), so the value you set here is the colour of the day; set it by hand "
+               "(without an active TimeOfDay) for a scene that is always dusk. Alpha multiplies the opacity of the "
+               "visuals.")
         .field("gravity2D", &SceneSettings::gravity2D,
                "2D gravity [x, y] in world units/s^2 (default 980 pixels/s^2 downwards).")
         .field("gravity3D", &SceneSettings::gravity3D, "3D gravity [x, y, z] in m/s^2 (default 9.81 downwards).")
@@ -5630,6 +5950,35 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "Physical sky: metres per second [x, z] the clouds drift along the world axes (beyond 1000 it is "
                "clamped). The drift follows the game clock (never the wall clock), so a replay shows the same sky. "
                "[0, 0] stands still. Only used with skyModel physical.")
+        .field("skyMoonDirection", &SceneSettings::skyMoonDirection,
+               "The unit direction from the ground towards the moon (world space). A TimeOfDay writes it every step; "
+               "set it by hand (without an active TimeOfDay) for a night that never changes. The default [0, -1, 0] "
+               "puts the moon below the "
+               "horizon, where it is not drawn. Physical sky only: it draws the moon disc and its halo there, hidden "
+               "below the horizon and behind thick clouds, with its terminator towards the sun (the sun of the "
+               "TimeOfDay when there is one, else the sun light). The moon's light on the scene is the moon Light the "
+               "TimeOfDay drives, not this field.")
+        .field("skyMoonPhase", &SceneSettings::skyMoonPhase,
+               "How much of the moon's disc is lit, 0..1: 0 a new moon, 0.5 (default) a half moon, 1 a full moon. A "
+               "TimeOfDay writes it every step (set it by hand only without an active TimeOfDay). The physical sky "
+               "draws the moon's disc lit by this fraction (0 shows "
+               "only a faint earthshine disc, 1 a full disc), the lit side towards the sun.")
+        .range(0, 1)
+        .field("skyStars", &SceneSettings::skyStars,
+               "Brightness of the stars of the night sky, 0..1: 0 (default) none, 1 all of them. A TimeOfDay writes "
+               "it (stars come out as the sun sinks 3 to 12 degrees below the horizon), or a daycycle curve named "
+               "skyStars does; set it by hand (without an active TimeOfDay) for a night that never changes. Physical "
+               "sky only: it draws a fixed "
+               "field of "
+               "stars (the same on every machine and in every frame, no textures) that fades with this value, with "
+               "the clouds and near the horizon. Under a TimeOfDay the field turns with the hours and the days of "
+               "the year about the celestial pole of its latitude and north; without one it stands still.")
+        .range(0, 1)
+        .field("skyMoonSize", &SceneSettings::skyMoonSize,
+               "Physical sky: angular diameter of the moon disc in degrees, 0.1..20. 1 (default) is about twice "
+               "the real moon (0.52), which is easy to see in a small window. The halo round it grows with it. Only "
+               "used with skyModel physical, and only when the moon is above the horizon (skyMoonDirection).")
+        .range(0.1f, 20)
         .field("volumetricFog", &SceneSettings::volumetricFog,
                "Turns on the volumetric fog: a medium the lights shine through, drawn from the camera to the surface "
                "behind each pixel (or volumetricDistance, in the sky). Lights with volumetric above 0 and the "
@@ -5700,6 +6049,25 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                      "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
                      "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
                      "docs/rendering/RENDERING_LIGHTMAPS.md.")
+        .field("wind", &SceneSettings::wind,
+               "The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per "
+               "second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it "
+               "moves differently. A 2D scene reads x and y, and counts 1 metre as 100 world units (the ratio of "
+               "gravity2D to gravity3D). The things that move in it each have a multiplier of their own, "
+               "`sceneWind` (default 1) on a Foliage, a SpriteFx, a ParticleEmitter, a SpringBones and a "
+               "SpringBones2D (0 = that one ignores the wind); the physical sky's clouds drift by cloudWind plus the "
+               "horizontal wind. Water2D does not read it. docs/OUTDOORS.md, \"Wind\".")
+        .field("windGust", &SceneSettings::windGust,
+               "How much the wind gusts, 0..1. 0 (default) = a steady wind. Above 0 the speed varies from place to "
+               "place and over time between (1 - windGust) and (1 + windGust) times `wind`, by a smooth noise that "
+               "travels along the wind (a gust crosses a field instead of everything swaying together), driven by "
+               "the game clock and the position only, never the wall clock or a random number, so a replay gusts the "
+               "same. The clouds drift by the steady wind (the gusts would make them jump). Needs `wind` above 0.")
+        .range(0, 1)
+        .field("windGustFrequency", &SceneSettings::windGustFrequency,
+               "How often gusts pass a point, per second, 0..10 (default 0.25 = one every four seconds). A gust "
+               "travels along the wind at 30 metres times this per second. Only used with windGust above 0.")
+        .range(0, 10)
         .enum_field("fogMode", &SceneSettings::fogMode, {"exp2", "linear"},
                     "How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared "
                     "by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a "

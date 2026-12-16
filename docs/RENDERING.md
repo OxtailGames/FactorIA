@@ -30,6 +30,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Light probes and mixed lights](rendering/RENDERING_LIGHT_PROBES.md): `LightProbeGroup`, how the bake stores light for moving objects, what receives it, and what a light of each mode does to each receiver.
 - [Transmission, volume and the material cost](rendering/RENDERING_TRANSMISSION.md): glass and liquids (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`), what the refraction costs, and the `render.material_cost` view.
 - [The retro 3D look (M80.4)](rendering/RENDERING_RETRO3D.md): vertex snapping, affine mapping, nearest filter, colour depth with dither and linear fog, per mesh or per scene.
+- [Sprites in 3D (billboards)](rendering/RENDERING_BILLBOARDS.md): `Billboard`, lit and shadow-casting sprites with an alpha cutout, the three modes.
 - [2D water, distortion and the scene colour (M74.4)](rendering/RENDERING_2D_WATER.md): `Water2D`, `DistortionZone2D`, `fa_scene_color` in sprite materials, the copy of the picture and its cap.
 - [The post-processing stack](rendering/RENDERING_POSTPROCESS.md): bloom, exposure, tonemap, colour grading, lens effects, colour filter, the LUT, and the commands, looks and panel that read and change the stack.
 - [Frame generation (M78)](FRAME_GENERATION.md): `render.frameGeneration`, a vendor SDK's generated frames between two rendered ones (the seam and the AMD FSR 3 provider; DLSS and XeSS land in their own packages), the `minBaseFps` rule and the readout.

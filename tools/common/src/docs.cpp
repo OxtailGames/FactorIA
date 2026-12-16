@@ -230,6 +230,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"dialogue",
          "Dialogue files (*.dialogue): nodes, lines, choices, conditions, variables, line ids, localization and voice.",
          aud({kGameAi})},
+        {"outdoors",
+         "Outdoors: TimeOfDay (sun, moon, stars, events), *.daycycle.json, the 2D day, wind, and Weather (rain, "
+         "snow...).",
+         aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
         {"editor-assistant", "Editor pages: the AI Assistant panel and the Sharing feedback window.",
          aud({kUser, kEngineDev})},
@@ -401,6 +405,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"rendering-transmission",
          "Rendering, part: glass and liquids (transmission, thickness, attenuation) and the material cost view.",
          aud({kGameAi})},
+        {"rendering-billboards",
+         "Rendering, part: Billboard, a Sprite drawn as a lit, shadow-casting quad in a 3D scene.", aud({kGameAi})},
         {"rendering-retro3d",
          "Rendering, part: the retro 3D look: vertex snapping, affine mapping, nearest filter, colour depth, linear "
          "fog.",

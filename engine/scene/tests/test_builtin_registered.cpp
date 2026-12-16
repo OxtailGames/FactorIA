@@ -12,6 +12,8 @@
 #include "fa/scene/bones2d.h"
 #include "fa/scene/components.h"
 #include "fa/scene/postprocess.h"
+#include "fa/scene/time_of_day.h"
+#include "fa/scene/weather.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
@@ -38,15 +40,15 @@ TEST_CASE("components: under the full profile every built-in component type is r
         return;  // a slim tree leaves types out on purpose: the playable executable checks that half
     // One entry per `r.add<T>` of engine/scene/src/components.cpp (and the other register_* of the scene module).
     const std::vector<std::string> missing = unregistered_among<
-        Animator, AudioListener, AudioSource, Bone2D, Button, Camera, CameraView, Captions, CharacterAppearance,
-        CharacterController3D, Chart, Collider2D, Collider3D, Decal, DistortionZone2D, EntityInfo, Foliage,
-        GlobalIllumination2D, Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation, Joint2D,
-        Joint3D, Light2D, Light, LightProbeGroup, LodGroup, MeshRenderer, MorphWeights, MusicPlayer, NavLink3D,
+        Animator, AudioListener, AudioSource, Billboard, Bone2D, Button, Camera, CameraView, Captions,
+        CharacterAppearance, CharacterController3D, Chart, Collider2D, Collider3D, Decal, DistortionZone2D, EntityInfo,
+        Foliage, GlobalIllumination2D, Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation,
+        Joint2D, Joint3D, Light2D, Light, LightProbeGroup, LodGroup, MeshRenderer, MorphWeights, MusicPlayer, NavLink3D,
         NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess, Puppet2D,
         RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList,
         ShadowCaster2D, Shape2D, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteFx, SpriteSkin,
-        StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, Timeline, Tint, Toggle, TouchButton,
-        TouchStick, Transform, Vfx, Video, Water2D>();
+        StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, TimeOfDay, Timeline, Tint, Toggle,
+        TouchButton, TouchStick, Transform, Vfx, Video, Water2D, Weather>();
     for (const std::string& n : missing) CHECK_MESSAGE(false, n, " is not registered under the full profile");
     CHECK(missing.empty());
 }

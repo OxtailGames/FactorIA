@@ -1,5 +1,6 @@
 // FactorIA depth of field (PostProcess.depthOfFieldEnabled, M71-D2): a circle of confusion (CoC) from the linear view depth of the
-// prepass, a gather blur at half resolution and a full-resolution composite. Every program draws one full-screen triangle over ONE
+// prepass (depthOfFieldMode depth) or from the screen position, the distance from a rotated band (depthOfFieldMode tiltShift: the
+// diorama look, no depth read), a gather blur at half resolution and a full-resolution composite. Every program draws one full-screen triangle over ONE
 // camera's rectangle of the picture; all the images except the picture itself have the size of that rectangle (the prepass, the
 // scratch) or half of it, so uv runs 0..1 across the rectangle and a pixel reads the same pixel of every image.
 //
@@ -38,6 +39,8 @@ layout(binding=1) uniform dof_params {
     vec4 c;         // x = focus distance, y = half of the sharp range (world units), z = largest near blur, w = largest far blur (physical pixels)
     vec4 r;         // x = length of the near ramp, y = of the far ramp (world units), z = 1 bokeh (bright points become discs) / 0 smooth, w = taps of the gather (4 .. 64)
     vec4 g;         // x = gather radius in pixels of the half-resolution image, yz = its size in pixels, w = 0
+    vec4 tilt;      // tilt-shift: x = 1 when the CoC comes from the screen position (0 = from the prepass), y = band centre (screen height share, 0 = top), z = half band, w = falloff (screen heights)
+    vec4 tilt2;     // tilt-shift: xy = (cos, sin) of the band's angle, z = the camera rectangle's width / height, w = 0
 };
 
 // top-left uv <-> the uv of a render target of this backend (the same function both ways)
@@ -51,9 +54,20 @@ float sane(float x) {
 }
 // Interleaved gradient noise of a pixel: a fixed pattern, so the same picture is drawn on every run.
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
-// The signed circle of confusion of a prepass texel: where nothing was drawn (the sky) the depth is infinite, so it is as blurred as
-// the far limit.
-float coc_at(vec4 pre) {
+// The tilt-shift circle of confusion of the screen point s (camera-local top-left uv): always a far (positive) one, so the gather
+// never lets a blurred pixel spread over a sharper one; the blur grows from 0 at the edge of the band to the far limit over tilt.w screen heights.
+// Every declaration is highp: on GLSL ES the default float precision of a fragment shader is mediump, whose 10 bits of mantissa move a
+// band edge by about a pixel on a 1080p screen.
+highp float coc_tilt(highp vec2 s) {
+    highp vec2 q = vec2((s.x - 0.5) * tilt2.z, s.y - tilt.y);
+    highp float dist = abs(dot(q, vec2(-tilt2.y, tilt2.x)));  // distance from the band's centre line, in screen heights
+    highp float ramp = clamp((dist - tilt.z) / max(tilt.w, 0.001), 0.0, 1.0);
+    return c.w * ramp * ramp * (3.0 - 2.0 * ramp);
+}
+// The signed circle of confusion of a prepass texel (or, in tilt-shift mode, of the screen point s): where nothing was drawn (the sky)
+// the depth is infinite, so it is as blurred as the far limit.
+float coc_at(vec4 pre, vec2 s) {
+    if (tilt.x > 0.5) return coc_tilt(s);
     float d = pre.a > 0.5 ? pre.r : 60000.0;
     float lo = c.x - c.y;
     float hi = c.x + c.y;
@@ -93,7 +107,7 @@ void main() {
             vec2 sp = p / size;
             vec3 col = textureLod(sampler2D(tex_c, smp_lin), game_uv(sp), 0.0).rgb;
             col = vec3(sane(col.r), sane(col.g), sane(col.b));
-            float cc = coc_at(textureLod(sampler2D(tex_p, smp_pt), fl(sp), 0.0));
+            float cc = coc_at(textureLod(sampler2D(tex_p, smp_pt), fl(sp), 0.0), sp);
             float w = 1.0 / (1.0 + luma(col));
             acc += col * w;
             coc += cc * w;
@@ -180,7 +194,7 @@ in vec2 uv;
 out vec4 frag_color;
 void main() {
     vec4 sharp = textureLod(sampler2D(tex_c, smp_lin), game_uv(fl(uv)), 0.0);
-    float cc = coc_at(textureLod(sampler2D(tex_p, smp_pt), uv, 0.0));
+    float cc = coc_at(textureLod(sampler2D(tex_p, smp_pt), uv, 0.0), fl(uv));
     vec4 blur = textureLod(sampler2D(tex_g, smp_lin), uv, 0.0);
     float far_a = clamp(max(cc, 0.0) * 0.5, 0.0, 1.0);  // a blur under 2 pixels is mostly the sharp picture
     float k = max(far_a, blur.a);

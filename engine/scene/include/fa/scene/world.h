@@ -71,6 +71,7 @@ class ComponentPool;             // defined in src/component_pool.h
 class ParticleStore;             // scene/particle_store.h
 class TerrainStore;              // scene/terrain.h
 class Puppet2DStore;             // scene/puppet2d.h
+class WeatherStore;              // scene/weather.h
 class CharacterAppearanceStore;  // scene/character_appearance.h
 
 class World {
@@ -513,6 +514,9 @@ private:
     // update_puppets2d (puppet2d.h) keeps the runtime state of every Puppet2D in puppets2d_; clear() empties it.
     friend Puppet2DStore& puppet2d_store(World& w);
     friend const Puppet2DStore& puppet2d_store(const World& w);
+    // update_weather keeps what Weather wrote and published in weather_; clear() empties it.
+    friend WeatherStore& weather_store(World& w);
+    friend const WeatherStore& weather_store(const World& w);
     // update_character_appearance keeps the runtime state of every CharacterAppearance in characterAppearances_; clear() empties it.
     friend CharacterAppearanceStore& character_appearance_store(World& w);
     friend const CharacterAppearanceStore& character_appearance_store(const World& w);
@@ -547,6 +551,7 @@ private:
     MeshStore meshes_;
     std::unique_ptr<ParticleStore> particles_;
     std::unique_ptr<Puppet2DStore> puppets2d_;
+    std::unique_ptr<WeatherStore> weather_;
     std::unique_ptr<CharacterAppearanceStore> characterAppearances_;
     std::unique_ptr<TerrainStore> terrain_;
     std::set<std::string> warnedSpriteClips_;

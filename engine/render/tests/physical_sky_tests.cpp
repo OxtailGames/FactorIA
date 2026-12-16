@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/scene/time_of_day.h"
 #include "physical_sky.h"
 #include "renderer_env.h"  // kEnvPasses, kEnvSlices
 #include "renderer_test_access.h"
@@ -273,6 +274,183 @@ TEST_CASE("physical sky: the shader's numbers: the wind drifts the clouds with t
     CHECK(old.v[4][0] < float(kSkyCloudPeriod));
     st.s.coverage = 0.0f;
     CHECK(sky_shader_params(st, true).v[3][3] == 0.0f);
+}
+
+// ---- the night: the moon and the stars (M109) ----
+
+namespace {
+
+// The unit direction at `elevationDeg` above the horizon towards -Z (the way the test camera looks at yaw 0).
+Vec3 toward_minus_z(float elevationDeg) {
+    const float e = elevationDeg * 3.14159265f / 180.0f;
+    return Vec3{0.0f, std::sin(e), -std::cos(e)};
+}
+
+Vec3 rotate_about(const float axis[3], float angle, Vec3 d) {  // Rodrigues: R(axis, angle) d
+    const float c = std::cos(angle), s = std::sin(angle);
+    const float dot = axis[0] * d.x + axis[1] * d.y + axis[2] * d.z;
+    const Vec3 cr{axis[1] * d.z - axis[2] * d.y, axis[2] * d.x - axis[0] * d.z, axis[0] * d.y - axis[1] * d.x};
+    return Vec3{d.x * c + cr.x * s + axis[0] * dot * (1 - c), d.y * c + cr.y * s + axis[1] * dot * (1 - c),
+                d.z * c + cr.z * s + axis[2] * dot * (1 - c)};
+}
+
+float angle_between(Vec3 a, Vec3 b) {
+    const float d = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.0f, 1.0f);
+    return std::acos(d);
+}
+
+}  // namespace
+
+TEST_CASE("physical sky night: the moon and the stars of the settings are clamped and a NaN is the default") {
+    SceneSettings ss;
+    SkyNight n = sky_night(ss);
+    CHECK(n.moonDir[1] == -1.0f);  // the default is below the horizon
+    CHECK(n.stars == 0.0f);
+    CHECK(n.moonPhase == 0.5f);
+    CHECK(physical_sky_settings(ss).moonSizeDeg == 1.0f);
+    ss.skyMoonDirection = Vec3{0.0f, 3.0f, -4.0f};  // not a unit vector
+    ss.skyMoonPhase = 7.0f;
+    ss.skyStars = -2.0f;
+    ss.skyMoonSize = 500.0f;
+    n = sky_night(ss);
+    CHECK(n.moonDir[1] == doctest::Approx(0.6f));
+    CHECK(n.moonDir[2] == doctest::Approx(-0.8f));
+    CHECK(n.moonPhase == 1.0f);
+    CHECK(n.stars == 0.0f);
+    CHECK(physical_sky_settings(ss).moonSizeDeg == 20.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ss.skyMoonDirection = Vec3{nan, 0.0f, 0.0f};
+    ss.skyMoonPhase = nan;
+    ss.skyStars = nan;
+    ss.skyMoonSize = nan;
+    n = sky_night(ss);
+    CHECK(n.moonDir[1] == -1.0f);
+    CHECK(n.moonPhase == 0.5f);
+    CHECK(n.stars == 0.0f);
+    CHECK(physical_sky_settings(ss).moonSizeDeg == 1.0f);
+    ss.skyMoonDirection = Vec3{0.0f, 0.0f, 0.0f};  // no direction: below the horizon
+    CHECK(sky_night(ss).moonDir[1] == -1.0f);
+}
+
+TEST_CASE("physical sky night: the shader's numbers for the moon and the stars") {
+    PhysicalSkyState st = state_with(0.0f, -0.5f, -0.866f);
+    st.s.moonSizeDeg = 2.0f;
+    st.s.exposure = 1.5f;
+    const Vec3 moon = toward_minus_z(40.0f);
+    st.night.moonDir[0] = moon.x;
+    st.night.moonDir[1] = moon.y;
+    st.night.moonDir[2] = moon.z;
+    st.night.moonPhase = 0.25f;
+    st.night.litFrom[1] = -1.0f;
+    st.night.stars = 0.7f;
+    st.night.starAxis[0] = 1.0f;
+    st.night.starAxis[1] = 0.0f;
+    st.night.starAngle = 1.25f;
+    const SkyShaderParams p = sky_shader_params(st, true, true);
+    const SkyShaderParams again = sky_shader_params(st, true, true);
+    CHECK(std::memcmp(&p, &again, sizeof(p)) == 0);
+    CHECK(p.v[8][1] == moon.y);
+    CHECK(p.v[8][3] == doctest::Approx(0.5 * 2.0 * 3.14159265 / 180.0));  // the radius in radians
+    CHECK(p.v[9][1] == -1.0f);
+    CHECK(p.v[9][3] == 0.25f);
+    CHECK(p.v[10][0] == 1.0f);
+    CHECK(p.v[10][3] == 1.25f);
+    CHECK(p.v[11][0] == 0.7f);
+    CHECK(p.v[11][1] == 1.5f);  // the exposure
+    CHECK(p.v[11][2] == 1.0f);  // the moon is up
+    CHECK(p.v[4][3] == 1.0f);   // the sun disc stays: the sun is not where the moon is
+    // The environment's bake draws neither (the moon's light is a Light, the stars' light is nothing).
+    const SkyShaderParams bake = sky_shader_params(st, false, false);
+    CHECK(bake.v[11][0] == 0.0f);
+    CHECK(bake.v[11][2] == 0.0f);
+    // A moon below the horizon is not drawn; stars at 0 are not drawn.
+    PhysicalSkyState below = st;
+    below.night.moonDir[1] = -0.5f;
+    below.night.stars = 0.0f;
+    const SkyShaderParams b = sky_shader_params(below, true, true);
+    CHECK(b.v[11][2] == 0.0f);
+    CHECK(b.v[11][0] == 0.0f);
+    // A moon whose disc still shows above the horizon (its centre just under it) is drawn.
+    below.night.moonDir[1] = -0.005f;
+    CHECK(sky_shader_params(below, true, true).v[11][2] == 1.0f);
+    // The sun of the frame IS the moon (the moon's Light is the brightest at night): one disc, the moon's.
+    PhysicalSkyState same = st;
+    same.sunDir[0] = moon.x;
+    same.sunDir[1] = moon.y;
+    same.sunDir[2] = moon.z;
+    CHECK(sky_shader_params(same, true, true).v[4][3] == 0.0f);
+    same.night.moonPhase = 0.0f;  // a new moon in conjunction with the sun is the sun
+    CHECK(sky_shader_params(same, true, true).v[4][3] == 1.0f);
+    // The old callers (two arguments) are as they were: no night.
+    CHECK(sky_shader_params(st, true).v[11][2] == 0.0f);
+}
+
+TEST_CASE("physical sky night: no key changes with the moon or the stars (the bake draws neither), the air and view "
+          "keys never did") {
+    PhysicalSkyState base = state_with(0.2f, 0.9f, 0.3f);
+    const std::uint64_t air = sky_air_key(base.s), view = sky_view_key(base.s, 0.9f), st0 = sky_env_static_key(base);
+    const std::uint64_t full0 = sky_env_key(sky_quantised(base));
+    PhysicalSkyState b = base;
+    b.night.moonDir[0] = 0.6f;
+    b.night.moonDir[1] = 0.8f;
+    b.night.moonPhase = 1.0f;
+    b.night.stars = 1.0f;
+    b.night.starAngle = 2.0f;
+    b.s.moonSizeDeg = 9.0f;
+    CHECK(sky_air_key(b.s) == air);
+    CHECK(sky_view_key(b.s, 0.9f) == view);
+    CHECK(sky_env_static_key(b) == st0);
+    CHECK(sky_env_key(sky_quantised(b)) == full0);
+    // The quantised state carries the night through unchanged (the picture does not use it, the bake ignores it).
+    CHECK(sky_quantised(b).night.stars == 1.0f);
+}
+
+TEST_CASE("physical sky night: the stars turn like the sun does: a fixed star keeps its place in the turning frame") {
+    float axis[3], a0, a1;
+    // Another hour of the same day: the sun's direction (an object that moves with the hours) is brought into the stars' frame, where
+    // it is the same point at every hour of the day.
+    for (double lat : {50.0, 0.0, -35.0, 80.0}) {
+        for (double north : {0.0, 70.0}) {
+            SkyInput in;
+            in.latitude = lat;
+            in.northDeg = north;
+            in.dayOfYear = 100.0;
+            in.hour = 8.0;
+            const Vec3 s0 = evaluate_sky_bodies(in).sunDir;
+            in.hour = 15.5;
+            const Vec3 s1 = evaluate_sky_bodies(in).sunDir;
+            sky_star_frame(lat, north, 8.0, 100.0, axis, &a0);
+            sky_star_frame(lat, north, 15.5, 100.0, axis, &a1);
+            CHECK(angle_between(s0, s1) > 0.5f);  // the sun did move across the sky
+            const Vec3 c0 = rotate_about(axis, a0, s0), c1 = rotate_about(axis, a1, s1);
+            CHECK(angle_between(c0, c1) < 2.0e-3f);
+        }
+    }
+    // A day later the sun has moved about a degree among the stars; three months later a quarter of the way round.
+    SkyInput in;
+    in.latitude = 40.0;
+    in.hour = 12.0;
+    in.dayOfYear = 100.0;
+    sky_star_frame(40.0, 0.0, 12.0, 100.0, axis, &a0);
+    const Vec3 c0 = rotate_about(axis, a0, evaluate_sky_bodies(in).sunDir);
+    in.dayOfYear = 101.0;
+    sky_star_frame(40.0, 0.0, 12.0, 101.0, axis, &a1);
+    const Vec3 c1 = rotate_about(axis, a1, evaluate_sky_bodies(in).sunDir);
+    CHECK(angle_between(c0, c1) < 0.025f);
+    in.dayOfYear = 190.0;
+    sky_star_frame(40.0, 0.0, 12.0, 190.0, axis, &a1);
+    const Vec3 c2 = rotate_about(axis, a1, evaluate_sky_bodies(in).sunDir);
+    CHECK(angle_between(c0, c2) > 1.2f);
+    // The pole is a unit vector at the latitude above the horizon; the angle is in 0 .. 2 pi, a NaN is a still sky.
+    sky_star_frame(40.0, 0.0, -30.0, 4000.0, axis, &a0);
+    CHECK(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2] == doctest::Approx(1.0f));
+    CHECK(axis[1] == doctest::Approx(std::sin(40.0f * 3.14159265f / 180.0f)));
+    CHECK(a0 >= 0.0f);
+    CHECK(a0 < 6.2832f);
+    sky_star_frame(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+                   std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(), axis, &a0);
+    CHECK(std::isfinite(a0));
+    CHECK(std::isfinite(axis[0] + axis[1] + axis[2]));
 }
 
 // ---- the GPU half ----
@@ -704,6 +882,205 @@ TEST_CASE("physical sky: the clouds drift with the engine's clock and the same c
     const Image b1 = g.render(b.w);
     CHECK(diff_images(a1, b1, 1.0f / 255.0f).meanError <
           0.0005);  // the same clock, the same picture, however it got there
+}
+
+// ---- the night, drawn ----
+
+namespace {
+
+// A night: the sun is 30 degrees below the horizon (no light, no sky light), the camera looks 30 degrees up towards -Z where the moon
+// stands (when it is up), a clear sky.
+struct NightScene : SkyScene {
+    NightScene() : SkyScene(-30.0f, 180.0f, 30.0f, 0.0f) {
+        w.settings().cloudCoverage = 0.0f;
+        w.settings().skyMoonSize = 8.0f;
+    }
+    void moon(float elevationDeg, float phase) {
+        w.settings().skyMoonDirection = toward_minus_z(elevationDeg);
+        w.settings().skyMoonPhase = phase;
+    }
+};
+
+float luma(Color c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; }
+
+// The pixels brighter than `limit` in the picture's middle (the moon's disc is 8 degrees, 24 pixels, there).
+int lit_pixels(const Image& img, float limit, int* above = nullptr, int* below = nullptr) {
+    int n = 0;
+    if (above) *above = 0;
+    if (below) *below = 0;
+    for (int y = img.height / 2 - 20; y < img.height / 2 + 20; ++y)
+        for (int x = img.width / 2 - 20; x < img.width / 2 + 20; ++x)
+            if (luma(img.pixel(x, y)) > limit) {
+                ++n;
+                if (above && y < img.height / 2) ++*above;
+                if (below && y >= img.height / 2) ++*below;
+            }
+    return n;
+}
+
+int bright_pixels(const Image& img, float limit) {
+    int n = 0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x)
+            if (luma(img.pixel(x, y)) > limit) ++n;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("physical sky night: the moon is brighter than the sky beside it, its phase sets the lit part and the "
+          "terminator faces the sun") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!physical_sky_supported(g)) {
+        MESSAGE("physicalSky is not supported on this GPU: not run");
+        return;
+    }
+    NightScene full;
+    full.moon(30.0f, 1.0f);
+    const Image fullImg = g.render(full.w);
+    const int cx = fullImg.width / 2, cy = fullImg.height / 2;
+    const float disc = luma(fullImg.pixel(cx, cy)), beside = luma(fullImg.pixel(cx + 60, cy));
+    CHECK(disc > 0.4f);
+    CHECK(disc > beside + 0.3f);
+    // The disc is round and the sky round it is dark: a ring of the halo is brighter than the sky far away but dimmer than the disc.
+    const float halo = luma(fullImg.pixel(cx + 20, cy));
+    CHECK(halo < disc);
+    CHECK(halo >= beside);
+    // The phase is how much of the disc is lit: full > half > a sliver; a new moon shows (nearly) no disc.
+    NightScene half;
+    half.moon(30.0f, 0.5f);
+    NightScene thin;
+    thin.moon(30.0f, 0.08f);
+    NightScene fresh;
+    fresh.moon(30.0f, 0.0f);
+    const float limit = 0.3f;
+    int halfAbove = 0, halfBelow = 0;
+    const int nFull = lit_pixels(fullImg, limit);
+    const int nHalf = lit_pixels(g.render(half.w), limit);
+    const Image halfImg = g.render(half.w);
+    lit_pixels(halfImg, limit, &halfAbove, &halfBelow);
+    const int nThin = lit_pixels(g.render(thin.w), limit);
+    const int nNew = lit_pixels(g.render(fresh.w), limit);
+    CHECK(nFull > 300);  // a disc of radius 12 pixels is about 450
+    CHECK(nHalf > nFull * 0.3);
+    CHECK(nHalf < nFull * 0.7);
+    CHECK(nThin < nHalf * 0.5);
+    CHECK(nThin > 5);
+    CHECK(nNew < 10);
+    // The sun is below the moon (the test sun is at -30 degrees towards -Z, the moon at +30): the lit half of the half moon is the lower.
+    CHECK(halfBelow > halfAbove * 2);
+    // The sun on the other side of the sky (towards +Z, above the moon in the picture's frame): the lit half turns over.
+    NightScene flipped;
+    flipped.moon(30.0f, 0.5f);
+    flipped.set_sun(-30.0f, 0.0f);
+    int flipAbove = 0, flipBelow = 0;
+    lit_pixels(g.render(flipped.w), limit, &flipAbove, &flipBelow);
+    CHECK(flipBelow + flipAbove > 100);
+    CHECK(flipAbove != halfAbove);
+    CHECK(std::abs(flipAbove - halfBelow) < halfBelow / 2 + 20);  // the mirror image
+}
+
+TEST_CASE("physical sky night: the moon is hidden below the horizon and behind thick clouds, and the defaults draw no "
+          "night") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!physical_sky_supported(g)) {
+        MESSAGE("physicalSky is not supported on this GPU: not run");
+        return;
+    }
+    NightScene base;  // the defaults: the moon below the horizon, no stars
+    base.mesh("plane", {0, 0, -6}, Color{0.5f, 0.5f, 0.5f, 1}, {40, 1, 40});
+    const Image a = g.render(base.w);
+    // A moon that is under the horizon changes nothing, whatever its phase and size: the picture is what it would be without it.
+    NightScene below;
+    below.mesh("plane", {0, 0, -6}, Color{0.5f, 0.5f, 0.5f, 1}, {40, 1, 40});
+    below.moon(-30.0f, 1.0f);
+    below.w.settings().skyMoonSize = 20.0f;
+    const Image b = g.render(below.w);
+    CHECK(diff_images(a, b, 0.0f).maxError == 0.0);
+    // Thick clouds hide the moon.
+    NightScene clear, cloudy;
+    clear.moon(30.0f, 1.0f);
+    cloudy.moon(30.0f, 1.0f);
+    cloudy.w.settings().cloudCoverage = 1.0f;
+    cloudy.w.settings().cloudDensity = 1.0f;
+    const Image c = g.render(clear.w), d = g.render(cloudy.w);
+    CHECK(luma(d.pixel(d.width / 2, d.height / 2)) < luma(c.pixel(c.width / 2, c.height / 2)) * 0.3f);
+    // The same moon with a different size is a different picture (the size is read).
+    NightScene big;
+    big.moon(30.0f, 1.0f);
+    big.w.settings().skyMoonSize = 16.0f;
+    CHECK(lit_pixels(g.render(big.w), 0.3f) > lit_pixels(c, 0.3f));
+}
+
+TEST_CASE("physical sky night: the stars come with skyStars, go with it, and the same frame is the same picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!physical_sky_supported(g)) {
+        MESSAGE("physicalSky is not supported on this GPU: not run");
+        return;
+    }
+    NightScene dark, starry;
+    starry.w.settings().skyStars = 1.0f;
+    const Image off = g.render(dark.w);
+    const Image on = g.render(starry.w);
+    CHECK(bright_pixels(off, 0.1f) == 0);                        // a dark night sky is dark
+    CHECK(bright_pixels(on, 0.1f) > 8);                          // stars: a few pixels of the picture
+    CHECK(bright_pixels(on, 0.1f) < on.width * on.height / 10);  // and a sky, not a white page
+    // A fainter value is fainter (not fewer: the field is the same).
+    NightScene dim;
+    dim.w.settings().skyStars = 0.3f;
+    const Image dimImg = g.render(dim.w);
+    CHECK(bright_pixels(dimImg, 0.1f) < bright_pixels(on, 0.1f));
+    CHECK(bright_pixels(dimImg, 0.01f) > 0);
+    // Two frames of one scene, and the frames of two scenes made the same way, are identical: no clock, no random numbers.
+    const Image again = g.render(starry.w);
+    CHECK(diff_images(on, again, 0.0f).maxError == 0.0);
+    NightScene twin;
+    twin.w.settings().skyStars = 1.0f;
+    CHECK(diff_images(on, g.render(twin.w), 0.0f).maxError == 0.0);
+    // Clouds take them out: under a full overcast the stars are gone.
+    NightScene overcast;
+    overcast.w.settings().skyStars = 1.0f;
+    overcast.w.settings().cloudCoverage = 1.0f;
+    overcast.w.settings().cloudDensity = 1.0f;
+    CHECK(bright_pixels(g.render(overcast.w), 0.1f) < bright_pixels(on, 0.1f) / 4);
+    // The moon hides the stars behind its disc.
+    NightScene both;
+    both.w.settings().skyStars = 1.0f;
+    both.moon(30.0f, 1.0f);
+    const Image bothImg = g.render(both.w);
+    CHECK(lit_pixels(bothImg, 0.3f) > 300);
+}
+
+TEST_CASE("physical sky night: the stars turn with a TimeOfDay's clock and stand still without one") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!physical_sky_supported(g)) {
+        MESSAGE("physicalSky is not supported on this GPU: not run");
+        return;
+    }
+    auto scene = [](NightScene& s, float hour) {
+        s.w.settings().skyStars = 1.0f;
+        Entity e = make(s.w, "clock");
+        auto& t = s.w.add<TimeOfDay>(e);
+        t.time = hour;
+    };
+    NightScene a, b, c;
+    scene(a, 23.0f);
+    scene(b, 23.0f);
+    scene(c, 1.0f);
+    const Image ia = g.render(a.w), ib = g.render(b.w), ic = g.render(c.w);
+    CHECK(bright_pixels(ia, 0.1f) > 8);
+    CHECK(diff_images(ia, ib, 0.0f).maxError == 0.0);              // the same hour, the same stars
+    CHECK(diff_images(ia, ic, 3.0f / 255.0f).meanError > 0.0005);  // two hours later the field has turned 30 degrees
+    // Without a TimeOfDay nothing turns: the clock of the world does not move the stars.
+    NightScene d;
+    d.w.settings().skyStars = 1.0f;
+    const Image id0 = g.render(d.w);
+    d.w.advance_clock(3600.0);
+    CHECK(diff_images(id0, g.render(d.w), 0.0f).maxError == 0.0);
 }
 
 TEST_CASE("physical sky: what the tables and a bake cost (reported, never asserted)") {

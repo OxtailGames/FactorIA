@@ -26,6 +26,8 @@ void register_authoring_commands(Engine& engine) {
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
+    register_daycycle_authoring_commands(engine, impl);  // daycycle.create
+    register_weather_authoring_commands(engine, impl);   // weather.create
     register_dialogue_authoring_commands(engine, impl);  // dialogue.check, dialogue.fix_ids, dialogue.restore
     register_data_authoring_commands(
         engine,

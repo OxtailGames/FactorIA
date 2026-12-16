@@ -40,6 +40,11 @@
 #include "fa/runtime/character_appearance.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
+#include "fa/scene/time_of_day.h"
+#include "fa/runtime/footprints.h"
+#include "fa/runtime/weather_audio.h"
+#include "fa/runtime/weather_cover.h"
+#include "fa/scene/weather.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
@@ -560,6 +565,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
     take_scene_props(keepProps);
     implicitStartScene = false;  // from now on the scene was chosen (scene.load, a script, --scene, reload)
     audio.on_scene_load();
+    weatherAudio.reset();
     physics.reset();
     if (player_features().has(Feature::Terrain) && streamer)
         streamer
@@ -614,6 +620,7 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
     hasPendingScene = false;
     take_scene_props(false);
     audio.on_scene_load();
+    weatherAudio.reset();
     physics.reset();
     if (player_features().has(Feature::Terrain) && streamer) streamer->reset();
     const std::string keptPath = world.scene_path();
@@ -1034,6 +1041,24 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // scripts in this same step. Their cards and fades are entities the renderer draws like any other.
             ProfSystemScope prof(ProfSystem::Animation);
             update_timeline(world, float(fixedDt * scale), timelineHost);
+        }
+        {
+            // The time of day (a TimeOfDay component, docs/OUTDOORS.md): the clock follows the game clock, then the sun and moon
+            // entities and the sky settings take the hour. Before the events are dispatched, so timeOfDay.hour, .sunrise and
+            // .sunset reach the scripts in this same step.
+            update_time_of_day(world, float(fixedDt * scale));
+            // The weather (a Weather component) blends its states over what the time of day wrote.
+            const std::size_t eventsBefore = world.events().game.size();
+            update_weather(world, float(fixedDt * scale));
+            // What falls (a particle emitter that follows the camera) and the rays of its cover map, see fa/scene/precipitation.h.
+            update_precipitation(world, design_size());
+            update_weather_cover(world, physics);
+            // The prints of the entities with Footprints in snow, mud and wet ground (docs/OUTDOORS.md, "Footprints").
+            update_footprints(world, physics, footprints, float(fixedDt * scale));
+            // Its sound (the looping beds and the thunder of this step's flashes), see fa/runtime/weather_audio.h.
+            // The real step time: the mixer fades in real time, so a bed fades out and stops also at time.scale 0.
+            weatherAudio.update(world, audio, float(fixedDt));
+            weatherAudio.play_thunder(world, audio, eventsBefore);
         }
         // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
         // shows again the line a loaded scene was saved on, before the events are dispatched.

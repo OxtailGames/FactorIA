@@ -152,12 +152,13 @@ public:
     // pixel format `format`). `rect`: the camera's rectangle of the picture (picW x picH); `prepass`: its prepass
     // (invalid: the passes that read it are skipped); `dst`: where the result goes, as the bloom's (BloomTarget);
     // `linear`: the picture holds linear light (a linear scene before the final pass; false for the display-referred
-    // places); `time`: the game clock; `copier`: draws the copy of a one-pass chain. Each pass adds one to *drawCalls
+    // places); `time`: the game clock; `weather`, `weather2`: Frame::weather and Frame::weather2 (null: all 0); `copier`: draws the copy of a one-pass chain. Each pass adds one to *drawCalls
     // when it runs. Returns the number of passes declared (0: nothing is drawn).
     int add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, SceneFx& copier, const CustomPostPlan& plan,
                    std::uint32_t slots, const PostRect& rect, int picW, int picH, ResourceId game, gpu::View srcTex,
                    const BloomTarget& dst, gpu::PixelFormat format, const PrepassRef& prepass, bool linear, float time,
-                   int* drawCalls, std::vector<std::string>& fallbacks, const std::string& job);
+                   const float* weather, const float* weather2, int* drawCalls, std::vector<std::string>& fallbacks,
+                   const std::string& job);
 
     // Forgets that creating the intermediate images failed (the game target was resized or recreated) and frees every
     // history image.

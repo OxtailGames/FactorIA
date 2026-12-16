@@ -1,4 +1,5 @@
 // Renderer::Impl, part 3: draw_view_job and draw_job, the passes of one frame's jobs.
+#include "fa/render/billboard.h"
 #include "color_space.h"
 #include "light_clusters.h"
 #include "light_layers.h"
@@ -8,6 +9,8 @@
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/time_of_day.h"
+#include "fa/scene/weather.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "sprite_fx.h"
@@ -35,6 +38,9 @@ namespace fa {
 
 using render::part_base_color;  // mesh_batch.h
 using render::to_scene;
+
+// The roof map the frame holds is the one the light data texture packs (pack_light_texture reads kCoverCells floats from Frame::cover).
+static_assert(sizeof(Frame::cover) == sizeof(float) * render::kCoverCells, "Frame::cover is kCoverCells floats");
 
 // The 3D pipeline decisions of the frame (M89): the features of the slim "playable" player cut the 3D renderer out. Every cut
 // is `<feature>_on() && <the decision as it was>`, so the full player behaves as before; in a build that fixes its profile
@@ -96,10 +102,14 @@ struct SkyDraw {
     Renderer::Impl::MaterialInputs in{};
     float skyColor[3]{}, horizonColor[3]{}, sun[3]{0.0f, 1.0f, 0.0f};
     float time = 0.0f;
+    float weather[4] = {
+        0.0f, 0.0f, 0.0f,
+        0.0f};  // fa_weather of the sky: the main pass sets it, the environment bake leaves 0 (the meshes' shader applies the flash to the baked sky)
+    float weather2[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // fa_weather2 of the sky, set and left like weather
     bool linear = false;
     // The physical sky (SceneSettings.skyModel): the engine's own program for it, with its state; `slot` is the table it reads
     // (0 the picture's, 1 the environment's).
-    bool physical = false, sunDisc = false;
+    bool physical = false, sunDisc = false, nightSky = false;  // nightSky: the moon and the stars (the picture only)
     int slot = 0;
     PhysicalSkyState phys;
     // An HDRI (SceneSettings.environmentMap, renderer_hdri.h) instead of any of the above: its own program draws it.
@@ -624,7 +634,7 @@ void draw_sky(Renderer::Impl& im, const SkyDraw& d, const float* invViewProj, co
     }
     if (d.physical) {
         const float cam[3] = {camPos.x, camPos.y, camPos.z};
-        im.physSky.draw(gpu, d.slot, d.phys, d.sunDisc, invViewProj, cam, format);
+        im.physSky.draw(gpu, d.slot, d.phys, d.sunDisc, d.nightSky, invViewProj, cam, format);
         return;
     }
     gpu::CommandList& list = gpu.commands();
@@ -654,6 +664,8 @@ void draw_sky(Renderer::Impl& im, const SkyDraw& d, const float* invViewProj, co
     fu.sky_color[3] = 1;
     fu.horizon_color[3] = 1;
     fu.fa_time[0] = d.time;
+    std::memcpy(fu.fa_weather, d.weather, sizeof(fu.fa_weather));
+    std::memcpy(fu.fa_weather2, d.weather2, sizeof(fu.fa_weather2));
     fu.fa_cspace[0] = d.linear ? 1.0f : 0.0f;
     apply_uniforms(list, UB_sky_sky_fs_params, fu);
     if (d.prog) apply_material_params(list, *d.prog, d.in);
@@ -1461,6 +1473,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 ((c->postPlan.ssr.any() || c->postPlan.fogFx.shafts || c->postPlan.sceneFx.any() ||
                   c->postPlan.vol.on || c->postPlan.sss.on) &&
                  c->doPrepass) ||
+                (c->postPlan.sceneFx.dof && c->postPlan.sceneFx.tilt) ||  // the tiltShift blur needs no prepass
                 c->postPlan.taa
                     .on ||  // the antialiasing works on the scene colour: the HUD goes over it, never through it
                 c->postPlan.custom.any_hdr();
@@ -1550,7 +1563,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.hlod = sm.hlodGroup != 0 || sm.streamProxy;
         mi.mr = sm.mr;
         mi.entity = sm.entity;
-        mi.model = sm.model;
+        mi.model = sm.billboard ? billboard_model(sm.bb.mode, sm.entityModel, sm.bb.size, sm.bb.pivot,
+                                                  BillboardView{fr.cam.position, fr.cam.right, fr.cam.up})
+                                : sm.model;  // a Billboard faces THIS camera
         mi.mesh = sm.mesh;
         mi.tex = sm.tex;
         mi.normalTex = sm.normalTex;
@@ -1575,7 +1590,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.probe = sm.probe;
         mi.probeKey = sm.probeKey;
         mi.refl = sm.refl;
-        mi.dist = length(sm.model.translation() - fr.cam.position);
+        mi.dist = length(mi.model.translation() - fr.cam.position);
         meshBlended.push_back(sm.blended ? 1 : 0);
     }
     // Levels of detail (M75.1). Each job picks with its own camera (a split-screen camera, a render target, a CameraView); a probe or GI
@@ -3106,8 +3121,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The records of the ready realtime GI grids (renderer_gi.cpp): packed after everything else, so a frame without one is unchanged.
     const GiSystem& gis = probes.gi;
     const int giCount = int(gis.records.size() / std::size_t(kGiRecordFloats));
-    if ((lights.empty() && ctx.decals.empty() && giCount == 0) || (ctx.opaque.empty() && ctx.blended.empty()) ||
-        ctx.camPx.w < 1 || ctx.camPx.h < 1)
+    // The roof map of the weather look rides in the same texture (fa_weather3), so a frame with one goes on even with no light.
+    const bool haveCover = fr.coverActive;
+    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover) ||
+        (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
     while (directional < int(lights.size()) && lights[std::size_t(directional)].rank < 2) ++directional;
@@ -3224,7 +3241,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     LightTexture tex;
     pack_light_texture(lights, directional, cam, clustered ? &lists : nullptr, tex,
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
-                       giCount > 0 ? gis.records.data() : nullptr, giCount);
+                       giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
     ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
@@ -3236,6 +3253,12 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
         fu.fa_gi[0] = float(tex.giBase);
         fu.fa_gi[1] = float(giCount);
         fu.fa_gi[2] = fr.giCapture ? 1.0f : 0.0f;
+    }
+    if (tex.coverBase >= 0) {
+        // The roof map (mesh_common.glsl fa_shelter): the first texel of the region and the window's lowest cell.
+        fu.fa_weather3[0] = float(tex.coverBase);
+        fu.fa_weather3[1] = float(fr.coverOx);
+        fu.fa_weather3[2] = float(fr.coverOz);
     }
     const ClusterUniforms& u = tex.uniforms;
     for (int c = 0; c < 4; ++c) {
@@ -3314,6 +3337,11 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // The lights of the view: the light table and the clusters in the data texture (light_clusters.h); fa_counts.x is how many of the
     // first lights the full-shader API fa_light_count() hands over.
     fuScene.fa_counts[0] = float(std::min<std::size_t>(lights.size(), 32));
+    fuScene.fa_weather4[0] =
+        fr.weatherOrigin[0];  // the world origin of the puddles and the ripples (fa_weather_origin)
+    fuScene.fa_weather4[1] = fr.weatherOrigin[1];
+    fuScene.fa_weather3[0] =
+        -1.0f;  // no roof map: the weather look is not kept off under a roof (upload_lights sets it, 3D lighting only)
     if (lighting3d_on())
         upload_lights(ctx);
     else
@@ -3352,6 +3380,14 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
         fr.cam.mipBias;  // the texture LOD bias of the frame (fa_mip_bias): 0 unless the camera is jittered
     fuScene.fa_pbr[3] = 0.0015f;
     fuScene.fa_time[0] = float(world.time());
+    // The weather (fa_weather; Frame::weather): the vertex stage gets the values as they are, the fragment stage's wetness, snow cover and puddles are
+    // scaled per draw by weatherResponse (fill_fs); the lightning flash is the same for every draw.
+    for (int c = 0; c < 4; ++c) {
+        vuScene.fa_weather[c] = fr.weather[c];
+        fuScene.fa_weather[c] = fr.weather[c];
+        vuScene.fa_weather2[c] = fr.weather2[c];
+        fuScene.fa_weather2[c] = fr.weather2[c];
+    }
     if (lighting3d_on()) plan_env(ctx);  // before fuBlend is copied: it sets the environment flag of fuScene
     // The blended meshes fog themselves with the stack's fog (the same numbers as the full-screen draw, the same formula): by their own
     // distance, not by the opaque mesh behind them, and over the sky too.
@@ -3378,6 +3414,34 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
 static_assert(
     kMaterialEnvView == VIEW_mesh_fa_probe_atlas && kMaterialEnvSampler == SMP_mesh_fa_env_smp,
     "the probe atlas slots of mesh_common.glsl and render_internal.h (and tools/common/shaders.h) must agree");
+
+// The night of the physical sky for this frame (physical_sky.h, SkyNight): the moon and the stars from the settings, then how the sky
+// turns. With a TimeOfDay (the first one that is active, as the system that drives the world takes it) the stars turn about the pole
+// of its latitude and north with its clock, and the moon's lit side faces the real sun of its hour (the sun Light may be the one that
+// gives no light at night, or not the sun of the frame at all). Without one the stars stand still and the moon is lit from the sun
+// of the frame (the directional light the sky follows); where that is the moon itself the disc is lit from above.
+static void fill_sky_night(PhysicalSkyState& st, const World& world, const SceneSettings& ss) {
+    st.night = sky_night(ss);
+    for (int i = 0; i < 3; ++i) st.night.litFrom[i] = st.sunDir[i];
+    const TypeInfo* type = World::type_of_or_null<TimeOfDay>();
+    if (!type || world.count(type) == 0) return;
+    for (Entity e : world.entities_with(type)) {
+        const TimeOfDay* tod = world.get<TimeOfDay>(e);
+        if (!tod || !world.active_in_hierarchy(e) || world.pending_destroy(e)) continue;
+        sky_star_frame(double(tod->latitude), double(tod->north), double(tod->time), double(tod->dayOfYear),
+                       st.night.starAxis, &st.night.starAngle);
+        SkyInput in;
+        in.hour = double(tod->time);
+        in.latitude = double(tod->latitude);
+        in.dayOfYear = double(tod->dayOfYear);
+        in.northDeg = double(tod->north);
+        const Vec3 sun = evaluate_sky_bodies(in).sunDir;
+        st.night.litFrom[0] = sun.x;
+        st.night.litFrom[1] = sun.y;
+        st.night.litFrom[2] = sun.z;
+        return;
+    }
+}
 
 // The sky environment (renderer_env.h) of a job: with SceneSettings.skyMaterial, the meshes light and reflect the sky
 // that is seen, baked into two cubes. Reads: ctx.ss, ctx.lights, ctx.fuScene.fa_time (all set), the job's frame.
@@ -3443,6 +3507,7 @@ void Renderer::Impl::plan_env(DrawContext& ctx) {
             st.linear = fr.linear;
             const double t = ctx.world.time();
             st.time = std::isfinite(t) && t > 0.0 ? std::min(t, 1.0e9) : 0.0;
+            fill_sky_night(st, ctx.world, ctx.ss);
             ctx.physMain = st;
             ctx.physMainOn = fr.cam.perspective && fr.cam.clear && !fr.cam.noSky && !ctx.hdriMain;
         }
@@ -3458,6 +3523,7 @@ void Renderer::Impl::plan_env(DrawContext& ctx) {
         st.linear = fr.linear;
         const double t = ctx.world.time();
         st.time = std::isfinite(t) && t > 0.0 ? std::min(t, 1.0e9) : 0.0;
+        fill_sky_night(st, ctx.world, ctx.ss);
         ctx.physMain = st;
         ctx.physMainOn = fr.cam.perspective && fr.cam.clear && !fr.cam.noSky;
         const PhysicalSkyState q = sky_quantised(st);
@@ -3803,7 +3869,15 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     fu.fa_counts[3] = float(
         decal_recv(mr));  // 0 = receives no decal, else 1 + MeshRenderer.decalLayer (the view's decals: fa_counts.y)
     fu.fa_gi[3] = mi.lodFade;  // the dithered LOD cross-fade (mesh_common.glsl fa_lod_dither); 0 = none
-    fu.fa_gi_px[0] = 0.0f;     // set at the end of the probe block below: it depends on the draw's baked light
+    {
+        // The wet and snowy look of this mesh (mesh_common.glsl fa_apply_weather): MeshRenderer.weatherResponse scales the wetness, the snow cover and
+        // the puddles; the lightning flash (fa_weather.z) is not scaled.
+        const float response = weather_response_of(mr);
+        fu.fa_weather[0] *= response;
+        fu.fa_weather[1] *= response;
+        fu.fa_weather[3] *= response;
+    }
+    fu.fa_gi_px[0] = 0.0f;  // set at the end of the probe block below: it depends on the draw's baked light
     const Retro3dLook retro = mesh_retro(
         ctx.fr, ctx.retroScene, *mi.mr);  // M80.4: the colour depth, its dither and the affine mapping of this mesh
     fu.fa_retro[0] = float(retro.depth);
@@ -5608,6 +5682,10 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         u.cspace[1] = float(qb.tex->tex_fix(fr.linear, true, fr.displayOverLinear));
         u.cspace[2] = qb.lit && qb.normal ? float(qb.normal->tex_fix(fr.linear, false)) : 0.0f;
         u.fa_time[0] = prog ? fr.time : 0.0f;
+        if (prog) {  // (0 for the engine's own programs, like fa_time)
+            std::memcpy(u.fa_weather, fr.weather, sizeof(u.fa_weather));
+            std::memcpy(u.fa_weather2, fr.weather2, sizeof(u.fa_weather2));
+        }
         apply_uniforms(cl, UB_quad_vs_params, u);
         gpu::View batchLightTex = lightTexBound;
         if (qb.lit) {
@@ -5629,6 +5707,8 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
                 quad_quad_fs_params_t fu = qb.lit ? litUniforms : fogOn ? fogged : unlit;
                 fill_fx(fu, qb);
                 fu.fa_time[0] = fr.time;
+                std::memcpy(fu.fa_weather, fr.weather, sizeof(fu.fa_weather));
+                std::memcpy(fu.fa_weather2, fr.weather2, sizeof(fu.fa_weather2));
                 fu.fa_target[0] = targetInv[0];
                 fu.fa_target[1] = targetInv[1];
                 fu.fa_target[2] = gpu.is_gl() ? 1.0f : 0.0f;
@@ -5838,21 +5918,28 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             // reflections and ambient light follow the sky that is drawn here when it is a material (plan_env bakes
             // it), else skyColor and horizonColor.
             SkyDraw sky;
+            // The lightning flash brightens the visible sky by kWeatherFlashGain (mesh_common.glsl fa_flash_gain: the meshes' ambient light and
+            // reflections follow it in their shader); the gradient and a sky material do it in sky_common.glsl from fa_weather.z.
+            const float flashGain = 1.0f + kWeatherFlashGain * std::clamp(fr.weather[2], 0.0f, 1.0f);
             if (lighting3d_on() && ctx.hdriMain) {
                 sky.hdri = ctx.hdriMain;
                 sky.hdriRotation = ctx.envRotation;
-                sky.hdriGain = ctx.envGain;
+                sky.hdriGain = ctx.envGain * flashGain;
                 sky.linear = fr.linear;
             } else if (lighting3d_on() && ctx.physMainOn) {
                 sky.physical = true;
                 sky.sunDisc = ctx.physSunOn;  // no directional light: the gradient of the air, without a disc
+                sky.nightSky = true;          // the moon and the stars are the sky's own: a light is not needed
                 sky.slot = 0;
                 sky.phys = ctx.physMain;
+                sky.phys.s.exposure *= flashGain;
             } else {
                 fill_sky(*this, ctx, sky_material(ss), sky);
                 if (sky.mat && sky.mat == ctx.skyPlannedMat)
                     std::copy(std::begin(ctx.skyPlanned), std::end(ctx.skyPlanned), sky.in.textures);
             }
+            std::memcpy(sky.weather, fr.weather, sizeof(sky.weather));
+            std::memcpy(sky.weather2, fr.weather2, sizeof(sky.weather2));
             // The sky and the panorama are drawn with the jitter of the meshes (the temporal antialiasing resolves them like everything else);
             // the environment bake and everything that asks where a pixel is in the world keep the unjittered matrices.
             draw_sky(*this, sky, fr.cam.drawInvViewProj.m, fr.cam.position, nullptr);
@@ -7248,8 +7335,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         const BloomTarget dst{ctx.msaa ? plan.target->resolveColorAtt : plan.target->colorAtt, gpu::View{}, 1};
         customPost.add_passes(graph, transient_targets(), gpu, sceneFx, ctx.postPlan.custom,
                               (1u << kPostSlotCount) - 1u, ctx.postPlan.rect, physW, physH, game, plan.target->texView,
-                              dst, gpu.scene_format(), ctx.postPlan.prepass, fr.linear, fr.time, &stats.drawCalls,
-                              stats.materialFallbacks, plan.name);
+                              dst, gpu.scene_format(), ctx.postPlan.prepass, fr.linear, fr.time, fr.weather,
+                              fr.weather2, &stats.drawCalls, stats.materialFallbacks, plan.name);
     }
     if (!plan.last) return;
 
@@ -7502,8 +7589,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             if (!customshaders_on() || !c->postPlan.custom.any_in(slot)) continue;
             customPost.add_passes(graph, transient_targets(), gpu, sceneFx, c->postPlan.custom, 1u << int(slot),
                                   c->postPlan.rect, physW, physH, game, gameTarget.texView, game_dst(),
-                                  gpu.scene_format(), c->postPlan.prepass, c->postPlan.sceneLinear, fr.time,
-                                  &stats.drawCalls, stats.materialFallbacks, c->plan.name);
+                                  gpu.scene_format(), c->postPlan.prepass, c->postPlan.sceneLinear, fr.time, fr.weather,
+                                  fr.weather2, &stats.drawCalls, stats.materialFallbacks, c->plan.name);
         }
     };
     custom_slot(PostSlot::Main);
@@ -7570,14 +7657,17 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     custom_slot(PostSlot::AfterShafts);
     // Depth of field and motion blur of every camera (renderer_dof.h), over its rectangle of the scene colour and before the bloom.
     for (DrawContext* c : postCams) {
-        if (!postfx3d_on() || !c->postPlan.sceneFx.any() || !c->postPlan.prepass.valid()) continue;
+        // The tiltShift depth of field reads no prepass: a camera without one still draws it.
+        if (!postfx3d_on() || !c->postPlan.sceneFx.any() ||
+            !(c->postPlan.prepass.valid() || (c->postPlan.sceneFx.dof && c->postPlan.sceneFx.tilt)))
+            continue;
         const BloomTarget fxDst =
             ctx.hudAfterBloom && ctx.msaa
                 ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         sceneFx.add_passes(graph, transient_targets(), gpu, c->postPlan.sceneFx, c->postPlan.rect, physW, physH, game,
-                           gameTarget.texView, fxDst, c->postPlan.prepass, c->postPlan.velocity, &stats.drawCalls,
-                           c->plan.name);
+                           gameTarget.texView, fxDst, c->postPlan.prepass, c->postPlan.velocity, assets->white()->view,
+                           &stats.drawCalls, c->plan.name);
     }
     custom_slot(PostSlot::AfterDof);
     if (pp.bloom.enabled) {
@@ -7717,8 +7807,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             const BloomTarget to = onMid ? BloomTarget{pic.colorAtt, gpu::View{}, 1} : game_dst();
             customPost.add_passes(graph, transient_targets(), gpu, sceneFx, c->postPlan.custom, slots, c->postPlan.rect,
                                   physW, physH, at.res, pic.texView, to, onMid ? pic.format.color : gpu.scene_format(),
-                                  c->postPlan.prepass, false, fr.time, &stats.drawCalls, stats.materialFallbacks,
-                                  c->plan.name);
+                                  c->postPlan.prepass, false, fr.time, fr.weather, fr.weather2, &stats.drawCalls,
+                                  stats.materialFallbacks, c->plan.name);
         };
         auto declare = [&](const DrawContext* c, const std::string& job, const char* name, const PostPlan& use,
                            AutoExposure* exposure, ResourceId evRes, const PostRect& rect) {

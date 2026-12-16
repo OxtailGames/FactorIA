@@ -1886,7 +1886,7 @@ jobs:
 
       - name: Install Ninja and ccache
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Retries=3 || echo "::warning::apt-get update failed for some repository"
           sudo apt-get install -y ninja-build ccache
 
       - name: Restore ccache
@@ -2452,7 +2452,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180  # a cold-ccache instrumented build took 74 min in M106.5 and the instrumented suite 45: cancelled at 120
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"

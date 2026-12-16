@@ -159,6 +159,12 @@ inline int decal_recv(const MeshRenderer& mr) {
     return mr.receiveDecals ? std::clamp<int>(mr.decalLayer, 0, 15) + 1 : 0;
 }
 
+// MeshRenderer.weatherResponse as the shader gets it: finite and within 0..1 (a NaN or negative value counts as 0, no weather look). Part of
+// every batch key: two meshes with different values never share a draw (the draw's fa_weather holds the wetness and the snow times it).
+inline float weather_response_of(const MeshRenderer& mr) {
+    return std::isfinite(mr.weatherResponse) ? std::clamp(mr.weatherResponse, 0.0f, 1.0f) : 0.0f;
+}
+
 // What the subsurface pass of the shader reads of a mesh (MeshRenderer.subsurface*, M73.5): strength, radius in metres and the three channel
 // spreads, each finite and clamped; all zero when the strength is 0 (the radius and the colour of a mesh that does not scatter are not part
 // of a batch's key: two such meshes still share a draw). Part of every batch key: two meshes with different values never share a draw.
@@ -253,8 +259,8 @@ private:
         // clearcoatRoughness, sheenColor rgb, sheenRoughness, anisotropy, anisotropyRotation, specular, ior, then the
         // transmission and the volume (M73.6b): transmission, thickness, attenuationColor rgb, attenuationDistance, then the
         // subsurface (M73.5, subsurface_of: strength, radius, colour rgb), then the hair (M82): hair, hairShift, hairSecondaryShift,
-        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1)
-        std::array<float, 39> shading;
+        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of
+        std::array<float, 40> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale

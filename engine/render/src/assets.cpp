@@ -1083,6 +1083,9 @@ void Assets::clear() {
     anonymous_.clear();
     for (auto& [k, m] : meshes_) destroy_mesh(*m);
     meshes_.clear();
+    for (auto& [k, m] : spriteQuads_) destroy_mesh(*m);
+    spriteQuads_.clear();
+    spriteQuadsWarned_ = false;
     destroy_lightmap_set();
     lightmapSetPath_.clear();
     if (zeroUv1_.id) gpu_.device().destroy_buffer(zeroUv1_);
@@ -1641,12 +1644,13 @@ TextureAsset* Assets::generated_normal(const std::string& path, bool fromHeight,
     return it->second.tex.get();
 }
 
-std::string Assets::make_runtime_texture(const Image& img) {
+std::string Assets::make_runtime_texture(const Image& img, bool keepCpuCopy) {
     const std::string id = "runtime:" + std::to_string(nextRuntime_++);
     auto t = std::make_unique<TextureAsset>();
     t->path = id;
     upload_texture(*t, img, true);
     runtime_[id] = std::move(t);
+    if (keepCpuCopy) runtimeImages_[id] = img;
     return id;
 }
 
@@ -1655,6 +1659,14 @@ bool Assets::destroy_runtime_texture(const std::string& id) {
     if (it == runtime_.end()) return false;
     destroy_texture(*it->second);
     runtime_.erase(it);
+    runtimeImages_.erase(id);
+    // The decal atlas may hold the picture: it asks reloaded_any_of(), so the id is logged like a reload.
+    ++reloadGeneration_;
+    if (reloadLog_.size() >= 1024) {  // the oldest half goes, as in reload()
+        reloadLog_.erase(reloadLog_.begin(), reloadLog_.begin() + 512);
+        reloadLogBase_ += 512;
+    }
+    reloadLog_.push_back({id, {}});
     // A Sprite that still names the id drew the placeholder from now on: forget a stale lookup made before.
     textures_.erase(id);
     return true;
@@ -2007,6 +2019,72 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         m.bmax = placeholderMesh_->bmax;
     }
     return &m;
+}
+
+MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff) {
+    // The uv rectangle of the region (the atlas offset included when the texture is packed). A texture that is not known (a solid
+    // quad, a render target before its first frame) or has no size shows the whole of it.
+    float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+    if (tex && tex->width > 0 && tex->height > 0 && region.w > 0.0f && region.h > 0.0f) {
+        const Vec2 lo = tex->uv(region.x, region.y), hi = tex->uv(region.x + region.w, region.y + region.h);
+        u0 = lo.x;
+        v0 = lo.y;
+        u1 = hi.x;
+        v1 = hi.y;
+    } else if (tex && tex->atlas) {
+        const Vec2 lo = tex->uv(0, 0), hi = tex->uv(float(tex->width), float(tex->height));
+        u0 = lo.x;
+        v0 = lo.y;
+        u1 = hi.x;
+        v1 = hi.y;
+    }
+    if (flipX) std::swap(u0, u1);
+    if (flipY) std::swap(v0, v1);
+    const std::uint32_t cut =
+        std::uint32_t(std::lround(std::clamp(std::isfinite(cutoff) ? cutoff : 0.5f, 0.0f, 1.0f) * 255.0f));
+    auto bits = [](float f) {
+        if (f == 0.0f) f = 0.0f;  // -0 and +0 are one key
+        std::uint32_t b;
+        std::memcpy(&b, &f, sizeof b);
+        return b;
+    };
+    std::array<std::uint32_t, 5> key{bits(u0), bits(v0), bits(u1), bits(v1), cut};
+    auto it = spriteQuads_.find(key);
+    if (it != spriteQuads_.end()) return it->second.get();
+    if (spriteQuads_.size() >= kMaxSpriteQuads) {
+        if (!spriteQuadsWarned_) {
+            spriteQuadsWarned_ = true;
+            FA_WARN("render",
+                    "Billboard: more than {} different sprite frames are on screen (distinct region, flip and "
+                    "alphaCutoff); the extra ones draw the whole texture",
+                    kMaxSpriteQuads);
+        }
+        const std::array<std::uint32_t, 5> whole{bits(0.0f), bits(0.0f), bits(1.0f), bits(1.0f), 128u};
+        it = spriteQuads_.find(whole);
+        if (it != spriteQuads_.end()) return it->second.get();
+        key = whole;
+        u0 = v0 = 0.0f;
+        u1 = v1 = 1.0f;
+    }
+    // Corners from the bottom-left, counter-clockwise seen from +Z. The mesh's v runs down the picture (v0 = top row).
+    std::vector<MeshVertex> v;
+    v.push_back({0, 0, 0, 0, 0, 1, u0, v1});
+    v.push_back({1, 0, 0, 0, 0, 1, u1, v1});
+    v.push_back({1, 1, 0, 0, 0, 1, u1, v0});
+    v.push_back({0, 1, 0, 0, 0, 1, u0, v0});
+    std::vector<std::uint32_t> idx{0, 1, 2, 0, 2, 3};
+    generate_tangents(v, idx);
+    auto mesh = std::make_unique<MeshAsset>();
+    mesh->key = "<sprite quad>";
+    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "sprite-quad", accelInput_);
+    sm.doubleSided = true;
+    sm.alphaClip = true;
+    sm.alphaCutoff = float(key[4]) / 255.0f;
+    mesh->bmin = sm.bmin;
+    mesh->bmax = sm.bmax;
+    mesh->parts.push_back(sm);
+    if (clipPartHook_) clipPartHook_();
+    return spriteQuads_.emplace(key, std::move(mesh)).first->second.get();
 }
 
 MeshAsset* Assets::mesh(const std::string& name) {
@@ -2648,6 +2726,7 @@ std::size_t Assets::texture_bytes() const {
     for (const auto& [k, g] : generatedNormals_)
         if (g.tex) total += g.tex->bytes;
     for (const auto& [k, t] : runtime_) total += t->bytes;
+    for (const auto& [k, img] : runtimeImages_) total += img.rgba.size();  // the CPU copies (keepCpuCopy)
     for (const auto& [k, l] : luts_) total += l->bytes;
     for (const auto& [k, p] : palettes_) total += p->bytes;
     for (const auto& [k, d] : dithers_) total += d->bytes;
@@ -2668,13 +2747,14 @@ Json Assets::report() const {
         if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
         tex.push_back(std::move(entry));
     }
-    for (const auto& [k, t] : runtime_)
-        tex.push_back({{"path", k},
-                       {"width", t->width},
-                       {"height", t->height},
-                       {"format", texture_format_name(t->format)},
-                       {"bytes", t->bytes},
-                       {"runtime", true}});
+    for (const auto& [k, t] : runtime_) {
+        Json entry = {{"path", k},           {"width", t->width},
+                      {"height", t->height}, {"format", texture_format_name(t->format)},
+                      {"bytes", t->bytes},   {"runtime", true}};
+        if (const auto cpu = runtimeImages_.find(k); cpu != runtimeImages_.end())
+            entry["cpuCopyBytes"] = cpu->second.rgba.size();  // kept for the decal atlas, counted in texture_bytes
+        tex.push_back(std::move(entry));
+    }
     Json meshes = Json::array();
     for (const auto& [k, m] : meshes_) {
         if (m->placeholder) continue;

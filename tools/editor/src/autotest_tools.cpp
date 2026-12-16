@@ -303,6 +303,7 @@ void Editor::at_build_tools_script() {
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over
             fx_preview_stop();  // section U3: an Inspector preview is not carried over
             timeline_unpose();  // section U2: the Timeline panel, its file and its pose are not carried over
+            tod_close();        // section Q3: the Time of day preview is not carried over
             timeline_ = TimelineUi{};
             showTimeline_ = false;
             table_ = TableUi{};  // section T5: the Table panel and its file are not carried over

@@ -7,6 +7,8 @@
 //   the sun light   what the air and the clouds let through of the sun (a ray integral over the same density profile the
 //                   GPU's transmittance table is made from): the colour factor of the directional light
 //   the keys        what the LUTs and the baked environment depend on, and how finely (the trigger of a new bake)
+//   the night       the moon (direction, phase, size) and the stars (brightness, the turn of the celestial sphere): plain numbers the
+//                   picture's sky program draws; the baked environment leaves them out (see SkyNight)
 //
 // The GPU half (renderer_sky_phys.h, shaders/sky_physical.glsl) draws the sky from these numbers: three small look-up
 // tables (transmittance, multiple scattering, sky view) computed with the very same profile, a per-pixel sun disc and a
@@ -34,6 +36,10 @@ inline constexpr double kSkySunEdge =
     0.004;  // the sun's light fades over this much of mu around the horizon (its own width)
 inline constexpr double kSkyCloudTau = 20.0;     // optical thickness of the thickest cloud (CloudDensity 1)
 inline constexpr float kSkySunDiscGain = 40.0f;  // the sun disc is this many times the colour of the light
+// A sun within this cosine of the moon (2 degrees) and a moon that is at least this lit is the moon's own Light: the sun disc is not
+// drawn there (a new moon in conjunction with the sun is the real sun).
+inline constexpr float kSkySunIsMoonCos = 0.99939f;
+inline constexpr float kSkySunIsMoonPhase = 0.002f;
 // The tables (the shader file sky_physical.glsl repeats these sizes).
 inline constexpr int kSkyTransmittanceW = 128, kSkyTransmittanceH = 64;
 inline constexpr int kSkyMultiScatterSize = 32;
@@ -56,6 +62,7 @@ struct PhysicalSkySettings {
     float density = 0.6f;
     float altitudeM = 2500.0f;
     float windX = 8.0f, windZ = 3.0f;  // metres per second
+    float moonSizeDeg = 1.0f;          // angular diameter of the moon disc
     bool clouds() const { return coverage > 0.0f && density > 0.0f; }
     bool drifting() const { return clouds() && (windX != 0.0f || windZ != 0.0f); }
 };
@@ -87,9 +94,33 @@ double sky_cloud_sun_factor(const PhysicalSkySettings& s);
 // The colour factor of the directional light that is the sun (the product of the two above), per channel.
 void sky_sun_light_factor(const PhysicalSkySettings& s, float sunY, float out[3]);
 
+// The night sky of one frame: the moon and the stars (M109). Only the picture draws them: the baked environment leaves them out,
+// because the moon's light is a Light of the scene (as the sun's is) and the stars' light is a few thousandths of an ambient, so none
+// of these numbers is part of a key (sky_env_static_key) and a moon that moves or a star field that turns never starts a bake.
+struct SkyNight {
+    float moonDir[3] = {0.0f, -1.0f, 0.0f};  // unit vector towards the moon (below the horizon: not drawn)
+    float moonPhase = 0.5f;                  // the lit fraction of the disc, 0 new .. 1 full
+    float litFrom[3] = {
+        0.0f, 0.0f, 0.0f};  // unit vector towards the sun that lights the moon (its terminator faces it); 0 = unknown
+    float stars = 0.0f;     // brightness of the stars, 0 = none
+    float starAxis[3] = {0.0f, 1.0f, 0.0f};  // the celestial pole: the axis the star field turns about
+    float starAngle = 0.0f;                  // radians the field has turned (the sidereal angle); see sky_star_frame
+};
+// What the world's SceneSettings say of the night, clamped (a script can write any number): the moon's direction normalised, the
+// phase and the brightness in 0..1. `litFrom`, `starAxis` and `starAngle` keep their defaults (a still sky): the renderer fills them
+// from the TimeOfDay and the lights of the frame.
+SkyNight sky_night(const SceneSettings& ss);
+// How the celestial sphere is turned at a place and a time: the pole (a unit vector, world space; north is -Z turned by `northDeg`
+// about +Y, like TimeOfDay.north) and the angle in radians (0 .. 2 pi) of the rotation about it that takes a direction of the sky
+// to the direction of the same star in the fixed frame the star field is drawn in: c = R(axis, angle) * d (Rodrigues, the same
+// formula as the shader). The stars turn once a day with the sun's hour angle and a degree a day more (the year), so the stars of
+// midnight in winter are not those of midnight in summer.
+void sky_star_frame(double latitudeDeg, double northDeg, double hour, double dayOfYear, float axis[3], float* angle);
+
 // What the GPU needs of one frame of the sky.
 struct PhysicalSkyState {
     PhysicalSkySettings s;
+    SkyNight night;
     float sunDir[3] = {0.0f, 1.0f, 0.0f};    // unit vector towards the sun
     float sunColor[3] = {1.0f, 1.0f, 1.0f};  // the colour of the sun light in the scene's numbers (intensity included)
     bool linear = true;                      // the scene computes in linear light: else the sky is encoded to sRGB
@@ -112,10 +143,12 @@ std::uint64_t sky_env_static_key(const PhysicalSkyState& st);
 inline constexpr float kSkyBakeJump = 1.0f / 64.0f;
 
 // The numbers the shader's parameter block (`sky_params`, sky_physical.glsl) holds, for a state. `sunDisc`: draw the sun disc (the
-// environment bake leaves it out: the light itself is the sun there).
+// environment bake leaves it out: the light itself is the sun there). `nightSky`: draw the moon and the stars (the picture does, the
+// bake does not). The sun disc is also left out where the sun of the frame IS the moon (the moon's Light is the brightest one at night:
+// the sky then follows it as a sun, and its disc is drawn once, as the moon).
 struct SkyShaderParams {
-    float v[8][4];
+    float v[12][4];
 };
-SkyShaderParams sky_shader_params(const PhysicalSkyState& st, bool sunDisc);
+SkyShaderParams sky_shader_params(const PhysicalSkyState& st, bool sunDisc, bool nightSky = false);
 
 }  // namespace fa::render

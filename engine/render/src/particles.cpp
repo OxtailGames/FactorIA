@@ -167,7 +167,7 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
             anchor = Vec3{a.x, a.y, 0.0f};
         }
 
-        const Color tint = inherited_tint(world, f, e);
+        const Color tint = inherited_tint(world, f, e, !screen);
         const float depth = f.cam.perspective && !screen ? length(m.translation() - f.cam.position) : 0.0f;
         // The sim's space -> where it is drawn (the +Y up simulation of a screen emitter is flipped onto the y-down screen).
         auto to_draw = [&](Vec3 q) {
@@ -284,8 +284,10 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
             const std::vector<Color>& palette = *palettePtr;
             const float pxSize = std::max(1e-3f, c.pixelSize);
             const float mode = soft ? float(kModeSoft) : float(kModeTextured);
-            const bool plain = !c.alignToVelocity && c.startRotation.x == 0.0f && c.startRotation.y == 0.0f &&
-                               c.spin.x == 0.0f && c.spin.y == 0.0f;
+            // velocityStretch needs the particle turned along its velocity, so it counts as alignToVelocity.
+            const bool align = c.alignToVelocity || c.velocityStretch > 0.0f;
+            const bool plain = !align && c.startRotation.x == 0.0f && c.startRotation.y == 0.0f && c.spin.x == 0.0f &&
+                               c.spin.y == 0.0f;
             list.begin_item(c.layer, depth, tex, pixel ? SamplerKind::Nearest : SamplerKind::Linear, c.blend, clip);
             list.set_reactive(c.reactive);
             list.set_material(item.material_of(g));
@@ -300,6 +302,8 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
                 if (pixel) colour = snap_to_palette(palette, colour);
                 Vec3 pos = to_draw(p.pos);
                 Vec3 r{1, 0, 0}, u{0, screen ? -1.0f : 1.0f, 0};
+                float stretchLen =
+                    0.0f;  // how much longer than `size` the quad is along r (head on the particle, tail behind)
                 if (pixel && !billboard) {
                     // Whole pixels: the square covers a whole number of them and sits on the grid.
                     size = std::max(1.0f, std::floor(size / pxSize + 0.5f)) * pxSize;
@@ -312,10 +316,15 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
                     }
                     if (!plain) {
                         float deg = p.rotation;
-                        if (c.alignToVelocity) {
+                        if (align) {
                             const float vx = billboard ? dot(p.vel, f.cam.right) : p.vel.x;
                             const float vy = billboard ? dot(p.vel, f.cam.up) : p.vel.y;
-                            if (vx != 0.0f || vy != 0.0f) deg += degrees(det::atan2(vy, vx));
+                            if (vx != 0.0f || vy != 0.0f) {
+                                deg += degrees(det::atan2(vy, vx));
+                                // The screen speed (the speed curve scales it, as it scales the motion) times the seconds asked for.
+                                stretchLen = particle_stretch(c, std::sqrt(vx * vx + vy * vy) *
+                                                                     std::fabs(style.speed.eval_or(t, 1.0f)));
+                            }
                         }
                         float sn, cs;
                         det::sin_cos(radians(deg), sn, cs);
@@ -323,6 +332,13 @@ void draw_emitter(const World& world, const Frame& f, const DrawItem& item, cons
                                    u0 = u;  // counter-clockwise on screen (u already points down the y-down screen)
                         r = r0 * cs + u0 * sn;
                         u = u0 * cs - r0 * sn;
+                        if (stretchLen > 0.0f && size > 0.0f) {
+                            // The quad grows by stretchLen along r (a unit axis here) and keeps its width; its head stays on the
+                            // particle, so the centre moves back by half the growth.
+                            stretchLen = std::min(stretchLen, size * 1000.0f);
+                            pos -= r * (stretchLen * 0.5f);
+                            r = r * (1.0f + stretchLen / size);
+                        }
                     }
                 }
                 Vec2 a = uvMin, b = uvMax;

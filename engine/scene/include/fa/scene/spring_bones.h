@@ -65,13 +65,14 @@ struct SpringChainState {
 // What one step of a chain reads. All positions are world space; the animated pose is the solved one (clip, then IK). The inertia
 // of an entity that moves comes from simulating in world space: the rest places move with the entity and the particles lag.
 struct SpringChainInput {
-    Vec3 root{};                                    // the head of the chain's first bone, from the animated pose
-    std::vector<Vec3> rest;                         // where the animated pose puts each bone's tail
-    std::vector<float> length;                      // each bone's length, world units (kept by the step)
-    float stiffness = 0.5f;                         // 0..1
-    float damping = 0.2f;                           // 0..1
-    Vec3 gravity{0.0f, -9.8f, 0.0f};                // acceleration
-    float radius = 0.0f;                            // particle radius
+    Vec3 root{};                      // the head of the chain's first bone, from the animated pose
+    std::vector<Vec3> rest;           // where the animated pose puts each bone's tail
+    std::vector<float> length;        // each bone's length, world units (kept by the step)
+    float stiffness = 0.5f;           // 0..1
+    float damping = 0.2f;             // 0..1
+    Vec3 gravity{0.0f, -9.8f, 0.0f};  // acceleration
+    Vec3 wind{};                      // the scene wind's pull as an acceleration (world space), added to gravity
+    float radius = 0.0f;              // particle radius
     std::vector<std::pair<Vec3, float>> colliders;  // sphere centre and radius, world space
 };
 
@@ -108,8 +109,10 @@ struct SpringBonesRuntime {
     std::vector<SpringChainState> chains;  // one per strand, in the order of `strands`
     std::vector<std::string> chainNames;   // the chain name of each strand
     Vec3 lastOrigin{};                     // the entity's world position at the last step (the teleport test)
-    bool started = false;                  // the first step ran (the palettes were written by the springs)
-    bool warned = false;                   // a problem was already logged (once per component)
+    Vec3
+        windAccel{};  // the scene wind's pull on the chains this step (zero without wind); a chain in wind never sleeps
+    bool started = false;  // the first step ran (the palettes were written by the springs)
+    bool warned = false;   // a problem was already logged (once per component)
 
     std::shared_ptr<const SkeletonAsset> skeleton;  // the model the layout below was made for
     std::vector<SpringStrand> strands;
@@ -170,6 +173,7 @@ struct SpringBones {
     float stiffness = 0.5f;  // 0..1: how hard a chain returns to the animated pose (0 = hangs loose, 1 = rigid)
     float damping = 0.2f;    // 0..1: the share of its speed a particle loses in 1/60 s (0 = swings for long, 1 = stops)
     Vec3 gravity{0.0f, -9.8f, 0.0f};  // world acceleration, units per second squared; (0,0,0) = chains that do not sag
+    float sceneWind = 1.0f;           // how much the scene's wind (SceneSettings.wind) pulls the chains; 0 = ignores it
     Json chains = Json::
         array();  // [{"root": "hair", "stiffness": 0.6, "damping": 0.3, "gravity": [0,-4,0], "radius": 0.03}]; [] = every chain
     Json colliders =
@@ -186,6 +190,7 @@ struct SpringBones2D {
     float stiffness = 0.5f;       // 0..1: how hard the chain returns to the animated pose
     float damping = 0.2f;         // 0..1: the share of its speed a bone tip loses in 1/60 s
     Vec2 gravity{0.0f, -980.0f};  // world acceleration, units per second squared (pixels for 2D)
+    float sceneWind = 1.0f;       // how much the scene's wind (SceneSettings.wind) pulls the chain; 0 = ignores it
     Json colliders =
         Json::array();  // [{"entity": "head", "offset": [0, 4], "radius": 12}]: circles the chain stays out of
     Json status = Json::object();  // runtime: {bones, active}

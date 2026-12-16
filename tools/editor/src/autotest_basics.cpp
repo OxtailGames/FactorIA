@@ -317,6 +317,42 @@ void Editor::at_section_C(AtScript& at) {
     snap("editor_select_triangle.png");
     step(1, [this] { select_id("test_hud_text"); });
     snap("editor_select_hud.png");
+    // M109: in a perspective view a Sprite with a Billboard is the quad the renderer draws for the camera, picked and outlined
+    // as that quad. The outline is an ImGui draw list that cannot be read back, so the check is the pick against the real
+    // renderer's camera (the same quad the outline uses) and a screenshot of the selected billboard.
+    step(2, [this] {
+        World& w = world();
+        w.each<Camera>([&](Entity, Camera& c) {
+            if (c.primary && c.renderTarget.empty()) c.projection = Projection::Perspective;
+        });
+        Entity cam;
+        w.each<Camera>([&](Entity e, Camera& c) {
+            if (c.primary && c.renderTarget.empty()) cam = e;
+        });
+        at_check(!cam.is_null(), "the fixture has a primary camera for the billboard check");
+        if (cam.is_null()) return;
+        w.get<Transform>(cam)->position = {0, 2, 10};
+        w.get<Transform>(cam)->rotation = {0, 0, 0};
+        Entity bb = w.create("test_billboard", "test_billboard");
+        w.get<Transform>(bb)->position = {0, 0, 0};
+        Sprite& sp = w.add<Sprite>(bb);
+        sp.size = {2, 3};
+        sp.pivot = {0.5f, 0.0f};
+        w.add<Billboard>(bb).mode = BillboardMode::Cylindrical;
+    });
+    step(3, [this] {
+        Renderer* r = engine_->renderer();
+        World& w = world();
+        const Entity bb = w.find_by_id("test_billboard");
+        at_check(!primary_is_ortho(), "the primary camera is now perspective");
+        if (bb.is_null()) return;
+        const Vec2 mid = r->world_to_screen(Vec3{0, 1.5f, 0});
+        const Vec2 beyond = r->world_to_screen(Vec3{4, 1.5f, 0});
+        at_check(pick_at(mid) == bb, "pick: the middle of a Billboard sprite in a perspective view");
+        at_check(pick_at(beyond) != bb, "pick: well to the side of the Billboard quad");
+        select(bb);
+    });
+    snap("editor_select_billboard.png");
 }
 
 void Editor::at_section_D(AtScript& at) {

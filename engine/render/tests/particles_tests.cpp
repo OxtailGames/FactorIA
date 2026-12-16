@@ -457,3 +457,61 @@ TEST_CASE("particles: a particle texture over the project's import limits is ref
         if (t["path"] == "assets/particle_limits.png") loaded = true;
     CHECK(loaded);
 }
+
+TEST_CASE("particles: velocityStretch lengthens a particle along its motion and keeps its width") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    CleanEmitters clean;
+    struct Extent {
+        int lit = 0, x0 = 1 << 20, x1 = -1, y0 = 1 << 20, y1 = -1;
+    };
+    auto measure = [&](float stretch, float speed) {
+        World w;
+        camera(w);
+        Entity e = make(w, "streak", {-60, 0, 0});
+        auto& p = w.add<ParticleEmitter>(e);
+        p.rate = 0;
+        p.burst = 1;
+        p.seed = 1;
+        p.lifetime = 2.0f;
+        p.lifetimeVariance = 0;
+        p.speed = speed;
+        p.speedVariance = 0;
+        p.direction = 0;  // to the right
+        p.spread = 0;
+        p.gravity = {0, 0, 0};
+        p.startSize = 6;
+        p.endSize = 6;
+        p.startColor = Color::white();
+        p.endColor = Color::white();
+        p.velocityStretch = stretch;
+        Image img;
+        for (int i = 0; i < 6; ++i) img = g.render(w, 1.0f / 60.0f);
+        Extent r;
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) {
+                const Color c = img.pixel(x, y);
+                if (c.r + c.g + c.b <= 0.02f) continue;
+                ++r.lit;
+                r.x0 = std::min(r.x0, x);
+                r.x1 = std::max(r.x1, x);
+                r.y0 = std::min(r.y0, y);
+                r.y1 = std::max(r.y1, y);
+            }
+        return r;
+    };
+    const Extent plain = measure(0.0f, 100.0f);
+    const Extent streak = measure(0.4f, 100.0f);  // 100 px/s * 0.4 s = 40 px longer
+    const Extent slow = measure(0.4f, 30.0f);     // the same field, a slower particle: a shorter streak
+    REQUIRE(plain.lit > 0);
+    REQUIRE(streak.lit > 0);
+    REQUIRE(slow.lit > 0);
+    CHECK(streak.lit > plain.lit * 3);
+    CHECK((streak.x1 - streak.x0) > (plain.x1 - plain.x0) + 25);
+    CHECK((streak.y1 - streak.y0) <= (plain.y1 - plain.y0) + 1);  // the width does not change
+    CHECK((slow.x1 - slow.x0) < (streak.x1 - streak.x0));
+    CHECK((slow.x1 - slow.x0) > (plain.x1 - plain.x0));
+    // The head stays on the particle: both end where the unstretched one does, the tail trails behind it.
+    CHECK(std::abs(streak.x1 - plain.x1) <= 3);
+    CHECK(streak.x0 < plain.x0 - 25);
+}

@@ -531,7 +531,9 @@ void register_postprocess_component(TypeRegistry& r) {
                "Switches the depth of field on: opaque 3D meshes away from the focus distance are blurred, "
                "those in front of it and those behind it each by their own largest blur. It reads the depth prepass, "
                "so it needs opaque meshes in view (a frame without any is drawn without it); where no mesh was "
-               "drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies. It runs "
+               "drawn (the sky, sprites, shapes) the depth is taken as infinite and the far blur applies (this is the "
+               "\"depth\" "
+               "depthOfFieldMode; \"tiltShift\" reads no depth). It runs "
                "before the bloom and the final pass, and the HUD is not blurred.")
         .field("depthOfFieldFocusDistance", &PostProcess::depthOfFieldFocusDistance,
                "Only used when depthOfFieldEnabled. World units from the camera that are in focus (ignored while "
@@ -563,6 +565,35 @@ void register_postprocess_component(TypeRegistry& r) {
                "Only used when depthOfFieldEnabled. true: a disc-shaped blur where bright points become discs (more "
                "expensive). "
                "false: a smooth blur.")
+        .enum_field(
+            "depthOfFieldMode", &PostProcess::depthOfFieldMode, {"depth", "tiltShift"},
+            "Only used when depthOfFieldEnabled. depth (default): the blur comes from the distance of what is drawn "
+            "from the focus (the fields above). tiltShift: the blur comes from where a pixel is on the screen, the "
+            "distance from a band of the picture (the miniature or diorama look); it reads no depth, so it works on 2D "
+            "scenes, on a frame with no 3D mesh and where the depth prepass is not drawn. The band is "
+            "depthOfFieldTiltCenter, depthOfFieldTiltBand and depthOfFieldTiltAngle, the blur past it grows over "
+            "depthOfFieldTiltFalloff to depthOfFieldFarBlur. The focus fields (distance, range, target, speed) and "
+            "depthOfFieldNearBlur are not used in this mode.")
+        .field("depthOfFieldTiltCenter", &PostProcess::depthOfFieldTiltCenter,
+               "Only used when depthOfFieldMode is tiltShift. Where the middle of the sharp band is on the screen, "
+               "as a share of the screen height (0 = the top edge, 0.5 = the middle, 1 = the bottom edge). With an "
+               "angle the band turns around this point (the middle of the screen's width at this height).")
+        .range(0, 1)
+        .field("depthOfFieldTiltBand", &PostProcess::depthOfFieldTiltBand,
+               "Only used when depthOfFieldMode is tiltShift. Half the height of the band that stays fully sharp, as "
+               "a share of the screen height (0.15 = a band of 30% of the screen). 0 leaves only the line at the "
+               "centre sharp.")
+        .range(0, 1)
+        .field("depthOfFieldTiltAngle", &PostProcess::depthOfFieldTiltAngle,
+               "Only used when depthOfFieldMode is tiltShift. The rotation of the band in degrees, clockwise on the "
+               "screen: 0 = a horizontal band, 90 = a vertical one (-180..180). Distances are measured in screen "
+               "heights, so the band keeps its shape on every aspect ratio.")
+        .range(-180, 180)
+        .field("depthOfFieldTiltFalloff", &PostProcess::depthOfFieldTiltFalloff,
+               "Only used when depthOfFieldMode is tiltShift. How far past the sharp band, in screen heights, the "
+               "blur grows from none to depthOfFieldFarBlur (smooth ramp). Small = an abrupt edge, large = a gentle "
+               "gradient (0.01..2).")
+        .range(0.01f, 2)
 
         // motionBlur
         .field("motionBlurEnabled", &PostProcess::motionBlurEnabled,

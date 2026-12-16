@@ -308,3 +308,90 @@ TEST_CASE("decals: only the reload of a texture the atlas holds asks for a rebui
     CHECK(render::renderer_decal_atlas_bytes(own) == atlas);  // ...and a second frame with the same decals keeps it
     own.shutdown();
 }
+
+TEST_CASE("decals: a run-time texture is an albedo (the atlas reads its pixels, not a file)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_textures();
+    // The ring of the other tests, but made in memory and named by its "runtime:N" id.
+    Image ring;
+    {
+        const int size = 64;
+        ring.width = ring.height = size;
+        ring.rgba.assign(std::size_t(size) * size * 4, 255);
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const float dx = (float(x) + 0.5f) / float(size) * 2.0f - 1.0f,
+                            dy = (float(y) + 0.5f) / float(size) * 2.0f - 1.0f;
+                const float a = std::clamp(1.0f - std::fabs(std::sqrt(dx * dx + dy * dy) - 0.7f) / 0.2f, 0.0f, 1.0f);
+                ring.rgba[(std::size_t(y) * size + std::size_t(x)) * 4 + 3] = std::uint8_t(std::lround(a * 255.0f));
+            }
+    }
+    std::string error;
+    const std::string id = g.renderer.create_runtime_texture(ring, &error, true);  // keepCpuCopy: a decal reads it
+    REQUIRE_MESSAGE(!id.empty(), error);
+    World w;
+    const Scene s = make_scene(w, true);
+    w.get<Decal>(s.front)->albedo = id;
+    w.get<Decal>(s.top)->albedo = "assets/decal_ring.png";
+    const Image img = g.render(w);
+    CHECK(g.renderer.stats().decals == 3);
+    CHECK(g.renderer.stats().decalsDropped == 0);
+    World plain;
+    make_scene(plain, false);
+    const Image bare = g.render(plain);
+    // The run-time picture paints the face of the box.
+    CHECK(differing(bare, img, 96, 62, 134, 104) > 50);
+    // Destroyed: the atlas is built again without it and the decal is left out.
+    CHECK(g.renderer.destroy_runtime_texture(id));
+    const Image after = g.render(w);
+    CHECK(g.renderer.stats().decalsDropped == 1);
+    CHECK(differing(bare, after, 96, 62, 134, 104) == 0);
+}
+
+TEST_CASE("decals: a run-time texture without a CPU copy is left out and warns once; a destroyed one frees its slot") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_textures();
+    Image px;
+    px.width = px.height = 16;
+    px.rgba.assign(16 * 16 * 4, 255);
+    std::string error;
+    const std::string bare = g.renderer.create_runtime_texture(px, &error);  // no keepCpuCopy
+    const std::string kept = g.renderer.create_runtime_texture(px, &error, true);
+    const std::string other = g.renderer.create_runtime_texture(px, &error, true);  // no decal names it
+    REQUIRE(!bare.empty());
+    REQUIRE(!kept.empty());
+    REQUIRE(!other.empty());
+    World w;
+    const Scene s = make_scene(w, true);
+    w.get<Decal>(s.front)->albedo = bare;
+    w.get<Decal>(s.top)->albedo = kept;
+    const int warnedBefore = render::renderer_decal_atlas_probe(g.renderer).noCopyWarnings;
+    g.render(w);
+    CHECK(g.renderer.stats().decalsDropped ==
+          1);  // the one that has no pixels to read: nothing is drawn, nothing crashes
+    g.render(w);
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).noCopyWarnings == warnedBefore + 1);  // once, not each frame
+    auto has = [&](const std::string& id) {
+        const auto k = render::renderer_decal_atlas_probe(g.renderer).known;
+        return std::find(k.begin(), k.end(), id) != k.end();
+    };
+    CHECK(has(kept));
+
+    // A texture no decal names goes away: the atlas is not made again.
+    const std::uint64_t builds = render::renderer_decal_atlas_probe(g.renderer).builds;
+    CHECK(g.renderer.destroy_runtime_texture(other));
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).builds == builds);
+
+    // One a decal used goes away: the atlas is made again and the id no longer holds a slot once no decal names it.
+    CHECK(g.renderer.destroy_runtime_texture(kept));
+    w.get<Decal>(s.top)->albedo = "assets/decal_ring.png";
+    g.render(w);
+    CHECK(render::renderer_decal_atlas_probe(g.renderer).builds > builds);
+    CHECK_FALSE(has(kept));
+    CHECK(has("assets/decal_ring.png"));
+    g.renderer.destroy_runtime_texture(bare);
+}

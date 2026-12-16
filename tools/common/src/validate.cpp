@@ -34,6 +34,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/weather.h"
 #include "fa/scene/world.h"
 #include "fa/services/network.h"
 #include "fa/services/platform.h"
@@ -367,8 +368,73 @@ bool has_field(const TypeInfo& t, const std::string& name) {
     return false;
 }
 
+// A state a Weather names (Weather.state, a schedule or pool entry): a built-in name, or the project path of a weather state document.
+// Neither is an error with the built-in names (did you mean) or the project's weather documents.
+void check_weather_state_name(Ctx& c, const std::string& file, const std::string& pointer, const Json& value) {
+    if (!value.is_string()) return;
+    const std::string name = value.get<std::string>();
+    if (name.empty() || builtin_weather_state(name)) return;
+    const bool looksLikeFile = name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
+                               ends_with(to_lower(name), ".json");
+    if (!looksLikeFile) {
+        c.error(file, pointer, "'" + name + "' is not a weather state: it is neither a built-in state nor a file.",
+                did_you_mean(name, builtin_weather_state_names()) +
+                    " The built-in states are clear, cloudy, rain, storm, snow, fog and sandstorm; your own state is "
+                    "the path of a *.weather.json, e.g. \"assets/weather/monsoon.weather.json\" (weather.create "
+                    "writes one).");
+        return;
+    }
+    if (name.find('\\') != std::string::npos) {
+        c.error(file, pointer, "'" + name + "' has a backslash: project paths are written with forward slashes.",
+                "Write the path with '/', e.g. \"assets/weather/monsoon.weather.json\".");
+        return;
+    }
+    if (!assets_detail::path_inside_project(name)) {
+        c.error(file, pointer, "'" + name + "' is not a path inside the project.",
+                "Write a project-relative path with forward slashes, e.g. \"assets/weather/monsoon.weather.json\"; an "
+                "absolute path or one with '..' leaves the project and is not exported with it.");
+        return;
+    }
+    const stdfs::path full = fs::os_path(fs::path_from_utf8(c.dir) / fs::path_from_utf8(name));
+    std::error_code ec;
+    if (!stdfs::exists(full, ec)) {
+        std::string hint = "Create the file with weather.create or fix the path (project-relative, forward slashes).";
+        const stdfs::path parent = full.parent_path();
+        if (stdfs::is_directory(parent, ec)) {
+            std::vector<std::string> names;
+            for (const auto& e : stdfs::directory_iterator(parent, ec))
+                names.push_back(fs::path_to_utf8(e.path().filename()));
+            const std::size_t slash = name.find_last_of('/');
+            const std::string leaf = slash == std::string::npos ? name : name.substr(slash + 1);
+            const std::string m = closest_match(leaf, names);
+            if (!m.empty())
+                hint = "Did you mean '" + (slash == std::string::npos ? m : name.substr(0, slash + 1) + m) + "'?";
+        }
+        c.error(file, pointer, "The weather state file '" + name + "' does not exist.", hint);
+        return;
+    }
+    if (!ends_with(to_lower(name), ".weather.json"))
+        c.warn(file, pointer,
+               "'" + name + "' is not named *.weather.json, so project.validate does not check its contents.",
+               "Rename it to end in .weather.json (and update this path).");
+}
+
+void check_weather_refs(Ctx& c, const std::string& file, const std::string& pointer, const Json& fields) {
+    if (!fields.is_object()) return;
+    if (fields.contains("state")) check_weather_state_name(c, file, pointer + "/state", fields["state"]);
+    for (const char* list : {"schedule", "pool"}) {
+        if (!fields.contains(list) || !fields[list].is_array()) continue;
+        const Json& entries = fields[list];
+        for (std::size_t i = 0; i < entries.size(); ++i)
+            if (entries[i].is_object() && entries[i].contains("state"))
+                check_weather_state_name(c, file, pointer + "/" + list + "/" + std::to_string(i) + "/state",
+                                         entries[i]["state"]);
+    }
+}
+
 void check_component_assets(Ctx& c, const std::string& file, const std::string& pointer, const std::string& typeName,
                             const Json& fields) {
+    if (typeName == "Weather") check_weather_refs(c, file, pointer, fields);
     const TypeInfo* t = TypeRegistry::global().find(typeName);
     if (!t || !fields.is_object()) return;
     for (const FieldInfo& f : t->fields)
@@ -1647,6 +1713,8 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     // Effect documents: all of the project's, and the ones scenes and prefabs name in a Vfx.effect.
     assets_detail::check_vfx_documents(c.dir, c.report.errors, c.report.warnings, c.vfxEffects);
     assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_daycycle_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_weather_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_dialogue_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings,
                                          c.projectFileRead && c.localization.ok() ? &c.localization.settings : nullptr);

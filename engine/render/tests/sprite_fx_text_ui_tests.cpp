@@ -14,9 +14,60 @@
 #include "fa/core/log.h"
 #include "render_internal.h"
 #include "renderer_test_access.h"
+#include "sprite_fx.h"
 
 using namespace fa;
 using namespace fa::test;
+
+TEST_CASE("sprite fx scene wind: the lean and the sway follow the wind, a calm scene returns the effect itself") {
+    SpriteFx fx;
+    fx.windStrength = 1.0f;
+    fx.windLean = 2.0f;
+    SpriteFx store;
+    CHECK(render::sprite_fx_in_wind(fx, WindField{}, {0, 0, 0}, false, store) == &fx);  // no wind: not even a copy
+
+    SceneSettings ss;
+    ss.wind = {8.0f, 0.0f, 0.0f};
+    const WindField wind = scene_wind_field(ss, 0.0);
+    const SpriteFx* windy = render::sprite_fx_in_wind(fx, wind, {0, 0, 0}, false, store);
+    REQUIRE(windy == &store);
+    CHECK(store.windLean == doctest::Approx(2.0f + 8.0f * render::kSpriteFxWindLeanPerMetre));
+    CHECK(store.windStrength == doctest::Approx(1.0f + 8.0f * render::kSpriteFxWindSwayPerMetre));
+    CHECK(fx.windLean == 2.0f);  // the component is never written
+
+    // a wind to the left leans to the left, a wind along y only sways
+    ss.wind = {-8.0f, 0.0f, 0.0f};
+    render::sprite_fx_in_wind(fx, scene_wind_field(ss, 0.0), {0, 0, 0}, false, store);
+    CHECK(store.windLean < 2.0f);
+    ss.wind = {0.0f, 8.0f, 0.0f};
+    render::sprite_fx_in_wind(fx, scene_wind_field(ss, 0.0), {0, 0, 0}, false, store);
+    CHECK(store.windLean == doctest::Approx(2.0f));
+    CHECK(store.windStrength > 1.0f);
+
+    // sceneWind scales it and 0 turns it off
+    ss.wind = {8.0f, 0.0f, 0.0f};
+    fx.sceneWind = 0.5f;
+    render::sprite_fx_in_wind(fx, scene_wind_field(ss, 0.0), {0, 0, 0}, false, store);
+    CHECK(store.windLean == doctest::Approx(2.0f + 4.0f * render::kSpriteFxWindLeanPerMetre));
+    fx.sceneWind = 0.0f;
+    CHECK(render::sprite_fx_in_wind(fx, scene_wind_field(ss, 0.0), {0, 0, 0}, false, store) == &fx);
+
+    // reduce motion keeps the steady lean but drops the gusts: the same at every place and time
+    fx.sceneWind = 1.0f;
+    ss.windGust = 1.0f;
+    ss.windGustFrequency = 1.0f;
+    SpriteFx a, b;
+    render::sprite_fx_in_wind(fx, scene_wind_field(ss, 0.0), {0, 0, 0}, true, a);
+    render::sprite_fx_in_wind(fx, scene_wind_field(ss, 4.7), {900, 300, 0}, true, b);
+    CHECK(a.windLean == b.windLean);
+    CHECK(a.windStrength == b.windStrength);
+    bool differs = false;
+    for (int i = 0; i < 20 && !differs; ++i) {
+        render::sprite_fx_in_wind(fx, scene_wind_field(ss, double(i) * 0.9), {0, 0, 0}, false, a);
+        differs = a.windLean != store.windLean;
+    }
+    CHECK(differs);
+}
 
 namespace {
 

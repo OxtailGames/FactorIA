@@ -19,6 +19,36 @@ Capabilities: read, state
 | `names` | array | no | One name per bone (points - 1). |
 | `prefix` | string | no | Name prefix when `names` is not given. Default "bone". |
 
+## `daycycle.create` (modifies state)
+
+Since 0.64.0.
+
+Write a new day cycle file (*.daycycle.json) from a preset.
+
+Capabilities: read, writeProject
+
+Creates the document that a TimeOfDay names in its `cycle` field (docs/OUTDOORS.md, "`*.daycycle.json`"): curves over the 24 hours for the sun and moon light, ambient light, fog and stars, and named events. `preset` is temperate (default: a mild day, sunrise about 6, sunset about 19), desert (a hard bright noon, a clear night full of stars), arctic (a low short-lived sun, dense cold fog) or alien (violet sun, green night, coloured fog). The preset is checked with the game's own parser and nothing is written if it fails. It refuses to replace a file unless `overwrite` is true. Result: {path, preset, curves, events}. Then set TimeOfDay.cycle to the path and read what it gives with timeofday.evaluate; edit the curves with fs.edit and run project.validate. Example: daycycle.create {"path":"assets/cycles/forest.daycycle.json","preset":"temperate"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The day cycle file (.daycycle.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["temperate","desert","arctic","alien"] | no | The starting curves: temperate, desert, arctic or alien. Default "temperate". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+
+## `footprints.list`
+
+Since 0.64.0.
+
+The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now.
+
+Capabilities: read
+
+Lists, for every entity with Footprints (or only `entity`), the live marks that the engine made for it (docs/OUTDOORS.md, "Footprints"): position in world units, whether it is a snow or a mud print, its age in seconds and its opacity now. Result: {weather, ground, count, total, entities:[{entity, ground, reason, count, marks:[{x, y, z, kind, age, opacity}]}]}. Every entity with Footprints is listed, with count 0 when it has no marks. `weather` is false when no Weather drives the world (then there are no marks); `ground` is "snow", "mud" or "dry": what the ground is now for the Weather's snowCover and wetness against the thresholds (minSnow, minWetness) of that entity (the top-level one is the first entity listed). `reason` says why the entity leaves nothing now: "no Weather", "disabled", "no step has run yet", "dry ground" or "no ground" (the last ray found none); null when nothing stops it. `total` counts every mark of the world (cap 256). Read-only. Example: footprints.list {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity id or name; only its marks. Default: every entity with Footprints. |
+
 ## `load.cancel` (modifies state)
 
 Since 0.19.0.
@@ -868,4 +898,51 @@ Reads Tilemap.terrains of the entity `id` and returns {id, valid, issues, terrai
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+
+## `timeofday.evaluate`
+
+Since 0.64.0.
+
+What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars.
+
+Capabilities: read
+
+Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..24; default the component's current time) with its latitude, dayOfYear, north and `cycle` document, the same function the game uses every step, and changes nothing. Result: {entity, time, dayOfYear, cycle, sunDirection, sunElevation, moonDirection, moonElevation, moonPhase (0 new .. 1 full), moonAge, stars (0..1), sunColor, sunIntensity, moonColor, moonIntensity, ambientLight, fogColor, and fogDensity, skyExposure, cloudCoverage when the cycle draws them}. Directions are unit vectors from the ground towards the body; colours are [r,g,b]. The sun and moon intensities start from the directional Light of the `sun` and `moon` entities (their value at full day / full moon); an entity without a directional Light is ignored, as in the game. Use it to check a *.daycycle.json: call it at 0, 6, 12, 18 and 21. A cycle file that does not load is an error with the JSON pointer. Example: timeofday.evaluate {"time": 18.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
+| `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
+
+## `weather.covered`
+
+Since 0.64.0.
+
+Is a world point under a roof? Read from the cover map of the weather's precipitation.
+
+Capabilities: read
+
+Asks the cover map (docs/OUTDOORS.md, "Precipitation") about the world point (x, y, z) in metres. The map is a 32 x 32 grid of 1 m cells around the active perspective camera, rebuilt a few cells a step with rays cast straight up from the camera's height (12 m long, static colliders only). Result: {covered, known, roofY}. `known` is false when the map cannot say: no Weather drives the world, `precipitationParticles` is off, nothing is falling or wet yet, the camera is orthographic (the map is 3D only), the point is more than 16 m from the camera or its cell has not been measured yet; `covered` is then false. `covered` is true when the cell has a roof above the camera's height and the point is below it; `roofY` is the height of that roof (null when there is none). A roof lower than the camera does not count. Example: weather.covered {"x": 4, "y": 1.5, "z": -2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `x` | number | yes | World x in metres. |
+| `y` | number | yes | World y (up) in metres. |
+| `z` | number | yes | World z in metres. |
+
+## `weather.create` (modifies state)
+
+Since 0.64.0.
+
+Write a new weather state file (*.weather.json) that starts from a built-in state.
+
+Capabilities: read, writeProject
+
+Creates the document that Weather.state (or a schedule or pool entry) names (docs/OUTDOORS.md, "Weather"): targets for cloud cover, fog, wind, sun dimming, precipitation, wetness, snow, puddles and lightning. `preset` is the built-in state to start from: rain (default), clear, cloudy, storm, snow, fog or sandstorm. The document is checked with the game's own parser and nothing is written if it fails. It refuses to replace a file unless `overwrite` is true. Result: {path, preset, keys}. Then edit the values with fs.edit (an `ambience` clip, `ambienceVolume` and `thunder` clips can be added), set Weather.state to the path and run project.validate. Example: weather.create {"path":"assets/weather/monsoon.weather.json","preset":"storm"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The weather state file (.weather.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["clear","cloudy","rain","storm","snow","fog","sandstorm"] | no | The built-in state whose values the file starts with. Default "rain". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 

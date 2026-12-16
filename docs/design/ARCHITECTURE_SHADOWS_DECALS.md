@@ -70,6 +70,12 @@ off).
   `sortOrder` (ties keep the order the world visited them): the order in the shader is the order of painting, so a later decal covers an
   earlier one, and it is also the order the cluster lists are filled in. It also gathers every texture path
   the decals name (sorted, normalised) so the atlas is built for all of them, not only for the ones in view.
+- **Run-time textures in the atlas.** The atlas is built on the CPU. A run-time texture (`runtime:N`,
+  `Assets::make_runtime_texture`) keeps its pixels (`runtimeImages_`, `Assets::runtime_image`) only when made with
+  `keepCpuCopy` (`Renderer::create_runtime_texture(img, &err, true)`; `CharacterTextureHost::create_decal_texture`, which
+  `Footprints` uses); the copies count in `texture_bytes()` and in the asset report (`cpuCopyBytes`). A decal on one that
+  keeps none fails like an unreadable file, with a message that says how to fix it (`warnedDecalNoCopy`). On a rebuild the
+  ids destroyed since the last one leave `known` (a decal that still names one keeps it, so no rebuild repeats every frame).
 - **Boxes in the cluster grid.** `make_decal_records` turns each decal into a `DecalRecord` (the inverse of its world matrix, so
   `world -> box` is three rows; the box is the cube -0.5..0.5 of the entity's local space, the projector looks along local -Z) and a
   `DecalBox` of eight world corners. `build_decal_clusters` (`light_clusters.cpp`) gives each box the range of clusters its corners

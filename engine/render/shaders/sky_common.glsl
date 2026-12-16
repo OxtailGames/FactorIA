@@ -57,6 +57,9 @@ layout(binding=1) uniform sky_fs_params {
                                 // else the brightest), (0, 1, 0) with none
     vec4 fa_time;               // x = seconds of game time since the scene started (a snippet reads it; 0 for the engine's own program)
     vec4 fa_cspace;             // x = 1 in a linear scene (SceneSettings.colorSpace): fa_scene_rgb() converts sRGB colours to linear
+    vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover, z = lightning flash, w = puddles; all 0 in the
+                                // environment bake and in a scene without a Weather
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s; all 0 in the environment bake and in a scene without a Weather
 };
 in vec3 ray_dir;
 out vec4 frag_color;
@@ -84,6 +87,7 @@ void main() {
     SkySurface fa_surf;
     fa_surf.color = mix(horizon_color.rgb, sky_color.rgb, t);
     sky(fa_in, fa_surf);
-    frag_color = vec4(fa_surf.color, 1.0);
+    // The lightning flash brightens the sky by 1 + 3 * flash (the same factor as the ambient light and the reflections of the meshes).
+    frag_color = vec4(fa_surf.color * (1.0 + 3.0 * clamp(fa_weather.z, 0.0, 1.0)), 1.0);
 }
 @end

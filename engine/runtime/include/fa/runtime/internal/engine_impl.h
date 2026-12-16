@@ -26,11 +26,13 @@
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/footprints.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/tile_rules_runtime.h"
 #include "fa/runtime/validator_clock.h"
+#include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/dialogue_runner.h"
 #include "fa/scene/rich_text.h"
@@ -140,6 +142,7 @@ struct Engine::Impl {
     Input input;
     Physics physics;
     Audio audio;
+    WeatherAudio weatherAudio;  // the beds and the thunder of the scene's Weather (weather_audio.h)
     TimelineHost
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
     DialogueHost
@@ -182,6 +185,8 @@ struct Engine::Impl {
     // The recoloured textures of CharacterAppearance layers (made in the renderer; declared after it so they go first).
     RendererTextureHost characterTextures{renderer};
     CharacterAppearanceCache characterAppearance{&characterTextures};
+    FootprintCache footprints{
+        &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer
@@ -482,6 +487,9 @@ void register_vfx_commands(Engine& engine,
 void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
+void register_timeofday_commands(Engine& engine,
+                                 Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
+void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
 void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost

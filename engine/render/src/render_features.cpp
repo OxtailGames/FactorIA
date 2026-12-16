@@ -416,6 +416,13 @@ std::vector<FeatureDef> build_table() {
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
+        {"billboards", "",
+         "Sprites in a 3D scene (Billboard on the entity of a Sprite; M109): the sprite is a quad with an alpha cutout "
+         "drawn through the mesh pipeline, so the 3D Lights light it, the meshes hide it by depth and its alpha shape "
+         "casts a shadow, facing the camera (spherical, cylindrical) or the Transform's plane (none). The quad is a "
+         "mesh with a clip material, so every backend draws it with the programs of the meshes and no shader of "
+         "its own.",
+         nullptr},
         {"retro3d", "",
          "The retro 3D look of the meshes (docs/rendering/RENDERING_RETRO3D.md; M80.4): vertex snapping to a pixel "
          "grid, "
@@ -686,6 +693,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"decals", Feature::Mesh3D},
     {"lodCrossFade", Feature::Mesh3D},
     {"hlod", Feature::Mesh3D},
+    {"billboards", Feature::Mesh3D},
     {"retro3d", Feature::Mesh3D},
     {"physicalSky", Feature::Lighting3D},
     {"environmentMap", Feature::Lighting3D},

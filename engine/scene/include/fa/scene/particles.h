@@ -13,6 +13,8 @@
 //   * sub-emitters go kParticleSubDepth levels deep (an emitter, its children, their children), at most kParticleSubCount particles
 //     per event, at most kParticleSubGroups sub-emitters in total, and at most kParticleSubPerStep sub-emitter particles per step.
 //   * a prefab or entity sub-emitter that failed to build is tried again once per kParticleLinkRetry seconds of sim time.
+//   * ParticleEmitter.prewarm runs at most kParticlePrewarmSteps steps, whatever its value (the steps are of kParticlePrewarmStep
+//     seconds or more: prewarm / kParticlePrewarmSteps beyond 4 s), all in the one step the emitter starts in.
 //   Whatever does not fit is not spawned.
 #pragma once
 
@@ -31,6 +33,7 @@
 #include "fa/scene/curve.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/tilemap.h"
+#include "fa/scene/wind.h"
 
 namespace fa {
 
@@ -48,6 +51,18 @@ inline constexpr double kParticleLinkSync =
     0.1;  // seconds of sim time between copies of the emitter an {"entity": id} sub-emitter names
 inline constexpr double kParticleLinkRetry =
     1.0;  // seconds of sim time between tries to build a prefab or entity sub-emitter that failed
+inline constexpr float kParticlePrewarmStep = 1.0f / 30.0f;  // seconds: the shortest step of a pre-warm
+inline constexpr int kParticlePrewarmSteps =
+    120;  // steps: the most a pre-warm runs (steps of prewarm / 120 s beyond 4 s of it)
+
+// How many steps ParticleEmitter.prewarm runs for: ceil(prewarm * 30), at least 1 and at most kParticlePrewarmSteps; 0 when the
+// pre-warm is off (0, negative or NaN). prewarm is clamped to 0..20 s first.
+int particle_prewarm_steps(float prewarm);
+
+// ParticleEmitter.velocityStretch: how much longer than its size a particle is drawn along its velocity, in world units. `speed` is how
+// fast the particle moves in the picture's plane (world units per second, the speed curve included). 0 when the field is off (0, NaN or
+// negative) or the particle stands still; the field is clamped to 0..1 seconds and the result stays finite.
+float particle_stretch(const ParticleEmitter& em, float speed);
 
 // ------------------------------------------------------------------ checking --
 // One thing wrong (or useless) in an emitter's data: `pointer` is relative to the component ("/sizeCurve"), the same convention as
@@ -115,6 +130,8 @@ struct Particle {
 static_assert(std::is_trivially_copyable_v<Particle>, "a particle owns nothing: no allocation per particle");
 
 // What the sim needs to know about the world around the emitter for one step. Everything may stay empty.
+class PrecipitationCover;  // fa/scene/precipitation.h
+
 struct ParticleEnv {
     Mat4 emitter;       // the emitter's world matrix
     bool is3D = false;  // = em.is3D
@@ -126,8 +143,14 @@ struct ParticleEnv {
     // matrix; null when there is none. Sub-emitters ask this too, so they bounce off the map like their parent.
     std::function<const Tilemap*(const ParticleEmitter& emitter, Mat4& world)> findTilemap;
     const MeshSurface* mesh = nullptr;  // shape = mesh
+    // The scene's wind at this step (scene_wind_field of the world's settings and clock; calm = none): worldSpace particles with drag are
+    // pushed by it, scaled by ParticleEmitter.sceneWind.
+    WindField wind;
     // The ParticleEmitter of the entity with this id (a sub-emitter given as {"entity": id}); null when there is none.
     std::function<const ParticleEmitter*(std::string_view id)> findEmitter;
+    // The cover map of the precipitation emitter (null for every other emitter): a particle that is under a roof of it, or that
+    // reaches the ground it knows, dies (and fires the sub-emitters of "collision", with the normal pointing up).
+    const PrecipitationCover* cover = nullptr;
 };
 
 class ParticleSim {
@@ -233,6 +256,7 @@ private:
     Place root_place(const ParticleEnv& env) const;
     bool can_spawn(int g) const;
     void spawn_one(int g, const Place& place, Vec3 extraVel, bool child);
+    void prewarm(const ParticleEmitter& em, const ParticleEnv& env);
     void fire(int g, int kind, Vec3 pos, Vec3 vel, Vec3 normal);
     void spawn_children(const Link& link, Vec3 pos, Vec3 vel, Vec3 normal, bool hasNormal);
     void sync_sub_emitters(const ParticleEnv& env, bool forceSync);
@@ -261,6 +285,7 @@ private:
     float acc_ = 0.0f;
     bool wasEmitting_ = false;
     bool fresh_ = true;
+    bool prewarming_ = false;  // inside the pre-warm: its own steps must not start another
     int pendingBurst_ = 0;
     int subBudget_ = kParticleSubPerStep;
     bool haveLastPos_ = false;

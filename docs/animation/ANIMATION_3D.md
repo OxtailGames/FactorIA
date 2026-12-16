@@ -211,6 +211,7 @@ to add one.
 | `enabled` | `false` draws the animated pose untouched (the very next step). |
 | `stiffness`, `damping` | 0 to 1, the defaults of every chain. Stiffness: how hard a chain returns to the pose the clip gives it (0 hangs loose, 1 follows the clip exactly). Damping: the share of its speed a bone loses in 1/60 s (0 swings for a long time, 1 stops). |
 | `gravity` | World acceleration, units per second squared; (0, 0, 0) = chains that do not sag. |
+| `sceneWind` | 0..10 (default 1): how much the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") pushes the chains, as an acceleration of 0.6 per m/s (gusts included) added to `gravity`. 0 ignores it. A chain in the wind does not go to sleep, so `status.active` stays true while it blows. |
 | `chains` | `[{root, stiffness?, damping?, gravity?, radius?}]`. `root` is a chain name (all its strands spring: `rig.add_chain` with `count` makes one strand per copy) or the name of a bone: the path from that bone down, while each bone has exactly one child, springs. An entry leaves out what it does not set. A chain not listed does not spring when the array has entries. `radius` (model units) keeps the bones' tails that far from a collider. |
 | `colliders` | `[{bone, offset, radius}]`: a sphere fixed to `bone`, centred `offset` from the bone's head in its own frame, in model units. The chains stay out of it. |
 | `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |

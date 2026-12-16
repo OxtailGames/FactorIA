@@ -1350,3 +1350,128 @@ TEST_CASE(
     CHECK_FALSE(shape.ok());
     CHECK(shape.summary().find("circle") != std::string::npos);
 }
+
+// ------------------------------------------------- velocityStretch and prewarm --
+
+TEST_CASE("particles: the stretch grows with the speed and is 0 when the field is off or the particle stands still") {
+    ParticleEmitter em;
+    CHECK(em.velocityStretch == 0.0f);  // off by default
+    CHECK(particle_stretch(em, 100.0f) == 0.0f);
+    em.velocityStretch = 0.05f;
+    CHECK(particle_stretch(em, 100.0f) == doctest::Approx(5.0f));
+    CHECK(particle_stretch(em, 200.0f) == doctest::Approx(10.0f));
+    CHECK(particle_stretch(em, 200.0f) > particle_stretch(em, 100.0f));
+    CHECK(particle_stretch(em, 0.0f) == 0.0f);
+    CHECK(particle_stretch(em, -3.0f) == 0.0f);
+    // Nothing odd gets through: the field is clamped to 1 s and a bad speed gives no stretch.
+    CHECK(particle_stretch(em, std::nanf("")) == 0.0f);
+    CHECK(particle_stretch(em, std::numeric_limits<float>::infinity()) == 0.0f);
+    em.velocityStretch = 50.0f;
+    CHECK(particle_stretch(em, 10.0f) == doctest::Approx(10.0f));
+    em.velocityStretch = std::nanf("");
+    CHECK(particle_stretch(em, 10.0f) == 0.0f);
+    em.velocityStretch = -1.0f;
+    CHECK(particle_stretch(em, 10.0f) == 0.0f);
+}
+
+TEST_CASE("particles: a prewarm fills the emitter at its first step, once, the same way every run") {
+    ParticleEmitter em;
+    em.rate = 100.0f;
+    em.burst = 0;
+    em.lifetime = 4.0f;
+    em.lifetimeVariance = 0.0f;
+    em.speed = 10.0f;
+    em.gravity = {0, 0, 0};
+    em.maxParticles = 1000;
+    em.prewarm = 2.0f;
+    ParticleEnv env;
+    auto run = [&](const ParticleEmitter& e) {
+        ParticleSim s;
+        s.seed(11);
+        s.step(e, env, 0.0f);  // the first step, even a settle pass, starts the emitter
+        return s;
+    };
+    ParticleSim a = run(em);
+    // 2 s at 100 a second: every particle born, none dead (they live 4 s), the oldest 2 s old.
+    CHECK(int(a.particles.size()) >= 199);
+    CHECK(int(a.particles.size()) <= 201);
+    float oldest = 0.0f;
+    for (const Particle& p : a.particles) oldest = std::max(oldest, p.age);
+    CHECK(oldest == doctest::Approx(2.0f).epsilon(0.02));
+    CHECK(a.clock() == doctest::Approx(2.0).epsilon(0.001));
+    // It runs once: the next step only adds what one step emits.
+    const std::size_t before = a.particles.size();
+    a.step(em, env, 0.1f);
+    CHECK(a.particles.size() - before <= 11);
+    // Deterministic: the same seed, the same particles, bit for bit.
+    ParticleSim b = run(em);
+    ParticleSim c = run(em);
+    REQUIRE(b.particles.size() == c.particles.size());
+    for (std::size_t i = 0; i < b.particles.size(); ++i) {
+        CHECK(b.particles[i].pos.x == c.particles[i].pos.x);
+        CHECK(b.particles[i].pos.y == c.particles[i].pos.y);
+        CHECK(b.particles[i].vel.x == c.particles[i].vel.x);
+    }
+    CHECK(b.rng_state() == c.rng_state());
+    // Off (the default): nothing at the first step.
+    em.prewarm = 0.0f;
+    CHECK(run(em).particles.empty());
+}
+
+TEST_CASE(
+    "particles: a prewarm is bounded in steps and in particles, and an emitter switched on again does not repeat it") {
+    ParticleEmitter em;
+    em.rate = 100.0f;
+    em.lifetime = 1000.0f;
+    em.lifetimeVariance = 0.0f;
+    em.gravity = {0, 0, 0};
+    em.maxParticles = 300;
+    em.prewarm = 1.0e9f;  // clamped to 20 s, and to kParticlePrewarmSteps steps
+    ParticleEnv env;
+    ParticleSim s;
+    s.seed(2);
+    s.step(em, env, 0.0f);
+    CHECK(s.clock() <= 20.001);
+    CHECK(s.clock() > 19.0);
+    CHECK(int(s.particles.size()) == 300);  // the cap holds
+    // The step count is capped: 1/30 s steps up to 4 s, then prewarm / 120 s steps (a 11 s snow is 120 steps, not 330).
+    CHECK(particle_prewarm_steps(0.0f) == 0);
+    CHECK(particle_prewarm_steps(-3.0f) == 0);
+    CHECK(particle_prewarm_steps(std::nanf("")) == 0);
+    CHECK(particle_prewarm_steps(0.001f) == 1);
+    CHECK(particle_prewarm_steps(1.0f) == 30);
+    CHECK(particle_prewarm_steps(4.0f) == kParticlePrewarmSteps);
+    CHECK(particle_prewarm_steps(11.0f) == kParticlePrewarmSteps);
+    CHECK(particle_prewarm_steps(1.0e9f) == kParticlePrewarmSteps);
+    em.prewarm = std::nanf("");  // a NaN is "off"
+    ParticleSim n;
+    n.seed(2);
+    n.step(em, env, 0.0f);
+    CHECK(n.particles.empty());
+
+    // Switched off and on while it still holds particles: no second pre-warm.
+    ParticleEmitter e2;
+    e2.rate = 50.0f;
+    e2.lifetime = 100.0f;
+    e2.lifetimeVariance = 0.0f;
+    e2.gravity = {0, 0, 0};
+    e2.maxParticles = 5000;
+    e2.prewarm = 1.0f;
+    ParticleSim t;
+    t.seed(5);
+    t.step(e2, env, 0.0f);
+    const std::size_t first = t.particles.size();
+    CHECK(first >= 49);
+    e2.emitting = false;
+    t.step(e2, env, 0.1f);
+    e2.emitting = true;
+    t.step(e2, env, 0.1f);
+    CHECK(t.particles.size() - first <= 6);
+    // With no particle left it starts over, pre-warm included.
+    t.particles.clear();
+    e2.emitting = false;
+    t.step(e2, env, 0.1f);
+    e2.emitting = true;
+    t.step(e2, env, 0.1f);
+    CHECK(t.particles.size() >= 49);
+}

@@ -36,6 +36,8 @@ ImU32 badge_color(std::string_view type) {
     if (type == "prefab") return IM_COL32(70, 150, 190, 255);
     if (type == "material") return IM_COL32(160, 80, 140, 255);
     if (type == "vfx") return IM_COL32(200, 110, 60, 255);
+    if (type == "daycycle") return IM_COL32(210, 160, 50, 255);
+    if (type == "weather") return IM_COL32(90, 140, 200, 255);
     return IM_COL32(100, 100, 108, 255);
 }
 

@@ -25,6 +25,19 @@ std::vector<Entity> rendering_cameras(World& w, std::size_t* total) {
     return out;
 }
 
+Entity first_rendering_camera(World& w) {
+    Entity best = kNullEntity;
+    int bestDepth = 0;
+    w.each<Camera>([&](Entity e, Camera& c) {
+        if (c.primary && c.renderTarget.empty() && w.active_in_hierarchy(e) && !w.pending_destroy(e) &&
+            (best.is_null() || c.depth < bestDepth)) {  // strictly lower: equal depths keep the order of creation
+            best = e;
+            bestDepth = c.depth;
+        }
+    });
+    return best;
+}
+
 Rect clamped_camera_viewport(const Camera& c) {
     Rect v = c.viewport;
     if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.w) || !std::isfinite(v.h) || v.w <= 0.0f ||

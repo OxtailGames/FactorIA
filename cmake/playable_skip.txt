@@ -17,6 +17,8 @@
 file: test_video.cpp
 
 # ---- engine scene (engine/scene/tests)
+# billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
+file: billboard_component_tests.cpp
 # components_world_m75_tests.cpp: 7 of 8 cases
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
@@ -75,10 +77,12 @@ case: retro3d fields: a value out of range or a wrong name is a teaching error a
 case: skins: every mesh keeps its own skin and the Animator writes one palette per skin
 # test_serialize.cpp: 1 of 27 cases
 case: scene: errors carry pointers and suggestions, loading continues
-# test_spring_bones.cpp: 15 of 18 cases
+# test_spring_bones.cpp: 17 of 20 cases
 case: spring bones: both components are registered, every field has a doc string
 case: spring bones: defaults, ranges and adding one to an entity
 case: spring bones: a chain with no stiffness sags to hang under gravity and then sleeps
+case: spring bones: the scene wind bends the chain downwind, a calm scene or sceneWind 0 leaves it as it was
+case: spring bones: a sleeping chain wakes when the scene wind starts, and sleeps again when it stops
 case: spring bones: an Animator copies its solved pose only for an entity with SpringBones
 case: spring bones: a reset Animator runtime never repeats an old pose serial, so asleep springs wake
 case: spring bones: a still clip keeps the palette moving until the chain has settled
@@ -105,6 +109,19 @@ case: timeline: the missing files are named with their pointer
 file: test_video_limits.cpp
 # test_world.cpp: 1 of 28 cases
 case: world: components_of is in registration order
+# time_of_day_tests.cpp: 7 of 23 cases (they pose the sun and moon Lights, a 3D component)
+case: time of day: the evaluator is deterministic
+case: time of day: the system drives the sun, the moon and the settings, and adopts an edited base
+case: time of day: a saved game keeps the base, so the morning sun is not the night's
+case: time of day: a disabled TimeOfDay gives the authored values back
+case: time of day: a cycle that is edited on disk is read again, errors are kept quiet and the old document stays
+case: time of day: a cycle file that is gone is read and warned about once over 600 steps
+case: time of day: a steady day does not rewrite TimeOfDay.outdoorBase, a changing one does
+# weather_tests.cpp: 4 of 20 cases (they pose a sun Light, a 3D component)
+case: weather: a schedule picks the state by the hour of the time of day
+case: weather: save and load in the middle of a transition continues it identically
+case: weather: TimeOfDay and Weather own the same fields without fighting
+case: weather: a world with no Weather is untouched
 # world_index_tests.cpp: 1 of 11 cases
 case: streamed cells: a reference to an entity of another cell is a warning and stays empty; the main scene is reachable
 
@@ -370,6 +387,8 @@ case: floating origin engine: world.origin, world.rebase and world.absolute_posi
 case: floating origin engine: world.rebase fails with a hint when the project does not enable it
 case: floating origin engine: two identical runs rebase identically
 case: floating origin engine: the running scene saves its origin and loads it back
+# footprints_tests.cpp: the marks are Decals, a 3D component (Feature::Mesh3D)
+file: footprints_tests.cpp
 # input_recorder_tests.cpp: 1 of 13 cases
 case: input.record: start, stop returns the replay, path writes it, stop without start teaches
 # jobs_engine_tests.cpp: 1 of 9 cases
@@ -444,6 +463,8 @@ case: render.pick: lists what draws a pixel, topmost first
 # timeline_commands_tests.cpp: 2 of 15 cases
 case: timeline: a play from and a seek into a song music item start the song at that position
 case: timeline: a song that is missing when the music item starts is tried again by the next step, not given up
+# timeofday_commands_tests.cpp: 1 of 3 cases (a Light is a 3D component)
+case: timeofday.evaluate: a point or spot Light named as the sun is ignored, as in the game
 # tooltip_tests.cpp: 2 of 3 cases
 case: tooltips: JavaScript tests for the delay, placement, showTooltip, functions and touch
 case: ui.check_layout reports a tooltip that cannot fit the screen
@@ -465,6 +486,11 @@ case: render.upscaler spatial changes the size drawn and the effective mode; pix
 case: render.upscaler: a vendor mode with no SDK usable reports the mode asked and draws as the next best; render.supports says why
 # video_player_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: video_player_tests.cpp
+# weather_cover_tests.cpp: 4 of 5 cases (roofs and ground are 3D colliders and Terrain)
+case: weather cover: a static roof covers the cells under it and the open and moving things do not
+case: weather cover: a ray down finds the static ground, looks through what moves, and the drops die on it
+case: weather cover: a Terrain with no collider is a ground too, even above the camera
+case: weather cover: a character controller, a child collider of a dynamic body and a crowd of bodies are not roofs
 # world_capture_tests.cpp: 1 of 4 cases
 case: render.captureTexture({ entity | rect, scale }) from a script
 # world_m75_tests.cpp: 1 of 3 cases

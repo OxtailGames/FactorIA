@@ -1,0 +1,1 @@
+{ "name": "diorama", "description": "3D diorama: a small slab of ground seen from above at an angle with a narrow lens, tilt-shift blur, a sun with shadows that moves (TimeOfDay) and 2D sprites standing in it as cylindrical Billboards that cast shadows. The only binary assets are four tiny sprite PNGs. See README.md.", "dimension": "3d" }

@@ -216,6 +216,22 @@ struct Sprite {
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
 };
 
+// How a Billboard turns toward the camera (Billboard.mode).
+enum class BillboardMode : std::int32_t { None, Spherical, Cylindrical };
+
+// M109: puts the Sprite of the same entity in a 3D scene as a lit, shadow-casting, depth-tested cutout. The renderer draws it
+// through the mesh pipeline (a quad with an alpha cutout), so the 3D Lights (ambient, sun with its shadows, point and spot)
+// light it and it casts a shadow of its alpha shape; the Sprite then no longer draws in the 2D pass.
+struct Billboard {
+    BillboardMode mode = BillboardMode::
+        Cylindrical;  // none: the Transform's own plane; spherical: faces the camera; cylindrical: turns about Y only
+    float alphaCutoff = 0.5f;    // texels with alpha below this are not drawn and cast no shadow (0..1)
+    bool castShadows = true;     // the sprite's alpha shape shadows the scene
+    bool receiveShadows = true;  // the sprite is darkened by the shadows of the scene
+    bool unlit = false;          // ignore the lights: the texture colour as it is
+    float pixelsPerUnit = 100;   // world size of a sprite whose Sprite.size is 0: its region in pixels divided by this
+};
+
 // Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
 // entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
 // effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a
@@ -304,6 +320,8 @@ struct SpriteFx {
     float windStrength = 0.0f;
     float windSpeed = 0.7f;
     float windLean = 0.0f;
+    float sceneWind =
+        1.0f;  // how much the scene's wind (SceneSettings.wind) adds to the lean and the sway; 0 = ignores it
 };
 
 // How a SpriteAnimator walks its frames: forward (first to last), reverse (last to first), pingpong (first to last and back).
@@ -760,8 +778,13 @@ struct ParticleEmitter {
     float noiseStrength = 0.0f;  // turbulence: acceleration of a smooth random field, world units/s^2 (0 = off)
     float noiseScale = 64.0f;    // turbulence: size of one eddy in world units
     float noiseSpeed = 0.5f;     // turbulence: how fast the field changes, in eddies per second
+    float sceneWind =
+        1.0f;  // how much the scene's wind (SceneSettings.wind) pushes the particles (through drag); 0 = ignores it
     float inheritVelocity =
         0.0f;  // fraction of a moving emitter's velocity added to each new particle (worldSpace only)
+    float velocityStretch =
+        0.0f;  // seconds: each particle is drawn longer along its velocity by speed * this, same width (0 = off)
+    float prewarm = 0.0f;  // seconds the emitter is simulated for when it starts, so its first frame is already full
     // Emission shape (local to the emitter's Transform)
     ParticleShape shape = ParticleShape::Point;
     Vec3 shapeSize{32.0f, 32.0f,
@@ -1535,6 +1558,8 @@ struct MeshRenderer {
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh
     std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    float weatherResponse =
+        1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
     // The fields below belong to the big worlds of M75 (docs/BIG_WORLDS.md): read, written and validated today, drawn by the
     // package named in each doc string. Their defaults keep the LOD of every scene made before M75.
     LodMode lodMode = LodMode::Distance;  // M75.1: what the thresholds of `lods` and `impostorDistance` measure
@@ -2106,8 +2131,9 @@ enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};
-    Vec2 gravity2D{0, -980};       // world units/s^2 (pixels for 2D)
-    Vec3 gravity3D{0, -9.81f, 0};  // m/s^2
+    Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};  // M109: multiplied into every world-space 2D visual (white = no change)
+    Vec2 gravity2D{0, -980};               // world units/s^2 (pixels for 2D)
+    Vec3 gravity3D{0, -9.81f, 0};          // m/s^2
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};
     float fogDensity = 0.0f;                      // 0 = no fog
     Color skyColor{0.45f, 0.62f, 0.85f, 1.0f};    // 3D background gradient top (used when a perspective camera clears)
@@ -2145,6 +2171,10 @@ struct SceneSettings {
     float cloudDensity = 0.6f;                      // how opaque and dark the clouds are, 0..1
     float cloudAltitude = 2500.0f;                  // metres above the observer
     Vec2 cloudWind{8.0f, 3.0f};                     // metres per second the clouds drift along world x and z
+    Vec3 skyMoonDirection{0, -1, 0};  // M109: unit vector from the ground to the moon (TimeOfDay writes it)
+    float skyMoonPhase = 0.5f;        // M109: lit fraction of the moon's disc, 0 new .. 1 full
+    float skyStars = 0.0f;            // M109: brightness of the stars, 0 = none .. 1 = all
+    float skyMoonSize = 1.0f;         // M109: angular diameter of the moon disc of the physical sky, degrees
     // The volumetric fog (M73.5): read only with volumetricFog on. The medium's colour is fogColor.
     bool volumetricFog = false;            // off = nothing changes
     float volumetricDensity = 0.02f;       // extinction per metre at the height base
@@ -2156,6 +2186,12 @@ struct SceneSettings {
     VolumetricQuality volumetricQuality = VolumetricQuality::Medium;
     OcclusionMode occlusionMode =
         OcclusionMode::Cpu;  // M75.2: cpu (Occluder entities), gpu (Hi-Z of the last frame) or auto
+    // The scene's wind (M109.4, docs/OUTDOORS.md, "Wind"): one wind for the foliage, the sprite wind sway, the particles, the spring bones
+    // and the clouds, each scaled by a `sceneWind` of its own. The defaults blow nothing, so a scene made before it looks the same.
+    Vec3 wind{0.0f, 0.0f,
+              0.0f};        // the world direction of the wind times its speed, metres per second (2D reads x and y)
+    float windGust = 0.0f;  // 0 = a steady wind .. 1 = gusts that drop it to nothing and double it
+    float windGustFrequency = 0.25f;  // gusts passing a point per second
     // Draw-distance fog and the retro 3D look of M80.4 (the whole-game defaults of the MeshRenderer fields of the same name).
     FogMode fogMode = FogMode::Exp2;     // exp2 = fogDensity; linear = from fogStart to fogEnd
     float fogStart = 0.0f;               // linear fog: metres where it starts

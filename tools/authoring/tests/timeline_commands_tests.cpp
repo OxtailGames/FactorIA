@@ -9,7 +9,9 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/time_of_day.h"
 #include "fa/scene/timeline.h"
+#include "fa/scene/weather.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -570,4 +572,125 @@ TEST_CASE("timeline commands refuse a path outside the project, and restore writ
     const Json doc = read_file_json(f.p, kPath);
     CHECK(doc["tracks"][0]["items"][0]["text"] == "a");
     CHECK(doc["tracks"][0]["items"][1]["text"] == "b");
+}
+
+TEST_CASE("daycycle.create writes a document from every preset that loads and evaluates; it teaches on a wrong name") {
+    TempProject p("daycycle");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const CommandInfo* info = c.info("daycycle.create");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("Example") != std::string::npos);
+    CHECK(info->inputSchema["additionalProperties"] == false);
+    for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
+        CHECK_MESSAGE(it.value().contains("description"), it.key());
+    for (const char* preset : {"temperate", "desert", "arctic", "alien"}) {
+        INFO(preset);
+        const std::string rel = std::string("assets/cycles/") + preset + ".daycycle.json";
+        auto r = c.call("daycycle.create", Json{{"path", rel}, {"preset", preset}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["curves"].size() >= 6);
+        REQUIRE(file_exists(p, rel));
+        auto loaded = load_daycycle((p.dir / rel).generic_string());
+        CHECK_MESSAGE(loaded.ok(), (loaded.ok() ? "" : loaded.error().message));
+    }
+    // the default preset, refusing to replace, overwrite
+    auto r = c.call("daycycle.create", Json{{"path", "assets/cycles/d.daycycle.json"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["preset"] == "temperate");
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/d.daycycle.json"}, {"preset", "alien"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("overwrite") != std::string::npos);
+    r = c.call("daycycle.create",
+               Json{{"path", "assets/cycles/d.daycycle.json"}, {"preset", "alien"}, {"overwrite", true}});
+    CHECK(r.ok);
+    // errors that teach
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/x.daycycle.json"}, {"preset", "desrt"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("desert") != std::string::npos);
+    r = c.call("daycycle.create", Json{{"path", "assets/cycles/x.json"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find(".daycycle.json") != std::string::npos);
+    CHECK_FALSE(file_exists(p, "assets/cycles/x.daycycle.json"));
+}
+
+TEST_CASE("weather.create writes a document from every built-in state that parses; it teaches on a wrong name") {
+    TempProject p("weather");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const CommandInfo* info = c.info("weather.create");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("Example") != std::string::npos);
+    CHECK(info->inputSchema["additionalProperties"] == false);
+    for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
+        CHECK_MESSAGE(it.value().contains("description"), it.key());
+    for (const std::string& preset : builtin_weather_state_names()) {
+        INFO(preset);
+        const std::string rel = "assets/weather/" + preset + ".weather.json";
+        auto r = c.call("weather.create", Json{{"path", rel}, {"preset", preset}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        REQUIRE(file_exists(p, rel));
+        auto loaded = load_weather_state((p.dir / rel).generic_string());
+        REQUIRE_MESSAGE(loaded.ok(), (loaded.ok() ? "" : loaded.error().message));
+        const auto builtin = builtin_weather_state(preset);
+        CHECK((*loaded)->precipitationKind == builtin->precipitationKind);
+        CHECK((*loaded)->precipitation == doctest::Approx(builtin->precipitation));
+        CHECK((*loaded)->lightning == doctest::Approx(builtin->lightning));
+        CHECK((*loaded)->cloudCoverage.has_value());
+    }
+    // the default preset is rain; refusing to replace; overwrite
+    auto r = c.call("weather.create", Json{{"path", "assets/weather/w.weather.json"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["preset"] == "rain");
+    r = c.call("weather.create", Json{{"path", "assets/weather/w.weather.json"}, {"preset", "snow"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("overwrite") != std::string::npos);
+    r = c.call("weather.create",
+               Json{{"path", "assets/weather/w.weather.json"}, {"preset", "snow"}, {"overwrite", true}});
+    CHECK(r.ok);
+    // errors that teach
+    r = c.call("weather.create", Json{{"path", "assets/weather/x.weather.json"}, {"preset", "strom"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("storm") != std::string::npos);
+    r = c.call("weather.create", Json{{"path", "assets/weather/x.json"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find(".weather.json") != std::string::npos);
+    CHECK_FALSE(file_exists(p, "assets/weather/x.weather.json"));
+}
+
+TEST_CASE("weather.create and daycycle.create refuse a path that leaves the project, and a preset that is not text") {
+    TempProject p("create_outside");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    const std::filesystem::path outside = p.dir.parent_path() / "fa_weather_escape.weather.json";
+    std::error_code ec;
+    std::filesystem::remove(outside, ec);
+    auto r = c.call("weather.create", Json{{"path", "../fa_weather_escape.weather.json"}});
+    CHECK_FALSE(r.ok);
+    // (An absolute path is the caller's business: a call from C++ is trusted; the MCP and CLI callers need writeAnywhere.)
+    CHECK_FALSE(std::filesystem::exists(outside));
+    const std::filesystem::path outsideCycle = p.dir.parent_path() / "fa_cycle_escape.daycycle.json";
+    r = c.call("daycycle.create", Json{{"path", "../fa_cycle_escape.daycycle.json"}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(std::filesystem::exists(outsideCycle));
+
+    // A preset that is not text is an error, not the default one.
+    for (const Json& bad : {Json(5), Json(true), Json::array({"storm"}), Json::object()}) {
+        INFO(bad.dump());
+        r = c.call("weather.create", Json{{"path", "assets/weather/np.weather.json"}, {"preset", bad}});
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.dump().find("preset") !=
+              std::string::npos);  // the schema names the field (the handler lists the presets)
+        CHECK_FALSE(file_exists(p, "assets/weather/np.weather.json"));
+        r = c.call("daycycle.create", Json{{"path", "assets/cycles/np.daycycle.json"}, {"preset", bad}});
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.dump().find("temperate") != std::string::npos);
+        CHECK_FALSE(file_exists(p, "assets/cycles/np.daycycle.json"));
+    }
 }

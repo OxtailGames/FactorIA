@@ -117,7 +117,8 @@ struct Terrain3D {
         holes;  // greyscale PNG that cuts holes (surface, shadow, collider) where its pixel is 128 or more ("" = none)
     float lodQuality = 1.0f;  // multiplier of the mesh density and of the distances at which the terrain coarsens
     bool castShadows = true;
-    bool collision = true;  // an automatic Heightfield3D collider on this entity (static, holes included)
+    bool collision = true;         // an automatic Heightfield3D collider on this entity (static, holes included)
+    float weatherResponse = 1.0f;  // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
 };
 
 // GPU-instanced vegetation or rocks: many copies of a few meshes read from a data file. M75.6.
@@ -128,6 +129,7 @@ struct Foliage {
     float density = 1.0f;   // 0..1: the share of the instances that are drawn (the rest are thinned out evenly)
     float windStrength = 0.0f;   // metres the top of an instance sways; 0 = no wind
     float windFrequency = 0.5f;  // swings per second
+    float sceneWind = 1.0f;      // how much the scene's wind (SceneSettings.wind) bends the instances; 0 = ignores it
     float lodDistance = 40.0f;   // metres beyond which an instance uses the next LOD of its mesh
     float fadeStart = 80.0f;     // metres where instances start to fade out
     float fadeEnd = 100.0f;      // metres beyond which instances are not drawn; above fadeStart

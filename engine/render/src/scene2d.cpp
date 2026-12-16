@@ -11,6 +11,7 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/wind.h"
 #include "color_space.h"
 #include "fa/render/text_reveal.h"
 #include "frame.h"
@@ -52,9 +53,9 @@ static std::uint64_t dressed_layer_block(const World& world, Entity e) {
     return character_rig_block(world, e);
 }
 
-Color inherited_tint(const World& world, const Frame& f, Entity e) {
+Color inherited_tint(const World& world, const Frame& f, Entity e, bool worldSpace) {
     if (!f.anyTint) return Color{1, 1, 1, 1};
-    Color out{1, 1, 1, 1};
+    Color out = worldSpace ? f.sceneTint2d : Color{1, 1, 1, 1};
     for (Entity x = e; x != kNullEntity; x = world.parent(x)) {
         if (const Tint* t = world.get<Tint>(x)) out = out * t->color;
         if (world.any_ui_motion_pose())
@@ -533,7 +534,10 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     // SpriteFx (M105): the row of the active effects, over the frame of the picture the sprite shows. A plain rectangle grows by the
     // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
     float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
-    if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+    if (const SpriteFx* own = world.get<SpriteFx>(e)) {
+        SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
+        const SpriteFx* sfx =
+            sprite_fx_in_wind(*own, scene_wind_field(world.settings(), f.clock), notes.pos, f.reduceMotion, windyFx);
         if (sprite_fx_mask(*sfx, f.reduceMotion) != 0) {
             SpriteFxFrame frame;
             const bool textured = !s.texture.empty();
@@ -742,7 +746,7 @@ bool emit_shape(World& world, Frame& f, Entity e, Shape2D& s, QuadList& list, Ve
     // documented vignette starts at alpha 0 and ends opaque).
     const bool usesColor2 = s.filled && s.gradient != ShapeGradient::None;
     if (!entity_active(world, f, e)) return false;
-    const Color tint = inherited_tint(world, f, e);
+    const Color tint = inherited_tint(world, f, e, s.space != RenderSpace::Screen);
     Color color1 = s.color * tint, color2 = s.color2 * tint;
     // A flash (feel.h) is mixed into the colours here: the SDF shape mode has no room for it in the shader.
     const std::optional<Color> flash = inherited_flash(world, f, e);
@@ -907,7 +911,10 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
         list.set_material(assets.sprite_material(tm.material, tm.materialParams));
         list.set_motion_source(e.bits(), m);  // M76-P1d: a map moved by its Transform has its own velocity
         float texW = float(std::max(1, tex->width)), texH = float(std::max(1, tex->height));
-        if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+        if (const SpriteFx* own = world.get<SpriteFx>(e)) {
+            SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
+            const SpriteFx* sfx = sprite_fx_in_wind(*own, scene_wind_field(world.settings(), f.clock), m.translation(),
+                                                    f.reduceMotion, windyFx);
             // SpriteFx on a map: the effects work on each tile (its cell of the tileset), never past the tile's edge.
             SpriteFxFrame frame;
             frame.grid = true;
@@ -1091,7 +1098,7 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
     };
     world.each<Text>([&](Entity e, Text& t) {
         if (!entity_active(world, f, e) || t.text.empty() || t.color.a <= 0.0f || t.fontSize <= 0.0f) return;
-        Color textTint = inherited_tint(world, f, e);
+        Color textTint = inherited_tint(world, f, e, t.space != RenderSpace::Screen);
         if (textTint.a <= 0.0f) return;
         if (t.space == RenderSpace::Screen ? !f.wantScreen : !f.wantWorld) return;
         if (t.space == RenderSpace::World && !f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
@@ -1216,7 +1223,11 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
     std::vector<SpritePrep> preps;
     std::vector<Step> steps;
     std::size_t copies = 0;
+    // M109: the Sprite of a Billboard draws as a mesh in the 3D pipeline (RenderScene::add_billboards), not here. Only a world-space
+    // sprite of a player that has the mesh pipeline.
+    const bool billboards = world.any<Billboard>() && feature_on(player_features(), Feature::Mesh3D);
     world.each<Sprite>([&](Entity e, Sprite& s) {
+        if (billboards && s.space == RenderSpace::World && s.color.a > 0.0f && world.get<Billboard>(e)) return;
         Slot& sl = slot_of(sprites_, world, e);
         if (sl.state == State::Skip) return;
         if (sl.state == State::Todo &&
@@ -1233,7 +1244,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
             return;
         }
         SpritePrep p;
-        p.color = s.color * inherited_tint(world, f, e);
+        p.color = s.color * inherited_tint(world, f, e, !screen);
         if (p.color.a <= 0.0f) {
             sl.state = State::Skip;  // the Tint of the ancestors hides it from every camera
             return;
@@ -1439,7 +1450,10 @@ void Scene2D::gather_shapes(World& world, Frame& f) {
 }
 
 void Scene2D::gather(World& world, Frame& f) {
-    f.anyTint = world.any<Tint>() || world.any_ui_motion_pose();
+    const Color& st = world.settings().tint2D;
+    f.sceneTint2d = (st.r == 1.0f && st.g == 1.0f && st.b == 1.0f && st.a == 1.0f) ? Color{1, 1, 1, 1} : st;
+    f.anyTint = world.any<Tint>() || world.any_ui_motion_pose() || f.sceneTint2d.r != 1.0f || f.sceneTint2d.g != 1.0f ||
+                f.sceneTint2d.b != 1.0f || f.sceneTint2d.a != 1.0f;
     f.anyFlash = world.feel().any_flash();
     f.reduceMotion = world.feel().reduce_motion();
     if (f.wantWorld) {

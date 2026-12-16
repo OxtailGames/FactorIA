@@ -12,6 +12,7 @@
 #include "streamline_runtime.h"
 #include "fa/core/features.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
 
 #include <cmath>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace fa {
 
@@ -448,7 +450,10 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (mesh3d && meshes) {
+        const bool billboards =
+            mesh3d &&
+            world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
+        if (mesh3d && (meshes || billboards)) {
             const bool shadows = gpu->shadows_supported();
             // The skinned programs (the mesh fragment shader again, ~100 KB of GLSL) only where a mesh can be drawn
             // skinned: an entity with an Animator. One added later makes them on its first draw.
@@ -470,7 +475,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
             });
             // The programs of a material with alphaMode "clip" (renderer_clip.cpp: six more shaders): where a mesh of the world's store has a
             // clip submesh. A glTF with a MASK material makes them when it is loaded (Assets::set_clip_part_hook).
-            bool clipParts = false;
+            bool clipParts = billboards;
             world.each<MeshRenderer>([&](Entity, MeshRenderer& mr) {
                 if (clipParts) return;
                 if (const MeshStore::Entry* e = world.meshes().find(mr.mesh))
@@ -2062,6 +2067,35 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
+    {
+        const WeatherOutput& wo = weather_output(world);
+        fr.weather[0] = wo.wetness;
+        fr.weather[1] = wo.snowCover;
+        fr.weather[2] = wo.lightningFlash;
+        fr.weather[3] = wo.puddles;
+        fr.weather2[0] = wo.kind == PrecipitationKind::Rain ? wo.precipitation : 0.0f;
+        fr.weather2[1] = wo.kind == PrecipitationKind::Snow ? wo.precipitation : 0.0f;
+        fr.weather2[2] = wo.wind.x;
+        fr.weather2[3] = wo.wind.z;
+        // The roof map, only while the look has something to show (the copy is 4 KB): the shader keeps it off under a roof. Not for a map of
+        // another origin: for the frame after a rebase it still holds the cells of the old one, until the runtime moves it (begin()).
+        fr.coverActive = false;
+        if (wo.wetness > 0.0f || wo.snowCover > 0.0f || wo.puddles > 0.0f) {
+            const PrecipitationCover& cover = weather_store(std::as_const(world)).precip.cover;
+            if (cover.rebase_count() == world.rebase_count())
+                fr.coverActive = cover.export_window(fr.cover, fr.coverOx, fr.coverOz);
+        }
+        // The origin the puddles and the ripples are placed by: whole metres modulo 1280 (mesh_common.glsl fa_weather_origin).
+        {
+            const auto metres = [](double v) {
+                if (!std::isfinite(v)) return 0.0;
+                double m = std::fmod(std::round(v), 1280.0);
+                return m < 0.0 ? m + 1280.0 : m;
+            };
+            fr.weatherOrigin[0] = float(metres(world.origin().x));
+            fr.weatherOrigin[1] = float(metres(world.origin().z));
+        }
+    }
     fr.clock = fxClock >= 0.0
                    ? fxClock
                    : world.time();  // Renderer::set_fx_clock: the editor's edit view moves SpriteFx on its own clock
@@ -2638,7 +2672,7 @@ void Renderer::end_frame() {
     impl_->inFrame = false;
 }
 
-std::string Renderer::create_runtime_texture(const Image& img, std::string* error) {
+std::string Renderer::create_runtime_texture(const Image& img, std::string* error, bool keepCpuCopy) {
     if (!initialized() || !impl_->assets) {
         if (error) *error = "Renderer is not initialized";
         return {};
@@ -2649,7 +2683,7 @@ std::string Renderer::create_runtime_texture(const Image& img, std::string* erro
         if (error) *error = "a run-time texture must be between 1 x 1 and 4096 x 4096 pixels";
         return {};
     }
-    return impl_->assets->make_runtime_texture(img);
+    return impl_->assets->make_runtime_texture(img, keepCpuCopy);
 }
 
 bool Renderer::destroy_runtime_texture(const std::string& id) {

@@ -321,6 +321,67 @@ TEST_CASE("Tint: multiplies colour and opacity into the entity and all its desce
     CHECK(none.pixel(160 - 60, 90).r < 0.02f);
 }
 
+TEST_CASE("SceneSettings.tint2D multiplies world-space 2D visuals only, and white changes nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    black_cam(w);
+    Entity sprite = white_sprite(w, {40, 40}, {-60, 0, 0});
+    Entity shape = make(w, "shape", {60, 0, 0});
+    Shape2D& sh = w.add<Shape2D>(shape);
+    sh.shape = ShapeType::Rectangle;
+    sh.size = {40, 40};
+    sh.color = Color::white();
+    Entity hud = make(w, "hud",
+                      {160, 90, 0});  // a screen-space shape (the middle of the screen): the scene's tint is not for it
+    Shape2D& hs = w.add<Shape2D>(hud);
+    hs.shape = ShapeType::Rectangle;
+    hs.size = {40, 20};
+    hs.color = Color::white();
+    hs.space = RenderSpace::Screen;
+    (void)sprite;
+    Entity label = make(w, "label", {10, 60, 0});  // world-space text, the same place as the Tint test's
+    {
+        Text& t = w.add<Text>(label);
+        t.text = "MMMM";
+        t.fontSize = 24;
+        t.pivot = {0, 1};
+        t.color = Color::white();
+    }
+    auto text_max = [](const Image& img, bool blue) {
+        float m = 0;
+        for (int y = 20; y < 70; ++y)
+            for (int x = 170; x < 300; ++x) m = std::max(m, blue ? img.pixel(x, y).b : img.pixel(x, y).r);
+        return m;
+    };
+    const Image plain = g.render(w);
+    CHECK(plain.pixel(100, 90).r > 0.95f);
+    CHECK(plain.pixel(220, 90).r > 0.95f);
+    // White is the default: the picture is the same bytes.
+    w.settings().tint2D = Color{1, 1, 1, 1};
+    const Image white = g.render(w);
+    CHECK(white.rgba == plain.rgba);
+    // A tint of the night: the sprite and the shape are multiplied, the HUD is not.
+    w.settings().tint2D = Color{0.5f, 0.25f, 0.0f, 1.0f};
+    const Image tinted = g.render(w);
+    CHECK(tinted.pixel(100, 90).r == doctest::Approx(0.5f).epsilon(0.06));
+    CHECK(tinted.pixel(100, 90).g == doctest::Approx(0.25f).epsilon(0.1));
+    CHECK(tinted.pixel(100, 90).b < 0.03f);
+    CHECK(tinted.pixel(220, 90).r == doctest::Approx(0.5f).epsilon(0.06));
+    const Color hudPixel = tinted.pixel(160, 90);
+    CHECK(hudPixel.r > 0.95f);
+    CHECK(hudPixel.b > 0.95f);
+    CHECK(text_max(plain, true) > 0.8f);
+    CHECK(text_max(tinted, false) > 0.3f);  // the text is multiplied too: red halved, blue gone
+    CHECK(text_max(tinted, false) < 0.56f);
+    CHECK(text_max(tinted, true) < 0.05f);
+    // It composes with a Tint component (both multiply).
+    w.add<Tint>(sprite).color = Color{1, 0.5f, 1, 1};
+    const Image both = g.render(w);
+    CHECK(both.pixel(100, 90).g == doctest::Approx(0.125f).epsilon(0.2));
+    CHECK(both.pixel(100, 90).r == doctest::Approx(0.5f).epsilon(0.06));
+}
+
 TEST_CASE("Tint covers Shape2D (and its gradient), Text, Tilemap, particles and UI widgets") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

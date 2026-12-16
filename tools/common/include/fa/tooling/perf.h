@@ -36,7 +36,7 @@ struct PerfSample {
     // for a field it does not have). A measured sample always has them (0 without a GPU).
     double triangles = -1;  // triangles of the main pass
     double lights = -1;     // lights sent to the shader
-    double textureMB = -1;  // GPU texture memory
+    double textureMB = -1;  // texture memory (GPU, plus the CPU copies kept for decals)
     // Reported, never gated and never written to a baseline: the decoded audio (clips, streaming buffers, music) and the music
     // alone, max over the run. -1 = not recorded.
     double audioDecodedMB = -1;

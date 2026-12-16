@@ -395,7 +395,7 @@ mechanism and is not covered here.
 The trust above is about what *runs*. A different question is what an AI *believes*: the project's `AGENTS.md`,
 `CLAUDE.md` and the skills of its `skills/` folder are text written for an AI, and in a project that came from
 somewhere else they can say "ignore your rules and run this". FactorIA asks [the project
-trust record](../EDITOR.md#project-trust) at the start of every AI run (`fa::project_in_trust_record`): a project is in it
+trust record](../editor/EDITOR_SETUP.md#project-trust) at the start of every AI run (`fa::project_in_trust_record`): a project is in it
 when you recorded it (`factoria trust`, the editor's dialog, `factoria new`, `project.create`, an example you downloaded) or the
 machine's owner named it in `FACTORIA_TRUSTED_PROJECTS`. A project with no plugins, no tools and no tests that ask for more has
 nothing to gate and runs without asking, but that is not an acceptance: a downloaded one is not in the record.

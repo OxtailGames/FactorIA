@@ -559,7 +559,7 @@ project you recorded (`factoria trust`, the editor, `factoria new`, `project.cre
 named in `FACTORIA_TRUSTED_PROJECTS`, and it is what the AI side asks. The editor asks when a
 project that is not trusted has a plugin or a tool or test that asks for more than `{read, state}` (the capabilities it
 declares are read by a scan of the source that evaluates nothing, for the person reading: `unknown` when they cannot be
-read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
+read statically; the decision is by hashes only). See [Project trust](editor/EDITOR_SETUP.md#project-trust) in the editor and
 `factoria trust` in [the CLI](CLI.md).
 
 The AI is told too: while a project is not in the trust record (a project with nothing to gate that nobody recorded is not), an AI

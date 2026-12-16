@@ -40,11 +40,30 @@ of them in use (0 = all). A particle shows frame `floor(t * frames)`, so the ani
 - `startRotation` `[min, max]` degrees and `spin` `[min, max]` degrees per second; `alignToVelocity` turns the particle's +x axis
   to where it flies (streaks, arrows) on top of that. Rotation is visible on a `texture`; the soft round dot looks the same turned.
 - `drag` slows particles down: the velocity is divided by `1 + drag * dt` every step (about `e^-drag` per second).
+- `sceneWind` (0..10, default 1) lets the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") push the particles through
+  `drag`: the speed that `drag` takes away is given back towards the wind's velocity, so a particle with no `drag` is not moved by
+  it and a draggy one (smoke, dust, leaves) ends up drifting with the wind. Only for `worldSpace` emitters; 0 ignores the wind. In 2D
+  the wind is in world units (100 per m/s). The editor's effect preview shows the effect in still air.
 - `noiseStrength` is turbulence: an acceleration (world units per second squared) from a smooth random field. `noiseScale` is
   the size of one eddy and `noiseSpeed` how fast the field drifts. The field is the same on every platform and for the same `seed`.
 - `inheritVelocity` adds that fraction of a moving emitter's velocity to every particle it emits (a torch carried by a running
   character throws sparks that keep some of its motion). Only for `worldSpace`; the velocity is measured from where the emitter was
   on the previous step.
+- `velocityStretch` (seconds, 0..1, 0 = off) draws each particle as a streak: the quad is lengthened along its
+  screen-projected velocity by `speed * velocityStretch` (a 100 units per second particle with 0.05 is 5 units longer),
+  keeping its width. The head stays on the particle and the tail trails behind it, so rain streaks end where the drop
+  is. It turns the particle to its velocity like `alignToVelocity` (it implies it), so it fits a `texture` that is long
+  along +x or the soft dot, which becomes an ellipse. It is made on the CPU when the quads are built: no shader and no
+  cost to a particle with it off. Not applied to a `pixelMode` particle of a 2D emitter (those stay hard squares).
+- `prewarm` (seconds, 0..20, default 0) simulates the emitter that long when it starts: the first step of an emitter,
+  and the one after it was switched off and on while holding no particle, runs `ceil(prewarm * 30)` steps (at most
+  120: beyond 4 s the steps get longer, `prewarm / 120` seconds, so an 11 s snow is 120 steps of 0.09 s), emitting,
+  moving and killing particles as usual and firing a `burst` at the beginning. Fire, rain or a waterfall start
+  already full, with the particles at every point of their life. It is deterministic (the emitter's own seed, no
+  clock) and its cost is bounded by the step count and `maxParticles`. All of it is paid at once, inside the one step
+  the emitter starts in (up to 120 steps of the live particles), and again on each switch on of an emitter that holds
+  no particle: keep `prewarm` short for an emitter that is switched on and off often. It simulates the emitter where
+  it stands: an emitter that moves is not replayed along its path.
 
 ## Emission shapes
 

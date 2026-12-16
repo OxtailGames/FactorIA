@@ -565,7 +565,7 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     if (!screen_clip(world, e, f, c.clip)) return;
     c.k = ui_scale_clamped(world.ui_scale());
     c.set_transform(ui_transform(world, e, Vec2{float(f.targetW), float(f.targetH)}));
-    c.tint = inherited_tint(world, f, e);
+    c.tint = inherited_tint(world, f, e, false);  // the scene's own tint (SceneSettings.tint2D) is not for the UI
     c.fx = world.get<SpriteFx>(e);
     const Rect r =
         *ui_layout_rect(world, e, Vec2{float(f.targetW), float(f.targetH)});  // UI units, the widget's own frame

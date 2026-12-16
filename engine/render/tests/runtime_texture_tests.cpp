@@ -151,3 +151,34 @@ TEST_CASE("runtime textures: ids, report, memory, destroy and clear_asset_cache"
     CHECK(g.renderer.create_runtime_texture(empty, &err).empty());
     CHECK(err.find("4096") != std::string::npos);
 }
+
+TEST_CASE("runtime textures: the CPU copy is kept only on request, and texture_bytes counts it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Image px;
+    px.width = px.height = 16;
+    px.rgba.assign(16 * 16 * 4, 90);
+    const std::uint64_t cpuBytes = px.rgba.size();
+    g.renderer.clear_asset_cache();
+    std::string err;
+    const std::uint64_t before = g.renderer.texture_bytes();
+    const std::string plain = g.renderer.create_runtime_texture(px, &err);
+    REQUIRE(!plain.empty());
+    const std::uint64_t withPlain = g.renderer.texture_bytes();
+    CHECK(withPlain > before);
+    const Json plainEntry = texture_entry(g, plain);
+    CHECK_FALSE(plainEntry.contains("cpuCopyBytes"));  // the GPU holds the picture, the CPU keeps nothing
+
+    const std::string kept = g.renderer.create_runtime_texture(px, &err, true);
+    REQUIRE(!kept.empty());
+    // The second texture costs what the first did on the GPU, plus the pixels it keeps on the CPU.
+    CHECK(g.renderer.texture_bytes() == withPlain + (withPlain - before) + cpuBytes);
+    const Json keptEntry = texture_entry(g, kept);
+    REQUIRE(keptEntry.is_object());
+    CHECK(keptEntry["cpuCopyBytes"] == cpuBytes);
+
+    CHECK(g.renderer.destroy_runtime_texture(kept));
+    CHECK(g.renderer.texture_bytes() == withPlain);  // the copy goes with its texture
+    CHECK(g.renderer.destroy_runtime_texture(plain));
+    CHECK(g.renderer.texture_bytes() == before);
+}

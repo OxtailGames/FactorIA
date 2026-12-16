@@ -233,6 +233,8 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_lm_so;              // the lightmap rectangle of the entity drawn: page uv = lightmap uv * xy + zw; x = 0 = not lightmapped
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = the vertex snap grid's height in pixels (0 = off), y = the picture's
                                 // aspect (width / height), z = 1 for affine texture mapping (the fragment stage undoes the perspective), w = 0
+    vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (the vertex stage gets them as they are: only the fragment stage's are times the draw's weatherResponse), z = lightning flash, w = puddles
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -646,6 +648,10 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
+    vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
+    vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
+    vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
+    vec4 fa_weather4;           // the world origin the puddles and the ripples are placed by (internal, M109; fa_weather_origin): xy = the x and z of World::origin() in whole metres modulo 1280, 0 at the origin
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -834,6 +840,166 @@ Surface fa_standard_surface(in SurfaceInput i) {
     }
     return s;
 }
+
+// A hash of a 2D cell to 0..1 and the value noise built on it (the stable mask of the puddles and the drops of the ripples: the hash is of the
+// integer cell, never of the time, so a puddle stays where it is).
+float fa_hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+// The value noise of a lattice that wraps after `period` cells: the pattern repeats every `period` cells, so a position far from the origin gets
+// the same value as the position a whole number of periods nearer (fa_weather_origin).
+float fa_vnoise(vec2 p, float period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    vec2 a = mod(i, period);
+    vec2 b = mod(i + 1.0, period);
+    return mix(mix(fa_hash21(a), fa_hash21(vec2(b.x, a.y)), f.x), mix(fa_hash21(vec2(a.x, b.y)), fa_hash21(b), f.x), f.y);
+}
+
+// Where the puddles and the ripples stand does not move when the world origin does (a floating-origin rebase shifts every local position, M75.4): they
+// are placed by the absolute position, with the origin taken modulo 1280 metres. 1280 is a whole number of cells of every pattern below (0.4 * 1280 = 512 cells of
+// the puddles' first octave, 1.3 * 1280 = 1664 of the second, 3 * 1280 = 3840 of the ripples), whose lattices wrap after those counts, so the
+// modulo changes nothing but the size of the numbers: a float keeps its millimetres. The CPU hands the origin's x and z in whole metres in
+// fa_weather4.xy (Frame::weatherOrigin; the origin is rounded to whole metres, so a rebase by a fraction of a metre would move them by less than
+// one, and the engine's rebases are whole steps). Two plain floats, not one packed number: the Metal compiler of the Apple GPUs fails on the
+// clip program when this is decoded in the shader.
+vec2 fa_weather_origin() {
+    return fa_weather4.xy;
+}
+
+// The metres one pixel covers on the ground (the derivatives of the world position: every pixel of the 2 x 2 quad must run it).
+float fa_world_footprint() {
+    return max(fwidth(fa_world_pos.x), fwidth(fa_world_pos.z));
+}
+// The footprint of this fragment, taken once at the start of main() (fa_world_footprint() is a derivative: it runs where every pixel of the quad does,
+// before any branch, discard or early return, like fa_rt_slope).
+float fa_footprint = 0.0;
+
+// The rain ripples on the water of a puddle (M109): a grid of 0.33 m cells, each with one drop whose ring grows from the drop's place (up to
+// 0.15 of a cell, 5 cm, off the cell's middle) to a radius of 0.35 of a cell (12 cm) over 4/3 of a second, then the drop starts again; each cell
+// has a phase of its own. The ring is clipped by the cell, so its slope is faded to 0 over the last 0.15 of a cell before the edge (a ring that
+// reaches the edge does not end in a straight line). The speed of the rings does not depend on the rain: the rain rate only decides how many cells
+// have a drop (0.3 of them in a drizzle, all in a downpour), so a changing rain never jumps the phase. The result is the slope the rings give
+// the water, in x and z: 0 where no ring runs. `xz` is the local position plus fa_weather_origin(), `footprint` the metres one
+// pixel covers on the ground. The rings are a sine of a wavelength of 3 cm: the amplitude fades to 0 as a wavelength gets down to 2 pixels (from 4),
+// so the water does not shimmer far away or at a grazing angle.
+vec2 fa_ripples(vec2 xz, float rain, float footprint) {
+    float px = footprint * 3.0;  // in cells (the wavelength is 2 pi / 70 = 0.09 of one)
+    float aa = 1.0 - smoothstep(0.0225, 0.045, px);
+    if (aa <= 0.0) { return vec2(0.0); }
+    vec2 uv = xz * 3.0;
+    vec2 cell = mod(floor(uv), 3840.0);
+    if (fa_hash21(cell + 71.0) > 0.3 + 0.7 * rain) { return vec2(0.0); }
+    vec2 f = fract(uv) - 0.5;
+    vec2 d = f - (vec2(fa_hash21(cell + 3.0), fa_hash21(cell + 29.0)) - 0.5) * 0.3;
+    float t = fract(fa_time.x * 0.75 + fa_hash21(cell + 17.0));
+    float r = length(d);
+    float ring = r - t * 0.35;
+    float edge = smoothstep(0.0, 0.15, 0.5 - max(abs(f.x), abs(f.y)));
+    float fade = (1.0 - t) * (1.0 - smoothstep(0.0, 0.14, abs(ring))) * edge;
+    return d / max(r, 1.0e-4) * (sin(ring * 70.0) * fade * aa);
+}
+
+// The roof map of the weather look (M109, docs/OUTDOORS.md "Roofs: the cover map"): the CPU's PrecipitationCover, a window of 32 x 32 cells of 1 m (the 32 and
+// the 31 below are kPrecipGridSide: light_clusters.h static_asserts that kCoverCells is its square),
+// is in the light data texture from the texel fa_weather3.x on (four cells to a texel: ring slot (ix & 31) * 32 + (iz & 31) is component slot & 3 of
+// texel slot >> 2; the height of the roof over the cell, -1e30 = open or unknown). Read with texelFetch straight from the texture (the block that
+// declares fa_light_texel is not part of every program that has this function). 1 when a point at height y is under the roof of cell (ix, iz); a
+// cell outside the window (org = its lowest cell) is open.
+float fa_cover_cell(int ix, int iz, float y, int base, ivec2 org) {
+    if (ix < org.x || ix >= org.x + 32 || iz < org.y || iz >= org.y + 32) { return 0.0; }
+    int slot = (ix & 31) * 32 + (iz & 31);
+    int t = base + (slot >> 2);
+    vec4 v = texelFetch(sampler2D(FA_LIGHT_TEX, FA_LIGHT_SMP), ivec2(t & 1023, t >> 10), 0);
+    int c = slot & 3;
+    float roof = c == 0 ? v.x : (c == 1 ? v.y : (c == 2 ? v.z : v.w));
+    return y < roof - 0.05 ? 1.0 : 0.0;
+}
+
+// How much of the weather look a surface is spared by a roof, 0..1 (1 = under one): the fragment's position pushed 0.3 m along its geometric normal
+// (the inner face of a wall lands in the covered cell, its outer face in the open one, the floor 0.3 m above itself) is under the roof of its cell,
+// the four cells around it blended bilinearly (written out, never a loop: a texelFetch loop made the WARP of Windows lose the device) and the
+// blend sharpened with a smoothstep, so the 1 m cells do not show as steps. 0 without a map (fa_weather3.x < 0).
+float fa_shelter(vec3 geo_n) {
+    if (fa_weather3.x < 0.0) { return 0.0; }
+    vec3 p = fa_world_pos + normalize(geo_n) * 0.3;
+    vec2 q = p.xz - 0.5;
+    vec2 b = floor(q);
+    vec2 f = q - b;
+    int ix = int(b.x);
+    int iz = int(b.y);
+    int base = int(fa_weather3.x);
+    ivec2 org = ivec2(int(fa_weather3.y), int(fa_weather3.z));
+    float s00 = fa_cover_cell(ix, iz, p.y, base, org);
+    float s10 = fa_cover_cell(ix + 1, iz, p.y, base, org);
+    float s01 = fa_cover_cell(ix, iz + 1, p.y, base, org);
+    float s11 = fa_cover_cell(ix + 1, iz + 1, p.y, base, org);
+    return smoothstep(0.25, 0.75, mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y));
+}
+
+// The look of the weather on a lit surface (M109, docs/OUTDOORS.md "The weather look"): fa_weather.x is the wetness, .y the snow cover and
+// .w the puddles, all already times the draw's weatherResponse (MeshRenderer, Terrain3D), so a draw that opts out never gets here. `geo_n`
+// is the geometric normal (SurfaceInput.world_normal). Runs after surface() and the decals, so it reads the final normal. Snow lies where the
+// normal faces up (smoothstep(0.35, 0.75, n.y)) and covers the wetness and the puddles there.
+// Wet: a porous (1 - metallic) surface darkens by up to 40 %, its roughness falls toward 0.25 and a thin clear coat (0.3, roughness 0.1)
+// appears unless the material has a stronger one. Snow: albedo toward white (0.85 in a linear scene, 0.92 otherwise), roughness toward 0.9,
+// no metal, no coat. Puddles: only where the geometric normal is within about 20 degrees of up. The ground's own noise (two octaves of value
+// noise of the absolute x and z, no texture) is the depth: the water stands where the noise is below puddles * 0.5, so the low spots fill first
+// and half the flat ground is under water at 1. Water: albedo down by up to 45 %, no metal, roughness 0.02, the normal flattened toward up
+// and a clear coat of roughness 0.03; while it rains (fa_weather2.x > 0) the normal also gets the ripples (fa_ripples). All of them at 0
+// return at once: the surface is untouched. A surface under a roof (fa_shelter) gets the three times (1 - its shelter): the ripples go with the puddles.
+void fa_apply_weather(inout Surface s, vec3 geo_n) {
+    float wet = clamp(fa_weather.x, 0.0, 1.0);
+    float snow = clamp(fa_weather.y, 0.0, 1.0);
+    float pud = clamp(fa_weather.w, 0.0, 1.0);
+    if (wet <= 0.0 && snow <= 0.0 && pud <= 0.0) { return; }
+    // The ground a pixel covers, in metres, for the ripples (taken at the start of main()).
+    float footprint = fa_footprint;
+    // Under a roof (fa_shelter) none of it falls: the surface keeps what it has.
+    float open_sky = 1.0 - fa_shelter(geo_n);
+    wet *= open_sky;
+    snow *= open_sky;
+    pud *= open_sky;
+    if (wet <= 0.0 && snow <= 0.0 && pud <= 0.0) { return; }
+    float cover = snow * smoothstep(0.35, 0.75, normalize(s.normal).y);
+    float porous = 1.0 - clamp(s.metallic, 0.0, 1.0);
+    float w = wet * (1.0 - cover);
+    s.albedo *= 1.0 - 0.4 * w * porous;
+    s.roughness = mix(s.roughness, min(s.roughness, 0.25), w);
+    float coat = 0.3 * w * porous;
+    if (coat > s.clearcoat) {
+        s.clearcoat = coat;
+        s.clearcoat_roughness = 0.1;
+    }
+    float flat_up = pud > 0.0 ? smoothstep(0.93, 0.985, geo_n.y) : 0.0;
+    if (flat_up > 0.0) {
+        vec2 xz = fa_world_pos.xz + fa_weather_origin();  // not the local position: a rebase of the world origin moves no puddle
+        float depth = smoothstep(0.25, 0.75, fa_vnoise(xz * 0.4, 512.0) * 0.65 + fa_vnoise(xz * 1.3 + 7.1, 1664.0) * 0.35);
+        float a = smoothstep(0.0, 0.08, pud * 0.5 - depth) * flat_up * (1.0 - cover);
+        if (a > 0.0) {
+            vec3 n = mix(s.normal, vec3(0.0, 1.0, 0.0), a);
+            float rain = clamp(fa_weather2.x, 0.0, 1.0);
+            if (rain > 0.0) {
+                vec2 g = fa_ripples(xz, rain, footprint);
+                n += vec3(g.x, 0.0, g.y) * a;
+            }
+            s.normal = normalize(n);
+            s.albedo *= 1.0 - 0.45 * a;
+            s.metallic *= 1.0 - a;
+            s.roughness = mix(s.roughness, 0.02, a);
+            s.clearcoat_roughness = mix(s.clearcoat_roughness, 0.03, a);
+            s.clearcoat = max(s.clearcoat, a);
+        }
+    }
+    float white = fa_retro.z > 0.5 ? 0.85 : 0.92;
+    s.albedo = mix(s.albedo, vec3(white), cover * 0.95);
+    s.metallic *= 1.0 - cover;
+    s.roughness = mix(s.roughness, 0.9, cover);
+    s.clearcoat *= 1.0 - cover;
+}
 @end
 
 // The sky the surface reflects, shared with the full-shader template (mesh_full_common.glsl includes this block after it has
@@ -910,6 +1076,10 @@ vec3 fa_probe_box_dir(vec3 d, vec4 posw, vec4 bx, vec4 by, vec4 bz) {
 }
 #endif
 
+// The lightning flash (M109, fa_weather.z, 0..1): it multiplies the ambient light and the reflected environment by 1 + 3 * flash (the visible
+// sky by the same, sky.glsl and the CPU side). 1 exactly at 0: a scene without lightning is drawn as before.
+float fa_flash_gain() { return 1.0 + 3.0 * clamp(fa_weather.z, 0.0, 1.0); }
+
 // The environment the surface reflects. The base is the sky: with a sky material (fa_env_sky.w = 1) its tile of the probe atlas, written
 // from the sky the material draws and prefiltered by roughness (roughness 0 reads the first level, 1 the last); without one the gradient
 // of skyColor and horizonColor (the horizon color, darker, below the horizon), rougher surfaces seeing a blurrier, flatter version of it
@@ -950,7 +1120,7 @@ vec3 fa_environment(vec3 d, float rough) {
         }
         if (run) { outc += fa_probe_radiance(origin, res, dd, rough) * wgt; }
     }
-    return outc;
+    return outc * fa_flash_gain();
 }
 
 // The ambient light a surface facing n receives: SceneSettings.ambientLight, or with a sky material (and with a physical sky or an HDRI
@@ -981,7 +1151,7 @@ vec3 fa_ambient_light(vec3 n) {
         for (int k = 0; k < 9; ++k) { c[k] += fa_probe_sh_coef(fa_rpb_tile.xy, fa_rpb_tile.z, k) * sb; }
     }
     if (tile || sa > 0.0 || sb > 0.0) { amb += fa_sh_eval(c, n); }
-    return amb;
+    return amb * fa_flash_gain();
 }
 
 // Analytic split-sum environment BRDF (Karis, "Physically Based Shading on Mobile"): scale and bias of F0.
@@ -1370,6 +1540,7 @@ out vec4 fa_frag_color;
 
 void main() {
     fa_inst_load();
+    fa_footprint = fa_world_footprint();
     SurfaceInput i;
     i.world_pos = fa_world_pos;
     i.front_facing = gl_FrontFacing;
@@ -1384,6 +1555,7 @@ void main() {
     surface(i, s);
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // an unlit surface shows its colour as it is
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);
 #endif
@@ -1862,6 +2034,7 @@ layout(location=1) out vec2 fa_frag_velocity;
 #endif
 void main() {
     fa_inst_load();
+    fa_footprint = fa_world_footprint();
     SurfaceInput i;
     i.world_pos = fa_world_pos;
     i.front_facing = gl_FrontFacing;
@@ -1873,6 +2046,9 @@ void main() {
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
+#ifdef FA_GBUFFER
+    if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // the G-buffer holds the surface the main pass lights
+#endif
 #ifdef FA_ALPHA_CLIP
     s.alpha = fa_alpha_clip(s.alpha);
 #endif

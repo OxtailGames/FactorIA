@@ -22,7 +22,7 @@ commands.
 | `cpuClock` | `process`, or `wall` on the web, where the browser gives no CPU time (the web numbers are wall-clock and noisier). |
 | `peakMemoryMB` | Peak resident memory of the process. Windows: peak working set. Linux, Android, macOS: `ru_maxrss`. Web: the size of the wasm heap (it never shrinks). |
 | `drawCalls`, `entities` | Maximum over the run. |
-| `triangles`, `lights`, `textureMB` | What the renderer drew: triangles of the main pass, the lights (3D lights of the main pass plus Light2D lights, which a frame keeps at most 256 of, the ones in view first: see "2D lights"), and GPU texture memory in MB. Maximum over the run (`lights` is the largest `lights + lights2d` of a frame); 0 without a renderer. Otherwise the same numbers as `game.renderStats()` in a test. |
+| `triangles`, `lights`, `textureMB` | What the renderer drew: triangles of the main pass, the lights (3D lights of the main pass plus Light2D lights, which a frame keeps at most 256 of, the ones in view first: see "2D lights"), and texture memory in MB (on the GPU, plus the CPU copies kept for decals). Maximum over the run (`lights` is the largest `lights + lights2d` of a frame); 0 without a renderer. Otherwise the same numbers as `game.renderStats()` in a test. |
 | `startupMs` | CPU milliseconds from the moment the engine starts reading the game's files to the end of its first frame (scenes, scripts, textures, shader programs). The CPU time of the process, so a busy machine moves it less than the clock; the window and the first presented frame are not in it. See "Startup". |
 | `graphics` | The GPU used, `none` when there is no renderer (then `drawCalls` is 0). |
 
@@ -163,7 +163,7 @@ All three work on the project they run in (`--project DIR`) and are also MCP too
   `perf.check` takes the same object as its `budgets` argument (its keys win over the file's). A typo in a key is an
   error with a "did you mean". The failure names the cap: `maxTriangles 26 > budget 25`.
 - **`perf.startup`: the start-up budget.** `maxStartupMs` is the most CPU milliseconds the game may take from reading its
-  files to its first frame (`startupMs` of the sample). The templates (`2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`) ship a
+  files to its first frame (`startupMs` of the sample). The templates (`2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`, `diorama`) ship a
   `perf.json` with `"maxStartupMs": 5000`: about a hundred times what they cost on a developer machine, so only a game that
   became slow trips it, never a busy CI machine. It is a time, so it fails when `CI` is set and warns elsewhere (see above);
   the message says what to do ("Startup").

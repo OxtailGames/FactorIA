@@ -52,6 +52,7 @@
 #include "fa/mcp/http_server.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
+#include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/light_probes.h"
@@ -74,6 +75,7 @@
 #include "terrain_ui.h"
 #include "table_ui.h"
 #include "fx_preview.h"
+#include "time_of_day_preview.h"
 #include "timeline_ui.h"
 #include "dialogue_ui.h"
 #include "viewport_view.h"
@@ -210,6 +212,18 @@ std::vector<PickOutline> pick_outlines(const World& w, Entity e, const PickBound
 Vec2 pick_origin(const World& w, Entity e, const PickBounds& b, Vec2 designSize);
 // `point` is world xy for world-space entities and a design pixel for screen-space ones. On a hit, *layerOut gets the layer.
 bool pick_hit(const World& w, Entity e, const PickBounds& b, Vec2 point, Vec2 designSize, int* layerOut = nullptr);
+
+// M109: a Sprite with a Billboard is a quad in the 3D scene, turned toward the camera that draws it, so in a perspective view it is picked and
+// outlined by that quad, not by the 2D footprint. `view` is the drawing camera (billboard_view_of). False when the entity has no
+// world-space Billboard sprite the renderer would draw. The corners are bottom-left, bottom-right, top-right, top-left, as the renderer
+// places them (fa/render/billboard.h).
+BillboardView billboard_view_of(const World& w, Entity camera);
+bool billboard_quad(const World& w, Entity e, const VisualMeasure& measure, const BillboardView& view,
+                    std::array<Vec3, 4>& corners);
+// True when every corner is in front of the camera at `eye` looking along `forward` (a corner at or behind it has no screen point).
+bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward);
+// The ray's distance to the quad (both sides hit); false for a miss.
+bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
 
 class Editor {
 public:
@@ -919,6 +933,28 @@ public:
                              std::string* error = nullptr);
     bool scene_settings_reset(const std::string& field, std::string* error = nullptr);
     bool showSceneSettings_ = false;
+    // The "Time of day" section of that panel (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
+    // toggle and "Set as start time", for a scene with a TimeOfDay. Previewing poses the sun, moon, sky, ambient light, fog and 2D tint
+    // of the world WITHOUT marking the scene changed; tod_unpose() puts the authored values back (before a save, a scene edit, an
+    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, closing the
+    // section or the panel, another project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
+    struct TimeOfDayUi {
+        bool active = false;  // a preview is on (the world holds the pose, or tod_unpose() took it away for a moment)
+        bool play = false;    // "play the day": the hour advances every frame
+        bool dirtyPose = false;        // the pose must be written again
+        double hour = 12.0;            // the previewed hour
+        float speed = 1.0f;            // game hours per real second while playing
+        std::uint64_t generation = 0;  // World::scene_generation() the preview started in: another scene ends it
+    };
+    void draw_time_of_day_section();
+    bool
+    tod_preview(double hour,
+                std::string* error = nullptr);  // starts or moves the preview (Edit mode, a TimeOfDay in the scene)
+    void tod_unpose();                          // puts the authored values back for a moment (the preview goes on)
+    void tod_close();                           // ends the preview: authored values back, no playing
+    bool tod_set_start_time(std::string* error = nullptr);  // TimeOfDay.time = the previewed hour, one undo step
+    TimeOfDayUi todUi_;
+    TimeOfDayPreview todPreview_;
 
     // Graphics settings window (graphics_settings_panel.cpp; View > Graphics): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
@@ -1235,7 +1271,7 @@ public:
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
-    // Project trust (trust_dialog.cpp, docs/EDITOR.md "Project trust"): the modal "This project wants to run code on your computer".
+    // Project trust (trust_dialog.cpp, docs/editor/EDITOR_SETUP.md "Project trust"): the modal "This project wants to run code on your computer".
     // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
     // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
     // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
@@ -1281,7 +1317,7 @@ public:
     bool trustAsked_ =
         false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
     std::string trustError_;  // a grant or forget that failed, shown in the window
-    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/EDITOR.md "Project trust"): the engine starts
+    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/editor/EDITOR_SETUP.md "Project trust"): the engine starts
     // inside boot(), before the check that hashes the project can answer (it runs on a worker thread, and a UI thread never
     // hashes a project), and project code must not run while that is pending. So boot() gives the engine a projectTrusted
     // that answers false (no plugin opens, no wide tool or test runs; trustToolsAskedEarly_), unless this editor already

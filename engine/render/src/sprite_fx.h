@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "fa/scene/components.h"
+#include "fa/scene/wind.h"
 
 namespace fa::render {
 
@@ -85,6 +86,16 @@ struct SpriteFxFrame {
     bool reduceMotion =
         false;  // the game feel's reduce motion: glitch is off, the clocks of the other moving effects stand at 0
 };
+
+// The scene's wind on a SpriteFx (M109.4): the lean and the sway `fx` has, plus what SceneSettings.wind adds at `position` (world units of the
+// entity's origin; the 2D wind: x and y). Returns `&fx` when nothing changes (sceneWind 0, no wind), else `storage` holding a copy of `fx`
+// with windLean moved by kSpriteFxWindLeanPerMetre pixels and windStrength by kSpriteFxWindSwayPerMetre pixels for every m/s of wind
+// (the sway is the speed, whichever way it blows; the lean has the sign of the wind's x), clamped to kSpriteFxMaxPixels. With reduce motion
+// the lean takes the steady wind: gusts are motion.
+constexpr float kSpriteFxWindLeanPerMetre = 0.5f;
+constexpr float kSpriteFxWindSwayPerMetre = 0.25f;
+const SpriteFx* sprite_fx_in_wind(const SpriteFx& fx, const WindField& wind, Vec3 position, bool reduceMotion,
+                                  SpriteFx& storage);
 
 // The kFx* bits of the effects `fx` has active (0 = it draws nothing: no row, no margin).
 int sprite_fx_mask(const SpriteFx& fx, bool reduceMotion = false);

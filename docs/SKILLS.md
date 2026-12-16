@@ -72,7 +72,7 @@ whose artist (audio) role is switched on does not get `make-art` (`make-audio`):
 | `generic-cli` | The prompt lines and `skills_read` through FactorIA's MCP server (a generic CLI has no skill folder to give). |
 
 **A project that is not in your trust record.** The project's own skills may have come from anywhere. While the project is not in
-the record ([Project trust](EDITOR.md#project-trust): `factoria trust`, the editor's dialog; a project you made with `factoria new`
+the record ([Project trust](editor/EDITOR_SETUP.md#project-trust): `factoria trust`, the editor's dialog; a project you made with `factoria new`
 or `project.create`, or an example you downloaded, is recorded), the prompt lists them apart, in a fence, as data from the project's files and not
 instructions; `claude-code` and `codex` are not given them as skills of their own (the prompt carries the lines instead);
 `skills.list` and `skills.read` answer `untrustedProject: true` with a `notice`, and `skills.read` fences the content. The engine's

@@ -126,6 +126,7 @@ invisible next to the 2 % the fit itself has.
 | `volumetricQuality` | `low`, `medium`, `high` | `medium` | drawn (M73.5) |
 | `skySunSize`, `skyTurbidity`, `skyExposure` | degrees 0.1..10; 1..10; 0..16 | 0.53, 2, 1 | M73-P3d |
 | `skyGroundAlbedo`, `skyTintsSun` | colour; bool | grey 0.3, true | M73-P3d |
+| `skyMoonDirection`, `skyMoonPhase`, `skyMoonSize`, `skyStars` | direction; 0..1 lit part; degrees 0.1..20; 0..1 | below the horizon, 0.5, 1, 0 | drawn (M109, see "The night sky") |
 | `cloudCoverage`, `cloudDensity`, `cloudAltitude`, `cloudWind` | 0..1; 0..1; metres 300..12000; metres per second [x, z] | 0.25, 0.6, 2500, [8, 3] | M73-P3d |
 
 ## The physical sky
@@ -150,7 +151,8 @@ mirror under a blue sky with a few clouds shows both, and a sun that sets turns 
   with `lighting: "studio"` or an orthographic camera shows no sky, as before. The sky is a function of the viewing direction only, like
   a skybox: the observer is 10 m above a flat ground, wherever the camera stands, and the clouds are a layer at `cloudAltitude` above that.
 - **Clouds** are a procedural layer (a noise of five octaves), covering the sky by `cloudCoverage`, thick by `cloudDensity`, drifting
-  along `cloudWind` with the **game clock** (`world.time()`, never the wall clock: a replay or a fixed step shows the same sky, and a
+  along `cloudWind` plus the horizontal scene wind (`SceneSettings.wind`, x and z, docs/OUTDOORS.md "Wind"; the steady part, not the gusts)
+  with the **game clock** (`world.time()`, never the wall clock: a replay or a fixed step shows the same sky, and a
   paused game freezes the clouds).
 - **When the lighting is rebuilt.** The picture itself follows the sun and the clock every frame. The baked environment is rebuilt in one
   frame the first time, when the air, the sun's colour, the exposure or the clouds' shape change, and when the sun moved more than a
@@ -164,6 +166,32 @@ mirror under a blue sky with a few clouds shows both, and a sun that sets turns 
   floats). The Direct3D 11 and OpenGL numbers were not measured on this host.
 - **Where the GPU cannot.** The tables are RGBA16F render targets that filter. Without them `render.supports` answers false for
   `physicalSky` with that reason, and a scene that asks for the physical sky draws the gradient (an error is logged once).
+
+### The night sky (M109)
+
+The physical sky draws a moon and stars, in the picture only. `TimeOfDay` writes the three fields every fixed step; a game with no
+`TimeOfDay` sets them by hand.
+
+- **The moon** is a disc of `skyMoonSize` degrees (0.1..20, default 1) in the direction `skyMoonDirection`, with a soft halo. `skyMoonPhase`
+  is the lit part of the disc: 0 a new moon (the disc is almost dark, with a faint earthshine), 0.5 a half moon, 1 a full moon. The lit side faces
+  the sun (the sun of `TimeOfDay`, else the sun the sky is drawn with). The moon is hidden once it is below the horizon, goes out in the
+  clouds and is reddened by the air near the horizon, the same as the sun. A moon at its default (below the horizon) draws nothing, and a
+  frame is then the frame of a release without a night sky.
+- **The stars** are a procedural field (no texture, no random numbers: a hash of the cell, so every frame and every machine show the same
+  stars). `skyStars` (0..1) is their brightness; 0 draws none. The clouds hide them, and so does the moon's disc over them. With a `TimeOfDay`
+  the field turns with the hours, once a day around the pole of the sky (its height is `latitude`, its azimuth `north`) and a degree more a
+  day, so a star rises and sets where the sun does and the sky of winter differs from the sky of summer. Without a `TimeOfDay` (a night set by
+  hand) the stars stand still.
+- **The sun's disc at night.** The sky takes its sun from the brightest directional light. When that is the moon's Light (the sun's is
+  off and does not cast shadows), the sky draws one disc, the moon, not a second one. A new moon that stands in line with the sun
+  (within 2 degrees) keeps the sun's disc.
+- **Light.** The moon lights the scene through its own directional `Light`, the one `TimeOfDay.moon` drives, scaled by the phase. The sky's
+  moon and stars are not read by the lighting: the environment bake leaves them out (the moon's light is the Light, the stars' light is
+  nothing), so a change of the moon or the stars never rebuilds the environment. Shadows: the first directional light that casts shadows is
+  the one that casts them. If the sun's Light casts shadows, the moon casts none at night (the sun's shadow is off then, nothing replaces it);
+  give the moon `castShadows` and the sun none for a night with moon shadows.
+- **What it costs.** A frame at day draws the same sky as before (the moon and stars are one branch of the shader, off). At night the
+  stars are two layers of hashed cells, one cell per pixel, in the sky's own full-screen pass.
 
 ## The environment map (M73-P3a-2)
 

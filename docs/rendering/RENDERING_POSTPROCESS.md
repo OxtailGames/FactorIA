@@ -111,6 +111,17 @@ both off there is no pass and no prepass for them: the picture is the one withou
   view depth, moved toward it each frame by `1 - exp(-depthOfFieldFocusSpeed * dt)` of the way (engine clock: the same frames give the
   same focus on every machine). The focus is state of the renderer, one per camera; the first frame, a camera that did not draw the frame
   before, no target, a destroyed target or one behind the camera use `depthOfFieldFocusDistance` at once.
+  **Tilt-shift (`depthOfFieldMode: "tiltShift"`, the miniature or diorama look).** The circle of confusion comes from where the pixel is
+  on the screen, not from its depth: 0 inside a band, growing smoothly to `depthOfFieldFarBlur` (design pixels times the render scale)
+  over `depthOfFieldTiltFalloff`. The band is centred `depthOfFieldTiltCenter` of the way down the screen (0 top, 1 bottom, the middle of
+  the width), `depthOfFieldTiltBand` is half its height, and `depthOfFieldTiltAngle` turns it (degrees, clockwise; 90 is a vertical
+  band). Every distance is a share of the screen height, so the band has the same shape on every aspect ratio. This mode reads no depth:
+  it asks for no prepass, so it blurs 2D scenes, frames with no 3D mesh and sprites and the sky like the rest of the picture (it still
+  needs the graphics preset to allow `depthOfField` and the 3D post effects of the player). The focus fields (`depthOfFieldFocusDistance`,
+  `depthOfFieldFocusRange`, `depthOfFieldTarget`, `depthOfFieldFocusSpeed`) and `depthOfFieldNearBlur` are not used in it; it runs the same
+  three passes, and the blur is a "far" one, so the sharp band never takes colour from the blurred rows. Volumes blend the numbers
+  (centre, band, angle, falloff) and switch the mode at half strength. A typical diorama: `{"depthOfFieldEnabled": true,
+  "depthOfFieldMode": "tiltShift", "depthOfFieldTiltCenter": 0.55, "depthOfFieldTiltBand": 0.12, "depthOfFieldFarBlur": 10}`.
 - **`motionBlur`, `motionBlurMode`.** A pixel's velocity is the screen distance between its point now and in the frame before; the
   picture is smeared along it over `motionBlurIntensity` of it (the shutter, 0 to 1). `motionBlurMode` chooses where the velocity comes from:
   - **`"object"` (the default).** The velocity image of the depth prepass (RG16F, `uvPrev - uvCurr`, unjittered; the pass that writes it is described in the repository's docs/design/ARCHITECTURE_RENDERING_TEMPORAL.md

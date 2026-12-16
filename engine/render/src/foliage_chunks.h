@@ -76,4 +76,15 @@ Mat4 foliage_local_matrix(const FoliagePacked& p);
 // per second. The phase follows the position, so neighbours swing as one wave and a field is not in step.
 void foliage_sway(float strength, float frequency, float time, float x, float z, float& dx, float& dz);
 
+// What the scene's wind adds to the sway of an instance (M109.4): `windX` and `windZ` are the wind at the instance in metres per second
+// (SceneSettings.wind with its gusts, already scaled by Foliage.sceneWind). The top leans along the wind by kFoliageWindLeanPerMetre metres
+// for every m/s (at most kFoliageWindLeanMax) and flutters along it by a third of that lean, swinging `frequency` times a second with the
+// phase of foliage_sway. Writes dx and dz in metres (world x and z). Zero wind gives exactly zero.
+constexpr float kFoliageWindLeanPerMetre = 0.04f;
+constexpr float kFoliageWindLeanMax = 3.0f;
+constexpr float kFoliageWindFlutter = 1.0f / 3.0f;
+void foliage_wind_sway(float windX, float windZ, float frequency, float time, float x, float z, float& dx, float& dz);
+// The farthest the scene wind can move the top of an instance when the wind is at most `speed` m/s (for the chunk bounds).
+float foliage_wind_reach(float speed);
+
 }  // namespace fa::render

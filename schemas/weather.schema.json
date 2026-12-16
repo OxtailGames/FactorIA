@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/weather.schema.json",
+  "title": "FactorIA weather state (*.weather.json)",
+  "description": "A weather STATE of your own: a set of targets the Weather component blends to (Weather.state, or a schedule / pool entry, takes the file's project path). Every key is optional; a key that is absent leaves the scene's value alone. Unknown keys are refused. The built-in states clear, cloudy, rain, storm, snow, fog and sandstorm need no file: weather.create writes one of them as a starting point. Errors name the file and the JSON pointer; project.validate lists them all. docs/OUTDOORS.md, \"Weather\", explains the format.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "File format version. Always 1 (it may be left out)."
+    },
+    "cloudCoverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Target cloud cover; replaces SceneSettings.cloudCoverage while the state is in force. 0 = clear sky, 1 = overcast."
+    },
+    "cloudDensity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Target cloud density; replaces SceneSettings.cloudDensity."
+    },
+    "fogDensity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "description": "Fog density ADDED to the scene's own SceneSettings.fogDensity (rain adds a mist, it never thins a fog the scene has). Default 0."
+    },
+    "fogColor": {
+      "description": "Fog colour; replaces SceneSettings.fogColor (the alpha stays). [r, g, b] from 0 to 1 (or 0 to 255 when a channel is above 1), a text such as \"#8090a0\" or a colour name such as \"gray\", or an object {\"r\", \"g\", \"b\"}.",
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 4,
+          "items": {
+            "type": "number"
+          },
+          "description": "[r, g, b] (or [r, g, b, a]) from 0 to 1, or from 0 to 255 when any channel is above 1."
+        },
+        {
+          "type": "string",
+          "description": "A colour text: \"#rrggbb\", \"#rrggbbaa\" or a colour name such as \"gray\"."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "r": {
+              "type": "number"
+            },
+            "g": {
+              "type": "number"
+            },
+            "b": {
+              "type": "number"
+            },
+            "a": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{\"r\": 0.5, \"g\": 0.5, \"b\": 0.6}: a channel left out is 0 (the alpha, 1)."
+        }
+      ]
+    },
+    "wind": {
+      "description": "Wind vector in metres per second; replaces SceneSettings.wind. [x, y, z] or {\"x\", \"y\", \"z\"}. Use windSpeed to keep the scene's direction.",
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "[x, y, z] (a missing z is 0)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{\"x\": 6, \"y\": 0, \"z\": 2}: an axis left out is 0."
+        }
+      ]
+    },
+    "windSpeed": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000,
+      "description": "Wind speed in metres per second. Keeps the direction of the scene's wind (+X when it is calm). Ignored for the speed when `wind` is given."
+    },
+    "windGust": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Gust strength; replaces SceneSettings.windGust."
+    },
+    "precipitation": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "How much falls, 0..1 (read by the rain and snow particles). Default 0. With a precipitation and no precipitationKind the kind is rain."
+    },
+    "precipitationKind": {
+      "enum": [
+        "none",
+        "rain",
+        "snow",
+        "dust"
+      ],
+      "description": "What falls: none, rain, snow or dust. Default none (rain when precipitation is above 0 and this is left out)."
+    },
+    "wetness": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "TARGET of the wet-surface level; the level moves toward it at the Weather's wetnessRise / wetnessFall rates, it does not jump. Default 0."
+    },
+    "snowCover": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "TARGET of the snow cover level (Weather.snowRise / snowFall). Default 0."
+    },
+    "puddles": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "TARGET of the puddle level (Weather.puddleRise / puddleFall). Default 0."
+    },
+    "lightning": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 120,
+      "description": "Lightning flashes per minute while the state is in force. Default 0."
+    },
+    "sunDim": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "How much the sun and the moon are dimmed: their Light.intensity is multiplied by (1 - sunDim) and the ambient light by (1 - 0.4 * sunDim). Default 0."
+    },
+    "exposure": {
+      "type": "number",
+      "minimum": -4,
+      "maximum": 4,
+      "description": "Stops added to SceneSettings.skyExposure (negative = darker sky). Default 0."
+    },
+    "ambience": {
+      "type": "string",
+      "description": "Project path of an audio clip (an asset of type audio, .wav .ogg .mp3 .qoa) that loops while the state is in force, e.g. \"assets/audio/rain_loop.ogg\". project.validate checks that the file exists."
+    },
+    "ambienceVolume": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Loudness of the ambience clip, 0..1 (1 = the clip as it is). Only meaningful with `ambience`."
+    },
+    "thunder": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "description": "Project path of an audio clip played at a lightning flash."
+      },
+      "description": "Audio clips (project paths) one of which is played at each lightning flash. Only used when `lightning` is above 0. project.validate checks that every file exists."
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "cloudCoverage": 0.9,
+      "cloudDensity": 0.8,
+      "fogDensity": 0.01,
+      "fogColor": [
+        0.5,
+        0.5,
+        0.6
+      ],
+      "windSpeed": 8,
+      "windGust": 0.4,
+      "sunDim": 0.6,
+      "exposure": -0.2,
+      "precipitation": 0.6,
+      "precipitationKind": "rain",
+      "wetness": 0.9,
+      "snowCover": 0,
+      "puddles": 0.6,
+      "lightning": 3
+    }
+  ]
+}

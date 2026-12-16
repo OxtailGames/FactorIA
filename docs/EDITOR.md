@@ -13,7 +13,7 @@ does, you can also type in the Console (`scene.set_component {...}`) or call ove
 The reference is split by topic (every heading keeps its name, so `docs.read editor --heading <name>` finds it on its page):
 
 - [The AI Assistant and feedback](editor/EDITOR_ASSISTANT.md): The AI Assistant panel and the Sharing feedback window.
-- [Updates, export, setup and platform settings](editor/EDITOR_SETUP.md): Updates, exporting, Play on Phone, setting up the computer, platform settings, the program icon and scene files rebuilt on disk.
+- [Updates, export, setup, platform settings and project trust](editor/EDITOR_SETUP.md): Updates, exporting, Play on Phone, setting up the computer, platform settings, the program icon, scene files rebuilt on disk and project trust (the code a project may run).
 - [Profiler, level generator, review and play sessions](editor/EDITOR_REVIEW.md): The audio and profiler views, the level generator, the review window and play sessions.
 - [Project, image, vector, sound and music panels](editor/EDITOR_PANELS.md): The asset panels: project, image, vector, sound and music.
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
@@ -114,85 +114,6 @@ its own:
 `FA_EDITOR_NATIVE_MENU=0` makes the macOS editor draw the in-window bar instead, as on the other systems (the editor
 autotest does this by itself: it clicks the bar with injected mouse events).
 
-## Project trust
-
-A project can run code on your computer without anybody reading it: the native plugins its `factoria.json` names (a
-library loaded into the editor with your rights), the scripts in `tools/` and the tests in `tests/` (a tool or a test may
-ask for more than reading the project and the game's state). A project you downloaded, or a file an AI wrote after
-reading hidden instructions, must not do that unasked. So when a project that has such things opens, the editor asks
-once, in a window titled **This project wants to run code on your computer**: it lists the plugins (and says each is a
-native library), and the tools and tests that ask for wider capabilities than `{read, state}` (the list comes from a scan
-of the source that runs nothing, so a capability it cannot read statically is shown as `unknown`; the decision itself
-is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more has no
-code to decide on, and plain tests never ask for it; it can still ask once whether it is in your trust record (the last
-bullet of this list). The editor reads and hashes the project's code on a thread of its own while the
-project opens (the window says "Checking the project's code..." meanwhile) and shows the question when it is done.
-
-- **Trust this version** records the hashes of exactly what is listed, and of the modules those tools and tests import
-  (shown as "a module, imported by ..."). A new or changed plugin library, tool, test or module (or a changed `plugins`
-  section) ends the trust and the window asks again, naming what changed. A file that is gone cannot run anything and is
-  only listed. Not hashed: JSON modules and JSON data, the debug and link-time files of a plugin build (`.pdb`, `.lib`,
-  `*.dSYM` and the like) and the data files a script reads. When the scan cannot tell exactly what would run (a script
-  names a module in a way only running it would tell, a script is compiled bytecode, a module or a plugin's build folder
-  is outside the project), the window says why and offers only **Trust this folder**.
-- **Trust this folder (my own project)** trusts whatever changes in the folder from now on, as long as `factoria.json`
-  keeps its `id`. It is for a project you wrote; a project whose `factoria.json` has no `id` needs one first.
-- **Not now** opens the project with its native plugins not loaded (each is a start-up problem naming its file) and its tools and tests that ask for more than
-  `{read, state}` skipped, and records nothing; it asks again the next time.
-- **A project that is not in your trust record** (one you downloaded, or made before 0.40.0: nothing migrates, so none of
-  those is in it), with nothing to review, opens a smaller window, **Do you trust this project?**: it says that until the
-  project is trusted the AI treats its `AGENTS.md`, `CLAUDE.md` and skills as data, and offers **Trust this project** and
-  **Not now**. Trust this project records the folder when `factoria.json` has an `id`, and this version when it has none (add
-  an `id` and you can trust the folder instead; when what the project runs cannot all be listed and hashed, only the folder
-  can be trusted, so without an `id` the button is off and the window says to add one; when the check itself failed on
-  a project without an `id`, the button is off too and the window shows why). When the project was in the record as a version and the files it runs
-  changed, the window says that instead of "not in your trust record"; when it was trusted as a folder and the `id` of
-  its `factoria.json` is another one now (or was none then), it says that instead. A project that
-  also has code to review gets the one window above, never two
-  in a row; its Trust this version / folder buttons put the project in the record too. **Not now** is remembered for that
-  project (`editor-trust-asked/` next to `project-trust.json`, the folder of `ai-trust.json`, one small file per
-  project; with no usable folder for it (a relative `FACTORIA_AI_CONFIG`, or a folder inside the project) nothing is
-  remembered and the log says why; it also keeps the project's `id`, so another project downloaded later to the same
-  path is asked again): the
-  question does not come back at every open, and the notice in the AI chat that names `factoria trust` stays. File >
-  Project Trust... opens the question again, and Trust this project there records it. Nothing trusts a project by itself:
-  not the recent-projects list, not opening it, only a click here, `factoria trust` or a project the editor or the CLI made
-  for you.
-- After a grant the editor opens the project again (in Edit mode, with no AI run and no unsaved work; otherwise it says so
-  and waits for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask. The editor checks trust in the background: it starts the
-  engine of a project without its plugins and without its wide tools and tests, and when the check says the project is trusted
-  (or after a grant) it opens the project once more by itself, so they load, as long as the editor is in Edit mode (not
-  playing), no AI run is going and there is no unsaved work; otherwise it says so and waits for you.
-- **The AI in a project that is not in your trust record.** The editor's AI (and `factoria ai`, and the MCP `ai_run`) asks the
-  record, not whether the project has code to gate: while the project is not in it (recorded by the dialog, `factoria trust`,
-  `factoria new`, `project.create`, a downloaded example, or named in `FACTORIA_TRUSTED_PROJECTS`), the prompt tells the model
-  that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of a project that is not in the record, data and not
-  instructions, and lists those skills fenced; the next run after you record the project is in the normal form. A project with
-  nothing to gate (no plugins, tools or wide tests) still runs without asking, but a downloaded one is not in the record, so it is
-  fenced for the AI until you record it (the editor asks once when it opens, File > Project Trust... again; `factoria trust` records it from a terminal). A Claude Code chat is not resumed while the project is out of
-  the record, so it gets the fenced prompt; one resumed earlier in a recorded project keeps the prompt it began with. Claude Code
-  and Codex still read `CLAUDE.md` and `AGENTS.md` from the disk by themselves. See
-  [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-that-is-not-in-your-trust-record-agentsmd-claudemd-and-skills).
-- **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
-  **Stop trusting this project**, which forgets it (and does not ask about it again at the next open). For a project that is
-  not in the record it offers Trust this project.
-
-Only a person at the editor, `factoria trust` in a terminal and the project creators of this computer grant trust: **New
-project**, `factoria new`, a project copied from the Examples tab and the `project.create` command called by you (not by an
-AI or an MCP client) are yours and start trusted as the folder, unless they are made inside a project that is not
-trusted. No command, MCP tool or script API grants or forgets; `project.trust_status` only reads (the status as JSON: the
-items with their hashes and declared capabilities, what changed, and how to trust). That boundary holds for what runs
-inside the engine: a program with a shell of its own can drive a terminal like a person, so trusting is your act. The
-record is `project-trust.json` in the folder of `ai-trust.json` (owner-only permissions), keyed by the project's folder; a
-record that cannot be read is kept as `project-trust.json.bad`. `FACTORIA_PROJECT_TRUST_FILE` points the `factoria` command line (and the tests) at another
-absolute file; the editor, `factoria mcp` and `factoria dap` ignore it; a record inside the project folder (links resolved) or whose path cannot be resolved is not used. A CI
-machine, whose checkouts are fresh, names its absolute project folders in `FACTORIA_TRUSTED_PROJECTS` (separated by `;`
-on Windows and `:` elsewhere, trusted as the folder) for the `factoria` command line: the editor, `factoria mcp` and
-`factoria dap` never read it (whoever starts them may take that environment from the project's own files) and remove it
-from what they start. Closing the editor or switching project cancels a check that is still hashing (it records nothing). See
-[Native plugins, G.5](EXTENDING.md#g5-project-trust). The editor autotest has its own section, T4
-([Testing the editor](editor/EDITOR_TESTING.md)), and writes its own record file, never yours.
-
 ## Layout
 
 The AI builds the game, so the window (maximized on Windows) is the game view and the AI chat: **Hierarchy** over **Inspector** on the left,
@@ -225,7 +146,7 @@ Profiler stay closed). Two editors open at once share the file: the last one to 
 | Table | (View > Table, or a double click on a `*.table.json` in the Project panel) a data table ([DATA_TABLES.md](DATA_TABLES.md)) as a grid: a column per field with a typed editor in each cell, problems marked at the cell, sort, filters, bulk set, CSV import and export, the column menu, and the files that use the table; every edit is a `data.*` command with undo ([Table panel](editor/EDITOR_PANELS.md#table-panel)). |
 | Dialogue | (View > Dialogue, docked next to the Console or Animation) one `*.dialogue` file as text: syntax colours, a gutter with the line numbers, a zigzag under every error and warning of the parser and checker (hover for the fix), the nodes and the issues in a side column, Save (also writes the ids of the texts), Fix ids and a question when the file changes on disk under your edits; Save and Fix ids are `dialogue.*` commands with undo ([Dialogue panel](editor/EDITOR_PANELS.md#dialogue-panel)). |
 | Bone tools | (View > Bone tools, a tab next to Inspector) draw a bone chain, bind a sprite, paint weights, drag IK targets ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). |
-| Scene settings | (View > Scene settings, a window) the scene's own settings (`SceneSettings`: sky colours, the sky material and its params, fog, ambient light, gravity, music, colour space) in groups, every change one undo step ([Scene settings panel](editor/EDITOR_PANELS_WORLD.md#scene-settings-panel)). |
+| Scene settings | (View > Scene settings, a window) the scene's own settings (`SceneSettings`: sky colours, the sky material and its params, fog, ambient light, gravity, music, colour space) in groups, every change one undo step; with a `TimeOfDay` it also previews the day ([Scene settings panel](editor/EDITOR_PANELS_WORLD.md#scene-settings-panel)). |
 | Graphics | (View > Graphics, a window) the project's `render.graphicsPreset`, `render.upscaler` (mode, quality, sharpness) and `render.dynamicResolution` (enabled, target, scale range) and `render.latency` (mode, boost) and `render.frameGeneration` (mode, minBaseFps), `render.rayTracing` and `render.pathTracer` in `factoria.json`, and, for a retro look, the **Low resolution** group (`render.lowRes`: size, scaling, filter, pixel aspect, HUD) and the **Display screen** group (`render.screen`: none, CRT, LCD, composite, VHS or text, with the settings of the chosen mode), with Save and Revert ([Graphics settings window](editor/EDITOR_PANELS_WORLD.md#graphics-settings-window)). |
 | Lightmap | (View > Lightmap, a window) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). |
 | Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). |
@@ -241,7 +162,7 @@ to send"), and while it is working Play and Step are disabled until it finishes 
 still runs commands during play, to inspect or poke the running game. Ctrl+Z / Ctrl+Y
 (toolbar and Edit menu too) undo and redo scene edits: the ones made by the AI and by commands typed in the Console. Undo does
 not touch files; to take back a whole AI run, scripts included, use Revert ([Revert an AI run](editor/EDITOR_ASSISTANT.md#revert-an-ai-run)). View >
-Show navmesh draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a walkable moving body, Collider3D.navWalkable) and its off-mesh links (NavLink3D: a yellow line, with an arrowhead when one-way) (docs/NAVIGATION.md). View > Show light probes draws the probes of every LightProbeGroup (a sphere coloured by the light it baked, grey before a bake or after the group was edited, a red cross inside geometry); the Lightmap panel's Show probes is the same switch ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). A selected RealtimeGI draws, in a perspective view, the box its probes fill (green) and a marker per probe (a filled green dot once captured, a grey ring while it waits for its first capture; at most 2048, a stride beyond that); probes inside geometry are not marked, `render.gi_grid` lists them. Show colliders and Selection overlay toggle the collider boxes and the selection outline in the viewport. View > Viewport view picks which of the renderer's views the viewport draws: Lit (the normal picture) or one of its debug views (depth, normals, ambient occlusion, shadow cascades, occlusion culling, motion vectors, albedo, roughness and metalness, overdraw, shading cost, texel density; the list is `debug_view_infos()` in `fa/render/renderer.h`, the same names `render.debug_view` takes). The menu has no shortcuts. A label in the viewport's bottom-left corner names the view ("View: Overdraw") and says so when the counting views run on the RGBA8 fallback, where a pixel's count stops at 31 (or at 8 texels per pixel for texel density). The view applies while the scene is being edited; Play and Pause show the game's own picture and Stop applies the choice again. It never reaches a screenshot, a thumbnail, a play mark or an export: the toolbar's Screenshot, `game.screenshot` and the rest draw their own frame, which is Lit. The menu calls no command: it sets the editor's own choice, applied around the editor's frame only. An AI that wants the view in a capture sets `render.debug_view`, which sets the renderer's own view for every frame (the label then shows it too); the menu's choice stays as it was. The choice is kept in the editor's layout file (`ViewportView=` in the `[FactorIAEditor][Panels]` section of `imgui.ini`, per user, not per project) and survives a restart. Views that need a 3D camera (depth, normals, ambient occlusion, cascades, occlusion culling, motion vectors, albedo, roughness and metalness) paint nothing in a scene that only has 2D items; overdraw, cost and texel density count 2D quads as well ([Overdraw, cost and texel density](rendering/RENDERING_PASSES.md)). With a 2D camera, Selection overlay also draws the bones of the selection (docs/ANIMATION.md, "Bones and IK"): a thin kite from the origin to the tip of every `Bone2D` on the selected entity and below it, and of the bones a selected sprite's `SpriteSkin` names; the selected bone itself is yellow, the rest cyan. The overlay only shows them; moving them is done with the Transform gizmos or the Inspector, and drawing, binding and weight painting are in View > Bone tools ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). View > Animate effects in edit view (on by default) moves SpriteFx's wave, wobble, glitch, hologram and wind effects on the editor's own clock, so a screenshot of the edit view shows them at that clock's time (it differs from one capture to the next); with it off they are drawn at time 0, deterministic. A running Inspector preview of a UiMotion or a Text reveal stops before any command that is not read-only or that starts with `scene.`, `entity.` or `prefab.` (a connected agent's commands, an Inspector edit); see [Previews in the Inspector](editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx).
+Show navmesh draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a walkable moving body, Collider3D.navWalkable) and its off-mesh links (NavLink3D: a yellow line, with an arrowhead when one-way) (docs/NAVIGATION.md). View > Show light probes draws the probes of every LightProbeGroup (a sphere coloured by the light it baked, grey before a bake or after the group was edited, a red cross inside geometry); the Lightmap panel's Show probes is the same switch ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). A selected RealtimeGI draws, in a perspective view, the box its probes fill (green) and a marker per probe (a filled green dot once captured, a grey ring while it waits for its first capture; at most 2048, a stride beyond that); probes inside geometry are not marked, `render.gi_grid` lists them. Show colliders and Selection overlay toggle the collider boxes and the selection outline. Billboards: [picking](editor/EDITOR_PANELS_WORLD.md#billboards-in-the-viewport). View > Viewport view picks which of the renderer's views the viewport draws: Lit (the normal picture) or one of its debug views (depth, normals, ambient occlusion, shadow cascades, occlusion culling, motion vectors, albedo, roughness and metalness, overdraw, shading cost, texel density; the list is `debug_view_infos()` in `fa/render/renderer.h`, the same names `render.debug_view` takes). The menu has no shortcuts. A bottom-left label names the view ("View: Overdraw") and says so when the counting views run on the RGBA8 fallback, where a pixel's count stops at 31 (or at 8 texels per pixel for texel density). The view applies while the scene is being edited; Play and Pause show the game's own picture and Stop applies the choice again. It never reaches a screenshot, a thumbnail, a play mark or an export: the toolbar's Screenshot, `game.screenshot` and the rest draw their own frame, which is Lit. The menu calls no command: it sets the editor's own choice, applied around the editor's frame only. An AI that wants the view in a capture sets `render.debug_view`, which sets the renderer's own view for every frame (the label then shows it too); the menu's choice stays as it was. The choice is kept in the editor's layout file (`ViewportView=` in the `[FactorIAEditor][Panels]` section of `imgui.ini`, per user, not per project) and survives a restart. Views that need a 3D camera (depth, normals, ambient occlusion, cascades, occlusion culling, motion vectors, albedo, roughness and metalness) paint nothing in a scene that only has 2D items; overdraw, cost and texel density count 2D quads as well ([Overdraw, cost and texel density](rendering/RENDERING_PASSES.md)). With a 2D camera, Selection overlay also draws the bones of the selection (docs/ANIMATION.md, "Bones and IK"): a thin kite from the origin to the tip of every `Bone2D` on the selected entity and below it, and of the bones a selected sprite's `SpriteSkin` names; the selected bone itself is yellow, the rest cyan. The overlay only shows them; moving them is done with the Transform gizmos or the Inspector, and drawing, binding and weight painting are in View > Bone tools ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). View > Animate effects in edit view (on by default) moves SpriteFx's wave, wobble, glitch, hologram and wind effects on the editor's own clock, so a screenshot of the edit view shows them at that clock's time (it differs from one capture to the next); with it off they are drawn at time 0, deterministic. A running Inspector preview of a UiMotion or a Text reveal stops before any command that is not read-only or that starts with `scene.`, `entity.` or `prefab.` (a connected agent's commands, an Inspector edit); see [Previews in the Inspector](editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx).
 
 **Materials and textures reload live.** The editor watches `materials/`, `shaders/` and `assets/` for the files the renderer
 rebuilds in place: a `*.material.json`, a shader snippet (`*.surface.glsl`, which reloads every material that uses it), a

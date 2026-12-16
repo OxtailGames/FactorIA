@@ -290,6 +290,29 @@ struct Builder {
         }
     }
 
+    // The weather states a Weather names (state, schedule and pool entries): an edge of kind "weather" when the text is a file path.
+    void weather_edges(const std::string& from, const Json& w, const std::string& pointer, std::set<std::string>& done,
+                       std::size_t& perFile) {
+        auto one = [&](const std::string& ptr, const Json& v) {
+            if (!v.is_string()) return;
+            const std::string name = v.get<std::string>();
+            if (name.find('/') == std::string::npos && name.find('\\') == std::string::npos &&
+                !ends_with(to_lower(name), ".json"))
+                return;  // a built-in state, not a file
+            done.insert(ptr);
+            reference(from, name, "weather", ptr, 0, false, true, perFile);
+        };
+        if (const auto s = w.find("state"); s != w.end()) one(pointer + "/state", *s);
+        for (const char* list : {"schedule", "pool"}) {
+            const auto it = w.find(list);
+            if (it == w.end() || !it->is_array()) continue;
+            for (std::size_t i = 0; i < it->size(); ++i)
+                if ((*it)[i].is_object())
+                    if (const auto s = (*it)[i].find("state"); s != (*it)[i].end())
+                        one(pointer + "/" + list + "/" + std::to_string(i) + "/state", *s);
+        }
+    }
+
     void scene_document(const std::string& from, const Json& j, bool prefab, std::size_t& perFile) {
         std::set<std::string> done;
         auto entity = [&](const std::string& pointer, const Json& e) {
@@ -299,6 +322,8 @@ struct Builder {
             }
             const auto comps = e.find("components");
             if (comps == e.end() || !comps->is_object()) return;
+            if (const auto w = comps->find("Weather"); w != comps->end() && w->is_object())
+                weather_edges(from, *w, pointer + "/components/Weather", done, perFile);
             for (auto it = comps->begin(); it != comps->end(); ++it)
                 tooling_detail::for_each_component_asset(
                     it.key(), it.value(), pointer + "/components/" + pointer_escape(it.key()),
@@ -335,6 +360,8 @@ struct Builder {
     // The edge kind of a JSON document with no special reader.
     static std::string json_kind(const std::string& lower) {
         if (ends_with(lower, ".timeline.json")) return "timeline";
+        if (ends_with(lower, ".daycycle.json")) return "daycycle";
+        if (ends_with(lower, ".weather.json")) return "weather";
         if (ends_with(lower, kTableSuffix)) return "table";
         if (ends_with(lower, ".song.json")) return "song";
         if (ends_with(lower, ".material.json")) return "material";
@@ -696,7 +723,8 @@ bool plain_candidate(const std::string& path) {
     const std::string type = asset_type_of(path);
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
-    return ends_with(lower, ".timeline.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
+    return ends_with(lower, ".timeline.json") || ends_with(lower, ".daycycle.json") ||
+           ends_with(lower, ".weather.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
            ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }

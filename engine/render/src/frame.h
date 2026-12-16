@@ -10,6 +10,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/scene/camera_mask.h"
+#include "fa/scene/precipitation.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/text_fit.h"
 #include "gradient_ramp.h"
@@ -63,6 +64,22 @@ struct Frame {
     float dt = 0;
     float time =
         0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
+    // weather_output(world) of this frame (M109): wetness, snowCover, lightningFlash, puddles, 0..1 each; what fa_weather holds in the shaders (all 0
+    // without a Weather).
+    float weather[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The rain, the snow and the wind of this frame (fa_weather2): rain rate and snow rate (weather_output().precipitation of that kind, 0..1; 0
+    // for the other kind), then the steady wind's x and z in m/s. All 0 without a Weather.
+    float weather2[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The roof map of the weather look (PrecipitationCover::export_window; M109): the height of the roof of each covered cell of the 32 x 32 window
+    // by ring slot (-1e30 = open), and the window's lowest cell. Only while `coverActive`: the shaders keep the wet, the snow and the puddles off
+    // under a roof. The render jobs read it from here, never from the World.
+    bool coverActive = false;
+    int coverOx = 0, coverOz = 0;
+    float cover[kPrecipGridSide * kPrecipGridSide] =
+        {};  // (renderer_draw.cpp static_asserts it is light_clusters.h's kCoverCells)
+    // The world origin the puddles and the ripples are placed by (fa_weather4.xy; mesh_common.glsl fa_weather_origin): the x and z of
+    // World::origin() in whole metres modulo 1280. 0 at the origin (0, 0, 0).
+    float weatherOrigin[2] = {};
     double clock =
         0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and
@@ -116,6 +133,8 @@ struct Frame {
     // Tint components (scene/components.h): set by gather_2d when the scene has at least one, which makes every visual walk its
     // parent chain; false = no visual pays for the feature.
     bool anyTint = false;
+    // SceneSettings.tint2D (set by gather_2d): multiplied into the colour of every world-space visual (inherited_tint). White = none.
+    Color sceneTint2d{1, 1, 1, 1};
     // Some entity flashes now (World::feel(), feel.h): the draw passes then look for the flash of each visual (feel_flash_of).
     bool anyFlash = false;
     // Renderer::capture_world of an entity: only this entity and its descendants are drawn, and the `active` flag of the entity
@@ -131,7 +150,8 @@ struct Frame {
 
 // The product of the Tint colours of `e` and its ancestors (white when there are none). Cheap when the scene has no Tint:
 // the walk happens only if f.anyTint.
-Color inherited_tint(const World& world, const Frame& f, Entity e);
+// `worldSpace` false (screen-space visuals, UI widgets) leaves the scene's own tint (SceneSettings.tint2D) out.
+Color inherited_tint(const World& world, const Frame& f, Entity e, bool worldSpace = true);
 
 // The flash colour of `e` (rgb, alpha = how much of it shows, 0..1): the nearest flash among `e` and its ancestors, so flashing
 // a parent flashes its whole drawn subtree. Null when nothing flashes (a walk only if f.anyFlash).
