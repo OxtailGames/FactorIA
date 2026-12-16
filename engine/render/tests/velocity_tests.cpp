@@ -336,6 +336,58 @@ TEST_CASE("velocity: a mesh moved by a known amount holds uvPrev - uvCurr, a sti
     CHECK(std::fabs(v.at(sx, sy).y) < 5.0e-4f);
 }
 
+TEST_CASE("velocity: a plant with the wind channel holds the motion of its sway (the clock of the frame before), a "
+          "still one none") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    const Entity cam = add_camera(w, {0, 2, 0});
+    Entity bar = make(w, "bar", {0, 0, -8});
+    auto& m = w.add<MeshRenderer>(bar);
+    m.mesh = "assets/wind_bar.gltf";
+    m.color = Color::white();
+    m.unlit = true;
+    m.windStrength = 1.0f;  // a sway of its own, with no scene wind at all
+    m.windFrequency = 1.0f;
+    // Still: no wind strength, no scene wind, no gust: the two frames are the same.
+    m.windStrength = 0.0f;
+    o.frame(w);
+    w.advance_clock(0.2);
+    o.frame(w);
+    (void)matrix_of(o, cam);
+    Vel still = read_vel(o);
+    float stillWorst = 0.0f;
+    int stillDrawn = 0;
+    for (int y = 56; y < 126; y += 2)
+        for (int x = 150; x < 170; ++x) {
+            if (still.none(x, y)) continue;
+            ++stillDrawn;
+            stillWorst = std::max({stillWorst, std::fabs(still.at(x, y).x), std::fabs(still.at(x, y).y)});
+        }
+    CHECK(stillDrawn > 100);
+    CHECK(stillWorst < 5.0e-4f);
+    // Swaying: the top moves between the two frames, the root (weight 0 at the very bottom) hardly does.
+    m.windStrength = 1.0f;
+    w.advance_clock(0.2);
+    o.frame(w);
+    w.advance_clock(0.2);
+    o.frame(w);
+    const Vel v = read_vel(o);
+    float topMax = 0.0f, rootMax = 0.0f;
+    for (int x = 140; x < 180; ++x) {
+        for (int y = 54; y < 62; ++y)
+            if (!v.none(x, y)) topMax = std::max(topMax, std::fabs(v.at(x, y).x));
+        for (int y = 124; y < 128; ++y)
+            if (!v.none(x, y)) rootMax = std::max(rootMax, std::fabs(v.at(x, y).x));
+    }
+    INFO("top " << topMax << " root " << rootMax);
+    CHECK(topMax > 0.004f);  // more than a pixel (1 / 320)
+    CHECK(rootMax < 0.25f * topMax);
+}
+
 TEST_CASE("velocity: the instances of one batch each keep their own previous model") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

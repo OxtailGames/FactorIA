@@ -14,6 +14,8 @@ void surface(in SurfaceInput i, inout Surface s) {}
 // The morph target vertex stages (M108.1): vs_morph, vs_skin_morph and the shadow and prepass ones, in a file of their own so that the
 // template of the materials does not carry them (mesh_morph.glsl says why).
 @include mesh_morph.glsl
+// The wind vertex stages (M111.2b): the shadow and the prepass stages that read the wind channel of a plant (mesh_wind.glsl).
+@include mesh_wind.glsl
 
 @program mesh vs fs
 @program mesh_skin vs_skin fs
@@ -51,6 +53,12 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @program gbuffer_skin prepass_vs_skin gbuffer_fs
 @program gbuffer_morph prepass_vs_morph gbuffer_fs
 @program gbuffer_skin_morph prepass_vs_skin_morph gbuffer_fs
+// The wind of the plants (M111.2b): a part with the wind channel (COLOR_1 of the model) is drawn with these in the shadow maps, the prepass and the
+// G-buffer, where the colour pass's `vs` already applies it (mesh_wind.glsl).
+@program shadow_wind shadow_vs_wind shadow_fs
+@program prepass_wind prepass_vs_wind prepass_fs
+@program prepass_wind_lod prepass_vs_wind prepass_fs_lod
+@program gbuffer_wind prepass_vs_wind gbuffer_fs
 // The debug views overdraw, cost and uvDensity (M88, Renderer::set_debug_view; renderer_draw.cpp, debug_view_pass): the meshes of the camera drawn
 // again into an image of counts, which prepass_view.glsl paints as a heat map. The vertex stage is the prepass's; the programs follow their
 // fragment stage, below.

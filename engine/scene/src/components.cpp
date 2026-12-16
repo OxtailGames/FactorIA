@@ -2874,6 +2874,42 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light "
                "and the reflections. With no Weather in the scene nothing changes. Drawn since M109.")
         .range(0, 1)
+        .field(
+            "windStrength", &MeshRenderer::windStrength,
+            "Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the "
+            "wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk "
+            "weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put "
+            "and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The "
+            "GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors "
+            "alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality "
+            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, "
+            "morphed or lightmapped mesh, one with a material of its own or alphaMode \"clip\", and the path "
+            "tracer and ray tracing, stay still. docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
+        .field("windFrequency", &MeshRenderer::windFrequency,
+               "Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and "
+               "the leaves about 7 times faster. Default 0.5. 0 holds the plant still.")
+        .range(0, 20)
+        .field("sceneWind", &MeshRenderer::sceneWind,
+               "Plants (M111.2b): how much the scene's wind (SceneSettings.wind, with its gusts, read at the plant's "
+               "own place) moves a mesh with the wind channel, 0..4. 1 (default) = the top leans 0.04 m for every m/s "
+               "of wind (at most 3 m) and the branches and leaves follow it; 0 = the plant ignores the scene's wind. "
+               "With no wind in the scene and windStrength 0 nothing moves.")
+        .range(0, 4)
+        .field("branchWind", &MeshRenderer::branchWind,
+               "Plants (M111.2b): how much the branches swing, 0..4 times the default (1): a swing of about a third "
+               "of the plant's own movement, weighted by the branch weight of each vertex and shifted by its phase. "
+               "Drawn only with vegetationQuality full.")
+        .range(0, 4)
+        .field("leafWind", &MeshRenderer::leafWind,
+               "Plants (M111.2b): how much the leaves flutter, 0..4 times the default (1): a small fast shake of "
+               "2 cm plus a tenth of the plant's own movement, weighted by the leaf weight of each vertex. There is "
+               "no flutter while nothing moves the plant. Drawn only with vegetationQuality full.")
+        .range(0, 4)
+        .field("windStiffness", &MeshRenderer::windStiffness,
+               "Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = "
+               "all of it, 0.5 = half, 1 = it stays still. Quantized to 32 steps.")
+        .range(0, 1)
         .enum_field("lodMode", &MeshRenderer::lodMode, {"distance", "screenSize"},
                     "What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between "
                     "the camera and the entity's origin, as every scene made before M75 has it. screenSize: the "

@@ -773,6 +773,7 @@ public:
     std::uint64_t upload(const std::string& path, PreparedMesh& p, MeshAsset& out) {
         for (const std::string& w : p.warnings) FA_WARN("render", "{}", w);
         std::uint64_t bytes = 0;
+        out.hasWind = false;  // set by the first part with the wind channel
         for (PreparedPart& part : p.parts) {
             // A skinned part of a scene that is ray traced is also read by the skinning kernel (rt_skin.glsl): its vertices and weights are
             // storage buffers too.
@@ -822,6 +823,17 @@ public:
                 sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
                                                part.color1.size() * sizeof(std::uint32_t), "color1");
                 bytes += part.color1.size() * sizeof(std::uint32_t);
+                // The wind channel (M111.2b): the same four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the high 16 bits),
+                // which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
+                std::vector<float> wind;
+                wind.reserve(part.color1.size() * 2);
+                for (const std::uint32_t c : part.color1) {
+                    wind.push_back(float(c & 0xFFFFu));
+                    wind.push_back(float(c >> 16));
+                }
+                sm.windVb = make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
+                bytes += wind.size() * sizeof(float);
+                out.hasWind = true;
             }
             if (part.morph && part.morph->targets > 0) {
                 sm.morph = part.morph;
@@ -971,10 +983,12 @@ void Assets::destroy_mesh(MeshAsset& m) {
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
         if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
         if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
+        if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
         if (p.morphView.id) gpu_.device().destroy_view(p.morphView);
         if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
     m.parts.clear();
+    m.hasWind = false;
 }
 
 std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
@@ -2005,6 +2019,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         ok = loader.load(path, tmp, error, limitRefusal);
         if (ok) {
             m.parts = std::move(tmp.parts);
+            m.hasWind = tmp.hasWind;
             m.bmin = tmp.bmin;
             m.bmax = tmp.bmax;
         } else {
@@ -2331,6 +2346,7 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     p.ib = lm.ib;
                     p.uv1Vb = lm.uv;
                     p.color1Vb = lm.color1;
+                    p.windVb = {};  // a lightmapped part is drawn still
                     p.skinVb = {};
                     p.skin = -1;
                     p.morph =

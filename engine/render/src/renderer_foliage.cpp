@@ -204,6 +204,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         float wind = 0, freq = 0, fadeStart = 0, fadeEnd = 0, lodDistance = 0;
         float sceneWind = 0;   // Foliage.sceneWind while the scene's wind blows, else 0
         float sceneReach = 0;  // the farthest the scene's wind moves the top of an instance, metres
+        float stiffness = 0;   // Foliage.windStiffness: the share of the shear a mesh without the wind channel resists
+        float gpuReach =
+            0;  // the farthest the GPU wind moves a vertex of a mesh with the wind channel, metres (0 = none has it)
         WindField windField;
         std::uint32_t below = 0;
         bool castShadows = false;
@@ -268,7 +271,17 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             en.mrs[i * 2].mesh = names[i];
             en.mrs[i * 2 + 1].mesh = en.lodNames[i].empty() ? names[i] : en.lodNames[i];
         }
-        for (MeshRenderer& mr : en.mrs) mr.castShadows = f.castShadows;
+        for (MeshRenderer& mr : en.mrs) {
+            mr.castShadows = f.castShadows;
+            // What the GPU wind of a mesh with the wind channel reads (write_instance_rows packs it into each instance); the shear of the
+            // others is made here. The values go through as the Foliage has them: the packing clamps them.
+            mr.windStrength = f.windStrength;
+            mr.windFrequency = f.windFrequency;
+            mr.sceneWind = f.sceneWind;
+            mr.branchWind = f.branchWind;
+            mr.leafWind = f.leafWind;
+            mr.windStiffness = f.windStiffness;
+        }
 
         // The instances file: read off this thread; a finished read is adopted here; a new file or a rewrite starts another.
         if (en.load && en.handle.done()) adopt(en, id);
@@ -311,9 +324,12 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         job.grp.resize(names.size() * 2);
         job.below = foliage_keep_below(density);
         job.castShadows = f.castShadows;
-        job.wind = std::isfinite(f.windStrength) ? std::max(f.windStrength, 0.0f) : 0.0f;
+        // vegetationQuality off: nothing sways, the shear included (a mesh with the wind channel gets level 0 from the draw passes).
+        const bool windOn = view.vegetation != VegetationQuality::Off;
+        job.wind = windOn && std::isfinite(f.windStrength) ? std::max(f.windStrength, 0.0f) : 0.0f;
         job.freq = std::isfinite(f.windFrequency) ? f.windFrequency : 0.0f;
-        if (std::isfinite(f.sceneWind) && f.sceneWind > 0.0f && view.world) {
+        job.stiffness = std::isfinite(f.windStiffness) ? std::clamp(f.windStiffness, 0.0f, 1.0f) : 0.0f;
+        if (windOn && std::isfinite(f.sceneWind) && f.sceneWind > 0.0f && view.world) {
             const WindField field = scene_wind_field(view.world->settings(), double(view.time));
             if (!field.calm()) {
                 job.sceneWind = std::min(f.sceneWind, 4.0f);
@@ -326,16 +342,30 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         job.fadeEnd = f.fadeEnd * distScale;
         job.lodDistance = f.lodDistance * distScale;
 
-        float radius = 0.0f;  // from the origin of an instance to its farthest corner, for scale 1
+        float radius = 0.0f;   // from the origin of an instance to its farthest corner, for scale 1
+        bool gpuWind = false;  // a mesh (or its lower level) has the wind channel
         for (std::size_t i = 0; i < names.size(); ++i) {
             MeshAsset* mesh = assets.mesh(names[i]);
             if (!mesh) continue;
             radius = std::max({radius, length(mesh->bmin), length(mesh->bmax)});
+            gpuWind = gpuWind || mesh->hasWind;
+            if (!en.lodNames[i].empty())
+                if (const MeshAsset* lod = assets.mesh(en.lodNames[i])) gpuWind = gpuWind || lod->hasWind;
+        }
+        if (gpuWind && windOn) {
+            // The most a vertex moves (mesh_common.glsl fa_wind_offset): the trunk's move, the branches' swing (at most 0.35 of it, times
+            // branchWind, with the perpendicular half) and the leaves' flutter (2 cm plus a tenth of it, times leafWind); cheap draws the trunk only.
+            const float trunk = job.wind + job.sceneReach;
+            const float branch = std::isfinite(f.branchWind) ? std::clamp(f.branchWind, 0.0f, 4.0f) : 0.0f;
+            const float leaf = std::isfinite(f.leafWind) ? std::clamp(f.leafWind, 0.0f, 4.0f) : 0.0f;
+            job.gpuReach = trunk;
+            if (view.vegetation == VegetationQuality::Full && trunk > 0.0f)
+                job.gpuReach += trunk * 0.4f * branch + (0.02f + 0.1f * trunk) * 1.6f * leaf;
         }
         const Mat4 inverse = model.inverse();
         const Vec3 camLocal = inverse.transform_point(view.camera);
         const Mat4 viewModel = view.viewProj * model;
-        const float windLocal = (job.wind + job.sceneReach) / sc;
+        const float windLocal = std::max(job.wind + job.sceneReach, job.gpuReach) / sc;
 
         // The chunks that can show something.
         for (std::size_t ci = 0; ci < data.chunks.size(); ++ci) {
@@ -441,7 +471,16 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             Group& gr = prepare(g);
             if (!gr.blended && gr.item.mesh) gr.blended = mesh_is_blended(en.mrs[g], *gr.item.mesh, nullptr) ? 1 : 2;
             Mat4 m = job.model * foliage_local_matrix(p);
-            if (job.wind > 0.0f || job.sceneWind > 0.0f) {
+            // A mesh with the wind channel is moved by the GPU (its MeshRenderer carries the wind values): no shear, and its box grows by
+            // the reach of the wind so that the culling and the shadow maps see where the plant goes.
+            const bool onGpu = gr.item.mesh && gr.item.mesh->hasWind;
+            Vec3 bmin = gr.item.bmin, bmax = gr.item.bmax;
+            if (onGpu && job.gpuReach > 0.0f) {
+                const float pad = job.gpuReach / std::max(length(Vec3{m.at(0, 0), m.at(0, 1), m.at(0, 2)}), 1e-6f);
+                bmin = bmin - Vec3{pad, pad, pad};
+                bmax = bmax + Vec3{pad, pad, pad};
+            }
+            if (!onGpu && (job.wind > 0.0f || job.sceneWind > 0.0f)) {
                 float dx = 0.0f, dz = 0.0f;
                 if (job.wind > 0.0f) foliage_sway(job.wind, job.freq, view.time, p.position.x, p.position.z, dx, dz);
                 if (job.sceneWind > 0.0f) {
@@ -452,6 +491,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                     dx += wx;
                     dz += wz;
                 }
+                dx *= 1.0f - job.stiffness;
+                dz *= 1.0f - job.stiffness;
                 const float h = std::max(gr.item.bmax.y, 0.05f) * length(Vec3{m.at(1, 0), m.at(1, 1), m.at(1, 2)});
                 if (h > 1e-6f) {  // the top moves by (dx, dz): a shear that grows with the height above the origin
                     const float kx = dx / h, kz = dz / h;
@@ -462,13 +503,15 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 }
             }
             bool visible = !c.shadowOnly;
-            if (visible && !c.inside) visible = box_in_frustum(view.viewProj, view.z01, gr.item.bmin, gr.item.bmax, m);
+            if (visible && !c.inside) visible = box_in_frustum(view.viewProj, view.z01, bmin, bmax, m);
             if (!visible && !job.castShadows) {
                 ++counts.culled;
                 continue;
             }
             if (!visible) ++counts.culled;  // not in the picture; kept for the shadow maps
             MeshItem mi = gr.item;
+            mi.bmin = bmin;
+            mi.bmax = bmax;
             mi.model = m;
             mi.dist = dist;
             mi.visible = visible;

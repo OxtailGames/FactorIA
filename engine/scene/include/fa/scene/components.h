@@ -1566,6 +1566,14 @@ struct MeshRenderer {
     std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
     float weatherResponse =
         1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
+    // The wind of plants (M111.2b): read for a mesh that has the wind channel (COLOR_1 of the model, which the `tree` op writes) and for nothing else.
+    float windStrength =
+        0.0f;  // metres the top of the plant sways by itself, 0..10; 0 = only the scene's wind moves it
+    float windFrequency = 0.5f;  // swings per second of all three levels, 0..20
+    float sceneWind = 1.0f;      // how much the scene's wind (SceneSettings.wind, with its gusts) moves the plant, 0..4
+    float branchWind = 1.0f;     // the branches' swing, 0..4 times its default
+    float leafWind = 1.0f;       // the leaves' flutter, 0..4 times its default
+    float windStiffness = 0.0f;  // 0..1: how much of the sway the plant resists; 1 = none
     // The fields below belong to the big worlds of M75 (docs/BIG_WORLDS.md): read, written and validated today, drawn by the
     // package named in each doc string. Their defaults keep the LOD of every scene made before M75.
     LodMode lodMode = LodMode::Distance;  // M75.1: what the thresholds of `lods` and `impostorDistance` measure

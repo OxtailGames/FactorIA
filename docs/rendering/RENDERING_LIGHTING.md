@@ -393,7 +393,8 @@ lights it already had (the same `n.l` and specular on the camera's side); nothin
   have no part of it, and it adds no texture unit.
 - Graphics preset: the knob `vegetationQuality` (`off`, `cheap`, `full`, [UPSCALING_PRESETS.md](../UPSCALING_PRESETS.md)) gates it; below `full`
   (Low and Medium presets) the renderer sends a transmission of 0, so the surface looks as the plain material does. Ultra and High, and a
-  game with no preset, are `full`.
+  game with no preset, are `full`. The same knob sets the wind of the plants: `off` none, `cheap` the trunk only, `full` the three levels
+  (OUTDOORS.md, "Wind").
 - The fields travel with the material: a glTF model carries them in the material's `extras`, `{"factoriaLeaf": {"transmission", "color":
   [r, g, b], "falloff"}}` (`mesh.save` writes them back when `transmission` is above 0), a model document sets them in a material's `leaf`
   object (`transmission`, `color`, `falloff`), and a `MeshRenderer` field that is not at its default replaces the model's, like the other

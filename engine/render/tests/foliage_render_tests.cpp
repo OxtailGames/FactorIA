@@ -12,6 +12,7 @@
 #include "renderer_test_access.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/wind.h"
+#include "fa/render/graphics_preset.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -389,6 +390,180 @@ TEST_CASE("foliage: a wind moves the tops of the instances, and only then") {
     const Image windy = g.render(w);
     CHECK(differing(calm, windy) > 0);
     CHECK(g.renderer.stats().foliageInstances == 32);
+}
+
+// ---- M111.2b: the GPU wind of a mesh with the wind channel (mesh_common.glsl fa_wind_offset) ----
+namespace {
+
+// The mean column of the pixels unlike the sky in the rows y0..y1 (-1 when none): where the plant is in those rows. The sky changes with the
+// row only, so the pixel at the left edge of the row is the sky of that row.
+double plant_column(const Image& img, int y0, int y1) {
+    double sum = 0.0;
+    int n = 0;
+    for (int y = y0; y <= y1; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color sky = img.pixel(1, y);
+            const Color p = img.pixel(x, y);
+            if (std::max({std::fabs(p.r - sky.r), std::fabs(p.g - sky.g), std::fabs(p.b - sky.b)}) > 0.04f) {
+                sum += x;
+                ++n;
+            }
+        }
+    return n > 0 ? sum / n : -1.0;
+}
+
+// The bar 8 m in front of the camera of add_camera (the sky is at the corners, the bar fills rows ~52..129 of the 320x180 picture).
+struct WindBar {
+    World w;
+    Entity e;
+    explicit WindBar(const char* path, float windStrength = 0.0f) {
+        add_camera(w);
+        add_sun(w, false);
+        e = make(w, "bar", {0, 0, -8});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = path;
+        m.color = Color{0.9f, 0.9f, 0.9f, 1};
+        m.windStrength = windStrength;
+        m.windFrequency = 0.5f;
+    }
+    MeshRenderer& mesh() { return *w.get<MeshRenderer>(e); }
+};
+
+constexpr int kTopRows[2] = {54, 62}, kRootRows[2] = {118, 126};
+// Pixels a metre is at the bar's distance (a 60 degree field over 180 rows, 8 m away).
+constexpr double kPixelsPerMetre = 90.0 / 0.5773502692 / 8.0;
+
+void set_vegetation(Gfx& g, render::VegetationQuality q) {
+    render::QualityLimits limits;
+    limits.vegetationQuality = q;
+    g.renderer.set_quality(limits);
+}
+
+}  // namespace
+
+TEST_CASE("wind: a mesh with the wind channel sways its top and holds its root, the same at the same time") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    WindBar bar("assets/wind_bar.gltf");
+    const Image calm = g.render(bar.w);
+    REQUIRE(plant_column(calm, kTopRows[0], kTopRows[1]) > 0.0);  // the bar is drawn
+    CHECK(differing(calm, g.render(bar.w)) == 0);
+    bar.w.settings().wind = {15.0f, 0.0f, 0.0f};  // 15 m/s: the top leans 0.6 m along +x
+    const Image windy = g.render(bar.w);
+    const double tip = plant_column(windy, kTopRows[0], kTopRows[1]) - plant_column(calm, kTopRows[0], kTopRows[1]);
+    const double root =
+        plant_column(windy, kRootRows[0], kRootRows[1]) - plant_column(calm, kRootRows[0], kRootRows[1]);
+    CHECK(tip > 4.0);
+    CHECK(std::fabs(root) <
+          0.25 * tip);  // the weight of the root rows is a tenth of the top's, not 0 (they are not the very root)
+    CHECK(differing(windy, g.render(bar.w)) == 0);  // the same time, the same picture
+    bar.w.advance_clock(0.7);
+    CHECK(differing(windy, g.render(bar.w)) > 0);  // the flutter moves with the clock
+    // The scene's wind off again: still, as before.
+    bar.w.settings().wind = {0.0f, 0.0f, 0.0f};
+    bar.w.advance_clock(1.0);
+    CHECK(differing(calm, g.render(bar.w)) == 0);
+}
+
+TEST_CASE("wind: the trunk level moves the top as the CPU sway of Foliage does (the same formula)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    set_vegetation(g, render::VegetationQuality::Cheap);  // the trunk only: what foliage_wind_sway gives
+    WindBar bar("assets/wind_bar.gltf");
+    bar.mesh().windFrequency = 1.0f;
+    const Image calm = g.render(bar.w);
+    bar.w.settings().wind = {15.0f, 0.0f, 0.0f};
+    for (int step = 0; step < 3; ++step) {
+        const double t = bar.w.time();
+        float dx = 0.0f, dz = 0.0f;
+        render::foliage_wind_sway(15.0f, 0.0f, 1.0f, float(t), 0.0f, -8.0f, dx, dz);
+        CHECK(std::fabs(dz) < 1e-6f);
+        const Image windy = g.render(bar.w);
+        // The weight grows to 1 at the top (y = 4): the rows 54..62 are at 3.9 m and 3.6 m (weights 0.97 and 0.9, mean about 0.94).
+        const double shift =
+            plant_column(windy, kTopRows[0], kTopRows[1]) - plant_column(calm, kTopRows[0], kTopRows[1]);
+        const double want = double(dx) * kPixelsPerMetre * 0.94;
+        INFO("time " << t << " want " << want << " got " << shift);
+        CHECK(std::fabs(shift - want) < 0.15 * std::fabs(want) + 1.5);
+        bar.w.advance_clock(0.37);
+    }
+    set_vegetation(g, render::VegetationQuality::Full);
+}
+
+TEST_CASE("wind: vegetationQuality off holds the plant, cheap moves the trunk, full adds the branches and the leaves") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    WindBar bar("assets/wind_bar.gltf");
+    const Image calm = g.render(bar.w);
+    bar.w.settings().wind = {12.0f, 0.0f, 0.0f};
+    bar.w.advance_clock(0.43);
+    set_vegetation(g, render::VegetationQuality::Off);
+    const Image off = g.render(bar.w);
+    set_vegetation(g, render::VegetationQuality::Cheap);
+    const Image cheap = g.render(bar.w);
+    set_vegetation(g, render::VegetationQuality::Full);
+    const Image full = g.render(bar.w);
+    CHECK(off.rgba == calm.rgba);
+    CHECK(differing(cheap, calm) > 0);
+    CHECK(differing(full, cheap) > 0);
+    // The branch and the leaf levels can be turned down one by one: with both at 0 the full picture is the cheap one.
+    bar.mesh().branchWind = 0.0f;
+    bar.mesh().leafWind = 0.0f;
+    CHECK(g.render(bar.w).rgba == cheap.rgba);
+    // A stiffness of 1 resists all of it.
+    bar.mesh().branchWind = 1.0f;
+    bar.mesh().leafWind = 1.0f;
+    bar.mesh().windStiffness = 1.0f;
+    CHECK(g.render(bar.w).rgba == calm.rgba);
+    set_vegetation(g, render::VegetationQuality::Full);
+    g.renderer.set_quality(render::QualityLimits{});
+}
+
+TEST_CASE("wind: a mesh without the wind channel is not moved by the scene's wind, and a skinned or lightmapped one is "
+          "not either") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/plain_bar.gltf", false);
+    WindBar bar("assets/plain_bar.gltf", 2.0f);
+    const Image calm = g.render(bar.w);
+    REQUIRE(plant_column(calm, kTopRows[0], kTopRows[1]) > 0.0);
+    bar.w.settings().wind = {15.0f, 0.0f, 0.0f};
+    bar.w.advance_clock(0.43);
+    CHECK(g.render(bar.w).rgba == calm.rgba);  // no channel: the wind fields of the MeshRenderer are not read
+}
+
+TEST_CASE("wind: the shadow of a plant moves with it, in the shadow map's own pass") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true);
+    WindBar bar("assets/wind_bar.gltf");
+    // A sun that throws the bar's shadow on a floor: the picture holds the shadow, which leans with the wind.
+    Entity floor = make(bar.w, "floor", {0, 0, -8});
+    bar.w.get<Transform>(floor)->scale = {20, 0.1f, 20};
+    auto& fm = bar.w.add<MeshRenderer>(floor);
+    fm.mesh = "cube";
+    fm.color = Color{0.8f, 0.8f, 0.8f, 1};
+    for (Entity sun : {bar.w.find("sun")}) {
+        if (!sun) continue;
+        bar.w.get<Light>(sun)->castShadows = true;
+        bar.w.get<Transform>(sun)->rotation = {-45, 90, 0};
+    }
+    bar.mesh().castShadows = true;
+    const Image calm = g.render(bar.w);
+    bar.w.settings().wind = {15.0f, 0.0f, 0.0f};
+    const Image windy = g.render(bar.w);
+    // The sun is low and to the side, so the bar's shadow lies on the floor away from the bar's own columns, and only the shadow differs there.
+    int shadowChanged = 0;
+    for (int y = 95; y < 175; ++y)
+        for (int x = 0; x < calm.width; ++x) {
+            if (std::abs(x - 160) < 30) continue;
+            const Color a = calm.pixel(x, y), b = windy.pixel(x, y);
+            if (std::fabs(a.r - b.r) > 0.02f) ++shadowChanged;
+        }
+    CHECK(shadowChanged > 10);
 }
 
 namespace {

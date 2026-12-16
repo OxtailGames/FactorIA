@@ -158,7 +158,8 @@ What reads it (the multiplier is a field of each component):
   top of an instance for every m/s of wind (at most 3 m), with a flutter of a third on top that follows the position.
   The wind is read at each instance's own place, so a gust is smooth across the field and two plants either side of a
   chunk border lean alike; a chunk grows its bounds for the lean so it is not culled while it leans into view, and the
-  wind never changes which instances are drawn. Reduce Motion does not affect the foliage.
+  wind never changes which instances are drawn. Reduce Motion does not affect the foliage. A mesh with the wind channel
+  (below, "Three levels of wind for plants") is moved by the GPU instead, and `windStiffness` reduces the sway of both ways.
 - **SpriteFx** (`sceneWind`, 0..4): adds to the effect's wind sway half a pixel of `windLean` for every m/s of wind
   along x (a wind to the left leans left) and a quarter of a pixel of `windStrength` for every m/s of wind along x and y
   (the sway, at `windSpeed`), on top of what the effect sets. A SpriteFx with `windStrength` and `windLean` at 0 sways
@@ -180,6 +181,46 @@ What reads it (the multiplier is a field of each component):
   it between scenes.
 - **Water2D** does not read the wind. **Water** (3D) does: an ocean with a negative `windSpeed` or `windDirection` reads
   the steady wind (no gusts) times its `sceneWind` ("Water", below).
+
+- **MeshRenderer** (`sceneWind`, 0..4, default 1): a mesh with the wind channel is moved by the three levels below. A mesh
+  without the channel is not moved by the wind (a MeshRenderer has no CPU sway; use Foliage for that).
+
+### Three levels of wind for plants
+
+A model whose vertices carry the wind channel (the second vertex colour set, `COLOR_1`, which the `tree` op of the model
+document writes: red = the trunk weight, green = the branch weight, blue = the leaf weight, alpha = the phase of the
+branch) is moved by the vertex stage of the GPU, in three levels that add up:
+
+| Level | What moves | Weight | Looks like |
+|---|---|---|---|
+| Trunk | the whole plant, by height | red | a slow sway and lean along the scene wind; the same formula as the CPU sway of Foliage (`windStrength` metres, `windFrequency` swings per second, plus the lean of `sceneWind`) |
+| Branches | each branch, around its own root | green and the phase (alpha) | a medium swing, about three times the trunk's frequency, along and across the wind; its amplitude follows the wind (35% of the plant's total sway) |
+| Leaves | each leaf | blue | a fast, small flutter (about 7 times the trunk's frequency) of `0.02 + 0.1 * sway` metres, in every direction, with the phase of the vertex |
+
+The direction and the amount come from the scene wind and its gusts (`SceneSettings.wind`, `windGust`, `windGustFrequency`),
+read at the place of the plant: the vertex stage computes the same gust noise as the CPU (`WindField::at`), so a
+plant on the GPU and a Foliage instance beside it lean together. The fields, on `Foliage` (for its instances) and on
+`MeshRenderer` (for a loose mesh): `windStrength` (the trunk's sway in metres, 0 = only the lean of the scene wind),
+`windFrequency` (swings per second), `sceneWind` (how much the scene's wind counts), `branchWind` (0..4, the branch level
+times this, 0 = off), `leafWind` (0..4, the same for the leaves) and `windStiffness` (0..1, how much of all of it the
+plant resists: 1 = it does not move). A `MeshRenderer` has `windStrength` 0 by default; `Foliage` keeps its own defaults.
+
+- **Graphics preset.** `vegetationQuality` (UPSCALING_PRESETS.md): `off` = no wind at all on plants (Foliage instances stand
+  still too), `cheap` = the trunk level only, `full` = the three levels. The same level applies in the colour pass, the
+  depth prepass and the shadow maps, so the shadow of a plant moves with it.
+- **Motion vectors.** The depth prepass draws the plant a second time with the clock of the frame before and the model of the
+  frame before, so TAA and the motion blur see the sway as motion of the pixels.
+- **Cost.** A mesh without the wind channel draws as before, with no extra work. A mesh with the channel costs a handful
+  of sines per vertex (more where `windGust` is above 0: the gust noise is a few hashes); no texture is read and no buffer is
+  added to the draw (the channel is read from the vertex buffer of the lightmap UV, which such a mesh does not otherwise use).
+- **Foliage.** A Foliage whose mesh has the channel hands its instances unsheared to the draw (the GPU moves them), and it
+  grows each instance's bounds by the largest reach of the three levels so a plant that sways into view is not culled. A
+  Foliage whose mesh has no channel keeps its CPU shear.
+- **Still, whatever the wind:** a draw with a material (a custom material, which includes the clip leaf cards), a skinned or morphed mesh or one with an Animator, a lightmapped mesh, a mesh drawn
+  from mesh buffers, the sub-surface and debug-view passes. Ray tracing (shadows, reflections, GI, translucency) and the
+  path tracer see the plant at its rest pose: they do not know the wind. The culling and shadow-caster bounds of a loose
+  `MeshRenderer` do not grow with the wind (only Foliage's do), so a loose plant that sways more than its bounds' edge can
+  be culled a frame early at the border of the screen.
 
 Reduce Motion: only `SpriteFx` changes (it drops the gusts and the sway and keeps the steady lean); foliage, particles
 and spring bones blow as usual.

@@ -1,9 +1,14 @@
 // The scene's wind (fa/scene/wind.h, M109.4): the helper, the SceneSettings fields and how the particles read it.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <string>
 #include <string_view>
 
 #include "fa/core/reflect.h"
@@ -12,12 +17,45 @@
 #include "fa/scene/serialize.h"
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
+#include "fa_test_paths.h"  // FA_REPO_ROOT
 
 using namespace fa;
 
 namespace {
 
 bool same_bits(Vec3 a, Vec3 b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+// A line-by-line port of fa_wind_lattice / fa_wind_value_noise / fa_wind_gust_noise of engine/render/shaders/mesh_common.glsl (the vertex stage of the
+// plants), in 32-bit floats and integers as the GPU computes them. The next case holds it against wind_gust_noise, and the one after it holds
+// its constants against the shader's text.
+float glsl_lattice(int i, int j, std::uint32_t salt) {
+    std::uint32_t h = std::uint32_t(i + 4194304) * 0x9E3779B1u ^
+                      (std::uint32_t(j + 4194304) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16u;
+    return float(h >> 8u) * (2.0f / 16777216.0f) - 1.0f;
+}
+float glsl_fade(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+float glsl_value_noise(float u, float v, std::uint32_t salt) {
+    const float fu = std::floor(u), fv = std::floor(v);
+    const int iu = int(fu), iv = int(fv);
+    const float su = glsl_fade(u - fu), sv = glsl_fade(v - fv);
+    const float a = glsl_lattice(iu, iv, salt), b = glsl_lattice(iu + 1, iv, salt);
+    const float c = glsl_lattice(iu, iv + 1, salt), d = glsl_lattice(iu + 1, iv + 1, salt);
+    const float x0 = a + (b - a) * su, x1 = c + (d - c) * su;
+    return x0 + (x1 - x0) * sv;
+}
+float glsl_gust_noise(Vec3 position, Vec3 direction, float time, float gustFrequency) {
+    const Vec3 side = cross(position, direction);
+    const float u = std::clamp(time * gustFrequency - dot(position, direction) / 30.0f, -1.0e6f, 1.0e6f);
+    const float v = std::clamp((side.y + side.z + 0.5f * side.x) / 20.0f, -1.0e6f, 1.0e6f);
+    const float n =
+        0.65f * glsl_value_noise(u, v, 1u) + 0.35f * glsl_value_noise(2.3f * u + 17.1f, 2.3f * v + 3.7f, 2u);
+    return std::clamp(n, -1.0f, 1.0f);
+}
 
 }  // namespace
 
@@ -246,4 +284,48 @@ TEST_CASE("wind: the particle store reads the wind of the world's settings and i
     REQUIRE(st);
     REQUIRE(st->sim.particles.size() == 1);
     CHECK(st->sim.particles[0].vel.x > 4.0f);
+}
+
+TEST_CASE(
+    "wind: the gust noise of the plants' vertex stage (GLSL twin, 32-bit) is the CPU noise within float rounding") {
+    int checked = 0;
+    float worst = 0.0f;
+    for (int ix = -6; ix <= 6; ++ix)
+        for (int iz = -6; iz <= 6; ++iz)
+            for (int it = 0; it < 6; ++it) {
+                const Vec3 pos{float(ix) * 37.3f + 1.1f, 2.0f, float(iz) * 41.9f - 0.7f};
+                const float ang = float(ix * 13 + iz * 7 + it) * 0.9f;
+                const Vec3 dir{std::cos(ang), 0.0f, std::sin(ang)};
+                const double time = double(it) * 3.37 + 0.25;
+                const float cpu = wind_gust_noise(pos, dir, time, 0.6f);
+                const float gpu = glsl_gust_noise(pos, dir, float(time), 0.6f);
+                REQUIRE(std::fabs(gpu) <= 1.0f);
+                worst = std::max(worst, std::fabs(cpu - gpu));
+                ++checked;
+            }
+    CHECK(checked == 13 * 13 * 6);
+    // The value noise is continuous, so a lattice cell the float and the double round differently still gives the same value to float precision.
+    CHECK(worst < 2.0e-3f);
+    // Far from the origin (a long play session, a big world): the same agreement.
+    for (int i = 0; i < 20; ++i) {
+        const Vec3 pos{float(i) * 9000.0f, 0.0f, -float(i) * 7000.0f};
+        const Vec3 dir{1.0f, 0.0f, 0.0f};
+        CHECK(std::fabs(wind_gust_noise(pos, dir, 600.0, 1.0f) - glsl_gust_noise(pos, dir, 600.0f, 1.0f)) < 2.0e-2f);
+    }
+}
+
+TEST_CASE("wind: the constants of the GLSL gust noise are the ones of the CPU noise (the shader text is read)") {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/shaders/mesh_common.glsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(!text.empty());
+    // The literals of glsl_lattice, glsl_value_noise and glsl_gust_noise above, as they are written in the shader.
+    for (const char* piece :
+         {"uint(i + 4194304) * 0x9E3779B1u ^ (uint(j + 4194304) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u",
+          "h ^= h >> 16u;", "h *= 0x7FEB352Du;", "h ^= h >> 15u;", "h *= 0x846CA68Bu;",
+          "float(h >> 8u) * (2.0 / 16777216.0) - 1.0", "t * t * t * (t * (t * 6.0 - 15.0) + 10.0)",
+          "time * gust_frequency - dot(position, direction) / 30.0", "(side.y + side.z + 0.5 * side.x) / 20.0",
+          "0.65 * fa_wind_value_noise(u, v, 1u) + 0.35 * fa_wind_value_noise(2.3 * u + 17.1, 2.3 * v + 3.7, 2u)"}) {
+        INFO("the shader does not contain: " << piece);
+        CHECK(text.find(piece) != std::string::npos);
+    }
 }
