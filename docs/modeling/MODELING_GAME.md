@@ -279,7 +279,7 @@ The impostor of a far tree or rock is a card with its picture (docs/BIG_WORLDS_L
 half of its square, so the bake also cuts a polygon around each frame's picture: `cutBudget` (4 to 32 vertices, default 8, 0 = no
 polygon) is written to `<name>.impostor.json` as `cutBudget` and `cut`, and the renderer draws the card as the polygon that holds all
 of them, so the GPU skips the transparent corners. The picture is the same; a card the polygon does not suit (a rolled camera, a
-mirrored entity, a hemi atlas seen from below, a camera near the vertical) keeps the whole quad, and an older `.impostor.json`
+mirrored entity, a model far from the middle of a wide view, a hemi atlas seen from below, a camera near the vertical) keeps the whole quad, and an older `.impostor.json`
 with no `cut` draws the quad too. Bake again to add the polygons to an old atlas:
 
 ```

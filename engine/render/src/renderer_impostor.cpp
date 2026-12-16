@@ -418,8 +418,14 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     // model's up axis is the card's up to kImpostorCutRollDegrees (a camera or a model with roll, one turned about another axis than y, and
     // a view from straight above or below do not qualify), the matrix does not mirror, and a hemiOctahedral atlas is seen from above.
     bool cut = use.card && !mirrored;
+    const Vec3 toCam = normalize(cam.position - centre);
     if (cut) {
-        const Vec3 toCam = normalize(cam.position - centre);
+        // The card is in the camera's plane, a frame across the line to the model: the polygon is grown for kImpostorCutTiltDegrees off the view
+        // axis (impostor_card_cut) and a model further off it draws the whole quad. The view axis is -(right x up).
+        const float onAxis = dot(cross(cam.right, cam.up), toCam);
+        cut = onAxis >= std::cos(kImpostorCutTiltDegrees * 3.14159265f / 180.0f);
+    }
+    if (cut) {
         const float upDot = dot(axis[1], toCam);
         const float onCard = std::sqrt(std::max(0.0f, 1.0f - upDot * upDot));  // the model's up axis on the card
         const float roll = std::sin(kImpostorCutRollDegrees * 3.14159265f / 180.0f);

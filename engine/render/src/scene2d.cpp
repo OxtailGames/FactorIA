@@ -1248,8 +1248,17 @@ const SpriteCutShape* sprite_cut_for(const World& world, Entity e, const Sprite&
     if (r.w <= 0 || r.h <= 0) r = Rect{0, 0, float(p.tex->width), float(p.tex->height)};
     auto whole = [](float v) { return std::isfinite(v) && v >= 0.0f && v < 65536.0f && v == std::floor(v); };
     if (!whole(r.x) || !whole(r.y) || !whole(r.w) || !whole(r.h)) return nullptr;
-    // One texel of margin for a nearest-neighbour picture (the mips of a shrunk one reach a texel past the edge), two for a linear one.
-    return assets.sprite_cut(s.texture, *p.tex, int(r.x), int(r.y), int(r.w), int(r.h), budget, s.pixelArt ? 1 : 2);
+    // The filtering reach around the visible texels: one texel for a nearest-neighbour picture, and for a linear one two texels for each
+    // texel of the picture that one texel of the sprite's size covers (the mip level and the bilinear taps of a shrunk picture reach that
+    // far past the edge), at most 8. The size is the sprite's in world units, at one pixel per unit: a camera that shrinks it further
+    // (a zoom out, a small render scale) is not in the key, so a sprite shown much smaller than its size may lose a faint edge texel.
+    int margin = 1;
+    if (!s.pixelArt) {
+        const float sx = s.size.x > 0.0f ? s.size.x : r.w, sy = s.size.y > 0.0f ? s.size.y : r.h;
+        const float reduction = std::max(r.w / std::max(sx, 1e-3f), r.h / std::max(sy, 1e-3f));
+        margin = std::isfinite(reduction) ? std::clamp(int(std::ceil(std::min(reduction, 8.0f))) * 2, 2, 8) : 8;
+    }
+    return assets.sprite_cut_of(e.index, s.texture, *p.tex, int(r.x), int(r.y), int(r.w), int(r.h), budget, margin);
 }
 
 }  // namespace

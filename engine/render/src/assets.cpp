@@ -1081,6 +1081,7 @@ void Assets::clear() {
     generatedNormals_.clear();
     generatedNormalMemo_.clear();
     spriteCuts_.clear();
+    spriteCutMemo_.clear();
     for (auto& [k, v] : videoTextures_) destroy_texture(*v.tex);
     videoTextures_.clear();
     for (auto& [k, t] : textures_) destroy_texture(*t);
@@ -1700,7 +1701,23 @@ const SpriteCutShape* Assets::sprite_cut(const std::string& path, const TextureA
         if (shape) entry.shape = std::move(*shape);  // an error leaves the quad (the arguments were checked above)
         cut = src.cuts.emplace(key, std::move(entry)).first;
     }
-    return cut->second.shape.empty() ? nullptr : &cut->second.shape;
+    return cut->second.shape.empty() && !cut->second.shape.transparent ? nullptr : &cut->second.shape;
+}
+
+const SpriteCutShape* Assets::sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                            int x, int y, int w, int h, int budget, int margin) {
+    if (entityIndex >= kMaxSpriteCutMemo) return sprite_cut(path, tex, x, y, w, h, budget, margin);
+    if (entityIndex >= spriteCutMemo_.size()) spriteCutMemo_.resize(std::size_t(entityIndex) + 1);
+    SpriteCutMemo& m = spriteCutMemo_[entityIndex];
+    if (m.shape && m.tex == &tex && m.x == x && m.y == y && m.w == w && m.h == h && m.budget == budget &&
+        m.margin == margin && m.path == path)
+        return m.shape;
+    const SpriteCutShape* shape = sprite_cut(path, tex, x, y, w, h, budget, margin);
+    // Only an answer that is a polygon (or a transparent rectangle) is kept: a null one (the quad) may become another answer when the
+    // picture finishes loading, and the cut itself finds it cheaply.
+    m = SpriteCutMemo{};
+    if (shape) m = SpriteCutMemo{shape, &tex, x, y, w, h, budget, margin, path};
+    return shape;
 }
 
 std::size_t Assets::sprite_cut_count() const {
@@ -2702,6 +2719,7 @@ void Assets::reload(const std::string& pathIn) {
         ++g;
     }
     // M111.4c: the sprite polygons cut from this picture are cut again from the new one (the next frame that draws the sprite does it).
+    spriteCutMemo_.clear();  // its pointers may be the ones erased below
     for (auto c = spriteCuts_.begin(); c != spriteCuts_.end();) {
         if (c->second.source == path || c->second.source + kTextureTwinExtension == path)
             c = spriteCuts_.erase(c);

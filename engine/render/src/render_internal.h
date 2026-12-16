@@ -1517,6 +1517,12 @@ public:
                                      int budget, int margin);
     // The most rectangles (frames of a sheet, budgets) one picture keeps a polygon of: past it the sprites of that picture keep their quad.
     static constexpr int kMaxSpriteCuts = 1024;
+    // sprite_cut() for the sprite of the entity with this index, without the lookups of the path and the key every frame: the last polygon
+    // each entity got is kept (with what it was asked for) until a picture is reloaded or the assets are cleared. An entity index past
+    // kMaxSpriteCutMemo is asked the long way. Main thread only.
+    const SpriteCutShape* sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                        int x, int y, int w, int h, int budget, int margin);
+    static constexpr std::uint32_t kMaxSpriteCutMemo = 1u << 20;
     std::size_t
     sprite_cut_count() const;  // the polygons made (and the failed or too small cuts remembered), for the tests
     TextureAsset* white();     // 1x1 white
@@ -1808,6 +1814,14 @@ private:
         std::map<std::array<int, 6>, Entry> cuts;  // x, y, w, h, budget, margin
     };
     std::unordered_map<std::string, SpriteCutSource> spriteCuts_;
+    // sprite_cut_of(): by entity index; emptied wherever spriteCuts_ loses entries (its pointers point into it).
+    struct SpriteCutMemo {
+        const SpriteCutShape* shape = nullptr;
+        const TextureAsset* tex = nullptr;
+        int x = 0, y = 0, w = 0, h = 0, budget = 0, margin = 0;
+        std::string path;
+    };
+    std::vector<SpriteCutMemo> spriteCutMemo_;
     // generated_normal() answers from here without building a key: by the path as asked, then kind and strength (thousandths).
     struct GeneratedNormalMemo {
         bool fromHeight;

@@ -17,6 +17,11 @@
 # the renderer decodes on first use (engine/render/src/shader_text.h; the web, Android and Linux players carry about 0.8 MB less each). The same
 # step writes engine/render/tests/shader_text_index.h, the list of the packed headers the render tests walk.
 #
+# The same step records, in engine/render/src/shaders/shader_sources.sha256, the SHA-256 of every .glsl source (line ends dropped) the
+# headers were made from: a full run writes all of them, a run with names only those of the files it compiled. A render test
+# (shader_sources_tests.cpp) compares the file with the sources, so a .glsl or a template edited without running this script fails
+# with "run tools/shaders/compile_shaders.sh".
+#
 # sokol-shdc is taken from $SOKOL_SHDC, else from the pinned commit of github.com/floooh/sokol-tools-bin kept in
 # ${FACTORIA_HOME:-$HOME/.factoria}/tools/sokol-shdc/<commit>/ (the folder `factoria setup shaders` installs into: fetched
 # on first use, the one file for this computer, and refused unless its SHA-256 matches). The commit and the hashes are the
@@ -102,6 +107,7 @@ build_packer
 
 mkdir -p "$OUT"
 compiled=0
+compiledInputs=()
 # The engine's shaders, then the test shaders of engine/render/tests/shaders (each next to its header; the Vulkan
 # backend's tests draw with them, so they are made for spirv_vk only).
 for input in "$SRC"/*.glsl "$ROOT"/engine/render/tests/shaders/*.glsl; do
@@ -139,7 +145,28 @@ for input in "$SRC"/*.glsl "$ROOT"/engine/render/tests/shaders/*.glsl; do
     mv "$output.tmp" "$output"
     case "$input" in "$ROOT"/engine/render/tests/*) ;; *) "$PACK" "$output" ;; esac
     compiled=$((compiled + 1))
+    compiledInputs+=("$input")
 done
+[ "$compiled" -gt 0 ] || { echo "no shader matches: $*" >&2; exit 1; }
+# The sources the headers now match. A template (no @program) has no header of its own: only a full run records it.
+MANIFEST="$OUT/shader_sources.sha256"
+source_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' <"$1" | sha256sum | cut -d' ' -f1; else tr -d '\r' <"$1" | shasum -a 256 | cut -d' ' -f1; fi
+}
+{
+    if [ "$#" -gt 0 ] && [ -f "$MANIFEST" ]; then
+        while read -r hash path; do
+            keep=1
+            for done_input in "${compiledInputs[@]}"; do [ "$path" = "${done_input#"$ROOT"/}" ] && keep=0; done
+            if [ "$keep" = 1 ]; then echo "$hash  $path"; fi
+        done <"$MANIFEST"
+    fi
+    if [ "$#" -gt 0 ]; then listed=("${compiledInputs[@]}"); else listed=("$SRC"/*.glsl "$ROOT"/engine/render/tests/shaders/*.glsl); fi
+    for input in "${listed[@]}"; do
+        if [ -f "$input" ]; then echo "$(source_hash "$input")  ${input#"$ROOT"/}"; fi
+    done
+} | sort -k2 >"$MANIFEST.tmp"
+mv "$MANIFEST.tmp" "$MANIFEST"
 # The packed headers, for the render tests (every header of $OUT, also the ones this run did not compile).
 INDEX="$ROOT/engine/render/tests/shader_text_index.h"
 {
@@ -178,5 +205,4 @@ INDEX="$ROOT/engine/render/tests/shader_text_index.h"
     echo "};"
 } >"$INDEX.tmp"
 mv "$INDEX.tmp" "$INDEX"
-[ "$compiled" -gt 0 ] || { echo "no shader matches: $*" >&2; exit 1; }
 echo "done."

@@ -47,23 +47,25 @@ std::vector<std::uint32_t> pair_triangles(const std::vector<std::uint32_t>& tri)
 
 }  // namespace
 
-Result<SpriteCutShape> cut_sprite(const std::uint8_t* alpha, int width, int height, int x, int y, int w, int h, int budget, int margin) {
+Result<SpriteCutShape> cut_sprite(const std::uint8_t* alpha, int width, int height, int x, int y, int w, int h,
+                                  int budget, int margin) {
     if (!alpha || width <= 0 || height <= 0)
-        return make_error("sprite cut: the picture is empty.", "Give the alpha plane of a picture of at least one texel.");
+        return make_error("sprite cut: the picture is empty.",
+                          "Give the alpha plane of a picture of at least one texel.");
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > width - w || y > height - h)
-        return make_error("sprite cut: the rectangle [" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(w) + ", " +
-                              std::to_string(h) + "] is not inside the " + std::to_string(width) + " x " + std::to_string(height) +
-                              " picture.",
+        return make_error("sprite cut: the rectangle [" + std::to_string(x) + ", " + std::to_string(y) + ", " +
+                              std::to_string(w) + ", " + std::to_string(h) + "] is not inside the " +
+                              std::to_string(width) + " x " + std::to_string(height) + " picture.",
                           "Cut a region that lies inside the texture.");
     if (budget < kCardCutMinBudget || budget > kCardCutMaxBudget)
-        return make_error("sprite cut: budget " + std::to_string(budget) + " is outside " + std::to_string(kCardCutMinBudget) + ".." +
-                              std::to_string(kCardCutMaxBudget) + ".",
+        return make_error("sprite cut: budget " + std::to_string(budget) + " is outside " +
+                              std::to_string(kCardCutMinBudget) + ".." + std::to_string(kCardCutMaxBudget) + ".",
                           "Use Sprite.cutBudget 4..256 (12 to 32 suits most sprites).");
     if (margin < 0 || margin > 8)
         return make_error("sprite cut: margin " + std::to_string(margin) + " is outside 0..8.", "Use 1 or 2 texels.");
     if (width > kCardCutMaxSide || height > kCardCutMaxSide)
-        return make_error("sprite cut: the picture is " + std::to_string(width) + " x " + std::to_string(height) + " texels, more than " +
-                              std::to_string(kCardCutMaxSide) + " on a side.",
+        return make_error("sprite cut: the picture is " + std::to_string(width) + " x " + std::to_string(height) +
+                              " texels, more than " + std::to_string(kCardCutMaxSide) + " on a side.",
                           "A sprite sheet this big keeps its quads.");
 
     // The rectangle's alpha, grown by `margin` texels (a square window: the filtering reads a texel's neighbours in both axes), as a
@@ -93,7 +95,11 @@ Result<SpriteCutShape> cut_sprite(const std::uint8_t* alpha, int width, int heig
             ++visible;
         }
     SpriteCutShape shape;
-    if (visible == 0) return shape;
+    if (visible == 0) {
+        shape.transparent =
+            true;  // nothing to show: the sprite draws nothing, as the quad would draw only transparent texels
+        return shape;
+    }
 
     CardCutParams params;
     params.alpha = 128;

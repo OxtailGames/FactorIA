@@ -178,9 +178,11 @@ What is drawn:
   shade the transparent corners (an 8-vertex polygon of a round tree covers about half of the quad). One polygon serves the whole
   atlas: the common envelope of the polygons of every frame, grown by the margin of the filtering (a pixel of bilinear reach and
   half a texel of the coarsest mip the shader reads), by how far the frames' axes can differ from the card's between two
-  neighbouring frames and by a 5 degree roll. The shader and the picture do not change (it still maps the uv by position on the card,
+  neighbouring frames, by a 5 degree roll and by the stretch of a model 12 degrees off the camera's view axis (the card is in the camera's
+  plane and a frame is seen along the line to the model). The shader and the picture do not change (it still maps the uv by position on the card,
   with no extra sampler), and the picture is the same as the quad's, to the pixel, where the polygon is used. The card keeps the whole
-  quad where that envelope does not hold: a camera rolled by more than 5 degrees from the horizon, a mirrored entity, a hemi atlas
+  quad where that envelope does not hold: a camera rolled by more than 5 degrees from the horizon, a model more than 12 degrees off the
+  camera's view axis (near the edge of a wide field of view), a mirrored entity, a hemi atlas
   seen from below its horizon, a camera near the vertical (the frames' axes turn from one frame to the next there, so the envelope is
   made only for the directions below the `maxUp` of `impostor_card_cut`, about 22 degrees of elevation for 9 views of a hemi atlas), an
   atlas of too few views (the frames of 3 views are 90 degrees apart) or a silhouette that fills the frame (the polygon would save

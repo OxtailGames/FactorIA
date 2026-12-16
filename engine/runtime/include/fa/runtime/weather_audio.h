@@ -1,4 +1,4 @@
-// The sound of the weather (docs/OUTDOORS.md, "Ambience"): the bridge between the scene's Weather (fa/scene/weather.h, which cannot
+// The sound of the weather (docs/outdoors/OUTDOORS_WEATHER.md, "Ambience"): the bridge between the scene's Weather (fa/scene/weather.h, which cannot
 // include the audio module) and the mixer.
 //
 // Every fixed step, right after update_weather(), the engine calls update(): the looping beds in weather_output() are started, moved

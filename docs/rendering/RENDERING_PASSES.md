@@ -99,19 +99,28 @@ above 256 is a load error).
 
 - **What it draws.** The polygon is made with the `cut_card` kernel (`fa/scene/card_cut.h`) from the alpha of the picture, for the
   sprite's `region` (the whole picture when `region` has no size). It holds every texel with alpha above 0, grown by the filtering reach (1
-  texel for `pixelArt`, 2 for a linear sprite, whose mip levels read further), so the image is the same as with the quad: a render test
+  texel for `pixelArt`; for a linear sprite 2 texels for each texel of the picture that one texel of the sprite's `size` covers, up to 8:
+  a picture shown at a quarter of its size is cut with 8, because its mip levels read further), so the image is the same as with the quad: a render test
   compares them (at most 0.1% of the pixels of a frame differ, the polygon's edge on a software rasteriser). The vertices read the
   picture by position, so the texture coordinates, the tint, the lighting, the emission, the blend mode (alpha, additive, multiply), the
   parallax repeat and the `skew` are as with the quad. The polygon is cut into the same vertex stream as the quads, so the batches, the
   layer and the order of the draw do not change.
-- **Made once.** The polygon is made on the first frame that draws the sprite and kept per picture, region and budget (never per frame),
-  in the renderer's asset cache, next to 1 byte per texel of the picture's alpha; at most 1024 rectangles per picture. The picture is read
+- **Made once.** The polygon is made on the first frame that draws the sprite and kept per picture, region, budget and margin (never per
+  frame), in the renderer's asset cache, next to 1 byte per texel of the picture's alpha; at most 1024 rectangles per picture. Each
+  sprite also remembers the polygon it was given, so the frames after the first do no lookup. The reach is measured against the sprite's
+  `size` at one pixel per unit: a camera that zooms out or a render scale that shrinks the sprite further is not in the key, so a sprite
+  shown much smaller than its `size` can lose a faint edge texel. Making a polygon takes time that grows quickly with the budget (about
+  its cube at 256 vertices): it pays for a large sprite whose transparent corners cost fragments, not for a tiny one, a particle or a
+  sprite with a `Parallax` repeat (every copy has the polygon's vertices). The picture is read
   again from its file (or its `.ktx2` twin, or the export's atlas) on that frame, on the main thread, so a very large picture shows a one-off
   hitch. Saving a changed picture (hot reload) makes the polygons again.
 - **What keeps the quad.** `flipX`, `flipY`, `slice` (9-slice), `meshColumns` / `meshRows`, a `SpriteSkin`, `instances`, a `material`, any
   `SpriteFx` on the same entity (an effect can draw outside the picture's alpha), a `region` that is not whole pixels inside the picture, a
   sprite with no texture, a `runtime:`, `target:` or `compute:` picture, a picture whose polygon would save less than 10% of the quad,
-  and a picture the renderer cannot read again (one warning in the log). Colliders, bounds and picking use the quad.
+  and a picture the renderer cannot read again (one warning in the log). A Sprite with a `Billboard` is drawn as a mesh in the 3D pipeline and ignores `cutBudget`.
+  Colliders, bounds and picking use the quad.
+- **A transparent region draws nothing.** A `region` (or a picture) whose texels all have alpha 0 draws no triangle at all with a
+  `cutBudget`, where the quad would shade only transparent pixels. (A `region` outside the picture, or not whole pixels, keeps the quad.)
 - **Seeing the saving.** The `overdraw` view counts only the polygon's fragments (`render.debug_view`, above): take it with `cutBudget` 0
   and again with a budget, and compare the counts. A polygon has more triangles than the quad's two, so a budget above what the shape
   needs only adds vertices: 8 to 32 covers most pictures.

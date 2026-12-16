@@ -602,12 +602,40 @@ TEST_CASE(
         const Image cutImage = g.render(cut);
         INFO("quad " << quadFragments << " fragments, cut " << cutFragments);
         CHECK(quadFragments > 0);
-        // a disc of 26 in 32 half-width fills about 52% of its square, with the margin and the polygon around it well under 90%
-        CHECK(cutFragments < quadFragments * 0.9);
+        // a disc of 26 in 32 half-width fills about 52% of its square, with the margin and the polygon around it well under 90%;
+        // a sprite shrunk 3 times (side 20) has a margin of 8 texels, which reaches the corners of the square: the cut is the quad then
+        if (k.side >= 32.0f)
+            CHECK(cutFragments < quadFragments * 0.9);
+        else
+            CHECK(cutFragments <= quadFragments);
         CHECK(cutFragments > quadFragments * 0.5);
         // the same picture: at most 0.1% of the pixels of the frame differ (the edge of a polygon on llvmpipe and WARP)
         CHECK(differing_pixels(quadImage, cutImage) <= kW * kH / 1000);
     }
+}
+
+TEST_CASE(
+    "sprite cut: a sprite shrunk 8 times keeps its faint edge (the margin follows the reduction), and a transparent "
+    "region draws nothing (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    for (float side : {8.0f, 12.0f, 16.0f}) {
+        INFO("side " << side);
+        World quad, cut;
+        add_cut_sprite(quad, 0, false, side);
+        add_cut_sprite(cut, 16, false, side);
+        CHECK(differing_pixels(g.render(quad), g.render(cut)) <= kW * kH / 1000);
+    }
+    // the corner of the picture holds no visible texel: the quad draws only transparent pixels, the cut sprite draws nothing
+    World quad, cut;
+    for (World* w : {&quad, &cut}) {
+        Entity e = add_cut_sprite(*w, w == &cut ? 16 : 0, true, 8.0f);
+        w->get<Sprite>(e)->region = Rect{0, 0, 8, 8};
+    }
+    CHECK(overdraw_total(g, quad) > 0);
+    CHECK(overdraw_total(g, cut) == 0);
+    CHECK(differing_pixels(g.render(quad), g.render(cut)) == 0);
 }
 
 TEST_CASE("sprite cut: flip, 9-slice, SpriteFx and a region that is not whole pixels keep the quad (M111.4c)") {
@@ -655,6 +683,9 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
     CHECK(first->vertex_count() <= 16);
     CHECK(assets.sprite_cut_count() == before + 1);
     for (int i = 0; i < 100; ++i) CHECK(assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    // the entity's memo answers the same polygon without a lookup
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
     CHECK(assets.sprite_cut_count() == before + 1);  // nothing was made again
     // another budget and another region are polygons of their own; a region outside the picture is the quad
     const SpriteCutShape* eight = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 8, 1);
@@ -671,6 +702,8 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
     tex = assets.texture("assets/cut_cache.png");
     const SpriteCutShape* again = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
     REQUIRE(again != nullptr);
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) ==
+          again);  // the memo did not keep the erased one
     CHECK(again->positions == positions);
     // ... and a picture that changed is cut again: a small square instead of the disc
     Image square;
@@ -694,4 +727,74 @@ TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, an
     CHECK(assets.sprite_cut("", *tex, 0, 0, 64, 64, 16, 1) == nullptr);
     CHECK(assets.sprite_cut_count() == made);
     assets.clear();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// M111.2b: a plant with the wind channel (COLOR_1) and a wind strength is drawn by the wind variants of the programs; the debug views draw
+// it with their own programs and must still show it, at the place the wind moved it to (the sway is a small part of the plant's width).
+// ---------------------------------------------------------------------------------------------------------------------------------
+TEST_CASE("debug views: a plant with the wind channel under wind is drawn by every view, and its count is the still "
+          "plant's (M111.2b)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true, 1.0f);
+    auto build = [](World& w, float strength) {
+        Entity cam = make(w, "cam", {0, 2, 0});
+        auto& c = w.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60.0f;
+        c.clearColor = Color{0, 0, 0, 1};
+        w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
+        Entity bar = make(w, "bar", {0, 0, -8});
+        auto& m = w.add<MeshRenderer>(bar);
+        m.mesh = "assets/wind_bar.gltf";
+        m.color = Color::white();
+        m.unlit = true;
+        m.windStrength = strength;
+        m.windFrequency = 1.0f;
+        w.advance_clock(0.35);
+    };
+    for (DebugView view :
+         {DebugView::Overdraw, DebugView::Cost}) {  // (the bar has no UVs: uvDensity has nothing to say)
+        INFO("view " << int(view));
+        World still, windy;
+        build(still, 0.0f);
+        build(windy, 1.0f);
+        long totals[2] = {};
+        int k = 0;
+        for (World* w : {&still, &windy}) {
+            Own o(g, view);
+            REQUIRE_MESSAGE(o.ok, o.error);
+            o.draw(*w);
+            const Counts c = read(o);
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x < kW; ++x) totals[k] += c.count(x, y) > 0 ? 1 : 0;
+            ++k;
+        }
+        INFO("still " << totals[0] << " px, windy " << totals[1] << " px");
+        CHECK(totals[0] > 100);  // the plant is in view
+        CHECK(totals[1] > 100);
+        // the top sways by a part of its width: the covered area stays about the same (it never vanishes or doubles)
+        CHECK(std::abs(totals[1] - totals[0]) <= totals[0] / 3);
+    }
+    // the views drawn through the prepass (depth, normals) show the plant too
+    World empty;
+    {
+        Entity cam = make(empty, "cam", {0, 2, 0});
+        auto& c = empty.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60.0f;
+        c.clearColor = Color{0, 0, 0, 1};
+        empty.settings().skyColor = empty.settings().horizonColor = Color{0, 0, 0, 1};
+    }
+    World windy;
+    build(windy, 1.0f);
+    for (DebugView view : {DebugView::Depth, DebugView::Normals}) {
+        INFO("view " << int(view));
+        Own o(g, view);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        const Image withPlant = o.draw(windy);
+        const Image without = o.draw(empty);
+        CHECK(differing_pixels(withPlant, without) > 100);
+    }
 }

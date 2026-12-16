@@ -29,6 +29,7 @@
 #include "fa/scene/foliage.h"
 #include "fa/scene/impostor.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/shells.h"
 
 #include "foliage_chunks.h"
 #include "frame_graph.h"
@@ -1301,4 +1302,59 @@ TEST_CASE("velocity: a material's vertex() runs for the previous position with t
     const Vel still = read_vel(o);
     REQUIRE_FALSE(still.none(x, y));
     CHECK(std::fabs(still.at(x, y).x) < 5.0e-4f);
+}
+
+TEST_CASE("velocity: the layers of a skinned Shells coat hold the motion of the pose, and none while it stays still "
+          "(M111.5b)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone_uv.gltf", "assets/rig_uv.gltf");
+    // [0] the bare column, [1] the column with a Shells coat 0.3 m long (the layers lie around it, in its pose and in the one before)
+    int drawn[2] = {}, moving[2] = {}, stillMoving[2] = {};
+    for (int shells = 0; shells < 2; ++shells) {
+        Own o(g);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        World w;
+        add_camera(w, {0, 1, 5});
+        Entity column = make(w, "column", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(column);
+        m.mesh = "assets/rig_uv.gltf";
+        m.color = Color{0.2f, 0.12f, 0.07f, 1};
+        m.unlit = true;
+        w.add<Animator>(column).clip = "Bend";
+        if (shells) {
+            auto& s = w.add<Shells>(column);
+            s.height = 0.3f;
+            s.layers = 8;
+            s.density = 25.0f;
+            s.thickness = 0.95f;
+        }
+        update_animators(w, 0.0f);
+        REQUIRE(w.get<Animator>(column)->palette.size() == 2);
+        o.frame(w);
+        o.frame(w);  // a still pose: the previous palette is the current one
+        {
+            const Vel v = read_vel(o);
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x < kW; ++x)
+                    if (!v.none(x, y) && (std::fabs(v.at(x, y).x) > 1.0e-3f || std::fabs(v.at(x, y).y) > 1.0e-3f))
+                        ++stillMoving[shells];
+        }
+        update_animators(w, 0.6f);  // the upper half tips over
+        o.frame(w);
+        const Vel v = read_vel(o);
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) {
+                if (v.none(x, y)) continue;
+                ++drawn[shells];
+                if (std::fabs(v.at(x, y).x) > 4.0e-3f || std::fabs(v.at(x, y).y) > 4.0e-3f) ++moving[shells];
+            }
+    }
+    INFO("bare: " << drawn[0] << " drawn, " << moving[0] << " moving; coat: " << drawn[1] << " drawn, " << moving[1]
+                  << " moving");
+    CHECK(moving[0] > 100);  // the pose moves the column
+    CHECK(stillMoving[0] == 0);
+    CHECK(stillMoving[1] <= 2);     // the layers of a still pose have no motion either
+    CHECK(moving[1] >= moving[0]);  // and the layers' do not hide the column's
+    CHECK(drawn[1] >= drawn[0]);
 }
