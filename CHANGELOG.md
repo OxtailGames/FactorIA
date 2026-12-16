@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.65](chang
 
 ## Unreleased
 
+- Foliage atlas (M111): `foliage.pack_atlas` packs the leaf and grass textures of a scene's `Foliage` species into one atlas with a margin against mip bleeding, refuses and names the textures that tile, edits and bakes again the models that a `*.model.json` makes (the new material field `textureRect` says which part of the atlas a material uses), only reports imported `.glb` files, and tells how many draw calls (mesh, LOD level, material batches) it saves. `dryRun` only reports. docs/BIG_WORLDS_TERRAIN.md, "Foliage atlas".
+
 ## 0.66.0
 
 Water and the ocean in 3D (M109): a `Water` component for lakes, ponds, a model's footprint, rivers along a `Spline` and the open sea, with deterministic Gerstner waves that `water.sample` reads the same as the GPU draws them; an ocean to the horizon on a morphing world grid with whitecaps and, where compute shaders exist, an FFT tile of short waves; colour by depth, refraction, shore foam, caustics, screen-space or ray traced reflections and ripples from the bodies that cross it; `Buoyancy` that makes rigid bodies float, roll and drift; an underwater view; and `water.add_river`, `water.add_lake`, `water.add_ocean` and `water.ripple`.
