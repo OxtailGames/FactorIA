@@ -2006,6 +2006,10 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             fv.distance = quality.foliageDistance;
             fv.vegetation = quality.vegetationQuality;
         }
+        fv.impostors = &impostors;  // Foliage.impostorDistance: the cards of the instances far away
+        fv.device = &gpu.device();
+        fv.impostorDraws = &ctx.impostorDraws;
+        fv.impostorCamera = ImpostorCamera{fr.cam.position, fr.cam.right, fr.cam.up, fr.linear};
         const FoliageRenderer::Counts fc = foliage.gather(fv, meshes, meshBlended);
         stats.foliageInstancesCulled += fc.culled;
     }

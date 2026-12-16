@@ -3,7 +3,9 @@
 #include "fa/scene/components_world.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <format>
 
 #include "fa/core/reflect.h"
@@ -376,6 +378,18 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
     return out;
 }
 
+std::string foliage_impostor_name(const std::string& mesh) {
+    for (const char* ext : {".glb", ".gltf"}) {
+        const std::size_t n = std::strlen(ext);
+        if (mesh.size() <= n) continue;
+        bool same = true;
+        for (std::size_t i = 0; i < n && same; ++i)
+            same = std::tolower(static_cast<unsigned char>(mesh[mesh.size() - n + i])) == ext[i];
+        if (same) return mesh.substr(0, mesh.size() - n) + ".impostor.json";
+    }
+    return {};
+}
+
 std::vector<WorldProblem> foliage_problems(const Foliage& f) {
     std::vector<WorldProblem> out;
     if (!f.meshes.is_array()) {
@@ -417,6 +431,32 @@ std::vector<WorldProblem> foliage_problems(const Foliage& f) {
                 "Foliage.lodDistance " + num(f.lodDistance) + " is beyond fadeEnd (" + num(f.fadeEnd) +
                     "), where the instances are no longer drawn, so the next LOD is never used",
                 "Make lodDistance smaller than fadeEnd.");
+    if (f.impostorDistance < 0.0f || !std::isfinite(f.impostorDistance))
+        problem(out, true, "/impostorDistance",
+                "Foliage.impostorDistance is " + num(f.impostorDistance) + ", not a distance in metres",
+                "Use 0 (no impostors) or the metres beyond which an instance is drawn as its impostor, for example "
+                "60.");
+    else if (f.impostorDistance > 0.0f && f.impostorDistance >= f.fadeEnd)
+        problem(out, false, "/impostorDistance",
+                "Foliage.impostorDistance " + num(f.impostorDistance) + " is not below fadeEnd (" + num(f.fadeEnd) +
+                    "), where the instances are no longer drawn, so the impostors are never used",
+                "Make impostorDistance smaller than fadeEnd, or raise fadeEnd.");
+    else if (f.impostorDistance > 0.0f && f.impostorDistance < f.lodDistance)
+        problem(out, false, "/impostorDistance",
+                "Foliage.impostorDistance " + num(f.impostorDistance) + " is below lodDistance (" + num(f.lodDistance) +
+                    "), so the next LOD of the meshes is never drawn: the impostor takes over first",
+                "Make impostorDistance larger than lodDistance, or lodDistance smaller than impostorDistance.");
+    if (f.impostorDistance > 0.0f && f.meshes.is_array()) {
+        bool any = false;
+        for (const Json& m : f.meshes)
+            any = any || (m.is_string() && !foliage_impostor_name(m.get<std::string>()).empty());
+        if (!any)
+            problem(out, false, "/impostorDistance",
+                    "Foliage.impostorDistance is " + num(f.impostorDistance) +
+                        " but no mesh of Foliage.meshes is a .glb or .gltf model, so there is no impostor to draw",
+                    "Bake one per model with `model.bake_impostor` (it writes <model>.impostor.json next to the "
+                    "model), or set impostorDistance to 0.");
+    }
     return out;
 }
 
@@ -838,6 +878,16 @@ static void register_terrain_components(TypeRegistry& r) {
         .field("pushTag", &Foliage::pushTag,
                "The tag of the entities that push the plants (EntityInfo tags). \"\" (default) = every entity with a "
                "CharacterController3D.")
+        .field("impostorDistance", &Foliage::impostorDistance,
+               "Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for "
+               "`meshes[i]` = \"assets/models/pine.glb\" the atlas `assets/models/pine.impostor.json` that "
+               "`model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh "
+               "without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance "
+               "(at least 1 m) with the same dither as MeshRenderer, and the card then fades out between fadeStart and "
+               "fadeEnd like a mesh. The impostor is a picture of the mesh at rest: it does not sway in the wind. "
+               "Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance "
+               "and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, \"Impostors\".")
+        .range(0, 100000)
         .field("lodDistance", &Foliage::lodDistance,
                "Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "
                "\"assets/models/grass.glb\" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake "

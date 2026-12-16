@@ -287,7 +287,7 @@ void register_foliage_wind_commands(Engine&, Engine::Impl& I) {
                     "{\"entity\":\"forest\",\"center\":[10,20],\"radius\":8,\"strength\":0}. Docs: "
                     "docs/BIG_WORLDS_TERRAIN.md, \"Foliage "
                     "commands\"." FA_COMMAND_DETAILS "A cell is painted when its centre is inside the circle. The "
-                                                     "picture grows about the entity's origin to hold the brush "
+                    "picture grows about the entity's origin to hold the brush "
                     "(each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture "
                     "starts at 1 everywhere. "
                     "There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. "
