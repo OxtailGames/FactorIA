@@ -137,6 +137,14 @@ Json hydraulic_params_schema();  // a JSON Schema with a description on every fi
 // droplets x maxLifetime, in 64 bits and saturating (what kMaxHydraulicSteps limits); 0 for a negative count.
 std::uint64_t hydraulic_work(const HydraulicErosionParams& params);
 
+// Where droplets may START, in grid samples: x .. x + width and y .. y + height as real positions (a droplet then walks away
+// from there, so it may leave the region). width == 0 (the default) is the whole grid, which gives the exact stream of the
+// call without a region. A region must lie inside 0 .. width - 1 and 0 .. height - 1 of the field. M112 runs droplets of one
+// tile of a world map in a window around it, so they erode the window and start only inside the tile.
+struct HydraulicStart {
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
 // Droplet erosion in place (serial, see the header comment). Every droplet starts at a random position with some water and no
 // sediment and follows the downhill direction (blended with its previous one by `inertia`); on each step it carries up to
 // capacity x slope x speed x water of sediment: above that (or going uphill) it drops sediment, below it it erodes the cells
@@ -145,6 +153,6 @@ std::uint64_t hydraulic_work(const HydraulicErosionParams& params);
 // dropping what it still carries. Same errors as erode_thermal for the grid, the params and the caps; `masks` must each be
 // empty or width * height floats.
 Result<ErosionResult> erode_hydraulic(const HeightfieldView& field, const HydraulicErosionParams& params,
-                                      const ErosionMasks& masks = {});
+                                      const ErosionMasks& masks = {}, const HydraulicStart& start = {});
 
 }  // namespace fa
