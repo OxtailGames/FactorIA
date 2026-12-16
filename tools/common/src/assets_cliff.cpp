@@ -73,26 +73,35 @@ Line spline_line(const World& world, Entity e, double step, const std::string& n
     line.step = std::max(step, curve.length / limit);
     line.stepRaised = line.step > step + 1e-9;
     const Mat4 m = world.world_matrix(e);
-    for (const SplineSample& s : spline_samples_uniform(curve, line.step)) line.points.push_back(m.transform_point(s.position));
+    for (const SplineSample& s : spline_samples_uniform(curve, line.step))
+        line.points.push_back(m.transform_point(s.position));
     if (curve.closed && !line.points.empty()) line.points.push_back(line.points.front());
     return line;
 }
 
-Line terrain_line(const World& world, Entity e, const std::string& edge, double step, double inset, const std::string& name) {
+Line terrain_line(const World& world, Entity e, const std::string& edge, double step, double inset,
+                  const std::string& name) {
     const Terrain3D* t = world.get<Terrain3D>(e);
-    if (!t) bad("/terrain", "'" + name + "' has no Terrain3D component.", "Add one first (docs/BIG_WORLDS_TERRAIN.md).");
+    if (!t)
+        bad("/terrain", "'" + name + "' has no Terrain3D component.", "Add one first (docs/BIG_WORLDS_TERRAIN.md).");
     const float hx = 0.5f * t->size.x - float(inset), hz = 0.5f * t->size.y - float(inset);
     if (hx <= 1 || hz <= 1)
-        bad("/inset", std::format("an inset of {:g} m leaves nothing of a terrain {:g} x {:g} m.", inset, t->size.x, t->size.y),
+        bad("/inset",
+            std::format("an inset of {:g} m leaves nothing of a terrain {:g} x {:g} m.", inset, t->size.x, t->size.y),
             "Lower `inset`.");
     // Local corners, going round: north-west, north-east, south-east, south-west ("north" is -z, "east" +x, as the editor's compass).
     const Vec3 nw{-hx, 0, -hz}, ne{hx, 0, -hz}, se{hx, 0, hz}, sw{-hx, 0, hz};
     std::vector<Vec3> route;
-    if (edge == "north") route = {nw, ne};
-    else if (edge == "east") route = {ne, se};
-    else if (edge == "south") route = {se, sw};
-    else if (edge == "west") route = {sw, nw};
-    else route = {nw, ne, se, sw, nw};
+    if (edge == "north")
+        route = {nw, ne};
+    else if (edge == "east")
+        route = {ne, se};
+    else if (edge == "south")
+        route = {se, sw};
+    else if (edge == "west")
+        route = {sw, nw};
+    else
+        route = {nw, ne, se, sw, nw};
     double length = 0;
     for (std::size_t k = 1; k < route.size(); ++k) length += double(fa::length(route[k] - route[k - 1]));
     Line line;
@@ -126,10 +135,12 @@ Line terrain_line(const World& world, Entity e, const std::string& edge, double 
 // The strata of a wall `height` metres tall, from its foot: five layers of hard and soft rock.
 Json default_strata(double height) {
     auto layer = [&](double at, const char* color, double hardness, double erosion) {
-        return Json::object({{"height", round3(at * height)}, {"color", color}, {"hardness", hardness}, {"erosion", erosion}});
+        return Json::object(
+            {{"height", round3(at * height)}, {"color", color}, {"hardness", hardness}, {"erosion", erosion}});
     };
-    return Json::array({layer(0.16, "#8d8374", 0.9, 0.3), layer(0.30, "#6d6558", 0.2, 0.9), layer(0.52, "#a39a88", 0.85, 0.4),
-                        layer(0.70, "#7a7164", 0.3, 0.85), layer(1.0, "#9a917f", 0.8, 0.4)});
+    return Json::array({layer(0.16, "#8d8374", 0.9, 0.3), layer(0.30, "#6d6558", 0.2, 0.9),
+                        layer(0.52, "#a39a88", 0.85, 0.4), layer(0.70, "#7a7164", 0.3, 0.85),
+                        layer(1.0, "#9a917f", 0.8, 0.4)});
 }
 
 Json cliff_command(const std::string& projectDir, const Json& a) {
@@ -139,56 +150,71 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
     // ---- the arguments
     if (!a.contains("path") || !a["path"].is_string())
         bad("/path", "missing: the model document to write.",
-            "Example: {\"scene\":\"scenes/main.scene.json\",\"path\":\"assets/models/cliff.model.json\",\"spline\":\"ridge\"}.");
+            "Example: "
+            "{\"scene\":\"scenes/main.scene.json\",\"path\":\"assets/models/cliff.model.json\",\"spline\":\"ridge\"}.");
     auto norm = fs::normalize_checked(a["path"].get<std::string>());
     if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/") || !ends_with(to_lower(*norm), kModelDocSuffix))
         bad("/path", "'" + a["path"].get<std::string>() + "' is not a model document under assets/.",
             "Example: \"assets/models/cliff.model.json\".");
     const std::string rel = *norm;
     if (!a.contains("scene") || !a["scene"].is_string())
-        bad("/scene", "missing: the scene file with the spline or the terrain.", "Example: \"scenes/main.scene.json\".");
+        bad("/scene", "missing: the scene file with the spline or the terrain.",
+            "Example: \"scenes/main.scene.json\".");
     auto sceneNorm = fs::normalize_checked(a["scene"].get<std::string>());
     if (!sceneNorm.ok() || sceneNorm->empty() || !ends_with(to_lower(*sceneNorm), ".scene.json"))
-        bad("/scene", "'" + a["scene"].get<std::string>() + "' is not a *.scene.json file.", "Example: \"scenes/main.scene.json\".");
+        bad("/scene", "'" + a["scene"].get<std::string>() + "' is not a *.scene.json file.",
+            "Example: \"scenes/main.scene.json\".");
     const std::string sceneRel = *sceneNorm;
-    const bool hasSpline = a.contains("spline") && !a["spline"].is_null(), hasTerrain = a.contains("terrain") && !a["terrain"].is_null();
+    const bool hasSpline = a.contains("spline") && !a["spline"].is_null(),
+               hasTerrain = a.contains("terrain") && !a["terrain"].is_null();
     if (hasSpline == hasTerrain)
         bad(hasSpline ? "/terrain" : "/spline",
             hasSpline ? "`spline` and `terrain` were both given." : "neither `spline` nor `terrain` was given.",
-            "Pass `spline` (the id or name of an entity with a Spline) to follow a curve, or `terrain` (an entity with a Terrain3D) for its edge.");
+            "Pass `spline` (the id or name of an entity with a Spline) to follow a curve, or `terrain` (an entity with "
+            "a Terrain3D) for its edge.");
     const std::string lineArg = text_of(hasSpline ? a["spline"] : a["terrain"]);
-    if (lineArg.empty()) bad(hasSpline ? "/spline" : "/terrain", "expected the id or name of an entity.", "Example: \"ridge\".");
+    if (lineArg.empty())
+        bad(hasSpline ? "/spline" : "/terrain", "expected the id or name of an entity.", "Example: \"ridge\".");
     std::string edge = "all";
     if (a.contains("edge") && !a["edge"].is_null()) {
         edge = text_of(a["edge"]);
         const std::vector<std::string> edges = {"north", "east", "south", "west", "all"};
-        if (!hasTerrain) bad("/edge", "`edge` only goes with `terrain`.", "Remove it, or use `terrain` instead of `spline`.");
+        if (!hasTerrain)
+            bad("/edge", "`edge` only goes with `terrain`.", "Remove it, or use `terrain` instead of `spline`.");
         if (std::find(edges.begin(), edges.end(), edge) == edges.end())
             bad("/edge", "'" + (a["edge"].is_string() ? edge : a["edge"].dump()) + "' is not an edge of a terrain.",
                 did_you_mean(edge, edges) + " Edges: north (-z), east (+x), south (+z), west (-x), all.");
     }
-    if (hasSpline && a.contains("inset") && !a["inset"].is_null()) bad("/inset", "`inset` only goes with `terrain`.", "Remove it.");
+    if (hasSpline && a.contains("inset") && !a["inset"].is_null())
+        bad("/inset", "`inset` only goes with `terrain`.", "Remove it.");
     const double height = number_arg(a, "height", 8, 0.5, 200, "The wall rises this far above the line, metres.");
     const double depth = number_arg(a, "depth", 3, 0.5, 100, "The thickness of the wall, metres.");
-    const double step = number_arg(a, "step", 4, 0.5, 200, "Metres between the points of the line (raised when there would be more than 64 points).");
+    const double step =
+        number_arg(a, "step", 4, 0.5, 200,
+                   "Metres between the points of the line (raised when there would be more than 64 points).");
     const double inset = number_arg(a, "inset", 0.5 * depth, 0, 2000, "Metres in from the edge of the terrain.");
     const double seed = number_arg(a, "seed", 1, 0, 2000000000, "A whole number: the same seed gives the same cliff.");
     if (seed != std::floor(seed)) bad("/seed", "expected a whole number.", "Example: 3.");
     if (a.contains("voxelSize") && !a["voxelSize"].is_null() &&
         (!a["voxelSize"].is_number() || a["voxelSize"].get<double>() < 0.01 || a["voxelSize"].get<double>() > 20))
-        bad("/voxelSize", "expected a number from 0.01 to 20 (metres).", "Left out, a size is chosen so the wall fits the mesher's limits.");
-    const bool strata = tooling_detail::arg_bool(a, "strata", true), collider = tooling_detail::arg_bool(a, "collider", true),
+        bad("/voxelSize", "expected a number from 0.01 to 20 (metres).",
+            "Left out, a size is chosen so the wall fits the mesher's limits.");
+    const bool strata = tooling_detail::arg_bool(a, "strata", true),
+               collider = tooling_detail::arg_bool(a, "collider", true),
                bake = tooling_detail::arg_bool(a, "bake", true), place = tooling_detail::arg_bool(a, "place", true),
-               dryRun = tooling_detail::arg_bool(a, "dryRun", false), overwrite = tooling_detail::arg_bool(a, "overwrite", false);
+               dryRun = tooling_detail::arg_bool(a, "dryRun", false),
+               overwrite = tooling_detail::arg_bool(a, "overwrite", false);
 
     // ---- the scene, the entity and its line
     auto text = tooling_detail::read_file(project_file(projectDir, sceneRel));
     if (!text) bad("/scene", "'" + sceneRel + "' does not exist.", "Pass the project-relative scene file.");
-    auto parsed = parse_json(starts_with(*text, "\xEF\xBB\xBF") ? std::string_view(*text).substr(3) : std::string_view(*text), sceneRel);
+    auto parsed = parse_json(
+        starts_with(*text, "\xEF\xBB\xBF") ? std::string_view(*text).substr(3) : std::string_view(*text), sceneRel);
     if (!parsed.ok()) fail("invalid_document", sceneRel + ": " + parsed.error().message, parsed.error().hint);
     Json scene = std::move(*parsed);
     if (!scene.is_object() || !scene.contains("entities") || !scene["entities"].is_array())
-        fail("invalid_document", "'" + sceneRel + "' has no \"entities\" list.", "A scene file is {\"format\": \"factoria.scene/1\", \"entities\": [...]}.");
+        fail("invalid_document", "'" + sceneRel + "' has no \"entities\" list.",
+             "A scene file is {\"format\": \"factoria.scene/1\", \"entities\": [...]}.");
     ProjectRootGuard root(projectDir);
     ensure_builtin_components();
     World world;
@@ -199,8 +225,10 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
     if (source == kNullEntity)
         bad(hasSpline ? "/spline" : "/terrain", "'" + lineArg + "' is not an entity of '" + sceneRel + "'.",
             did_you_mean(lineArg, std::vector<std::string>(names.begin(), names.end())));
-    Line line = hasSpline ? spline_line(world, source, step, lineArg) : terrain_line(world, source, edge, step, inset, lineArg);
-    if (line.points.size() < 2) bad(hasSpline ? "/spline" : "/terrain", "the line has fewer than two points.", "Lengthen it.");
+    Line line =
+        hasSpline ? spline_line(world, source, step, lineArg) : terrain_line(world, source, edge, step, inset, lineArg);
+    if (line.points.size() < 2)
+        bad(hasSpline ? "/spline" : "/terrain", "the line has fewer than two points.", "Lengthen it.");
 
     // ---- the document: points relative to the first one, where the entity stands
     const Vec3 origin = line.points.front();
@@ -228,15 +256,19 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
         node["strata"] = default_strata(height);
         node["strataDepth"] = round3(std::clamp(0.04 * height, 0.05, 0.6));
     }
-    // A voxel size that keeps the grid under the mesher's limits (the box of the wall, a little rounded up).
+    // A voxel size that keeps the grid under the mesher's limits: the cliff op's own check (the same arithmetic as the mesher) says when
+    // a size is too small, and the size grows by a sixth until it is not.
     double voxel = a.contains("voxelSize") && !a["voxelSize"].is_null() ? a["voxelSize"].get<double>() : 0.0;
     if (voxel <= 0) {
-        const double ex = double(hi.x - lo.x) + depth + 2 * amplitude + 4, ey = height + 0.5 + 2 * amplitude + 4,
-                     ez = double(hi.z - lo.z) + depth + 2 * amplitude + 4;
-        const double pieces = double(line.points.size() - 1);
-        const double samples = std::min(6.0e6, 1.0e8 / std::max(pieces, 1.0));
-        voxel = std::max(0.25, std::cbrt(ex * ey * ez / samples) * 1.08);
-        voxel = std::ceil(voxel * 100) / 100;
+        voxel = 0.25;
+        for (int tries = 0; tries < 60; ++tries) {
+            node["voxelSize"] = round3(voxel);
+            bool tooSmall = false;
+            for (const ModelIssue& i : model_cliff_problems(model_cliff_op_read(node)))
+                if (i.pointer == "/voxelSize") tooSmall = true;
+            if (!tooSmall) break;
+            voxel = std::ceil(voxel * 1.17 * 1000) / 1000;
+        }
     }
     node["voxelSize"] = round3(voxel);
     const std::string name = a.contains("entity") && a["entity"].is_string() && !a["entity"].get<std::string>().empty()
@@ -244,9 +276,11 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
                                  : "cliff";
     Json documentJson = Json::object(
         {{"format", kModelDocFormat},
-         {"doc", std::string("A cliff along ") + (hasSpline ? "the Spline '" : "the ") + (hasSpline ? lineArg + "'" : edge + " edge of the terrain '" + lineArg + "'") +
-                     " of " + sceneRel + ", made by rock.cliff. Points are relative to the first one, where the entity stands."},
-         {"materials", Json::object({{"rock", Json::object({{"color", Json::array({0.8, 0.78, 0.74, 1})}, {"roughness", 0.95}})}})},
+         {"doc", std::string("A cliff along ") + (hasSpline ? "the Spline '" : "the ") +
+                     (hasSpline ? lineArg + "'" : edge + " edge of the terrain '" + lineArg + "'") + " of " + sceneRel +
+                     ", made by rock.cliff. Points are relative to the first one, where the entity stands."},
+         {"materials",
+          Json::object({{"rock", Json::object({{"color", Json::array({0.8, 0.78, 0.74, 1})}, {"roughness", 0.95}})}})},
          {"gameReady", Json::object({{"lods", Json::array({Json::object({{"ratio", 0.25}})})}})},
          {"nodes", Json::array({node})}});
     std::vector<ModelIssue> issues;
@@ -255,23 +289,28 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
         Json list = Json::array();
         for (const ModelIssue& i : issues)
             list.push_back(Json::object({{"pointer", i.pointer}, {"message", i.message}, {"hint", i.hint}}));
-        throw CommandError("invalid_document",
-                           "The cliff makes an invalid model document: " + doc.error().message + " Nothing was written.",
-                           issues.empty() ? doc.error().hint
-                                          : "First issue " + issues.front().pointer + ": " + issues.front().message + " " + issues.front().hint);
+        throw CommandError(
+            "invalid_document",
+            "The cliff makes an invalid model document: " + doc.error().message + " Nothing was written.",
+            issues.empty()
+                ? doc.error().hint
+                : "First issue " + issues.front().pointer + ": " + issues.front().message + " " + issues.front().hint);
     }
     const std::string output = model_document_output(*doc, rel);
     const std::string lod = output.substr(0, output.size() - 4) + ".lod1.glb";
     std::error_code ec;
     if (!overwrite && !dryRun && std::filesystem::exists(project_file(projectDir, rel), ec))
-        fail("exists", "/path '" + rel + "' already exists.", "Pass overwrite: true to make it again, or choose another path.");
+        fail("exists", "/path '" + rel + "' already exists.",
+             "Pass overwrite: true to make it again, or choose another path.");
     (void)project_write_file(projectDir, rel);  // refuse a path outside the project before anything is written
 
     // ---- the entity
     std::string id = name;
     for (int n = 2; names.count(id); ++n) id = name + "_" + std::to_string(n);
-    Json components = Json::object({{"Transform", Json::object({{"position", Json::array({round3(origin.x), round3(origin.y), round3(origin.z)})}})},
-                                    {"MeshRenderer", Json::object({{"mesh", output}})}});
+    Json components = Json::object(
+        {{"Transform",
+          Json::object({{"position", Json::array({round3(origin.x), round3(origin.y), round3(origin.z)})}})},
+         {"MeshRenderer", Json::object({{"mesh", output}})}});
     if (collider) {
         components["RigidBody3D"] = Json::object({{"type", "static"}});
         components["Collider3D"] = Json::object({{"shape", "mesh"}, {"mesh", output}});
@@ -289,7 +328,8 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
                                 {"dryRun", dryRun}});
     Json warnings = Json::array();
     if (line.stepRaised)
-        warnings.push_back(std::format("The line is {:.0f} m long: the step was raised to {:.1f} m to keep at most {} points. Make several cliffs for a finer outline.",
+        warnings.push_back(std::format("The line is {:.0f} m long: the step was raised to {:.1f} m to keep at most {} "
+                                       "points. Make several cliffs for a finer outline.",
                                        line.length, line.step, kModelCliffMaxPoints));
     if (dryRun) {
         auto built = evaluate_model(*doc);
@@ -304,7 +344,8 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
             auto b = bake_model_document(projectDir, rel, {false, overwrite});
             if (!b.ok())
                 fail("failed", "The document " + rel + " was written but did not bake: " + b.error().message,
-                     b.error().hint.empty() ? "model.info {\"path\":\"" + rel + "\"} lists what is wrong." : b.error().hint);
+                     b.error().hint.empty() ? "model.info {\"path\":\"" + rel + "\"} lists what is wrong."
+                                            : b.error().hint);
             result["triangles"] = b->build.stats.triangles;
             result["files"] = b->extras;
             for (const std::string& w : b->warnings) warnings.push_back(w);
@@ -315,8 +356,10 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
             Json entity = Json::object({{"id", id}, {"name", id}, {"components", components}});
             scene["entities"].push_back(entity);
             if (!tooling_detail::write_file(project_write_file(projectDir, sceneRel), dump_scene_json(scene), nullptr))
-                throw CommandError("failed", "The model '" + rel + "' was written but the scene '" + sceneRel + "' could not be saved.",
-                                   "Check that the scene file is writable, then run rock.cliff again with overwrite: true.");
+                throw CommandError(
+                    "failed",
+                    "The model '" + rel + "' was written but the scene '" + sceneRel + "' could not be saved.",
+                    "Check that the scene file is writable, then run rock.cliff again with overwrite: true.");
         }
     }
     result["placed"] = place && !dryRun;
@@ -326,10 +369,12 @@ Json cliff_command(const std::string& projectDir, const Json& a) {
     if (dryRun)
         steps.push_back("Nothing was written. Run again without dryRun to write '" + rel + "' and place the entity.");
     else if (place)
-        steps.push_back("'" + id + "' is in '" + sceneRel + "' at `position`. Reload the scene (scene.reload) if it is open.");
+        steps.push_back("'" + id + "' is in '" + sceneRel +
+                        "' at `position`. Reload the scene (scene.reload) if it is open.");
     else
         steps.push_back("Place it yourself: scene.spawn with the `components` of this result at `position`.");
-    steps.push_back("The document is an ordinary model: model.edit changes `height`, `depth`, the noise or a layer of `strata`.");
+    steps.push_back(
+        "The document is an ordinary model: model.edit changes `height`, `depth`, the noise or a layer of `strata`.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -341,29 +386,45 @@ void register_cliff_commands(CommandRegistry& registry, const std::string& proje
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write and bake the model, place the entity.";
-    info.description =
-        "Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` above the line, `depth` thick, rock noise and "
-        "`strata` of hard and soft layers with their own colours) with a LOD1, bakes it to a .glb and adds an entity with a MeshRenderer and a "
-        "static mesh collider to `scene`. The line is the curve of the Spline of the entity `spline` (in world space, so its Transform counts), or "
-        "an `edge` of the Terrain3D of the entity `terrain` (north is -z, east +x; `all` goes round the four sides) at the height of the "
-        "ground, `inset` metres in from the edge. The points of the document are relative to the first one, where the entity stands. At most 64 "
-        "points: the `step` grows to fit, and a warning says so. Example: {\"scene\":\"scenes/main.scene.json\",\"path\":\"assets/models/ridge.model.json\","
-        "\"spline\":\"ridge\",\"height\":12,\"depth\":4}" FA_COMMAND_DETAILS
-        "`height` (0.5 to 200, default 8) and `depth` (0.5 to 100, default 3) are in metres. `step` (default 4): metres between points. `seed`: "
-        "the noise pattern (default 1). `strata`: false leaves the rock plain. `entity`: the name of the new entity (default \"cliff\"; a number "
-        "is added when it exists). `collider`: false leaves out the mesh collider. `voxelSize`: left out, a size is chosen so the wall fits the "
-        "sdf mesher's limits. `bake`: false only writes the document. `place`: false writes the model but leaves the scene alone; the result "
-        "then carries `position` and `components` for scene.spawn. `dryRun`: evaluates and writes nothing. `overwrite`: replaces the document. "
-        "To tune the cliff afterwards edit the document (`cliff` fields: docs/modeling/MODELING_SHAPES.md, \"Cliffs\"). The scene is written last, "
-        "so a failed bake changes nothing.";
-    auto prop = [](const char* type, const std::string& what) { return Json::object({{"type", type}, {"description", what}}); };
+    info.summary = "Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write "
+                   "and bake the model, place the entity.";
+    info.description = "Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` above the line, "
+                       "`depth` thick, rock noise and "
+                       "`strata` of hard and soft layers with their own colours) with a LOD1, bakes it to a .glb and "
+                       "adds an entity with a MeshRenderer and a "
+                       "static mesh collider to `scene`. The line is the curve of the Spline of the entity `spline` "
+                       "(in world space, so its Transform counts), or "
+                       "an `edge` of the Terrain3D of the entity `terrain` (north is -z, east +x; `all` goes round the "
+                       "four sides) at the height of the "
+                       "ground, `inset` metres in from the edge. The points of the document are relative to the first "
+                       "one, where the entity stands. At most 64 "
+                       "points: the `step` grows to fit, and a warning says so. Example: "
+                       "{\"scene\":\"scenes/main.scene.json\",\"path\":\"assets/models/ridge.model.json\","
+                       "\"spline\":\"ridge\",\"height\":12,\"depth\":4}" FA_COMMAND_DETAILS
+                       "`height` (0.5 to 200, default 8) and `depth` (0.5 to 100, default 3) are in metres. `step` "
+                       "(default 4): metres between points. `seed`: "
+                       "the noise pattern (default 1). `strata`: false leaves the rock plain. `entity`: the name of "
+                       "the new entity (default \"cliff\"; a number "
+                       "is added when it exists). `collider`: false leaves out the mesh collider. `voxelSize`: left "
+                       "out, a size is chosen so the wall fits the "
+                       "sdf mesher's limits. `bake`: false only writes the document. `place`: false writes the model "
+                       "but leaves the scene alone; the result "
+                       "then carries `position` and `components` for scene.spawn. `dryRun`: evaluates and writes "
+                       "nothing. `overwrite`: replaces the document. "
+                       "To tune the cliff afterwards edit the document (`cliff` fields: "
+                       "docs/modeling/MODELING_SHAPES.md, \"Cliffs\"). The scene is written last, "
+                       "so a failed bake leaves the scene untouched; the document stays written, and the next run "
+                       "needs `overwrite`: true.";
+    auto prop = [](const char* type, const std::string& what) {
+        return Json::object({{"type", type}, {"description", what}});
+    };
     Json props = Json::object({
         {"scene", prop("string", "The scene file, project-relative, ending in .scene.json.")},
         {"path", prop("string", "The model document to write, under assets/, ending in .model.json.")},
         {"spline", prop("string", "The id or name of an entity with a 3D Spline: the cliff follows its curve.")},
         {"terrain", prop("string", "The id or name of an entity with a Terrain3D: the cliff follows its edge.")},
-        {"edge", Json::object({{"type", "string"}, {"enum", Json::array({"north", "east", "south", "west", "all"})},
+        {"edge", Json::object({{"type", "string"},
+                               {"enum", Json::array({"north", "east", "south", "west", "all"})},
                                {"description", "Which edge of the terrain (default all)."}})},
         {"inset", prop("number", "Metres in from the terrain's edge (default half the depth).")},
         {"height", prop("number", "How far the wall rises above the line, metres (default 8).")},
@@ -379,10 +440,14 @@ void register_cliff_commands(CommandRegistry& registry, const std::string& proje
         {"dryRun", prop("boolean", "Evaluate only; write nothing.")},
         {"overwrite", prop("boolean", "Replace the document and its .glb when they exist.")},
     });
-    info.inputSchema = Json::object({{"type", "object"}, {"required", Json::array({"scene", "path"})},
-                                     {"additionalProperties", false}, {"properties", props}});
+    info.inputSchema = Json::object({{"type", "object"},
+                                     {"required", Json::array({"scene", "path"})},
+                                     {"additionalProperties", false},
+                                     {"properties", props}});
     mark_paths(info.inputSchema, "write", {"scene", "path"});
-    registry.add(info, [projectDir](const Json& args) { return cliff_command(projectDir, args.is_null() ? Json::object() : args); });
+    registry.add(info, [projectDir](const Json& args) {
+        return cliff_command(projectDir, args.is_null() ? Json::object() : args);
+    });
     using namespace capability_sets;
     declare_command_capabilities(registry, {{kCommand, writes_project()}});
 }

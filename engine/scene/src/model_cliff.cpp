@@ -49,7 +49,10 @@ ModelSdf build_sdf(const ModelCliffOp& op, std::uint32_t group, std::optional<Ve
         if (length < 1e-4f) continue;
         const float yaw = flat > 1e-6f ? det::atan2(-dz, dx) * 57.29578f : 0.0f;
         const float roll = det::atan2(dy, std::max(flat, 1e-6f)) * 57.29578f;
-        const float startPad = k == 0 ? 0.0f : 0.5f * op.depth, endPad = k + 1 == segments ? 0.0f : 0.5f * op.depth;
+        // A ring (first point == last) pads its two free ends too, so the corner where it closes has no notch.
+        const bool ring = segments > 1 && length_sq(op.points.front() - op.points.back()) < 1e-6f;
+        const float startPad = k == 0 && !ring ? 0.0f : 0.5f * op.depth,
+                    endPad = k + 1 == segments && !ring ? 0.0f : 0.5f * op.depth;
         const float full = length + startPad + endPad;
         // The box is centred on its middle; the middle sits (endPad - startPad) / 2 along the segment from its own middle.
         const float shift = 0.5f * (endPad - startPad);
@@ -65,7 +68,8 @@ ModelSdf build_sdf(const ModelCliffOp& op, std::uint32_t group, std::optional<Ve
         shape.shape = ModelSdfShape::Box;
         shape.size = {full, total, op.depth};
         shape.round = op.round;
-        const Mat4 local = Mat4::trs({mid.x + up.x * lift, mid.y + up.y * lift, mid.z + up.z * lift}, {0, yaw, roll}, {1, 1, 1});
+        const Mat4 local =
+            Mat4::trs({mid.x + up.x * lift, mid.y + up.y * lift, mid.z + up.z * lift}, {0, yaw, roll}, {1, 1, 1});
         roots.push_back(sdf.add_shape(shape, local, ModelSdfBlend::Union, op.smooth, group, color));
     }
     if (!roots.empty())
@@ -98,19 +102,21 @@ ModelSdfMeshParams mesh_params(const ModelCliffOp& op) {
 
 ModelOpInfo model_cliff_op_info() {
     std::vector<ModelFieldInfo> f;
-    ModelFieldInfo points = mk("points", "points3",
-                               "The foot of the wall: [x, y, z] points in metres, at least 2 and no two in a row in the same "
-                               "place. The wall runs through them in straight pieces; its base follows their heights.",
-                               std::nullopt, -kSize, kSize);
+    ModelFieldInfo points =
+        mk("points", "points3",
+           "The foot of the wall: [x, y, z] points in metres, at least 2 and no two in a row in the same "
+           "place. The wall runs through them in straight pieces; its base follows their heights.",
+           std::nullopt, -kSize, kSize);
     points.required = true;
     points.minItems = 2;
     points.maxItems = int(kModelCliffMaxPoints);
     f.push_back(points);
     f.push_back(num("height", "How far the wall rises above the points, metres.", 6, 0.1, 500));
     f.push_back(num("depth", "Thickness of the wall, metres, centred on the line of the points.", 2, 0.1, 200));
-    f.push_back(num("sink", "How far the wall goes below the points, metres, so its foot is buried in uneven ground.", 0.5f,
-                    0, 100));
-    f.push_back(num("round", "Radius of the rounded edges of each piece, metres (at most half the depth).", 0.3f, 0, 50));
+    f.push_back(num("sink", "How far the wall goes below the points, metres, so its foot is buried in uneven ground.",
+                    0.5f, 0, 100));
+    f.push_back(
+        num("round", "Radius of the rounded edges of each piece, metres (at most half the depth).", 0.3f, 0, 50));
     f.push_back(num("smooth",
                     "Metres over which two pieces melt into each other at a bend of the line (0: a hard crease).", 0.5f,
                     0, 50));
@@ -119,18 +125,21 @@ ModelOpInfo model_cliff_op_info() {
                     "than 12 million samples is a problem that names the voxel size that fits.",
                     0.25f, 0.01, 20));
     f.push_back(mk("targetTriangles", "integer",
-                   "Decimate down to about this many triangles. Left out: only `maxError` limits the decimation.", std::nullopt,
-                   8, 1000000));
-    f.push_back(mk("maxError", "number",
-                   "Largest error decimation may introduce, metres. 0: no decimation. Left out: a quarter of a cell when "
-                   "there is no `targetTriangles`.",
-                   std::nullopt, 0, 1));
-    f.push_back(num("noiseAmplitude", "Roughness: seeded noise of about this size in metres moves the rock face. 0: smooth.",
-                    0.3f, 0, 10));
+                   "Decimate down to about this many triangles. Left out: only `maxError` limits the decimation.",
+                   std::nullopt, 8, 1000000));
+    f.push_back(
+        mk("maxError", "number",
+           "Largest error decimation may introduce, metres. 0: no decimation. Left out: a quarter of a cell when "
+           "there is no `targetTriangles`.",
+           std::nullopt, 0, 1));
+    f.push_back(num("noiseAmplitude",
+                    "Roughness: seeded noise of about this size in metres moves the rock face. 0: smooth.", 0.3f, 0,
+                    10));
     f.push_back(num("noiseFrequency", "Noise features per metre.", 0.8f, 0.001, 1000));
     f.push_back(mk("noiseOctaves", "integer", "Layers of noise: each doubles the frequency and halves the amplitude.",
                    Json(3), 1, 6));
-    f.push_back(mk("noiseSeed", "integer", "Chooses the noise pattern; change it for another cliff.", Json(0), 0, 2000000000));
+    f.push_back(
+        mk("noiseSeed", "integer", "Chooses the noise pattern; change it for another cliff.", Json(0), 0, 2000000000));
     ModelFieldInfo strata = mk(
         "strata", "strata",
         "Layers of rock, from the bottom up, as in `sdf`: a list of {\"height\": top of the layer in metres above the "
@@ -142,12 +151,14 @@ ModelOpInfo model_cliff_op_info() {
     strata.minItems = 1;
     strata.maxItems = int(kModelStrataMax);
     f.push_back(strata);
-    ModelFieldInfo axis = mk("strataAxis", "choice",
-                             "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".",
-                             Json("y"), std::nullopt, std::nullopt);
+    ModelFieldInfo axis =
+        mk("strataAxis", "choice",
+           "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".", Json("y"),
+           std::nullopt, std::nullopt);
     axis.choices = {"x", "y", "z"};
     f.push_back(axis);
-    f.push_back(num("strataDepth", "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
+    f.push_back(num("strataDepth",
+                    "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
                     0.08f, 0, 5));
     return {"cliff", "primitive",
             "A wall of rock along a line of points: `height` above them, `depth` thick, one signed-distance piece per "
@@ -162,7 +173,8 @@ ModelCliffOp model_cliff_op_read(const Json& p) {
     ModelCliffOp op;
     if (p.contains("points") && p["points"].is_array())
         for (const Json& v : p["points"])
-            if (v.is_array() && v.size() == 3) op.points.push_back({v[0].get<float>(), v[1].get<float>(), v[2].get<float>()});
+            if (v.is_array() && v.size() == 3)
+                op.points.push_back({v[0].get<float>(), v[1].get<float>(), v[2].get<float>()});
     op.height = flt(p, "height", op.height);
     op.depth = flt(p, "depth", op.depth);
     op.sink = flt(p, "sink", op.sink);
@@ -193,19 +205,21 @@ std::vector<ModelIssue> model_cliff_problems(const ModelCliffOp& op) {
     for (std::size_t k = 1; k < op.points.size(); ++k) {
         const Vec3 d = op.points[k] - op.points[k - 1];
         if (d.x * d.x + d.y * d.y + d.z * d.z < 1e-6f)
-            out.push_back({"/points/" + std::to_string(k),
-                           std::format("points {} and {} are in the same place, so the wall has no direction there", k - 1, k),
-                           "Remove one of them, or move it at least a centimetre."});
+            out.push_back(
+                {"/points/" + std::to_string(k),
+                 std::format("points {} and {} are in the same place, so the wall has no direction there", k - 1, k),
+                 "Remove one of them, or move it at least a centimetre."});
     }
     if (op.round > 0.5f * op.depth + 1e-6f)
         out.push_back({"/round",
-                       std::format("round {} is more than half the depth ({}): the edges would meet inside the wall", op.round,
-                                   op.depth),
+                       std::format("round {} is more than half the depth ({}): the edges would meet inside the wall",
+                                   op.round, op.depth),
                        "Lower `round` to at most " + metres(0.5 * op.depth) + ", or raise `depth`."});
     if (op.round > 0.5f * (op.height + op.sink) + 1e-6f)
-        out.push_back({"/round",
-                       std::format("round {} is more than half the height with the sink ({})", op.round, op.height + op.sink),
-                       "Lower `round`, or raise `height`."});
+        out.push_back(
+            {"/round",
+             std::format("round {} is more than half the height with the sink ({})", op.round, op.height + op.sink),
+             "Lower `round`, or raise `height`."});
     if (!out.empty() || op.points.size() < 2) return out;
     // The sampling grid the mesher would use (the same arithmetic as model_sdf_mesh), so the limit is reported here with a pointer.
     const ModelSdf sdf = build_sdf(op, 0, std::nullopt);
@@ -217,14 +231,17 @@ std::vector<ModelIssue> model_cliff_problems(const ModelCliffOp& op) {
                  gz = std::ceil(double(ext.z) / h) + 1;
     const double samples = gx * gy * gz, cost = samples * double(sdf.leaf_count());
     if (samples > double(kModelSdfMaxSamples) || cost > double(kModelSdfMaxCost)) {
-        const double needed = double(h) * std::max(det::f64::cbrt(samples / double(kModelSdfMaxSamples)),
-                                                   det::f64::cbrt(cost / double(kModelSdfMaxCost))) * 1.02;
-        out.push_back({"/voxelSize",
-                       std::format("the wall would sample {:.0f} points ({} m cells over {} x {} x {} m, {} piece(s)), more "
-                                   "than the {} points or {} evaluations the mesher allows",
-                                   samples, metres(h), metres(ext.x), metres(ext.y), metres(ext.z), sdf.leaf_count(),
-                                   kModelSdfMaxSamples, kModelSdfMaxCost),
-                       "Raise `voxelSize` to " + metres(needed) + " or more, or make the wall in several `cliff` nodes."});
+        const double needed = double(h) *
+                              std::max(det::f64::cbrt(samples / double(kModelSdfMaxSamples)),
+                                       det::f64::cbrt(cost / double(kModelSdfMaxCost))) *
+                              1.02;
+        out.push_back(
+            {"/voxelSize",
+             std::format("the wall would sample {:.0f} points ({} m cells over {} x {} x {} m, {} piece(s)), more "
+                         "than the {} points or {} evaluations the mesher allows",
+                         samples, metres(h), metres(ext.x), metres(ext.y), metres(ext.z), sdf.leaf_count(),
+                         kModelSdfMaxSamples, kModelSdfMaxCost),
+             "Raise `voxelSize` to " + metres(needed) + " or more, or make the wall in several `cliff` nodes."});
     }
     return out;
 }

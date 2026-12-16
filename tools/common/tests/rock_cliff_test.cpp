@@ -29,24 +29,31 @@ struct CliffProject {
             {{"format", "factoria.scene/1"},
              {"entities",
               Json::array(
-                  {Json::object({{"id", "ridge"},
-                                 {"name", "Ridge"},
-                                 {"components",
-                                  Json::object({{"Transform", Json::object({{"position", Json::array({10, 5, 0})}})},
-                                                {"Spline", Json::object({{"points", Json::array({Json::object({{"position", Json::array({0, 0, 0})}}),
-                                                                                                Json::object({{"position", Json::array({20, 2, 0})}}),
-                                                                                                Json::object({{"position", Json::array({40, 2, 15})}})})}})}})}}),
+                  {Json::object(
+                       {{"id", "ridge"},
+                        {"name", "Ridge"},
+                        {"components",
+                         Json::object(
+                             {{"Transform", Json::object({{"position", Json::array({10, 5, 0})}})},
+                              {"Spline",
+                               Json::object(
+                                   {{"points",
+                                     Json::array({Json::object({{"position", Json::array({0, 0, 0})}}),
+                                                  Json::object({{"position", Json::array({20, 2, 0})}}),
+                                                  Json::object({{"position", Json::array({40, 2, 15})}})})}})}})}}),
                    Json::object({{"id", "ground"},
                                  {"name", "Ground"},
-                                 {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
-                                                              {"Terrain", Json::object({{"size", Json::array({60, 60})}, {"heightOffset", 3}})}})}})})}});
+                                 {"components",
+                                  Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
+                                                {"Terrain", Json::object({{"size", Json::array({60, 60})},
+                                                                          {"heightOffset", 3}})}})}})})}});
         write(scene_path, scene.dump(2));
     }
     const std::string scene_path = "scenes/cliffs.scene.json";
-    stdfs::path file(const std::string& rel) const { return stdfs::path(dir) / stdfs::path(std::u8string(rel.begin(), rel.end())); }
-    void write(const std::string& rel, const std::string& text) const {
-        write_all(file(rel), text);
+    stdfs::path file(const std::string& rel) const {
+        return stdfs::path(dir) / stdfs::path(std::u8string(rel.begin(), rel.end()));
     }
+    void write(const std::string& rel, const std::string& text) const { write_all(file(rel), text); }
     bool exists(const std::string& rel) const { return stdfs::exists(file(rel)); }
     Json call(const Json& args) const { return reg.call("rock.cliff", args).result; }
     Json ok(const Json& args) const {
@@ -86,13 +93,17 @@ TEST_CASE("rock.cliff: a Spline becomes a cliff document, a baked mesh with a LO
     CHECK(has(scene, "ridge.glb"));
     CHECK(has(scene, "Collider3D"));
     // a second cliff in the same scene gets its own id
-    const Json again = p.ok(Json::object({{"scene", p.scene_path}, {"path", "assets/models/ridge2.model.json"}, {"spline", "ridge"}}));
+    const Json again =
+        p.ok(Json::object({{"scene", p.scene_path}, {"path", "assets/models/ridge2.model.json"}, {"spline", "ridge"}}));
     CHECK(again["entity"] == "cliff_2");
 }
 
 TEST_CASE("rock.cliff: the same arguments give the same document and the same mesh bytes") {
     CliffProject a, b;
-    const Json args = Json::object({{"scene", "scenes/cliffs.scene.json"}, {"path", "assets/models/c.model.json"}, {"spline", "ridge"}, {"seed", 4}});
+    const Json args = Json::object({{"scene", "scenes/cliffs.scene.json"},
+                                    {"path", "assets/models/c.model.json"},
+                                    {"spline", "ridge"},
+                                    {"seed", 4}});
     a.ok(args);
     b.ok(args);
     CHECK(read_all(a.file("assets/models/c.model.json")) == read_all(b.file("assets/models/c.model.json")));
@@ -147,5 +158,26 @@ TEST_CASE("rock.cliff: mistakes name the argument and suggest the fix") {
     CHECK(has(message(Json::object({{"terrain", "ground"}, {"edge", "nort"}})), "north"));
     CHECK(has(message(Json::object({{"spline", "ground"}})), "no Spline"));
     CHECK(has(message(Json::object({{"spline", "ridge"}, {"height", 900}})), "/height"));
-    CHECK(has(message(Json::object({{"spline", "ridge"}, {"voxelSize", 0.01}, {"height", 150}, {"step", 40}})), "voxelSize"));
+    CHECK(has(message(Json::object({{"spline", "ridge"}, {"voxelSize", 0.01}, {"height", 150}, {"step", 40}})),
+              "voxelSize"));
+}
+
+TEST_CASE("rock.cliff: a long spline up a slope (30 m of climb) bakes with the automatic voxelSize") {
+    CliffProject p;
+    Json scene = parse_json(read_all(p.file(p.scene_path)), "scene").value();
+    scene["entities"].push_back(Json::object(
+        {{"id", "slope"},
+         {"name", "Slope"},
+         {"components",
+          Json::object(
+              {{"Transform", Json::object({{"position", Json::array({0, 0, 0})}})},
+               {"Spline", Json::object({{"points", Json::array({Json::object({{"position", Json::array({0, 0, 0})}}),
+                                                                Json::object({{"position", Json::array({50, 15, 5})}}),
+                                                                Json::object({{"position",
+                                                                               Json::array({100, 30, 0})}})})}})}})}}));
+    p.write(p.scene_path, scene.dump(2));
+    const Json r =
+        p.ok(Json::object({{"scene", p.scene_path}, {"path", "assets/models/slope.model.json"}, {"spline", "slope"}}));
+    CHECK(r["triangles"].get<int>() > 200);
+    CHECK(p.exists("assets/models/slope.glb"));
 }
