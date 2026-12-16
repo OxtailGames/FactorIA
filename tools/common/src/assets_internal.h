@@ -257,6 +257,7 @@ void register_model_compare_command(
     const std::string& projectDir);  // model.compare_reference (assets_model_compare.cpp)
 void register_model_hair_commands(CommandRegistry& registry,
                                   const std::string& projectDir);  // model.hair_cards (assets_model_hair.cpp)
+void register_tree_command(CommandRegistry& registry, const std::string& projectDir);  // tree.create (assets_tree.cpp)
 void register_model_variants_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.variants (assets_model_variants.cpp)
 void register_model_import_clean_command(

@@ -196,6 +196,28 @@ distinct sets of knob values from `seed` and writes each as its own small docume
   other variant documents to the review drop folder. The variant documents are ordinary `*.model.json` files: `factoria export` bakes
   every one still in the project, so delete the ones you do not want.
 
+## Trees
+
+`tree.create {path, preset, seed?, height?, impostor?, overwrite?, dryRun?}` makes a plant ready for a game in one call: `preset` is
+`oak`, `conifer`, `palm`, `bush`, `dead` or `grass`. It writes `<name>.model.json` with one `tree` node, the textures `<name>_bark.png` and
+`<name>_leaf.png` (`assets.generate_texture` with the presets `bark`, `leaf` and `grass`), and bakes it. The document has:
+
+- knobs `seed`, `height`, `trunkRadius` (not for bush and grass), `detail` (the pieces of the trunk and branches), `leafSize` and
+  `leafDensity` (not for dead), each with `min`, `max` and `step`, so the editor's sliders, `model.edit` and `model.variants` work on it
+  (`model.variants` on it draws a forest). The number of branch levels is a list in the node, not a knob: edit the node's `levels`.
+- the materials `bark` and `leaf`. The leaf is `doubleSided`, `alphaMode` `clip` and has `leaf: {transmission: 0.6, falloff: 2}`, the light
+  through leaves (docs/rendering/RENDERING_LIGHTING.md, "The light through leaves").
+- `gameReady`: the foot of the trunk is at the origin (the grower puts it at y = 0, so `origin` stays `keep`), `merge`, ONE lower level
+  (`<name>.lod1.glb`, 30% of the triangles, from 6 times the height away) and, except for bush and grass, a capsule collider of the
+  `trunk` part only, so the crown does not block. The decimation of leaf cards is rough: for a cleaner far level, bake a second document
+  with a lower `leafDensity` (docs/modeling/MODELING_SHAPES.md, "Trees").
+
+With `impostor: true` it also bakes the impostor atlas of the model (`model.bake_impostor`: 12 views, hemiOctahedral; from the lower
+level when the model has too many triangles). The result lists the files that exist (`files`), the counts of the tree (`trees`, also in
+`model.info`'s measurements) and `warnings`; it refuses to replace files without `overwrite`, and `dryRun` writes nothing. To plant it,
+put the `.glb` in a `Foliage`'s `meshes`: docs/BIG_WORLDS_TERRAIN.md, "Foliage". The `tree` node and its fields:
+[Modeling: shapes](modeling/MODELING_SHAPES.md#trees-tree).
+
 ## Determinism
 
 The same document gives the same mesh and the same `.glb` bytes on every platform. The kernel builds with `+ - * /`, `sqrt`
@@ -209,6 +231,7 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.info {}` | The catalog: operations with their fields (type, range, default, doc), and the fields every node takes. |
 | `model.info {path, knobs?}` (or `{document}`) | Checks a document, returns the tree (pointer, op, id, part, material), its knobs (name, type, default, value, range, choices, doc, where used; see "Knobs"), where it bakes to, whether the `.glb` is fresh, and (unless `evaluate` is false) measurements: vertices, triangles, bounds and size, closed surface, volume, and the triangles and bounds of each part. A document with mistakes returns `valid: false` and ALL its issues. |
 | `model.select {path, node, faces? | edges?}` | Tries a face or edge selection chosen by meaning on the mesh a node receives and reports how many matched, their area or length, bounds and parts, with a teaching warning when nothing matched. |
+| `tree.create {path, preset, seed?, height?, impostor?, overwrite?, dryRun?}` | A tree, palm, bush, dead tree or grass tuft: document with knobs, textures, LOD and trunk collider, baked (see "Trees"). |
 | `model.create {path, nodes?, materials?, knobs?, uv?, texturing?, vertexColors?, output?, doc?, overwrite?, bake?}` | Writes a document (default: one box), gives the nodes ids, bakes it. |
 | `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?}` | Draws the model from 1, 2, 4, 8 or 16 compass directions into a sprite sheet (a sheet per variant of its knobs, every clip of a glTF) for 2D, top-down and isometric games (docs/assets/ASSETS_BAKE_DIRECTIONS.md). |
 | `rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` | Writes `count` rocks of each kind (`boulder`, `stone`, `gravel`: `sdf` kits with noise and `strata`, knobs drawn from `seed` like `model.variants`), bakes each `.glb` with its `.lod1.glb` and returns `meshes: [{mesh, weight}]` for a `ScatterRule`. See [Modeling: shapes](modeling/MODELING_SHAPES.md#rocks-and-rock-sets). |

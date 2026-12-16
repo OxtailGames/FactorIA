@@ -13740,6 +13740,30 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 | `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
 | `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
 
+## assets
+
+### `tree.create` (modifies state)
+
+Not released yet (on main after 0.66.0).
+
+Make a tree, bush, palm, dead tree or grass tuft: a model document with a `tree` node, knobs, bark and leaf textures, LOD and trunk collider, baked to a .glb.
+
+Capabilities: read, writeProject
+
+Writes <path> (a .model.json under assets/) with one `tree` node of the chosen `preset` (oak, conifer, palm, bush, dead, grass) and slider knobs (seed, height, trunkRadius, detail, leafSize, leafDensity), the bark and leaf textures, a double-sided clipped leaf material with leaf light, one lower level `<name>.lod1.glb` and a trunk capsule collider; then bakes it (and, with `impostor`, the impostor atlas). The result lists the files that exist. Example: {"path":"assets/models/oak.model.json","preset":"oak","seed":7}
+
+Textures: <name>_bark.png and <name>_leaf.png (assets.generate_texture presets bark, leaf, grass). `gameReady`: the lower level keeps 30% of the triangles; the collider is the `trunk` part's capsule (none for bush and grass). The impostor is model.bake_impostor with 12 views, hemiOctahedral. Foliage uses only ONE lower level, `<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, "Foliage"); the decimation of leaf cards is rough, so for a better lower level bake another document with fewer leaves (docs/modeling/MODELING_SHAPES.md, "Trees"). Existing files are replaced only with overwrite true; dryRun checks everything and writes nothing (the result lists the files it would write). The document is an ordinary model document: edit its `tree` node for more fields (levels, leaves, roots), model.info {} lists them.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["oak","conifer","palm","bush","dead","grass"] | no | The kind of plant. Default "oak". |
+| `seed` | integer | no | Picks the shapes: the same seed gives the same tree. Default 1. |
+| `height` | number | no | Height in metres. Left out: the preset's (oak 6, conifer 9, palm 7, bush 1.2, dead 5, grass 0.5). |
+| `impostor` | boolean | no | Also bake an impostor atlas (model.bake_impostor). Default false. |
+| `overwrite` | boolean | no | Replace the document, the textures and the baked files of an earlier run. |
+| `dryRun` | boolean | no | Check everything and list the files that would be written; write nothing. |
+
 ## ui
 
 ### `ui.caption` (modifies state)
