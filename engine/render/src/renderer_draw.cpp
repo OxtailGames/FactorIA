@@ -3220,7 +3220,7 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
         // A plant with the wind channel (M111.2b) carries its wind values where a skinned instance carries its palettes: the programs that
         // move it (wind_level) read them, and no other program of such an instance reads those two places.
         if (!mi.anim && !mi.lm.mesh && mi.mesh && mi.mesh->hasWind && mi.mr)
-            set_instance_extra(m, pack_instance_wind(*mi.mr), pack_instance_tint(mi.tint));
+            set_instance_extra(m, pack_instance_wind(*mi.mr, mi.windScale), pack_instance_tint(mi.tint));
         else
             set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
     };

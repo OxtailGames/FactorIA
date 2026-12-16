@@ -417,6 +417,15 @@ std::vector<WorldProblem> foliage_problems(const Foliage& f) {
                 "Foliage.fadeEnd is " + num(f.fadeEnd) + ", not above fadeStart (" + num(f.fadeStart) + ")",
                 "Instances fade out between fadeStart and fadeEnd metres, so fadeEnd is the larger, for example 80 and "
                 "100.");
+    if (!f.windMask.empty() && !(f.windMask.size() > 4 && (f.windMask.compare(f.windMask.size() - 4, 4, ".png") == 0 ||
+                                                           f.windMask.compare(f.windMask.size() - 4, 4, ".PNG") == 0)))
+        problem(out, false, "/windMask", "Foliage.windMask '" + f.windMask + "' is not a .png file",
+                "foliage.paint_wind writes a PNG; point windMask at it, e.g. \"scenes/main.forest.windmask.png\".");
+    if (f.pushRadius > 0.0f && !(f.pushStrength > 0.0f))
+        problem(out, false, "/pushStrength",
+                "Foliage.pushStrength is " + num(f.pushStrength) + ", so pushRadius " + num(f.pushRadius) +
+                    " moves nothing",
+                "Raise pushStrength (0..2, default 0.5), or set pushRadius to 0.");
     if (f.lodDistance > f.fadeEnd)
         problem(out, false, "/lodDistance",
                 "Foliage.lodDistance " + num(f.lodDistance) + " is beyond fadeEnd (" + num(f.fadeEnd) +
@@ -842,6 +851,33 @@ static void register_terrain_components(TypeRegistry& r) {
                "0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. "
                "Applies to both the shear of a mesh without the wind channel and the three levels of one with it.")
         .range(0, 1)
+        .asset_field(
+            "windMask", &Foliage::windMask, "any",
+            "Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane "
+            "(foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the "
+            "wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the "
+            "cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 "
+            "metres; "
+            "ground outside the picture has the full wind. Read once per load and again when the file changes, never "
+            "per "
+            "frame; at most 1024 x 1024 pixels. \"\" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, \"Foliage "
+            "commands\".")
+        .field(
+            "pushRadius", &Foliage::pushRadius,
+            "Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is "
+            "empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance "
+            "between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay "
+            "shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The "
+            "graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, \"Wind "
+            "zones and plants that step aside\".")
+        .range(0, 20)
+        .field("pushStrength", &Foliage::pushStrength,
+               "How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top "
+               "moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.")
+        .range(0, 2)
+        .field("pushTag", &Foliage::pushTag,
+               "The tag of the entities that push the plants (EntityInfo tags). \"\" (default) = every entity with a "
+               "CharacterController3D.")
         .field("impostorDistance", &Foliage::impostorDistance,
                "Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for "
                "`meshes[i]` = \"assets/models/pine.glb\" the atlas `assets/models/pine.impostor.json` that "
