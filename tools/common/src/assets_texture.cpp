@@ -597,6 +597,209 @@ void draw_stone(Canvas& c, const Params& p, const Grid& g) {
     shade_by_height(c, 1.0 + 0.6 * amount);
 }
 
+// Bark: vertical ridges that wander, deep cracks between them, and a coarse mottling.
+void draw_bark(Canvas& c, const Params& p, const Grid& g) {
+    const int ridges = std::max(3, int(std::lround(9.0 / p.scale)));
+    const Cells warpCells = {std::max(1, int(std::lround(2.0 / p.scale))),
+                             std::max(1, int(std::lround(5.0 / p.scale)))};
+    const Cells crackCells = {std::max(2, ridges), std::max(1, int(std::lround(3.0 / p.scale)))};
+    const Cells mottleCells = g.per_short(3.0 / p.scale), fineCells = {std::max(1, ridges * 3), std::max(1, c.h / 6)};
+    const double amount = 0.4 + 0.6 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double warp = fbm(g, u, v, warpCells, 3, 0.55, 1) * (0.35 + 0.5 * amount);
+            const double t = u * ridges + warp;
+            const double wave = 0.5 + 0.5 * std::cos(t * kPi * 2.0);  // 1 on a ridge top, 0 in a furrow
+            const double crack = 1.0 - smoothstep(0.0, 0.10, std::abs(fbm(g, u, v, crackCells, 3, 0.5, 2)));
+            const double fine = fbm(g, u, v, fineCells, 2, 0.6, 3);
+            const double mottle = fbm(g, u, v, mottleCells, 3, 0.5, 4);
+            const double furrow = (1.0 - wave) * (1.0 - wave);
+            const double tone =
+                clamp01(0.62 - furrow * 0.50 * amount - crack * 0.30 * amount + fine * 0.14 * amount + mottle * 0.18);
+            Rgb col = mix(p.accent, p.base, tone);
+            col = scaled(col, 1.0 + fine * 0.06 * amount);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = clamp01(0.30 + wave * 0.42 - crack * 0.18 * amount + fine * 0.08);
+        }
+    }
+    shade_by_height(c, 1.1 + 0.6 * amount);
+}
+
+// One leaf blade, tip at the top and a short stem at the bottom, on a transparent ground: a midrib, side veins that sweep
+// towards the tip, and a slightly uneven edge. It is a picture for a card, so it does not repeat.
+void draw_leaf(Canvas& c, const Params& p, const Grid& g) {
+    const Cells edgeCells = g.per_short(6.0), toneCells = g.per_short(2.5 / p.scale);
+    const double amount = 0.4 + 0.6 * p.rough;
+    const double blade0 = 0.05, blade1 = 0.90;  // where the tip and the base of the blade are, from the top
+    const double veinCount = std::max(3.0, std::round(7.0 / p.scale));
+    const double aa = 1.5 / std::min(c.w, c.h);
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double s = (v - blade0) / (blade1 - blade0);  // 0 at the tip, 1 at the base of the blade
+            const double d = std::abs(u - 0.5);
+            double cover = 0;
+            double hw = 0;
+            if (s > 0 && s < 1) {
+                hw = 0.40 * std::sin(kPi * std::pow(s, 1.35)) *
+                     (1.0 + 0.05 * amount * fbm(g, u, v, edgeCells, 2, 0.5, 1));
+                cover = smoothstep(-aa, aa, hw - d);
+            }
+            const bool stem = v >= blade1 - 0.01 && v < 0.99 && d < 0.014;
+            Rgb col = p.base;
+            col.a = 0;
+            double hgt = 0.5;
+            if (cover > 0 || stem) {
+                const double tone = fbm(g, u, v, toneCells, 3, 0.5, 2) * 0.5 + 0.5;
+                const double across = hw > 1e-6 ? clamp01(d / hw) : 1.0;
+                const double mid = 1.0 - smoothstep(0.004, 0.016, d);
+                // side veins: lines that start at the midrib and run towards the tip, fading out near the edge
+                const double phase = s * veinCount - across * 0.9;
+                const double vein = std::pow(0.5 + 0.5 * std::cos(phase * kPi * 2.0), 10.0) * (1.0 - across * 0.7);
+                col = mix(p.accent, p.base, clamp01(0.55 + (tone - 0.5) * 0.6 * amount + (0.5 - across) * 0.25));
+                col = mix(col, scaled(p.base, 1.45), clamp01(vein * 0.55 + mid * 0.75));
+                col = mix(col, scaled(p.accent, 0.8), (stem ? 0.5 : 0.0));
+                col.a = stem ? 1.0 : cover;
+                hgt = 0.55 - vein * 0.10 * amount + mid * 0.12 - across * 0.10;
+            }
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = hgt;
+        }
+    }
+    shade_by_height(c, 0.7);
+}
+
+// A tuft of grass blades fanning out from the bottom middle, on a transparent ground: a card for a clump of grass.
+void draw_grass(Canvas& c, const Params& p, const Grid& g) {
+    const int blades = std::clamp(int(std::lround(16.0 / p.scale)), 4, 64);
+    struct Blade {
+        double base, height, lean, width, tone;
+    };
+    std::vector<Blade> list;
+    for (int i = 0; i < blades; ++i) {
+        const double a = rand01(i, 1, g.seed + 401u), b = rand01(i, 2, g.seed + 401u), d = rand01(i, 3, g.seed + 401u),
+                     e = rand01(i, 4, g.seed + 401u);
+        const double spread = (double(i) + 0.5) / blades - 0.5;  // blades are spread out, then jittered
+        list.push_back({0.5 + spread * 0.42 + (a - 0.5) * 0.06, 0.45 + 0.5 * b, spread * 0.55 + (d - 0.5) * 0.35,
+                        0.014 + 0.018 * e, e});
+    }
+    // far blades first: the ones with the lowest tone are drawn under the others
+    std::stable_sort(list.begin(), list.end(), [](const Blade& l, const Blade& r) { return l.tone < r.tone; });
+    const double aa = 1.5 / c.w;
+    const double amount = 0.4 + 0.6 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            Rgb out = p.base;
+            out.a = 0;
+            double hgt = 0.3;
+            for (const Blade& bl : list) {
+                const double t = (1.0 - v) / bl.height;
+                if (t < 0 || t > 1) continue;
+                const double centre = bl.base + bl.lean * bl.height * t * t;
+                const double half = bl.width * std::pow(1.0 - t, 0.8) + 0.0005;
+                const double dx = std::abs(u - centre);
+                const double cov = smoothstep(-aa, aa, half - dx);
+                if (cov <= 0) continue;
+                Rgb col = mix(p.accent, p.base, clamp01(0.25 + t * 0.7 + (bl.tone - 0.5) * 0.35 * amount));
+                col = scaled(col, 1.0 + (0.5 - dx / half * 0.5) * 0.18);
+                out = mix(out, col, cov);
+                out.a = out.a + cov * (1.0 - out.a);
+                hgt = 0.35 + t * 0.2 - (1.0 - smoothstep(0.0, half * 0.35, dx)) * 0.12;
+            }
+            c.px[c.at(x, y)] = out;
+            c.height[c.at(x, y)] = hgt;
+        }
+    }
+    shade_by_height(c, 0.5);
+}
+
+// Moss: soft clumps of different greens with a fine fuzz and darker pockets between them.
+void draw_moss(Canvas& c, const Params& p, const Grid& g) {
+    const Cells clumpCells = g.per_short(7.0 / p.scale), cloudCells = g.per_short(2.5 / p.scale),
+                fuzzCells = g.per_px(2.4);
+    const double amount = 0.4 + 0.6 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const Worley a = worley(g, u, v, clumpCells, 0.9, 1);
+            const double dome = 1.0 - smoothstep(0.0, 0.85, a.f1);
+            const double cloud = fbm(g, u, v, cloudCells, 4, 0.5, 2) * 0.5 + 0.5;
+            const double fuzz = fbm(g, u, v, fuzzCells, 3, 0.7, 3);
+            const double tone =
+                clamp01(0.20 + dome * 0.45 + cloud * 0.25 + fuzz * 0.20 * amount + (unit(a.id) - 0.5) * 0.2);
+            Rgb col = mix(p.accent, p.base, tone);
+            col = scaled(col, 1.0 + fuzz * 0.10 * amount);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = clamp01(0.25 + dome * 0.45 + fuzz * 0.25 * amount);
+        }
+    }
+    shade_by_height(c, 1.0 + 0.5 * amount);
+}
+
+// Pebbles (gravel): rounded stones of different sizes and tones packed close, with dark gaps between them.
+void draw_pebbles(Canvas& c, const Params& p, const Grid& g) {
+    const Cells stoneCells = g.per_short(9.0 / p.scale), grainCells = g.per_px(1.8);
+    const double amount = 0.4 + 0.6 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const Worley a = worley(g, u, v, stoneCells, 0.55 + 0.4 * amount, 1);
+            const double gap = 0.05 + 0.04 * amount;
+            const double body = smoothstep(gap * 0.5, gap * 1.6, a.edge);
+            const double dome = std::sqrt(smoothstep(gap, 0.45, a.edge));
+            const double tone = unit(a.id), warm = unit(mix_bits(a.id ^ 0x2545f491u)) - 0.5;
+            const double grain = fbm(g, u, v, grainCells, 2, 0.6, 2);
+            Rgb col = mix(p.accent, p.base, clamp01(0.30 + tone * 0.70));
+            col = {col.r * (1.0 + warm * 0.25), col.g * (1.0 + warm * 0.08), col.b * (1.0 - warm * 0.25), 1.0};
+            col = scaled(col, 1.0 + grain * 0.12 * amount - (1.0 - dome) * 0.22);
+            col = mix(scaled(p.accent, 0.4), col, body);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = clamp01(body * (0.2 + 0.6 * dome) + grain * 0.04 * amount);
+        }
+    }
+    shade_by_height(c, 1.3);
+}
+
+// Strata: horizontal bands of rock, each its own tone and thickness, warped a little, with a fine crack between layers.
+void draw_strata(Canvas& c, const Params& p, const Grid& g) {
+    const int bands = std::max(3, int(std::lround(12.0 / p.scale)));
+    const Cells warpCells = {std::max(1, int(std::lround(3.0 / p.scale))),
+                             std::max(1, int(std::lround(2.0 / p.scale)))};
+    const Cells grainCells = g.per_short(22.0 / p.scale), cloudCells = g.per_short(3.0 / p.scale);
+    const double amount = 0.35 + 0.65 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double warp = fbm(g, u, v, warpCells, 3, 0.5, 1) * (0.25 + 0.5 * amount);
+            // half a layer of offset: the top and bottom edges, where the picture tiles, lie in the middle of a layer
+            const double t = v * bands + 0.5 + warp;
+            const int index = int(std::floor(t));
+            const double f = t - std::floor(t);
+            const int id = wrap_cell(index, bands);
+            // a layer's tone is flat in the middle of the layer and runs into the next one's, so no layer starts with a step
+            const double centred = t - 0.5;
+            const int lower = int(std::floor(centred));
+            const double bandTone = lerp(rand01(wrap_cell(lower, bands), 5, g.seed + 7u),
+                                         rand01(wrap_cell(lower + 1, bands), 5, g.seed + 7u),
+                                         smoothstep(0.25, 0.75, centred - std::floor(centred))) -
+                                    0.5;
+            const double bandRough = rand01(id, 6, g.seed + 7u);
+            const double grain = fbm(g, u, v, grainCells, 4, 0.6, 2);
+            const double cloud = fbm(g, u, v, cloudCells, 3, 0.5, 3);
+            const double seam = 1.0 - smoothstep(0.0, 0.06, std::min(f, 1.0 - f));
+            const double tone =
+                clamp01(0.5 + bandTone * 0.55 + cloud * 0.12 * amount + grain * 0.20 * amount * (0.5 + bandRough));
+            Rgb col = mix(p.accent, p.base, tone);
+            col = mix(col, scaled(p.accent, 0.45), seam * 0.55);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = clamp01(0.5 + bandTone * 0.25 + grain * 0.12 * amount - seam * 0.20 + f * 0.10);
+        }
+    }
+    shade_by_height(c, 1.0 + 0.5 * amount);
+}
+
 void draw_value(Canvas& c, const Params& p, const Grid& g) {
     const Cells cells = g.per_short(8.0 / p.scale);
     for (int y = 0; y < c.h; ++y) {
@@ -698,6 +901,21 @@ const Preset kPresets[] = {
      "#d9cfb6 thread, #a99d82 shadows", hex(0xd9cfb6), hex(0xa99d82), 0, true, true, draw_linen},
     {"stone", "flagstone: blocks with joints, grain, cracks and speckles", "#9a968e stone, #4a4640 joints and cracks",
      hex(0x9a968e), hex(0x4a4640), 0, true, true, draw_stone},
+    {"bark", "tree bark: wandering vertical ridges with deep furrows, cracks and mottling",
+     "#8a6a4a ridges, #2b1d12 furrows", hex(0x8a6a4a), hex(0x2b1d12), 0, true, true, draw_bark},
+    {"leaf",
+     "one leaf (tip at the top, a short stem at the bottom) with a midrib and side veins, transparent outside the "
+     "blade; "
+     "for a card, never repeats",
+     "#4f8a3a leaf, #1f4a1c shade", hex(0x4f8a3a), hex(0x1f4a1c), 0, false, true, draw_leaf},
+    {"grass", "a tuft of grass blades fanning out from the bottom middle, transparent around them; never repeats",
+     "#7fae45 tips, #2d5a1e base", hex(0x7fae45), hex(0x2d5a1e), 0, false, true, draw_grass},
+    {"moss", "moss: soft clumps in different greens with a fine fuzz and dark pockets", "#6f9a3a moss, #263d14 pockets",
+     hex(0x6f9a3a), hex(0x263d14), 0, true, true, draw_moss},
+    {"pebbles", "gravel: rounded stones of different tones packed close, with dark gaps",
+     "#b3aa9a stones, #2f2b26 gaps", hex(0xb3aa9a), hex(0x2f2b26), 0, true, true, draw_pebbles},
+    {"strata", "layered rock: horizontal bands with their own tones, a fine seam between layers and grain",
+     "#b8a58a light layers, #5a4a3a dark layers", hex(0xb8a58a), hex(0x5a4a3a), 0, true, true, draw_strata},
     {"value", "value noise (smooth blobs) from `color` to `accent`", "#202020 to #f2f2f2", hex(0x202020), hex(0xf2f2f2),
      0, true, false, draw_value},
     {"fbm", "fractal noise (clouds; `roughness` adds octaves) from `color` to `accent`", "#202020 to #f2f2f2",
@@ -1087,8 +1305,9 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, noise, gradient, "
-                   "vignette) offline: a seeded PNG, no provider and no key.";
+    info.summary =
+        "Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, "
+        "pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.";
     info.description =
         "Paints a procedural texture at `path` (under assets/, ending in .png) with no AI provider and no "
         "key: free, offline and seeded (the same arguments give the same picture with the same build of "

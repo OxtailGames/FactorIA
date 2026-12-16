@@ -154,6 +154,13 @@ Result<MeshData> build_mesh_data(const MeshInput& in, const MeshData* base) {
     }
     d.colors = std::move(colors);
 
+    const bool windKept = in.windData.empty() && base && !base->windData.empty();
+    d.windData = !in.windData.empty() ? in.windData : (base ? base->windData : std::vector<float>{});
+    if (auto e = check_count("windData", d.windData, {4}, windKept)) return *e;
+    if (!d.windData.empty() && !finite_all(d.windData, bad))
+        return field_error("windData", std::format("number {} is NaN or infinite", bad),
+                           "Check the arithmetic that produced it.");
+
     // ---- indices
     if (!in.indices.empty() || in.hasIndices)
         d.indices = in.indices;
@@ -834,6 +841,9 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
     attributes["TANGENT"] = add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.colors.empty())
         attributes["COLOR_0"] = add_accessor(add_view(d.colors.data(), d.colors.size() * 4, 34962), 0, 5126, n, "VEC4");
+    if (!d.windData.empty())
+        attributes["COLOR_1"] =
+            add_accessor(add_view(d.windData.data(), d.windData.size() * 4, 34962), 0, 5126, n, "VEC4");
     const int indexView = add_view(d.indices.data(), d.indices.size() * 4, 34963);
 
     Json materials = Json::array(), images = Json::array(), textures = Json::array(), primitives = Json::array();

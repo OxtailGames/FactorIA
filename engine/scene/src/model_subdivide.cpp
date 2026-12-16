@@ -46,10 +46,12 @@ Attr average_attr(const Attr* a, int n) {
     for (int i = 0; i < n; ++i) {
         r.uv = r.uv + a[i].uv;
         r.color = r.color + a[i].color;
+        r.wind = r.wind + a[i].wind;
     }
     const float inv = 1.0f / float(n);
     r.uv = r.uv * inv;
     r.color = r.color * inv;
+    r.wind = r.wind * inv;
     return r;
 }
 
@@ -277,6 +279,7 @@ ModelMesh model_subdivide(const ModelMesh& m, const ModelSubdivideParams& p) {
     Soup out;
     out.pos = std::move(pos);
     out.colors = s.colors;
+    out.wind = s.wind;
     out.tris.reserve(faces.size() * 2);
     for (const Face& f : faces) {
         out.add_tri(f.v[0], f.v[1], f.v[2], f.a[0], f.a[1], f.a[2], f.part);

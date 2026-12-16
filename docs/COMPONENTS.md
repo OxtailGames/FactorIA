@@ -4103,7 +4103,7 @@ Like assets.generate_image, but the picture is a grid of `frames` animation fram
 
 Since 0.4.0.
 
-Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
+Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
 
 Capabilities: read, writeProject
 
@@ -4118,6 +4118,12 @@ Paints a procedural texture at `path` (under assets/, ending in .png) with no AI
 - fabric: woven cloth (plain weave): threads that go over and under, slubs and uneven tone (default colours #c4b490 thread, #6b5c3e shadows).
 - linen: linen or bookcloth: a fine, even, low-contrast weave (finer and quieter than fabric) (default colours #d9cfb6 thread, #a99d82 shadows).
 - stone: flagstone: blocks with joints, grain, cracks and speckles (default colours #9a968e stone, #4a4640 joints and cracks).
+- bark: tree bark: wandering vertical ridges with deep furrows, cracks and mottling (default colours #8a6a4a ridges, #2b1d12 furrows).
+- leaf: one leaf (tip at the top, a short stem at the bottom) with a midrib and side veins, transparent outside the blade; for a card, never repeats (default colours #4f8a3a leaf, #1f4a1c shade).
+- grass: a tuft of grass blades fanning out from the bottom middle, transparent around them; never repeats (default colours #7fae45 tips, #2d5a1e base).
+- moss: moss: soft clumps in different greens with a fine fuzz and dark pockets (default colours #6f9a3a moss, #263d14 pockets).
+- pebbles: gravel: rounded stones of different tones packed close, with dark gaps (default colours #b3aa9a stones, #2f2b26 gaps).
+- strata: layered rock: horizontal bands with their own tones, a fine seam between layers and grain (default colours #b8a58a light layers, #5a4a3a dark layers).
 - value: value noise (smooth blobs) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - fbm: fractal noise (clouds; `roughness` adds octaves) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - cellular: cellular (Worley) noise: distance to the nearest point, from `color` (at a point) to `accent` (default colours #202020 to #f2f2f2).
@@ -4129,7 +4135,7 @@ Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"hei
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Where to write the PNG, project-relative, under assets/ and ending in .png, e.g. "assets/textures/paper.png". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
+| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","bark","leaf","grass","moss","pebbles","strata","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
 | `width` | integer | no | Width in pixels (up to 2048; tile it for larger areas). Default 512. |
 | `height` | integer | no | Height in pixels. Default: the width (512 when neither is given). |
 | `seed` | integer | no | Chooses the take: the same arguments always give the same file; change it for another sample of the material. Default 0. |

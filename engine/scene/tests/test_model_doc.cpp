@@ -65,7 +65,8 @@ TEST_CASE("model doc: the catalog lists every operation with documented fields")
         "radial_array", "bevel",         "subdivide",    "solidify",     "bend",          "twist",       "taper",
         "noise",        "smooth",        "weld",         "shade",        "extrude_faces", "inset_faces", "loop_cut",
         "bevel_edges",  "delete_faces",  "assign_faces", "hair_cards",   "sdf",           "sdf_group",   "sdf_sphere",
-        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus",   "spline"};
+        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus",   "spline",
+        "tree"};
     REQUIRE(model_ops().size() == std::size(expected));
     for (const char* name : expected) {
         const ModelOpInfo* found = nullptr;
@@ -464,4 +465,40 @@ TEST_CASE("model doc: the schema covers the modifiers") {
                     .empty());
     CHECK_FALSE(
         validate_json(schema, J(R"({"format":"factoria.model/1","nodes":[{"op":"mirror","axis":"q"}]})")).empty());
+}
+
+TEST_CASE(
+    "model doc: the tree op reads, validates its nested fields with pointers, and says the grower is not there yet") {
+    const ModelOpInfo* tree = nullptr;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "tree") tree = &op;
+    REQUIRE(tree);
+    for (const char* key : {"preset", "seed", "height", "trunkRadius", "trunkTaper", "levels", "rootCount",
+                            "rootSpread", "leaves", "windData", "segments", "sides"}) {
+        const ModelFieldInfo* f = nullptr;
+        for (const ModelFieldInfo& fi : tree->fields)
+            if (fi.key == key) f = &fi;
+        REQUIRE_MESSAGE(f, key);
+        CHECK_MESSAGE(f->doc.size() > 20, key);
+    }
+    auto doc = parse_model_doc(J(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"conifer","seed":4,
+        "levels":[{"count":8,"angle":70,"children":2},{"length":0.4}],"leaves":{"mode":"mesh","size":0.5}}]})"));
+    REQUIRE(doc.ok());
+    CHECK(doc->nodes[0].params["windData"] == true);
+    CHECK(doc->nodes[0].params["segments"] == 8);
+    auto built = evaluate_model(*doc);
+    REQUIRE_FALSE(built.ok());
+    CHECK(built.error().message.find("/nodes/0") != std::string::npos);
+    CHECK(built.error().message.find("later package") != std::string::npos);
+
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"oakk"}]})"),
+                    "/nodes/0/preset", "oak"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","levels":[{"angle":200}]}]})"),
+                    "/nodes/0/levels/0/angle", "angle"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","levels":[{"cout":2}]}]})"),
+                    "/nodes/0/levels/0/cout", "unknown", "count"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","leaves":{"mode":"card"}}]})"),
+                    "/nodes/0/leaves/mode", "mode", "cards"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","height":-3}]})"),
+                    "/nodes/0/height"));
 }

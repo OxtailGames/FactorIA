@@ -142,8 +142,8 @@ assets_rasterize_svg {"path":"assets/art/crest.png","width":256,"svg":"<svg xmln
 ```
 
 - **Surfaces** (backgrounds, desks, covers, pages, floors, walls) are `assets_generate_texture`: `preset` is `paper`,
-  `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, `value`, `fbm`, `cellular`, `gradient`, `radial` or
-  `vignette`. `color` and `accent` recolour, `scale` and `roughness` tune, `tileable: true` makes it repeat with no seam,
+  `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, `bark`, `moss`, `pebbles`, `strata`, `leaf` and `grass` (the last two have alpha and do not tile), `value`, `fbm`,
+  `cellular`, `gradient`, `radial` or `vignette`. `color` and `accent` recolour, `scale` and `roughness` tune, `tileable: true` makes it repeat with no seam,
   `normalMap: true` also writes `<name>_n.png` for lit sprites. Another `seed` is another take.
 - **Subjects** (a crest, a silhouette, an ornament, a map symbol) are shapes you write as SVG for
   `assets_rasterize_svg`. `clip-path`, `mask` and `<pattern>` fills (line hatching) work; no text, filters, `<use>` or CSS classes (they are drawn as

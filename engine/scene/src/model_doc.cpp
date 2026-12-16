@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_tree.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -385,6 +386,7 @@ std::vector<ModelOpInfo> build_ops() {
     }
 
     ops.push_back(model_spline_op_info());  // a mesh along a curve (model_spline_op.cpp)
+    ops.push_back(model_tree_op_info());    // a tree, bush, palm or grass tuft (model_tree.cpp)
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
     ops.push_back(
@@ -1265,6 +1267,14 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
                 if (w.error)
                     r.err(pointer + (w.pointer.rfind("/points", 0) == 0 ? w.pointer.substr(7) : w.pointer), w.message,
                           w.hint);
+        if (r.issues.size() != before) return false;
+        out = v;
+        return true;
+    }
+    if (t == "treelevels" || t == "treeleaves") {
+        const std::size_t before = r.issues.size();
+        for (const ModelIssue& w : t == "treelevels" ? model_tree_levels_problems(v) : model_tree_leaves_problems(v))
+            r.err(pointer + w.pointer, w.message, w.hint);
         if (r.issues.size() != before) return false;
         out = v;
         return true;
@@ -2405,6 +2415,12 @@ Json field_schema(const ModelFieldInfo& f) {
         s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
         if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "treelevels") {
+        s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
+        if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "treeleaves") {
+        s = Json::object({{"type", "object"}});
     } else if (t == "rings") {
         Json section = Json::object(
             {{"type", "array"},

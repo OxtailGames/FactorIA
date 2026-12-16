@@ -16,17 +16,22 @@ constexpr float kWeldTolerance = 1e-5f;  // positions closer than this are the s
 struct Attr {
     Vec2 uv{};
     Vec4 color{1, 1, 1, 1};
+    Vec4 wind{0, 0, 0, 0};  // ModelMesh::windData
 };
 inline Attr lerp_attr(const Attr& a, const Attr& b, float t) {
     return {lerp(a.uv, b.uv, t),
             {lerp(a.color.x, b.color.x, t), lerp(a.color.y, b.color.y, t), lerp(a.color.z, b.color.z, t),
-             lerp(a.color.w, b.color.w, t)}};
+             lerp(a.color.w, b.color.w, t)},
+            {lerp(a.wind.x, b.wind.x, t), lerp(a.wind.y, b.wind.y, t), lerp(a.wind.z, b.wind.z, t),
+             lerp(a.wind.w, b.wind.w, t)}};
 }
 inline Attr mix_attr(const Attr& a, float wa, const Attr& b, float wb, const Attr& c, float wc) {
     Attr r;
     r.uv = a.uv * wa + b.uv * wb + c.uv * wc;
     r.color = {a.color.x * wa + b.color.x * wb + c.color.x * wc, a.color.y * wa + b.color.y * wb + c.color.y * wc,
                a.color.z * wa + b.color.z * wb + c.color.z * wc, a.color.w * wa + b.color.w * wb + c.color.w * wc};
+    r.wind = {a.wind.x * wa + b.wind.x * wb + c.wind.x * wc, a.wind.y * wa + b.wind.y * wb + c.wind.y * wc,
+              a.wind.z * wa + b.wind.z * wb + c.wind.z * wc, a.wind.w * wa + b.wind.w * wb + c.wind.w * wc};
     return r;
 }
 
@@ -39,6 +44,7 @@ struct Soup {
     std::vector<std::uint32_t> part;
     std::vector<std::uint32_t> src;  // to_soup only: the triangle of the source mesh each soup triangle came from
     bool colors = false;             // the source mesh had vertex colours
+    bool wind = false;               // the source mesh had wind data
 
     std::size_t triangle_count() const { return tris.size(); }
     std::uint32_t add_vertex(Vec3 p) {

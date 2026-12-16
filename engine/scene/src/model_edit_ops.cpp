@@ -307,6 +307,7 @@ std::size_t cut_plane(Work& w, int axis, float h, float eps) {
     Soup out;
     out.pos = s.pos;
     out.colors = s.colors;
+    out.wind = s.wind;
     std::vector<std::array<Vec3, 3>> nrm;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> split;
     std::size_t cuts = 0;

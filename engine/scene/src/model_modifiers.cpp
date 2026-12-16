@@ -181,6 +181,7 @@ ModelMesh model_solidify(const ModelMesh& m, const ModelSolidifyParams& p) {
             }
             walls.uvs.insert(walls.uvs.end(), {aa.uv, aa.uv, ab.uv, ab.uv});
             if (s.colors) walls.colors.insert(walls.colors.end(), {aa.color, aa.color, ab.color, ab.color});
+            if (s.wind) walls.windData.insert(walls.windData.end(), {aa.wind, aa.wind, ab.wind, ab.wind});
             walls.indices.insert(walls.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
             walls.triParts.insert(walls.triParts.end(), {s.part[tri], s.part[tri]});
         }
