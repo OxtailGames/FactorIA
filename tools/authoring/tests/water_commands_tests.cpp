@@ -123,20 +123,24 @@ TEST_CASE("water.add_river: a Spline Water bound to the spline, the bed carved, 
 }
 
 TEST_CASE("water.add_river: carve false and a scene with no Terrain make only the Water") {
-    Project p;
-    p.spline("river", 2.0);
-    Json r = p.ok("water.add_river", R"({"spline":"river","carve":false})");
-    CHECK(r["carved"] == false);
-    CHECK(r["created"] == true);
-    CHECK(p.ground(0.0, 0.0) ==
-          doctest::Approx(p.ground(0.0, 10.0)).epsilon(1e-3).scale(1.0));  // no bed: the ground is flat
-
-    Project q(false);
-    q.spline("river", 0.0);
-    Json n = q.ok("water.add_river", R"({"spline":"river"})");
-    CHECK(n["carved"] == false);
-    CHECK(contains(n["note"].get<std::string>(), "terrain.create"));
-    CHECK(q.water_count() == 1);
+    // One engine at a time: two headless engines alive on one thread share the GL context (llvmpipe asserts in sokol).
+    {
+        Project p;
+        p.spline("river", 2.0);
+        Json r = p.ok("water.add_river", R"({"spline":"river","carve":false})");
+        CHECK(r["carved"] == false);
+        CHECK(r["created"] == true);
+        CHECK(p.ground(0.0, 0.0) ==
+              doctest::Approx(p.ground(0.0, 10.0)).epsilon(1e-3).scale(1.0));  // no bed: the ground is flat
+    }
+    {
+        Project q(false);
+        q.spline("river", 0.0);
+        Json n = q.ok("water.add_river", R"({"spline":"river"})");
+        CHECK(n["carved"] == false);
+        CHECK(contains(n["note"].get<std::string>(), "terrain.create"));
+        CHECK(q.water_count() == 1);
+    }
 }
 
 TEST_CASE("water.add_river: errors name the argument and suggest the ids") {
