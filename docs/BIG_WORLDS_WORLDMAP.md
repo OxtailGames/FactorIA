@@ -13,7 +13,7 @@ marked where a later package of the milestone adds them.
 | [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document, parser, `biomes.create` and validation built |
 | [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | built (pure functions on grids, `fa/core/world_map.h`) |
 | [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `terrain.from_map`, `tilemap.from_map`, `biomes.create` and `worldmap.create` built |
-| The World Map panel | paint height and rain in the editor; the terrain rebuilds tile by tile; hand sculpting stays on top | coming in this milestone |
+| [The World Map panel](#the-world-map-panel) | paint height and rain in the editor (View > World Map); the terrain rebuilds under the brush; hand sculpting stays on top | built |
 
 ## The pictures
 
@@ -168,12 +168,37 @@ map, small next to the refine itself), also for a single tile.
 The generated terrain follows the painting, so a hand-sculpted hill would be lost the next time the painting changes. The sculpt
 layer keeps it apart: a 16-bit gray PNG at the terrain's resolution, **32768 means no change**, one unit is `heightScale / 65535`
 metres (`sculpt_delta_metres`), and it is added after the generation. Repaint the map, rebuild, and the sculpting is still there.
-The World Map panel (coming in this milestone) will write this file when you sculpt on a terrain it generated.
+The World Map panel writes this file (Save) when you sculpt with its Sculpt layer.
 
 ## The World Map panel
 
-The model behind the panel is `WorldMapModel` (`tools/editor/src/world_map_model.h`, no UI) with `WorldMapJob`
-(`world_map_job.h`). The painted elevation and rainfall are float grids; a brush stroke (raise, lower, smooth, set; rainfall;
+The panel is View > World Map (`tools/editor/src/world_map_panel.cpp`), on top of `WorldMapModel` (`world_map_model.h`) and
+`WorldMapJob` (`world_map_job.h`). What you do in it:
+
+- **Open or make a map.** Type the project path of a `*.worldmap.json` (or pick one from the Maps list) and press Open, or fill
+  "New map..." and press Create, which runs `worldmap.create` and opens the result. Save writes the pictures that changed and the
+  document. An unsaved map counts as unsaved work: the quit dialog and a project switch ask first.
+- **Pick the target terrain.** The `Terrain3D` entity the map builds and the viewport brush paints on (the selected one, or the only
+  one, until you pick another). A warning says when the terrain is not the size of the map or when its height range
+  (`heightOffset` to `heightOffset + heightScale`) does not hold the map's heights: `terrain.create` centres the range on 0, which cuts
+  the high ground off. "Fit the terrain to the map" sets the size, `heightOffset` 0 and the scale (one undo step), which is also what
+  `terrain.from_map` sets.
+- **Build.** "Build terrain from the map..." asks first and then replaces every height of the target with the refined painting plus
+  the sculpt layer, on a worker; the heights are written with the Terrain's own `heightOffset` and `heightScale`, so a terrain made
+  by `terrain.from_map` gets the same bytes the command wrote (except where it carved rivers). Until you build, strokes change only
+  the map and the 2D view. Build is a step of the terrain's own history (Console: `terrain.undo`), not of Ctrl+Z.
+- **Paint.** Layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or Set; radius (metres of the map, `[` and `]` in the
+  viewport), strength, falloff, amount or value (0..1, or metres for the sculpt layer). Drag in the 2D view, or, when the terrain is
+  built and "Paint in the viewport" is on, on the 3D terrain (the click then paints and does not select). Esc cancels the stroke.
+  The 2D view is a coarse, 96 x 96 cell picture of the map (heights shaded and tinted, optional rain tint, biome colours, rivers and
+  lake outlines from the overlay worker at a reduced size); the terrain is the precise result.
+- **Status.** Strokes done, how many are undoable, tiles pending and the milliseconds the last rebuild took.
+- **Generate full world.** Saves the map and runs `terrain.from_map` on the target (heights, biome paint, rivers, lakes, scatter),
+  asking first. The editor takes a snapshot of the scene first, so Ctrl+Z removes the entities the command made (rivers, lakes,
+  scatter rules); the heights and the splat maps are the terrain's own unsaved data, which a scene undo keeps, so take them back with
+  `terrain.undo` in the Console. Disabled, with a tooltip, in a build that lacks the command.
+
+How it works inside. The painted elevation and rainfall are float grids; a brush stroke (raise, lower, smooth, set; rainfall;
 sculpt) edits them in memory and returns the rectangle of painted pixels it changed, and a stroke is one undo step of the model.
 Map coordinates start at the north-west corner; a `Terrain3D` is centred on its entity with row 0 at -Z, so `terrain_local_to_map`
 adds half the map size.
@@ -187,9 +212,12 @@ adds half the map size.
   layer) and written into the live `TerrainHeights`, with a dirty rectangle per tile. The tiles that finish after `begin_stroke`
   join one `TerrainStep`, so the step groups by stroke only when the previous stroke finished applying: tiles of stroke 1 still
   pending when stroke 2 begins land in stroke 2's step.
-- **Undo is the model's.** The panel's undo is `WorldMapModel::undo` / `redo`: they restore the painted pixels and return their
-  rectangle, which is rebuilt with `rebuild_region` like a stroke. `terrain.undo` is not a panel undo path: it never reverts the
-  painted map, so the next rebuild or save would bring the stroke back.
+- **Undo is the model's.** A stroke is ONE entry of the editor's undo stack (Ctrl+Z, Ctrl+Y): it calls `WorldMapModel::undo` /
+  `redo`, which restore the painted pixels and return their rectangle, and the panel rebuilds that rectangle with `rebuild_region`
+  (or rewrites the sculpt samples). `terrain.undo` is not a panel undo path: it never reverts the painted map, so the next rebuild
+  or save would bring the stroke back. Use one of the two, not both: a `terrain.undo` typed in the Console between strokes of the
+  panel moves the terrain's own history, so the heights no longer follow the map until the next rebuild of that area. The model
+  keeps 64 steps (and 64 MB); an entry of the editor's stack whose step the model has dropped says so and changes nothing.
 - **Whole-map overlays.** Flow, rivers, lakes, rain shadow and biomes depend on the whole map, so they run on request, on a
   reduced grid (`WorldMapOverlayRequest::resolution`, 33 to 1025 samples, 257 by default) on their own worker, and give overlays
   only: river polylines, lake outlines and a biome id grid, in the sample units of that grid. They are not turned into entities
