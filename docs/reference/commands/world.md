@@ -21,7 +21,7 @@ A Foliage with no file, or a file with nothing in the region, changes nothing (n
 
 ## `foliage.cut_cards` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.
 
@@ -41,7 +41,7 @@ A card is two triangles that share an edge and make a flat quad, whose material 
 
 ## `foliage.pack_atlas` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved.
 
@@ -85,7 +85,7 @@ A stroke never puts two instances closer than half the average gap of `density` 
 
 ## `foliage.paint_wind` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.
 

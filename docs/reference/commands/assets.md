@@ -3845,7 +3845,7 @@ rig2d.create builds a Bone2D tree from named parts by fitting one of these templ
 
 ## `rock.cliff` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write and bake the model, place the entity.
 
@@ -3878,7 +3878,7 @@ Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` ab
 
 ## `rock.create_set` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Make a set of rocks (boulders, stones, gravel) as model documents with strata, bake them with a LOD1 and return the `meshes` list of a ScatterRule.
 
@@ -4394,7 +4394,7 @@ Writes `style.roles[path] = role` in assets.json. A role names what the picture 
 
 ## `tree.create` (modifies state)
 
-Not released yet (on main after 0.66.0).
+Since 0.67.0.
 
 Make a tree, bush, palm, dead tree or grass tuft: a model document with a `tree` node, knobs, bark and leaf textures, LOD and trunk collider, baked to a .glb.
 
