@@ -87,7 +87,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 ### [Scene](components/scene.md)
 
-- [Footprints](components/scene.md#footprints): Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/OUTDOORS.md, "Footprints"). _Since 0.64.0._
+- [Footprints](components/scene.md#footprints): Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"). _Since 0.64.0._
 - [SceneSettings](components/scene.md#scenesettings): Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
 - [Spline](components/scene.md#spline): A curve through points, in the entity's local space (so the entity's Transform moves, turns and scales the whole curve). _Since 0.65.0._
 - [SplineFollower](components/scene.md#splinefollower): Moves its own entity along the curve of a Spline (another entity's `spline`), `speed` metres per second, until the end (`once`), round again (`loop`) or back and forth (`pingPong`). _Since 0.65.0._

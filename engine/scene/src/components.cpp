@@ -5811,7 +5811,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and "
             "keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 "
             "drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. "
-            "Read from the first Weather by priority. Docs/OUTDOORS.md, \"Precipitation\".")
+            "Read from the first Weather by priority. docs/outdoors/OUTDOORS_WEATHER.md, \"Precipitation\".")
         .field(
             "precipitationLooks", &Weather::precipitationLooks,
             "Object {kind: prefab}: your own particles for what falls, e.g. {\"rain\": \"prefabs/rain.prefab.json\", "

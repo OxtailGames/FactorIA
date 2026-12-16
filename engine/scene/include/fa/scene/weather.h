@@ -40,8 +40,8 @@
 // state has a precipitation or a windSpeed) * the strength of the blend.
 //
 // ---- Precipitation ----
-// What falls is drawn with the particle system and kept off roofs by a cover map: fa/scene/precipitation.h, docs/OUTDOORS.md,
-// "Precipitation". The settings are those of the first Weather by priority (the base).
+// What falls is drawn with the particle system and kept off roofs by a cover map: fa/scene/precipitation.h,
+// docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation". The settings are those of the first Weather by priority (the base).
 //
 // ---- Game events (world.events().game; the source entity is the Weather's) ----
 //   "weather.changed"    a new state starts blending. data {state, previous, transition (seconds), region (the Weather has a shape)}

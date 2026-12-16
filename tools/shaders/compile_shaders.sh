@@ -165,7 +165,7 @@ source_hash() {
     for input in "${listed[@]}"; do
         if [ -f "$input" ]; then echo "$(source_hash "$input")  ${input#"$ROOT"/}"; fi
     done
-} | sort -k2 >"$MANIFEST.tmp"
+} | LC_ALL=C sort -k2 >"$MANIFEST.tmp"
 mv "$MANIFEST.tmp" "$MANIFEST"
 # The packed headers, for the render tests (every header of $OUT, also the ones this run did not compile).
 INDEX="$ROOT/engine/render/tests/shader_text_index.h"
