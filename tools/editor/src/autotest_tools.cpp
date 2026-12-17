@@ -322,6 +322,8 @@ void Editor::at_build_tools_script() {
             showTilemapTool_ = false;
             spline_ = SplineUi{};  // section SP: the spline tool is not carried over
             showSplineTool_ = false;
+            worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
+            showWorldMap_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
                 showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
@@ -554,6 +556,8 @@ void Editor::at_build_tools_script() {
     at_section_D4(at);
     section("SP");
     at_section_SP(at);
+    section("WM");
+    at_section_WM(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

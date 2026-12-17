@@ -2,6 +2,23 @@
 
 # Commands: scene
 
+## `biomes.create` (modifies state)
+
+Since 0.68.0.
+
+Write a new biome set file (*.biomes.json) from a preset.
+
+Capabilities: read, writeProject
+
+Creates the document that a *.worldmap.json names in its `biomes` field (docs/BIG_WORLDS_WORLDMAP.md, "The *.biomes.json document"): an ordered list of biomes, each a box of height, moisture and latitude with a terrain layer, a tilemap terrain and scatter rules; the first biome that holds a cell wins and the last is the fallback. `preset` is default (ocean, beach, snow, tundra, rock, desert, rainforest, forest, grassland; no scatter rules, add your own to a copy). The preset is checked with the game's own parser and nothing is written if it fails. It refuses to replace a file unless `overwrite` is true; with `dryRun` it only reports what it would write. Result: {path, preset, biomes, written, dryRun}. Then edit the file with fs.edit and run project.validate. Example: biomes.create {"path":"assets/maps/island.biomes.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The biome set file (.biomes.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["default"] | no | The starting biomes: default. Default "default". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
+
 ## `bones.create` (modifies state)
 
 Since 0.7.0.
@@ -755,6 +772,31 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 | `rect` | object | no | The rectangle to fill, clipped to the map. |
 | `flood` | object | no | Flood fill from this cell. |
 
+## `tilemap.from_map` (modifies state)
+
+Since 0.68.0.
+
+Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains.
+
+Capabilities: read, state
+
+Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` and `biomes`), resamples it to `width` x `height` cells, dries the rainfall behind the mountains, classifies every cell into a biome (the same rules as terrain.from_map) and writes the terrain the biome's `tilemapTerrain` names into the Tilemap on `entity`, starting at cell `origin` ([column, row], default [0, 0]). The grid's row 0 (north, the top of the picture) is the Tilemap's row `origin[1]`, its top. The terrains must be in Tilemap.terrains (tilemap.set_terrains). The transitions between terrains are re-tiled with their autotile rules. A biome with no `tilemapTerrain` leaves its cells as they are. One write, one undo: run the lines of `undo` in order. `dryRun` computes and reports without writing. Result: {entity, width, height, origin, cells, filled, outside, changed, terrains {name: cells}, biomes {name: cells}, untouchedBiomes {name: cells}, dryRun, undo}. Example: tilemap.from_map {"entity":"map","map":"assets/maps/island.worldmap.json","width":128,"height":128}
+
+Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, sea level, latitudes, wind and the biomes file; `rainfall`, `biomes` and `seed` given here replace the document's. `width` and `height` default to the size of the elevation picture (2 to 4096 each, 1,048,576 cells in all); the Tilemap does not have to be that size: cells that fall outside it are skipped and counted in `outside`. The elevation is sampled so that the first and last pixel sit on the edges of the region. `changed` counts every cell whose tile is now different, which includes the neighbours the retiling touched. Without `biomes` the built-in default set is used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the terrain and the cell of the grid, and suggests the terrains the Tilemap has. Terrains are placed with their first tile and then re-tiled over the whole map: terrain cells outside the region can be re-tiled too if they touch it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id (or name) of the entity that has the Tilemap to fill. |
+| `map` | string | no | Project path of a *.worldmap.json: the elevation, rainfall, biomes, seed, size, latitude and wind come from it. Give this or `elevation`. Path the command reads. |
+| `elevation` | string | no | Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`. Path the command reads. |
+| `rainfall` | string | no | Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5. Path the command reads. |
+| `biomes` | string | no | Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used. Path the command reads. |
+| `seed` | integer | no | World seed handed to the map algorithms (replaces the map's). The result is deterministic for a seed. |
+| `width` | integer | no | Cells of the region across (default: the width of the elevation picture). |
+| `height` | integer | no | Cells of the region down (default: the height of the elevation picture). |
+| `origin` | array | no | [column, row] of the Tilemap cell that gets the top-left cell of the region. Default [0, 0]. |
+| `dryRun` | boolean | no | Report what would be written (counts per terrain and biome) and change nothing. |
+
 ## `tilemap.generate` (modifies state)
 
 Since 0.17.0.
@@ -1133,4 +1175,27 @@ Creates the document that Weather.state (or a schedule or pool entry) names (doc
 | `path` | string | yes | The weather state file (.weather.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `preset` | string ["clear","cloudy","rain","storm","snow","fog","sandstorm"] | no | The built-in state whose values the file starts with. Default "rain". |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+
+## `worldmap.create` (modifies state)
+
+Since 0.68.0.
+
+Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture.
+
+Capabilities: read, writeProject
+
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The world map file (.worldmap.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `elevation` | string | no | Project path of the elevation PNG (white = heightScale metres). Omit to get a blank gentle island written next to the document. |
+| `rainfall` | string | no | Project path of the rainfall PNG (white = wettest). Omit for uniform moisture. |
+| `size` | number | no | Metres of the terrain side, 1 to 1e6. Default 2048. |
+| `heightScale` | number | no | Metres of a white pixel, 0.001 to 1e5. Default 400. |
+| `seed` | integer | no | Seeds the detail noise and the erosion: the same seed and pictures give the same world. Default 0. |
+| `biomes` | string | no | Project path of a *.biomes.json (see biomes.create). Omit for the built-in default set. |
+| `resolution` | integer | no | Pixels per side of the blank elevation picture; only used when `elevation` is omitted. Default 129. |
+| `overwrite` | boolean | no | Replace the document and the blank picture if they exist. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
 

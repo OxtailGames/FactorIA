@@ -29,6 +29,8 @@ void register_anim_commands(Engine& engine,
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
+void register_world_map_doc_commands(Engine& engine,
+                                     Engine::Impl& impl);  // world_map_doc_commands.cpp: biomes.create, worldmap.create
 void register_daycycle_authoring_commands(Engine& engine,
                                           Engine::Impl& impl);  // daycycle_commands.cpp: daycycle.create
 void register_weather_authoring_commands(Engine& engine,
@@ -62,6 +64,11 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl);  // probe_comm
 void register_big_world_commands(Engine& engine, Engine::Impl& impl);
 // tilemap_split_commands.cpp: tilemap.split_cells (a tilemap cut into the chunk cells of a streamed 2D world).
 void register_tilemap_split_commands(Engine& engine, Engine::Impl& impl);
+// tilemap_from_map_commands.cpp: tilemap.from_map (a 2D overworld Tilemap from a painted map, M112).
+void register_tilemap_from_map_commands(Engine& engine, Engine::Impl& impl);
+// terrain_from_map_commands.cpp: terrain.from_map (a 3D Terrain, rivers, lakes and scatter rules from a painted map, M112; called by
+// register_big_world_commands).
+void register_terrain_from_map_commands(Engine& engine, Engine::Impl& impl);
 // world_split_commands.cpp: world.split_cells, world.merge_cells (a scene cut into the cells of a streamed world and back).
 void register_world_split_commands(Engine& engine, Engine::Impl& impl);
 // hlod_commands.cpp: world.bake_hlod (the merged, simplified proxy mesh of a LodGroup), world.bake_cell_hlods (one proxy per cell

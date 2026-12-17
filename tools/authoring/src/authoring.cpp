@@ -26,6 +26,7 @@ void register_authoring_commands(Engine& engine) {
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
+    register_world_map_doc_commands(engine, impl);       // biomes.create, worldmap.create
     register_daycycle_authoring_commands(engine, impl);  // daycycle.create
     register_weather_authoring_commands(engine, impl);   // weather.create
     register_dialogue_authoring_commands(engine, impl);  // dialogue.check, dialogue.fix_ids, dialogue.restore
@@ -41,13 +42,14 @@ void register_authoring_commands(Engine& engine) {
     register_lightmap_commands(engine,
                                impl);  // lightmap.bake, lightmap.bake_start, lightmap.bake_status, lightmap.bake_cancel
     // big worlds (M75 stubs)
-    register_big_world_commands(engine, impl);      // terrain.*, foliage.*, ...
-    register_foliage_atlas_commands(engine, impl);  // foliage.pack_atlas
-    register_foliage_cut_commands(engine, impl);    // foliage.cut_cards
-    register_foliage_wind_commands(engine, impl);   // foliage.paint_wind
-    register_tilemap_split_commands(engine, impl);  // tilemap.split_cells
-    register_world_split_commands(engine, impl);    // world.split_cells, world.merge_cells
-    register_hlod_commands(engine, impl);           // world.bake_hlod, world.bake_cell_hlods
+    register_big_world_commands(engine, impl);         // terrain.*, foliage.*, ...
+    register_foliage_atlas_commands(engine, impl);     // foliage.pack_atlas
+    register_foliage_cut_commands(engine, impl);       // foliage.cut_cards
+    register_foliage_wind_commands(engine, impl);      // foliage.paint_wind
+    register_tilemap_split_commands(engine, impl);     // tilemap.split_cells
+    register_tilemap_from_map_commands(engine, impl);  // tilemap.from_map
+    register_world_split_commands(engine, impl);       // world.split_cells, world.merge_cells
+    register_hlod_commands(engine, impl);              // world.bake_hlod, world.bake_cell_hlods
     // levels
     register_ascii_level_commands(engine, impl);
     register_map_import_commands(engine, impl);

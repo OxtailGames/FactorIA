@@ -276,6 +276,34 @@ TEST_CASE("hydraulic erosion: same seed same terrain, another seed another one")
     CHECK(same_bits(a, d));
 }
 
+TEST_CASE("hydraulic erosion: droplets start only inside the start region, and an empty region is the whole grid") {
+    const int w = 96, h = 96;
+    const std::vector<float> start = terrain(w, h, 80.0f, 1.0f);
+    HydraulicErosionParams p;
+    p.seed = 5;
+    p.droplets = 200;
+    p.maxLifetime = 6;
+    p.radius = 1;
+    std::vector<float> whole = start, none = start, region = start;
+    REQUIRE(erode_hydraulic(view(whole, w, h), p).ok());
+    REQUIRE(erode_hydraulic(view(none, w, h), p, {}, HydraulicStart{}).ok());
+    CHECK(same_bits(whole, none));
+    // Droplets that start in x 40..50, y 40..50 walk at most 6 samples (+ the brush and the bilinear corner): nothing
+    // farther than 10 samples from the region changes.
+    REQUIRE(erode_hydraulic(view(region, w, h), p, {}, HydraulicStart{40, 40, 10, 10}).ok());
+    CHECK(region != start);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (x < 30 || x > 70 || y < 30 || y > 70)
+                CHECK(region[std::size_t(y * w + x)] == start[std::size_t(y * w + x)]);
+    // A region outside the grid is refused with a hint.
+    std::vector<float> bad = start;
+    auto r = erode_hydraulic(view(bad, w, h), p, {}, HydraulicStart{90, 0, 10, 10});
+    REQUIRE_FALSE(r.ok());
+    CHECK_FALSE(r.error().hint.empty());
+    CHECK(bad == start);
+}
+
 TEST_CASE("hydraulic erosion: the volume is kept, peaks come down and the masks add up") {
     const int w = 96, h = 96;
     const float cell = 1.5f;

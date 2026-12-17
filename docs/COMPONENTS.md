@@ -4918,6 +4918,23 @@ A snapshot is a named set of bus settings (volume scale, low-pass, reverb, ducki
 
 ## scene
 
+### `biomes.create` (modifies state)
+
+Since 0.68.0.
+
+Write a new biome set file (*.biomes.json) from a preset.
+
+Capabilities: read, writeProject
+
+Creates the document that a *.worldmap.json names in its `biomes` field (docs/BIG_WORLDS_WORLDMAP.md, "The *.biomes.json document"): an ordered list of biomes, each a box of height, moisture and latitude with a terrain layer, a tilemap terrain and scatter rules; the first biome that holds a cell wins and the last is the fallback. `preset` is default (ocean, beach, snow, tundra, rock, desert, rainforest, forest, grassland; no scatter rules, add your own to a copy). The preset is checked with the game's own parser and nothing is written if it fails. It refuses to replace a file unless `overwrite` is true; with `dryRun` it only reports what it would write. Result: {path, preset, biomes, written, dryRun}. Then edit the file with fs.edit and run project.validate. Example: biomes.create {"path":"assets/maps/island.biomes.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The biome set file (.biomes.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["default"] | no | The starting biomes: default. Default "default". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
+
 ### `bones.create` (modifies state)
 
 Since 0.7.0.
@@ -10565,7 +10582,7 @@ Capabilities: read
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
 Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
@@ -13001,6 +13018,33 @@ Writes a flat 16-bit greyscale PNG heightmap of `resolution` x `resolution` samp
 | `position` | array | no | World position [x, y, z] of the terrain's centre (default [0, 0, 0]). |
 | `parent` | string | no | Parent entity id. |
 
+### `terrain.from_map` (modifies state)
+
+Since 0.68.0.
+
+Build a whole 3D world from a painted map: heights with detail, biome paint, rivers, lakes and scatter rules.
+
+Capabilities: read, state, writeProject
+
+Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` and `biomes`) and fills the Terrain of `entity` (made when no entity has that id): the painting is refined to `resolution` samples (noise and erosion add the detail a painting cannot hold; the painted mountains stay), the document's sculpt layer is added, the rain is dried behind the mountains, every cell gets a biome and the biome's `layer` is painted into the splat maps. Rivers become Spline + Water entities that carve their bed (water.add_river) and lakes become Water planes over the basins (water.add_lake). The biomes' scatter rules become ScatterRule entities; `scatter` also runs foliage.scatter. The terrain edit is ONE undo step (terrain.undo); `undo` lists every command line to run, in order. `dryRun` computes and reports without writing. Example: terrain.from_map {"entity":"world","map":"assets/maps/island.worldmap.json","resolution":513}
+
+Result: {entity, samples, size, heightScale, seaLevel, minHeight, maxHeight, biomes {name: samples}, layersPainted, paintedTexels, rivers, riversLeftOut, lakes, lakesLeftOut, scatterRules, instances?, replaced, createdEntity, dryRun, heightmap, changedSamples, saved?, unsaved, undoDepth, undo, warnings}. Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, heightScale, seaLevel, latitudes, wind, the biomes file and the sculpt layer; `rainfall`, `biomes` and `seed` given here replace the document's. ORIENTATION: row 0 of the picture (its top, north) is the -Z edge of the terrain and its left column the -X edge; the terrain is centred on its entity. The command sets Terrain.size to [size, size], Terrain.heightScale to the document's heightScale (higher when the detail rises above it, rounded up to whole metres) and Terrain.heightOffset to 0 (heights are stored from 0 up; the sculpt layer and the detail cannot dig below 0). `resolution` is samples per side (2^k + 1, 33..4097; default 4 times the picture's longer side between 129 and 1025); a terrain that has a heightmap keeps its size. Rivers: every river the map holds, the largest flow first, at most 64 splines modifiers on the terrain (`riversLeftOut` counts the rest); each is a Spline entity `<entity>_map_river_<n>` with its Water `<entity>_map_river_<n>_water`; the curve is the lowest ground so far (water only runs downhill) and widens from the source to the mouth. Lakes: `<entity>_map_lake_<n>`, the largest basins first (at most 64), a rectangle over the basin's bounding box at its level (on a rotated terrain, the axis-aligned world box of the box's four corners). Scatter rules: `<entity>_map_scatter_<biomeIndex>_<biomeName>_<k>` (a Foliage with the biome's ScatterRule, limited to the biome's layer and this terrain). RUNNING IT AGAIN replaces: every entity of those names is removed first and every river's carve is taken back, so rivers never stack; rename an entity of yours if its id starts with one of those prefixes. A foliage file a former `scatter` wrote stays on disk. Rivers and lakes are skipped with `rivers`/`lakes` false. The undo lines remove what this run made and put the terrain back; the entities an earlier run made are not brought back (run the command again with the old inputs). Splat maps are painted at their size (or 1024 texels, at most the heightmap's cells) with a border one cell wide; a biome with no `layer` keeps the weights the texel has. The ocean is yours: `seaLevel` in the result is the height in metres for water.add_ocean. With no Terrain.layers the paint is stored but nothing shows it (`warnings`). `save` writes the terrain files.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id of the terrain entity (it has a Terrain component). An id that no entity has makes a new terrain. |
+| `map` | string | no | Project path of a *.worldmap.json: the elevation, rainfall, biomes, seed, size, latitude, wind and sculpt layer come from it. Give this or `elevation`. Path the command reads. |
+| `elevation` | string | no | Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`. Path the command reads. |
+| `rainfall` | string | no | Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5. Path the command reads. |
+| `biomes` | string | no | Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used. Path the command reads. |
+| `seed` | integer | no | World seed (replaces the map's): the same seed and pictures give the same world. |
+| `resolution` | integer | no | Samples per side of the heightmap: 2^k + 1 (33 ... 4097). Default: 4 times the picture's longer side, 129 to 1025. A terrain that has a heightmap keeps its size. |
+| `rivers` | boolean | no | Make the rivers (a Spline + Water each, carved into the ground). Default true. |
+| `lakes` | boolean | no | Make the lakes (a Water plane over each basin). Default true. |
+| `scatter` | boolean | no | Also run foliage.scatter on the ScatterRule entities of the biomes (the rules are made either way). Default false. |
+| `save` | boolean | no | Also write the changed terrain files now (atomic). Default false. |
+| `dryRun` | boolean | no | Report what would be made (counts, biomes, rivers, lakes) and change nothing. |
+
 ### `terrain.generate` (modifies state)
 
 Since 0.35.0.
@@ -13249,6 +13293,31 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 | `value` | integer | yes | Tile index plus optional flip bits (-1 = empty), or the logic value 0..65535. |
 | `rect` | object | no | The rectangle to fill, clipped to the map. |
 | `flood` | object | no | Flood fill from this cell. |
+
+### `tilemap.from_map` (modifies state)
+
+Since 0.68.0.
+
+Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains.
+
+Capabilities: read, state
+
+Reads a painted elevation PNG (a `*.worldmap.json` `map`, or `elevation` directly, plus optional `rainfall` and `biomes`), resamples it to `width` x `height` cells, dries the rainfall behind the mountains, classifies every cell into a biome (the same rules as terrain.from_map) and writes the terrain the biome's `tilemapTerrain` names into the Tilemap on `entity`, starting at cell `origin` ([column, row], default [0, 0]). The grid's row 0 (north, the top of the picture) is the Tilemap's row `origin[1]`, its top. The terrains must be in Tilemap.terrains (tilemap.set_terrains). The transitions between terrains are re-tiled with their autotile rules. A biome with no `tilemapTerrain` leaves its cells as they are. One write, one undo: run the lines of `undo` in order. `dryRun` computes and reports without writing. Result: {entity, width, height, origin, cells, filled, outside, changed, terrains {name: cells}, biomes {name: cells}, untouchedBiomes {name: cells}, dryRun, undo}. Example: tilemap.from_map {"entity":"map","map":"assets/maps/island.worldmap.json","width":128,"height":128}
+
+Give `map` or `elevation`, not both. With `map` the document supplies the seed, size, sea level, latitudes, wind and the biomes file; `rainfall`, `biomes` and `seed` given here replace the document's. `width` and `height` default to the size of the elevation picture (2 to 4096 each, 1,048,576 cells in all); the Tilemap does not have to be that size: cells that fall outside it are skipped and counted in `outside`. The elevation is sampled so that the first and last pixel sit on the edges of the region. `changed` counts every cell whose tile is now different, which includes the neighbours the retiling touched. Without `biomes` the built-in default set is used (docs BIG_WORLDS_WORLDMAP.md). An unknown terrain name in a biome is an error that names the terrain and the cell of the grid, and suggests the terrains the Tilemap has. Terrains are placed with their first tile and then re-tiled over the whole map: terrain cells outside the region can be re-tiled too if they touch it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id (or name) of the entity that has the Tilemap to fill. |
+| `map` | string | no | Project path of a *.worldmap.json: the elevation, rainfall, biomes, seed, size, latitude and wind come from it. Give this or `elevation`. Path the command reads. |
+| `elevation` | string | no | Project path of the painted elevation PNG (gray, 8 or 16 bit; white = highest). Give this or `map`. Path the command reads. |
+| `rainfall` | string | no | Project path of the painted rainfall PNG (white = wettest). Replaces the map's. Without any, moisture is uniform 0.5. Path the command reads. |
+| `biomes` | string | no | Project path of a *.biomes.json. Replaces the map's. Without any, the built-in default set is used. Path the command reads. |
+| `seed` | integer | no | World seed handed to the map algorithms (replaces the map's). The result is deterministic for a seed. |
+| `width` | integer | no | Cells of the region across (default: the width of the elevation picture). |
+| `height` | integer | no | Cells of the region down (default: the height of the elevation picture). |
+| `origin` | array | no | [column, row] of the Tilemap cell that gets the top-left cell of the region. Default [0, 0]. |
+| `dryRun` | boolean | no | Report what would be written (counts per terrain and biome) and change nothing. |
 
 ### `tilemap.generate` (modifies state)
 
@@ -15439,6 +15508,31 @@ Read what the world streaming is doing: loads in flight, budget, cells loaded.
 Capabilities: read
 
 Returns {enabled, world, cellsTotal, cellsLoaded, cellsLoading (jobs started and not applied yet), cellsQueued, cellsUnloading, inFlight, waitingToApply (read and parsed, not added to the world yet), anchors (enabled StreamingAnchor entities, and the camera with cameraLoadRadius), loadsStarted, loadsCancelled, cellsApplied, unloadsDone, bytesLoaded, appliedThisFrame, unloadedThisFrame, unitsThisFrame (the BackgroundLoader units of the last frame), maxLoadsInFlight, maxAppliesPerFrame, hlodDistance (StreamedWorld.hlodDistance, 0 = no proxies), hlodProxiesLoading (proxy models being read, at most 4), hlodProxiesReady (prepared, shown or not), hlodProxiesShown (proxy entities in the world), hlodProxiesFailed (could not be read; each is tried again after 120 fixed ticks while its cell is in range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), budget: {mode: "units" (exact, the same on every machine) | "timed", units | ms}, pending: [ids of the cells loading, then the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells around the player are in (pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}
+
+## scene
+
+### `worldmap.create` (modifies state)
+
+Since 0.68.0.
+
+Write a new world map file (*.worldmap.json) and, without `elevation`, a blank elevation picture.
+
+Capabilities: read, writeProject
+
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The world map file (.worldmap.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `elevation` | string | no | Project path of the elevation PNG (white = heightScale metres). Omit to get a blank gentle island written next to the document. |
+| `rainfall` | string | no | Project path of the rainfall PNG (white = wettest). Omit for uniform moisture. |
+| `size` | number | no | Metres of the terrain side, 1 to 1e6. Default 2048. |
+| `heightScale` | number | no | Metres of a white pixel, 0.001 to 1e5. Default 400. |
+| `seed` | integer | no | Seeds the detail noise and the erosion: the same seed and pictures give the same world. Default 0. |
+| `biomes` | string | no | Project path of a *.biomes.json (see biomes.create). Omit for the built-in default set. |
+| `resolution` | integer | no | Pixels per side of the blank elevation picture; only used when `elevation` is omitted. Default 129. |
+| `overwrite` | boolean | no | Replace the document and the blank picture if they exist. Default false. |
+| `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
 
 
 ## Scripting API (TypeScript declarations)

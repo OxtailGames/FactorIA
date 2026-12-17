@@ -24,6 +24,7 @@ This page has the overview, the errors and the command list. Each part has its o
 - [Levels of detail and occlusion](BIG_WORLDS_LOD.md) (M75.1, M75.2)
 - [Streaming and the floating origin](BIG_WORLDS_STREAMING.md) (M75.3, M75.4)
 - [Terrain and foliage](BIG_WORLDS_TERRAIN.md) (M75.5, M75.6)
+- [Worlds from a painted map](BIG_WORLDS_WORLDMAP.md) (M112: `*.worldmap.json`, `*.biomes.json`, rivers, lakes, rain shadow, biomes)
 
 ## The errors a scene gets today
 

@@ -132,6 +132,31 @@ the list of points (click a row to pick it) and, for the picked point, its posit
 (3D, degrees) and **Width** (metres), and a Delete button. Edits of one field in a row (a drag in the panel) merge into one undo step. A `Spline.points` list with an
 entry that has no position, or more than 1024 entries, is not edited here (the panel says so): fix it in the Inspector.
 
+## World Map panel
+
+View > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
+hand-sculpt layer) and the target `Terrain` follows, rebuilding only the 128-sample tiles a stroke touched, on a worker. The panel
+has the map (Open, Create, Save), the target terrain, the brush (layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or
+Set; radius, strength, falloff, amount or value, widgets `wm:*`), a 96 x 96 cell 2D view with rain, biome, river and lake overlays,
+and the status (strokes, undo depth, tiles pending, the last rebuild in milliseconds). Drag in the 2D view to paint, or drag over
+the built terrain in the viewport with "Paint in the viewport" on (the click then paints and does not select; the ring follows the
+mouse; `[` `]` change the radius; Esc takes a stroke back).
+
+- **Undo.** A stroke is one entry of the editor's undo stack: Ctrl+Z restores the painted pixels of the map (the model's own
+  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never reverts the
+  painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history (Console:
+  `terrain.undo`), not of Ctrl+Z.
+- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of 0..400
+  m. The panel warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets size,
+  `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the panel's heights and the command's
+  are the same bytes (rivers carved by the command aside).
+- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and scatter.
+  Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
+- **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask (Save, Discard, Cancel).
+  Save writes the layers that changed and the document.
+
+The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
+
 ## Cells panel
 
 View > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works

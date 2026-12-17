@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.67 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.68 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 11 example games in `examples/` (counted on 2026-11-09) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -167,7 +167,7 @@ Topics, one page each:
 - Outdoors: [docs/OUTDOORS.md](docs/OUTDOORS.md) (a time of day: sun, moon and stars from a clock, `*.daycycle.json` curves over the hours, hour events; one scene wind for foliage, sprites, particles, hair and clouds; weather states that blend over the day: rain, storm, snow, fog).
 - Dialogue and data: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversations written like a script: nodes, choices, conditions, line ids, localization, voice; the expression language), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (typed tables of game data in `*.table.json`, with computed columns and CSV).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curves through points, roll and width, `SplineFollower` for trains, moving platforms, patrols and rail cameras, `spline.info`, `spline.sample` and `spline.nearest`).
-- World and services: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes and agents), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; pages: [levels of detail and occlusion](docs/BIG_WORLDS_LOD.md), [streaming and the floating origin](docs/BIG_WORLDS_STREAMING.md), [terrain and foliage](docs/BIG_WORLDS_TERRAIN.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (achievements, stats, leaderboards, cloud saves, purchases), [docs/ANALYTICS.md](docs/ANALYTICS.md) (events and remote config).
+- World and services: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes and agents), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; pages: [levels of detail and occlusion](docs/BIG_WORLDS_LOD.md), [streaming and the floating origin](docs/BIG_WORLDS_STREAMING.md), [terrain and foliage](docs/BIG_WORLDS_TERRAIN.md), [worlds from a painted map](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (achievements, stats, leaderboards, cloud saves, purchases), [docs/ANALYTICS.md](docs/ANALYTICS.md) (events and remote config).
 
 ### Finishing and shipping a game
 
