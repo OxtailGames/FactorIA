@@ -100,6 +100,12 @@ each memory ordering is explained where it is used:
 - **PCM voices and the recorder.** A video's sound and the editor's previews feed a ring of their own (four seconds); the
   recorder's ring is drained by the game every frame, and a recording the game does not drain for several seconds loses samples
   and says so in the log.
+- **Voice taps.** `Audio::set_voice_tap(voice, true)` makes the mixer copy that voice's samples (the mean of its two channels,
+  after its own volume, fades and occlusion, before its pan, bus and master) into a ring of 8192 that keeps the newest ones;
+  `read_voice_tap` copies up to 2048 of the newest to the game thread, about one device block behind, and never waits: a copy
+  the mixer overwrote meanwhile is made again, and after four tries the call returns 0 samples; and a generation per owner keeps a reused slot from handing over another
+  voice's samples. 16 taps at most; the rings are made on the first tap, and a voice that ends or is stopped gives its tap back.
+  The live lip sync reads it (docs/animation/ANIMATION_FACES.md, "Live lip sync"); nothing deterministic may.
 
 Every public `Audio` call holds the game side's mutex (recursive: a call may make another); the callback never needs it. What a
 game reads (`isPlaying`, `activeVoices`, `take_ended_voices`, the `MusicPlayer` runtime fields, `stats()`) comes from the game

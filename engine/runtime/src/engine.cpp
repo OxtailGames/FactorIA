@@ -1004,6 +1004,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // LipSync turns the visemes of a voice into the mouth (morph weights, Puppet2D parameters, sprite frame) on the clip's pose;
             // update_face (eyes, blinks, moods) goes right after it, then Puppet2D adds the parameters to the bones.
             update_lip_sync(world, float(fixedDt * scale), lipSyncHooks);
+            sweep_lip_sync_live(*this);  // the taps of live LipSyncs that did not listen in this step go back
             update_puppets2d(world, float(fixedDt * scale));
             update_ik2d(world, [this](Vec2 from, Vec2 to, std::int32_t mask, Entity ignore) -> std::optional<Vec2> {
                 RaycastOptions ro;
@@ -1793,8 +1794,9 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.nextProps.reset();                                          // a start scene that could not load takes none
     if (I.windowed && I.project.scaleMode == ScaleMode::Expand) { /* resize handler adapts the target */
     }
-    // The tracks of LipSync: read through the project's files, once per path until the file changes (poll_hot_reload). The live voice
-    // analysis is not set here: a LipSync in mode live hears nothing until a host gives it one.
+    // The tracks of LipSync: read through the project's files, once per path until the file changes (poll_hot_reload). Mode live
+    // hears the voice of its source through a tap of the mixer (lip_sync_live.cpp).
+    install_lip_sync_live(I);
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {

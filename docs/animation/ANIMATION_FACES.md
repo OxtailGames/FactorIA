@@ -293,7 +293,25 @@ and 0.04; both are kept in their ranges.
 
 Problems are logged once: a track that cannot be read (the message names the file and the JSON pointer), an entity with none of
 the targets, a `source` that is destroyed or has no `AudioSource` (the track then starts with `playing`), a bad `frames` entry.
-Mode `live` needs the voice analysis of the host; without it the mouth stays at rest.
+### Live lip sync
+
+In mode `live` the mouth follows the sound the `AudioSource` of `source` is playing right now, with no visemes file: a voice
+made at run time (a text-to-speech line, a sound picked at random, a clip with no track yet). Each fixed step the engine reads
+the newest 1536 samples of that voice (32 ms at 48 kHz) from a tap of the mixer, measures them as `audio.visemes` does
+(loudness, formants, hiss) and turns them into viseme weights, which then go through `smoothing` and `weight` like a track's.
+`playing` is true while the source has a voice that plays and the mouth is at rest otherwise; a new sound of the same
+`AudioSource` is followed at once.
+
+- **Latency.** The samples are the ones the mixer last made, so the mouth trails the sound you hear by about one block of the
+  audio device (about 10 ms for a block of 512 frames at 48 kHz), plus the window and `smoothing`.
+- **Not deterministic.** What a step reads depends on when the audio device mixed its last block, so two runs differ and a
+  replay does not show the same mouth. Keep game rules, scripts and recorded checks off a live mouth; use mode `track` for a
+  scene that must look the same every run. A headless run (tests, the CLI) mixes on the engine clock, so there it repeats.
+- **The voice, not the mix.** The tap takes the voice after its own volume, fades and occlusion and before its pan, bus and
+  master volume: a quiet music bus or a muted master does not shut the mouth; a voice faded to 0 does.
+- **Limits.** At most 16 voices are tapped at once (one per live `LipSync` that hears a voice); one more logs a warning and keeps
+  its mouth at rest until a tapped voice ends. The microphone is not an input. If the audio fails to start there is nothing to
+  hear and the mouth stays at rest. It works wherever the mixer runs: every platform, the web and headless runs included.
 
 ## Sprite faces
 
