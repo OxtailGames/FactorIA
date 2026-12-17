@@ -67,8 +67,8 @@ TEST_CASE("model.face detect: parts named like the face give high-confidence lan
     write_all(p.file(kFull), model_text(true));
     const Json r = p.ok("model.face", {{"path", kFull}, {"detect", true}});
     CHECK(r["changed"] == true);
-    const Json& eyeL = landmark(r, "eyeL");
-    const Json& eyeR = landmark(r, "eyeR");
+    const Json eyeL = landmark(r, "eyeL");
+    const Json eyeR = landmark(r, "eyeR");
     CHECK(eyeL["source"] == "part");
     CHECK(eyeL["confidence"] == "high");
     CHECK(eyeL["part"] == "eye_l");
@@ -95,8 +95,8 @@ TEST_CASE("model.face detect: a head part alone gives estimates from its front, 
     const Json r = p.ok("model.face", {{"path", kHeadOnly}, {"detect", true}});
     CHECK(r["confidence"] == "low");
     // the head is 0.22 wide, 0.25 tall (y 1.645 to 1.895) and 0.22 deep (z -0.09 to 0.13)
-    const Json& eyeL = landmark(r, "eyeL");
-    const Json& eyeR = landmark(r, "eyeR");
+    const Json eyeL = landmark(r, "eyeL");
+    const Json eyeR = landmark(r, "eyeR");
     CHECK(eyeL["source"] == "geometry");
     CHECK(num(eyeL["at"][1]) == doctest::Approx(1.645 + 0.6 * 0.25).epsilon(0.01));
     CHECK(num(eyeL["at"][0]) == doctest::Approx(0.2 * 0.22).epsilon(0.02));
