@@ -153,6 +153,44 @@ viseme. Did you mean 'aa'? Valid: sil, PP, ...`. A cue that is not after the one
 NaN or infinity, a weight outside 0 to 1, an unknown key (with "did you mean"), a missing `seconds` and more than 100 000
 cues are errors.
 
+## Making a visemes track
+
+The engine makes a track from a decoded voice clip (`analyze_visemes`, `fa/audio/visemes.h`; the command that makes a track from a
+clip runs it). It reads the clip in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound
+(a pitch), where the energy sits and the two lowest resonances of the mouth (the formants). It finds when somebody speaks
+(voice activity, with a hysteresis so a breath is not a word) and takes the loudness and the vowel space from the clip itself,
+so a quiet or a small voice works as well as a loud one. Nothing is downloaded and no model is used: the same clip gives the
+same track on every machine.
+
+**Without a transcript** every window is classified: a vowel goes to the nearest of `aa`, `E`, `I`, `O`, `U` by its formants (two
+vowels share the weight when it is between them), a hiss to `SS`, `CH`, `FF` or `TH` by its brightness, a short burst to `PP`,
+`kk` or `DD` by where its energy is, a soft low murmur to `nn` and silence to `sil`. A short silence before a burst is the
+closure of that stop. The result is smoothed, a shape shorter than about 50 ms (20 ms for a stop) is absorbed by its neighbour,
+and each stretch becomes a cue placed at the middle of the transition into it. Expect the vowels and the open and closed mouth
+to follow the voice well, and consonants to be approximate: `RR`, `nn` and `TH` in particular are guessed.
+
+**With a transcript** (`transcript` and `language`) the text decides which shapes come and the voice decides when. The text is
+turned into phonemes (Spanish by its near-phonemic spelling; English by rules and a list of about 250 irregular words),
+cut into syllables, and each syllable is laid on a syllable of the voice (a peak of its low-frequency energy) by a monotonic
+alignment that tolerates a syllable the voice did not show and a peak the text does not have. Punctuation asks for pauses
+(a comma a short one, a full stop or a line end a long one) and the alignment uses the silences the audio has near them. A
+syllable's phonemes are spread inside it: the consonants of its onset before the vowel, the vowel at the peak, a diphthong's
+second shape later and the consonants of its coda after. Expect a better mouth than without a transcript, as long as the text
+is what is said; when fewer than half of the text's syllables find a place in the voice the analysis says so in its warnings,
+and the shapes are still spread evenly over what was heard.
+
+Any other `language` (or none) reads the text with the Spanish-like rules, which are close for most Latin-script languages, and
+warns that only `"en"` and `"es"` have rules of their own. Digits, symbols and other scripts are left out with a warning:
+write numbers as words.
+
+Every track starts with `sil` at 0 and ends with `sil` where the voice stops, with `seconds` the clip's length and `language`
+as asked. A clip with no voice (silence, a very quiet clip) gives only the `sil` cue and an empty clip gives `seconds` 0.
+
+Limits: a clip over 86 400 s (24 hours), a sample rate outside 8000 to 384000 Hz, more than two channels and a transcript over
+100 000 bytes are errors that say how to split the work (one clip and one text per line of dialogue is the best size anyway);
+samples that are NaN or infinite count as silence. The analysis keeps one record per 10 ms in memory (about 150 bytes) and
+refuses a clip whose records would need more than 1 GiB.
+
 ## Moods
 
 A mood is a name for a set of channel weights. `Face.mood` names one and `Face.moodWeight` says how strongly it shows. Eight

@@ -22,6 +22,7 @@
 
 #include "fa/audio/analysis.h"
 #include "fa/audio/song.h"
+#include "fft.h"
 
 namespace fa {
 
@@ -36,52 +37,6 @@ constexpr int kMaxRate = 384000;  // the highest sample rate of any real audio f
 // and the seed, steady clicks 0.8 to 1.0.
 constexpr double kMinConfidence = 0.35;
 constexpr double kTightness = 100.0;  // DP penalty per squared log-ratio of a beat gap to the tempo's period
-
-// A power-of-two complex FFT (in place, doubles).
-class Fft {
-public:
-    explicit Fft(int n) : n_(n), cos_(std::size_t(n / 2)), sin_(std::size_t(n / 2)), rev_(std::size_t(n)) {
-        int bits = 0;
-        while ((1 << bits) < n) ++bits;
-        for (int i = 0; i < n; ++i) {
-            int r = 0;
-            for (int b = 0; b < bits; ++b)
-                if (i & (1 << b)) r |= 1 << (bits - 1 - b);
-            rev_[std::size_t(i)] = r;
-        }
-        for (int i = 0; i < n / 2; ++i) {
-            cos_[std::size_t(i)] = std::cos(2.0 * kPi * i / n);
-            sin_[std::size_t(i)] = -std::sin(2.0 * kPi * i / n);
-        }
-    }
-    void forward(std::vector<double>& re, std::vector<double>& im) const {
-        for (int i = 0; i < n_; ++i) {
-            const int j = rev_[std::size_t(i)];
-            if (j > i) {
-                std::swap(re[std::size_t(i)], re[std::size_t(j)]);
-                std::swap(im[std::size_t(i)], im[std::size_t(j)]);
-            }
-        }
-        for (int len = 2; len <= n_; len <<= 1) {
-            const int half = len / 2, step = n_ / len;
-            for (int base = 0; base < n_; base += len)
-                for (int k = 0; k < half; ++k) {
-                    const double c = cos_[std::size_t(k * step)], s = sin_[std::size_t(k * step)];
-                    const std::size_t a = std::size_t(base + k), b = a + std::size_t(half);
-                    const double tr = re[b] * c - im[b] * s, ti = re[b] * s + im[b] * c;
-                    re[b] = re[a] - tr;
-                    im[b] = im[a] - ti;
-                    re[a] += tr;
-                    im[a] += ti;
-                }
-        }
-    }
-
-private:
-    int n_;
-    std::vector<double> cos_, sin_;
-    std::vector<int> rev_;
-};
 
 // The mean of the channels, read in place (a track is never copied). A NaN or infinite sample reads as silence: one bad value
 // would otherwise turn the whole transform into NaN.
@@ -138,7 +93,7 @@ Onsets compute_onsets(const Mono& x, int rate) {
         windowSum += window[std::size_t(i)];
     }
     const double norm = 1.0 / (windowSum * windowSum);
-    const Fft fft(n);
+    const audio_detail::Fft fft(n);
     std::vector<double> re(static_cast<std::size_t>(n), 0.0), im(static_cast<std::size_t>(n), 0.0);
     std::vector<double> prev(bands, 0.0);
     std::array<std::vector<double>, 2> cur{std::vector<double>(bands), std::vector<double>(bands)};
@@ -151,7 +106,7 @@ Onsets compute_onsets(const Mono& x, int rate) {
             im[std::size_t(j)] =
                 second && b >= 0 && std::size_t(b) < x.frames ? x(std::size_t(b)) * window[std::size_t(j)] : 0.0;
         }
-        fft.forward(re, im);
+        fft.forward(re.data(), im.data());
         for (std::size_t b = 0; b < bands; ++b) {
             double p0 = 0.0, p1 = 0.0;
             for (int k = edges[b]; k < edges[b + 1]; ++k) {
