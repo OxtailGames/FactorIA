@@ -436,6 +436,14 @@ void finalize_cues(std::vector<CueEvent>& events, VisemeTrack& track) {
         if (e.t - prev.t < 0.002) continue;
         kept.push_back(e);
     }
+    // Where the voice stops the mouth closes: when the last event is a `sil` that a vowel crowded out (it was within 20 ms), the
+    // closing `sil` is kept a moment after the vowel (or at the end of the clip).
+    if (!events.empty() && events.back().viseme == Viseme::sil && kept.back().viseme != Viseme::sil) {
+        const double t =
+            std::min(seconds, std::max(std::clamp(std::round(events.back().t * 1000.0) / 1000.0, 0.0, seconds),
+                                       kept.back().t + 0.02));
+        if (t - kept.back().t >= 0.002) kept.push_back({t, Viseme::sil, 1.0f, 2});
+    }
     track.cues.clear();
     for (const CueEvent& e : kept) {
         if (!track.cues.empty() && e.t - track.cues.back().t < 0.002) continue;  // never closer than 2 ms

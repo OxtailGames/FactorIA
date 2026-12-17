@@ -20,6 +20,7 @@
 #include "fa/render/dynamic_resolution.h"
 #include "fa/runtime/internal/background_loader.h"
 #include "fa/runtime/internal/world_streamer.h"
+#include "fa/audio/visemes.h"
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/websocket.h"
@@ -188,6 +189,20 @@ struct Engine::Impl {
     };
     std::map<std::string, MoodsEntry> moodDocs;
     FaceHooks faceHooks;
+    // LipSync mode live (lip_sync_live.cpp): per LipSync entity, the voice of its `source` that is tapped and the analyzer of
+    // its samples (made once, so a step allocates nothing). An entry its LipSync did not ask for in a step (gone, inactive, back
+    // to mode track) gives its tap back and goes.
+    struct LiveLipSync {
+        std::string id;     // the entity's id (a reused slot is another LipSync)
+        VoiceId voice = 0;  // the voice tapped for it
+        std::unique_ptr<VisemeBandAnalyzer> analyzer;
+        VisemeBands prev;  // the window of the step before (for VisemeBands::rise)
+        bool havePrev = false, warnedFull = false;
+        std::uint64_t seen = 0;  // the liveLipSyncStep that last asked
+    };
+    std::map<std::uint64_t, LiveLipSync> liveLipSync;  // by Entity::bits()
+    std::uint64_t liveLipSyncStep = 0;
+    std::vector<float> liveLipSyncSamples;  // scratch of one window
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     TileRulesRuntime
@@ -505,6 +520,10 @@ void register_compute_commands(
     Engine& engine,
     Engine::Impl& impl);  // compute_commands.cpp: compute.create_buffer, .write_buffer, .dispatch
 void register_music_commands(Engine& engine, Engine::Impl& impl);  // music_commands.cpp: audio.music_state, audio.music
+// lip_sync_live.cpp: sets lipSyncHooks.live (LipSync mode live hears the voice of its source through a tap of the mixer), and,
+// after each update_lip_sync, gives back the taps no LipSync asked for in that step.
+void install_lip_sync_live(Engine::Impl& impl);
+void sweep_lip_sync_live(Engine::Impl& impl);
 void register_postprocess_commands(
     Engine& engine,
     Engine::Impl& impl);  // postprocess_commands.cpp: postprocess.get, postprocess.set, postprocess.presets

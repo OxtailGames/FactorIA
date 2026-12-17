@@ -46,7 +46,9 @@ struct VisemeBands {
 
 // Computes the features of `n` mono samples (any rate from 8000 to 384000 Hz; about 25 to 35 ms is best: it uses the last
 // ~32 ms). A NaN or infinite sample reads as silence; fewer than 32 samples or an unusable rate give an all-zero result with
-// bandDb at -120. After construction it allocates nothing: keep one per thread (or per voice).
+// bandDb at -120. After construction it allocates nothing: keep one per thread (or per voice). Pass the same `n` and rate on every
+// call: a different count (or rate) rebuilds the analysis window or the band edges, so a caller that has fewer samples pads them
+// with silence in front instead (the live lip sync does: engine/runtime/src/lip_sync_live.cpp).
 class VisemeBandAnalyzer {
 public:
     VisemeBandAnalyzer();
@@ -59,7 +61,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
-// The same with an analyzer of the calling thread's own (built on the thread's first call, which allocates).
+// The same with an analyzer of the calling thread's own (built on the thread's first call, which allocates; shared by every
+// caller on that thread, so callers with different counts rebuild its window in turn: a per-frame caller owns an analyzer).
 void compute_viseme_bands(const float* mono, std::size_t n, int sampleRate, VisemeBands& out);
 // Sets `cur.rise` from the window before it.
 void viseme_bands_set_rise(VisemeBands& cur, const VisemeBands& previous);
@@ -92,6 +95,12 @@ struct VisemeAnalysisOptions {
     std::string language;
     // The project path of the clip, stored in the track's `audio` (informative).
     std::string audio;
+    // The most cues the track may have (0 or more than kMaxVisemeCues = kMaxVisemeCues, the document's limit): more is an error
+    // that says to split the clip, since the track could not be written.
+    std::size_t maxCues = 0;
+    // The most memory the analysis may need at its peak, in bytes (0 = 512 MiB, about 7 hours of speech); a longer clip is an error
+    // before anything is allocated. Lower it to test the limit.
+    std::size_t memoryBudget = 0;
 };
 
 // Analyses a decoded clip (one or two channels, 8000 to 384000 Hz). `warnings` (may be null) gets one line for anything the

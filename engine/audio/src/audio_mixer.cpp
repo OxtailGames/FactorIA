@@ -144,6 +144,19 @@ void Mixer::sweep_dead() {
     if (any) returns.commit();
 }
 
+void Mixer::attach_tap(VoiceTap* all, int slot, VoiceIdT voice, std::uint32_t gen) {
+    if (!all || slot < 0 || std::size_t(slot) >= kMaxVoiceTaps) return;
+    taps = all;
+    for (std::size_t i = 0; i < voiceCount; ++i)  // the slot had one voice at most; it has none until the line below
+        if (voices[i].tap == slot) voices[i].tap = -1;
+    taps[slot].attach(gen);
+    if (MixVoice* v = find_voice(voice)) v->tap = slot;
+}
+
+void Mixer::detach_tap(int slot, VoiceIdT voice) {
+    if (MixVoice* v = find_voice(voice); v && v->tap == slot) v->tap = -1;
+}
+
 void Mixer::add_player(MusicChannel* ch) {
     if (!ch || playerCount >= kMaxPlayers) return;  // the game side keeps at most kMaxPlayers
     for (std::size_t i = 0; i < playerCount; ++i)
@@ -596,7 +609,7 @@ void Mixer::set_voice_occ_gain(MixVoice& v, float gain, bool ramp) const {
     v.occStep = (gain - v.occGain) / float(frames);
 }
 
-void Mixer::mix_pcm(MixVoice& v, float* out, int frames) {
+void Mixer::mix_pcm(MixVoice& v, float* out, int frames, VoiceTap* tap) {
     PcmRing& p = *v.pcm;
     const std::uint64_t skip = p.skip();
     if (v.pos < double(skip))
@@ -616,8 +629,9 @@ void Mixer::mix_pcm(MixVoice& v, float* out, int frames) {
         float l = a[0] + (b[0] - a[0]) * t;
         float r = a[1] + (b[1] - a[1]) * t;
         if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-        hrtf_place(v, gl, gr, l, r);
         const float g = v.volume * v.fade * v.occGain;
+        if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);  // the voice after its gain, before the pan
+        hrtf_place(v, gl, gr, l, r);
         out[2 * f] += l * g;
         out[2 * f + 1] += r * g;
         v.pos += step;
@@ -632,7 +646,7 @@ void Mixer::mix_pcm(MixVoice& v, float* out, int frames) {
     hrtf_settle(v);
 }
 
-void Mixer::mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, int first) {
+void Mixer::mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, int first, VoiceTap* tap) {
     StreamRing& s = *v.stream;
     const double step = double(v.pitch) * (double(kRate) / double(deviceRate_));
     const float base = v.clip ? v.clip->gain : 1.0f;
@@ -659,8 +673,9 @@ void Mixer::mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, 
             break;
         }
         if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-        hrtf_place(v, gl, gr, l, r);
         const float g = base * v.volume * v.fade * v.occGain;
+        if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);
+        hrtf_place(v, gl, gr, l, r);
         out[2 * f] += l * g;
         out[2 * f + 1] += r * g;
         v.pos += step;
@@ -676,77 +691,86 @@ void Mixer::mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, 
 }
 
 void Mixer::mix_voices(int frames) {
-    MixTable& t = *table;
-    const double rateRatio = double(kRate) / double(deviceRate_);
     for (std::size_t i = 0; i < voiceCount; ++i) {
         MixVoice& v = voices[i];
         if (v.dead) continue;
-        float* const dst = t.busBuf[std::size_t(v.bus)].data();
-        if (v.pcm) {
-            t.used[std::size_t(v.bus)] = 1;
-            mix_pcm(v, dst, frames);
-            continue;
-        }
-        if (!v.clip || v.clip->frames == 0) {
-            v.dead = true;
-            continue;
-        }
+        // A tapped voice also leaves its block in its tap: silence first (the frames it waits, underruns or ends in), then the
+        // samples it makes, published once the block is done.
+        VoiceTap* const tap = taps && v.tap >= 0 && std::size_t(v.tap) < kMaxVoiceTaps ? &taps[v.tap] : nullptr;
+        if (tap) tap->begin(std::size_t(frames));
+        mix_voice(v, frames, tap);
+        if (tap) tap->end(std::size_t(frames));
+    }
+}
+
+void Mixer::mix_voice(MixVoice& v, int frames, VoiceTap* tap) {
+    MixTable& t = *table;
+    float* const dst = t.busBuf[std::size_t(v.bus)].data();
+    if (v.pcm) {
         t.used[std::size_t(v.bus)] = 1;
-        const Clip& c = *v.clip;
-        const float theta = (v.pan + 1.0f) * (kPi * 0.25f);
-        // Equal-power pan law normalised to unity at the centre (gain capped at 1 on the loud side); a voice under the head model
-        // is not panned (its ears have their own gains), and one that is switching to or from it crossfades the two.
-        const float gl = std::min(1.0f, std::cos(theta) * 1.41421356f);
-        const float gr = std::min(1.0f, std::sin(theta) * 1.41421356f);
-        int first = 0;
-        if (v.delay > 0) {  // a voice that waits for its beat: silent, not advancing
-            first = int(std::min<long>(v.delay, frames));
-            v.delay -= first;
-        }
-        if (v.stream) {
-            mix_stream(v, dst, frames, gl, gr, first);
-            continue;
-        }
-        const double n = double(c.frames);
-        const double step = double(v.pitch) * rateRatio;
-        const float base = c.gain;  // the bus and master volumes are applied to the sum of the bus
-        const float* d = c.data.data();
-        for (int f = first; f < frames; ++f) {
-            // With loop points the first pass runs to loopEnd and every later one wraps inside loopStart..loopEnd.
-            const double loopEnd = c.loopEnd > 0 ? double(c.loopEnd) : n, loopStart = double(c.loopStart);
-            if (v.pos >= loopEnd) {
-                if (v.loop) {
-                    v.pos = loopStart + std::fmod(v.pos - loopStart, loopEnd - loopStart);
-                } else if (v.pos >= n) {
-                    v.dead = true;
-                    break;
-                }
-            }
-            std::size_t i0 = std::size_t(v.pos);
-            if (i0 >= c.frames) i0 = c.frames - 1;
-            std::size_t i1 = i0 + 1;
-            if (v.loop && i1 >= std::size_t(loopEnd))
-                i1 = c.loopStart;
-            else if (i1 >= c.frames)
-                i1 = i0;
-            const float tt = float(v.pos - double(i0));
-            float l = d[2 * i0] + (d[2 * i1] - d[2 * i0]) * tt;
-            float r = d[2 * i0 + 1] + (d[2 * i1 + 1] - d[2 * i0 + 1]) * tt;
-            if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-            hrtf_place(v, gl, gr, l, r);
-            const float g = base * v.volume * v.fade * v.occGain;
-            dst[2 * f] += l * g;
-            dst[2 * f + 1] += r * g;
-            v.pos += step;
-            step_volume(v);
-            if (step_fade(v)) {
+        mix_pcm(v, dst, frames, tap);
+        return;
+    }
+    if (!v.clip || v.clip->frames == 0) {
+        v.dead = true;
+        return;
+    }
+    t.used[std::size_t(v.bus)] = 1;
+    const Clip& c = *v.clip;
+    const float theta = (v.pan + 1.0f) * (kPi * 0.25f);
+    // Equal-power pan law normalised to unity at the centre (gain capped at 1 on the loud side); a voice under the head model
+    // is not panned (its ears have their own gains), and one that is switching to or from it crossfades the two.
+    const float gl = std::min(1.0f, std::cos(theta) * 1.41421356f);
+    const float gr = std::min(1.0f, std::sin(theta) * 1.41421356f);
+    int first = 0;
+    if (v.delay > 0) {  // a voice that waits for its beat: silent, not advancing
+        first = int(std::min<long>(v.delay, frames));
+        v.delay -= first;
+    }
+    if (v.stream) {
+        mix_stream(v, dst, frames, gl, gr, first, tap);
+        return;
+    }
+    const double n = double(c.frames);
+    const double step = double(v.pitch) * (double(kRate) / double(deviceRate_));
+    const float base = c.gain;  // the bus and master volumes are applied to the sum of the bus
+    const float* d = c.data.data();
+    for (int f = first; f < frames; ++f) {
+        // With loop points the first pass runs to loopEnd and every later one wraps inside loopStart..loopEnd.
+        const double loopEnd = c.loopEnd > 0 ? double(c.loopEnd) : n, loopStart = double(c.loopStart);
+        if (v.pos >= loopEnd) {
+            if (v.loop) {
+                v.pos = loopStart + std::fmod(v.pos - loopStart, loopEnd - loopStart);
+            } else if (v.pos >= n) {
                 v.dead = true;
                 break;
             }
         }
-        voice_lowpass_settle(v);
-        hrtf_settle(v);
+        std::size_t i0 = std::size_t(v.pos);
+        if (i0 >= c.frames) i0 = c.frames - 1;
+        std::size_t i1 = i0 + 1;
+        if (v.loop && i1 >= std::size_t(loopEnd))
+            i1 = c.loopStart;
+        else if (i1 >= c.frames)
+            i1 = i0;
+        const float tt = float(v.pos - double(i0));
+        float l = d[2 * i0] + (d[2 * i1] - d[2 * i0]) * tt;
+        float r = d[2 * i0 + 1] + (d[2 * i1 + 1] - d[2 * i0 + 1]) * tt;
+        if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
+        const float g = base * v.volume * v.fade * v.occGain;
+        if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);
+        hrtf_place(v, gl, gr, l, r);
+        dst[2 * f] += l * g;
+        dst[2 * f + 1] += r * g;
+        v.pos += step;
+        step_volume(v);
+        if (step_fade(v)) {
+            v.dead = true;
+            break;
+        }
     }
+    voice_lowpass_settle(v);
+    hrtf_settle(v);
 }
 
 bool Mixer::run_effects(BusRuntime& fx, float* buf, int frames, bool used) {

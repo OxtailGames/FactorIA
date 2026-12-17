@@ -241,6 +241,27 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
                         "set \"kind\": \"sky\" in " + path + " (docs/SHADERS.md, \"Sky materials\").");
         }
     }
+    // A LipSync.visemes or Face.moods field names a *.visemes.json / *.moods.json: another kind of file is answered with the project's.
+    if (f.assetType == "visemes" || f.assetType == "moods") {
+        const std::string suffix = f.assetType == "visemes" ? ".visemes.json" : ".moods.json";
+        if (!ends_with(to_lower(path), suffix)) {
+            const std::vector<std::string> docs = assets_detail::find_files_with_suffix(c.dir, suffix);
+            const std::string m = closest_match(path, docs);
+            c.error(file, pointer,
+                    "'" + path + "' is not a " + f.assetType + " document: its name does not end in " + suffix + ".",
+                    (m.empty() ? std::string() : "Did you mean '" + m + "'? ") +
+                        (docs.empty()
+                             ? "The project has no " + suffix +
+                                   " file yet: make one (audio.visemes makes a visemes track "
+                                   "from a voice clip; docs/animation/ANIMATION_FACES.md)."
+                             : "The project's are " +
+                                   join(std::vector<std::string>(docs.begin(),
+                                                                 docs.begin() + std::min<std::size_t>(docs.size(), 6)),
+                                        ", ") +
+                                   (docs.size() > 6 ? ", ..." : "") + "."));
+            return;
+        }
+    }
     if (!stdfs::exists(stdfs::path(c.dir) / path)) {
         // Suggest a similar file in the same folder.
         std::string hint = "Create the file or fix the path (project-relative, forward slashes).";
@@ -1715,6 +1736,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_daycycle_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_weather_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_face_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_world_map_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_dialogue_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings,

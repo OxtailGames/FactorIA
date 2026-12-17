@@ -157,14 +157,32 @@ viseme. Did you mean 'aa'? Valid: sil, PP, ...`. A cue that is not after the one
 NaN or infinity, a weight outside 0 to 1, an unknown key (with "did you mean"), a missing `seconds` and more than 100 000
 cues are errors.
 
+## Making a face that speaks
+
+A model made by the engine gets every target `LipSync` and `Face` use from `model.morph.face` (docs/MODELING.md, "Face morph targets"): run `model.face {detect: true}` and then `model.morph.face`; the names above resolve with no table.
+
 ## Making a visemes track
 
-The engine makes a track from a decoded voice clip (`analyze_visemes`, `fa/audio/visemes.h`; the command that makes a track from a
-clip runs it). It reads the clip in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound
+The command `audio.visemes` makes a track from a voice clip in the project (it runs `analyze_visemes`, `fa/audio/visemes.h`, on
+the decoded clip):
+
+```json
+{"path": "assets/voice/hello.wav", "transcript": "Hello, nice to meet you.", "language": "en"}
+```
+
+It writes `assets/voice/hello.visemes.json` next to the clip (`out` chooses another path; an existing file is kept unless
+`overwrite` is true; `dryRun` returns the result and writes nothing), as one Undo step, and replies with `{path, seconds, cues,
+visemesUsed, language, warnings, nextSteps}`. The track's `audio` is the clip's path. The command records a recipe in
+`assets.json` (the clip's SHA-256, the transcript and the language), so `project.validate` warns when the clip changed and
+`assets.regenerate` makes the track again. Then add a `LipSync` with `visemes` set to the track and `source` to the entity that
+plays the clip.
+
+The analysis reads it in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound It reads the clip in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound
 (a pitch), where the energy sits and the two lowest resonances of the mouth (the formants). It finds when somebody speaks
 (voice activity, with a hysteresis so a breath is not a word) and takes the loudness and the vowel space from the clip itself,
-so a quiet or a small voice works as well as a loud one. Nothing is downloaded and no model is used: the same clip gives the
-same track on every machine.
+so a quiet or a small voice works as well as a loud one. Nothing is downloaded and no model is used: on one platform the same
+clip gives the same track; across platforms (arm64 and x86, other compilers) the math library can differ in the last digit, so a
+time or a weight can land a millisecond or one step of 0.05 apart.
 
 **Without a transcript** every window is classified: a vowel goes to the nearest of `aa`, `E`, `I`, `O`, `U` by its formants (two
 vowels share the weight when it is between them), a hiss to `SS`, `CH`, `FF` or `TH` by its brightness, a short burst to `PP`,
@@ -180,8 +198,8 @@ alignment that tolerates a syllable the voice did not show and a peak the text d
 (a comma a short one, a full stop or a line end a long one) and the alignment uses the silences the audio has near them. A
 syllable's phonemes are spread inside it: the consonants of its onset before the vowel, the vowel at the peak, a diphthong's
 second shape later and the consonants of its coda after. Expect a better mouth than without a transcript, as long as the text
-is what is said; when fewer than half of the text's syllables find a place in the voice the analysis says so in its warnings,
-and the shapes are still spread evenly over what was heard.
+is what is said; when fewer than half of the syllables of the shorter of the two (the text's or the voice's) find a place in the other the
+analysis says so in its warnings, and the shapes are still spread evenly over what was heard.
 
 Any other `language` (or none) reads the text with the Spanish-like rules, which are close for most Latin-script languages, and
 warns that only `"en"` and `"es"` have rules of their own. Digits, symbols and other scripts are left out with a warning:
@@ -192,8 +210,9 @@ as asked. A clip with no voice (silence, a very quiet clip) gives only the `sil`
 
 Limits: a clip over 86 400 s (24 hours), a sample rate outside 8000 to 384000 Hz, more than two channels and a transcript over
 100 000 bytes are errors that say how to split the work (one clip and one text per line of dialogue is the best size anyway);
-samples that are NaN or infinite count as silence. The analysis keeps one record per 10 ms in memory (about 150 bytes) and
-refuses a clip whose records would need more than 1 GiB.
+so is a clip that would make more than 100 000 cues (the limit of the document). Samples that are NaN or infinite count as
+silence. The analysis counts about 300 bytes of memory per 10 ms at its peak and refuses a clip that would need more than
+512 MiB (about 7 hours of speech).
 
 ## Moods
 
@@ -274,7 +293,25 @@ and 0.04; both are kept in their ranges.
 
 Problems are logged once: a track that cannot be read (the message names the file and the JSON pointer), an entity with none of
 the targets, a `source` that is destroyed or has no `AudioSource` (the track then starts with `playing`), a bad `frames` entry.
-Mode `live` needs the voice analysis of the host; without it the mouth stays at rest.
+### Live lip sync
+
+In mode `live` the mouth follows the sound the `AudioSource` of `source` is playing right now, with no visemes file: a voice
+made at run time (a text-to-speech line, a sound picked at random, a clip with no track yet). Each fixed step the engine reads
+the newest 1536 samples of that voice (32 ms at 48 kHz) from a tap of the mixer, measures them as `audio.visemes` does
+(loudness, formants, hiss) and turns them into viseme weights, which then go through `smoothing` and `weight` like a track's.
+`playing` is true while the source has a voice that plays and the mouth is at rest otherwise; a new sound of the same
+`AudioSource` is followed at once.
+
+- **Latency.** The samples are the ones the mixer last made, so the mouth trails the sound you hear by about one block of the
+  audio device (about 10 ms for a block of 512 frames at 48 kHz), plus the window and `smoothing`.
+- **Not deterministic.** What a step reads depends on when the audio device mixed its last block, so two runs differ and a
+  replay does not show the same mouth. Keep game rules, scripts and recorded checks off a live mouth; use mode `track` for a
+  scene that must look the same every run. A headless run (tests, the CLI) mixes on the engine clock, so there it repeats.
+- **The voice, not the mix.** The tap takes the voice after its own volume, fades and occlusion and before its pan, bus and
+  master volume: a quiet music bus or a muted master does not shut the mouth; a voice faded to 0 does.
+- **Limits.** At most 16 voices are tapped at once (one per live `LipSync` that hears a voice); one more logs a warning and keeps
+  its mouth at rest until a tapped voice ends. The microphone is not an input. If the audio fails to start there is nothing to
+  hear and the mouth stays at rest. It works wherever the mixer runs: every platform, the web and headless runs included.
 
 ## Sprite faces
 

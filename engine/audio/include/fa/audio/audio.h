@@ -281,6 +281,23 @@ public:
     // scene had, so update() starts the new scene's SceneSettings.music even when it is the same track.
     void on_scene_load();
     bool is_playing(VoiceId voice) const;
+    // The live analysis of a voice (LipSync mode live; docs/animation/ANIMATION_FACES.md, "Live lip sync"). set_voice_tap(voice,
+    // true) makes the mixer copy the voice's sound into a tap of its own: one channel (the mean of left and right), after the
+    // voice's own volume, fades and occlusion, before its pan, its bus and the master. false gives the tap back. At most
+    // kMaxVoiceTaps voices are tapped at once; true when the voice is tapped (it was already, or it got a free tap), false when
+    // it does not play or every tap is taken. A voice that ends or is stopped gives its tap back by itself. Presentation only:
+    // what a tap holds depends on when the audio device asked for its blocks, so nothing deterministic may read it.
+    static constexpr std::size_t kMaxVoiceTaps = 16;
+    bool set_voice_tap(VoiceId voice, bool on);
+    // The newest samples of a tapped voice, oldest first: copies min(n, kMaxVoiceTapRead, what the tap has) of them into `out`
+    // and sets `sampleRate` to their rate (the output device's). Returns how many it copied: fewer than `n` while the tap is
+    // new, 0 when the voice is not tapped, plays no more, or no block was mixed since the tap was set (the samples of whatever
+    // voice had the tap before are never returned). The samples are those of the last block mixed, so they are behind what is
+    // heard by about one device block. Never waits for the audio thread; returns 0 with no audio at all.
+    static constexpr std::size_t kMaxVoiceTapRead = 2048;
+    std::size_t read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate) const;
+    // The voice the AudioSource of `e` plays now (0: none, or not an entity update() has seen with an AudioSource).
+    VoiceId source_voice(const World& world, Entity e) const;
     // The voices that play now, oldest first: [{id, path, bus, volume, pitch, pan, loop, music, source}]. `volume` is the voice's
     // own volume as last set (a fade in progress reports the volume it moves to), `music` is true for the music track and its layers,
     // `source` the id of the entity whose AudioSource or Video plays it ("" for scripts).

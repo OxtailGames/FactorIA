@@ -32,6 +32,7 @@
 #include "fa/scene/model_doc.h"
 #include "fa/scene/character_kit.h"
 #include "fa/scene/model_uv.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/validate.h"
 
 namespace fa::assets_detail {
@@ -229,6 +230,24 @@ void register_model_face_command(CommandRegistry& registry,
                                  const std::string& projectDir);  // model.face (assets_model_face.cpp)
 void register_model_morph_commands(CommandRegistry& registry,
                                    const std::string& projectDir);  // model.morph.* (assets_model_morph.cpp)
+void register_model_morph_face_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // model.morph.face (assets_model_morph_face.cpp)
+// What model.morph.add and model.morph.face share (assets_model_morph.cpp).
+namespace model_morph_detail {
+std::string morph_doc_path(const std::string& arg);  // the model document under assets/, or a CommandError
+Json read_document(const std::string& projectDir, const std::string& rel);
+// Parses the document; `mentionNothingWritten` adds "Nothing was written." to the error.
+ModelDoc parse_document(const Json& json, const std::string& rel, bool mentionNothingWritten);
+ModelBuild build_base(const std::string& projectDir, const std::string& rel, const ModelDoc& doc);
+Json info_json(const ModelMorphInfo& i);
+Json budgets_json(std::size_t targets);
+// A document with morphs and gameReady `merge` cannot bake (welding changes the vertex count): a CommandError naming `command`.
+void reject_merge_with_morphs(const char* command, const ModelDoc& doc, const std::string& rel);
+// Writes the document (the lock-free write the model.* commands use) and bakes an existing .glb again.
+void write_and_bake(const std::string& projectDir, const std::string& rel, const Json& json, const Json& args,
+                    Json& result, std::vector<std::string>& steps);
+}  // namespace model_morph_detail
 void register_model_texture_commands(
     CommandRegistry& registry,
     const std::string&
@@ -523,6 +542,12 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // join up at midnight are warnings.
 void check_daycycle_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.visemes.json and *.moods.json (docs/animation/ANIMATION_FACES.md) with the game's parsers (parse_visemes, parse_moods):
+// what they refuse is an error with the file and the JSON pointer; a visemes track whose `audio` clip is not in the project is a warning.
+// The project-relative paths (sorted) of the files ending in `suffix` (lower case), outside hidden folders, node_modules and build/.
+std::vector<std::string> find_files_with_suffix(const std::string& projectDir, const std::string& suffix);
+void check_face_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                          std::vector<ValidationIssue>& warnings);
 // project.validate: every *.worldmap.json and *.biomes.json (docs/BIG_WORLDS_WORLDMAP.md): what the game's parsers refuse (with the JSON
 // pointer: a biome layer above 7, an unknown key with "did you mean"), a picture or biomes file a world map names that is not in the
 // project (errors); an elevation or rainfall picture that is not grayscale (warning).
