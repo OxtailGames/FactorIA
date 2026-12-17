@@ -138,15 +138,21 @@ void rig_apply_face_weights(const RigFit& fit, const ModelFace& face, const Mesh
                     a *= smooth_fade(0.0f, 0.25f * l.radius, std::max(behind, 0.0f));
                 }
             }
-            if (a <= 0) continue;
+            if (a <= 0 || n == infl.size()) continue;  // 4 template bones and at most 3 regions: never full
             for (std::size_t k = 0; k < n; ++k) infl[k].second *= 1.0f - a;
             infl[n++] = {std::uint16_t(r.bone), a};
             touched = true;
         }
         if (!touched) continue;
-        std::sort(infl.begin(), infl.begin() + std::ptrdiff_t(n), [](const auto& x, const auto& y) {
-            return x.second > y.second || (x.second == y.second && x.first < y.first);
-        });
+        // strongest first, ties by bone; an insertion sort over at most 8 entries (std::sort's own insertion pass makes
+        // GCC's -Warray-bounds see a 16-entry reach into this 8-entry array)
+        for (std::size_t k = 1; k < n; ++k)
+            for (std::size_t j = k; j > 0; --j) {
+                const auto& x = infl[j];
+                const auto& y = infl[j - 1];
+                if (!(x.second > y.second || (x.second == y.second && x.first < y.first))) break;
+                std::swap(infl[j], infl[j - 1]);
+            }
         float sum = 0;
         const std::size_t keep = std::min<std::size_t>(n, 4);
         for (std::size_t k = 0; k < keep; ++k) sum += infl[k].second;

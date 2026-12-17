@@ -466,9 +466,7 @@ Json write_visemes(const VisemeTrack& track) {
     double prev = -1.0;
     for (const VisemeCue& c : track.cues) {
         if (cues.size() >= kMaxVisemeCues) break;
-        if (!std::isfinite(c.t) || c.t < 0.0 || c.t > kMaxVisemeSeconds || int(c.viseme) < 0 ||
-            int(c.viseme) >= kVisemeCount)
-            continue;
+        if (!std::isfinite(c.t) || c.t < 0.0 || c.t > kMaxVisemeSeconds || int(c.viseme) >= kVisemeCount) continue;
         const double t = round_ms(c.t);
         if (!cues.empty() && t - prev < kVisemeMinGap - 1e-9)
             continue;  // out of order, or the same millisecond as the cue before
