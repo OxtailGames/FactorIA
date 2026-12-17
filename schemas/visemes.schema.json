@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/visemes.schema.json",
+  "title": "FactorIA visemes track (*.visemes.json, format factoria.visemes/1)",
+  "description": "The mouth shapes (visemes) of one voice clip over time: a LipSync component plays it (LipSync.visemes) and `audio.visemes` makes it from audio. Cues are in ascending order of `t`, at least one millisecond apart; a cue holds its shape until the next one and neighbours cross-fade. Unknown keys are refused. Errors name the file and the JSON pointer; docs/animation/ANIMATION_FACES.md, \"The visemes track\", explains the format.",
+  "type": "object",
+  "required": [
+    "format",
+    "seconds",
+    "cues"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.visemes/1",
+      "description": "File format identifier. Always \"factoria.visemes/1\"."
+    },
+    "audio": {
+      "type": "string",
+      "description": "Project path of the voice clip the track was made from (informative; LipSync.source says which sound starts it)."
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 86400,
+      "description": "Length of the clip in seconds. Every cue time is within 0..seconds."
+    },
+    "language": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Language code the track was made for (\"en\", \"es\"). Informative."
+    },
+    "cues": {
+      "type": "array",
+      "maxItems": 100000,
+      "description": "The visemes in time order.",
+      "items": {
+        "type": "object",
+        "required": [
+          "t",
+          "viseme"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "t": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the audio at which the mouth is in this shape. Ascending, at least 0.001 after the cue before."
+          },
+          "viseme": {
+            "type": "string",
+            "enum": [
+              "sil",
+              "PP",
+              "FF",
+              "TH",
+              "DD",
+              "kk",
+              "CH",
+              "SS",
+              "nn",
+              "RR",
+              "aa",
+              "E",
+              "I",
+              "O",
+              "U"
+            ],
+            "description": "The mouth shape (names are not case-sensitive when read): sil closed, PP/FF/TH/DD/kk/CH/SS/nn/RR consonants, aa/E/I/O/U vowels."
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 1,
+            "description": "How far the mouth goes into the shape, 0 to 1 (default 1)."
+          }
+        }
+      }
+    }
+  }
+}

@@ -83,6 +83,9 @@ struct Puppet2D {
     float mouthSmile = 0.0f;
     float breath = 0.0f;
     float lean = 0.0f;
+    float mouthRound = 0.0f;
+    float lookX = 0.0f;
+    float lookY = 0.0f;
     Json deformations = Json::array();
     // The state of the system, shared with the table of the World (update_puppets2d): a copy of the component starts without one.
     std::shared_ptr<Puppet2DRuntime> rt = std::make_shared<Puppet2DRuntime>();
@@ -90,8 +93,8 @@ struct Puppet2D {
     Puppet2D() = default;
     Puppet2D(const Puppet2D& o)
         : headTurn(o.headTurn), headTilt(o.headTilt), eyeOpen(o.eyeOpen), browRaise(o.browRaise),
-          mouthOpen(o.mouthOpen), mouthSmile(o.mouthSmile), breath(o.breath), lean(o.lean),
-          deformations(o.deformations) {}
+          mouthOpen(o.mouthOpen), mouthSmile(o.mouthSmile), breath(o.breath), lean(o.lean), mouthRound(o.mouthRound),
+          lookX(o.lookX), lookY(o.lookY), deformations(o.deformations) {}
     Puppet2D& operator=(const Puppet2D& o) {
         headTurn = o.headTurn;
         headTilt = o.headTilt;
@@ -101,6 +104,9 @@ struct Puppet2D {
         mouthSmile = o.mouthSmile;
         breath = o.breath;
         lean = o.lean;
+        mouthRound = o.mouthRound;
+        lookX = o.lookX;
+        lookY = o.lookY;
         deformations = o.deformations;
         return *this;  // the state stays the one of this component: the table is rebuilt when it differs
     }

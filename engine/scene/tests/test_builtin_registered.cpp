@@ -44,10 +44,10 @@ TEST_CASE("components: under the full profile every built-in component type is r
     const std::vector<std::string> missing = unregistered_among<
         Animator, AudioListener, AudioSource, Billboard, Bone2D, Button, Camera, CameraView, Captions,
         CharacterAppearance, CharacterController3D, Chart, Collider2D, Collider3D, Decal, DistortionZone2D, EntityInfo,
-        Foliage, GlobalIllumination2D, Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation,
-        Joint2D, Joint3D, Light2D, Light, LightProbeGroup, LodGroup, MeshRenderer, MorphWeights, MusicPlayer, NavLink3D,
-        NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess, Puppet2D,
-        RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList,
+        Face, Foliage, GlobalIllumination2D, Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation,
+        Joint2D, Joint3D, Light2D, Light, LightProbeGroup, LipSync, LodGroup, MeshRenderer, MorphWeights, MusicPlayer,
+        NavLink3D, NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess,
+        Puppet2D, RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList,
         ShadowCaster2D, Shape2D, Shells, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteFx,
         SpriteSkin, StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, TimeOfDay, Timeline, Tint,
         Toggle, TouchButton, TouchStick, Transform, Vfx, Video, Water, Water2D, Weather, Buoyancy>();

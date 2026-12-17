@@ -1,0 +1,281 @@
+# Faces: lip sync, eyes and moods
+
+Part of [Animation](../ANIMATION.md): a face that speaks, looks around, blinks and feels, in 3D (morph targets), in 2D (a
+`Puppet2D` rig) and on sprite sheets.
+
+Two components do the work and two files feed them:
+
+| What | For |
+|---|---|
+| `LipSync` component | Turns the visemes of a voice (a `*.visemes.json` track, or the voice that is playing) into the mouth |
+| `Face` component | The eyes look at something within limits, blink on their own, and the face holds a mood |
+| `*.visemes.json` (`factoria.visemes/1`) | The timed mouth shapes of one voice clip ([The visemes track](#the-visemes-track)) |
+| `*.moods.json` (`factoria.moods/1`) | Moods of your own, as weights on the face channels ([Moods](#moods)) |
+
+Every step runs on the game clock, in the fixed step, after the `Animator` and before the `Puppet2D`: `update_animators`,
+then `LipSync`, then `Face`, then `update_puppets2d`. The code is `fa/scene/viseme.h` and `fa/scene/moods.h` (names, tables,
+the two documents); a track and a mood are read by the game, the commands and the editor through the same parsers.
+
+## Visemes
+
+A viseme is a mouth shape that stands for a group of sounds. The engine uses 15 (the Oculus set):
+
+| Viseme | Sounds | Viseme | Sounds |
+|---|---|---|---|
+| `sil` | silence, the mouth at rest | `RR` | r |
+| `PP` | p, b, m (lips pressed) | `aa` | a as in "father" |
+| `FF` | f, v (lip on the teeth) | `E` | e as in "bed", "ee" |
+| `TH` | th | `I` | i as in "sit" |
+| `DD` | t, d | `O` | o as in "go" |
+| `kk` | k, g | `U` | u as in "boot", w |
+| `CH` | ch, j, sh | `nn` | n, l |
+| `SS` | s, z | | |
+
+Names are case-insensitive when a file is read (`pp` is `PP`) and written as above. A face made by the engine names its
+morph targets `viseme_<lowercase>`: `viseme_sil`, `viseme_pp`, `viseme_ff`... `viseme_u`.
+
+## Face channels
+
+A mood, the eyes and the visemes do not name morph targets or puppet parameters; they write 17 abstract channels, and the
+channels reach whatever the entity has. The weight is 0 to 1 except `lookX` and `lookY` (-1 to 1).
+
+| Channel | What it does |
+|---|---|
+| `blinkL`, `blinkR` | The eyelid closes (1 = shut). Left and right are the character's own |
+| `squintL`, `squintR` | The cheek lifts the lower lid (a smile in the eyes, a glare) |
+| `browUpL`, `browUpR` | The outer brow rises |
+| `browDown` | Both brows are pulled down and together |
+| `browInnerUp` | The inner ends of the brows rise (worry, sadness) |
+| `lookX`, `lookY` | The eyes turn: `lookX` -1 left, 1 right; `lookY` -1 down, 1 up |
+| `jawOpen` | The jaw drops |
+| `smile`, `frown` | The corners of the mouth go up or down |
+| `mouthRound`, `mouthWide` | The lips round and push forward (o, u) or stretch sideways (ee) |
+| `sneer` | The nose wrinkles and the upper lip rises |
+| `cheekPuff` | The cheeks inflate |
+
+The mouth channels are `jawOpen`, `smile`, `frown`, `mouthRound`, `mouthWide` and `cheekPuff`: the ones a voice takes
+over while it speaks (see "How LipSync and Face meet").
+
+What each viseme does to the mouth channels (the weight of the viseme times this, summed, clamped to 0..1), so that a face
+with only channel targets still speaks:
+
+| Viseme | jawOpen | mouthRound | mouthWide | smile | cheekPuff |
+|---|---|---|---|---|---|
+| `sil` | 0 | 0 | 0 | 0 | 0 |
+| `PP` | 0 | 0 | 0 | 0 | 0.20 |
+| `FF` | 0.12 | 0 | 0.15 | 0.10 | 0 |
+| `TH` | 0.20 | 0 | 0.10 | 0 | 0 |
+| `DD` | 0.25 | 0 | 0.15 | 0 | 0 |
+| `kk` | 0.30 | 0 | 0 | 0 | 0 |
+| `CH` | 0.15 | 0.55 | 0 | 0 | 0 |
+| `SS` | 0.10 | 0 | 0.40 | 0.20 | 0 |
+| `nn` | 0.15 | 0 | 0.10 | 0 | 0 |
+| `RR` | 0.20 | 0.40 | 0 | 0 | 0 |
+| `aa` | 0.80 | 0 | 0.10 | 0 | 0 |
+| `E` | 0.40 | 0 | 0.50 | 0.30 | 0 |
+| `I` | 0.25 | 0 | 0.70 | 0.40 | 0 |
+| `O` | 0.50 | 0.80 | 0 | 0 | 0 |
+| `U` | 0.20 | 1.00 | 0 | 0 | 0 |
+
+For a `Puppet2D` the same table gives `mouthOpen` (= jawOpen), `mouthRound` (= mouthRound) and `mouthSmile` (= smile +
+0.25 x mouthWide, at most 1).
+
+## Names of the targets
+
+`LipSync` and `Face` find the morph targets of a model by name, ignoring case, so the face of a model made by the engine
+(`viseme_aa`, `jawOpen`, `blink_l`...) and an imported one work without a table of yours:
+
+| Drives | Accepted target names |
+|---|---|
+| a viseme | `viseme_<name>` (engine and Oculus: `viseme_PP`, `viseme_aa`), the bare name (`PP`, `aa`), VRM `aa` `ih` (I) `ou` (U) `ee` (E) `oh` (O) |
+| `blinkL`, `blinkR` | `blink_l`, `blink_r`, `blinkLeft`, `blinkRight`, ARKit `eyeBlinkLeft`, `eyeBlinkRight`; `blink` (VRM) closes both |
+| `squintL`, `squintR` | `squint_l`, `squint_r`, `squintLeft`, `eyeSquintLeft`, and the right-hand forms |
+| `browUpL`, `browUpR` | `browUp_l`, `browUp_r`, `browUpLeft`, `browOuterUpLeft` and the right-hand forms; `browUp` and `browOuterUp` drive both |
+| `browDown` | `browDown`, `browDownLeft`, `browDownRight` (all of them drive it) |
+| `browInnerUp` | `browInnerUp` |
+| `lookX`, `lookY` | `lookRight` / `lookUp` for the positive half, `lookLeft` / `lookDown` for the negative half |
+| `jawOpen` | `jawOpen` |
+| `smile` | `smile`, `mouthSmile`, `mouthSmileLeft`, `mouthSmileRight` (both drive it) |
+| `frown` | `frown`, `mouthFrown`, `mouthFrownLeft`, `mouthFrownRight` |
+| `mouthRound` | `mouthRound`, `mouthFunnel`, `mouthPucker` |
+| `mouthWide` | `mouthWide`, `mouthStretchLeft`, `mouthStretchRight` |
+| `sneer` | `sneer`, `noseSneerLeft`, `noseSneerRight` |
+| `cheekPuff` | `cheekPuff` |
+
+The canonical channel names (`blinkL`, `jawOpen`...) are accepted too. Several targets may drive one channel (both
+`mouthSmileLeft` and `mouthSmileRight` get the `smile` weight) and one target may drive several channels (`blink`). A face that
+has visemes targets uses them, and its channel targets stay for the mood and the eyes; a face that has only channel targets
+speaks through the table above. `resolve_face_morphs` in `fa/scene/viseme.h` is the function; it returns, per viseme and per
+channel, the indices of the targets, in ascending order.
+
+## The visemes track
+
+`*.visemes.json` (`schemas/visemes.schema.json`, format `factoria.visemes/1`), made by `audio.visemes` from a voice clip or
+written by hand:
+
+```json
+{
+  "format": "factoria.visemes/1",
+  "audio": "assets/audio/hello.wav",
+  "seconds": 1.2,
+  "language": "en",
+  "cues": [
+    { "t": 0, "viseme": "sil" },
+    { "t": 0.08, "viseme": "DD" },
+    { "t": 0.16, "viseme": "E", "weight": 0.8 },
+    { "t": 0.31, "viseme": "nn" },
+    { "t": 0.42, "viseme": "O" },
+    { "t": 0.9, "viseme": "sil" }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `format` | Always `"factoria.visemes/1"`. |
+| `audio` | The voice clip it was made from (informative). |
+| `seconds` | The length of the clip, 0 to 86400. Every cue is within it (1 ms of slack). |
+| `language` | `"en"`, `"es"`... (informative). |
+| `cues` | `{t, viseme, weight?}`: at time `t` seconds the mouth is in `viseme`, `weight` 0..1 of the way (default 1). Ascending in `t`, at least one millisecond apart; at most 100 000. |
+
+A cue holds its shape until the next one. Neighbouring cues cross-fade the way a mouth does (coarticulation): the change into a
+cue starts 40 ms before its `t` and ends 40 ms after (a smoothstep over `kVisemeBlendSeconds`, 80 ms), so the shape is
+complete at `t` and the sound is not cut. `sample_visemes(track, t, weights)` gives the mix at any time: before the first cue
+and after `seconds` the mouth is `sil`, at most three visemes are non-zero, no weight is negative and the weights add up to
+1 or less (less when a cue's `weight` is under 1: the mouth is partly at rest). A mouth quicker than the blend (cues 10 ms
+apart) keeps the three heaviest. The result depends only on the track and the time.
+
+`write_visemes` rounds times, `seconds` and weights to the millisecond, leaves a weight of 1 out and drops a cue that lands in
+the same millisecond as the one before. Reading it again gives the same track.
+
+An error names the file, the JSON pointer, what is wrong and the fix: `hello.visemes.json: /cues/3/viseme 'aaa' is not a
+viseme. Did you mean 'aa'? Valid: sil, PP, ...`. A cue that is not after the one before, a time below 0, after the end,
+NaN or infinity, a weight outside 0 to 1, an unknown key (with "did you mean"), a missing `seconds` and more than 100 000
+cues are errors.
+
+## Moods
+
+A mood is a name for a set of channel weights. `Face.mood` names one and `Face.moodWeight` says how strongly it shows. Eight
+exist in every project:
+
+| Mood | Channel weights |
+|---|---|
+| `neutral` | none (every channel 0) |
+| `happy` | smile 0.8, squintL 0.35, squintR 0.35, browUpL 0.1, browUpR 0.1, browInnerUp 0.1 |
+| `sad` | frown 0.7, browInnerUp 0.8, browDown 0.15, squintL 0.15, squintR 0.15 |
+| `angry` | browDown 0.9, frown 0.4, squintL 0.4, squintR 0.4, sneer 0.3 |
+| `surprised` | browUpL 0.9, browUpR 0.9, browInnerUp 0.7, jawOpen 0.5, mouthRound 0.3 |
+| `afraid` | browInnerUp 0.9, browUpL 0.5, browUpR 0.5, jawOpen 0.25, mouthWide 0.5 |
+| `disgusted` | sneer 0.9, browDown 0.4, frown 0.5, squintL 0.4, squintR 0.4 |
+| `thinking` | browUpL 0.55, browDown 0.2, squintR 0.35, mouthRound 0.25, frown 0.15 |
+
+Your own moods go in a `*.moods.json` (`schemas/moods.schema.json`, format `factoria.moods/1`) that `Face.moods` names; a name
+there wins over a built-in of the same name. Names are 1 to 64 characters and not case-sensitive; a weight is -1 to 1 and a
+channel that is not named stays 0:
+
+```json
+{
+  "format": "factoria.moods/1",
+  "moods": {
+    "smug": { "channels": { "smile": 0.4, "browUpL": 0.6, "squintR": 0.3 } },
+    "happy": { "channels": { "smile": 0.5 } }
+  }
+}
+```
+
+An unknown mood name is an error with a did-you-mean list of every name that can be used; an unknown channel in a document is
+an error at its JSON pointer with the list of the 17 channels. `mood_lookup(doc, name)` is the lookup, `builtin_moods()` the
+presets.
+
+## The LipSync component
+
+Put it on the entity with the face (the one with `MorphWeights`, `Puppet2D` or `SpriteAnimator`).
+
+| Field | Meaning |
+|---|---|
+| `visemes` | The `*.visemes.json` to play. |
+| `source` | The entity whose `AudioSource` is the voice. Playing that sound starts the track, and the track ends with it. Empty: set `playing` to true. |
+| `mode` | `track` (default): follow the file on the engine clock, the same on every run. `live`: read the voice that is playing on `source` with no file, in real time. A live mouth is presentation only: it can differ between runs, so keep rules and replays off it. The microphone is not an input. |
+| `target` | `auto` (the first of MorphWeights, Puppet2D, SpriteAnimator that the entity has), `morph`, `puppet2d` or `sprite`. |
+| `weight` | 0 to 1: how much of the mouth the voice drives. |
+| `smoothing` | Seconds the written values take to follow the visemes (default 0.04). |
+| `frames` | Sprite faces: viseme name to frame number. |
+| `playing` | True while the track runs; set it to start from the beginning or stop. |
+| `time` | Runtime: seconds into the track. Assigning it seeks. |
+| `viseme`, `activity` | Runtime, read-only: the viseme that weighs most now, and 0 (silent) to 1 (a full sound). |
+
+What it writes:
+
+- `morph`: the weights of the viseme targets of `MorphWeights` (`viseme_aa`...), or, for a face with only channel targets,
+  the mouth channels from the table above. The weights are written by name; a name the component does not list yet is
+  added.
+- `puppet2d`: `mouthOpen`, `mouthSmile` and `mouthRound` of the `Puppet2D` on the entity.
+- `sprite`: the frame of the `SpriteAnimator` (see "Sprite faces").
+
+LipSync writes after the `Animator`, so a clip that also animates the mouth is overridden by the voice in proportion to
+`weight`, and gives the mouth back when the voice ends. Starting twice is safe: a track that is playing restarts.
+
+## Sprite faces
+
+A sprite sheet usually has a few mouth frames, not fifteen. `LipSync.frames` maps a viseme name to a frame number of the sheet,
+for any subset:
+
+```json
+{ "LipSync": { "target": "sprite", "frames": { "sil": 0, "aa": 1, "O": 2, "E": 3 } } }
+```
+
+With `frames` empty the sheet's clips named `viseme_<name>` (`viseme_aa`) are the frames. A viseme without a frame uses the
+nearest one that has, along a fixed chain; `sil` is the last resort, even when it has no frame either:
+
+| Viseme | Falls back to, in this order |
+|---|---|
+| `PP` | sil, nn, DD |
+| `FF` | TH, SS, DD |
+| `TH` | DD, SS, nn |
+| `DD` | nn, TH, kk, SS |
+| `kk` | DD, nn, CH, aa |
+| `CH` | SS, DD, kk, nn |
+| `SS` | CH, DD, I |
+| `nn` | DD, kk, TH |
+| `RR` | O, U, DD |
+| `aa` | E, O, I |
+| `E` | I, aa |
+| `I` | E, aa |
+| `O` | U, aa |
+| `U` | O, aa |
+
+The frame shown is the one of the viseme that weighs most, and the sprite animator does not play on its own while LipSync
+drives it. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the function.
+
+## The Face component
+
+| Field | Meaning |
+|---|---|
+| `lookAt` | The entity the eyes look at. Empty: `lookPoint`. |
+| `lookPoint` | A world point to look at when `lookAt` is empty; (0, 0, 0) means none and the eyes look straight ahead. |
+| `lookWeight` | 0 to 1: how far the eyes follow (0 = straight ahead). |
+| `lookYawLimit`, `lookPitchLimit` | Degrees the eyes may turn sideways and up or down. |
+| `blink` | The eyelids blink on their own (default true). |
+| `blinkInterval` | `[min, max]` seconds between two blinks, default `[2, 6]`. |
+| `blinkDuration` | Seconds one blink takes, default 0.15. |
+| `mood`, `moodWeight`, `moodBlend` | The expression, how strongly it shows, and the seconds a change takes (default `neutral`, 1, 0.25). |
+| `moods` | Optional `*.moods.json` with moods of your own. |
+
+The look drives `lookX` and `lookY`: for a skeleton with `eye_l` and `eye_r` bones a look-at turns the bones within the limits;
+for a face with `lookLeft`, `lookRight`, `lookUp` and `lookDown` targets the weights are written there; for a `Puppet2D` it
+is `lookX` and `lookY` (both new parameters, -1 to 1, that a deformation table can key like the others). The next blink
+comes at a time drawn between the two ends of `blinkInterval` from the world's seeded random generator, so a replay
+blinks at the same moments. A blink closes `blinkL` and `blinkR` on top of the mood (and `Puppet2D.eyeOpen` goes to 0).
+
+## How LipSync and Face meet
+
+Both can write the same targets, so they follow one rule: the mood drives every channel, and the mouth channels (the
+six above) are scaled by `1 - activity` of a `LipSync` on the same entity, so a smiling face does not fight the
+shape of a vowel and the mouth is the mood's again when the voice stops. The brows, the eyes and the lids are never
+taken over. A face without `LipSync` shows the mood on the mouth too.
+
+## Puppet2D parameters
+
+`Puppet2D` has three more parameters for faces, `mouthRound` (0 to 1, lips rounded), `lookX` and `lookY` (-1 to 1, the
+eyes), all 0 by default. `deformations` key them like `mouthOpen`; see
+[Puppet2D](ANIMATION_2D.md#puppet2d-face-and-body-parameters).

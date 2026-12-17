@@ -1807,6 +1807,48 @@ void morph_set_weight(MorphWeights& m, std::string_view name, float w);
 // The index of `name` in `names`, or -1.
 int morph_index(const MorphWeights& m, std::string_view name);
 
+// How a LipSync gets the time of its visemes (LipSync.mode): `Track` follows a `*.visemes.json` on the engine clock, `Live` reads the
+// voice that is playing on `source` while it plays.
+enum class LipSyncMode : std::int32_t { Track, Live };
+// What a LipSync writes (LipSync.target): `Auto` picks the first that the entity has (MorphWeights, then Puppet2D, then SpriteAnimator).
+enum class LipSyncTarget : std::int32_t { Auto, Morph, Puppet2D, Sprite };
+
+// Makes a face speak (M108): turns the visemes of a voice into mouth shapes. Fields only here; update_lip_sync does the work.
+// docs/animation/ANIMATION_FACES.md.
+struct LipSync {
+    std::string visemes;  // asset path of a *.visemes.json
+    Entity source =
+        kNullEntity;  // the entity whose AudioSource is the voice; starting it starts the track; empty = `playing` does
+    LipSyncMode mode = LipSyncMode::Track;
+    LipSyncTarget target = LipSyncTarget::Auto;
+    float weight = 1.0f;           // 0..1: how much of the mouth the voice drives
+    float smoothing = 0.04f;       // seconds the written values take to follow the visemes
+    Json frames = Json::object();  // viseme name -> frame index of the SpriteAnimator sheet (any subset)
+    bool playing = false;          // true while the track runs; set true to start it from the beginning
+    float time = 0.0f;             // runtime: seconds into the track
+    std::string viseme;            // runtime, read-only: name of the viseme that weighs most now
+    float activity = 0.0f;         // runtime, read-only: 0 = silent, 1 = a full sound
+};
+
+// Looks, blinks and moods of a face (M108): the eyes follow a target within limits, blink on their own, and the face holds a
+// mood. Fields only here; update_face does the work. docs/animation/ANIMATION_FACES.md.
+struct Face {
+    Entity lookAt = kNullEntity;  // the entity the eyes (and head) look at; empty = `lookPoint`
+    Vec3 lookPoint{0.0f, 0.0f,
+                   0.0f};            // a world point to look at when `lookAt` is empty; (0, 0, 0) = look straight ahead
+    float lookWeight = 1.0f;         // 0..1: how far the look goes (0 = straight ahead)
+    float lookYawLimit = 40.0f;      // degrees the eyes may turn sideways
+    float lookPitchLimit = 25.0f;    // degrees the eyes may turn up and down
+    bool blink = true;               // blink on its own
+    Vec2 blinkInterval{2.0f, 6.0f};  // [min, max] seconds between two blinks
+    float blinkDuration = 0.15f;     // seconds one blink takes (shut and open again)
+    std::string mood =
+        "neutral";  // the expression: a built-in (neutral, happy, sad, angry, surprised, afraid, disgusted, thinking) or one of `moods`
+    float moodWeight = 1.0f;  // 0..1: how strongly the mood shows
+    float moodBlend = 0.25f;  // seconds a change of mood takes
+    std::string moods;        // asset path of a *.moods.json with moods of your own (optional)
+};
+
 // What update_ik3d (ik3d.h) keeps per IK3D between steps. Never serialized; copying an IK3D copies it.
 struct IK3DRuntime {
     std::vector<Quat> turn;    // per solver: the look-at turn carried between steps (smoothing)

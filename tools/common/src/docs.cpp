@@ -289,6 +289,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"exporting-stores", "Exporting, part: uploading to stores and the store page material.",
          aud({kGameAi, kUser})},
         {"extending", "Write project tools, native plugins and extend the engine itself.", aud({kGameAi, kEngineDev})},
+        {"animation-faces",
+         "Animation pages: faces, the LipSync and Face components, *.visemes.json and *.moods.json, morph target "
+         "names.",
+         aud({kGameAi})},
         {"finishing", "From playable to ready for a store: polish, settings, accessibility, checks.",
          aud({kGameAi, kUser})},
         {"first-game-with-ai", "Tutorial for a person: make a first game by talking to an AI.", aud({kUser})},

@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.67](chang
 
 ## Unreleased
 
+- **Faces: visemes, moods and the LipSync and Face components (M108).** A face gets 15 mouth shapes (visemes) and 17 channels (blinks, brows, eyes, jaw, smile, moods). `*.visemes.json` (`factoria.visemes/1`) holds the timed mouth shapes of a voice clip and `*.moods.json` (`factoria.moods/1`) moods of your own (eight are built in); both have schemas and teaching errors, and `sample_visemes` cross-fades the cues deterministically. The `LipSync` and `Face` components (lip sync from a track or live, eyes that look within limits, automatic blinks, a mood) and `Puppet2D`'s new `mouthRound`, `lookX` and `lookY` parameters are the interface; a model's morph targets are found by the engine's, Oculus, VRM and ARKit names, and a sprite sheet with a few mouth frames uses a fixed fallback chain. See docs/animation/ANIMATION_FACES.md.
+
 ## 0.68.0
 
 Worlds from a painted map (M112): a `*.worldmap.json` holds painted elevation, rainfall and a hand-sculpt layer as pictures; `terrain.from_map` turns it into a whole 3D world in one command (refined heights with noise and erosion that keep the painting, biome splat maps, rivers as `Spline` + `Water`, lakes, scattered vegetation and rocks), `tilemap.from_map` paints a 2D Tilemap from the same map, and the editor's World Map panel paints the map in 2D or on the 3D terrain while the terrain rebuilds under the brush on a worker, one Ctrl+Z step per stroke.
