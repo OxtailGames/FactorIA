@@ -556,8 +556,9 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         }
         ik->rt.started = true;
         ik->status = status;
-        if (world.get<SpringBones>(e)) {
-            an->rt.solvedPose = pose;  // the springs start from the solved pose; without them nobody reads it
+        if (an->rt.needsSolvedPose) {
+            an->rt.solvedPose =
+                pose;  // the springs and the eyes of a Face start from the solved pose; without them nobody reads it
         } else {
             an->rt.solvedPose.translation.clear();
             an->rt.solvedPose.rotation.clear();

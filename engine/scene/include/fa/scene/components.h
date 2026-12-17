@@ -1757,8 +1757,9 @@ struct AnimatorRuntime {
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;
-    // Set by update_animators every step: the entity has a SpringBones, which starts from `solvedPose`. Without one the copy of the
-    // pose into `solvedPose` is skipped (it is empty then and a reader falls back to `pose`).
+    // Set by update_animators every step: the entity has a SpringBones (which starts from `solvedPose`) or a Face (whose eye bones
+    // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
+    // back to `pose`).
     bool needsSolvedPose = false;
     // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
@@ -1870,6 +1871,51 @@ struct LipSync {
     LipSyncRuntime rt;
 };
 
+// What update_face (face.h) keeps per Face between steps. Never serialized; copying a Face copies it.
+struct FaceRuntime {
+    // A float Face drives: `pre` is what it had before Face wrote (what the Animator or LipSync left), `written` what Face wrote.
+    // face_begin_step gives `pre` back while the field still holds `written`, so the systems that run before Face see their own
+    // values; a field somebody rewrote since is left alone.
+    struct Slot {
+        float pre = 0.0f, written = 0.0f;
+        bool active = false;
+    };
+    static constexpr int kChannels = 17;     // kFaceChannelCount (fa/scene/viseme.h; face.cpp asserts it)
+    std::array<float, kChannels> moodRaw{};  // the mood `moodSeen` names, at full weight
+    std::array<float, kChannels> mood{};     // the blended mood, per face channel
+    std::array<float, kChannels> moodTo{};   // the mood being blended to (the named mood times moodWeight)
+    float moodLeft = 0.0f;                   // seconds the blend still takes
+    bool started = false;            // the first step ran (the mood and the look start at their target, not at 0)
+    std::string moodSeen, moodPath;  // the mood and document `moodTo` was read for
+    const void* docSeen = nullptr;   // the document pointer `moodTo` was read from (a reloaded document is another one)
+    double time = 0.0;               // seconds on this face's own clock
+    double nextBlink = -1.0;         // `time` of the next blink (-1 = to be drawn)
+    double blinkStart = 0.0;
+    bool blinking = false;
+    float blinkCurve = 0.0f;           // 0..1: how shut the lids are because of the blink
+    float lookX = 0.0f, lookY = 0.0f;  // the smoothed look, -1..1
+    float yawSign = 1.0f;  // the side the look was last turned to (a target straight behind does not flip it)
+    Vec3 eyeTarget{};      // the look target in world space; `hasTarget` says whether there is one
+    bool hasTarget = false;
+    // Morph targets: the target indices per face channel (lookX/lookY: positive and negative halves), built from `namesSeen`.
+    Json namesSeen = Json::array();
+    bool mapped = false;
+    std::array<std::vector<int>, kChannels> pos, neg;
+    std::vector<Slot> morphSlots;    // per target index
+    std::vector<float> morphValue;   // scratch, one per target index
+    std::vector<char> morphTouched;  // scratch: 1 where some channel drives the target
+    std::array<Slot, 8>
+        puppetSlots{};  // Puppet2D: eyeOpen, browRaise, mouthOpen, mouthSmile, mouthRound, lookX, lookY, headTurn
+    // 3D eyes: the nodes `eye_l` and `eye_r` of the skeleton at `eyeSkeleton` (-1 = none) and the turn each carries between steps.
+    const void* eyeSkeleton = nullptr;
+    std::array<std::int32_t, 2> eyeNode{-1, -1};
+    std::array<Quat, 2> eyeTurn{};
+    std::array<Quat, 2> eyeApplied{};  // the rotation last written to each eye bone
+    std::uint64_t eyeSerial = 0;       // Animator poseSerial after this system's own write
+    bool eyesDriven = false;           // an eye bone is driven (lookX and lookY are not written to morph targets)
+    bool warned = false;               // "nothing to drive" or a bad mood was already logged
+};
+
 // Looks, blinks and moods of a face (M108): the eyes follow a target within limits, blink on their own, and the face holds a
 // mood. Fields only here; update_face does the work. docs/animation/ANIMATION_FACES.md.
 struct Face {
@@ -1888,6 +1934,7 @@ struct Face {
     float moodWeight = 1.0f;  // 0..1: how strongly the mood shows
     float moodBlend = 0.25f;  // seconds a change of mood takes
     std::string moods;        // asset path of a *.moods.json with moods of your own (optional)
+    FaceRuntime rt;
 };
 
 // The range blinks are spaced in, as update_face uses it: [min, max] seconds with min >= 0 and max >= min (a NaN counts as the

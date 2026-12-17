@@ -727,7 +727,8 @@ void update_animators(World& world, float dt) {
                 warn_once(world, e, a, why);
             }
         } else if (update_one(world, e, a, dt)) {
-            a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr;
+            // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
+            a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
         }

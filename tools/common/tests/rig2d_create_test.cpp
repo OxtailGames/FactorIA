@@ -586,7 +586,7 @@ TEST_CASE("rig2d.create gives the humanoid a Puppet2D that skips the bones IK2D 
     CHECK(puppet_bones(prefab, "breath") == std::set<std::string>{"chest"});
     CHECK(puppet_bones(prefab, "lean") == std::set<std::string>{"spine"});
     // no face parts in the template: no face parameters; and nothing on a leg (IK2D) or a hair/cape bone (springs)
-    for (const char* face : {"eyeOpen", "browRaise", "mouthOpen", "mouthSmile"})
+    for (const char* face : {"eyeOpen", "browRaise", "mouthOpen", "mouthSmile", "mouthRound", "lookX", "lookY"})
         CHECK(puppet_bones(prefab, face).empty());
     for (const Json& d : prefab["entity"]["components"]["Puppet2D"]["deformations"]) {
         const std::string bone = d["bone"].get<std::string>();
@@ -796,4 +796,64 @@ TEST_CASE("rig2d.create: headTurn slides the front view's head along the world x
         CHECK((dx > 0) == (dRot < 0));
         CHECK(std::abs(dRot) > 1.0);
     }
+}
+
+TEST_CASE(
+    "rig2d.create: a rig with eyes and a mouth gets the look and round-lips deformations, in the engine's order") {
+    // No catalog template has face bones yet: a copy of the front humanoid gets an eye pair and a mouth under the head.
+    Rig2DTemplate t = *find_rig2d_template("humanoid_front");
+    const Rig2DBoneDef head = *t.find("head");
+    auto add = [&](const std::string& name, const std::string& role, Rig2DSide side, double dx, double dy) {
+        Rig2DBoneDef b;
+        b.name = name;
+        b.role = role;
+        b.parent = "head";
+        b.side = side;
+        b.x = head.x + dx;
+        b.y = head.y + dy;
+        b.length = 0.02;
+        b.angle = 0;
+        b.optional = true;
+        t.bones.push_back(b);
+    };
+    add("eye_l", "eye", Rig2DSide::Left, -0.02, -0.08);
+    add("eye_r", "eye", Rig2DSide::Right, 0.02, -0.08);
+    add("mouth", "mouth", Rig2DSide::None, -0.01, -0.04);
+
+    AssetsProject p;
+    std::vector<Rig2DPart> parts;
+    int n = 0;
+    for (const Rig2DBoneDef& b : t.bones) {
+        if (b.optional && b.parent != "head") continue;
+        const PartRect r = rect_of(t, b);
+        const std::string rel = "assets/face/" + b.name + ".png";
+        write_png(p.file(rel), make_image(r.w, r.h, Rgba{200, std::uint8_t(40 + n * 5), 80, 255}));
+        Rig2DPart part;
+        part.name = b.name;
+        part.bone = b.name;
+        part.image = rel;
+        part.x = r.x;
+        part.y = r.y;
+        part.width = r.w;
+        part.height = r.h;
+        part.layer = n++;
+        parts.push_back(part);
+    }
+    Rig2DBuildOptions options;
+    options.out = "prefabs/face.prefab.json";
+    options.name = "face";
+    Result<Json> built = build_rig2d(p.dir, t, parts, options);
+    REQUIRE_MESSAGE(built.ok(), built.error().message);
+
+    Json prefab = parse_json(read_all(p.file("prefabs/face.prefab.json")), "prefab").value();
+    CHECK(puppet_bones(prefab, "lookX") == std::set<std::string>{"eye_l", "eye_r"});
+    CHECK(puppet_bones(prefab, "lookY") == std::set<std::string>{"eye_l", "eye_r"});
+    CHECK(puppet_bones(prefab, "mouthRound") == std::set<std::string>{"mouth"});
+    CHECK(puppet_bones(prefab, "mouthOpen") == std::set<std::string>{"mouth"});
+    // the engine's order: headTurn, headTilt, ..., breath, lean, mouthRound, lookX, lookY
+    const Json& params = (*built)["puppet"]["params"];
+    REQUIRE(params.size() >= 3);
+    CHECK(params[params.size() - 3] == "mouthRound");
+    CHECK(params[params.size() - 2] == "lookX");
+    CHECK(params[params.size() - 1] == "lookY");
 }

@@ -213,9 +213,9 @@ exist in every project:
 
 Your own moods go in a `*.moods.json` (`schemas/moods.schema.json`, format `factoria.moods/1`) that `Face.moods` names; a name
 there wins over a built-in of the same name. Names are 1 to 64 characters and not case-sensitive; a
-channel that is not named stays 0. A mood's weight is -1 to 1 for every channel (a negative one pulls the channel the other way, for
-instance a `smile` of -0.3 helps a frown); the face keeps what it writes inside the channel's own range, 0 to 1, or -1 to 1
-for `lookX` and `lookY`. Channel names are read ignoring case, and `schemas/moods.schema.json` lists the canonical spelling:
+channel that is not named stays 0. A mood's weight is -1 to 1 for every channel. A negative `smile` counts as that much `frown` (and a
+negative `frown` as `smile`); on any other channel a negative weight is read as 0, except `lookX` and `lookY`, which are -1 to 1
+and add to the look. The face keeps what it writes inside the channel's own range, 0 to 1, or -1 to 1 for `lookX` and `lookY`. Channel names are read ignoring case, and `schemas/moods.schema.json` lists the canonical spelling:
 
 ```json
 {
@@ -325,11 +325,59 @@ gets back what it had (its clip, which starts over, or its frames and `playing`)
 | `mood`, `moodWeight`, `moodBlend` | The expression, how strongly it shows, and the seconds a change takes (default `neutral`, 1, 0.25). |
 | `moods` | Optional `*.moods.json` with moods of your own. |
 
-The look drives `lookX` and `lookY`: for a skeleton with `eye_l` and `eye_r` bones a look-at turns the bones within the limits;
-for a face with `lookLeft`, `lookRight`, `lookUp` and `lookDown` targets the weights are written there; for a `Puppet2D` it
-is `lookX` and `lookY` (both new parameters, -1 to 1, that a deformation table can key like the others). The next blink
-comes at a time drawn between the two ends of `blinkInterval` from the world's seeded random generator, so a replay
-blinks at the same moments. A blink closes `blinkL` and `blinkR` on top of the mood (and `Puppet2D.eyeOpen` goes to 0).
+Every fixed step, right after `LipSync`, `Face` works out the 17 channels (the mood, the blink, the look) and writes them
+to what the entity has: the `MorphWeights` (targets found by name, [Names of the targets](#names-of-the-targets)), the
+`Puppet2D` parameters, the `eye_l` and `eye_r` bones of a skeleton. It writes on top of what a clip or a script left in the
+same field, never over it: a morph target a clip holds at 0.3 and a mood that asks for 0.8 of it show 0.3 + 0.8 x 0.7. See
+"How LipSync and Face meet" for the rule.
+
+**The mood.** The name is looked up in `Face.moods` first, then in the built-ins (ignoring case). A change of `mood`,
+`moodWeight` or of the document starts a blend that arrives in `moodBlend` seconds, in a straight line (0 = at once); the first
+step starts at the mood. An unknown name logs one warning with a did-you-mean list and the face keeps the mood it had. A
+`moods` document that cannot be read logs one warning and the built-ins stay; the project reads it again when the file changes
+on disk.
+
+**The blink.** The first blink comes a random time after the start, drawn between the two ends of `blinkInterval` with the world's
+seeded random generator (`world.rng()`), so a replay blinks at the same moments. The next one is drawn when a blink starts and
+comes that long after its start (a blink that is still going when the time comes is not interrupted: the next one starts when it
+ends). One blink takes `blinkDuration` seconds (0.02 to 2): the lids close and open again along a smooth curve. It closes `blinkL`
+and `blinkR` on top of the mood (the lids meet at `1 - (1 - mood)(1 - blink)`); with `blink` off nothing is drawn and the
+lids stay as the mood and the animation hold them. A `Puppet2D` multiplies `eyeOpen` by `1 - lids`, so it reaches 0.
+
+**The look.** The target is the position of `lookAt`, else `lookPoint` when `lookAtPoint` is on, else straight ahead. A destroyed
+`lookAt`, a point that is not a number and a target at the very position of the face are no target: the eyes return to straight ahead.
+The direction is measured in the frame of the entity, so a face turned with its entity looks the right way.
+
+- 3D (an entity with `MorphWeights` or an `Animator`): the entity's +Z is straight ahead and +X is the character's left. The
+  yaw is the angle of the target around +Y, the pitch above the horizon; each is clamped by `lookYawLimit` and `lookPitchLimit`
+  (a limit of 0 means the eyes do not turn on that axis) and divided by it, so `lookX` is -1 (`lookLeft`) when the target is
+  at or past the left limit, +1 (`lookRight`) at the right one, and `lookY` is +1 (`lookUp`) up and -1 (`lookDown`) down. A
+  target behind the head is clamped like any other (no flip: a target exactly behind keeps the side the eyes were on).
+- 2D (an entity with a `Puppet2D` and no 3D parts): the target in the entity's own frame (x to the right of the picture, y up),
+  the same limits: `lookX` is -1 to the left of the picture and +1 to the right.
+- `lookWeight` scales it (0 = straight ahead). `lookX` and `lookY` follow with a time constant of 0.05 seconds, so the eyes do
+  not jump when the target does. A mood's own `lookX` and `lookY` add to it.
+- Morph targets: `lookRight` and `lookUp` get the positive part, `lookLeft` and `lookDown` the negative one. A skeleton with
+  `eye_l` and `eye_r` bones (the rig of a model with face landmarks has them) turns the bones instead, with `solve_look_at`
+  inside the same limits and `lookWeight`, at most 720 degrees a second, after IK3D and before the spring bones; the look
+  targets of the morphs are then left alone, and the other channels (lids, brows, mouth) still go to the morphs.
+- `Puppet2D`: `lookX` and `lookY` are written, and `headTurn` takes a quarter of `lookX` (the head follows the eyes a little).
+
+**What goes where.**
+
+| Channel | Morph targets | `Puppet2D` |
+|---|---|---|
+| `blinkL`, `blinkR` | the blink targets | `eyeOpen` = `eyeOpen` x (1 - average of the two lids) |
+| `browUpL`, `browUpR`, `browInnerUp`, `browDown` | their targets | `browRaise` += average of the two raises + 0.5 x `browInnerUp` - `browDown` |
+| `smile`, `frown`, `mouthWide` | their targets | `mouthSmile` += `smile` - `frown` + 0.25 x `mouthWide` |
+| `jawOpen` | its target | `mouthOpen` += `jawOpen` |
+| `mouthRound` | its target | `mouthRound` += `mouthRound` |
+| `lookX`, `lookY` | the four look targets | `lookX`, `lookY` += the look; `headTurn` += 0.25 x `lookX` |
+| `squintL`, `squintR`, `sneer`, `cheekPuff` | their targets | nothing (no parameter) |
+
+A morph target that several channels name takes the largest of them. A target `Face` writes ends at 1 (`pre + value x (1 - pre)`),
+a `Puppet2D` parameter stays in its own range. A face that has no target, parameter or eye bone to write logs one warning that
+says what to add, and carries on (the check waits until an `Animator` has loaded its skeleton).
 
 ## How LipSync and Face meet
 
@@ -337,6 +385,12 @@ Both can write the same targets, so they follow one rule: the mood drives every 
 six above) are scaled by `1 - activity` of a `LipSync` on the same entity, so a smiling face does not fight the
 shape of a vowel and the mouth is the mood's again when the voice stops. The brows, the eyes and the lids are never
 taken over. A face without `LipSync` shows the mood on the mouth too.
+
+The order of one step is the animator (clips), `LipSync`, `Face`, `Puppet2D`. A field is written by the one that runs last, and
+each one gives back what it wrote before the one that follows it starts: before `LipSync` runs, `Face` puts back the value a
+field had when `Face` found it (the clip's or the script's, with `LipSync`'s on top), unless a clip or a script wrote the
+field again since, in which case that is the new value. So a value the game sets by script stays the game's, and nothing piles up
+step after step. If the `Face` component is removed, the fields keep its last values until a clip or a script writes them.
 
 ## Puppet2D parameters
 

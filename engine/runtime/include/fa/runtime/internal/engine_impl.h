@@ -38,6 +38,7 @@
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/dialogue_runner.h"
+#include "fa/scene/face.h"
 #include "fa/scene/lip_sync.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
@@ -180,6 +181,13 @@ struct Engine::Impl {
     };
     std::map<std::string, VisemeTrackEntry> visemeTracks;
     LipSyncHooks lipSyncHooks;
+    // Face (update_face): the *.moods.json documents read so far by project path, kept like the tracks above.
+    struct MoodsEntry {
+        std::shared_ptr<const MoodsDoc> doc;
+        std::string error;
+    };
+    std::map<std::string, MoodsEntry> moodDocs;
+    FaceHooks faceHooks;
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     TileRulesRuntime
