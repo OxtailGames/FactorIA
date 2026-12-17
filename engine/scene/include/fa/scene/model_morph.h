@@ -22,10 +22,10 @@ inline constexpr std::size_t kModelMorphMaxBytes = std::size_t(256) << 20;
 inline constexpr std::size_t kModelMorphMaxOps = 16;
 
 struct ModelMorph {
-    std::string name;           // unique in the document, 1..64 characters
-    std::string kind;           // "knobs", "doc", "mesh", "ops" or "generator"
-    Json from;                  // the source as the document wrote it (checked: one kind, valid paths)
-    float defaultWeight = 0.0f; // 0..1: the weight the model shows with no MorphWeights component
+    std::string name;            // unique in the document, 1..64 characters
+    std::string kind;            // "knobs", "doc", "mesh", "ops" or "generator"
+    Json from;                   // the source as the document wrote it (checked: one kind, valid paths)
+    float defaultWeight = 0.0f;  // 0..1: the weight the model shows with no MorphWeights component
 };
 
 // "knobs", "doc", "mesh", "ops", "generator".

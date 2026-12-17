@@ -50,12 +50,12 @@ void register_face_morph_generator();
 // are 2 and the eyes look along 2 axes: the estimate counts the distinct targets of `names` that drive a channel (plus at most 3 for
 // the visemes and 2 for the looks), found with resolve_face_morphs.
 struct FaceMorphBudget {
-    std::size_t targets = 0;       // all the model's morph targets
-    int visemeTargets = 0;         // the targets that drive a viseme
-    int channelTargets = 0;        // the targets that drive a channel
-    int activeEstimate = 0;        // min(3, visemes) + channels (looks at most 2)
+    std::size_t targets = 0;                // all the model's morph targets
+    int visemeTargets = 0;                  // the targets that drive a viseme
+    int channelTargets = 0;                 // the targets that drive a channel
+    int activeEstimate = 0;                 // min(3, visemes) + channels (looks at most 2)
     std::vector<ModelMorphBudget> presets;  // `fits`: activeEstimate <= maxActiveMorphTargets
-    std::string note;              // "" when every preset fits; else what to do
+    std::string note;                       // "" when every preset fits; else what to do
 };
 FaceMorphBudget face_morph_budget(const std::vector<std::string>& names);
 Json face_morph_budget_json(const FaceMorphBudget& b);

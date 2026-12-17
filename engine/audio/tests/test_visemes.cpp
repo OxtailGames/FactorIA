@@ -503,7 +503,7 @@ TEST_CASE(
     options.language = "es";
     for (const std::string& text :
          {std::string("h\xff\xfe\xc3 \xc3(\xe2\x82 hola \xf0\x9f"), std::string("\xc0\xaf\xed\xa0\x80 ma\x80"),
-          std::string("a\0b ma", 7), std::string(20000, 'a') + " " + std::string(20000, 'm')}) {
+          std::string("a\0b ma", 6), std::string(20000, 'a') + " " + std::string(20000, 'm')}) {
         options.transcript = text;
         const auto r = analyze_visemes(t.audio, options, nullptr);
         if (!r.ok()) continue;  // a teaching error is as good as a track

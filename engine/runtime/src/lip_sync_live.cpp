@@ -99,7 +99,8 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
         if (live.staleSteps >= limit) return false;
     } else {
         live.staleSteps = 0;
-        if (live.mixed != 0 && mixed > live.mixed) live.lastBlock = std::min<std::uint64_t>(mixed - live.mixed, 1u << 20);
+        if (live.mixed != 0 && mixed > live.mixed)
+            live.lastBlock = std::min<std::uint64_t>(mixed - live.mixed, 1u << 20);
     }
     live.mixed = mixed;
     const std::size_t window = live_window(rate);

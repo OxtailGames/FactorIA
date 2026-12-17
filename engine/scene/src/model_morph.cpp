@@ -48,7 +48,8 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
         err("/morphs",
             "morphs must be a list like [{\"name\": \"wide\", \"from\": {\"knobs\": {\"width\": 2}}}], got " +
                 describe_json_value(json),
-            "Leave the section out when the model has no morph targets; model.morph.add adds one. docs/MODELING.md, \"Morph "
+            "Leave the section out when the model has no morph targets; model.morph.add adds one. docs/MODELING.md, "
+            "\"Morph "
             "targets\".");
         return std::nullopt;
     }
@@ -63,7 +64,8 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
         const Json& e = json[i];
         const std::string at = "/morphs/" + std::to_string(i);
         if (!e.is_object()) {
-            err(at, "a morph must be an object like {\"name\": \"wide\", \"from\": {...}}, got " + describe_json_value(e),
+            err(at,
+                "a morph must be an object like {\"name\": \"wide\", \"from\": {...}}, got " + describe_json_value(e),
                 "Fields: name, from, defaultWeight.");
             continue;
         }
@@ -73,16 +75,19 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
                     did_you_mean(it.key(), entry_keys()) + " Fields: name, from, defaultWeight.");
         ModelMorph m;
         bool ok = true;
-        if (auto n = e.find("name"); n == e.end() || !n->is_string() || n->get<std::string>().empty() ||
-                                     n->get<std::string>().size() > 64) {
+        if (auto n = e.find("name");
+            n == e.end() || !n->is_string() || n->get<std::string>().empty() || n->get<std::string>().size() > 64) {
             err(at + "/name",
-                n == e.end() ? "the morph has no `name`" : "name must be 1 to 64 characters, got " + describe_json_value(*n),
-                "Name the target like what it does: \"blink_l\", \"jawOpen\", \"smile\". The game sets its weight by this name.");
+                n == e.end() ? "the morph has no `name`"
+                             : "name must be 1 to 64 characters, got " + describe_json_value(*n),
+                "Name the target like what it does: \"blink_l\", \"jawOpen\", \"smile\". The game sets its weight by "
+                "this name.");
             ok = false;
         } else {
             m.name = n->get<std::string>();
             if (std::find(names.begin(), names.end(), m.name) != names.end()) {
-                err(at + "/name", "two morphs are named '" + m.name + "'", "Names are unique: rename one, or remove it.");
+                err(at + "/name", "two morphs are named '" + m.name + "'",
+                    "Names are unique: rename one, or remove it.");
                 ok = false;
             }
             names.push_back(m.name);
@@ -100,7 +105,8 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
         if (f == e.end() || !f->is_object()) {
             err(at + "/from",
                 f == e.end() ? "the morph has no `from`" : "from must be an object, got " + describe_json_value(*f),
-                "Say where the shape comes from, one of: {\"knobs\": {...}}, {\"doc\": \"assets/models/x.model.json\"}, "
+                "Say where the shape comes from, one of: {\"knobs\": {...}}, {\"doc\": "
+                "\"assets/models/x.model.json\"}, "
                 "{\"mesh\": \"assets/models/x.glb\"}, {\"ops\": [...]}, {\"generator\": \"name\"}.");
             continue;
         }
@@ -135,7 +141,8 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
                         "A `" + m.kind + "` source has only `" + m.kind + "`.");
         if (m.kind == "knobs") {
             if (!v.is_object() || v.empty())
-                err(src, "knobs must be an object {knobName: value} with at least one knob, got " + describe_json_value(v),
+                err(src,
+                    "knobs must be an object {knobName: value} with at least one knob, got " + describe_json_value(v),
                     "Example: {\"knobs\": {\"width\": 2.5}}; model.info lists the document's knobs.");
         } else if (m.kind == "doc" || m.kind == "mesh") {
             const std::string p = v.is_string() ? v.get<std::string>() : std::string();
@@ -150,14 +157,17 @@ std::optional<std::vector<ModelMorph>> parse_model_morphs(const Json& json, std:
                     m.kind == "doc" ? "A `doc` source is another model document." : "A `mesh` source is a glTF file.");
         } else if (m.kind == "ops") {
             if (!v.is_array() || v.empty() || v.size() > kModelMorphMaxOps)
-                err(src, "ops must be a list of 1 to " + std::to_string(kModelMorphMaxOps) + " model operations, got " +
-                             describe_json_value(v),
-                    "Each is a modifier that keeps the vertex count, e.g. {\"op\": \"bend\", \"angle\": 30}; they are applied in "
+                err(src,
+                    "ops must be a list of 1 to " + std::to_string(kModelMorphMaxOps) + " model operations, got " +
+                        describe_json_value(v),
+                    "Each is a modifier that keeps the vertex count, e.g. {\"op\": \"bend\", \"angle\": 30}; they are "
+                    "applied in "
                     "order to this document's whole tree.");
             else
                 for (std::size_t k = 0; k < v.size(); ++k)
                     if (!v[k].is_object() || !v[k].contains("op") || !v[k]["op"].is_string())
-                        err(src + "/" + std::to_string(k), "an operation must be an object with an `op`, got " + describe_json_value(v[k]),
+                        err(src + "/" + std::to_string(k),
+                            "an operation must be an object with an `op`, got " + describe_json_value(v[k]),
                             "Example: {\"op\": \"bend\", \"angle\": 30}; model.info lists the operations.");
         } else {
             if (!v.is_string() || v.get<std::string>().empty())
@@ -184,25 +194,30 @@ Json model_morphs_schema() {
          {"description", "Where the shape comes from: exactly one of knobs, doc, mesh, ops or generator."},
          {"properties",
           Json::object(
-              {{"knobs", Json::object({{"type", "object"},
-                                       {"description", "This document evaluated with these knob values (name: value); the "
-                                                       "topology must not change."}})},
-               {"doc", str("Another model document (project-relative .model.json) with the same topology: the shape is its "
-                           "mesh.")},
+              {{"knobs",
+                Json::object({{"type", "object"},
+                              {"description", "This document evaluated with these knob values (name: value); the "
+                                              "topology must not change."}})},
+               {"doc",
+                str("Another model document (project-relative .model.json) with the same topology: the shape is its "
+                    "mesh.")},
                {"mesh", str("A glTF file (project-relative .glb or .gltf) with the same vertices in the same order.")},
-               {"ops", Json::object({{"type", "array"},
-                                     {"minItems", 1},
-                                     {"maxItems", int(kModelMorphMaxOps)},
-                                     {"items", Json::object({{"type", "object"}})},
-                                     {"description", "Model modifier operations applied in order to this document's whole "
-                                                     "tree; they must keep the vertex count (bend, taper, twist...)."}})},
-               {"generator", str("A generator that makes the shape from the model (written by model.morph.face); its other "
-                                 "fields are its arguments.")}})}});
+               {"ops",
+                Json::object({{"type", "array"},
+                              {"minItems", 1},
+                              {"maxItems", int(kModelMorphMaxOps)},
+                              {"items", Json::object({{"type", "object"}})},
+                              {"description", "Model modifier operations applied in order to this document's whole "
+                                              "tree; they must keep the vertex count (bend, taper, twist...)."}})},
+               {"generator",
+                str("A generator that makes the shape from the model (written by model.morph.face); its other "
+                    "fields are its arguments.")}})}});
     return Json::object(
         {{"type", "array"},
          {"maxItems", int(kMorphMaxTargets)},
-         {"description", "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game "
-                         "blends them by name with the MorphWeights component."},
+         {"description",
+          "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game "
+          "blends them by name with the MorphWeights component."},
          {"items",
           Json::object(
               {{"type", "object"},
@@ -219,7 +234,8 @@ Json model_morphs_schema() {
                                              {"minimum", 0},
                                              {"maximum", 1},
                                              {"default", 0},
-                                             {"description", "The weight the model shows with no MorphWeights component."}})}})}})}});
+                                             {"description",
+                                              "The weight the model shows with no MorphWeights component."}})}})}})}});
 }
 
 }  // namespace fa
