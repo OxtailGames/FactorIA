@@ -763,6 +763,51 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `time` | float | `0.0` | Runtime state: seconds into the current clip. Assigning it seeks (no events fire). Runtime-only (not saved). |
 | `values` | json | `{}` | Runtime state: current value of every state machine parameter. Runtime-only (not saved). |
 
+## Animation
+
+### LipSync
+
+Since 0.69.0.
+
+Makes a face speak: it turns the visemes (mouth shapes: sil PP FF TH DD kk CH SS nn RR aa E I O U) of a voice into the mouth of the entity. `visemes` is a *.visemes.json made by audio.visemes (or by hand); the shapes cross-fade as a person's mouth does (at most three at once) and are written every fixed step, after the Animator and before the Puppet2D, to the first target the entity has: the morph targets of its MorphWeights (viseme_aa... when the face has them, else the jawOpen, mouthRound, smile... channels), the mouth parameters of its Puppet2D (mouthOpen, mouthSmile, mouthRound), or the frame of its SpriteAnimator (`frames`). With `source` naming an entity that has an AudioSource, playing that sound starts the track; `time` then follows the engine clock since it started, so the same run always gives the same mouth. `mode` live reads the voice that is playing instead (a sound with no track; presentation only, it can differ between runs). Write `playing` to start or stop it from a script. Face on the same entity keeps the rest of the face (eyes, brows, mood) away from the mouth while a voice speaks. docs/animation/ANIMATION_FACES.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `visemes` | asset (visemes) | `""` | Project-relative path of the *.visemes.json track (format factoria.visemes/1) to play. Empty = no track (mode live needs none). |
+| `source` | entity |  | Id of the entity whose AudioSource is the voice. Starting that sound starts the track and the track ends with it; mode live reads that voice. Empty = the track runs when `playing` is set true. |
+| `mode` | enum: track \| live | `"track"` | track = follow the *.visemes.json on the engine clock (deterministic, the default). live = read the voice that is playing on `source`, with no track: its loudness and tone choose the mouth, in real time. A live mouth is for presentation: it is not the same on every run and is not for rules or replays. |
+| `target` | enum: auto \| morph \| puppet2d \| sprite | `"auto"` | What to write. auto = the first this entity has: MorphWeights (3D faces), Puppet2D, SpriteAnimator. morph = the MorphWeights (targets named viseme_<name>, the Oculus, VRM and ARKit names of docs/animation/ANIMATION_FACES.md, and for a face with only channel targets the jawOpen, mouthRound, mouthWide and smile mix of the visemes). puppet2d = Puppet2D.mouthOpen, mouthSmile and mouthRound. sprite = SpriteAnimator.frame from `frames`. |
+| `weight` | float | `1.0` | 0..1: how much of the mouth the voice drives; 0 leaves it to the animation, 1 takes it over. Range 0.0..1.0. |
+| `smoothing` | float | `0.04` | Seconds the written values take to follow the visemes (a low-pass on top of the cross-fade of the track): 0 = exactly the track, larger = a softer mouth. 0.04 by default. Range 0.0..1.0. |
+| `frames` | json | `{}` | target sprite: an object that maps a viseme name to a frame number of the SpriteAnimator sheet, for example {"sil": 0, "aa": 1, "O": 2, "E": 3}. Any subset: a viseme without a frame uses the nearest one that has (docs/animation/ANIMATION_FACES.md, "Sprite faces"). Empty = the sheet's clips named viseme_<name> (viseme_aa, viseme_PP...). |
+| `playing` | bool | `false` | True while the track runs. Set it true to start from the beginning (a track with no `source`); set it false to stop (the mouth closes). It becomes false when the track ends. With a `source` it follows the sound. |
+| `time` | float | `0.0` | Runtime state: seconds into the track. Assigning it seeks. Runtime-only (not saved). |
+| `viseme` | string | `""` | Runtime state, read-only: the name of the viseme that weighs most now ("sil" when the voice is silent). Read-only. Runtime-only (not saved). |
+| `activity` | float | `0.0` | Runtime state, read-only: 0 = silent, 1 = a full sound (1 minus the weight of sil). Face uses it to keep mood off the mouth while a voice speaks; a script can use it to know that someone is talking. Read-only. Runtime-only (not saved). |
+
+### Face
+
+Since 0.69.0.
+
+The life of a face: the eyes look at something within limits, the eyelids blink on their own, and the face holds a mood. It drives abstract channels (blinkL, blinkR, browUpL, jawOpen, smile, lookX... docs/animation/ANIMATION_FACES.md) that it writes to what the entity has: the morph targets of its MorphWeights (found by name, with the Oculus, VRM and ARKit aliases), the eye bones of its skeleton (a look-at on `eye_l` and `eye_r` with the limits below), the parameters of its Puppet2D (eyeOpen, browRaise, mouthSmile, lookX, lookY). Every fixed step, after LipSync and before the Puppet2D. A mood moves every channel and the mouth ones (jaw, smile...) give way to the voice while a LipSync on the entity speaks; a blink closes the eyelids on top of the mood. Blink times come from the world's seeded random generator, so a replay blinks at the same moments. docs/animation/ANIMATION_FACES.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `lookAt` | entity |  | Id of the entity the eyes look at (a head or a camera, say). Empty = look at `lookPoint` when `lookAtPoint` is true, else straight ahead. |
+| `lookOrigin` | entity |  | Id of the entity the look is measured from for the morph targets and the Puppet2D: the head, an eye or any entity that turns with the face. Empty = this entity. A Face on a character's root (its feet) with no `lookOrigin` sees a target at eye height as always 'up'; point this at the head. The eye bones of a skeleton aim from their own place and ignore it. |
+| `lookPoint` | vec3 | `[0.0,0.0,0.0]` | A world point [x, y, z] to look at when `lookAt` is empty and `lookAtPoint` is true. Any point, the world origin included. |
+| `lookAtPoint` | bool | `false` | true = when `lookAt` is empty, look at `lookPoint`. false (default) = with no `lookAt` the eyes look straight ahead. |
+| `lookWeight` | float | `1.0` | 0..1: how far the eyes follow the target; 0 = straight ahead, 1 = all the way to the limits at most. Range 0.0..1.0. |
+| `lookYawLimit` | float | `40.0` | Degrees the eyes may turn sideways from straight ahead; a target further round is looked at as far as this allows. Range 0.0..180.0. |
+| `lookPitchLimit` | float | `25.0` | Degrees the eyes may turn up or down from straight ahead. Range 0.0..90.0. |
+| `blink` | bool | `true` | true = the eyelids blink on their own, at a random time between `blinkInterval[0]` and `blinkInterval[1]` seconds after the last blink. false = they never do (an animation may still). |
+| `blinkInterval` | vec2 | `[2.0,6.0]` | [min, max] seconds between two blinks: [2, 6] by default, each 0 to 3600. The next time is drawn between them from `world.rng()` after each blink, so it is the same on every run of a seed. A pair with min above max, or a NaN, is put right when used (the smaller is the minimum), never an error. Range 0.0..3600.0. |
+| `blinkDuration` | float | `0.15` | Seconds one blink takes, from open to closed to open again: 0.15 by default. Range 0.02..2.0. |
+| `mood` | string | `"neutral"` | The expression the face holds: neutral, happy, sad, angry, surprised, afraid, disgusted, thinking, or a mood of `moods`. Changing it blends to the new one over `moodBlend` seconds. An unknown name logs one warning with a did-you-mean list and keeps the face as it was. |
+| `moodWeight` | float | `1.0` | 0..1: how strongly the mood shows (0.5 = a half-hearted smile for happy). Range 0.0..1.0. |
+| `moodBlend` | float | `0.25` | Seconds a change of `mood` or `moodWeight` takes to show in full. 0 = at once. Range 0.0..10.0. |
+| `moods` | asset (moods) | `""` | Project-relative path of a *.moods.json (format factoria.moods/1) with moods of your own, each a set of channel weights. A name there wins over a built-in of the same name. Optional. |
+
 ## 3D
 
 ### IK3D
@@ -2098,7 +2143,10 @@ A 2D puppet: named parameters (headTurn, eyeOpen, mouthOpen...) that blend keyed
 | `mouthSmile` | float | `0.0` | -1 = the corners of the mouth go down (sad), 0 = neutral, 1 = a full smile. |
 | `breath` | float | `0.0` | 0 = the chest at rest (breathed out), 1 = fully breathed in. Animate it in a loop for an idle breath. |
 | `lean` | float | `0.0` | -1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right). |
-| `deformations` | json | `[]` | What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. |
+| `mouthRound` | float | `0.0` | 0 = the lips are relaxed, 1 = rounded and pushed forward (the mouth of 'o' and 'u'). LipSync writes it from the visemes. (since 0.69.0) |
+| `lookX` | float | `0.0` | -1 = the eyes look to the left, 0 = straight ahead, 1 = look to the right. Face writes it when it looks at something. (since 0.69.0) |
+| `lookY` | float | `0.0` | -1 = the eyes look down, 0 = straight ahead, 1 = look up. (since 0.69.0) |
+| `deformations` | json | `[]` | What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean, mouthRound, lookX, lookY. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. |
 
 ### CharacterAppearance
 
@@ -4915,6 +4963,25 @@ A snapshot is a named set of bus settings (volume scale, low-pass, reverb, ducki
 |---|---|---|---|
 | `name` | string | no | The snapshot to apply; omit to list them. |
 | `fade` | number | no | Seconds the move takes; default the snapshot's own. |
+
+### `audio.visemes` (modifies state)
+
+Since 0.69.0.
+
+Make the mouth-shape track (*.visemes.json) of a voice clip, for a LipSync to play.
+
+Capabilities: read, writeProject
+
+Analyses the voice clip `path` (.wav, .ogg, .mp3, .qoa) and writes a `*.visemes.json` track (format factoria.visemes/1: timed visemes sil PP FF TH DD kk CH SS nn RR aa E I O U) next to it, or at `out`. Without `transcript` every 10 ms window is classified (vowels and hisses are found, consonants are approximate); with the text and its `language` ("en", "es"; another language reads with Spanish-like rules and warns) the text's phonemes are laid on the syllables of the voice. Deterministic: the same clip and text give the same track on one platform. The track's `audio` is the clip's path. Records a recipe in assets.json (the clip's SHA-256, the transcript and the language), so project.validate warns when the clip changed and assets.regenerate makes the track again. An existing `out` is kept unless `overwrite` is true; `dryRun` analyses and returns the result without writing (an existing `out` is then only a warning). Returns {path, seconds, cues, visemesUsed, language, warnings, written, nextSteps}. Errors: a file that is not a sound, a clip that is missing (with did-you-mean over the project's sounds), a clip over 2 hours or that would make more than 100000 cues (split it), a text over 100000 bytes. Details: docs/animation/ANIMATION_FACES.md, "Making a visemes track". Example: {"path":"assets/voice/hello.wav","transcript":"Hello, nice to meet you.","language":"en"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative voice clip: .wav, .ogg, .mp3 or .qoa. Path the command reads. |
+| `transcript` | string | no | What is said, up to 100000 bytes. Lays the text's phonemes on the voice. Default: none (the sound alone is classified). |
+| `language` | string | no | "en" or "es" (any case, "en-US" too): the rules that read the transcript. Stored in the track; at most 32 characters. Default: none. |
+| `out` | string | no | Where to write the track, project-relative, ending in .visemes.json. Default: the clip's path with .visemes.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it already exists. Default false. |
+| `dryRun` | boolean | no | Analyse and report, write nothing. Default false. |
 
 ## scene
 
@@ -8930,7 +8997,7 @@ Capabilities: read
 
 Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the `gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece whose triangles all face inward), `inconsistent_winding` (neighbouring triangles disagree on the side that is out), `non_manifold` (an edge of more than two triangles), then warnings: `flipped_normals`, `open_edges` (holes: the model is not a closed solid), `degenerate` (triangles with no area), `scale` (the height differs from `expectedHeight` by more than `tolerance`, or, with no expectation, the largest side is under 2 cm or over 100 m: probably authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and `draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the triangle finding information). Example: {"path":"assets/models/door.model.json","expectedHeight":2.1,"platforms":["mobile"]}. Details and the morph findings: docs/modeling/MODELING_GAME.md, "Looking at a model".
 
-For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
+For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. A document with `morphs` also gets `morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: the face targets active at once exceed a preset's `maxActiveMorphTargets`). Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9046,6 +9113,27 @@ Knobs (docs/MODELING.md, "Knobs"): knob adds the knob named `knob`, or changes i
 | `gameReady` | object | no | document: the whole game-ready settings object (model.game_ready changes single settings); null removes it. |
 | `bake` | boolean | no | Bake the .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
+
+### `model.face` (modifies state)
+
+Since 0.69.0.
+
+Set where a model's eyes, mouth, jaw, brows and nose are (the `face` section of its document): detect them from the parts or the head's front, set or remove them by hand.
+
+Capabilities: read, writeProject
+
+A model document's `face` section holds landmarks in the model's space (+Y up, the face looks towards +Z, character-left is +X): eyeL, eyeR, mouth, jaw (the hinge of the jaw), browL, browR and nose, each {at: [x, y, z], radius, part?}, plus `forward` and `up`. Rig bones (jaw, eye_l, eye_r) and expression tools use them. `detect: true` finds them from the parts or the head's front. Example: {"path":"assets/models/hero.model.json","detect":true}.
+
+Detection reads: from the parts named like what they are (eye, eyes, eyeball, pupil, iris, brow, eyebrow, mouth, lips, jaw, chin, nose; _l / _r / left / right say the side, one part that spans both sides is split at the head's plane), and, for what no part gives and when a part named head, face or skull exists, from the head's front: eyes at 60% of its height and 20% of its width off the centre, brows at 72%, nose at 45%, mouth at 30%, the jaw hinge at 40% in the middle of its depth. Each landmark reports `source` (part, geometry or manual) and `confidence` (high: named parts on both sides; medium: inferred sides; low: head geometry, an estimate to check). A landmark the document already has is kept (source manual) unless `replace: true`. `set` merges landmarks ({"mouth": {"radius": 0.04}}; null removes a field or a landmark) and `remove` lists landmarks to drop. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. The geometry does not change, but the document does, so an existing .glb is baked again (unless `bake` is false: it is then stale until model.bake). No picture is returned: model.preview shows the model. More: docs/MODELING.md, "Face regions".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `detect` | boolean | no | Find the landmarks from the parts named like eye, mouth, jaw, brow, nose or head, else from the head's front geometry. Default false. |
+| `replace` | boolean | no | With detect: overwrite the landmarks the document already has. Default false. |
+| `set` | object | no | Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields merge; a null value removes a field or the landmark. |
+| `bake` | boolean | no | Bake an existing .glb again after a change (the document's hash is part of its recipe). Default true. |
+| `remove` | array | no | Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose. |
 
 ### `model.game_ready` (modifies state)
 
@@ -9193,6 +9281,77 @@ With no argument it returns the catalog: every operation and field, its range, d
 | `document` | object | no | The document itself, as JSON, to check before writing it to a file (format is filled in). |
 | `evaluate` | boolean | no | Build the mesh in memory for the measurements. Turn it off to only check the document. Default true. |
 | `knobs` | object | no | Knob values that replace the document's defaults, {name: value}; a name the document does not declare, or a value its knob does not allow, is an issue. |
+
+### `model.morph.add` (modifies state)
+
+Since 0.69.0.
+
+Add a morph target (blend shape) to a model document: a named shape with the model's own topology, from other knob values, another document, a glTF file or operations; the .glb carries it.
+
+Capabilities: read, writeProject
+
+Adds an entry to the document's `morphs` section. `from` is ONE of {knobs: {name: value}} (this document evaluated with other knob values), {doc: "assets/models/x.model.json"} (another model document), {mesh: "assets/models/x.glb"} (a glTF with the same vertices in the same order) or {ops: [{op: "bend", angle: 30}]} (modifier operations applied to this whole document). The shape must keep the vertex count and the triangles: the target stores the displacement of every vertex. The source is evaluated first and the command fails, writing nothing, with the reason and the operation or knob to change when it does not match. Returns how many vertices the target moves and the longest displacement in metres. An existing .glb is baked again (`bake: false` leaves it stale). Example: {"path":"assets/models/hero.model.json","name":"fat","from":{"knobs":{"belly":0.4}}}.
+
+A model with several parts is morphed as one mesh: the delta is computed on the evaluated model, not on a re-read .glb. `defaultWeight` (0 to 1) is the weight the model shows with no MorphWeights component. At most 64 targets per model (the renderer keeps that many). `budgets` lists, per graphics preset, whether all the targets can be active at once under QualityLimits.maxActiveMorphTargets. A model with gameReady `merge` welds vertices: morphs need it off. The morphs of a model are in the .glb of model.bake and of rig.bake. More: docs/MODELING.md, "Morph targets".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The target's name (1 to 64 characters, unique in the document): what MorphWeights and animation `weights` tracks call it. |
+| `from` | object | yes | Where the shape comes from, exactly one of: knobs {name: value}, doc (a .model.json path), mesh (a .glb or .gltf path), ops (a list of model modifier operations). |
+| `defaultWeight` | number | no | The weight the model shows with no MorphWeights component. Default 0. |
+| `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
+
+### `model.morph.face` (modifies state)
+
+Since 0.69.0.
+
+Make the face morph targets of a model (blinks, brows, jaw, smile, mouth, look and the 14 visemes) from its face landmarks, ready for LipSync and Face.
+
+Capabilities: read, writeProject
+
+Adds the face shapes to the document's `morphs` section as `{generator: "face", shape}` entries, evaluated against the model before anything is written, and bakes an existing .glb again. It never touches hand-made morphs and rejects a model with gameReady `merge` before writing. Example: {"path":"assets/models/hero.model.json"}. More: docs/MODELING.md, "Face morph targets".
+
+ The shapes are region moves around the `face` landmarks (model.face {detect: true} makes them) with a smooth falloff along the face's forward and up: blinkL/R, squintL/R, browUpL/R, browDown, browInnerUp, jawOpen (the head's vertices below the mouth line turn about the jaw hinge; a neck that is its own part never moves), smile, frown, mouthRound, mouthWide, sneer, cheekPuff, lookLeft/Right/Up/Down (only when the eyes are separate parts; otherwise skipped), and viseme_pp, viseme_aa... (14: each is the blend of the mouth shapes the visemes table gives, so a viseme and its channels agree; `sil` is the rest shape). The names are the ones LipSync and Face find. `set` is "all" (default), "expressions", "visemes", "eyes" or a list of shape names; a shape whose landmark is missing is skipped with the reason (an explicit name is an error naming the landmark and model.face). It never touches hand-made morphs: a name that is one is an error unless `replace: true`, which also makes face targets again (`strength` above 0, up to 4, written into the entry). Returns per target the vertices it moves and the longest move in metres, the skipped shapes with why, and the budget: all targets against each graphics preset's maxActiveMorphTargets, and the targets a speaking face shows at once (up to 3 visemes, the mood, the blinks, the looks) with a note when a preset cannot show them all. A model with gameReady `merge` cannot carry morphs and is rejected before writing. `dryRun` writes nothing.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json; it needs a `face` section (model.face). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `set` | any | no | Which shapes: "all", "expressions" (brows, jaw, mouth, nose, cheeks), "visemes" (14), "eyes" (blinks, squints, looks) or a list of shape names (blinkL, jawOpen, viseme_aa...). Default "all". |
+| `strength` | number | no | How far every shape goes: 1 is the natural size, 0.5 half of it. Default 1. |
+| `replace` | boolean | no | Make again the face targets that exist, and overwrite a hand-made morph of the same name. Without it an existing face target is skipped and a hand-made one is an error. Default false. |
+| `bake` | boolean | no | Bake an existing .glb again after the change (without it the .glb is stale until model.bake). Default true. |
+| `dryRun` | boolean | no | Evaluate and report, write nothing. Default false. |
+
+### `model.morph.list`
+
+Since 0.69.0.
+
+List a model document's morph targets: names, sources, vertices moved, default weights and the preset budgets.
+
+Capabilities: read
+
+Reads the document's `morphs` section and evaluates every source: each entry has its name, source kind and `from`, the vertices it moves, the longest displacement in metres, whether it moves normals and its default weight. `evaluates` is false, with the error, when a source no longer matches the model (an edit changed the vertex count). `budgets` tells, for the low, medium, high and ultra graphics presets, their QualityLimits.maxActiveMorphTargets and whether all the targets fit. Writes nothing. Example: {"path":"assets/models/hero.model.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+
+### `model.morph.remove` (modifies state)
+
+Since 0.69.0.
+
+Remove morph targets from a model document by name; an existing .glb is baked again.
+
+Capabilities: read, writeProject
+
+Removes the named entries of the document's `morphs` section (all of the section when every one goes). An unknown name fails with the names that exist and writes nothing. An existing .glb is baked again (`bake: false` leaves it stale). Example: {"path":"assets/models/hero.model.json","names":["fat"]}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `names` | array | yes | The names of the morphs to remove (model.morph.list shows them). |
+| `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
 
 ### `model.palette` (modifies state)
 
@@ -25326,6 +25485,152 @@ declare module "factoria" {
     values: any;
   }
   /**
+   * Makes a face speak: it turns the visemes (mouth shapes: sil PP FF TH DD kk CH SS nn RR aa E I O U) of a voice into the mouth of the entity. `visemes` is a *.visemes.json made by audio.visemes (or by hand); the shapes cross-fade as a person's mouth does (at most three at once) and are written every fixed step, after the Animator and before the Puppet2D, to the first target the entity has: the morph targets of its MorphWeights (viseme_aa... when the face has them, else the jawOpen, mouthRound, smile... channels), the mouth parameters of its Puppet2D (mouthOpen, mouthSmile, mouthRound), or the frame of its SpriteAnimator (`frames`). With `source` naming an entity that has an AudioSource, playing that sound starts the track; `time` then follows the engine clock since it started, so the same run always gives the same mouth. `mode` live reads the voice that is playing instead (a sound with no track; presentation only, it can differ between runs). Write `playing` to start or stop it from a script. Face on the same entity keeps the rest of the face (eyes, brows, mood) away from the mouth while a voice speaks. docs/animation/ANIMATION_FACES.md.
+   * 
+   * Category: Animation
+   * @since 0.69.0
+   */
+  export interface LipSyncComponent {
+    /**
+     * Project-relative path of the *.visemes.json track (format factoria.visemes/1) to play. Empty = no track (mode live needs none). (asset path: visemes)
+     * @since 0.69.0
+     */
+    visemes: string;
+    /**
+     * Id of the entity whose AudioSource is the voice. Starting that sound starts the track and the track ends with it; mode live reads that voice. Empty = the track runs when `playing` is set true.
+     * @since 0.69.0
+     */
+    get source(): Entity | null;
+    set source(value: EntityLike);
+    /**
+     * track = follow the *.visemes.json on the engine clock (deterministic, the default). live = read the voice that is playing on `source`, with no track: its loudness and tone choose the mouth, in real time. A live mouth is for presentation: it is not the same on every run and is not for rules or replays.
+     * @since 0.69.0
+     */
+    mode: "track" | "live";
+    /**
+     * What to write. auto = the first this entity has: MorphWeights (3D faces), Puppet2D, SpriteAnimator. morph = the MorphWeights (targets named viseme_<name>, the Oculus, VRM and ARKit names of docs/animation/ANIMATION_FACES.md, and for a face with only channel targets the jawOpen, mouthRound, mouthWide and smile mix of the visemes). puppet2d = Puppet2D.mouthOpen, mouthSmile and mouthRound. sprite = SpriteAnimator.frame from `frames`.
+     * @since 0.69.0
+     */
+    target: "auto" | "morph" | "puppet2d" | "sprite";
+    /**
+     * 0..1: how much of the mouth the voice drives; 0 leaves it to the animation, 1 takes it over.
+     * @since 0.69.0
+     */
+    weight: number;
+    /**
+     * Seconds the written values take to follow the visemes (a low-pass on top of the cross-fade of the track): 0 = exactly the track, larger = a softer mouth. 0.04 by default.
+     * @since 0.69.0
+     */
+    smoothing: number;
+    /**
+     * target sprite: an object that maps a viseme name to a frame number of the SpriteAnimator sheet, for example {"sil": 0, "aa": 1, "O": 2, "E": 3}. Any subset: a viseme without a frame uses the nearest one that has (docs/animation/ANIMATION_FACES.md, "Sprite faces"). Empty = the sheet's clips named viseme_<name> (viseme_aa, viseme_PP...). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.69.0
+     */
+    frames: any;
+    /**
+     * True while the track runs. Set it true to start from the beginning (a track with no `source`); set it false to stop (the mouth closes). It becomes false when the track ends. With a `source` it follows the sound.
+     * @since 0.69.0
+     */
+    playing: boolean;
+    /**
+     * Runtime state: seconds into the track. Assigning it seeks.
+     * @since 0.69.0
+     */
+    time: number;
+    /**
+     * Runtime state, read-only: the name of the viseme that weighs most now ("sil" when the voice is silent). Read-only.
+     * @since 0.69.0
+     */
+    readonly viseme: string;
+    /**
+     * Runtime state, read-only: 0 = silent, 1 = a full sound (1 minus the weight of sil). Face uses it to keep mood off the mouth while a voice speaks; a script can use it to know that someone is talking. Read-only.
+     * @since 0.69.0
+     */
+    readonly activity: number;
+  }
+  /**
+   * The life of a face: the eyes look at something within limits, the eyelids blink on their own, and the face holds a mood. It drives abstract channels (blinkL, blinkR, browUpL, jawOpen, smile, lookX... docs/animation/ANIMATION_FACES.md) that it writes to what the entity has: the morph targets of its MorphWeights (found by name, with the Oculus, VRM and ARKit aliases), the eye bones of its skeleton (a look-at on `eye_l` and `eye_r` with the limits below), the parameters of its Puppet2D (eyeOpen, browRaise, mouthSmile, lookX, lookY). Every fixed step, after LipSync and before the Puppet2D. A mood moves every channel and the mouth ones (jaw, smile...) give way to the voice while a LipSync on the entity speaks; a blink closes the eyelids on top of the mood. Blink times come from the world's seeded random generator, so a replay blinks at the same moments. docs/animation/ANIMATION_FACES.md.
+   * 
+   * Category: Animation
+   * @since 0.69.0
+   */
+  export interface FaceComponent {
+    /**
+     * Id of the entity the eyes look at (a head or a camera, say). Empty = look at `lookPoint` when `lookAtPoint` is true, else straight ahead.
+     * @since 0.69.0
+     */
+    get lookAt(): Entity | null;
+    set lookAt(value: EntityLike);
+    /**
+     * Id of the entity the look is measured from for the morph targets and the Puppet2D: the head, an eye or any entity that turns with the face. Empty = this entity. A Face on a character's root (its feet) with no `lookOrigin` sees a target at eye height as always 'up'; point this at the head. The eye bones of a skeleton aim from their own place and ignore it.
+     * @since 0.69.0
+     */
+    get lookOrigin(): Entity | null;
+    set lookOrigin(value: EntityLike);
+    /**
+     * A world point [x, y, z] to look at when `lookAt` is empty and `lookAtPoint` is true. Any point, the world origin included.
+     * @since 0.69.0
+     */
+    get lookPoint(): Vec3;
+    set lookPoint(value: Vec3Like);
+    /**
+     * true = when `lookAt` is empty, look at `lookPoint`. false (default) = with no `lookAt` the eyes look straight ahead.
+     * @since 0.69.0
+     */
+    lookAtPoint: boolean;
+    /**
+     * 0..1: how far the eyes follow the target; 0 = straight ahead, 1 = all the way to the limits at most.
+     * @since 0.69.0
+     */
+    lookWeight: number;
+    /**
+     * Degrees the eyes may turn sideways from straight ahead; a target further round is looked at as far as this allows.
+     * @since 0.69.0
+     */
+    lookYawLimit: number;
+    /**
+     * Degrees the eyes may turn up or down from straight ahead.
+     * @since 0.69.0
+     */
+    lookPitchLimit: number;
+    /**
+     * true = the eyelids blink on their own, at a random time between `blinkInterval[0]` and `blinkInterval[1]` seconds after the last blink. false = they never do (an animation may still).
+     * @since 0.69.0
+     */
+    blink: boolean;
+    /**
+     * [min, max] seconds between two blinks: [2, 6] by default, each 0 to 3600. The next time is drawn between them from `world.rng()` after each blink, so it is the same on every run of a seed. A pair with min above max, or a NaN, is put right when used (the smaller is the minimum), never an error.
+     * @since 0.69.0
+     */
+    get blinkInterval(): Vec2;
+    set blinkInterval(value: Vec2Like);
+    /**
+     * Seconds one blink takes, from open to closed to open again: 0.15 by default.
+     * @since 0.69.0
+     */
+    blinkDuration: number;
+    /**
+     * The expression the face holds: neutral, happy, sad, angry, surprised, afraid, disgusted, thinking, or a mood of `moods`. Changing it blends to the new one over `moodBlend` seconds. An unknown name logs one warning with a did-you-mean list and keeps the face as it was.
+     * @since 0.69.0
+     */
+    mood: string;
+    /**
+     * 0..1: how strongly the mood shows (0.5 = a half-hearted smile for happy).
+     * @since 0.69.0
+     */
+    moodWeight: number;
+    /**
+     * Seconds a change of `mood` or `moodWeight` takes to show in full. 0 = at once.
+     * @since 0.69.0
+     */
+    moodBlend: number;
+    /**
+     * Project-relative path of a *.moods.json (format factoria.moods/1) with moods of your own, each a set of channel weights. A name there wins over a built-in of the same name. Optional. (asset path: moods)
+     * @since 0.69.0
+     */
+    moods: string;
+  }
+  /**
    * 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). Every fixed step, after the Animator has posed the bones, the `solvers` adjust them and the model is drawn with the result: a hand that reaches a lever (twoBone, with a pole vector for the elbow), a head that looks at something within limits (lookAt), feet that stand on uneven ground with the pelvis lowered to fit (foot, one ray per foot through the physics world). Solvers apply in order. The bones are found by the canonical names of rig.bake (docs/RIGGING.md). Deterministic; the animated pose is never changed, the solvers start from it every step.
    * 
    * Category: 3D
@@ -30208,7 +30513,22 @@ declare module "factoria" {
      */
     lean: number;
     /**
-     * What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. Returns a plain-object COPY; assign a new value to write.
+     * 0 = the lips are relaxed, 1 = rounded and pushed forward (the mouth of 'o' and 'u'). LipSync writes it from the visemes.
+     * @since 0.69.0
+     */
+    mouthRound: number;
+    /**
+     * -1 = the eyes look to the left, 0 = straight ahead, 1 = look to the right. Face writes it when it looks at something.
+     * @since 0.69.0
+     */
+    lookX: number;
+    /**
+     * -1 = the eyes look down, 0 = straight ahead, 1 = look up.
+     * @since 0.69.0
+     */
+    lookY: number;
+    /**
+     * What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean, mouthRound, lookX, lookY. `bone` is a Bone2D entity under the puppet, written as in SpriteSkin.bones (a name, a path of names such as "hip/head", or an id). `at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, scale [1, 1]). Between two keys the offsets are blended linearly; outside the first and last key the end key holds. The offsets are added to the bone's animated local position and rotation and the scales multiplied; several entries on one bone combine the same way. An entry that names an unknown parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is left out and logs one warning that says why. Returns a plain-object COPY; assign a new value to write.
      * @since 0.62.0
      */
     deformations: any;
@@ -31519,6 +31839,8 @@ declare module "factoria" {
     LightProbeGroup: LightProbeGroupComponent;
     RealtimeGI: RealtimeGIComponent;
     Animator: AnimatorComponent;
+    LipSync: LipSyncComponent;
+    Face: FaceComponent;
     IK3D: IK3DComponent;
     MorphWeights: MorphWeightsComponent;
     RigidBody2D: RigidBody2DComponent;
@@ -31612,6 +31934,8 @@ declare module "factoria" {
     LightProbeGroup: { size?: Vec3Like; spacing?: number; offset?: Vec3Like; grid?: boolean; points?: any; showGizmo?: boolean };
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
     Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; time?: number; values?: any };
+    LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
+    Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
     MorphWeights: { names?: any; weights?: Float32Array };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
@@ -31661,7 +31985,7 @@ declare module "factoria" {
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };
-    Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; deformations?: any };
+    Puppet2D: { headTurn?: number; headTilt?: number; eyeOpen?: number; browRaise?: number; mouthOpen?: number; mouthSmile?: number; breath?: number; lean?: number; mouthRound?: number; lookX?: number; lookY?: number; deformations?: any };
     CharacterAppearance: { kit?: string; items?: any; ramps?: any; seed?: number; enabled?: boolean };
     Footprints: { enabled?: boolean; mode?: "feet" | "tracks"; stride?: number; spacing?: number; size?: number; texture?: string; lifetime?: number; maxMarks?: number; minSnow?: number; minWetness?: number; colorSnow?: ColorLike; colorMud?: ColorLike };
     Spline: { points?: any; closed?: boolean; space?: "3d" | "2d"; width?: number; up?: Vec3Like };

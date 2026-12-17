@@ -2842,7 +2842,7 @@ Capabilities: read
 
 Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the `gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece whose triangles all face inward), `inconsistent_winding` (neighbouring triangles disagree on the side that is out), `non_manifold` (an edge of more than two triangles), then warnings: `flipped_normals`, `open_edges` (holes: the model is not a closed solid), `degenerate` (triangles with no area), `scale` (the height differs from `expectedHeight` by more than `tolerance`, or, with no expectation, the largest side is under 2 cm or over 100 m: probably authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and `draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the triangle finding information). Example: {"path":"assets/models/door.model.json","expectedHeight":2.1,"platforms":["mobile"]}. Details and the morph findings: docs/modeling/MODELING_GAME.md, "Looking at a model".
 
-For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
+For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. A document with `morphs` also gets `morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: the face targets active at once exceed a preset's `maxActiveMorphTargets`). Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2958,6 +2958,27 @@ Knobs (docs/MODELING.md, "Knobs"): knob adds the knob named `knob`, or changes i
 | `gameReady` | object | no | document: the whole game-ready settings object (model.game_ready changes single settings); null removes it. |
 | `bake` | boolean | no | Bake the .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
+
+## `model.face` (modifies state)
+
+Since 0.69.0.
+
+Set where a model's eyes, mouth, jaw, brows and nose are (the `face` section of its document): detect them from the parts or the head's front, set or remove them by hand.
+
+Capabilities: read, writeProject
+
+A model document's `face` section holds landmarks in the model's space (+Y up, the face looks towards +Z, character-left is +X): eyeL, eyeR, mouth, jaw (the hinge of the jaw), browL, browR and nose, each {at: [x, y, z], radius, part?}, plus `forward` and `up`. Rig bones (jaw, eye_l, eye_r) and expression tools use them. `detect: true` finds them from the parts or the head's front. Example: {"path":"assets/models/hero.model.json","detect":true}.
+
+Detection reads: from the parts named like what they are (eye, eyes, eyeball, pupil, iris, brow, eyebrow, mouth, lips, jaw, chin, nose; _l / _r / left / right say the side, one part that spans both sides is split at the head's plane), and, for what no part gives and when a part named head, face or skull exists, from the head's front: eyes at 60% of its height and 20% of its width off the centre, brows at 72%, nose at 45%, mouth at 30%, the jaw hinge at 40% in the middle of its depth. Each landmark reports `source` (part, geometry or manual) and `confidence` (high: named parts on both sides; medium: inferred sides; low: head geometry, an estimate to check). A landmark the document already has is kept (source manual) unless `replace: true`. `set` merges landmarks ({"mouth": {"radius": 0.04}}; null removes a field or a landmark) and `remove` lists landmarks to drop. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. The geometry does not change, but the document does, so an existing .glb is baked again (unless `bake` is false: it is then stale until model.bake). No picture is returned: model.preview shows the model. More: docs/MODELING.md, "Face regions".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `detect` | boolean | no | Find the landmarks from the parts named like eye, mouth, jaw, brow, nose or head, else from the head's front geometry. Default false. |
+| `replace` | boolean | no | With detect: overwrite the landmarks the document already has. Default false. |
+| `set` | object | no | Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields merge; a null value removes a field or the landmark. |
+| `bake` | boolean | no | Bake an existing .glb again after a change (the document's hash is part of its recipe). Default true. |
+| `remove` | array | no | Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose. |
 
 ## `model.game_ready` (modifies state)
 
@@ -3105,6 +3126,77 @@ With no argument it returns the catalog: every operation and field, its range, d
 | `document` | object | no | The document itself, as JSON, to check before writing it to a file (format is filled in). |
 | `evaluate` | boolean | no | Build the mesh in memory for the measurements. Turn it off to only check the document. Default true. |
 | `knobs` | object | no | Knob values that replace the document's defaults, {name: value}; a name the document does not declare, or a value its knob does not allow, is an issue. |
+
+## `model.morph.add` (modifies state)
+
+Since 0.69.0.
+
+Add a morph target (blend shape) to a model document: a named shape with the model's own topology, from other knob values, another document, a glTF file or operations; the .glb carries it.
+
+Capabilities: read, writeProject
+
+Adds an entry to the document's `morphs` section. `from` is ONE of {knobs: {name: value}} (this document evaluated with other knob values), {doc: "assets/models/x.model.json"} (another model document), {mesh: "assets/models/x.glb"} (a glTF with the same vertices in the same order) or {ops: [{op: "bend", angle: 30}]} (modifier operations applied to this whole document). The shape must keep the vertex count and the triangles: the target stores the displacement of every vertex. The source is evaluated first and the command fails, writing nothing, with the reason and the operation or knob to change when it does not match. Returns how many vertices the target moves and the longest displacement in metres. An existing .glb is baked again (`bake: false` leaves it stale). Example: {"path":"assets/models/hero.model.json","name":"fat","from":{"knobs":{"belly":0.4}}}.
+
+A model with several parts is morphed as one mesh: the delta is computed on the evaluated model, not on a re-read .glb. `defaultWeight` (0 to 1) is the weight the model shows with no MorphWeights component. At most 64 targets per model (the renderer keeps that many). `budgets` lists, per graphics preset, whether all the targets can be active at once under QualityLimits.maxActiveMorphTargets. A model with gameReady `merge` welds vertices: morphs need it off. The morphs of a model are in the .glb of model.bake and of rig.bake. More: docs/MODELING.md, "Morph targets".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The target's name (1 to 64 characters, unique in the document): what MorphWeights and animation `weights` tracks call it. |
+| `from` | object | yes | Where the shape comes from, exactly one of: knobs {name: value}, doc (a .model.json path), mesh (a .glb or .gltf path), ops (a list of model modifier operations). |
+| `defaultWeight` | number | no | The weight the model shows with no MorphWeights component. Default 0. |
+| `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
+
+## `model.morph.face` (modifies state)
+
+Since 0.69.0.
+
+Make the face morph targets of a model (blinks, brows, jaw, smile, mouth, look and the 14 visemes) from its face landmarks, ready for LipSync and Face.
+
+Capabilities: read, writeProject
+
+Adds the face shapes to the document's `morphs` section as `{generator: "face", shape}` entries, evaluated against the model before anything is written, and bakes an existing .glb again. It never touches hand-made morphs and rejects a model with gameReady `merge` before writing. Example: {"path":"assets/models/hero.model.json"}. More: docs/MODELING.md, "Face morph targets".
+
+ The shapes are region moves around the `face` landmarks (model.face {detect: true} makes them) with a smooth falloff along the face's forward and up: blinkL/R, squintL/R, browUpL/R, browDown, browInnerUp, jawOpen (the head's vertices below the mouth line turn about the jaw hinge; a neck that is its own part never moves), smile, frown, mouthRound, mouthWide, sneer, cheekPuff, lookLeft/Right/Up/Down (only when the eyes are separate parts; otherwise skipped), and viseme_pp, viseme_aa... (14: each is the blend of the mouth shapes the visemes table gives, so a viseme and its channels agree; `sil` is the rest shape). The names are the ones LipSync and Face find. `set` is "all" (default), "expressions", "visemes", "eyes" or a list of shape names; a shape whose landmark is missing is skipped with the reason (an explicit name is an error naming the landmark and model.face). It never touches hand-made morphs: a name that is one is an error unless `replace: true`, which also makes face targets again (`strength` above 0, up to 4, written into the entry). Returns per target the vertices it moves and the longest move in metres, the skipped shapes with why, and the budget: all targets against each graphics preset's maxActiveMorphTargets, and the targets a speaking face shows at once (up to 3 visemes, the mood, the blinks, the looks) with a note when a preset cannot show them all. A model with gameReady `merge` cannot carry morphs and is rejected before writing. `dryRun` writes nothing.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json; it needs a `face` section (model.face). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `set` | any | no | Which shapes: "all", "expressions" (brows, jaw, mouth, nose, cheeks), "visemes" (14), "eyes" (blinks, squints, looks) or a list of shape names (blinkL, jawOpen, viseme_aa...). Default "all". |
+| `strength` | number | no | How far every shape goes: 1 is the natural size, 0.5 half of it. Default 1. |
+| `replace` | boolean | no | Make again the face targets that exist, and overwrite a hand-made morph of the same name. Without it an existing face target is skipped and a hand-made one is an error. Default false. |
+| `bake` | boolean | no | Bake an existing .glb again after the change (without it the .glb is stale until model.bake). Default true. |
+| `dryRun` | boolean | no | Evaluate and report, write nothing. Default false. |
+
+## `model.morph.list`
+
+Since 0.69.0.
+
+List a model document's morph targets: names, sources, vertices moved, default weights and the preset budgets.
+
+Capabilities: read
+
+Reads the document's `morphs` section and evaluates every source: each entry has its name, source kind and `from`, the vertices it moves, the longest displacement in metres, whether it moves normals and its default weight. `evaluates` is false, with the error, when a source no longer matches the model (an edit changed the vertex count). `budgets` tells, for the low, medium, high and ultra graphics presets, their QualityLimits.maxActiveMorphTargets and whether all the targets fit. Writes nothing. Example: {"path":"assets/models/hero.model.json"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+
+## `model.morph.remove` (modifies state)
+
+Since 0.69.0.
+
+Remove morph targets from a model document by name; an existing .glb is baked again.
+
+Capabilities: read, writeProject
+
+Removes the named entries of the document's `morphs` section (all of the section when every one goes). An unknown name fails with the names that exist and writes nothing. An existing .glb is baked again (`bake: false` leaves it stale). Example: {"path":"assets/models/hero.model.json","names":["fat"]}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `names` | array | yes | The names of the morphs to remove (model.morph.list shows them). |
+| `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
 
 ## `model.palette` (modifies state)
 
