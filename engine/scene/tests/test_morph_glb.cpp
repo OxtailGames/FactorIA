@@ -4,9 +4,12 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_store.h"
@@ -57,7 +60,8 @@ Json glb_json(const std::vector<std::uint8_t>& b) {
 TEST_CASE("morph glb: dense and sparse targets read back with their names and default weights") {
     const MeshData m = strip(15);  // 32 vertices
     MeshMorphs morphs;
-    morphs.targets.push_back(target(m, "wide", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, 0.5f));
+    morphs.targets.push_back(
+        target(m, "wide", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, 0.5f));
     morphs.targets.push_back(target(m, "blink", {3, 20}, -0.125f, true));  // 2 of 32: sparse
     morphs.targets.back().defaultWeight = 0.5f;
     auto glb = mesh_to_glb(m, "assets/m.glb", &morphs);
@@ -179,8 +183,8 @@ TEST_CASE("morph glb: compute_morph_delta needs the same topology and drops tiny
     const MeshData base = strip(3);
     MeshInput in;
     in.positions = base.positions;
-    in.positions[2] += 0.5f;      // vertex 0 moves out of the plane
-    in.positions[4] += 1e-7f;     // vertex 1 below epsilon
+    in.positions[2] += 0.5f;   // vertex 0 moves out of the plane
+    in.positions[4] += 1e-7f;  // vertex 1 below epsilon
     in.indices = base.indices;
     in.hasIndices = true;
     auto edited = build_mesh_data(in);
@@ -241,4 +245,144 @@ TEST_CASE("morph glb: a skinned file carries the skin and the targets") {
     auto plain = rig_to_glb(m, fit, "assets/m.glb", &w);
     REQUIRE(plain.ok());
     CHECK(plain->size() < glb->size());
+}
+
+TEST_CASE("morph glb: a model with two submeshes reads back with one delta per vertex of the mesh the reader returns") {
+    MeshInput in;
+    for (int i = 0; i <= 3; ++i) in.positions.insert(in.positions.end(), {float(i), 0, 0, float(i), 1, 0});
+    for (int i = 0; i < 3; ++i) {
+        const std::uint32_t a = std::uint32_t(i * 2);
+        in.indices.insert(in.indices.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
+    }
+    in.hasIndices = true;
+    in.submeshes = {{MeshMaterial{}, 0, 6, "left"}, {MeshMaterial{}, 6, 12, "right"}};
+    auto built = build_mesh_data(in);
+    REQUIRE(built.ok());
+    MeshMorphs morphs;
+    morphs.targets.push_back(target(*built, "up", {1, 6}, 0.5f));
+    auto glb = mesh_to_glb(*built, "assets/m.glb", &morphs);
+    REQUIRE_MESSAGE(glb.ok(), glb.error().message);
+    auto back = read_gltf_mesh_bytes(*glb, "assets/m.glb");
+    REQUIRE_MESSAGE(back.ok(), back.error().message);
+    // The reader appends the vertices of every primitive, so the shared vertex buffer comes back once per submesh: the deltas
+    // follow the same layout, which keeps validate_morphs and compute_morph_delta usable on the re-read mesh.
+    const std::size_t n = back->data.vertex_count();
+    REQUIRE(back->targets.targets.size() == 1);
+    CHECK(back->targets.targets[0].positions.size() == n * 3);
+    CHECK(validate_morphs(back->data, back->targets).ok());
+    const std::size_t per = built->vertex_count();
+    REQUIRE(n == per * 2);
+    for (std::size_t k = 0; k < 2; ++k)
+        for (std::size_t v = 0; v < per; ++v)
+            CHECK(back->targets.targets[0].positions[(k * per + v) * 3 + 1] == morphs.targets[0].positions[v * 3 + 1]);
+    CHECK(compute_morph_delta(back->data, back->data).ok());
+}
+
+TEST_CASE("morph glb: tangent deltas round trip, need a mesh with tangents, and compute_morph_delta reads them") {
+    const MeshData m = strip(3);
+    REQUIRE(m.tangents.size() == m.vertex_count() * 4);
+    MeshMorphs morphs;
+    morphs.targets.push_back(target(m, "twist", {1}, 0.25f));
+    morphs.targets[0].tangents.assign(m.vertex_count() * 3, 0.0f);
+    morphs.targets[0].tangents[1 * 3 + 1] = 0.5f;
+    auto glb = mesh_to_glb(m, "assets/m.glb", &morphs);
+    REQUIRE_MESSAGE(glb.ok(), glb.error().message);
+    auto back = read_gltf_mesh_bytes(*glb, "assets/m.glb");
+    REQUIRE(back.ok());
+    REQUIRE(back->targets.targets.size() == 1);
+    CHECK(back->targets.targets[0].tangents == morphs.targets[0].tangents);
+
+    MeshData noTangents = m;
+    noTangents.tangents.clear();
+    const auto r = validate_morphs(noTangents, morphs);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("the mesh has no tangents to morph") != std::string::npos);
+
+    MeshInput in;
+    in.positions = m.positions;
+    in.indices = m.indices;
+    in.hasIndices = true;
+    in.tangents = m.tangents;
+    in.tangents[1 * 4 + 1] += 0.5f;
+    auto edited = build_mesh_data(in);
+    REQUIRE(edited.ok());
+    auto d = compute_morph_delta(m, *edited);
+    REQUIRE_MESSAGE(d.ok(), d.error().message);
+    REQUIRE(d->tangents.size() == m.vertex_count() * 3);
+    CHECK(d->tangents[1 * 3 + 1] != 0.0f);
+}
+
+TEST_CASE("morph glb: target names the file repeats are made unique by the reader") {
+    const MeshData m = strip(3);
+    MeshMorphs morphs;
+    morphs.targets.push_back(target(m, "a_2", {0}, 1));
+    morphs.targets.push_back(target(m, "aXX", {1}, 1));
+    morphs.targets.push_back(target(m, "aYY", {2}, 1));
+    auto glb = mesh_to_glb(m, "assets/m.glb", &morphs);
+    REQUIRE(glb.ok());
+    std::string text(glb->begin(), glb->end());
+    for (const char* name : {"\"aXX\"", "\"aYY\""}) {
+        const std::size_t at = text.find(name);
+        REQUIRE(at != std::string::npos);
+        text.replace(at, 5, "\"a\"  ");  // same length: the JSON chunk keeps its size
+    }
+    auto back = read_gltf_mesh_bytes(std::vector<std::uint8_t>(text.begin(), text.end()), "assets/m.glb");
+    REQUIRE_MESSAGE(back.ok(), back.error().message);
+    REQUIRE(back->targets.targets.size() == 3);
+    std::set<std::string> names;
+    for (const auto& t : back->targets.targets) names.insert(t.name);
+    CHECK(names.size() == 3);
+    CHECK(back->targets.targets[1].name == "a");
+    CHECK(validate_morphs(back->data, back->targets).ok());
+}
+
+TEST_CASE("morph glb: a small file whose sparse targets would grow past the byte budget is refused") {
+    // A POSITION accessor of 200000 vertices and 10 targets, all sparse (no buffer view): a few hundred bytes of file that would
+    // need 200000 * 10 * 12 bytes of deltas.
+    const std::uint32_t idx = 0;
+    const float val[3] = {1, 0, 0};
+    std::vector<std::uint8_t> bin(16);
+    std::memcpy(bin.data(), &idx, 4);
+    std::memcpy(bin.data() + 4, val, 12);
+    Json sparse = {
+        {"count", 1}, {"indices", {{"bufferView", 0}, {"componentType", 5125}}}, {"values", {{"bufferView", 1}}}};
+    Json acc = {{"componentType", 5126}, {"count", 200000}, {"type", "VEC3"}, {"sparse", sparse}};
+    Json accP = acc;
+    accP["min"] = Json::array({0, 0, 0});
+    accP["max"] = Json::array({1, 0, 0});
+    Json targets = Json::array();
+    for (int i = 0; i < 10; ++i) targets.push_back(Json{{"POSITION", 1}});
+    Json doc = {{"asset", {{"version", "2.0"}}},
+                {"scene", 0},
+                {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                {"nodes", Json::array({Json{{"mesh", 0}}})},
+                {"meshes", Json::array({Json{{"primitives", Json::array({Json{{"attributes", {{"POSITION", 0}}},
+                                                                              {"targets", targets}}})}}})},
+                {"accessors", Json::array({accP, acc})},
+                {"bufferViews", Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 4}},
+                                             Json{{"buffer", 0}, {"byteOffset", 4}, {"byteLength", 12}}})},
+                {"buffers", Json::array({Json{{"byteLength", 16}}})}};
+    std::string js = doc.dump();
+    while (js.size() % 4) js += ' ';
+    std::vector<std::uint8_t> out;
+    auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
+    };
+    u32(0x46546C67);
+    u32(2);
+    u32(std::uint32_t(12 + 8 + js.size() + 8 + bin.size()));
+    u32(std::uint32_t(js.size()));
+    u32(0x4E4F534A);
+    out.insert(out.end(), js.begin(), js.end());
+    u32(std::uint32_t(bin.size()));
+    u32(0x004E4942);
+    out.insert(out.end(), bin.begin(), bin.end());
+
+    ImportLimits tight;
+    tight.maxDecompressedBytes = 1u << 20;
+    auto r = read_gltf_mesh_bytes(out, "assets/hostile.glb", tight);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("assets/hostile.glb") != std::string::npos);
+    CHECK(r.error().message.find("morph target deltas") != std::string::npos);
+    CHECK(r.error().hint.find("importLimits.maxDecompressedBytes") != std::string::npos);
 }

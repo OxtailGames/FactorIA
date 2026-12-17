@@ -260,6 +260,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     std::vector<Group> groups;
     std::vector<std::string> plusParts;  // part names with a "+" already warned about
     std::size_t skipped = 0, skinned = 0, morphed = 0, indexTotal = 0;
+    bool morphNormals = false,
+         morphTangents = false;                // some target of the file moves normals / tangents (the delta budget)
     std::vector<const cgltf_mesh*> morphSeen;  // the glTF meshes with targets already summarised (nodes may share one)
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
@@ -392,6 +394,22 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
             // its normal matrix). The first primitive with targets fixes the set; later ones must have as many.
             const std::size_t nt = std::min<std::size_t>(prim.targets_count, std::size_t(kMorphMaxTargets));
             if (nt > 0 && (out.targets.empty() || out.targets.targets.size() == nt)) {
+                // The deltas are 12 bytes a vertex and attribute, per target, and a sparse accessor makes a big mesh out of a few
+                // bytes of file: charge them to the decompressed-bytes limit before any array grows (64-bit).
+                for (std::size_t t = 0; t < nt; ++t)
+                    for (cgltf_size a = 0; a < prim.targets[t].attributes_count; ++a) {
+                        if (prim.targets[t].attributes[a].type == cgltf_attribute_type_normal) morphNormals = true;
+                        if (prim.targets[t].attributes[a].type == cgltf_attribute_type_tangent) morphTangents = true;
+                    }
+                const std::uint64_t morphBytes = std::uint64_t(base + pos->count) * std::uint64_t(nt) * 12u *
+                                                 (1u + (morphNormals ? 1u : 0u) + (morphTangents ? 1u : 0u));
+                if (auto fit =
+                        check_import_limit(limits, ImportLimit::DecompressedBytes, morphBytes, path,
+                                           std::format("{} bytes of morph target deltas ({} targets of {} vertices); "
+                                                       "reduce the targets or the vertices of the file",
+                                                       morphBytes, nt, base + pos->count));
+                    !fit)
+                    return fit.error();
                 if (out.targets.empty()) {
                     const cgltf_mesh& gm = *node.mesh;
                     for (std::size_t t = 0; t < nt; ++t) {
@@ -400,8 +418,15 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                                       ? gm.target_names[t]
                                       : "target" + std::to_string(t);
                         // names must stay unique for validate_morphs
-                        for (std::size_t o = 0; o < t; ++o)
-                            if (out.targets.targets[o].name == mt.name) mt.name += "_" + std::to_string(t);
+                        for (bool again = true; again;) {
+                            again = false;
+                            for (std::size_t o = 0; o < t; ++o)
+                                if (out.targets.targets[o].name == mt.name) {
+                                    mt.name += "_" + std::to_string(t);
+                                    again = true;
+                                    break;
+                                }
+                        }
                         if (t < gm.weights_count) mt.defaultWeight = gm.weights[t];
                         if (t < node.weights_count) mt.defaultWeight = node.weights[t];
                         out.targets.targets.push_back(std::move(mt));
