@@ -4,7 +4,7 @@
 //
 // What is read: POSITION, NORMAL, TEXCOORD_0, COLOR_0 and the indices of triangle primitives (other primitive types are skipped with a warning),
 // and per material its name, base colour, base colour texture, metallic, roughness, emissive, double-sided and alpha blend. Tangents are made
-// again; skins, morph targets (a warning says so; the renderer's model import keeps them), animations and texture transforms are ignored (the mesh is in its bind pose). The part of a submesh is the
+// again; skins, morph targets (their deltas are returned in GltfMesh::targets, and the mesh itself is the base shape), animations and texture transforms are ignored (the mesh is in its bind pose). The part of a submesh is the
 // primitive's `extras.part` (what mesh.save and model.bake write), else "".
 #pragma once
 
@@ -36,6 +36,9 @@ struct GltfMesh {
     std::vector<std::string> warnings;
     std::size_t meshNodes = 0;  // nodes that carried a mesh
     MorphSummary morphs;        // the morph targets the file has (data keeps none of them)
+    MeshMorphs
+        targets;  // the same targets with their deltas, one per vertex of `data` (the first mesh's target set; a primitive that
+    // has another number of targets, or no targets, contributes zero deltas); empty when the file has none
 };
 
 // `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong. A file over `limits` (the

@@ -108,6 +108,32 @@ struct MeshData {
     std::size_t triangle_count() const { return indices.size() / 3; }
 };
 
+// The morph targets (blend shapes) of an engine-made mesh, kept apart from MeshData so no other consumer changes (M108.2). Each
+// target holds one delta per vertex of the mesh it belongs to, added to the base shape at weight 1. mesh_to_glb and rig_to_glb
+// write them as glTF targets and read_gltf_mesh reads them back (GltfMesh::targets).
+struct MeshMorphTarget {
+    std::string name;              // unique in its MeshMorphs, not empty (the glTF mesh's extras.targetNames)
+    std::vector<float> positions;  // 3 per vertex: position deltas
+    std::vector<float> normals;    // 3 per vertex, or empty (this target leaves the normals alone)
+    std::vector<float> tangents;   // 3 per vertex (xyz; w is not morphed), or empty
+    float defaultWeight = 0.0f;    // the weight the model shows with no MorphWeights component (the glTF mesh.weights)
+};
+struct MeshMorphs {
+    std::vector<MeshMorphTarget> targets;
+    bool empty() const { return targets.empty(); }
+};
+
+// Checks `m` against `mesh`: every array has one delta per vertex of `mesh`, names are not empty or repeated, numbers are
+// finite, there are at most kMorphMaxTargets targets (the renderer drops the rest), and a target with tangent deltas needs a
+// mesh with tangents. Errors name the target ("/targets/2/positions") and say how to fix it.
+Result<void> validate_morphs(const MeshData& mesh, const MeshMorphs& m);
+
+// The target that turns `base` into `edited`: edited - base per vertex for the positions, normals and tangents (a delta whose
+// components are all below `epsilon` becomes zero; normals and tangents are kept only when some vertex moves). The two meshes
+// must have the same vertex count and the same index buffer (a morph target moves vertices, it never adds or removes any): the
+// error names the first difference. The name and default weight are left for the caller.
+Result<MeshMorphTarget> compute_morph_delta(const MeshData& base, const MeshData& edited, float epsilon = 1e-5f);
+
 constexpr std::size_t kMaxProceduralMeshes = 256;         // live meshes per scene
 constexpr std::size_t kMaxProceduralVertices = 1u << 20;  // vertices per mesh
 constexpr std::size_t kMaxProceduralIndices = 6u << 20;   // indices per mesh
@@ -184,7 +210,12 @@ Json mesh_info_json(const MeshStore::Entry& e);
 // COLOR_0 when the mesh has colors) with its material. `glbPath` (project-relative) is where the file will be written:
 // base color textures are referenced by a uri relative to its folder. A material texture that is not a project file (a
 // "runtime:N" id) is an error.
-Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& data, const std::string& glbPath);
+// `morphs`, when given and not empty, is written as glTF morph targets (validate_morphs first): per primitive the same targets
+// with POSITION (and NORMAL, TANGENT where a target has them; accessor min/max for POSITION), sparse accessors for a target that
+// moves fewer than a third of the vertices, `mesh.weights` (the default weights) and `mesh.extras.targetNames`. Null: the bytes
+// are what they were before targets existed.
+Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& data, const std::string& glbPath,
+                                              const MeshMorphs* morphs = nullptr);
 
 // Writes the mesh as a .glb at `path` (project-relative, must end in .glb and be inside the project, not in .git or
 // .factoria/ except .factoria/tmp/; fs::resolve_for_write) and returns the path in the project's spelling. An absolute

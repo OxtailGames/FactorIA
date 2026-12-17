@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.67](chang
 
 ## Unreleased
 
+- **Morph targets in an engine-made .glb (M108).** `mesh_to_glb` and `rig_to_glb` can write morph targets (names, default weights, sparse accessors for small moves) from a `MeshMorphs` kept next to the mesh, `compute_morph_delta` makes a target from an edited copy with the same topology, and `read_gltf_mesh` returns the targets of a file in `GltfMesh::targets`. The commands that use them come with the next packages.
+
 ## 0.68.0
 
 Worlds from a painted map (M112): a `*.worldmap.json` holds painted elevation, rainfall and a hand-sculpt layer as pictures; `terrain.from_map` turns it into a whole 3D world in one command (refined heights with noise and erosion that keep the painting, biome splat maps, rivers as `Spline` + `Water`, lakes, scattered vegetation and rocks), `tilemap.from_map` paints a 2D Tilemap from the same map, and the editor's World Map panel paints the map in 2D or on the 3D terrain while the terrain rebuilds under the brush on a worker, one Ctrl+Z step per stroke.
