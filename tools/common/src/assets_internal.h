@@ -521,6 +521,12 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // join up at midnight are warnings.
 void check_daycycle_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.visemes.json and *.moods.json (docs/animation/ANIMATION_FACES.md) with the game's parsers (parse_visemes, parse_moods):
+// what they refuse is an error with the file and the JSON pointer; a visemes track whose `audio` clip is not in the project is a warning.
+// The project-relative paths (sorted) of the files ending in `suffix` (lower case), outside hidden folders, node_modules and build/.
+std::vector<std::string> find_files_with_suffix(const std::string& projectDir, const std::string& suffix);
+void check_face_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                          std::vector<ValidationIssue>& warnings);
 // project.validate: every *.worldmap.json and *.biomes.json (docs/BIG_WORLDS_WORLDMAP.md): what the game's parsers refuse (with the JSON
 // pointer: a biome layer above 7, an unknown key with "did you mean"), a picture or biomes file a world map names that is not in the
 // project (errors); an elevation or rainfall picture that is not grayscale (warning).

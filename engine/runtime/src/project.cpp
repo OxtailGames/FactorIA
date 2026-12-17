@@ -32,6 +32,8 @@ std::string asset_type_of(std::string_view path) {
     if (ends_with(p, ".timeline.json")) return "timeline";
     if (ends_with(p, ".daycycle.json")) return "daycycle";
     if (ends_with(p, ".weather.json")) return "weather";
+    if (ends_with(p, ".visemes.json")) return "visemes";
+    if (ends_with(p, ".moods.json")) return "moods";
     if (ends_with(p, ".worldmap.json")) return "worldmap";
     if (ends_with(p, ".biomes.json")) return "biomes";
     if (ends_with(p, ".table.json")) return "table";
