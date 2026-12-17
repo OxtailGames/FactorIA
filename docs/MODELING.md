@@ -246,6 +246,7 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.face {path, detect?, replace?, set?, remove?, bake?}` | Sets the document's `face` section (eyes, mouth, jaw hinge, brows, nose): `detect` finds them from the parts named like them or from a head part's front, `set` and `remove` change single landmarks by hand. Reports `source` and `confidence` per landmark. The document changes, so an existing .glb is baked again (`bake: false` leaves it stale until `model.bake`). See "Face regions". |
 | `model.morph.add {path, name, from, defaultWeight?, bake?}` | Adds a morph target to the document's `morphs` section. `from` is one source: `{knobs}`, `{doc}`, `{mesh}`, `{ops}` or `{generator}`. It evaluates the model and the source before writing, so a failure writes nothing, and reports the moved vertices and the largest move. An existing .glb is baked again (`bake: false` leaves it stale). See "Morph targets". |
 | `model.morph.list {path}` | The targets with source kind, moved vertices, largest move and default weight, and whether their count fits each graphics preset's active morph targets. |
+| `model.morph.face {path, set?, strength?, replace?, bake?, dryRun?}` | Makes the face shapes (blinks, brows, jaw, smile, looks, the 14 visemes) from the face landmarks as `generator: face` morphs, keeping your own. See "Face morph targets". |
 | `model.morph.remove {path, names}` | Removes targets by name (the section goes when the last one does) and bakes again. |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |
 | `model.decal {path, add?, remove?, clear?, bake?, overwrite?, picture?}` | Adds, replaces, removes or lists the decals of the `texturing` section; reports the texels each one painted. |
@@ -280,7 +281,7 @@ A document can carry `morphs`: whole-mesh shapes (a smile, a wider body) that th
 
 - `{"knobs": {"width": 2}}`: the model evaluated with those knob values over the document's own.
 - `{"doc": "assets/models/other.model.json"}`: another model document of the project, evaluated with its defaults.
-- `{"mesh": "assets/models/sculpted.glb"}`: a .glb or .gltf of the project, read in the model's own coordinates (a file this engine baked is).
+- `{"mesh": "assets/models/sculpted.glb"}`: a .glb or .gltf of the project, read in the model's own coordinates (a file this engine baked is). It takes a single-part model baked with `gameReady.origin` `keep`: another origin or several parts change the vertex order or place.
 - `{"ops": [{"op": "bend", "angle": 40}]}`: modifier ops wrapped around the whole document, the first one innermost.
 - `{"generator": "name"}`: a generator that fills the target from the model (the face morph generator registers the face shapes); an unknown
   name is an error that lists the registered ones.
@@ -289,12 +290,38 @@ The rule: a source must give the same vertices in the same order as the model, o
 that sets the rows, a `subdivide` op) fails with the pointer of the source and, for `ops`, the op that changes the count. A `doc` that
 is the document itself, or a path outside the project, is an error. The sources are inputs of the bake recipe, so a changed source
 makes the .glb stale and `assets.regenerate` rebuilds the same bytes. A target that moves no vertex is an error. A model baked with
-`gameReady.merge` cannot carry morphs, because welding changes the vertex count (`origin` is fine). A rigged model (`rig.bake`) carries
-the same targets. `model.check` reports `morph_invalid` when the section no longer evaluates.
+`gameReady.merge` cannot carry morphs, because welding changes the vertex count (`origin` is fine): `model.morph.add` and `model.morph.face` refuse such a document before writing anything (set `merge: false` or run `model.morph.remove`). A rigged model (`rig.bake`) carries
+the same targets. `model.check` reports `morph_invalid` when the section no longer evaluates or the document has both `merge` and morphs (it evaluates the morphs with the same `knobs` as the model), and `morph_budget` (a warning) when the face targets that a speaking face shows at once exceed a graphics preset's `maxActiveMorphTargets`.
 
 The renderer keeps the strongest `maxActiveMorphTargets` of the graphics preset (4 low, 8 medium, 16 high, 64 ultra);
 `model.morph.list` says per preset whether the targets fit. The commands change the document without an explicit undo, like `model.face`:
 the file is the record.
+
+### Face morph targets
+
+`model.morph.face {path, set?, strength?, replace?, bake?, dryRun?}` makes the whole set of face shapes from the `face` landmarks
+(`model.face {detect: true}` makes them), as `{"generator": "face", "shape": ..., "strength"?}` entries of `morphs`. `set` is `"all"`
+(default), `"expressions"`, `"visemes"`, `"eyes"` or a list of names. It writes once, after evaluating every target, and bakes again. It
+keeps your own morphs: a face target of the same name is skipped unless `replace`, and a hand-made morph of that name is an error (so is
+any shape whose landmark is missing when you named it; `all` skips it and says why). It returns, per target, the moved vertices and the
+largest move, the shapes it skipped, and the budget: the targets, an estimate of how many are active at once while speaking (up to
+3 visemes, every channel shape, 2 eye looks) and whether that fits each preset. The names are the ones `LipSync` and `Face` find
+(docs/animation/ANIMATION_FACES.md, "Names of the targets"), so a face made this way speaks with no table.
+
+| Shapes | Landmarks | What moves |
+|---|---|---|
+| `blinkL`, `blinkR` | `eyeL` / `eyeR` | the upper lid region closes; with an `eyeL.part` eyeball part, that part is squashed to its middle line instead (the result says which) |
+| `squintL`, `squintR` | `eyeL` / `eyeR` | the region around the eye narrows |
+| `lookLeft`, `lookRight`, `lookUp`, `lookDown` | `eyeL.part` and `eyeR.part` | the eyeball parts turn; skipped (with a note) when the eyes are not separate parts |
+| `browUpL`, `browUpR`, `browDown`, `browInnerUp` | `browL`, `browR` | the brow regions |
+| `jawOpen` | `jaw` | the head's vertices below the mouth line turn about the jaw hinge; the neck never moves |
+| `smile`, `frown`, `mouthWide`, `mouthRound`, `cheekPuff` | `mouth` | the mouth corners, lips and cheeks |
+| `sneer` | `nose` | the nose and upper lip region |
+| `viseme_pp`, `viseme_ff`, ... (14, `sil` is the rest shape) | those of the channels it blends | the blend of `jawOpen`, `mouthRound`, `mouthWide`, `smile` and `cheekPuff` that `viseme_channel_weights` gives it |
+
+A missing landmark is an error that names it and says `model.face {detect: true}`. The shapes are mirror images left to right, rounded to
+1e-5, and the same document gives the same bytes. The full set is 33 targets; the estimate is 20 at once, so it fits `ultra` only
+and `model.check` warns with `morph_budget` for the lower presets: make a smaller set (`set: "visemes"`) for a low-end target.
 
 ## Face regions
 
