@@ -165,10 +165,12 @@ Result<VisemeTrack> parse_visemes(const Json& json, std::string_view path);
 // is raised to the last cue's time when the cues go beyond it.
 Json write_visemes(const VisemeTrack& track);
 
-// The blend of visemes at time `t` (seconds; NaN counts as 0). Before the first cue and after `seconds` the mouth is `sil`
-// (the last cue holds until `seconds`). Each cue is the shape around its `t` until the next cue, and neighbours cross-fade over
-// kVisemeBlendSeconds, centred on each `t` (coarticulation; the shape is half in at `t`, complete kVisemeBlendSeconds / 2 later): at most 3 visemes are non-zero, the weights are never negative and their sum is at most 1 (less when a
-// cue's `weight` is under 1: the mouth is partly relaxed). Deterministic; the same track and time give the same numbers.
+// The blend of visemes at time `t` (seconds; NaN counts as 0). Before the first cue and after `seconds` the mouth is
+// `sil` (the last cue holds until `seconds`). Each cue is the shape around its `t` until the next cue, and neighbours
+// cross-fade over kVisemeBlendSeconds, centred on each `t` (coarticulation; the shape is half in at `t`, complete
+// kVisemeBlendSeconds / 2 later): at most 3 visemes are non-zero, the weights are never negative and their sum is at
+// most 1 (less when a cue's `weight` is under 1: the mouth is partly relaxed). Deterministic; the same track and time
+// give the same numbers.
 void sample_visemes(const VisemeTrack& track, double t, VisemeWeights& out);
 
 }  // namespace fa

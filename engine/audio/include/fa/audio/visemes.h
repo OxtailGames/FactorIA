@@ -98,7 +98,7 @@ struct VisemeAnalysisOptions {
     // The most cues the track may have (0 or more than kMaxVisemeCues = kMaxVisemeCues, the document's limit): more is an error
     // that says to split the clip, since the track could not be written.
     std::size_t maxCues = 0;
-    // The most memory the analysis may need at its peak, in bytes (0 = 512 MiB, about 7 hours of speech); a longer clip is an error
+    // The most memory the analysis may need at its peak, in bytes (0 = 512 MiB, 256 bytes per 10 ms, about 5.8 hours of speech); a longer clip is an error
     // before anything is allocated. Lower it to test the limit.
     std::size_t memoryBudget = 0;
 };

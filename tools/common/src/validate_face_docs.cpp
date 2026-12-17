@@ -83,15 +83,18 @@ void check_documents(const std::string& projectDir, const std::string& suffix, b
                 std::error_code ec;
                 if (!norm.ok() || norm->empty() || !stdfs::exists(project_file(projectDir, *norm), ec))
                     warnings.push_back(
-                        {rel, "/audio", std::format("The audio clip '{}' this track was made from is not in the project.", track->audio),
-                         "The track still plays. Put the clip back (or change `audio` to its new path) so audio.visemes can make "
+                        {rel, "/audio",
+                         std::format("The audio clip '{}' this track was made from is not in the project.",
+                                     track->audio),
+                         "The track still plays. Put the clip back (or change `audio` to its new path) so "
+                         "audio.visemes can make "
                          "the track again after the clip changes."});
             }
         } else {
             auto moods = parse_moods(*json, rel);
             if (!moods.ok())
-                errors.push_back(issue_from(rel, moods.error(),
-                                            "Fix the moods (docs/animation/ANIMATION_FACES.md, \"Moods\")."));
+                errors.push_back(
+                    issue_from(rel, moods.error(), "Fix the moods (docs/animation/ANIMATION_FACES.md, \"Moods\")."));
         }
     }
 }

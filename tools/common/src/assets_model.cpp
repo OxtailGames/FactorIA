@@ -11,6 +11,7 @@
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
 
@@ -554,6 +555,18 @@ void checked(const Json& json, const std::string& rel) {
     }
 }
 
+// What is wrong with the morphs of an edited document ("" when it has none or they evaluate): removing a knob that a morph reads, or changing
+// the segments of a node, can leave a morph that no longer evaluates, and with `bake: false` nothing else would say so.
+std::string morph_problem(const std::string& projectDir, const std::string& rel, const Json& json) {
+    auto doc = parse_model_doc(json, rel);
+    if (!doc.ok() || doc->morphs.empty()) return {};
+    auto built = evaluate_model(*doc, model_project_eval_options(projectDir));
+    if (!built.ok()) return {};  // the model itself is the problem, not its morphs
+    auto eval = evaluate_model_morphs(projectDir, rel, *doc, *built, {}, &json);
+    if (eval.ok()) return {};
+    return eval.error().message + (eval.error().hint.empty() ? "" : " " + eval.error().hint);
+}
+
 void collect_used_ids(const Json& nodes, std::set<std::string>& used) {
     if (!nodes.is_array()) return;
     for (const Json& n : nodes) {
@@ -898,8 +911,15 @@ Json model_edit_command(const std::string& projectDir, const Json& a) {
     checked(json, rel);
     require_usable_manifest(projectDir);
     write_document(projectDir, rel, json);
-    Json result = written_result(projectDir, rel, json, tooling_detail::arg_bool(a, "bake", true), a);
+    const bool bake = tooling_detail::arg_bool(a, "bake", true);
+    Json result = written_result(projectDir, rel, json, bake, a);
     result["edit"] = what;
+    if (!bake)  // a bake reports a morph that fails; without it the edit would pass silently
+        if (const std::string problem = morph_problem(projectDir, rel, json); !problem.empty())
+            result["warnings"] =
+                Json::array({"The document's morph targets no longer evaluate after this edit: " + problem +
+                             " Remove the morph with model.morph.remove or change the document back (model.morph.list "
+                             "shows them)."});
     return result;
 }
 

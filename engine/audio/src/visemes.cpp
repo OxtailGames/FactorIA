@@ -32,7 +32,7 @@ using namespace audio_detail;
 constexpr double kFrameSeconds = 0.032, kHopSeconds = 0.01;
 constexpr int kMinRate = 8000, kMaxRate = 384000;
 // What the analysis may hold at its peak, counted per 10 ms frame (see frame_bytes): the features, the label and level arrays, the
-// run lists and a share of the alignment table. 512 MiB is about 7 hours of speech.
+// run lists and a share of the alignment table. 512 MiB at 256 bytes a frame is about 5.8 hours of speech.
 constexpr std::size_t kDefaultMemoryBudget = std::size_t(512) << 20;
 constexpr int kBridgeFrames = 12;  // silences shorter than this inside speech are not pauses
 
@@ -228,6 +228,9 @@ Result<VisemeTrack> analyze_impl(const DecodedAudio& audio, const VisemeAnalysis
     VisemeClassifier classifier;
     classifier.silenceRms = off;
     classifier.refRms = voicedRms.empty() ? loud : percentile(voicedRms, 0.9);
+    // The scale is a median over every voiced frame, so it depends on the vowel mix of the clip as much as on the voice: it is
+    // kept narrow (0.9..1.12) on purpose, and a voice whose formants sit far from the adult ones (a child) may confuse
+    // neighbouring vowels. A transcript fixes that (it says which vowel comes).
     if (double(f1s.size()) * hopSeconds >= 0.5)  // enough voice to know the speaker's vowel space
         classifier.formantScale = std::clamp((percentile(f1s, 0.5) + percentile(f2s, 0.5)) / 2000.0f, 0.9f, 1.12f);
 

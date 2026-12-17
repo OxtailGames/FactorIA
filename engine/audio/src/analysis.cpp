@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <new>
 #include <numeric>
 
 #include "audio_decoder.h"
@@ -137,8 +138,10 @@ Result<Loudness> measure_loudness(std::span<const std::uint8_t> encoded, std::st
     return out;
 }
 
-Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::string_view extension, double maxSeconds,
-                                  bool mono) {
+namespace {
+
+Result<DecodedAudio> decode_audio_impl(std::span<const std::uint8_t> encoded, std::string_view extension,
+                                       double maxSeconds, bool mono) {
     std::string problem;
     auto dec = audio_detail::open_decoder(encoded.data(), encoded.size(), extension, &problem);
     if (!dec) return make_error("the audio file " + problem);
@@ -164,6 +167,19 @@ Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::st
     }
     if (frames == 0) return make_error("the audio file contains no audio samples");
     return out;
+}
+
+}  // namespace
+
+Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::string_view extension, double maxSeconds,
+                                  bool mono) {
+    // A clip longer than the memory can hold is an error here, never an exception that crosses into the tools.
+    try {
+        return decode_audio_impl(encoded, extension, maxSeconds, mono);
+    } catch (const std::bad_alloc&) {
+        return make_error("the audio file is too long to decode into memory",
+                          "Cut the clip into shorter pieces, or pass `maxSeconds` to read only its start.");
+    }
 }
 
 LoudnessCurve loudness_curve(const DecodedAudio& audio) {

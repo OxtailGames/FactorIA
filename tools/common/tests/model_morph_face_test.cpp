@@ -97,7 +97,8 @@ bool mirrored(const Evaluated& e, const MeshMorphTarget& a, const MeshMorphTarge
             const Vec3 q = pos(e, j);
             if (std::fabs(q.x + p.x) > 1e-4f || std::fabs(q.y - p.y) > 1e-4f || std::fabs(q.z - p.z) > 1e-4f) continue;
             found = true;
-            if (std::fabs(a.positions[3 * i] + b.positions[3 * j]) > 5e-4f || std::fabs(a.positions[3 * i + 1] - b.positions[3 * j + 1]) > 5e-4f ||
+            if (std::fabs(a.positions[3 * i] + b.positions[3 * j]) > 5e-4f ||
+                std::fabs(a.positions[3 * i + 1] - b.positions[3 * j + 1]) > 5e-4f ||
                 std::fabs(a.positions[3 * i + 2] - b.positions[3 * j + 2]) > 5e-4f)
                 return false;
         }
@@ -107,6 +108,21 @@ bool mirrored(const Evaluated& e, const MeshMorphTarget& a, const MeshMorphTarge
 }
 
 std::string error_text(const CommandResult& r) { return r.error.dump(); }
+
+// `target` equals the weighted sum of the channel targets of viseme `v`
+void check_viseme_is_channel_sum(const Evaluated& e, const char* target, Viseme v) {
+    const MeshMorphTarget* t = e.find(target);
+    REQUIRE(t);
+    const FaceWeights& w = viseme_channel_weights(v);
+    std::vector<float> want(t->positions.size(), 0.0f);
+    for (int c = 0; c < kFaceChannelCount; ++c) {
+        if (w[std::size_t(c)] == 0) continue;
+        const MeshMorphTarget* ch = e.find(std::string(face_channel_name(FaceChannel(c))));
+        REQUIRE_MESSAGE(ch, face_channel_name(FaceChannel(c)));
+        for (std::size_t k = 0; k < want.size(); ++k) want[k] += w[std::size_t(c)] * ch->positions[k];
+    }
+    for (std::size_t k = 0; k < want.size(); ++k) CHECK_MESSAGE(std::fabs(t->positions[k] - want[k]) < 2e-5f, target);
+}
 
 }  // namespace
 
@@ -136,7 +152,8 @@ TEST_CASE("model.morph.face: every shape is made and every name resolves for Lip
     CHECK(e.eval.morphs.targets.size() == shapes);
 }
 
-TEST_CASE("face shapes: jawOpen moves only vertices below the mouth line and none of the neck; blinks stay at the eye") {
+TEST_CASE(
+    "face shapes: jawOpen moves only vertices below the mouth line and none of the neck; blinks stay at the eye") {
     Hero h;
     h.p.ok("model.morph.face", {{"path", kDoc}});
     const Evaluated e = evaluate(h);
@@ -153,6 +170,26 @@ TEST_CASE("face shapes: jawOpen moves only vertices below the mouth line and non
         CHECK(part_of_vertex(e, i) != "torso");
     }
     CHECK(count > 0);
+    // the chin (the lowest, most forward vertex of the head) turns most of the angle (about 87%), not the 14% a falloff from the hinge gave
+    const ModelFaceLandmark* hinge = e.doc.face->find("jaw");
+    REQUIRE(hinge);
+    std::size_t chin = 0;
+    float best = 1e9f;
+    for (std::size_t i = 0; i < e.build.data.vertex_count(); ++i)
+        if (part_of_vertex(e, i) == "head" &&
+            pos(e, i).y - 0.01f * pos(e, i).z + 0.5f * std::fabs(pos(e, i).x) < best) {
+            best = pos(e, i).y - 0.01f * pos(e, i).z +
+                   0.5f * std::fabs(pos(e, i).x);  // the middle of the lowest front edge
+            chin = i;
+        }
+    const Vec3 d = pos(e, chin) - hinge->at;
+    const float full =
+        2.0f * std::sqrt(d.y * d.y + d.z * d.z) * std::sin(0.35f / 2.0f);  // a turn of 0.35 rad about the X axis
+    const Vec3 moveChin{jaw->positions[3 * chin], jaw->positions[3 * chin + 1], jaw->positions[3 * chin + 2]};
+    CHECK_MESSAGE(length(moveChin) > 0.8f * full, "chin moves ", length(moveChin), " m of ", full, " m, at ",
+                  pos(e, chin).x, " ", pos(e, chin).y, " ", pos(e, chin).z, " hinge ", hinge->at.y, " ", hinge->at.z,
+                  " r ", hinge->radius);
+    CHECK(length(moveChin) > 0.02f);
     for (const char* name : {"blinkL", "blinkR"}) {
         const MeshMorphTarget* blink = e.find(name);
         REQUIRE(blink);
@@ -178,7 +215,8 @@ TEST_CASE("face shapes: left and right shapes are mirror images") {
         CHECK_MESSAGE(mirrored(e, *a, *b), l);
     }
     // the shapes that belong to both sides are symmetric on their own
-    for (const char* name : {"smile", "frown", "browDown", "browInnerUp", "mouthWide", "cheekPuff", "jawOpen", "viseme_aa"}) {
+    for (const char* name :
+         {"smile", "frown", "browDown", "browInnerUp", "mouthWide", "cheekPuff", "jawOpen", "viseme_aa"}) {
         const MeshMorphTarget* t = e.find(name);
         REQUIRE(t);
         CHECK_MESSAGE(mirrored(e, *t, *t), name);
@@ -203,6 +241,39 @@ TEST_CASE("face shapes: a viseme is the blend of its channel shapes") {
     }
     CHECK(used >= 2);
     for (std::size_t k = 0; k < want.size(); ++k) CHECK(std::fabs(v->positions[k] - want[k]) < 1e-3f);
+    check_viseme_is_channel_sum(e, "viseme_aa", Viseme::aa);
+    check_viseme_is_channel_sum(e, "viseme_o", Viseme::O);
+}
+
+TEST_CASE("face shapes: with a jaw part a viseme is exactly the sum of its channels, and a part named like headphones "
+          "is no head") {
+    std::string text = hero_text();
+    const std::string head =
+        R"({"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head","segments":[4,4,4]},)";
+    REQUIRE(text.find(head) != std::string::npos);
+    text.replace(text.find(head), head.size(),
+                 head + R"({"op":"box","size":[0.16,0.06,0.16],"position":[0,1.69,0.04],"part":"jaw"},
+  {"op":"box","size":[0.05,0.05,0.05],"position":[0.2,1.70,0.0],"part":"headphones"},)");
+    Hero h;
+    write_all(h.p.file(kDoc), text);
+    h.p.ok("model.face", {{"path", kDoc}, {"detect", true}, {"replace", true}});
+    h.p.ok("model.morph.face", {{"path", kDoc}});
+    const Evaluated e = evaluate(h);
+    check_viseme_is_channel_sum(e, "viseme_aa", Viseme::aa);
+    check_viseme_is_channel_sum(e, "viseme_o", Viseme::O);
+    const MeshMorphTarget* jaw = e.find("jawOpen");
+    REQUIRE(jaw);
+    std::size_t jawMoved = 0;
+    for (std::size_t i = 0; i < e.build.data.vertex_count(); ++i) {
+        if (!moved(*jaw, i)) continue;
+        CHECK(part_of_vertex(e, i) != "headphones");
+        if (part_of_vertex(e, i) == "jaw") ++jawMoved;
+    }
+    CHECK(jawMoved > 0);
+    const MeshMorphTarget* smile = e.find("smile");
+    REQUIRE(smile);
+    for (std::size_t i = 0; i < e.build.data.vertex_count(); ++i)
+        if (part_of_vertex(e, i) == "headphones") CHECK_FALSE(moved(*smile, i));
 }
 
 TEST_CASE("model.morph.face: a second bake is the same bytes and the targets are in the .glb") {
@@ -218,7 +289,8 @@ TEST_CASE("model.morph.face: a second bake is the same bytes and the targets are
     std::vector<std::string> names;
     for (const MeshMorphTarget& t : g->targets.targets) names.push_back(t.name);
     CHECK(names.size() == 33);
-    for (const std::string& want : face_morph_shape_names()) CHECK_MESSAGE(std::find(names.begin(), names.end(), want) != names.end(), want);
+    for (const std::string& want : face_morph_shape_names())
+        CHECK_MESSAGE(std::find(names.begin(), names.end(), want) != names.end(), want);
     CHECK(std::find(names.begin(), names.end(), "viseme_aa") != names.end());
     CHECK(resolve_face_morphs(names).has_visemes());
 }
@@ -268,7 +340,8 @@ TEST_CASE("model.morph.face: strength, dryRun and the selection sets") {
     CHECK(dry["dryRun"] == true);
     CHECK(dry["targets"].size() == 8);
     CHECK(read_all(h.p.file(kDoc)) == before);
-    const Json r = h.p.ok("model.morph.face", {{"path", kDoc}, {"set", Json::array({"smile", "viseme_pp"})}, {"strength", 0.5}});
+    const Json r =
+        h.p.ok("model.morph.face", {{"path", kDoc}, {"set", Json::array({"smile", "viseme_pp"})}, {"strength", 0.5}});
     CHECK(r["targets"].size() == 2);
     CHECK(h.read()["morphs"][0]["from"]["strength"] == 0.5);
     const Evaluated half = evaluate(h);
@@ -280,6 +353,10 @@ TEST_CASE("model.morph.face: strength, dryRun and the selection sets") {
     for (float v : a->positions) maxA = std::max(maxA, std::fabs(v));
     for (float v : b->positions) maxB = std::max(maxB, std::fabs(v));
     CHECK(maxA == doctest::Approx(maxB * 0.5f).epsilon(0.01));
+    // a strength of 0 would make shapes that move nothing: it is refused, with the pointer
+    const CommandResult zero = h.p.call("model.morph.face", {{"path", kDoc}, {"strength", 0}});
+    REQUIRE_FALSE(zero.ok);
+    CHECK(error_text(zero).find("/strength") != std::string::npos);
 }
 
 TEST_CASE("model.morph.face: a missing landmark teaches, and a set skips what it cannot make") {
@@ -299,7 +376,8 @@ TEST_CASE("model.morph.face: a missing landmark teaches, and a set skips what it
     CHECK(std::find(skipped.begin(), skipped.end(), "sneer") != skipped.end());
     CHECK(std::find(skipped.begin(), skipped.end(), "smile") == skipped.end());
     // the generator itself says it too
-    const CommandResult gen = h.p.call("model.morph.add", {{"path", kDoc}, {"name", "x"}, {"from", {{"generator", "face"}, {"shape", "jawOpen"}}}});
+    const CommandResult gen = h.p.call(
+        "model.morph.add", {{"path", kDoc}, {"name", "x"}, {"from", {{"generator", "face"}, {"shape", "jawOpen"}}}});
     REQUIRE_FALSE(gen.ok);
     CHECK(error_text(gen).find("model.face") != std::string::npos);
     const CommandResult typo = h.p.call("model.morph.face", {{"path", kDoc}, {"set", Json::array({"jawOpn"})}});
@@ -349,14 +427,20 @@ TEST_CASE("model.morph.face: the budget counts what a speaking face shows at onc
             CHECK(f["severity"] == "warning");
         }
     CHECK(found);
-    for (const Json& f : h.p.ok("model.check", {{"path", kDoc}, {"ignore", Json::array({"morph_budget"})}})["findings"])
-        CHECK(f["code"] != "morph_budget");
+    const Json quiet = h.p.ok("model.check", {{"path", kDoc}, {"ignore", Json::array({"morph_budget"})}});
+    for (const Json& f : quiet["findings"]) CHECK(f["code"] != "morph_budget");
     // a face with only the visemes fits more presets
     Hero small;
     const Json s = small.p.ok("model.morph.face", {{"path", kDoc}, {"set", Json::array({"viseme_aa", "viseme_pp"})}});
     CHECK(s["budget"]["activeEstimate"] == 2);
     CHECK(s["budget"]["presets"][0]["fits"] == true);
     CHECK(s["budget"].contains("note") == false);
+    // ignoring morph_invalid does not hide the budget warning
+    bool stillThere = false;
+    const Json noInvalid = h.p.ok("model.check", {{"path", kDoc}, {"ignore", Json::array({"morph_invalid"})}});
+    for (const Json& f : noInvalid["findings"])
+        if (f["code"] == "morph_budget") stillThere = true;
+    CHECK(stillThere);
 }
 
 TEST_CASE("morphs and gameReady merge: rejected before writing, and model.check reports a document that has both") {
@@ -366,7 +450,8 @@ TEST_CASE("morphs and gameReady merge: rejected before writing, and model.check 
     REQUIRE_FALSE(r.ok);
     CHECK(error_text(r).find("merge") != std::string::npos);
     CHECK(read_all(h.p.file(kDoc)) == before);
-    const CommandResult add = h.p.call("model.morph.add", {{"path", kDoc}, {"name", "fat"}, {"from", {{"knobs", {{"belly", 0.8}}}}}});
+    const CommandResult add =
+        h.p.call("model.morph.add", {{"path", kDoc}, {"name", "fat"}, {"from", {{"knobs", {{"belly", 0.8}}}}}});
     REQUIRE_FALSE(add.ok);
     CHECK(error_text(add).find("merge") != std::string::npos);
     CHECK(read_all(h.p.file(kDoc)) == before);

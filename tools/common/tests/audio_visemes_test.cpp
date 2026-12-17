@@ -134,11 +134,40 @@ TEST_CASE("audio.visemes: an existing track is kept without overwrite, dryRun wr
     CHECK(!p.call({{"path", "assets/voice/line.wav"}, {"out", "assets/tracks/x.json"}}).ok);
 }
 
+TEST_CASE("audio.visemes: dryRun with an existing out warns instead of failing, and a language over 32 characters is "
+          "refused") {
+    Project p;
+    p.write("assets/voice/line.wav", voice_wav(2));
+    REQUIRE(p.call({{"path", "assets/voice/line.wav"}}).ok);
+    const std::string before = testing::read_all(p.tmp.path / "assets/voice/line.visemes.json");
+    const CommandResult dry = p.call({{"path", "assets/voice/line.wav"}, {"dryRun", true}});
+    REQUIRE_MESSAGE(dry.ok, dry.error.dump());
+    CHECK(dry.result["written"] == false);
+    bool warned = false;
+    for (const Json& w : dry.result["warnings"])
+        warned = warned || w.get<std::string>().find("overwrite") != std::string::npos;
+    CHECK(warned);
+    CHECK(testing::read_all(p.tmp.path / "assets/voice/line.visemes.json") == before);
+    // with overwrite there is nothing to warn about
+    const CommandResult over = p.call({{"path", "assets/voice/line.wav"}, {"dryRun", true}, {"overwrite", true}});
+    REQUIRE(over.ok);
+    for (const Json& w : over.result["warnings"])
+        CHECK(w.get<std::string>().find("already exists") == std::string::npos);
+
+    const CommandResult longLang =
+        p.call({{"path", "assets/voice/line.wav"}, {"language", std::string(40, 'x')}, {"overwrite", true}});
+    REQUIRE_FALSE(longLang.ok);
+    CHECK(longLang.error.dump().find("/language") != std::string::npos);
+    CHECK(testing::read_all(p.tmp.path / "assets/voice/line.visemes.json") == before);
+}
+
 TEST_CASE("audio.visemes: a transcript and a language are used and stored; an unknown language warns") {
     Project p;
     p.write("assets/voice/line.wav", voice_wav(3));
-    const CommandResult r = p.call(
-        {{"path", "assets/voice/line.wav"}, {"transcript", "ma pa ma"}, {"language", "es"}, {"out", "assets/a.visemes.json"}});
+    const CommandResult r = p.call({{"path", "assets/voice/line.wav"},
+                                    {"transcript", "ma pa ma"},
+                                    {"language", "es"},
+                                    {"out", "assets/a.visemes.json"}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["language"] == "es");
     CHECK(p.read_track("assets/a.visemes.json").language == "es");
@@ -149,7 +178,9 @@ TEST_CASE("audio.visemes: a transcript and a language are used and stored; an un
     CHECK(recipe["args"]["transcript"] == "ma pa ma");
     CHECK(recipe["args"]["language"] == "es");
 
-    const CommandResult odd = p.call({{"path", "assets/voice/line.wav"}, {"transcript", "ma pa ma"}, {"language", "xx"},
+    const CommandResult odd = p.call({{"path", "assets/voice/line.wav"},
+                                      {"transcript", "ma pa ma"},
+                                      {"language", "xx"},
                                       {"out", "assets/b.visemes.json"}});
     REQUIRE(odd.ok);
     CHECK(odd.result["warnings"].size() >= 1);
@@ -209,26 +240,31 @@ TEST_CASE("project.validate: broken visemes and moods documents are errors with 
     CHECK(has_issue(report.warnings, "assets/gone.visemes.json", "assets/gone.wav"));
 }
 
-TEST_CASE("project.validate: a LipSync or Face field that names a file of the wrong kind or a missing one is an error") {
+TEST_CASE(
+    "project.validate: a LipSync or Face field that names a file of the wrong kind or a missing one is an error") {
     Project p;
     p.write("assets/line.visemes.json",
             R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0,"viseme":"sil"}]})");
     p.write("assets/other.json", "{}");
-    p.write("factoria.json", R"({"format":"factoria.project/1","name":"T","id":"com.example.t","mainScene":"scenes/main.scene.json"})");
+    p.write("factoria.json",
+            R"({"format":"factoria.project/1","name":"T","id":"com.example.t","mainScene":"scenes/main.scene.json"})");
     const Json scene = Json::object(
         {{"format", "factoria.scene/1"},
          {"entities",
           Json::array(
-              {Json::object({{"id", "a"},
-                             {"components", Json::object({{"LipSync", Json::object({{"visemes", "assets/other.json"}})}})}}),
+              {Json::object(
+                   {{"id", "a"},
+                    {"components", Json::object({{"LipSync", Json::object({{"visemes", "assets/other.json"}})}})}}),
                Json::object({{"id", "b"},
                              {"components",
                               Json::object({{"LipSync", Json::object({{"visemes", "assets/lin.visemes.json"}})}})}}),
-               Json::object({{"id", "c"},
-                             {"components", Json::object({{"Face", Json::object({{"moods", "assets/line.visemes.json"}})}})}}),
-               Json::object({{"id", "d"},
-                             {"components",
-                              Json::object({{"LipSync", Json::object({{"visemes", "assets/line.visemes.json"}})}})}})})}});
+               Json::object(
+                   {{"id", "c"},
+                    {"components", Json::object({{"Face", Json::object({{"moods", "assets/line.visemes.json"}})}})}}),
+               Json::object(
+                   {{"id", "d"},
+                    {"components",
+                     Json::object({{"LipSync", Json::object({{"visemes", "assets/line.visemes.json"}})}})}})})}});
     p.write("scenes/main.scene.json", scene.dump());
     const ValidationReport report = validate_project(p.tmp.str());
     CHECK(has_issue(report.errors, "scenes/main.scene.json", "is not a visemes document"));

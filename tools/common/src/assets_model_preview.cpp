@@ -251,27 +251,32 @@ Json model_check_command(const std::string& projectDir, const Json& a) {
     o.morphs = s.build.morphs;
     ModelCheckReport r = check_model_mesh(s.mesh, o);
     // the document's morphs must evaluate, or its bake fails
-    if (!s.doc.morphs.empty() && std::find(o.ignore.begin(), o.ignore.end(), "morph_invalid") == o.ignore.end() &&
-        s.label != "document") {
-        const bool merges = s.doc.gameReady.is_object() && s.doc.gameReady.value("merge", false);
-        auto eval =
-            evaluate_model_morphs(projectDir, s.label, s.doc, s.build, model_knobs_arg("model.check", a), &s.json);
-        if (merges || !eval.ok()) {
-            ModelFinding f;
-            f.code = "morph_invalid";
-            f.severity = "error";
-            f.message =
-                merges ? s.label +
-                             " /gameReady/merge: the document has morphs and bakes with gameReady `merge`, which welds "
-                             "vertices; a morph target has one delta per vertex, so the bake fails"
-                       : eval.error().message;
-            f.hint = merges ? "Set \"merge\": false in the document's gameReady (model.edit), or remove the morphs "
-                              "(model.morph.remove)."
-                            : eval.error().hint;
-            r.findings.insert(r.findings.begin(), std::move(f));
-            ++r.errors;
-        } else if (std::find(o.ignore.begin(), o.ignore.end(), "morph_budget") == o.ignore.end()) {
-            // a face that cannot show all its targets at once on a graphics preset
+    if (!s.doc.morphs.empty() && s.label != "document") {
+        const bool checkInvalid = std::find(o.ignore.begin(), o.ignore.end(), "morph_invalid") == o.ignore.end();
+        const bool checkBudget = std::find(o.ignore.begin(), o.ignore.end(), "morph_budget") == o.ignore.end();
+        bool invalid = false;
+        if (checkInvalid) {
+            const bool merges = s.doc.gameReady.is_object() && s.doc.gameReady.value("merge", false);
+            auto eval =
+                evaluate_model_morphs(projectDir, s.label, s.doc, s.build, model_knobs_arg("model.check", a), &s.json);
+            if (merges || !eval.ok()) {
+                invalid = true;
+                ModelFinding f;
+                f.code = "morph_invalid";
+                f.severity = "error";
+                f.message = merges ? s.label + " /gameReady/merge: the document has morphs and bakes with gameReady "
+                                               "`merge`, which welds "
+                                               "vertices; a morph target has one delta per vertex, so the bake fails"
+                                   : eval.error().message;
+                f.hint = merges ? "Set \"merge\": false in the document's gameReady (model.edit), or remove the morphs "
+                                  "(model.morph.remove)."
+                                : eval.error().hint;
+                r.findings.insert(r.findings.begin(), std::move(f));
+                ++r.errors;
+            }
+        }
+        if (!invalid && checkBudget) {
+            // a face that cannot show all its targets at once on a graphics preset (ignoring morph_invalid does not hide it)
             std::vector<std::string> names;
             for (const ModelMorph& m : s.doc.morphs) names.push_back(m.name);
             const FaceMorphBudget budget = face_morph_budget(names);

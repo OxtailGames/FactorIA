@@ -297,7 +297,7 @@ Result<RigBakeResult> bake_rig_document(const std::string& projectDir, const std
     if (!eval->model.morphs.empty()) {
         // deltas on the evaluated model (the origin shift and mergeParts keep the vertices); the sources are inputs of the recipe
         auto me = evaluate_model_morphs(projectDir, eval->modelPath, eval->model, eval->build);
-        if (!me.ok()) return make_error(rel + ": " + me.error().message, me.error().hint);
+        if (!me.ok()) return make_error(me.error().message + " (baking " + rel + ")", me.error().hint);
         for (const std::string& s : me->inputs)
             if (std::find(eval->inputs.begin(), eval->inputs.end(), s) == eval->inputs.end()) eval->inputs.push_back(s);
         morphEval = std::move(*me);

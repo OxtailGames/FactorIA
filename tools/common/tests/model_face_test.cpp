@@ -15,6 +15,8 @@ using namespace fa::testing;
 
 namespace {
 
+constexpr float kHeadBottom = 1.77f - 0.5f * 0.25f;  // the head box of the test document: centre y 1.77, height 0.25
+
 const char* kBody = R"(
   {"op":"box","size":[0.36,0.2,0.2],"position":[0,0.95,0],"part":"pelvis"},
   {"op":"box","size":[0.4,0.5,0.22],"position":[0,1.3,0],"part":"torso"},
@@ -241,7 +243,9 @@ TEST_CASE("rig.create: a model with face landmarks gets jaw, eye_l and eye_r bon
                 if (j == jaw) {
                     CHECK(length(pos - face.find("jaw")->at) <= face.find("jaw")->radius + 1e-5f);
                     CHECK(pos.y <= mouthY + 1e-4f);  // nothing above the mouth line follows the jaw
-                    CHECK(pos.y >= 1.645f - 1e-4f);  // and no vertex of the neck (the head's own box starts at 1.645)
+                    CHECK(pos.y >=
+                          kHeadBottom -
+                              1e-4f);  // and no vertex of the neck (the head's own box starts at 1.77 - 0.25 / 2)
                     ++jawVertices;
                 }
             }

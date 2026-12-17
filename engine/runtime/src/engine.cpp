@@ -1811,6 +1811,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             } else {
                 entry.track = std::make_shared<const VisemeTrack>(std::move(parsed.value()));
             }
+            // A track that could not be read is not kept: a file made later in the session is read the next time the voice starts
+            // (only a track that parsed stays cached, until the file changes).
+            if (!entry.track) {
+                error = std::move(entry.error);
+                return nullptr;
+            }
             it = I.visemeTracks.emplace(path, std::move(entry)).first;
         }
         error = it->second.error;

@@ -89,7 +89,8 @@ TEST_CASE("lip sync: a face with viseme targets follows the track") {
     CHECK(r.lip().viseme == "O");
 }
 
-TEST_CASE("lip sync: a face with only mouth channel targets, and one with ARKit names, speak through the channel table") {
+TEST_CASE(
+    "lip sync: a face with only mouth channel targets, and one with ARKit names, speak through the channel table") {
     for (auto names : {std::vector<const char*>{"jawOpen", "mouthRound", "smile"},
                        std::vector<const char*>{"jawOpen", "mouthFunnel", "mouthSmileLeft", "mouthSmileRight"}}) {
         Rig r;
@@ -114,6 +115,35 @@ TEST_CASE("lip sync: a face that lists no mouth target gets the viseme_<x> names
     r.until(0.5);
     CHECK(morph_index(m, "viseme_aa") >= 0);
     CHECK(morph_weight(m, "viseme_aa") == doctest::Approx(1.0f).epsilon(0.01));
+}
+
+TEST_CASE("lip sync: weights by index with no names are not renamed, and nothing is added") {
+    Rig r;
+    MorphWeights& m =
+        r.world.add<MorphWeights>(r.e);  // an ARKit model loaded with no names: weights[0] is not viseme_sil
+    m.weights.resize(3, 0.0f);
+    m.weights.set(0, 0.3f);
+    m.weights.set(1, 0.4f);
+    r.add_lip().playing = true;
+    r.step();
+    r.until(0.5);
+    CHECK(m.names.empty());
+    CHECK(m.weights.size() == 3);
+    CHECK(std::as_const(m.weights)[0] == doctest::Approx(0.3f));
+    CHECK(std::as_const(m.weights)[1] == doctest::Approx(0.4f));
+}
+
+TEST_CASE("lip sync: a changed names list builds the map again and keeps the new name") {
+    Rig r;
+    MorphWeights& m = r.add_morph({"other"});
+    r.add_lip().playing = true;
+    r.step();
+    r.until(0.5);
+    CHECK(morph_weight(m, "viseme_aa") == doctest::Approx(1.0f).epsilon(0.01));
+    morph_set_weight(m, "viseme_o", 0.0f);  // the list changes: nothing breaks, the new name is kept
+    r.step(2);
+    CHECK(morph_index(m, "viseme_o") >= 0);
+    CHECK(morph_weight(m, "viseme_aa") > 0.5f);
 }
 
 TEST_CASE("lip sync: the track ends, the mouth relaxes and the animated value comes back") {
@@ -284,6 +314,65 @@ TEST_CASE("lip sync: sprite frames from the sheet's viseme_<x> clips") {
     r.step(10);
     CHECK(a.clip == "idle");
     CHECK(a.playing);
+}
+
+TEST_CASE("lip sync: a sprite with no frames keeps its animator, and a removed Sprite gives it back") {
+    {
+        Rig r;  // no frames map and no sheet clips: the animator is not taken
+        r.world.add<Sprite>(r.e).texture = "face.png";
+        SpriteAnimator& a = r.world.add<SpriteAnimator>(r.e);
+        a.columns = 4;
+        a.lastFrame = 3;
+        a.playing = true;
+        r.add_lip().playing = true;
+        r.step();
+        r.until(0.5);
+        CHECK(a.playing);
+        CHECK(a.columns == 4);
+        CHECK(a.lastFrame == 3);
+    }
+    {
+        Rig r;
+        Sprite& s = r.world.add<Sprite>(r.e);
+        s.texture = "face.png";
+        SpriteAnimator& a = r.world.add<SpriteAnimator>(r.e);
+        a.columns = 4;
+        a.rows = 1;
+        a.lastFrame = 1;
+        a.playing = true;
+        r.add_lip().frames = Json::parse(R"({"sil":0,"aa":1})");
+        r.lip().playing = true;
+        r.step();
+        r.until(0.5);
+        r.step();
+        CHECK_FALSE(a.playing);  // taken
+        r.world.remove<Sprite>(r.e);
+        r.step();
+        CHECK(a.playing);  // handed back
+        CHECK(a.lastFrame == 1);
+        CHECK(a.columns == 4);
+    }
+}
+
+TEST_CASE("lip sync: a sheet that is reloaded while the voice speaks is read again") {
+    Rig r;
+    auto sheet = std::make_shared<std::shared_ptr<const assets::Sheet>>(
+        assets::parse_sheet(Json::parse(R"({"columns":3,"rows":1,"clips":[
+        {"name":"viseme_sil","firstFrame":0,"lastFrame":0},{"name":"viseme_aa","firstFrame":1,"lastFrame":1}]})")));
+    r.hooks.sheet = [sheet](const std::string&) { return *sheet; };
+    r.world.add<Sprite>(r.e).texture = "face.png";
+    SpriteAnimator& a = r.world.add<SpriteAnimator>(r.e);
+    a.clip = "viseme_sil";
+    r.add_lip().playing = true;
+    r.step();
+    r.until(0.5);
+    r.step();
+    CHECK(a.frame == 1);
+    *sheet = assets::parse_sheet(Json::parse(R"({"columns":6,"rows":1,"clips":[
+        {"name":"viseme_sil","firstFrame":0,"lastFrame":0},{"name":"viseme_aa","firstFrame":4,"lastFrame":4}]})"));
+    r.step();
+    CHECK(a.frame == 4);
+    CHECK(a.columns == 6);
 }
 
 TEST_CASE("lip sync: hostile input is clamped or logged, never a crash") {

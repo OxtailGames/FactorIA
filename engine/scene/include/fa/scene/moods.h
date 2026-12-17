@@ -19,8 +19,8 @@ inline constexpr std::size_t kMaxMoodNameLength = 64;  // characters of a mood n
 
 struct Mood {
     std::string name;
-    FaceWeights
-        channels{};  // the weight of every channel at full mood, -1..1 for any channel (a negative one pulls it the other way); channels the document does not name are 0
+    FaceWeights channels{};  // weight of every channel at full mood, -1..1 for any channel (a negative one pulls it the
+                             // other way); channels the document does not name are 0
 };
 
 struct MoodsDoc {

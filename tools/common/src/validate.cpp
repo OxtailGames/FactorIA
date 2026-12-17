@@ -100,7 +100,15 @@ struct Ctx {
         std::vector<std::string> show, hide;
     };
     std::vector<CameraTags> cameraTags;  // the lists of every Camera in a scene or prefab
+    std::map<std::string, std::vector<std::string>>
+        faceDocFiles;  // ".visemes.json" / ".moods.json" -> the project's files of that kind, found once per validate
     ValidationReport report;
+    const std::vector<std::string>& face_doc_files(const std::string& suffix) {
+        auto it = faceDocFiles.find(suffix);
+        if (it == faceDocFiles.end())
+            it = faceDocFiles.emplace(suffix, assets_detail::find_files_with_suffix(dir, suffix)).first;
+        return it->second;
+    }
     void error(std::string file, std::string pointer, std::string msg, std::string hint = {}) {
         report.errors.push_back({std::move(file), std::move(pointer), std::move(msg), std::move(hint)});
     }
@@ -245,7 +253,7 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
     if (f.assetType == "visemes" || f.assetType == "moods") {
         const std::string suffix = f.assetType == "visemes" ? ".visemes.json" : ".moods.json";
         if (!ends_with(to_lower(path), suffix)) {
-            const std::vector<std::string> docs = assets_detail::find_files_with_suffix(c.dir, suffix);
+            const std::vector<std::string>& docs = c.face_doc_files(suffix);
             const std::string m = closest_match(path, docs);
             c.error(file, pointer,
                     "'" + path + "' is not a " + f.assetType + " document: its name does not end in " + suffix + ".",
