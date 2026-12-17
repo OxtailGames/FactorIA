@@ -161,7 +161,7 @@ model with no face section gets none of them):
 
 | Bone | Role | Head | Weights |
 |---|---|---|---|
-| `jaw` | `jaw` | the `jaw` landmark | vertices within its radius, below the mouth line (the `mouth` landmark's height along `up`; the jaw's own height without a mouth) and not behind the hinge, fading out at the radius |
+| `jaw` | `jaw` | the `jaw` landmark | vertices within its radius that the template binds mostly to `head` (never the neck's), below the mouth line (the `mouth` landmark's height along `up`; the jaw's own height without a mouth) and not behind the hinge, fading out at the radius |
 | `eye_l`, `eye_r` | `eye`, side `l` / `r` | the eye landmarks | vertices within the landmark's radius: full inside 70% of it, fading to the radius |
 
 A landmark with a `part` takes only the vertices of that part within its radius, at full weight (and a jaw with a part needs no mouth

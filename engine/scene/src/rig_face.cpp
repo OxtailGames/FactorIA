@@ -44,18 +44,21 @@ int rig_add_face_bones(RigFit& fit, const ModelFace& face, std::vector<std::stri
     if (want == 0) return 0;
     const int head = fit.find("head");
     if (head < 0) {
-        warnings.push_back("The model has face landmarks but the rig has no `head` bone, so the face bones (jaw, eye_l, eye_r) "
-                           "were not added. Use a template with a head (humanoid, quadruped, bird) or a generic rig with a "
-                           "bone named head.");
+        warnings.push_back(
+            "The model has face landmarks but the rig has no `head` bone, so the face bones (jaw, eye_l, eye_r) "
+            "were not added. Use a template with a head (humanoid, quadruped, bird) or a generic rig with a "
+            "bone named head.");
         return 0;
     }
     if (fit.bones.size() + std::size_t(want) > kRigMaxBones) {
-        warnings.push_back(std::format("The face bones were not added: the rig has {} bones and the face needs {} more, "
-                                       "the most a skin may have is {}. Lower the spine, neck or tail options.",
-                                       fit.bones.size(), want, kRigMaxBones));
+        warnings.push_back(
+            std::format("The face bones were not added: the rig has {} bones and the face needs {} more, "
+                        "the most a skin may have is {}. Lower the spine, neck or tail options.",
+                        fit.bones.size(), want, kRigMaxBones));
         return 0;
     }
-    const std::pair<const char*, bool> wanted[] = {{"jaw", jaw != nullptr}, {"eye_l", eyeL != nullptr}, {"eye_r", eyeR != nullptr}};
+    const std::pair<const char*, bool> wanted[] = {
+        {"jaw", jaw != nullptr}, {"eye_l", eyeL != nullptr}, {"eye_r", eyeR != nullptr}};
     for (const auto& [name, needed] : wanted)
         if (needed && fit.find(name) >= 0) {
             warnings.push_back(std::string("The rig already has a bone named ") + name +
@@ -108,7 +111,10 @@ void rig_apply_face_weights(const RigFit& fit, const ModelFace& face, const Mesh
     const float mouthLine = mouth ? dot(mouth->at, face.up) : 0.0f;
     const float mouthReach = mouth ? mouth->radius : 0.0f;
 
+    const int headBone = fit.find("head");
     for (std::size_t v = 0; v < nv; ++v) {
+        // the template's strongest bone of this vertex, before any face bone: a jaw without a part never takes the neck's
+        const int dominant = w.weights[v * 4] > 0 ? int(w.joints[v * 4]) : -1;
         const Vec3 p{model.positions[v * 3], model.positions[v * 3 + 1], model.positions[v * 3 + 2]};
         std::array<std::pair<std::uint16_t, float>, 8> infl{};
         std::size_t n = 0;
@@ -119,6 +125,7 @@ void rig_apply_face_weights(const RigFit& fit, const ModelFace& face, const Mesh
             const ModelFaceLandmark& l = *r.lm;
             const float d = length(p - l.at);
             float a = 0;
+            if (r.isJaw && !l.part && headBone >= 0 && dominant != headBone) continue;
             if (l.part) {
                 if (partOf[v] && *partOf[v] == *l.part && d <= l.radius) a = 1.0f;  // the part is the region
             } else {
@@ -126,7 +133,7 @@ void rig_apply_face_weights(const RigFit& fit, const ModelFace& face, const Mesh
                 if (r.isJaw && a > 0) {
                     const float below = mouth ? mouthLine - dot(p, face.up) : dot(l.at - p, face.up);
                     const float reach = mouth ? std::max(mouthReach, 1e-4f) : 0.25f * l.radius;
-                    a *= 1.0f - smooth_fade(0.0f, reach, below);  // 0 at or above the line, 1 a reach below
+                    a *= 1.0f - smooth_fade(0.0f, reach, below);        // 0 at or above the line, 1 a reach below
                     const float behind = -dot(p - l.at, face.forward);  // distance behind the pivot
                     a *= smooth_fade(0.0f, 0.25f * l.radius, std::max(behind, 0.0f));
                 }

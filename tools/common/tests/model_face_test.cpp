@@ -7,6 +7,7 @@
 
 #include "asset_test_helpers.h"
 #include "fa/scene/model_doc.h"
+#include "fa/tooling/model_bake.h"
 #include "fa/tooling/rig_bake.h"
 
 using namespace fa;
@@ -154,10 +155,14 @@ TEST_CASE("model.face: mistakes list their JSON pointer, teach, and write nothin
         CHECK_MESSAGE(text.find(needle) != std::string::npos, text);
         CHECK(read_all(p.file(kFull)) == before);
     };
-    expect_error({{"path", kFull}, {"set", {{"eyeLeft", {{"at", {0, 1, 0}}, {"radius", 0.1}}}}}}, "/face/eyeLeft", "eyeL");
-    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1, 0}}, {"radius", 0}}}}}}, "/face/mouth/radius", "above 0");
-    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1}}, {"radius", 0.1}}}}}}, "/face/mouth/at", "[x, y, z]");
-    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1, 0}}, {"radius", 0.1}, {"part", "lipz"}}}}}}, "/face/mouth/part", "part");
+    expect_error({{"path", kFull}, {"set", {{"eyeLeft", {{"at", {0, 1, 0}}, {"radius", 0.1}}}}}}, "/face/eyeLeft",
+                 "eyeL");
+    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1, 0}}, {"radius", 0}}}}}}, "/face/mouth/radius",
+                 "above 0");
+    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1}}, {"radius", 0.1}}}}}}, "/face/mouth/at",
+                 "[x, y, z]");
+    expect_error({{"path", kFull}, {"set", {{"mouth", {{"at", {0, 1, 0}}, {"radius", 0.1}, {"part", "lipz"}}}}}},
+                 "/face/mouth/part", "part");
     expect_error({{"path", kFull}, {"set", {{"forward", {0, 0, 0}}}}}, "/face/forward", "zero");
     expect_error({{"path", kFull}, {"set", {{"up", {0, 0, 1}}}}}, "/face/up", "differ");
     expect_error({{"path", kFull}, {"remove", {"mouht"}}}, "/remove/0", "mouth");
@@ -166,8 +171,8 @@ TEST_CASE("model.face: mistakes list their JSON pointer, teach, and write nothin
 
     // brows need both eyes
     write_all(p.file(kHeadOnly), model_text(false));
-    const CommandResult brows = p.call(
-        "model.face", {{"path", kHeadOnly}, {"set", {{"browL", {{"at", {0.05, 1.8, 0.1}}, {"radius", 0.02}}}}}});
+    const CommandResult brows =
+        p.call("model.face", {{"path", kHeadOnly}, {"set", {{"browL", {{"at", {0.05, 1.8, 0.1}}, {"radius", 0.02}}}}}});
     REQUIRE_FALSE(brows.ok);
     CHECK(brows.error.dump().find("eyeL and eyeR") != std::string::npos);
 }
@@ -212,15 +217,14 @@ TEST_CASE("rig.create: a model with face landmarks gets jaw, eye_l and eye_r bon
         CHECK(after.fit.bones[std::size_t(eyeL)].side == "l");
         CHECK(after.fit.bones[std::size_t(eyeL)].head.x > 0);
         CHECK(after.fit.bones[std::size_t(eyeR)].head.x < 0);
-        if (std::string(tmpl) != "humanoid") continue;
-
         // the weights: the eyes only move vertices within their radius, every vertex still sums to 1, and a leg vertex moves with no face bone
         p.ok("rig.bake", {{"force", true}});
         const RigEvaluation& e = after;
         REQUIRE(e.hasSkin);
         const RigWeights& w = e.skin.weights;
         const ModelFace& face = *e.model.face;
-        std::size_t eyeVertices = 0;
+        std::size_t eyeVertices = 0, jawVertices = 0;
+        const float mouthY = face.find("mouth")->at.y;
         for (std::size_t v = 0; v < e.mesh.vertex_count(); ++v) {
             const Vec3 pos{e.mesh.positions[v * 3], e.mesh.positions[v * 3 + 1], e.mesh.positions[v * 3 + 2]};
             float sum = 0;
@@ -234,7 +238,12 @@ TEST_CASE("rig.create: a model with face landmarks gets jaw, eye_l and eye_r bon
                     ++eyeVertices;
                 }
                 if (j == eyeR) CHECK(length(pos - face.find("eyeR")->at) <= face.find("eyeR")->radius + 1e-5f);
-                if (j == jaw) CHECK(length(pos - face.find("jaw")->at) <= face.find("jaw")->radius + 1e-5f);
+                if (j == jaw) {
+                    CHECK(length(pos - face.find("jaw")->at) <= face.find("jaw")->radius + 1e-5f);
+                    CHECK(pos.y <= mouthY + 1e-4f);  // nothing above the mouth line follows the jaw
+                    CHECK(pos.y >= 1.645f - 1e-4f);  // and no vertex of the neck (the head's own box starts at 1.645)
+                    ++jawVertices;
+                }
             }
             CHECK(sum == doctest::Approx(1.0f).epsilon(1e-4));
             if (pos.y < 1.0f)
@@ -246,6 +255,7 @@ TEST_CASE("rig.create: a model with face landmarks gets jaw, eye_l and eye_r bon
                     }
         }
         CHECK(eyeVertices > 0);
+        CHECK(jawVertices > 0);
         // the eye part follows the eye bone fully
         for (std::size_t v = 0; v < e.mesh.vertex_count(); ++v) {
             const Vec3 pos{e.mesh.positions[v * 3], e.mesh.positions[v * 3 + 1], e.mesh.positions[v * 3 + 2]};
@@ -255,4 +265,78 @@ TEST_CASE("rig.create: a model with face landmarks gets jaw, eye_l and eye_r bon
             }
         }
     }
+}
+
+TEST_CASE("rig.create: with the face section removed again the rig and its weights are the ones it had before") {
+    for (const char* tmpl : {"humanoid", "quadruped", "bird"}) {
+        CAPTURE(tmpl);
+        AssetsProject p;
+        write_all(p.file(kFull), model_text(true));
+        p.ok("rig.create", {{"path", kRig}, {"model", kFull}, {"template", tmpl}});
+        const RigEvaluation plain = rig_evaluate_for_test(p, kRig);
+
+        p.ok("model.face", {{"path", kFull}, {"detect", true}});
+        const RigEvaluation withFace = rig_evaluate_for_test(p, kRig);
+        const std::size_t template_bones = plain.fit.bones.size();
+        REQUIRE(withFace.fit.bones.size() == template_bones + 3);
+        // a vertex no face bone touches keeps its weights exactly
+        const RigWeights& a = plain.skin.weights;
+        const RigWeights& b = withFace.skin.weights;
+        std::size_t same = 0;
+        for (std::size_t v = 0; v < plain.mesh.vertex_count(); ++v) {
+            bool touched = false;
+            for (int k = 0; k < 4; ++k)
+                touched = touched || (b.weights[v * 4 + k] > 0 && b.joints[v * 4 + k] >= template_bones);
+            if (touched) continue;
+            ++same;
+            for (int k = 0; k < 4; ++k) {
+                CHECK(a.joints[v * 4 + k] == b.joints[v * 4 + k]);
+                CHECK(a.weights[v * 4 + k] == b.weights[v * 4 + k]);
+            }
+        }
+        CHECK(same > 0);
+
+        p.ok("model.face", {{"path", kFull}, {"remove", {"eyeL", "eyeR", "mouth", "jaw", "browL", "browR", "nose"}}});
+        const RigEvaluation again = rig_evaluate_for_test(p, kRig);
+        REQUIRE(again.fit.bones.size() == template_bones);
+        REQUIRE(again.skin.weights.joints == a.joints);
+        CHECK(again.skin.weights.weights == a.weights);
+    }
+}
+
+TEST_CASE("model.face: a model with a baked .glb is baked again, and stale only with bake false") {
+    AssetsProject p;
+    write_all(p.file(kFull), model_text(true));
+    p.ok("model.bake", {{"path", kFull}});
+    REQUIRE(model_bake_status(p.dir, kFull).state == ModelBakeState::Fresh);
+    const Json r = p.ok("model.face", {{"path", kFull}, {"detect", true}});
+    CHECK(r["bake"]["state"] == "baked");
+    CHECK(model_bake_status(p.dir, kFull).state == ModelBakeState::Fresh);
+    const Json r2 =
+        p.ok("model.face",
+             {{"path", kFull}, {"set", {{"nose", {{"at", {0, 1.76, 0.14}}, {"radius", 0.02}}}}}, {"bake", false}});
+    CHECK(r2["bake"]["state"] == "stale");
+    CHECK(model_bake_status(p.dir, kFull).state == ModelBakeState::Stale);
+    CHECK(r2["nextSteps"].dump().find("model.bake") != std::string::npos);
+    // no .glb yet: none is made
+    write_all(p.file("assets/models/other.model.json"), model_text(true));
+    const Json r3 = p.ok("model.face", {{"path", "assets/models/other.model.json"}, {"detect", true}});
+    CHECK(r3["bake"]["state"] == "missing");
+}
+
+TEST_CASE("rig: a landmark whose part is gone from the model warns, naming the landmark and the part") {
+    AssetsProject p;
+    write_all(p.file(kFull), model_text(true));
+    p.ok("rig.create", {{"path", kRig}, {"model", kFull}, {"template", "humanoid"}});
+    p.ok("model.face", {{"path", kFull}, {"detect", true}});
+    Json doc = parse_json(read_all(p.file(kFull)), kFull).value();
+    for (Json& n : doc["nodes"])
+        if (n.contains("part") && n["part"] == "eye_l")
+            n["part"] = "eyeball_l";  // a rename the face section does not know about
+    write_all(p.file(kFull), doc.dump(2));
+    const RigEvaluation e = rig_evaluate_for_test(p, kRig);
+    bool warned = false;
+    for (const std::string& w : e.warnings)
+        warned = warned || (w.find("/face/eyeL/part") != std::string::npos && w.find("eye_l") != std::string::npos);
+    CHECK_MESSAGE(warned, "no warning about the lost part");
 }

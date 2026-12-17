@@ -13,7 +13,8 @@ namespace fa {
 namespace {
 
 const std::vector<std::string>& section_keys() {
-    static const std::vector<std::string> v = {"eyeL", "eyeR", "mouth", "jaw", "browL", "browR", "nose", "forward", "up"};
+    static const std::vector<std::string> v = {"eyeL",  "eyeR", "mouth",   "jaw", "browL",
+                                               "browR", "nose", "forward", "up"};
     return v;
 }
 const std::vector<std::string>& landmark_keys() {
@@ -59,7 +60,8 @@ std::optional<ModelFace> parse_model_face(const Json& json, std::vector<ModelIss
         err("/face",
             "face must be an object like {\"eyeL\": {\"at\": [0.03, 1.6, 0.1], \"radius\": 0.02}}, got " +
                 describe_json_value(json),
-            "Leave it out when the model has no face. `model.face {detect: true}` fills it; docs/MODELING.md, \"Face regions\".");
+            "Leave it out when the model has no face. `model.face {detect: true}` fills it; docs/MODELING.md, \"Face "
+            "regions\".");
         return std::nullopt;
     }
     ModelFace face;
@@ -73,7 +75,8 @@ std::optional<ModelFace> parse_model_face(const Json& json, std::vector<ModelIss
         if (it == json.end()) continue;
         const std::string at = "/face/" + name;
         if (!it->is_object()) {
-            err(at, name + " must be an object like {\"at\": [x, y, z], \"radius\": 0.02}, got " + describe_json_value(*it),
+            err(at,
+                name + " must be an object like {\"at\": [x, y, z], \"radius\": 0.02}, got " + describe_json_value(*it),
                 "`at` is a point of the model's space in metres; `radius` how far the region reaches.");
             continue;
         }
@@ -95,7 +98,8 @@ std::optional<ModelFace> parse_model_face(const Json& json, std::vector<ModelIss
             ok = false;
         }
         if (auto r = it->find("radius"); r == it->end()) {
-            err(at + "/radius", name + " has no `radius`", "Give how far the region reaches in metres, e.g. \"radius\": 0.02.");
+            err(at + "/radius", name + " has no `radius`",
+                "Give how far the region reaches in metres, e.g. \"radius\": 0.02.");
             ok = false;
         } else if (!r->is_number() || !std::isfinite(r->get<double>()) || r->get<double>() <= 0 ||
                    r->get<double>() > 1e4) {
@@ -124,13 +128,15 @@ std::optional<ModelFace> parse_model_face(const Json& json, std::vector<ModelIss
         }
         auto v = read_vec3(*it);
         if (!v) {
-            err(std::string("/face/") + key, std::string(key) + " must be [x, y, z] with finite numbers, got " + describe_json_value(*it),
+            err(std::string("/face/") + key,
+                std::string(key) + " must be [x, y, z] with finite numbers, got " + describe_json_value(*it),
                 "A direction such as [0, 0, 1].");
             return;
         }
         const float len = length(*v);
         if (len < 1e-6f) {
-            err(std::string("/face/") + key, std::string(key) + " is the zero vector", "Give a direction such as [0, 0, 1].");
+            err(std::string("/face/") + key, std::string(key) + " is the zero vector",
+                "Give a direction such as [0, 0, 1].");
             return;
         }
         out = *v * (1.0f / len);
@@ -190,9 +196,10 @@ Json model_face_schema() {
              {"properties",
               Json::object(
                   {{"at", vec("The landmark's point in the model's space, metres.")},
-                   {"radius", Json::object({{"type", "number"},
-                                            {"exclusiveMinimum", 0},
-                                            {"description", "How far the region reaches around `at`, metres (above 0)."}})},
+                   {"radius",
+                    Json::object({{"type", "number"},
+                                  {"exclusiveMinimum", 0},
+                                  {"description", "How far the region reaches around `at`, metres (above 0)."}})},
                    {"part", Json::object({{"type", "string"},
                                           {"description", "A part of this document that is the region (an eyeball). "
                                                           "Left out: the region is the sphere."}})}})}});
@@ -206,16 +213,17 @@ Json model_face_schema() {
           "landmarks in the model's space (+Y up, the face looks towards +Z, character-left is +X). `model.face` fills "
           "it. The brows need both eyes."},
          {"properties",
-          Json::object({{"eyeL", landmark("The character's left eye (larger x): the pivot of the eye bone and the "
-                                          "vertices it moves.")},
-                        {"eyeR", landmark("The character's right eye.")},
-                        {"mouth", landmark("The centre of the mouth opening; the jaw bone moves what is below its line.")},
-                        {"jaw", landmark("The pivot of the jaw (the hinge, near the ear) and how far the jaw reaches.")},
-                        {"browL", landmark("The left brow.")},
-                        {"browR", landmark("The right brow.")},
-                        {"nose", landmark("The tip of the nose (optional).")},
-                        {"forward", vec("Unit direction the face looks. Default [0, 0, 1].")},
-                        {"up", vec("Unit direction of the top of the head. Default [0, 1, 0].")}})}});
+          Json::object(
+              {{"eyeL", landmark("The character's left eye (larger x): the pivot of the eye bone and the "
+                                 "vertices it moves.")},
+               {"eyeR", landmark("The character's right eye.")},
+               {"mouth", landmark("The centre of the mouth opening; the jaw bone moves what is below its line.")},
+               {"jaw", landmark("The pivot of the jaw (the hinge, near the ear) and how far the jaw reaches.")},
+               {"browL", landmark("The left brow.")},
+               {"browR", landmark("The right brow.")},
+               {"nose", landmark("The tip of the nose (optional).")},
+               {"forward", vec("Unit direction the face looks. Default [0, 0, 1].")},
+               {"up", vec("Unit direction of the top of the head. Default [0, 1, 0].")}})}});
 }
 
 }  // namespace fa

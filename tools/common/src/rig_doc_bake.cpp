@@ -156,6 +156,17 @@ Result<RigEvaluation> rig_evaluate(const std::string& projectDir, const RigDoc& 
         // the optional face bones (jaw, eye_l, eye_r), added after the template's skin is solved so nothing else changes
         const ModelFace face = model_face_translated(*out.model.face, out.originOffset);
         std::vector<std::string> faceWarnings;
+        std::vector<std::string> partNames;
+        for (const ModelPartInfo& pi : out.build.parts)
+            if (!pi.part.empty()) partNames.push_back(pi.part);
+        for (const ModelFaceLandmark& l : face.landmarks)
+            if (l.part && std::find(partNames.begin(), partNames.end(), *l.part) == partNames.end()) {
+                std::string list;
+                for (const std::string& n : partNames) list += (list.empty() ? "" : ", ") + n;
+                faceWarnings.push_back("/face/" + l.name + "/part: the model has no part '" + *l.part +
+                                       "' (renamed or removed?), so the landmark takes no vertex. " +
+                                       did_you_mean(*l.part, partNames) + " The parts of the model: " + list + ".");
+            }
         if (rig_add_face_bones(out.fit, face, faceWarnings) > 0 && out.hasSkin)
             rig_apply_face_weights(out.fit, face, out.mesh, out.skin);
         for (std::string& w : faceWarnings) out.warnings.push_back(std::move(w));

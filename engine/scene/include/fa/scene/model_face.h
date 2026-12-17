@@ -21,9 +21,9 @@ struct ModelIssue;
 
 // One landmark: a point, how far its region reaches, and optionally the model part that is the region (an eyeball part).
 struct ModelFaceLandmark {
-    std::string name;  // one of model_face_landmark_names()
-    Vec3 at{0, 0, 0};  // model space, metres
-    float radius = 0;  // > 0, metres: the region is the sphere of this radius around `at`
+    std::string name;                 // one of model_face_landmark_names()
+    Vec3 at{0, 0, 0};                 // model space, metres
+    float radius = 0;                 // > 0, metres: the region is the sphere of this radius around `at`
     std::optional<std::string> part;  // a part of the model that is this region; none = the region is the sphere
 };
 

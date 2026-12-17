@@ -280,8 +280,9 @@ Detection detect_face(const MeshData& mesh) {
     {
         std::string part;
         const Box b = union_box(Kind::Nose, part);
-        if (b.any) add("nose", {b.centre().x, b.centre().y, b.hi.z}, 0.6f * std::max(b.size().x, b.size().y), part, "part",
-                       "high", "the front of the part named like a nose");
+        if (b.any)
+            add("nose", {b.centre().x, b.centre().y, b.hi.z}, 0.6f * std::max(b.size().x, b.size().y), part, "part",
+                "high", "the front of the part named like a nose");
     }
     // the rest from the front of the head
     if (head.any) {
@@ -299,8 +300,10 @@ Detection detect_face(const MeshData& mesh) {
                     noseY = head.lo.y + 0.45f * H;
         const float eyeDx = 0.2f * W;
         const std::string how = "from the front of the head: ";
-        from_head("eyeL", at_front(x0 + eyeDx, eyeY, 0.02f * D), 0.08f * W, how + "eyes at 60% of its height, 20% of its width off the centre");
-        from_head("eyeR", at_front(x0 - eyeDx, eyeY, 0.02f * D), 0.08f * W, how + "eyes at 60% of its height, 20% of its width off the centre");
+        from_head("eyeL", at_front(x0 + eyeDx, eyeY, 0.02f * D), 0.08f * W,
+                  how + "eyes at 60% of its height, 20% of its width off the centre");
+        from_head("eyeR", at_front(x0 - eyeDx, eyeY, 0.02f * D), 0.08f * W,
+                  how + "eyes at 60% of its height, 20% of its width off the centre");
         from_head("browL", at_front(x0 + eyeDx, browY, 0.02f * D), 0.07f * W, how + "brows at 72% of its height");
         from_head("browR", at_front(x0 - eyeDx, browY, 0.02f * D), 0.07f * W, how + "brows at 72% of its height");
         from_head("mouth", at_front(x0, mouthY, 0.02f * D), 0.15f * W, how + "mouth at 30% of its height");
@@ -311,8 +314,9 @@ Detection detect_face(const MeshData& mesh) {
             const float chin = std::sqrt((zf - pivot.z) * (zf - pivot.z) + 0.4f * H * 0.4f * H);
             from_head("jaw", pivot, 1.3f * chin, how + "hinge at 40% of its height, in the middle of its depth");
         }
-        d.notes.push_back("The head part is " + join(headNames, ", ") +
-                          ": landmarks that came from its geometry are estimates (confidence low), check them with `set`.");
+        d.notes.push_back(
+            "The head part is " + join(headNames, ", ") +
+            ": landmarks that came from its geometry are estimates (confidence low), check them with `set`.");
     } else if (d.found.empty()) {
         d.notes.push_back("No part is named like an eye, mouth, jaw, brow, nose or head.");
     }
@@ -346,18 +350,20 @@ void merge_set(Json& face, const Json& set) {
 }
 
 Json model_face_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "", {"path", "detect", "replace", "set", "remove"});
+    check_arg_keys(kCommand, a, "", {"path", "detect", "replace", "set", "remove", "bake"});
     const std::string rel = face_doc_path(tooling_detail::arg_string(a, "path", true));
     const bool detect = tooling_detail::arg_bool(a, "detect", false);
     const bool replace = tooling_detail::arg_bool(a, "replace", false);
     if (a.contains("set") && !a["set"].is_object())
-        arg_error(kCommand, "/set", "`set` must be an object such as {\"mouth\": {\"at\": [0, 1.5, 0.1], \"radius\": 0.03}}.",
-                  "Keys: " + join(model_face_landmark_names(), ", ") + ", forward, up. A null value removes the entry.");
+        arg_error(
+            kCommand, "/set", "`set` must be an object such as {\"mouth\": {\"at\": [0, 1.5, 0.1], \"radius\": 0.03}}.",
+            "Keys: " + join(model_face_landmark_names(), ", ") + ", forward, up. A null value removes the entry.");
     if (a.contains("remove") && !(a["remove"].is_array()))
         arg_error(kCommand, "/remove", "`remove` must be a list of landmark names.",
                   "Names: " + join(model_face_landmark_names(), ", ") + ".");
     if (replace && !detect)
-        arg_error(kCommand, "/replace", "`replace` needs `detect: true`: it makes detect overwrite landmarks the document already has.",
+        arg_error(kCommand, "/replace",
+                  "`replace` needs `detect: true`: it makes detect overwrite landmarks the document already has.",
                   "Example: {\"detect\": true, \"replace\": true}.");
     std::vector<std::string> removeNames;
     if (a.contains("remove"))
@@ -371,8 +377,8 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
             if (std::find(model_face_landmark_names().begin(), model_face_landmark_names().end(), s) ==
                 model_face_landmark_names().end())
                 arg_error(kCommand, at, "'" + s + "' is not a face landmark.",
-                          did_you_mean(s, model_face_landmark_names()) + " Names: " +
-                              join(model_face_landmark_names(), ", ") + ".");
+                          did_you_mean(s, model_face_landmark_names()) +
+                              " Names: " + join(model_face_landmark_names(), ", ") + ".");
             removeNames.push_back(s);
         }
 
@@ -410,7 +416,8 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
             auto d = parse_model_doc(json, rel, &issues);
             if (!d.ok())
                 throw CommandError("invalid_document", d.error().message + " Nothing was written.",
-                                   d.error().hint.empty() ? "Fix the document first (model.info lists the problems)." : d.error().hint,
+                                   d.error().hint.empty() ? "Fix the document first (model.info lists the problems)."
+                                                          : d.error().hint,
                                    Json::object({{"path", rel}, {"issues", issues_json(issues)}}));
             doc = std::move(*d);
         }
@@ -424,14 +431,16 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
         Detection det = detect_face(build.data);
         if (det.found.empty())
             fail("not_found", rel + ": no face region could be found.",
-                 "Name the nodes' `part` like what they are (\"head\", \"eye_l\", \"eye_r\", \"mouth\", \"jaw\", \"brow_l\", "
+                 "Name the nodes' `part` like what they are (\"head\", \"eye_l\", \"eye_r\", \"mouth\", \"jaw\", "
+                 "\"brow_l\", "
                  "\"nose\") with model.edit, or give the landmarks with `set`.");
         notes = det.notes;
         for (const std::string& n : model_face_landmark_names()) {
             auto it = det.found.find(n);
             if (it == det.found.end()) continue;
             if (face.contains(n) && !replace) {
-                notes.push_back(n + ": kept as the document has it (`replace: true` overwrites it with the detected one).");
+                notes.push_back(n +
+                                ": kept as the document has it (`replace: true` overwrites it with the detected one).");
                 continue;
             }
             face[n] = landmark_json(it->second.lm);
@@ -466,9 +475,11 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
     if (!doc.ok()) {
         Error e = doc.error();
         if (changed)
-            e.message += std::string(e.message.empty() || e.message.back() == '.' ? " " : ". ") + "Nothing was written.";
+            e.message +=
+                std::string(e.message.empty() || e.message.back() == '.' ? " " : ". ") + "Nothing was written.";
         throw CommandError("invalid_document", e.message,
-                           e.hint.empty() ? "docs/MODELING.md, \"Face regions\", lists the fields of the face section." : e.hint,
+                           e.hint.empty() ? "docs/MODELING.md, \"Face regions\", lists the fields of the face section."
+                                          : e.hint,
                            Json::object({{"path", rel}, {"issues", issues_json(issues)}}));
     }
     // the parts a landmark names must exist
@@ -486,10 +497,12 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
         for (const ModelFaceLandmark& l : doc->face->landmarks)
             if (l.part && std::find(names.begin(), names.end(), *l.part) == names.end())
                 throw CommandError("invalid_document",
-                                   "/face/" + l.name + "/part: the model has no part '" + *l.part + "'. Nothing was written.",
+                                   "/face/" + l.name + "/part: the model has no part '" + *l.part +
+                                       "'. Nothing was written.",
                                    did_you_mean(*l.part, names) + " The parts of the model: " + join(names, ", ") + ".",
                                    Json::object({{"path", rel}}));
     }
+    const ModelBakeStatus bakeBefore = model_bake_status(projectDir, rel);
     if (changed) {
         require_usable_manifest(projectDir);
         std::string err;
@@ -517,10 +530,29 @@ Json model_face_command(const std::string& projectDir, const Json& a) {
     if (!notes.empty()) result["notes"] = notes;
     std::vector<std::string> steps;
     if (!doc->face)
-        steps.push_back("The model has no face section: model.face {\"path\":\"" + rel + "\",\"detect\":true} fills it.");
+        steps.push_back("The model has no face section: model.face {\"path\":\"" + rel +
+                        "\",\"detect\":true} fills it.");
     else
-        steps.push_back("The geometry did not change, so the .glb needs no bake. rig.create / rig.bake add the face bones "
-                        "(jaw, eye_l, eye_r) of these landmarks.");
+        steps.push_back("rig.create / rig.bake add the face bones (jaw, eye_l, eye_r) of these landmarks.");
+    // The document's hash is a recipe input of the .glb: a changed document makes an existing .glb stale.
+    const bool hadGlb = bakeBefore.state == ModelBakeState::Fresh || bakeBefore.state == ModelBakeState::Stale;
+    if (changed && hadGlb && tooling_detail::arg_bool(a, "bake", true)) {
+        auto b = bake_model_document(projectDir, rel, {false, false});
+        if (!b.ok()) {
+            result["bake"] =
+                Json::object({{"state", "failed"}, {"message", b.error().message}, {"hint", b.error().hint}});
+            steps.push_back("The document was written but could not be baked: " + b.error().message + " " +
+                            b.error().hint);
+        } else {
+            result["bake"] = Json::object({{"state", "baked"}, {"output", b->output}, {"bytes", b->bytes}});
+        }
+    } else {
+        const ModelBakeStatus status = model_bake_status(projectDir, rel);
+        result["bake"] = Json::object(
+            {{"state", model_bake_state_name(status.state)}, {"output", status.output}, {"reason", status.reason}});
+        if (changed && hadGlb)
+            steps.push_back("The .glb is stale until it is baked again: model.bake {\"path\":\"" + rel + "\"}.");
+    }
     result["nextSteps"] = steps;
     return result;
 }
@@ -537,19 +569,27 @@ void register_model_face_command(CommandRegistry& registry, const std::string& p
         "from the parts or the head's front, set or remove them by hand.";
     info.description =
         "A model document's `face` section holds landmarks in the model's space (+Y up, the face looks towards +Z, "
-        "character-left is +X): eyeL, eyeR, mouth, jaw (the hinge of the jaw), browL, browR and nose, each {at: [x, y, z], "
-        "radius, part?}, plus `forward` and `up`. Rig bones (jaw, eye_l, eye_r) and expression tools use them. `detect: "
-        "true` finds them from the parts or the head's front. Example: {\"path\":\"assets/models/hero.model.json\",\"detect\":true}." FA_COMMAND_DETAILS
-        "Detection reads: from the parts named like what they are (eye, eyes, eyeball, pupil, iris, brow, eyebrow, mouth, "
+        "character-left is +X): eyeL, eyeR, mouth, jaw (the hinge of the jaw), browL, browR and nose, each {at: [x, y, "
+        "z], "
+        "radius, part?}, plus `forward` and `up`. Rig bones (jaw, eye_l, eye_r) and expression tools use them. "
+        "`detect: "
+        "true` finds them from the parts or the head's front. Example: "
+        "{\"path\":\"assets/models/hero.model.json\",\"detect\":true}." FA_COMMAND_DETAILS
+        "Detection reads: from the parts named like what they are (eye, eyes, eyeball, pupil, iris, brow, eyebrow, "
+        "mouth, "
         "lips, jaw, chin, nose; _l / _r / left / right say the side, one part that spans both sides is split at the "
         "head's plane), and, for what no part gives and when a part named head, face or skull exists, from the head's "
-        "front: eyes at 60% of its height and 20% of its width off the centre, brows at 72%, nose at 45%, mouth at 30%, the "
+        "front: eyes at 60% of its height and 20% of its width off the centre, brows at 72%, nose at 45%, mouth at "
+        "30%, the "
         "jaw hinge at 40% in the middle of its depth. Each landmark reports `source` (part, geometry or manual) and "
-        "`confidence` (high: named parts on both sides; medium: inferred sides; low: head geometry, an estimate to check). "
+        "`confidence` (high: named parts on both sides; medium: inferred sides; low: head geometry, an estimate to "
+        "check). "
         "A landmark the document already has is kept (source manual) unless `replace: true`. `set` merges landmarks "
-        "({\"mouth\": {\"radius\": 0.04}}; null removes a field or a landmark) and `remove` lists landmarks to drop. The "
+        "({\"mouth\": {\"radius\": 0.04}}; null removes a field or a landmark) and `remove` lists landmarks to drop. "
+        "The "
         "document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. "
-        "The geometry does not change, so nothing is baked. No picture is returned: model.preview shows the model. "
+        "The geometry does not change, but the document does, so an existing .glb is baked again (unless `bake` is "
+        "false: it is then stale until model.bake). No picture is returned: model.preview shows the model. "
         "More: docs/MODELING.md, \"Face regions\".";
     info.inputSchema = Json::object(
         {{"type", "object"},
@@ -557,21 +597,34 @@ void register_model_face_command(CommandRegistry& registry, const std::string& p
          {"additionalProperties", false},
          {"properties",
           Json::object(
-              {{"path", Json::object({{"type", "string"},
-                                      {"description", "The model document, project-relative, under assets/, ending in .model.json."}})},
-               {"detect", Json::object({{"type", "boolean"},
-                                        {"default", false},
-                                        {"description", "Find the landmarks from the parts named like eye, mouth, jaw, brow, "
-                                                        "nose or head, else from the head's front geometry."}})},
-               {"replace", Json::object({{"type", "boolean"},
-                                         {"default", false},
-                                         {"description", "With detect: overwrite the landmarks the document already has."}})},
-               {"set", Json::object({{"type", "object"},
-                                     {"description", "Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields "
-                                                     "merge; a null value removes a field or the landmark."}})},
-               {"remove", Json::object({{"type", "array"},
-                                        {"items", Json::object({{"type", "string"}})},
-                                        {"description", "Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose."}})}})}});
+              {{"path",
+                Json::object(
+                    {{"type", "string"},
+                     {"description", "The model document, project-relative, under assets/, ending in .model.json."}})},
+               {"detect",
+                Json::object({{"type", "boolean"},
+                              {"default", false},
+                              {"description", "Find the landmarks from the parts named like eye, mouth, jaw, brow, "
+                                              "nose or head, else from the head's front geometry."}})},
+               {"replace",
+                Json::object({{"type", "boolean"},
+                              {"default", false},
+                              {"description", "With detect: overwrite the landmarks the document already has."}})},
+               {"set", Json::object(
+                           {{"type", "object"},
+                            {"description", "Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields "
+                                            "merge; a null value removes a field or the landmark."}})},
+               {"bake",
+                Json::object(
+                    {{"type", "boolean"},
+                     {"default", true},
+                     {"description",
+                      "Bake an existing .glb again after a change (the document's hash is part of its recipe)."}})},
+               {"remove",
+                Json::object(
+                    {{"type", "array"},
+                     {"items", Json::object({{"type", "string"}})},
+                     {"description", "Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose."}})}})}});
     mark_paths(info.inputSchema, "write", {"path"});
     registry.add(info, [projectDir](const Json& args) {
         return model_face_command(projectDir, args.is_null() ? Json::object() : args);
