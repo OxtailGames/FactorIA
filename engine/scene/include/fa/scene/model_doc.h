@@ -28,6 +28,7 @@
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/model_face.h"
 #include "fa/scene/model_kernel.h"
+#include "fa/scene/model_morph.h"
 #include "fa/scene/model_texture.h"
 #include "fa/scene/model_uv.h"
 
@@ -139,6 +140,8 @@ struct ModelDoc {
     std::vector<ModelKnob> knobs;  // the `knobs` section, in declared order
     std::optional<ModelFace>
         face;  // the `face` section (model_face.h): where the eyes, mouth and jaw are; none = the model has none
+    std::vector<ModelMorph>
+        morphs;  // the `morphs` section (model_morph.h): the blend shapes the .glb carries; their sources are evaluated by the tools
     std::vector<ModelIssue>
         warnings;  // what is valid but probably not meant (a knob no node refers to); the errors are parse_model_doc's `issues`
     const ModelKnob* knob(const std::string& name) const;  // nullptr for an unknown name

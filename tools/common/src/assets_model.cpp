@@ -291,7 +291,7 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
              {"document",
               Json::object({{"format", kModelDocFormat},
                             {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv", "texturing",
-                                                    "vertexColors", "gameReady", "face", "nodes"})},
+                                                    "vertexColors", "gameReady", "face", "morphs", "nodes"})},
                             {"maxNodes", kModelDocMaxNodes},
                             {"maxKnobs", kModelDocMaxKnobs},
                             {"maxDepth", kModelDocMaxDepth}})},
@@ -328,6 +328,11 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
     if (!inlineDoc) result["bake"] = bake_json(model_bake_status(projectDir, loaded.rel));
     if (!loaded.doc.gameReady.is_null()) result["gameReady"] = loaded.doc.gameReady;
     if (loaded.doc.face) result["face"] = model_face_to_json(*loaded.doc.face);
+    if (!loaded.doc.morphs.empty()) {
+        Json list = Json::array();
+        for (const ModelMorph& m : loaded.doc.morphs) list.push_back(model_morph_to_json(m));
+        result["morphs"] = list;
+    }
     if (loaded.doc.texturing)
         result["texturing"] = model_texturing_json(*loaded.doc.texturing);  // with the defaults filled in
     if (loaded.doc.vertexColors) result["vertexColors"] = model_vertex_colors_json(*loaded.doc.vertexColors);
@@ -1505,6 +1510,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     }
     register_model_uv_command(registry, projectDir);
     register_model_face_command(registry, projectDir);
+    register_model_morph_commands(registry, projectDir);
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
     register_model_compare_command(registry, projectDir);

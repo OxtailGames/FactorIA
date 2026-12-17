@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "assets_internal.h"
@@ -13,6 +14,7 @@
 #include "fa/render/fonts.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
@@ -317,7 +319,21 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     auto ready = model_game_ready_files(doc, *build, result.output);
     if (!ready.ok()) return make_error(rel + ": " + ready.error().message, ready.error().hint);
     result.gameReady = ready->report;
-    auto bytes = mesh_to_glb(ready->mesh, result.output);
+    // the morph targets (the document's `morphs`): deltas computed on the evaluated model, which the game-ready origin only translates
+    std::optional<ModelMorphEvaluation> morphEval;
+    if (!doc.morphs.empty()) {
+        auto me = evaluate_model_morphs(projectDir, rel, doc, *build, knobs);
+        if (!me.ok()) return make_error(me.error().message, me.error().hint);
+        if (ready->mesh.vertex_count() != build->data.vertex_count())
+            return make_error(
+                rel + ": the morph targets cannot be written: the gameReady settings changed the vertex count from " +
+                    std::to_string(build->data.vertex_count()) + " to " + std::to_string(ready->mesh.vertex_count()),
+                "`merge` welds vertices and a morph target has one delta per vertex: set \"merge\": false in "
+                "gameReady, or remove "
+                "the morphs (model.morph.remove).");
+        morphEval = std::move(*me);
+    }
+    auto bytes = mesh_to_glb(ready->mesh, result.output, morphEval ? &morphEval->morphs : nullptr);
     if (!bytes.ok())
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());
@@ -329,6 +345,9 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     if (texture)
         for (const std::string& s : texture->inputs)
             if (s != rel && std::find(inputs.begin(), inputs.end(), s) == inputs.end()) inputs.push_back(s);
+    if (morphEval)  // the documents and glTF files the morph sources read are inputs of the recipe: a change makes the .glb stale
+        for (const std::string& s : morphEval->inputs)
+            if (std::find(inputs.begin(), inputs.end(), s) == inputs.end()) inputs.push_back(s);
     result.inputs = inputs;
 
     // who made the pieces: AI-made textures or fonts make the model AI-made, and their licenses travel

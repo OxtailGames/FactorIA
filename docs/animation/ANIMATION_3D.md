@@ -174,6 +174,7 @@ A model made in the engine can carry targets too: `mesh_to_glb` and `rig_to_glb`
 (POSITION, and NORMAL and TANGENT where a target has them), `mesh.weights` for the default weights (0) and `mesh.extras.targetNames`
 for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 64 targets are written, as many as the
 renderer keeps.
+In a model document the targets come from its `morphs` section (`model.morph.add`, docs/MODELING.md, "Morph targets").
 
 ```js
 const face = this.entity.morphWeights;

@@ -979,6 +979,66 @@
         }
       }
     },
+    "morphs": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game blends them by name with the MorphWeights component.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "from"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The target's name, unique in the document."
+          },
+          "from": {
+            "type": "object",
+            "minProperties": 1,
+            "description": "Where the shape comes from: exactly one of knobs, doc, mesh, ops or generator.",
+            "properties": {
+              "knobs": {
+                "type": "object",
+                "description": "This document evaluated with these knob values (name: value); the topology must not change."
+              },
+              "doc": {
+                "type": "string",
+                "description": "Another model document (project-relative .model.json) with the same topology: the shape is its mesh."
+              },
+              "mesh": {
+                "type": "string",
+                "description": "A glTF file (project-relative .glb or .gltf) with the same vertices in the same order."
+              },
+              "ops": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object"
+                },
+                "description": "Model modifier operations applied in order to this document's whole tree; they must keep the vertex count (bend, taper, twist...)."
+              },
+              "generator": {
+                "type": "string",
+                "description": "A generator that makes the shape from the model (written by model.morph.face); its other fields are its arguments."
+              }
+            }
+          },
+          "defaultWeight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0,
+            "description": "The weight the model shows with no MorphWeights component."
+          }
+        }
+      }
+    },
     "texturing": {
       "type": "object",
       "additionalProperties": false,

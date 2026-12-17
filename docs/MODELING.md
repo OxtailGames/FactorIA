@@ -244,6 +244,9 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
 | `model.uv {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Gives the model UVs: merges `set` into the document's `uv` section (or replaces or clears it), checks the whole document, bakes the `.glb` again and returns the measurements and the layout picture. With neither `set` nor `clear` it only measures. See "UVs". |
 | `model.face {path, detect?, replace?, set?, remove?, bake?}` | Sets the document's `face` section (eyes, mouth, jaw hinge, brows, nose): `detect` finds them from the parts named like them or from a head part's front, `set` and `remove` change single landmarks by hand. Reports `source` and `confidence` per landmark. The document changes, so an existing .glb is baked again (`bake: false` leaves it stale until `model.bake`). See "Face regions". |
+| `model.morph.add {path, name, from, defaultWeight?, bake?}` | Adds a morph target to the document's `morphs` section. `from` is one source: `{knobs}`, `{doc}`, `{mesh}`, `{ops}` or `{generator}`. It evaluates the model and the source before writing, so a failure writes nothing, and reports the moved vertices and the largest move. An existing .glb is baked again (`bake: false` leaves it stale). See "Morph targets". |
+| `model.morph.list {path}` | The targets with source kind, moved vertices, largest move and default weight, and whether their count fits each graphics preset's active morph targets. |
+| `model.morph.remove {path, names}` | Removes targets by name (the section goes when the last one does) and bakes again. |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |
 | `model.decal {path, add?, remove?, clear?, bake?, overwrite?, picture?}` | Adds, replaces, removes or lists the decals of the `texturing` section; reports the texels each one painted. |
 | `model.palette {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `vertexColors` section (style palette or your colours, a colour or gradient per part, flat low-poly faces, variation) and returns the report and the palette swatches. |
@@ -268,6 +271,30 @@ baked is never replaced unless `overwrite` is true.
 The recipe in `assets.json` records the hash of the document and of every file it reads (a project font, a material
 texture). When any of them changes the `.glb` is stale: `model.info` says so, `project.validate` warns, and `model.bake` or
 `assets.regenerate {"stale": true}` builds it again.
+
+## Morph targets
+
+A document can carry `morphs`: whole-mesh shapes (a smile, a wider body) that the baked `.glb` writes as glTF morph targets, so the
+`MorphWeights` component and weight tracks of a clip drive them (docs/animation/ANIMATION_3D.md, "Morph targets"). Each entry is
+`{name, from, defaultWeight?}` (name unique, 1 to 64 characters, `defaultWeight` 0 to 1, at most 64 entries). `from` has exactly one source:
+
+- `{"knobs": {"width": 2}}`: the model evaluated with those knob values over the document's own.
+- `{"doc": "assets/models/other.model.json"}`: another model document of the project, evaluated with its defaults.
+- `{"mesh": "assets/models/sculpted.glb"}`: a .glb or .gltf of the project, read in the model's own coordinates (a file this engine baked is).
+- `{"ops": [{"op": "bend", "angle": 40}]}`: modifier ops wrapped around the whole document, the first one innermost.
+- `{"generator": "name"}`: a generator that fills the target from the model (the face morph generator registers the face shapes); an unknown
+  name is an error that lists the registered ones.
+
+The rule: a source must give the same vertices in the same order as the model, only moved. A source that changes the vertex count (a knob
+that sets the rows, a `subdivide` op) fails with the pointer of the source and, for `ops`, the op that changes the count. A `doc` that
+is the document itself, or a path outside the project, is an error. The sources are inputs of the bake recipe, so a changed source
+makes the .glb stale and `assets.regenerate` rebuilds the same bytes. A target that moves no vertex is an error. A model baked with
+`gameReady.merge` cannot carry morphs, because welding changes the vertex count (`origin` is fine). A rigged model (`rig.bake`) carries
+the same targets. `model.check` reports `morph_invalid` when the section no longer evaluates.
+
+The renderer keeps the strongest `maxActiveMorphTargets` of the graphics preset (4 low, 8 medium, 16 high, 64 ultra);
+`model.morph.list` says per preset whether the targets fit. The commands change the document without an explicit undo, like `model.face`:
+the file is the record.
 
 ## Face regions
 
