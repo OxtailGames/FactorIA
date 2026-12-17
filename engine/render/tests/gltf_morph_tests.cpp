@@ -9,6 +9,7 @@
 
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
+#include "fa/scene/mesh_store.h"
 #include "morph.h"
 #include "render_internal.h"
 
@@ -299,4 +300,42 @@ TEST_CASE("morph import: primitives that disagree on their target count are refu
     std::string error;
     CHECK_FALSE(decode(g.build(doc), m, error));
     CHECK(error.find("assets/m.glb") != std::string::npos);
+}
+
+TEST_CASE("morph import: a .glb written by mesh_to_glb (dense and sparse targets) decodes to the written deltas") {
+    fa::MeshInput in;
+    for (int i = 0; i < 12; ++i) in.positions.insert(in.positions.end(), {float(i), 0, 0});
+    for (std::uint32_t i = 0; i + 2 < 12; i += 3) in.indices.insert(in.indices.end(), {i, i + 1, i + 2});
+    in.hasIndices = true;
+    auto mesh = fa::build_mesh_data(in);
+    REQUIRE(mesh.ok());
+    fa::MeshMorphs morphs;
+    fa::MeshMorphTarget dense, sparse;
+    dense.name = "dense";
+    sparse.name = "sparse";
+    sparse.defaultWeight = 0.5f;
+    dense.positions.assign(36, 0.0f);
+    sparse.positions.assign(36, 0.0f);
+    for (int v = 0; v < 12; ++v) dense.positions[std::size_t(v) * 3 + 1] = 0.1f * float(v + 1);
+    sparse.positions[2 * 3 + 2] = -2.0f;  // one vertex of 12: sparse
+    sparse.normals.assign(36, 0.0f);
+    sparse.normals[2 * 3] = 0.5f;
+    morphs.targets = {dense, sparse};
+    auto glb = fa::mesh_to_glb(*mesh, "assets/m.glb", &morphs);
+    REQUIRE_MESSAGE(glb.ok(), glb.error().message);
+    fa::render::PreparedMesh m;
+    std::string error;
+    REQUIRE_MESSAGE(decode(*glb, m, error), error);
+    REQUIRE(m.parts.size() == 1);
+    REQUIRE(m.parts[0].morph);
+    const auto& md = *m.parts[0].morph;
+    CHECK(md.targets == 2);
+    CHECK(md.vertices == 12);
+    CHECK(md.names == std::vector<std::string>{"dense", "sparse"});
+    CHECK(md.defaultWeights == std::vector<float>{0.0f, 0.5f});
+    CHECK(md.hasNormals);
+    REQUIRE(md.positions.size() == 72);
+    CHECK(md.positions[5 * 3 + 1] == doctest::Approx(0.6f));
+    CHECK(md.positions[36 + 2 * 3 + 2] == doctest::Approx(-2.0f));
+    CHECK(md.positions[36 + 3 * 3 + 2] == 0.0f);
 }

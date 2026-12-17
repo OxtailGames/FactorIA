@@ -16,8 +16,9 @@
 namespace fa {
 
 // `glbPath` is where the file will be written (project-relative): texture uris are relative to its folder, as in mesh_to_glb. `weights` (one entry per
-// vertex of `model`, bones of `fit`) are what the file stores; null: the rigid binding.
+// vertex of `model`, bones of `fit`) are what the file stores; null: the rigid binding. `morphs` (null: none) are written as morph targets
+// exactly as mesh_to_glb writes them; the skin and the targets live in the same file.
 Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit& fit, const std::string& glbPath,
-                                             const RigWeights* weights = nullptr);
+                                             const RigWeights* weights = nullptr, const MeshMorphs* morphs = nullptr);
 
 }  // namespace fa

@@ -16,11 +16,11 @@ std::uint32_t read32(const std::uint8_t* p) {
 }  // namespace
 
 Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit& fit, const std::string& glbPath,
-                                             const RigWeights* given) {
+                                             const RigWeights* given, const MeshMorphs* morphs) {
     if (fit.bones.empty() || fit.bones.size() > kRigMaxBones)
         return make_error(std::format("a skin needs 1 to {} joints, the rig has {}", kRigMaxBones, fit.bones.size()),
                           "Lower the spine, neck or tail options.");
-    auto base = mesh_to_glb(model, glbPath);
+    auto base = mesh_to_glb(model, glbPath, morphs);
     if (!base.ok()) return base.error();
     const std::vector<std::uint8_t>& in = *base;
     if (in.size() < 28 || read32(in.data()) != 0x46546C67)

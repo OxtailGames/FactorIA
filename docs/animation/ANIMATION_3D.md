@@ -168,6 +168,11 @@ model's own order of targets; the engine never fills it, so a script reads the s
 each one a value, 0 the base shape and 1 the full target (negative and larger values extrapolate). A clip with weight tracks adds the
 names it drives. Without the component the model shows its own default weights.
 
+A model made in the engine can carry targets too: `mesh_to_glb` and `rig_to_glb` (with a `MeshMorphs`) write them as glTF `targets`
+(POSITION, and NORMAL and TANGENT where a target has them), `mesh.weights` for the default weights (0) and `mesh.extras.targetNames`
+for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 64 targets are written, as many as the
+renderer keeps.
+
 ```js
 const face = this.entity.morphWeights;
 face.names = ["smile", "blink"];   // the targets of the model, by name
