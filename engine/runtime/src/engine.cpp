@@ -837,6 +837,10 @@ void Engine::Impl::poll_hot_reload(bool force) {
         if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
     for (const std::string& p : changed) {
+        if (ends_with(p, ".visemes.json")) {  // a track of a LipSync: read again the next step that asks for it
+            visemeTracks.clear();
+            continue;
+        }
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
@@ -997,6 +1001,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // The renderer (which deforms skinned sprites from the bones), bounds and the next physics step read the
             // result. The order "clips, then IK, then drawing" is the contract in docs/ANIMATION.md, "Bones and IK".
             // Puppet2D adds the offsets of its parameters to the bones the clips just posed, so IK2D and the skin see them.
+            // LipSync turns the visemes of a voice into the mouth (morph weights, Puppet2D parameters, sprite frame) on the clip's pose;
+            // update_face (eyes, blinks, moods) goes right after it, then Puppet2D adds the parameters to the bones.
+            update_lip_sync(world, float(fixedDt * scale), lipSyncHooks);
             update_puppets2d(world, float(fixedDt * scale));
             update_ik2d(world, [this](Vec2 from, Vec2 to, std::int32_t mask, Entity ignore) -> std::optional<Vec2> {
                 RaycastOptions ro;
@@ -1786,6 +1793,27 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.nextProps.reset();                                          // a start scene that could not load takes none
     if (I.windowed && I.project.scaleMode == ScaleMode::Expand) { /* resize handler adapts the target */
     }
+    // The tracks of LipSync: read through the project's files, once per path until the file changes (poll_hot_reload). The live voice
+    // analysis is not set here: a LipSync in mode live hears nothing until a host gives it one.
+    I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
+        auto it = I.visemeTracks.find(path);
+        if (it == I.visemeTracks.end()) {
+            Engine::Impl::VisemeTrackEntry entry;
+            auto text = fs::read_text(path);
+            if (!text.ok()) {
+                entry.error = text.error().to_string();
+            } else if (auto json = parse_json(text.value(), path); !json.ok()) {
+                entry.error = json.error().to_string();
+            } else if (auto parsed = parse_visemes(json.value(), path); !parsed.ok()) {
+                entry.error = parsed.error().to_string();
+            } else {
+                entry.track = std::make_shared<const VisemeTrack>(std::move(parsed.value()));
+            }
+            it = I.visemeTracks.emplace(path, std::move(entry)).first;
+        }
+        error = it->second.error;
+        return it->second.track;
+    };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
     if (I.scoreRecording) start_recording(I, false);
     I.startup.mark(StartupTimeline::Mark::InitEnd);

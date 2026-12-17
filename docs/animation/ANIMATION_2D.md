@@ -579,6 +579,8 @@ joints outside the figure and the warnings.
 `Puppet2D` goes on the root entity of a `Bone2D` tree (`rig2d.create` and `rig2d.split` add it) and turns a few named parameters
 into offsets of the bones' transforms, so a clip, a timeline or a script drives a face or a breath with one number.
 
+A voice drives `mouthOpen`, `mouthSmile` and `mouthRound` by itself with a `LipSync` on the same entity ([Faces](ANIMATION_FACES.md)).
+
 | Parameter | Neutral | Range of the generated table |
 |---|---|---|
 | `headTurn`, `headTilt` | 0 | -1 to 1 |

@@ -214,13 +214,29 @@ Put it on the entity with the face (the one with `MorphWeights`, `Puppet2D` or `
 What it writes:
 
 - `morph`: the weights of the viseme targets of `MorphWeights` (`viseme_aa`...), or, for a face with only channel targets,
-  the mouth channels from the table above. The weights are written by name; a name the component does not list yet is
-  added.
+  the mouth channels from the table above (`jawOpen`, `smile`, `mouthRound`, `mouthWide`, `cheekPuff`; `frown` is left to the
+  mood). A model whose `MorphWeights.names` lists no mouth target at all gets the engine's own `viseme_<x>` names added, since
+  `LipSync` cannot see the targets of the model file, only the names of the component.
 - `puppet2d`: `mouthOpen`, `mouthSmile` and `mouthRound` of the `Puppet2D` on the entity.
 - `sprite`: the frame of the `SpriteAnimator` (see "Sprite faces").
 
-LipSync writes after the `Animator`, so a clip that also animates the mouth is overridden by the voice in proportion to
-`weight`, and gives the mouth back when the voice ends. Starting twice is safe: a track that is playing restarts.
+The clock. A track runs on the engine clock, so the same run gives the same mouth. It starts from time 0 when `playing` turns
+true, or when the `AudioSource` of `source` starts playing (a sound that ends or is stopped ends the track). A script that
+assigns `time` while it runs seeks, and assigning `time` before it starts makes it start there. At the end of the track
+`playing` becomes false and the mouth relaxes to `sil`. Setting `playing` to true while it is already true does nothing: set it to
+false and then to true to restart. A game with the sound off still runs the track, on the clock. `time` and `playing` are the
+only things to read or write: `viseme` and `activity` are written every step.
+
+The mouth. Each viseme's weight follows the track through `smoothing` (an exponential low-pass of that many seconds, 0 = at
+once), and at most three visemes weigh in the mouth at once. The written values are the animated ones blended with the voice by
+`weight`: LipSync writes after the `Animator`, and a value that is no longer the one LipSync wrote last step (a clip or a script
+moved it) is taken as the new base, so a clip that also animates the jaw is overridden in proportion to `weight` while the voice
+speaks and gives the mouth back, through `smoothing`, when it ends. A `weight` or `smoothing` that is not a number counts as 0
+and 0.04; both are kept in their ranges.
+
+Problems are logged once: a track that cannot be read (the message names the file and the JSON pointer), an entity with none of
+the targets, a `source` that is destroyed or has no `AudioSource` (the track then starts with `playing`), a bad `frames` entry.
+Mode `live` needs the voice analysis of the host; without it the mouth stays at rest.
 
 ## Sprite faces
 
@@ -251,8 +267,10 @@ nearest one that has, along a fixed chain; `sil` is the last resort, even when i
 | `O` | U, aa |
 | `U` | O, aa |
 
-The frame shown is the one of the viseme that weighs most, and the sprite animator does not play on its own while LipSync
-drives it. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the function.
+The frame shown is the one of the viseme that weighs most. While a voice speaks LipSync takes the animator over: it does not
+play on its own, the grid is the sheet's (or the animator's) and the frame is written every step; when the voice ends the animator
+gets back what it had (its clip, which starts over, or its frames and `playing`). A `frames` entry that is not a viseme name
+(with a did-you-mean) or is outside the sheet is logged once and skipped. A sheet clip named `viseme_<name>` shows its first frame. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the function.
 
 ## The Face component
 

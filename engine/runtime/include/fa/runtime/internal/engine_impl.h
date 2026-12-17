@@ -38,6 +38,7 @@
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/dialogue_runner.h"
+#include "fa/scene/lip_sync.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/timeline.h"
@@ -171,6 +172,14 @@ struct Engine::Impl {
     std::uint64_t dataGeneration = 0;
     // end_of_frame calls so far (simulated or not): the data commands look at a file once per frame (or per 200 ms)
     std::uint64_t endedFrames = 0;
+    // LipSync (update_lip_sync): the *.visemes.json tracks read so far by project path (a path that failed is kept with its error, so
+    // the file is read once); cleared when a visemes file changes on disk (poll_hot_reload).
+    struct VisemeTrackEntry {
+        std::shared_ptr<const VisemeTrack> track;
+        std::string error;
+    };
+    std::map<std::string, VisemeTrackEntry> visemeTracks;
+    LipSyncHooks lipSyncHooks;
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     TileRulesRuntime

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -1814,6 +1815,43 @@ enum class LipSyncMode : std::int32_t { Track, Live };
 // What a LipSync writes (LipSync.target): `Auto` picks the first that the entity has (MorphWeights, then Puppet2D, then SpriteAnimator).
 enum class LipSyncTarget : std::int32_t { Auto, Morph, Puppet2D, Sprite };
 
+// What update_lip_sync (lip_sync.h) keeps per LipSync between steps. Never serialized; copying a LipSync copies it.
+struct LipSyncRuntime {
+    // The value a driven field had before LipSync (`base`) and the one LipSync wrote last (`written`). A field that no longer
+    // equals `written` was posed again by a clip or a script: it is the new base.
+    struct Slot {
+        float base = 0.0f, written = 0.0f;
+        bool active = false;
+    };
+    std::array<float, 15> smooth{};  // the smoothed weight of each viseme (kVisemeCount of them)
+    float presence =
+        0.0f;        // 0..1: how much the voice holds the mouth (ramps with `smoothing` after a start and a stop)
+    double t = 0.0;  // seconds into the track, in double
+    float lastTime = 0.0f;  // the `time` this system wrote last: a different value is a seek
+    bool prevPlaying = false, prevSource = false, engaged = false;
+    std::int32_t kind = 0;  // what was driven last: 0 nothing, 1 morph, 2 puppet2d, 3 sprite
+    // Morph: the target indices per viseme and per mouth channel (jawOpen, smile, mouthRound, mouthWide, cheekPuff), built from
+    // `namesSeen`; `mode` 0 = no targets known, 1 = viseme targets, 2 = channel targets.
+    Json namesSeen = Json::array();
+    std::vector<std::vector<int>> visemeTargets, channelTargets;
+    std::int32_t mode = 0;
+    bool mapped = false;
+    std::vector<Slot> slots;  // morph: per target index; puppet2d: mouthOpen, mouthSmile, mouthRound
+    // Sprite: what the animator had before the voice took it, and the frame of each viseme.
+    bool taken = false;
+    std::string savedClip;
+    std::int32_t savedColumns = 1, savedRows = 1, savedFirst = 0, savedLast = 0, savedFrame = 0;
+    bool savedPlaying = true, savedEnded = false;
+    float savedTime = 0.0f;
+    Json framesSeen;
+    std::array<std::int32_t, 15> frameOf{};
+    std::uint32_t frameMask = 0;
+    std::int32_t cells = 1;
+    // Problems already logged (once each).
+    std::string warnedTrack, warnedFrames;
+    bool warnedNoTarget = false, warnedSource = false, warnedSprite = false;
+};
+
 // Makes a face speak (M108): turns the visemes of a voice into mouth shapes. Fields only here; update_lip_sync does the work.
 // docs/animation/ANIMATION_FACES.md.
 struct LipSync {
@@ -1829,6 +1867,7 @@ struct LipSync {
     float time = 0.0f;             // runtime: seconds into the track
     std::string viseme;            // runtime, read-only: name of the viseme that weighs most now
     float activity = 0.0f;         // runtime, read-only: 0 = silent, 1 = a full sound
+    LipSyncRuntime rt;
 };
 
 // Looks, blinks and moods of a face (M108): the eyes follow a target within limits, blink on their own, and the face holds a
