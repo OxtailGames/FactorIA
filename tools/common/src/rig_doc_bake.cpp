@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "assets_internal.h"
@@ -14,6 +15,7 @@
 #include "fa/scene/rig_face.h"
 #include "fa/scene/rig_glb.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/rig_bake.h"
 #include "model_texture_bake.h"
@@ -291,7 +293,17 @@ Result<RigBakeResult> bake_rig_document(const std::string& projectDir, const std
         if (result.submeshesAfter == result.submeshesBefore)
             eval->warnings.push_back("mergeParts: no two parts share a material, so nothing was merged.");
     }
-    auto bytes = rig_to_glb(eval->mesh, eval->fit, result.output, &eval->skin.weights);
+    std::optional<ModelMorphEvaluation> morphEval;
+    if (!eval->model.morphs.empty()) {
+        // deltas on the evaluated model (the origin shift and mergeParts keep the vertices); the sources are inputs of the recipe
+        auto me = evaluate_model_morphs(projectDir, eval->modelPath, eval->model, eval->build);
+        if (!me.ok()) return make_error(rel + ": " + me.error().message, me.error().hint);
+        for (const std::string& s : me->inputs)
+            if (std::find(eval->inputs.begin(), eval->inputs.end(), s) == eval->inputs.end()) eval->inputs.push_back(s);
+        morphEval = std::move(*me);
+    }
+    auto bytes =
+        rig_to_glb(eval->mesh, eval->fit, result.output, &eval->skin.weights, morphEval ? &morphEval->morphs : nullptr);
     if (!bytes.ok())
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());
