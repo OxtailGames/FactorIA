@@ -276,9 +276,9 @@ What it writes:
   the mouth channels from the table above (`jawOpen`, `smile`, `mouthRound`, `mouthWide`, `cheekPuff`; `frown` is left to the
   mood). A model whose `MorphWeights.names` lists names but no mouth target gets the engine's own `viseme_<x>` names added, since
   `LipSync` cannot see the targets of the model file, only the names of the component; the added names are saved with the scene.
-  When `names` is empty but `weights` is not (weights by index), nothing is added, so no weight changes meaning: `LipSync` logs
-  once that the mouth targets must be listed in `MorphWeights.names` (an ARKit model loaded with no names never moves `jawOpen`
-  until they are).
+  When `names` is empty (with `weights` or without: weights by index, the model's own order), nothing is added, so no weight
+  changes meaning and the renderer keeps reading the model's own names: `LipSync` logs once that the mouth targets must be
+  listed in `MorphWeights.names` (an ARKit model loaded with no names never moves `jawOpen` until they are).
 - `puppet2d`: `mouthOpen`, `mouthSmile` and `mouthRound` of the `Puppet2D` on the entity.
 - `sprite`: the frame of the `SpriteAnimator` (see "Sprite faces").
 
@@ -303,19 +303,25 @@ the targets, a `source` that is destroyed or has no `AudioSource` (the track the
 
 In mode `live` the mouth follows the sound the `AudioSource` of `source` is playing right now, with no visemes file: a voice
 made at run time (a text-to-speech line, a sound picked at random, a clip with no track yet). Each fixed step the engine reads
-the newest 1536 samples of that voice (32 ms at 48 kHz) from a tap of the mixer, measures them as `audio.visemes` does
+the newest 32 ms of that voice (1536 samples at 48 kHz; the same time at any device rate) from a tap of the mixer, measures them as `audio.visemes` does
 (loudness, formants, hiss) and turns them into viseme weights, which then go through `smoothing` and `weight` like a track's.
 `playing` is true while the source has a voice that plays and the mouth is at rest otherwise; a new sound of the same
 `AudioSource` is followed at once.
 
-- **Latency.** The samples are the ones the mixer last made, so the mouth trails the sound you hear by about one block of the
-  audio device (about 10 ms for a block of 512 frames at 48 kHz), plus the window and `smoothing`.
+- **Latency.** The samples are the block the mixer just made, which still waits in the output buffer of the audio device: what
+  you hear now is older than them by the output latency (about 2048 samples, 46 ms, with the default device; the web's audio
+  worklet queue is of the same order). So the mouth can run AHEAD of the sound by that latency less the display's own delay,
+  and `smoothing` and the 32 ms window add a little lag back. If it looks early, raise `smoothing`; there is no field to delay
+  it. Use mode `track` when the mouth has to match the sound exactly.
+- **When the mixer stops.** Audio that is paused (`Audio::set_paused`), a stuck callback or a lost or changed output device stop
+  new samples from arriving while the game keeps running. A tap that gets nothing new for 100 ms counts as silence: `playing`
+  turns false and the mouth goes to rest, instead of holding the last vowel.
 - **Not deterministic.** What a step reads depends on when the audio device mixed its last block, so two runs differ and a
   replay does not show the same mouth. Keep game rules, scripts and recorded checks off a live mouth; use mode `track` for a
   scene that must look the same every run. A headless run (tests, the CLI) mixes on the engine clock, so there it repeats.
 - **The voice, not the mix.** The tap takes the voice after its own volume, fades and occlusion and before its pan, bus and
   master volume: a quiet music bus or a muted master does not shut the mouth; a voice faded to 0 does.
-- **Limits.** At most 16 voices are tapped at once (one per live `LipSync` that hears a voice); one more logs a warning and keeps
+- **Limits.** At most 16 voices are tapped at once (two `LipSync`s on the same `source` share one tap); one more voice logs a warning and keeps
   its mouth at rest until a tapped voice ends. The microphone is not an input. If the audio fails to start there is nothing to
   hear and the mouth stays at rest. It works wherever the mixer runs: every platform, the web and headless runs included.
 
@@ -361,6 +367,7 @@ texture or its sheet is reloaded while the voice speaks, the grid and the frames
 | Field | Meaning |
 |---|---|
 | `lookAt` | The entity the eyes look at. Empty: `lookPoint` when `lookAtPoint` is on. |
+| `lookOrigin` | The entity the look is measured from for the morph targets and `Puppet2D`: the head, or any entity that turns with the face. Empty: the entity of the `Face`. |
 | `lookPoint` | A world point to look at when `lookAt` is empty and `lookAtPoint` is on (any point, the world origin too). |
 | `lookAtPoint` | Look at `lookPoint` when `lookAt` is empty. Off (default): with no `lookAt` the eyes look straight ahead. |
 | `lookWeight` | 0 to 1: how far the eyes follow (0 = straight ahead). |
@@ -392,7 +399,10 @@ lids stay as the mood and the animation hold them. A `Puppet2D` multiplies `eyeO
 
 **The look.** The target is the position of `lookAt`, else `lookPoint` when `lookAtPoint` is on, else straight ahead. A destroyed
 `lookAt`, a point that is not a number and a target at the very position of the face are no target: the eyes return to straight ahead.
-The direction is measured in the frame of the entity, so a face turned with its entity looks the right way.
+The direction is measured from the origin and in the frame of the entity of the `Face`, or of `lookOrigin` when it names one, so a face
+turned with its entity looks the right way. Put the `Face` on the head entity, or set `lookOrigin` to it: with the `Face` on a
+character's root (the feet), a target at eye height is always above the origin and the morphs and the `Puppet2D` always look up.
+The eye bones of a skeleton aim from their own place and need neither.
 
 - 3D (an entity with `MorphWeights` or an `Animator` with a skeleton): the entity's +Z is straight ahead and +X is the character's left. The
   yaw is the angle of the target around +Y, the pitch above the horizon; each is clamped by `lookYawLimit` and `lookPitchLimit`
@@ -404,7 +414,8 @@ The direction is measured in the frame of the entity, so a face turned with its 
   character facing the viewer: a target on the entity's +x (the character's left) is a negative `lookX`, one on its -x a positive one.
   `lookX` and `headTurn` agree, so the head turns to the side the eyes look at.
 - `lookWeight` scales it (0 = straight ahead). `lookX` and `lookY` follow with a time constant of 0.05 seconds, so the eyes do
-  not jump when the target does. A mood's own `lookX` and `lookY` add to it.
+  not jump when the target does. A mood's own `lookX` and `lookY` add to it for the morph targets and the `Puppet2D`; with eye
+  bones the bones follow the target only, and a mood's `lookX` and `lookY` are not applied to them.
 - Morph targets: `lookRight` and `lookUp` get the positive part, `lookLeft` and `lookDown` the negative one. A skeleton with
   eye bones (role `eye` with side `l` and `r`, as `rig.create` makes them; else nodes named `eye_l` and `eye_r`) turns the bones instead, with `solve_look_at`
   inside the same limits and `lookWeight`, at most 720 degrees a second, after IK3D and before the spring bones; the look
@@ -439,7 +450,12 @@ The order of one step is the animator (clips), `LipSync`, `Face`, `Puppet2D`. A 
 each one gives back what it wrote before the one that follows it starts: before `LipSync` runs, `Face` puts back the value a
 field had when `Face` found it (the clip's or the script's, with `LipSync`'s on top), unless a clip or a script wrote the
 field again since, in which case that is the new value. So a value the game sets by script stays the game's, and nothing piles up
-step after step. If the `Face` component is removed, the fields keep its last values until a clip or a script writes them.
+step after step. When the `Face` component is removed from an entity that stays (the running engine, `World::on_component_removed`), it
+gives back what it wrote the same way: a half-closed blink opens again. The same holds for a removed `LipSync`: the mouth values go
+back to what they were and a sprite's animator is given back. Nothing is given back when the whole entity is destroyed, and a world
+that runs without the engine's registration (a bare `World`) keeps the last values until a clip or a script writes them. The
+3D eye bones are not given back: the next animation pose rewrites them. A copied `Face` starts with fresh state, so two copies draw
+their own blink times.
 
 ## Puppet2D parameters
 

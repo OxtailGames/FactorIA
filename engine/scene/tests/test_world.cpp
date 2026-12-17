@@ -186,6 +186,33 @@ TEST_CASE("world: deferred destroy takes children along and notifies observers")
     CHECK(destroyed.size() == 3);
 }
 
+TEST_CASE(
+    "world: on_component_removed runs before remove(), with the component intact, for that type and that entity only") {
+    World w;
+    Entity a = w.create("a"), b = w.create("b");
+    w.add<Sprite>(a);
+    w.add<Sprite>(b).texture = "t.png";
+    w.add<Camera>(b);
+    std::vector<std::string> seen;
+    const int obs = w.on_component_removed(World::type_of<Sprite>(), [&](Entity e) {
+        const Sprite* s = w.get<Sprite>(e);
+        CHECK(s != nullptr);  // still there
+        seen.push_back(w.id_of(e) + ":" + (s ? s->texture : std::string()));
+    });
+    w.remove<Camera>(b);  // another type: not called
+    w.remove<Sprite>(b);
+    CHECK(w.get<Sprite>(b) == nullptr);
+    w.remove<Sprite>(b);  // already gone: not called
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0] == w.id_of(b) + ":t.png");
+    w.destroy_immediate(a);  // a destroyed entity is not a removal
+    CHECK(seen.size() == 1);
+    w.remove_observer(obs);
+    w.add<Sprite>(b);
+    w.remove<Sprite>(b);
+    CHECK(seen.size() == 1);
+}
+
 TEST_CASE("world: destroy() hides the entity from lookups and frees its id immediately") {
     World w;
     Entity gem = w.create("Gem", "gem_1");

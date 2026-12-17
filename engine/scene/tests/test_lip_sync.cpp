@@ -133,6 +133,17 @@ TEST_CASE("lip sync: weights by index with no names are not renamed, and nothing
     CHECK(std::as_const(m.weights)[1] == doctest::Approx(0.4f));
 }
 
+TEST_CASE("lip sync: a MorphWeights with no names and no weights is not renamed either (the model's own order)") {
+    Rig r;
+    MorphWeights& m =
+        r.world.add<MorphWeights>(r.e);  // an ARKit .glb with MorphWeights{}: names and weights both empty
+    r.add_lip().playing = true;
+    r.step();
+    r.until(0.5);
+    CHECK(m.names.empty());  // no viseme_<x> names pushed in front of the model's own targets
+    CHECK(m.weights.size() == 0);
+}
+
 TEST_CASE("lip sync: a changed names list builds the map again and keeps the new name") {
     Rig r;
     MorphWeights& m = r.add_morph({"other"});
@@ -290,6 +301,48 @@ TEST_CASE("lip sync: sprite frames map with the fallback chain, and the sprite i
     CHECK(a.lastFrame == 1);
     CHECK(a.columns == 4);
     CHECK(a.clip.empty());
+}
+
+TEST_CASE(
+    "lip sync: release_lip_sync (a LipSync removed in mid-word) gives back the mouth, the sprite and the activity") {
+    {
+        Rig r;
+        Puppet2D& p = r.world.add<Puppet2D>(r.e);
+        p.mouthSmile = 0.2f;
+        r.add_lip().playing = true;
+        r.step();
+        r.until(0.5);
+        REQUIRE(p.mouthOpen > 0.3f);
+        release_lip_sync(r.world, r.e);
+        CHECK(p.mouthOpen == 0.0f);
+        CHECK(p.mouthSmile == doctest::Approx(0.2f));
+        CHECK(r.lip().viseme == "sil");
+        CHECK(r.lip().activity == 0.0f);
+        release_lip_sync(r.world, r.e);  // twice: nothing more to give back
+        CHECK(p.mouthOpen == 0.0f);
+    }
+    {
+        Rig r;
+        r.world.add<Sprite>(r.e).texture = "face.png";
+        SpriteAnimator& a = r.world.add<SpriteAnimator>(r.e);
+        a.columns = 4;
+        a.rows = 1;
+        a.firstFrame = 0;
+        a.lastFrame = 1;
+        a.fps = 8.0f;
+        a.playing = true;
+        LipSync& l = r.add_lip();
+        l.frames = Json::parse(R"({"sil":0,"aa":1,"U":2})");
+        l.playing = true;
+        r.step();
+        r.until(0.5);
+        r.step();
+        REQUIRE_FALSE(a.playing);  // the LipSync took the animator
+        release_lip_sync(r.world, r.e);
+        CHECK(a.playing);
+        CHECK(a.lastFrame == 1);
+        CHECK(a.columns == 4);
+    }
 }
 
 TEST_CASE("lip sync: sprite frames from the sheet's viseme_<x> clips") {

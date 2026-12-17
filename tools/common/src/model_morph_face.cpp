@@ -156,8 +156,9 @@ Vec3 rotate(Vec3 v, Vec3 k, float angle) {
     return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0f - c));
 }
 
-// The words of a part name ("eye_L", "EyeBall", "left-eye" -> eye, l / eye, ball / left, eye): lowercase, split at non-alphanumerics and
-// at lowercase->Uppercase (the way model.face reads part names, so `clip`, `machine` or `headphones` are not a lip, a chin or a head).
+// The words of a part name ("eye_L", "EyeBall", "left-eye", "head1" -> eye, l / eye, ball / left, eye / head): lowercase, split at
+// non-alphanumerics (a digit is a separator too: Blender numbers its copies) and at lowercase->Uppercase (the way model.face reads
+// part names, so `clip`, `machine` or `headphones` are not a lip, a chin or a head).
 bool has_word(const std::string& name, std::initializer_list<const char*> words) {
     std::vector<std::string> parts;
     std::string cur;
@@ -167,7 +168,7 @@ bool has_word(const std::string& name, std::initializer_list<const char*> words)
     };
     for (std::size_t i = 0; i < name.size(); ++i) {
         const unsigned char ch = static_cast<unsigned char>(name[i]);
-        if (!std::isalnum(ch)) {
+        if (!std::isalpha(ch)) {
             flush();
             continue;
         }
@@ -217,10 +218,10 @@ std::vector<char> head_mask(const Ctx& c) {
     std::vector<char> m(c.n, 0);
     bool any = false;
     for (const MeshSubmesh& sm : c.base.data.submeshes) {
-        if (!has_word(sm.part,
-                      {"head",  "face",    "skull",    "jaw",   "chin",   "mandible", "mouth",    "lip",   "lips",
-                       "tooth", "teeth",   "tongue",   "brow",  "brows",  "eyebrow",  "eyebrows", "nose",  "eye",
-                       "eyes",  "eyeball", "eyeballs", "pupil", "pupils", "iris",     "cheek",    "cheeks"}))
+        if (!has_word(sm.part, {"head",  "face",   "skull",  "jaw",     "chin",     "mandible", "mouth",   "lip",
+                                "lips",  "tooth",  "teeth",  "tongue",  "brow",     "brows",    "eyebrow", "eyebrows",
+                                "nose",  "eye",    "eyes",   "eyeball", "eyeballs", "pupil",    "pupils",  "iris",
+                                "cheek", "cheeks", "eyelid", "eyelids", "eyelash",  "eyelashes"}))
             continue;
         any = true;
         const std::size_t end = std::min<std::size_t>(c.base.data.indices.size(), std::size_t(sm.start) + sm.count);
@@ -508,10 +509,11 @@ Result<MeshMorphTarget> face_morph_make(const ModelMorphGeneratorInput& in) {
     double strength = 1.0;
     if (from.contains("strength")) {
         if (!from["strength"].is_number() || !std::isfinite(from["strength"].get<double>()) ||
-            from["strength"].get<double>() < 0.0 || from["strength"].get<double>() > 4.0)
-            return make_error("/from/strength: strength must be a number from 0 to 4, got " +
+            from["strength"].get<double>() <= 0.0 || from["strength"].get<double>() > 4.0)
+            return make_error("/from/strength: strength must be a number greater than 0 and at most 4, got " +
                                   describe_json_value(from["strength"]),
-                              "1 is the natural size of the shape; 0.5 is half of it.");
+                              "1 is the natural size of the shape; 0.5 is half of it (0 would move nothing: leave the "
+                              "shape out instead).");
         strength = from["strength"].get<double>();
     }
     Falloff mode = Falloff::smooth;

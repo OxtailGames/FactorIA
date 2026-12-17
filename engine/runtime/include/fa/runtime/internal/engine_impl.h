@@ -188,7 +188,11 @@ struct Engine::Impl {
         std::string error;
     };
     std::map<std::string, MoodsEntry> moodDocs;
+    std::string lastMoodsPath;  // the path asked last, and its entry (nodes of a std::map keep their address):
+    const MoodsEntry* lastMoodsEntry =
+        nullptr;  // one string compare per step instead of a lookup; moodDocs.clear() resets it
     FaceHooks faceHooks;
+    std::vector<int> removalObservers;  // World::on_component_removed ids (LipSync, Face), made in init
     // LipSync mode live (lip_sync_live.cpp): per LipSync entity, the voice of its `source` that is tapped and the analyzer of
     // its samples (made once, so a step allocates nothing). An entry its LipSync did not ask for in a step (gone, inactive, back
     // to mode track) gives its tap back and goes.
@@ -199,6 +203,9 @@ struct Engine::Impl {
         VisemeBands prev;  // the window of the step before (for VisemeBands::rise)
         bool havePrev = false, warnedFull = false;
         std::uint64_t seen = 0;  // the liveLipSyncStep that last asked
+        std::uint64_t mixed =
+            0;               // the tap's count of mixed samples at the last read (it stands still while the mixer does)
+        int staleSteps = 0;  // steps in a row that count did not move
     };
     std::map<std::uint64_t, LiveLipSync> liveLipSync;  // by Entity::bits()
     std::uint64_t liveLipSyncStep = 0;

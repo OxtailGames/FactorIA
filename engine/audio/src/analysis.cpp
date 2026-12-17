@@ -178,7 +178,7 @@ Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::st
         return decode_audio_impl(encoded, extension, maxSeconds, mono);
     } catch (const std::bad_alloc&) {
         return make_error("the audio file is too long to decode into memory",
-                          "Cut the clip into shorter pieces, or pass `maxSeconds` to read only its start.");
+                          "Cut the clip into shorter parts and run it on each part.");
     }
 }
 

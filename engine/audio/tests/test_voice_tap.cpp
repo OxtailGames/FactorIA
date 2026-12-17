@@ -100,7 +100,8 @@ TEST_CASE("voice tap ring: the reader gets the newest samples, oldest first, acr
     for (int i = 2; i < 6; ++i) CHECK(out[std::size_t(i)] == 0.0f);
 }
 
-TEST_CASE("voice tap ring: a new owner hides every sample of the one before, and a copy the writer overwrote is refused") {
+TEST_CASE(
+    "voice tap ring: a new owner hides every sample of the one before, and a copy the writer overwrote is refused") {
     auto tap = std::make_unique<VoiceTap>();
     std::vector<float> out(kVoiceTapFrames);
     std::uint32_t next = 0;
@@ -140,8 +141,10 @@ TEST_CASE("voice tap ring: a writer and a reader thread; every copy the reader a
         while (!done.load(std::memory_order_acquire)) {
             const std::size_t k = tap->read(3, out.data(), out.size());
             if (k == 0) continue;
-            if (consecutive(out, k)) accepted.fetch_add(1, std::memory_order_relaxed);
-            else torn.fetch_add(1, std::memory_order_relaxed);
+            if (consecutive(out, k))
+                accepted.fetch_add(1, std::memory_order_relaxed);
+            else
+                torn.fetch_add(1, std::memory_order_relaxed);
         }
     });
     while (!readerUp.load(std::memory_order_acquire)) std::this_thread::yield();
@@ -151,6 +154,7 @@ TEST_CASE("voice tap ring: a writer and a reader thread; every copy the reader a
     reader.join();
 
     CHECK(torn.load() == 0);
+    CHECK(accepted.load() > 0);  // a reader that never got a copy would prove nothing
     std::vector<float> out(2048);
     REQUIRE(tap->read(3, out.data(), out.size()) == 2048);  // with the writer stopped a read always succeeds
     CHECK(consecutive(out, 2048));
@@ -158,7 +162,8 @@ TEST_CASE("voice tap ring: a writer and a reader thread; every copy the reader a
     MESSAGE("copies accepted while writing: " << accepted.load());
 }
 
-TEST_CASE("voice tap: a tapped voice hands the game its samples after its volume and before its bus, about one block late") {
+TEST_CASE(
+    "voice tap: a tapped voice hands the game its samples after its volume and before its bus, about one block late") {
     Fixture fx;
     AudioTestAccess::use_manual_device(fx.audio, 48000);
     const VoiceId v = fx.audio.play("sounds/sine.wav", looped(0.5f));  // a 440 Hz sine at 0.5
@@ -202,7 +207,33 @@ TEST_CASE("voice tap: a tapped voice hands the game its samples after its volume
     CHECK(fx.audio.read_voice_tap(0, out.data(), 2048, rate) == 0);
 }
 
-TEST_CASE("voice tap: the mixer allocates nothing for its taps, and a voice that ends or is stopped gives its tap back") {
+TEST_CASE("voice tap: the count of mixed samples moves only when the mixer runs, so a reader can tell old samples") {
+    Fixture fx;
+    AudioTestAccess::use_manual_device(fx.audio, 48000);
+    const VoiceId v = fx.audio.play("sounds/sine.wav", looped(0.5f));
+    REQUIRE(v != 0);
+    REQUIRE(fx.audio.set_voice_tap(v, true));
+    std::vector<float> out(512);
+    int rate = 0;
+    std::uint64_t mixed = 99;
+    CHECK(fx.audio.read_voice_tap(v, out.data(), out.size(), rate, &mixed) == 0);  // nothing mixed yet
+    CHECK(mixed == 99);                                                            // untouched when nothing is returned
+    render(fx.audio, 1);
+    REQUIRE(fx.audio.read_voice_tap(v, out.data(), out.size(), rate, &mixed) == out.size());
+    CHECK(mixed == std::uint64_t(kBlock));
+    render(fx.audio, 2);
+    REQUIRE(fx.audio.read_voice_tap(v, out.data(), out.size(), rate, &mixed) == out.size());
+    CHECK(mixed == std::uint64_t(3 * kBlock));
+    // The mixer stops (a paused audio, a stuck callback): the same samples come back and the count stands still.
+    fx.audio.set_paused(true);
+    render(fx.audio, 4);
+    std::uint64_t again = 0;
+    REQUIRE(fx.audio.read_voice_tap(v, out.data(), out.size(), rate, &again) == out.size());
+    CHECK(again == mixed);
+}
+
+TEST_CASE(
+    "voice tap: the mixer allocates nothing for its taps, and a voice that ends or is stopped gives its tap back") {
     Fixture fx;
     write_sine_wav(fx.dir / "sounds/short.wav", 0.05);
     REQUIRE(fx.audio.load("sounds/short.wav"));

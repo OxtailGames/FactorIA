@@ -3518,6 +3518,17 @@ void morph_set_weight(MorphWeights& m, std::string_view name, float w) {
     if (m.weights.size() <= std::size_t(i)) m.weights.resize(std::size_t(i) + 1, 0.0f);
     m.weights.set(std::size_t(i), w);
 }
+std::uint64_t morph_names_hash(const MorphWeights& m) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&](unsigned char c) { h = (h ^ c) * 1099511628211ull; };
+    if (!m.names.is_array()) return h;
+    for (const Json& n : m.names) {
+        if (n.is_string())
+            for (unsigned char c : n.get_ref<const std::string&>()) mix(c);
+        mix(0);  // the end of a name
+    }
+    return h ^ std::uint64_t(m.names.size());
+}
 int morph_index(const MorphWeights& m, std::string_view name) {
     if (!m.names.is_array()) return -1;
     for (std::size_t i = 0; i < m.names.size(); ++i)
@@ -3613,6 +3624,13 @@ static void register_face_components(TypeRegistry& r) {
                "Id of the entity the eyes look at (a head or a camera, say). Empty = look at `lookPoint` when "
                "`lookAtPoint` is "
                "true, else straight ahead.")
+        .field("lookOrigin", &Face::lookOrigin,
+               "Id of the entity the look is measured from for the morph targets and the Puppet2D: the head, an eye or "
+               "any "
+               "entity that turns with the face. Empty = this entity. A Face on a character's root (its feet) with no "
+               "`lookOrigin` sees a target at eye height as always 'up'; point this at the head. The eye bones of a "
+               "skeleton "
+               "aim from their own place and ignore it.")
         .field("lookPoint", &Face::lookPoint,
                "A world point [x, y, z] to look at when `lookAt` is empty and `lookAtPoint` is true. Any point, the "
                "world origin included.")

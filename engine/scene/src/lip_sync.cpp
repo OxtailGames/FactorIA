@@ -92,19 +92,6 @@ void release_all(World& world, Entity e, LipSyncRuntime& rt) {
     rt.kind = kNone;
 }
 
-// A hash of the names (what the morph map was built from): a changed list rebuilds the map, and a step compares one number.
-std::uint64_t names_hash(const Json& names) {
-    std::uint64_t h = 1469598103934665603ull;
-    auto mix = [&](unsigned char c) { h = (h ^ c) * 1099511628211ull; };
-    if (!names.is_array()) return h;
-    for (const Json& n : names) {
-        if (n.is_string())
-            for (unsigned char c : n.get_ref<const std::string&>()) mix(c);
-        mix(0);  // the end of a name (also an entry that is not a string)
-    }
-    return h ^ std::uint64_t(names.size());
-}
-
 std::vector<std::string> names_of(const Json& names) {
     std::vector<std::string> out;
     if (!names.is_array()) return out;
@@ -123,7 +110,7 @@ void build_morph_map(LipSyncRuntime& rt, MorphWeights& m) {
     if (rt.mode == 0)
         for (const auto& l : rt.channelTargets)
             if (!l.empty()) rt.mode = 2;
-    rt.namesHash = names_hash(m.names);
+    rt.namesHash = morph_names_hash(m);
     rt.mapped = true;
 }
 
@@ -204,6 +191,17 @@ void build_frames(World& world, Entity e, LipSync& lip, LipSyncRuntime& rt,
 }
 
 }  // namespace
+
+void release_lip_sync(World& world, Entity e) {
+    LipSync* lip = world.get<LipSync>(e);
+    if (!lip) return;
+    LipSyncRuntime& rt = lip->rt;
+    release_all(world, e, rt);
+    rt.engaged = false;
+    rt.presence = 0.0f;
+    lip->viseme = "sil";
+    lip->activity = 0.0f;
+}
 
 void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
     const float step = std::isfinite(dt) && dt > 0.0f ? dt : 0.0f;
@@ -373,20 +371,23 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         // ---- Write.
         if (kind == kMorph) {
             MorphWeights& m = *world.get<MorphWeights>(e);
-            if (rt.kind != kMorph || !rt.mapped || rt.namesHash != names_hash(m.names)) {
+            if (rt.kind != kMorph || !rt.mapped || rt.namesHash != morph_names_hash(m)) {
                 release_morph(rt, rt.kind == kMorph ? &m : nullptr);
                 build_morph_map(rt, m);
                 if (rt.mode == 0) {
-                    const bool unnamed = m.names.is_array() && m.names.empty() && m.weights.size() > 0;
-                    if (unnamed) {  // weights by index and no names: adding names would turn weights[0] into viseme_sil
+                    // No names (with weights or without: the model's own order, as the renderer reads it while `names` is empty):
+                    // adding names would turn the model's first targets into viseme_sil... and hide the others from the renderer.
+                    const bool unnamed = m.names.is_array() && m.names.empty();
+                    if (unnamed) {
                         if (!rt.warnedNames) {
                             rt.warnedNames = true;
-                            FA_WARN("scene",
-                                    "entity '{}': LipSync cannot find the mouth targets: MorphWeights has weights but "
-                                    "no names. List the "
-                                    "mouth targets of the model in MorphWeights.names (viseme_aa..., or jawOpen, "
-                                    "mouthSmile...).",
-                                    id());
+                            FA_WARN(
+                                "scene",
+                                "entity '{}': LipSync cannot find the mouth targets: MorphWeights has no names (the "
+                                "model's own order). List the "
+                                "mouth targets of the model in MorphWeights.names (viseme_aa..., or jawOpen, "
+                                "mouthSmile...).",
+                                id());
                         }
                     } else {  // a face that lists no mouth targets: the engine's own viseme_<x> names are added (and saved with the scene)
                         for (int v = 0; v < kVisemeCount; ++v) {

@@ -590,9 +590,9 @@ TEST_CASE("LipSync and Face: registered with their defaults and docs") {
     for (const FieldInfo& f : face->fields) faceFields.insert(f.name);
     CHECK(lipFields == std::set<std::string>{"visemes", "source", "mode", "target", "weight", "smoothing", "frames",
                                              "playing", "time", "viseme", "activity"});
-    CHECK(faceFields == std::set<std::string>{"lookAt", "lookPoint", "lookAtPoint", "lookWeight", "lookYawLimit",
-                                              "lookPitchLimit", "blink", "blinkInterval", "blinkDuration", "mood",
-                                              "moodWeight", "moodBlend", "moods"});
+    CHECK(faceFields == std::set<std::string>{"lookAt", "lookOrigin", "lookPoint", "lookAtPoint", "lookWeight",
+                                              "lookYawLimit", "lookPitchLimit", "blink", "blinkInterval",
+                                              "blinkDuration", "mood", "moodWeight", "moodBlend", "moods"});
 
     const LipSync l;
     const Json lj = object_to_json(*lip, &l, true, true);

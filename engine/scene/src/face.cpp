@@ -73,7 +73,7 @@ void build_morph_map(FaceRuntime& rt, const MorphWeights& m) {
         rt.neg[std::size_t(c)] = map.channelNegative[std::size_t(c)];
     }
     rt.morphSlots.assign(m.names.is_array() ? m.names.size() : 0, {});
-    rt.namesSeen = m.names;
+    rt.namesHash = morph_names_hash(m);
     rt.mapped = true;
 }
 
@@ -168,11 +168,12 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
     std::shared_ptr<const MoodsDoc> doc;
     if (!f.moods.empty()) {
         std::string error;
+        const bool said = rt.moodPath == f.moods;  // this path's problem was logged: no text is needed again
         if (hooks.moods)
-            doc = hooks.moods(f.moods, error);
+            doc = hooks.moods(f.moods, said ? nullptr : &error);
         else
             error = "the engine has no way to read moods documents here";
-        if (!doc && rt.moodPath != f.moods) {
+        if (!doc && !said) {
             rt.moodPath = f.moods;
             FA_WARN(
                 "scene",
@@ -228,7 +229,10 @@ void step_look(const World& world, Entity e, const Face& f, FaceRuntime& rt, flo
     rt.eyeTarget = target;
     if (has) {
         const Limits lim = limits_of(f);
-        const Vec3 d = world.world_matrix(e).inverse().transform_point(target);
+        Entity origin = e;  // the look is measured from the head when the Face names one
+        if (f.lookOrigin != kNullEntity && world.alive(f.lookOrigin) && !world.pending_destroy(f.lookOrigin))
+            origin = f.lookOrigin;
+        const Vec3 d = world.world_matrix(origin).inverse().transform_point(target);
         float yaw = 0.0f, pitch = 0.0f;
         bool ok = std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z);
         if (ok && threeD) {
@@ -282,24 +286,30 @@ void describe_nothing(World& world, Entity e, FaceRuntime& rt, bool hasMorph, bo
 
 }  // namespace
 
-void face_begin_step(World& world) {
-    world.each<Face>([&](Entity e, Face& f) {
-        FaceRuntime& rt = f.rt;
-        if (MorphWeights* m = world.get<MorphWeights>(e)) {
-            for (std::size_t i = 0; i < rt.morphSlots.size(); ++i) {
-                Slot& s = rt.morphSlots[i];
-                if (!s.active) continue;
-                if (i < m->weights.size() && std::as_const(m->weights)[i] == s.written) m->weights.set(i, s.pre);
-                s.active = false;
-            }
-        } else {
-            for (Slot& s : rt.morphSlots) s.active = false;
+namespace {
+void give_back_all(World& world, Entity e, FaceRuntime& rt) {
+    if (MorphWeights* m = world.get<MorphWeights>(e)) {
+        for (std::size_t i = 0; i < rt.morphSlots.size(); ++i) {
+            Slot& s = rt.morphSlots[i];
+            if (!s.active) continue;
+            if (i < m->weights.size() && std::as_const(m->weights)[i] == s.written) m->weights.set(i, s.pre);
+            s.active = false;
         }
-        Puppet2D* p = world.get<Puppet2D>(e);
-        float dummy = 0.0f;
-        for (int i = 0; i < kPuppetFields; ++i)
-            give_back(rt.puppetSlots[std::size_t(i)], p ? puppet_field(*p, i) : dummy);
-    });
+    } else {
+        for (Slot& s : rt.morphSlots) s.active = false;
+    }
+    Puppet2D* p = world.get<Puppet2D>(e);
+    float dummy = 0.0f;
+    for (int i = 0; i < kPuppetFields; ++i) give_back(rt.puppetSlots[std::size_t(i)], p ? puppet_field(*p, i) : dummy);
+}
+}  // namespace
+
+void face_begin_step(World& world) {
+    world.each<Face>([&](Entity e, Face& f) { give_back_all(world, e, f.rt); });
+}
+
+void release_face(World& world, Entity e) {
+    if (Face* f = world.get<Face>(e)) give_back_all(world, e, f->rt);
 }
 
 void update_face(World& world, float dt, const FaceHooks& hooks) {
@@ -318,7 +328,12 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
         step_mood(world, e, f, rt, step, hooks);
         step_blink(world, f, rt);
         // 3D = a morphed mesh or a skinned model; an Animator of 2D clips (no `model`, no skeleton) is on the puppet's root
-        step_look(world, e, f, rt, step, morph != nullptr || (animator != nullptr && animator->rt.skeleton != nullptr));
+        // (an Animator with a glTF `model`, or with a MeshRenderer to take it from, is 3D before its skeleton has loaded: the look
+        // does not jump when the skeleton arrives)
+        const bool threeD =
+            morph != nullptr || (animator != nullptr && (animator->rt.skeleton != nullptr || !animator->model.empty() ||
+                                                         world.get<MeshRenderer>(e) != nullptr));
+        step_look(world, e, f, rt, step, threeD);
         rt.started = true;
 
         // ---- The channels this step asks for, each in its own range.
@@ -351,9 +366,7 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
         bool drives = rt.eyesDriven;
         // ---- Morph targets.
         if (morph) {
-            if (!rt.mapped || rt.namesSeen != morph->names) {
-                build_morph_map(rt, *morph);
-            }
+            if (!rt.mapped || rt.namesHash != morph_names_hash(*morph)) build_morph_map(rt, *morph);
             const std::size_t n = rt.morphSlots.size();
             drives = drives || morph_has_targets(rt, !rt.eyesDriven);
             if (n > 0) {

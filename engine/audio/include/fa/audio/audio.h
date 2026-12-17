@@ -292,10 +292,15 @@ public:
     // The newest samples of a tapped voice, oldest first: copies min(n, kMaxVoiceTapRead, what the tap has) of them into `out`
     // and sets `sampleRate` to their rate (the output device's). Returns how many it copied: fewer than `n` while the tap is
     // new, 0 when the voice is not tapped, plays no more, or no block was mixed since the tap was set (the samples of whatever
-    // voice had the tap before are never returned). The samples are those of the last block mixed, so they are behind what is
-    // heard by about one device block. Never waits for the audio thread; returns 0 with no audio at all.
+    // voice had the tap before are never returned). The samples are the last block the mixer made, which still waits in the device's
+    // buffer: what is heard right now is older than them by the output latency (about 2048 samples, ~46 ms, with the sokol
+    // device; the web's worklet queue), so a mouth that follows them can run AHEAD of the sound by that latency less the display's.
+    // `mixedSamples`, when given and the call returns samples, is how many samples the mixer has written to this tap since it was
+    // set: it stays the same while the mixer does not run (paused, a stuck callback, a lost device), so a reader that sees it stand
+    // still knows that the samples are old. Never waits for the audio thread; returns 0 with no audio at all.
     static constexpr std::size_t kMaxVoiceTapRead = 2048;
-    std::size_t read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate) const;
+    std::size_t read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate,
+                               std::uint64_t* mixedSamples = nullptr) const;
     // The voice the AudioSource of `e` plays now (0: none, or not an entity update() has seen with an AudioSource).
     VoiceId source_voice(const World& world, Entity e) const;
     // The voices that play now, oldest first: [{id, path, bus, volume, pitch, pan, loop, music, source}]. `volume` is the voice's

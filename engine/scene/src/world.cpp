@@ -115,6 +115,12 @@ struct World::Impl {
     std::uint64_t autoId = 1;
     std::vector<Entity> pending;
     std::vector<std::pair<int, EntityCallback>> observers;
+    struct RemovalObserver {
+        int id;
+        TypeId type;
+        EntityCallback cb;
+    };
+    std::vector<RemovalObserver> removalObservers;
     int nextObserver = 1;
     bool flushing = false;
 
@@ -241,6 +247,7 @@ World::World()
 
 World::~World() {
     impl_->observers.clear();  // don't call observers while the world is torn down
+    impl_->removalObservers.clear();
     for (auto& p : impl_->pools)
         if (p) p->clear();
 }
@@ -541,8 +548,16 @@ void World::remove(Entity e, const TypeInfo& type) {
         FA_WARN("scene", "{} cannot be removed from an entity (every entity has one)", type.name);
         return;
     }
-    if (ComponentPool* p = type.id < impl_->pools.size() ? impl_->pools[type.id].get() : nullptr)
+    if (ComponentPool* p = type.id < impl_->pools.size() ? impl_->pools[type.id].get() : nullptr) {
+        if (p->has(e) && !impl_->removalObservers.empty()) {
+            std::vector<EntityCallback> observers;  // a copy: a callback may register or drop observers
+            for (const auto& o : impl_->removalObservers)
+                if (o.type == type.id) observers.push_back(o.cb);
+            for (auto& cb : observers)
+                if (cb) cb(e);
+        }
         if (p->remove(e)) bump_revision(e);
+    }
 }
 
 std::vector<const TypeInfo*> World::components_of(Entity e) const {
@@ -883,6 +898,12 @@ int World::on_destroy(EntityCallback cb) {
     return id;
 }
 
+int World::on_component_removed(const TypeInfo& type, EntityCallback cb) {
+    const int id = impl_->nextObserver++;
+    impl_->removalObservers.push_back({id, type.id, std::move(cb)});
+    return id;
+}
+
 int World::on_origin_shifted(OriginCallback cb) {
     const int id = nextOriginObserver_++;
     originObservers_.emplace_back(id, std::move(cb));
@@ -898,6 +919,8 @@ void World::remove_origin_observer(int id) {
 void World::remove_observer(int id) {
     auto& o = impl_->observers;
     o.erase(std::remove_if(o.begin(), o.end(), [&](auto& p) { return p.first == id; }), o.end());
+    auto& r = impl_->removalObservers;
+    r.erase(std::remove_if(r.begin(), r.end(), [&](const auto& p) { return p.id == id; }), r.end());
 }
 
 }  // namespace fa
