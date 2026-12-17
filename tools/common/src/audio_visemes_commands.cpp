@@ -17,7 +17,8 @@ namespace fa {
 
 namespace {
 
-constexpr double kMaxClipSeconds = 7200.0;  // 2 hours decoded (about 1.3 GB of stereo floats at 44.1 kHz): longer is split
+constexpr double kMaxClipSeconds =
+    7200.0;  // 2 hours decoded (about 1.3 GB of mono floats at 44.1 kHz): longer is split
 
 std::string default_out(const std::string& clip) {
     const std::string ext = fs::extension(clip);
@@ -36,10 +37,17 @@ Json visemes_command(const std::string& projectDir, const Json& args) {
     const std::string language = tooling_detail::arg_string(args, "language", false);
     const bool overwrite = tooling_detail::arg_bool(args, "overwrite", false);
     const bool dryRun = tooling_detail::arg_bool(args, "dryRun", false);
+    if (language.size() > 32)
+        throw CommandError(
+            "invalid_argument",
+            std::format("audio.visemes /language: '{}...' is {} characters long; a language code has at most 32.",
+                        language.substr(0, 16), language.size()),
+            "Give a code such as \"en\", \"es\" or \"en-US\".");
 
     if (!tooling_detail::is_audio_file(arg))
-        throw CommandError("invalid_argument", "audio.visemes /path: '" + arg + "' is not a sound file.",
-                           "Give a voice clip: .wav, .ogg, .mp3 or .qoa under the project, e.g. assets/voice/hello.wav.");
+        throw CommandError(
+            "invalid_argument", "audio.visemes /path: '" + arg + "' is not a sound file.",
+            "Give a voice clip: .wav, .ogg, .mp3 or .qoa under the project, e.g. assets/voice/hello.wav.");
     auto norm = fs::normalize_checked(arg);
     if (!norm.ok() || norm->empty())
         throw CommandError("invalid_argument", "audio.visemes /path: '" + arg + "' is outside the project.",
@@ -62,7 +70,8 @@ Json visemes_command(const std::string& projectDir, const Json& args) {
                                default_out(clip) + ".");
     const std::filesystem::path outFile = assets_detail::project_write_file(projectDir, out);
     std::error_code ec;
-    if (!overwrite && std::filesystem::exists(outFile, ec))
+    const bool outExists = std::filesystem::exists(outFile, ec);
+    if (outExists && !overwrite && !dryRun)
         throw CommandError("exists", "audio.visemes: '" + out + "' already exists.",
                            "Pass overwrite: true to replace it, or choose another `out`.");
 
@@ -78,12 +87,14 @@ Json visemes_command(const std::string& projectDir, const Json& args) {
         throw CommandError(file.error().message.find("not found") != std::string::npos ? "not_found" : "failed",
                            file.error().message, hint);
     }
-    auto decoded = decode_audio(file->bytes, fs::extension(file->path), kMaxClipSeconds + 1.0, false);
+    auto decoded = decode_audio(file->bytes, fs::extension(file->path), kMaxClipSeconds + 1.0,
+                                true);  // mono: the analysis mixes down anyway
     if (!decoded) throw CommandError("failed", clip + ": " + decoded.error().message, decoded.error().hint);
     if (double(decoded->frames()) > kMaxClipSeconds * double(std::max(decoded->rate, 1)))
-        throw CommandError("invalid_argument",
-                           std::format("audio.visemes /path: '{}' is longer than {:.0f} s.", clip, kMaxClipSeconds),
-                           "Cut the clip into shorter pieces (one per line of dialogue is best) and make a track for each.");
+        throw CommandError(
+            "invalid_argument",
+            std::format("audio.visemes /path: '{}' is longer than {:.0f} s.", clip, kMaxClipSeconds),
+            "Cut the clip into shorter pieces (one per line of dialogue is best) and make a track for each.");
 
     VisemeAnalysisOptions options;
     options.transcript = transcript;
@@ -93,6 +104,8 @@ Json visemes_command(const std::string& projectDir, const Json& args) {
     auto track = analyze_visemes(*decoded, options, &warnings);
     if (!track)
         throw CommandError("invalid_argument", "audio.visemes /path: " + track.error().message, track.error().hint);
+    if (outExists && !overwrite && dryRun)
+        warnings.push_back("'" + out + "' already exists: writing it needs overwrite: true (or another `out`).");
 
     std::array<bool, kVisemeCount> used{};
     for (const VisemeCue& c : track->cues) used[std::size_t(c.viseme)] = true;
@@ -135,8 +148,9 @@ Json visemes_command(const std::string& projectDir, const Json& args) {
     steps.push_back("Add a LipSync to the entity with the face: {\"visemes\": \"" + out +
                     "\", \"source\": <the entity that plays " + clip + ">} (docs/animation/ANIMATION_FACES.md).");
     if (transcript.empty())
-        steps.push_back("Without a `transcript` the consonants are approximate: pass what is said (and `language`) for a better "
-                        "mouth.");
+        steps.push_back(
+            "Without a `transcript` the consonants are approximate: pass what is said (and `language`) for a better "
+            "mouth.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -152,15 +166,21 @@ void register_audio_visemes_commands(CommandRegistry& registry, const std::strin
     info.description =
         "Analyses the voice clip `path` (.wav, .ogg, .mp3, .qoa) and writes a `*.visemes.json` track (format "
         "factoria.visemes/1: timed visemes sil PP FF TH DD kk CH SS nn RR aa E I O U) next to it, or at `out`. Without "
-        "`transcript` every 10 ms window is classified (vowels and hisses are found, consonants are approximate); with the "
+        "`transcript` every 10 ms window is classified (vowels and hisses are found, consonants are approximate); with "
+        "the "
         "text and its `language` (\"en\", \"es\"; another language reads with Spanish-like rules and warns) the text's "
-        "phonemes are laid on the syllables of the voice. Deterministic: the same clip and text give the same track on one "
+        "phonemes are laid on the syllables of the voice. Deterministic: the same clip and text give the same track on "
+        "one "
         "platform. The track's `audio` is the clip's path. Records a recipe in assets.json (the clip's SHA-256, the "
-        "transcript and the language), so project.validate warns when the clip changed and assets.regenerate makes the track "
+        "transcript and the language), so project.validate warns when the clip changed and assets.regenerate makes the "
+        "track "
         "again. An existing `out` is kept unless `overwrite` is true; `dryRun` analyses and returns the result without "
-        "writing. Returns {path, seconds, cues, visemesUsed, language, warnings, written, nextSteps}. Errors: a file that is "
-        "not a sound, a clip that is missing (with did-you-mean over the project's sounds), a clip over 2 hours or that "
-        "would make more than 100000 cues (split it), a text over 100000 bytes. Details: docs/animation/ANIMATION_FACES.md, "
+        "writing (an existing `out` is then only a warning). Returns "
+        "{path, seconds, cues, visemesUsed, language, warnings, written, nextSteps}. Errors: a file that is "
+        "not a sound, a clip that is missing (with did-you-mean over the project's sounds), a clip over 2 hours or "
+        "that "
+        "would make more than 100000 cues (split it), a text over 100000 bytes. Details: "
+        "docs/animation/ANIMATION_FACES.md, "
         "\"Making a visemes track\". Example: "
         "{\"path\":\"assets/voice/hello.wav\",\"transcript\":\"Hello, nice to meet you.\",\"language\":\"en\"}";
     info.inputSchema = Json::object(
@@ -171,15 +191,18 @@ void register_audio_visemes_commands(CommandRegistry& registry, const std::strin
           Json::object(
               {{"path", Json::object({{"type", "string"},
                                       {"description", "Project-relative voice clip: .wav, .ogg, .mp3 or .qoa."}})},
-               {"transcript", Json::object({{"type", "string"},
-                                            {"description", "What is said, up to 100000 bytes. Lays the text's phonemes on the "
-                                                            "voice. Default: none (the sound alone is classified)."}})},
+               {"transcript",
+                Json::object({{"type", "string"},
+                              {"description", "What is said, up to 100000 bytes. Lays the text's phonemes on the "
+                                              "voice. Default: none (the sound alone is classified)."}})},
                {"language", Json::object({{"type", "string"},
-                                          {"description", "\"en\" or \"es\" (any case, \"en-US\" too): the rules that read the "
-                                                          "transcript. Stored in the track. Default: none."}})},
-               {"out", Json::object({{"type", "string"},
-                                     {"description", "Where to write the track, project-relative, ending in .visemes.json. "
-                                                     "Default: the clip's path with .visemes.json."}})},
+                                          {"description",
+                                           "\"en\" or \"es\" (any case, \"en-US\" too): the rules that read the "
+                                           "transcript. Stored in the track; at most 32 characters. Default: none."}})},
+               {"out",
+                Json::object({{"type", "string"},
+                              {"description", "Where to write the track, project-relative, ending in .visemes.json. "
+                                              "Default: the clip's path with .visemes.json."}})},
                {"overwrite", Json::object({{"type", "boolean"},
                                            {"default", false},
                                            {"description", "Replace `out` when it already exists."}})},

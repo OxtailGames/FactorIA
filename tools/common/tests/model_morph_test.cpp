@@ -329,3 +329,26 @@ TEST_CASE("morphs section: a model.edit keeps it, and parse errors point into /m
           "/morphs/0/defaultWeight");
     CHECK(issues_of(R"([{"name":"a","frm":{}}])")[0].message.find("frm") != std::string::npos);
 }
+
+TEST_CASE(
+    "model.morph.add: an op of `ops` with its own children is refused, and model.edit says when it breaks a morph") {
+    AssetsProject p;
+    put(p, kDoc, kBase);
+    const CommandResult kids =
+        p.call("model.morph.add",
+               {{"path", kDoc},
+                {"name", "bent"},
+                {"from", {{"ops", Json::array({{{"op", "bend"}, {"angle", 40}, {"children", Json::array()}}})}}}});
+    REQUIRE_FALSE(kids.ok);
+    CHECK(error_text(kids).find("children") != std::string::npos);
+
+    p.ok("model.morph.add", {{"path", kDoc}, {"name", "wide"}, {"from", {{"knobs", {{"width", 2}}}}}});
+    // the body no longer reads the knob: the morph moves nothing, and a bake is not asked for, so the edit must say it
+    const Json r = p.ok("model.edit", {{"path", kDoc},
+                                       {"op", "set"},
+                                       {"target", "/nodes/0"},
+                                       {"values", {{"size", Json::array({1, 2, 1})}}},
+                                       {"bake", false}});
+    REQUIRE(r.contains("warnings"));
+    CHECK(r["warnings"][0].get<std::string>().find("morph") != std::string::npos);
+}

@@ -1,6 +1,7 @@
 #include "fa/scene/lip_sync.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 
@@ -77,7 +78,7 @@ void release_sprite(LipSyncRuntime& rt, SpriteAnimator* a) {
     a->time = rt.savedTime;
     a->frame = rt.savedFrame;
     a->playedClip.clear();  // a clip starts over; a numeric animator keeps the frame it had
-    if (a->clip.empty()) a->playedClip = a->clip;
+    rt.sheetSeen = false;
 }
 
 void release_all(World& world, Entity e, LipSyncRuntime& rt) {
@@ -89,6 +90,19 @@ void release_all(World& world, Entity e, LipSyncRuntime& rt) {
     }
     rt.slots.clear();
     rt.kind = kNone;
+}
+
+// A hash of the names (what the morph map was built from): a changed list rebuilds the map, and a step compares one number.
+std::uint64_t names_hash(const Json& names) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&](unsigned char c) { h = (h ^ c) * 1099511628211ull; };
+    if (!names.is_array()) return h;
+    for (const Json& n : names) {
+        if (n.is_string())
+            for (unsigned char c : n.get_ref<const std::string&>()) mix(c);
+        mix(0);  // the end of a name (also an entry that is not a string)
+    }
+    return h ^ std::uint64_t(names.size());
 }
 
 std::vector<std::string> names_of(const Json& names) {
@@ -109,7 +123,7 @@ void build_morph_map(LipSyncRuntime& rt, MorphWeights& m) {
     if (rt.mode == 0)
         for (const auto& l : rt.channelTargets)
             if (!l.empty()) rt.mode = 2;
-    rt.namesSeen = m.names;
+    rt.namesHash = names_hash(m.names);
     rt.mapped = true;
 }
 
@@ -130,8 +144,7 @@ void morph_values(const LipSyncRuntime& rt, const VisemeWeights& w, std::size_t 
         for (int c = 0; c < kMouthChannelCount; ++c) {
             float x = 0.0f;
             for (int v = 0; v < kVisemeCount; ++v)
-                x += w[std::size_t(v)] *
-                     viseme_channel_weights(Viseme(v))[std::size_t(kMouthChannels[c])];
+                x += w[std::size_t(v)] * viseme_channel_weights(Viseme(v))[std::size_t(kMouthChannels[c])];
             for (int idx : rt.channelTargets[std::size_t(c)]) add(idx, std::min(1.0f, x));
         }
     }
@@ -147,16 +160,15 @@ bool ci_starts_with(const std::string& s, const char* prefix) {
 
 // Reads the frames of each viseme: the `frames` map when it has entries, else the sheet's clips named viseme_<x>. Problems are
 // logged once per text of the map.
-void build_frames(World& world, Entity e, LipSync& lip, LipSyncRuntime& rt, const std::shared_ptr<const assets::Sheet>& sheet,
-                  int cells) {
+void build_frames(World& world, Entity e, LipSync& lip, LipSyncRuntime& rt,
+                  const std::shared_ptr<const assets::Sheet>& sheet, int cells) {
     rt.frameOf.fill(0);
     rt.frameMask = 0;
     rt.cells = std::max(1, cells);
-    const std::string id = world.id_of(e);
     auto complain = [&](const std::string& text) {
         if (rt.warnedFrames != text) {
             rt.warnedFrames = text;
-            FA_WARN("scene", "entity '{}': LipSync.frames: {}", id, text);
+            FA_WARN("scene", "entity '{}': LipSync.frames: {}", world.id_of(e), text);
         }
     };
     if (lip.frames.is_object() && !lip.frames.empty()) {
@@ -168,8 +180,9 @@ void build_frames(World& world, Entity e, LipSync& lip, LipSyncRuntime& rt, cons
             }
             const Json& f = it.value();
             if (!f.is_number_integer() || f.get<long long>() < 0 || f.get<long long>() >= rt.cells) {
-                complain(std::format("frame of '{}' must be a whole number from 0 to {} (the sheet has {} frames); got {}",
-                                     it.key(), rt.cells - 1, rt.cells, f.dump()));
+                complain(
+                    std::format("frame of '{}' must be a whole number from 0 to {} (the sheet has {} frames); got {}",
+                                it.key(), rt.cells - 1, rt.cells, f.dump()));
                 continue;
             }
             rt.frameOf[std::size_t(*v)] = int(f.get<long long>());
@@ -185,7 +198,8 @@ void build_frames(World& world, Entity e, LipSync& lip, LipSyncRuntime& rt, cons
         }
     }
     if (rt.frameMask == 0)
-        complain("no viseme has a frame: fill `frames` ({\"sil\": 0, \"aa\": 1, ...}) or name clips of the sheet viseme_<name>");
+        complain("no viseme has a frame: fill `frames` ({\"sil\": 0, \"aa\": 1, ...}) or name clips of the sheet "
+                 "viseme_<name>");
     rt.framesSeen = lip.frames;
 }
 
@@ -196,7 +210,7 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
     world.each<LipSync>([&](Entity e, LipSync& lip) {
         if (!world.active_in_hierarchy(e) || world.pending_destroy(e)) return;
         LipSyncRuntime& rt = lip.rt;
-        const std::string id = world.id_of(e);
+        auto id = [&] { return world.id_of(e); };  // only the warnings need it
         const float weight = clamp01(lip.weight, 0.0f);
         const float smoothing = clamp01(lip.smoothing, 0.04f);
         const float alpha = smoothing <= 0.0f ? 1.0f : (step <= 0.0f ? 0.0f : 1.0f - det::exp(-step / smoothing));
@@ -206,7 +220,9 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         const bool hasMorph = world.has<MorphWeights>(e), hasPuppet = world.has<Puppet2D>(e),
                    hasSprite = world.has<SpriteAnimator>(e);
         switch (lip.target) {
-            case LipSyncTarget::Auto: kind = hasMorph ? kMorph : hasPuppet ? kPuppet : hasSprite ? kSprite : kNone; break;
+            case LipSyncTarget::Auto:
+                kind = hasMorph ? kMorph : hasPuppet ? kPuppet : hasSprite ? kSprite : kNone;
+                break;
             case LipSyncTarget::Morph: kind = hasMorph ? kMorph : kNone; break;
             case LipSyncTarget::Puppet2D: kind = hasPuppet ? kPuppet : kNone; break;
             case LipSyncTarget::Sprite: kind = hasSprite ? kSprite : kNone; break;
@@ -214,13 +230,17 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         if (kind == kNone && !rt.warnedNoTarget) {
             rt.warnedNoTarget = true;
             FA_WARN("scene",
-                    "entity '{}': LipSync has nothing to write: it needs {} (target {}). Add the component, or set `target`.",
-                    id,
-                    lip.target == LipSyncTarget::Auto ? "MorphWeights, Puppet2D or SpriteAnimator"
-                    : lip.target == LipSyncTarget::Morph ? "MorphWeights"
+                    "entity '{}': LipSync has nothing to write: it needs {} (target {}). Add the component, or set "
+                    "`target`.",
+                    id(),
+                    lip.target == LipSyncTarget::Auto       ? "MorphWeights, Puppet2D or SpriteAnimator"
+                    : lip.target == LipSyncTarget::Morph    ? "MorphWeights"
                     : lip.target == LipSyncTarget::Puppet2D ? "Puppet2D"
                                                             : "SpriteAnimator",
-                    lip.target == LipSyncTarget::Auto ? "auto" : lip.target == LipSyncTarget::Morph ? "morph" : lip.target == LipSyncTarget::Puppet2D ? "puppet2d" : "sprite");
+                    lip.target == LipSyncTarget::Auto       ? "auto"
+                    : lip.target == LipSyncTarget::Morph    ? "morph"
+                    : lip.target == LipSyncTarget::Puppet2D ? "puppet2d"
+                                                            : "sprite");
         } else if (kind != kNone) {
             rt.warnedNoTarget = false;
         }
@@ -231,12 +251,12 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         VisemeWeights want{};
         bool voice = false;  // the mouth is held by a voice this step
         if (lip.mode == LipSyncMode::Track) {
-            const AudioSource* src = lip.source.is_null() || !world.alive(lip.source) ? nullptr : world.get<AudioSource>(lip.source);
+            const AudioSource* src =
+                lip.source.is_null() || !world.alive(lip.source) ? nullptr : world.get<AudioSource>(lip.source);
             if (!lip.source.is_null() && !src && !rt.warnedSource) {
                 rt.warnedSource = true;
-                FA_WARN("scene",
-                        "entity '{}': LipSync.source '{}' is {}; the track starts with `playing` instead.", id,
-                        world.alive(lip.source) ? world.id_of(lip.source) : std::string("(destroyed)"),
+                FA_WARN("scene", "entity '{}': LipSync.source '{}' is {}; the track starts with `playing` instead.",
+                        id(), world.alive(lip.source) ? world.id_of(lip.source) : std::string("(destroyed)"),
                         world.alive(lip.source) ? "an entity with no AudioSource" : "not in the scene");
             }
             const bool srcPlaying = src && src->playing;
@@ -256,21 +276,26 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
                 if (!lip.visemes.empty() && hooks.track) {
                     std::string error;
                     track = hooks.track(lip.visemes, error);
+                    if (track) rt.warnedTrack.clear();  // it reads now: a later failure is said again
                     if (!track && rt.warnedTrack != lip.visemes + "|" + error) {
                         rt.warnedTrack = lip.visemes + "|" + error;
-                        FA_WARN("scene", "entity '{}': LipSync cannot read '{}': {}", id, lip.visemes,
+                        FA_WARN("scene", "entity '{}': LipSync cannot read '{}': {}", id(), lip.visemes,
                                 error.empty() ? "no such track" : error);
                     }
                 } else if (lip.visemes.empty() && rt.warnedTrack != "|none") {
                     rt.warnedTrack = "|none";
-                    FA_WARN("scene", "entity '{}': LipSync has no `visemes` track to play. Set it to a *.visemes.json "
-                                     "(audio.visemes makes one from a voice clip).", id);
+                    FA_WARN("scene",
+                            "entity '{}': LipSync has no `visemes` track to play. Set it to a *.visemes.json "
+                            "(audio.visemes makes one from a voice clip).",
+                            id());
                 } else if (!hooks.track && rt.warnedTrack != "|nohook") {
                     rt.warnedTrack = "|nohook";
-                    FA_WARN("scene", "entity '{}': LipSync tracks cannot be loaded in this host.", id);
+                    FA_WARN("scene", "entity '{}': LipSync tracks cannot be loaded in this host.", id());
                 }
-                if (!started && std::isfinite(lip.time) && lip.time != rt.lastTime) rt.t = std::max(0.0, double(lip.time));
-                else if (!started) rt.t += step;
+                if (!started && std::isfinite(lip.time) && lip.time != rt.lastTime)
+                    rt.t = std::max(0.0, double(lip.time));
+                else if (!started)
+                    rt.t += step;
                 if (!std::isfinite(rt.t)) rt.t = 0.0;
                 if (!track) {
                     lip.playing = false;
@@ -282,14 +307,18 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
                 rt.lastTime = lip.time;
             }
             voice = lip.playing;
-            if (voice && track) sample_visemes(*track, rt.t, want);
-            else want[std::size_t(Viseme::sil)] = 1.0f;
+            if (voice && track)
+                sample_visemes(*track, rt.t, want);
+            else
+                want[std::size_t(Viseme::sil)] = 1.0f;
         } else {
             VisemeWeights heard{};
             voice = hooks.live && hooks.live(world, e, lip, heard);
             lip.playing = voice;
-            if (voice) want = heard;
-            else want[std::size_t(Viseme::sil)] = 1.0f;
+            if (voice)
+                want = heard;
+            else
+                want[std::size_t(Viseme::sil)] = 1.0f;
         }
         rt.prevPlaying = lip.playing;
 
@@ -308,7 +337,8 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         VisemeWeights sm{};
         for (int v = 0; v < kVisemeCount; ++v) {
             float& s = rt.smooth[std::size_t(v)];
-            const float target = std::isfinite(want[std::size_t(v)]) ? std::clamp(want[std::size_t(v)], 0.0f, 1.0f) : 0.0f;
+            const float target =
+                std::isfinite(want[std::size_t(v)]) ? std::clamp(want[std::size_t(v)], 0.0f, 1.0f) : 0.0f;
             s += (target - s) * alpha;
             if (target == 0.0f && s < 1e-4f) s = 0.0f;
             sm[std::size_t(v)] = s;
@@ -343,30 +373,40 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
         // ---- Write.
         if (kind == kMorph) {
             MorphWeights& m = *world.get<MorphWeights>(e);
-            if (rt.kind != kMorph || !rt.mapped || rt.namesSeen != m.names) {
+            if (rt.kind != kMorph || !rt.mapped || rt.namesHash != names_hash(m.names)) {
                 release_morph(rt, rt.kind == kMorph ? &m : nullptr);
                 build_morph_map(rt, m);
-                if (rt.mode == 0) {  // a face that lists no mouth targets: the engine's own viseme_<x> names are added
-                    for (int v = 0; v < kVisemeCount; ++v) {
-                        const std::string name(viseme_morph_name(Viseme(v)));
-                        if (morph_index(m, name) < 0) morph_set_weight(m, name, 0.0f);
+                if (rt.mode == 0) {
+                    const bool unnamed = m.names.is_array() && m.names.empty() && m.weights.size() > 0;
+                    if (unnamed) {  // weights by index and no names: adding names would turn weights[0] into viseme_sil
+                        if (!rt.warnedNames) {
+                            rt.warnedNames = true;
+                            FA_WARN("scene",
+                                    "entity '{}': LipSync cannot find the mouth targets: MorphWeights has weights but "
+                                    "no names. List the "
+                                    "mouth targets of the model in MorphWeights.names (viseme_aa..., or jawOpen, "
+                                    "mouthSmile...).",
+                                    id());
+                        }
+                    } else {  // a face that lists no mouth targets: the engine's own viseme_<x> names are added (and saved with the scene)
+                        for (int v = 0; v < kVisemeCount; ++v) {
+                            const std::string name(viseme_morph_name(Viseme(v)));
+                            if (morph_index(m, name) < 0) morph_set_weight(m, name, 0.0f);
+                        }
+                        build_morph_map(rt, m);
                     }
-                    build_morph_map(rt, m);
                 }
                 rt.slots.assign(m.names.is_array() ? m.names.size() : 0, {});
             }
             rt.kind = kMorph;
-            std::vector<float> value;
-            std::vector<char> touched;
-            morph_values(rt, sm, rt.slots.size(), value, touched);
+            morph_values(rt, sm, rt.slots.size(), rt.scratchValue, rt.scratchTouched);
             if (m.weights.size() < rt.slots.size()) m.weights.resize(rt.slots.size(), 0.0f);
             for (std::size_t i = 0; i < rt.slots.size(); ++i) {
-                if (!touched[i]) continue;
+                if (!rt.scratchTouched[i]) continue;
                 float field = std::as_const(m.weights)[i];
-                drive(rt.slots[i], field, value[i], k);
+                drive(rt.slots[i], field, rt.scratchValue[i], k);
                 m.weights.set(i, field);
             }
-            rt.namesSeen = m.names;
         } else if (kind == kPuppet) {
             Puppet2D& p = *world.get<Puppet2D>(e);
             if (rt.kind != kPuppet) rt.slots.assign(3, {});
@@ -387,8 +427,10 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
             if (!sprite) {
                 if (!rt.warnedSprite) {
                     rt.warnedSprite = true;
-                    FA_WARN("scene", "entity '{}': LipSync target sprite needs a Sprite next to the SpriteAnimator.", id);
+                    FA_WARN("scene", "entity '{}': LipSync target sprite needs a Sprite next to the SpriteAnimator.",
+                            id());
                 }
+                release_sprite(rt, &a);  // a Sprite removed in mid-voice: the animator is given back
                 return;
             }
             if (weight <= 0.0f) {
@@ -396,28 +438,46 @@ void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks) {
                 rt.kind = kSprite;
                 return;
             }
-            if (!rt.taken) {
-                const auto sheet = hooks.sheet ? hooks.sheet(sprite->texture)
-                                               : (sprite->texture.empty() ? nullptr : assets::sheet(sprite->texture));
-                const SpriteAnimPlan plan = resolve_sprite_animator(a, sprite->texture, sheet);
-                rt.savedClip = a.clip;
-                rt.savedColumns = a.columns;
-                rt.savedRows = a.rows;
-                rt.savedFirst = a.firstFrame;
-                rt.savedLast = a.lastFrame;
-                rt.savedPlaying = a.playing;
-                rt.savedEnded = a.ended;
-                rt.savedTime = a.time;
-                rt.savedFrame = a.frame;
+            const auto sheet = hooks.sheet ? hooks.sheet(sprite->texture)
+                                           : (sprite->texture.empty() ? nullptr : assets::sheet(sprite->texture));
+            // The grid and the frames are read again when the texture or its sheet changed (a hot reload), and while nothing is taken
+            // when the frames map changed.
+            const bool sameSheet =
+                rt.sheetSeen && rt.sheetTexture == sprite->texture && rt.sheetKey.get() == sheet.get();
+            if (!rt.taken ? !(sameSheet && rt.framesSeen == lip.frames) : !sameSheet) {
+                SpriteAnimator orig = a;
+                if (rt.taken) {  // the animator as it was before the voice took it
+                    orig.clip = rt.savedClip;
+                    orig.columns = rt.savedColumns;
+                    orig.rows = rt.savedRows;
+                    orig.firstFrame = rt.savedFirst;
+                    orig.lastFrame = rt.savedLast;
+                }
+                const SpriteAnimPlan plan = resolve_sprite_animator(orig, sprite->texture, sheet);
                 const int cells = std::max(1, plan.columns) * std::max(1, plan.rows);
                 build_frames(world, e, lip, rt, sheet, cells);
+                rt.sheetTexture = sprite->texture;
+                rt.sheetKey = sheet;
+                rt.sheetSeen = true;
+                if (!rt.taken) {
+                    if (rt.frameMask == 0) return;  // no frame to show: the animator is left as it is
+                    rt.savedClip = a.clip;
+                    rt.savedColumns = a.columns;
+                    rt.savedRows = a.rows;
+                    rt.savedFirst = a.firstFrame;
+                    rt.savedLast = a.lastFrame;
+                    rt.savedPlaying = a.playing;
+                    rt.savedEnded = a.ended;
+                    rt.savedTime = a.time;
+                    rt.savedFrame = a.frame;
+                    rt.taken = true;
+                    rt.kind = kSprite;
+                }
                 a.clip.clear();
                 a.columns = std::max(1, plan.columns);
                 a.rows = std::max(1, plan.rows);
                 a.firstFrame = 0;
                 a.lastFrame = cells - 1;
-                rt.taken = true;
-                rt.kind = kSprite;
             } else if (rt.framesSeen != lip.frames && lip.frames.is_object() && !lip.frames.empty()) {
                 build_frames(world, e, lip, rt, nullptr, rt.cells);
             }

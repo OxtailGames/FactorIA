@@ -132,6 +132,14 @@ Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& 
         return mesh;
     }
     if (m.kind == "ops") {
+        // wrapped_json puts the model's own tree in `children` of each op: an op that carries `children` would lose them
+        for (std::size_t k = 0; v.is_array() && k < v.size(); ++k)
+            if (v[k].is_object() && v[k].contains("children"))
+                return make_error(
+                    c.rel + " " + at_of(i, "ops") + "/" + std::to_string(k) + "/children (morph '" + m.name +
+                        "'): an op of `ops` takes the model as its children, so it cannot have `children` of its own.",
+                    "Remove `children` from the op: `ops` are modifiers (bend, taper, twist...) that wrap the whole "
+                    "model.");
         std::vector<ModelIssue> issues;
         auto mesh = evaluate_json(c, wrapped_json(c.docJson, v, v.size()), c.knobs, &inputs, &issues);
         if (!mesh.ok()) {

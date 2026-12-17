@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "../src/visemes_align.h"
 #include "../src/visemes_g2p.h"
+#include "alloc_counter.h"
 #include "fa/audio/visemes.h"
 #include "visemes_test_voice.h"
 
@@ -468,4 +470,57 @@ TEST_CASE("visemes.analyze: the last cue is sil even when the voice stops right 
             for (std::size_t i = 1; i < r->cues.size(); ++i) CHECK(r->cues[i].t - r->cues[i - 1].t >= kVisemeMinGap);
         }
     }
+}
+
+TEST_CASE("visemes.cues: a sil 10 ms after a vowel keeps the vowel and still closes the mouth after it") {
+    // The vowel's own sil comes within 20 ms of it: the two crowd each other, and the track must end on a sil that is after the vowel.
+    std::vector<fa::audio_detail::CueEvent> events;
+    events.push_back({0.100, Viseme::aa, 1.0f, 3});
+    events.push_back({0.110, Viseme::sil, 1.0f, 2});
+    VisemeTrack track;
+    track.seconds = 1.0;
+    fa::audio_detail::finalize_cues(events, track);
+    REQUIRE(track.cues.size() >= 3);
+    CHECK(track.cues.front().viseme == Viseme::sil);
+    CHECK(track.cues.back().viseme == Viseme::sil);
+    bool vowel = false;
+    double vowelAt = 0.0;
+    for (const VisemeCue& c : track.cues)
+        if (c.viseme == Viseme::aa) {
+            vowel = true;
+            vowelAt = c.t;
+        }
+    CHECK(vowel);
+    CHECK(track.cues.back().t - vowelAt >= 0.02 - 1e-9);
+    for (std::size_t i = 1; i < track.cues.size(); ++i)
+        CHECK(track.cues[i].t - track.cues[i - 1].t >= kVisemeMinGap - 1e-9);
+}
+
+TEST_CASE(
+    "visemes.analyze: a transcript of broken UTF-8 or of absurd length gives a track or an error, never a crash") {
+    const Train t = make_train({kA, kI, kU}, {});
+    VisemeAnalysisOptions options;
+    options.language = "es";
+    for (const std::string& text :
+         {std::string("h\xff\xfe\xc3 \xc3(\xe2\x82 hola \xf0\x9f"), std::string("\xc0\xaf\xed\xa0\x80 ma\x80"),
+          std::string("a\0b ma", 7), std::string(20000, 'a') + " " + std::string(20000, 'm')}) {
+        options.transcript = text;
+        const auto r = analyze_visemes(t.audio, options, nullptr);
+        if (!r.ok()) continue;  // a teaching error is as good as a track
+        CHECK(r->cues.back().viseme == Viseme::sil);
+        for (std::size_t i = 1; i < r->cues.size(); ++i) CHECK(r->cues[i].t - r->cues[i - 1].t >= kVisemeMinGap - 1e-9);
+    }
+}
+
+TEST_CASE("visemes.bands: after the first window of a thread the analysis allocates nothing more") {
+    if (!audio_test::AllocCounter::available) return;
+    const int rate = 16000;
+    std::vector<float> clip(std::size_t(0.5 * rate), 0.0f);
+    add_vowel(clip, 0, 0.5, 130.0, kA, 0.1, rate);
+    const std::size_t n = std::size_t(0.032 * rate);
+    VisemeBands bands;
+    compute_viseme_bands(clip.data(), n, rate, bands);  // sizes the thread's scratch
+    audio_test::AllocCounter::Scope scope;
+    for (std::size_t at = 0; at + n <= clip.size(); at += n / 2) compute_viseme_bands(clip.data() + at, n, rate, bands);
+    CHECK(audio_test::AllocCounter::count() == 0);
 }

@@ -2,6 +2,7 @@
 #include "fa/tooling/model_morph_face.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <set>
 
@@ -45,15 +46,19 @@ std::vector<std::string> channel_landmarks(FaceChannel c) {
 
 const char* channel_how(FaceChannel c) {
     switch (c) {
-        case FaceChannel::blinkL: return "the left upper lid closes down to the lower lid (an eyeball part is squashed to its middle line)";
-        case FaceChannel::blinkR: return "the right upper lid closes down to the lower lid (an eyeball part is squashed to its middle line)";
+        case FaceChannel::blinkL:
+            return "the left upper lid closes down to the lower lid (an eyeball part is squashed to its middle line)";
+        case FaceChannel::blinkR:
+            return "the right upper lid closes down to the lower lid (an eyeball part is squashed to its middle line)";
         case FaceChannel::squintL: return "the left lower lid and cheek rise, the upper lid lowers a little";
         case FaceChannel::squintR: return "the right lower lid and cheek rise, the upper lid lowers a little";
         case FaceChannel::browUpL: return "the left brow rises, more at its outer end";
         case FaceChannel::browUpR: return "the right brow rises, more at its outer end";
         case FaceChannel::browDown: return "both brows go down and towards each other";
         case FaceChannel::browInnerUp: return "the inner ends of both brows rise";
-        case FaceChannel::jawOpen: return "the jaw below the mouth line turns about its hinge (the head's vertices only, never the neck)";
+        case FaceChannel::jawOpen:
+            return "the jaw below the mouth line turns about its hinge (the head's vertices only; a neck that is its "
+                   "own part never moves)";
         case FaceChannel::smile: return "both mouth corners go up and out";
         case FaceChannel::frown: return "both mouth corners go down";
         case FaceChannel::mouthRound: return "the lips pull in from the sides and push forward";
@@ -151,9 +156,28 @@ Vec3 rotate(Vec3 v, Vec3 k, float angle) {
     return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0f - c));
 }
 
-bool contains_word(const std::string& lowered, std::initializer_list<const char*> words) {
-    for (const char* w : words)
-        if (lowered.find(w) != std::string::npos) return true;
+// The words of a part name ("eye_L", "EyeBall", "left-eye" -> eye, l / eye, ball / left, eye): lowercase, split at non-alphanumerics and
+// at lowercase->Uppercase (the way model.face reads part names, so `clip`, `machine` or `headphones` are not a lip, a chin or a head).
+bool has_word(const std::string& name, std::initializer_list<const char*> words) {
+    std::vector<std::string> parts;
+    std::string cur;
+    auto flush = [&] {
+        if (!cur.empty()) parts.push_back(cur);
+        cur.clear();
+    };
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(name[i]);
+        if (!std::isalnum(ch)) {
+            flush();
+            continue;
+        }
+        if (std::isupper(ch) && i > 0 && std::islower(static_cast<unsigned char>(name[i - 1]))) flush();
+        cur += char(std::tolower(ch));
+    }
+    flush();
+    for (const std::string& x : parts)
+        for (const char* w : words)
+            if (x == w) return true;
     return false;
 }
 
@@ -187,15 +211,16 @@ struct Ctx {
     }
 };
 
-// The vertices that belong to the head: the parts named like a head, face, eye, mouth, jaw, brow or nose. A model with no such part
-// (one unnamed mesh) is all head.
+// The vertices that belong to the head: the parts with a whole word of a head, face, eye, mouth, jaw, brow or nose in their name. A model
+// with no such part (one unnamed mesh) is all head.
 std::vector<char> head_mask(const Ctx& c) {
     std::vector<char> m(c.n, 0);
     bool any = false;
     for (const MeshSubmesh& sm : c.base.data.submeshes) {
-        const std::string name = to_lower(sm.part);
-        if (!contains_word(name, {"head", "face", "skull", "jaw", "chin", "mandible", "mouth", "lip", "tooth", "teeth", "tongue",
-                                  "brow", "nose", "eye", "pupil", "iris", "cheek"}))
+        if (!has_word(sm.part,
+                      {"head",  "face",    "skull",    "jaw",   "chin",   "mandible", "mouth",    "lip",   "lips",
+                       "tooth", "teeth",   "tongue",   "brow",  "brows",  "eyebrow",  "eyebrows", "nose",  "eye",
+                       "eyes",  "eyeball", "eyeballs", "pupil", "pupils", "iris",     "cheek",    "cheeks"}))
             continue;
         any = true;
         const std::size_t end = std::min<std::size_t>(c.base.data.indices.size(), std::size_t(sm.start) + sm.count);
@@ -331,7 +356,8 @@ void add_channel(const Ctx& c, FaceChannel ch, int look, float amount, Out out) 
             const float lineFade = m ? m->radius : 0.25f * j.radius;
             each_head([&](std::size_t i, Vec3 p) {
                 const Vec3 d = p - j.at;
-                float w = fall(length(d), j.radius, c.mode);
+                // full weight up to 0.7 of the radius (the chin sits at about 0.77 of it, and must turn the whole angle), then the falloff
+                float w = fall(std::max(length(d) - 0.7f * j.radius, 0.0f) / 0.3f, j.radius, c.mode);
                 if (w <= 0.0f) return;
                 w *= smooth01((lineU - dot(p, u)) / std::max(lineFade, 1e-6f));
                 w *= smooth01(1.0f + dot(d, f) / (0.25f * j.radius));
@@ -466,21 +492,25 @@ Result<MeshMorphTarget> face_morph_make(const ModelMorphGeneratorInput& in) {
         const std::string k = it.key();
         if (k != "generator" && k != "shape" && k != "strength" && k != "falloff")
             return make_error("/from/" + k + ": '" + k + "' is not a field of the face generator",
-                              did_you_mean(k, std::vector<std::string>{"shape", "strength", "falloff"}) + " Fields: shape, strength, falloff.");
+                              did_you_mean(k, std::vector<std::string>{"shape", "strength", "falloff"}) +
+                                  " Fields: shape, strength, falloff.");
     }
     if (!from.contains("shape") || !from["shape"].is_string())
         return make_error("/from/shape: the face generator needs a `shape`, a face channel or viseme name",
-                          "Shapes: " + join_names(face_morph_shape_names()) + ". model.morph.face writes these entries for you.");
+                          "Shapes: " + join_names(face_morph_shape_names()) +
+                              ". model.morph.face writes these entries for you.");
     const std::string shapeName = from["shape"].get<std::string>();
     const FaceMorphShape* shape = face_morph_shape(shapeName);
     if (!shape)
         return make_error("/from/shape: '" + shapeName + "' is not a face shape",
-                          did_you_mean(shapeName, face_morph_shape_names()) + " Shapes: " + join_names(face_morph_shape_names()) + ".");
+                          did_you_mean(shapeName, face_morph_shape_names()) +
+                              " Shapes: " + join_names(face_morph_shape_names()) + ".");
     double strength = 1.0;
     if (from.contains("strength")) {
-        if (!from["strength"].is_number() || !std::isfinite(from["strength"].get<double>()) || from["strength"].get<double>() < 0.0 ||
-            from["strength"].get<double>() > 4.0)
-            return make_error("/from/strength: strength must be a number from 0 to 4, got " + describe_json_value(from["strength"]),
+        if (!from["strength"].is_number() || !std::isfinite(from["strength"].get<double>()) ||
+            from["strength"].get<double>() < 0.0 || from["strength"].get<double>() > 4.0)
+            return make_error("/from/strength: strength must be a number from 0 to 4, got " +
+                                  describe_json_value(from["strength"]),
                               "1 is the natural size of the shape; 0.5 is half of it.");
         strength = from["strength"].get<double>();
     }
@@ -494,23 +524,30 @@ Result<MeshMorphTarget> face_morph_make(const ModelMorphGeneratorInput& in) {
         else if (name == "narrow")
             mode = Falloff::narrow;
         else
-            return make_error("/from/falloff: falloff must be \"smooth\", \"linear\" or \"narrow\", got " + describe_json_value(from["falloff"]),
-                              "smooth (the default) eases to nothing at the landmark's radius; narrow keeps the move near the centre.");
+            return make_error("/from/falloff: falloff must be \"smooth\", \"linear\" or \"narrow\", got " +
+                                  describe_json_value(from["falloff"]),
+                              "smooth (the default) eases to nothing at the landmark's radius; narrow keeps the move "
+                              "near the centre.");
     }
     const std::vector<std::string> missing = face_morph_missing(*shape, in.doc, in.base);
     if (!missing.empty()) {
         if (missing[0] == "face")
             return make_error("the shape '" + shapeName + "' needs the document's `face` section, which it has not",
-                              "Run model.face {\"path\":\"<this document>\",\"detect\":true} to find the landmarks, or set them by hand.");
+                              "Run model.face {\"path\":\"<this document>\",\"detect\":true} to find the landmarks, or "
+                              "set them by hand.");
         const bool partMissing = missing[0].find(".part") != std::string::npos;
         if (partMissing)
-            return make_error("the shape '" + shapeName + "' turns separate eyeball parts, and the landmark " + missing[0].substr(0, missing[0].find('.')) +
-                                  " has no `part` naming one",
-                              "Make each eye its own part (named like eye_l / eye_r) and run model.face {detect: true}, or leave the look shapes "
+            return make_error("the shape '" + shapeName + "' turns separate eyeball parts, and the landmark " +
+                                  missing[0].substr(0, missing[0].find('.')) + " has no `part` naming one",
+                              "Make each eye its own part (named like eye_l / eye_r) and run model.face {detect: "
+                              "true}, or leave the look shapes "
                               "out: the look of a face with fused eyes is done by 3D eye bones or by Puppet2D.");
-        return make_error("the shape '" + shapeName + "' needs the face landmark " + join_names(missing) + ", which the document's `face` has not",
-                          "Run model.face {\"path\":\"<this document>\",\"detect\":true} to find it from the parts or the head's front, or set it "
-                          "by hand with model.face {\"set\":{\"" + missing[0] + "\":{...}}}.");
+        return make_error("the shape '" + shapeName + "' needs the face landmark " + join_names(missing) +
+                              ", which the document's `face` has not",
+                          "Run model.face {\"path\":\"<this document>\",\"detect\":true} to find it from the parts or "
+                          "the head's front, or set it "
+                          "by hand with model.face {\"set\":{\"" +
+                              missing[0] + "\":{...}}}.");
     }
 
     Ctx c{in.base, *in.doc.face, in.base.data.vertex_count()};
@@ -519,15 +556,25 @@ Result<MeshMorphTarget> face_morph_make(const ModelMorphGeneratorInput& in) {
     c.u = normalize(in.doc.face->up);
     c.s = normalize(cross(c.u, c.f));
     if (length(c.f) < 0.5f || length(c.u) < 0.5f || length(c.s) < 0.5f)
-        return make_error("the `face` section's forward and up are parallel or zero",
-                          "Set forward and up to two different unit vectors, e.g. forward [0,0,1] and up [0,1,0] (model.face).");
+        return make_error(
+            "the `face` section's forward and up are parallel or zero",
+            "Set forward and up to two different unit vectors, e.g. forward [0,0,1] and up [0,1,0] (model.face).");
+    // an orthonormal frame: up made square to forward, so a slightly tilted `up` does not shear the shapes
+    c.u = normalize(c.u - c.f * dot(c.u, c.f));
+    c.s = normalize(cross(c.u, c.f));
     c.head = head_mask(c);
     std::vector<float> delta(c.n * 3, 0.0f);
     Out out{delta};
     if (shape->isViseme) {
+        // the linear sum of the channel targets (what LipSync blends at run time): a turn of the jaw part is not linear in its angle
         const FaceWeights& w = viseme_channel_weights(shape->viseme);
-        for (int ch = 0; ch < kFaceChannelCount; ++ch)
-            add_channel(c, FaceChannel(ch), 0, w[std::size_t(ch)], out);
+        for (int ch = 0; ch < kFaceChannelCount; ++ch) {
+            if (w[std::size_t(ch)] <= 0.0f) continue;
+            std::vector<float> one(c.n * 3, 0.0f);
+            Out oneOut{one};
+            add_channel(c, FaceChannel(ch), 0, 1.0f, oneOut);
+            for (std::size_t k = 0; k < one.size(); ++k) delta[k] += w[std::size_t(ch)] * one[k];
+        }
     } else {
         add_channel(c, shape->channel, shape->look, 1.0f, out);
     }
@@ -560,9 +607,12 @@ FaceMorphBudget face_morph_budget(const std::vector<std::string>& names) {
         if (!p.fits) over.push_back(p.preset + " (" + std::to_string(p.maxActiveMorphTargets) + ")");
     if (b.activeEstimate > 0 && !over.empty())
         b.note = "The full face can show about " + std::to_string(b.activeEstimate) +
-                 " targets at once (up to 3 visemes while it speaks, the mood's brows, mouth and squints, the blinks and the looks), over "
-                 "maxActiveMorphTargets of " + join_names(over) +
-                 ": there the renderer keeps the targets with the largest weights and drops the rest. Make fewer shapes (set: \"visemes\" "
+                 " targets at once (up to 3 visemes while it speaks, the mood's brows, mouth and squints, the blinks "
+                 "and the looks), over "
+                 "maxActiveMorphTargets of " +
+                 join_names(over) +
+                 ": there the renderer keeps the targets with the largest weights and drops the rest. Make fewer "
+                 "shapes (set: \"visemes\" "
                  "alone, or a list of names), or accept the loss on those presets.";
     return b;
 }
@@ -570,7 +620,8 @@ FaceMorphBudget face_morph_budget(const std::vector<std::string>& names) {
 Json face_morph_budget_json(const FaceMorphBudget& b) {
     Json presets = Json::array();
     for (const ModelMorphBudget& p : b.presets)
-        presets.push_back(Json::object({{"preset", p.preset}, {"maxActiveMorphTargets", p.maxActiveMorphTargets}, {"fits", p.fits}}));
+        presets.push_back(
+            Json::object({{"preset", p.preset}, {"maxActiveMorphTargets", p.maxActiveMorphTargets}, {"fits", p.fits}}));
     Json out = Json::object({{"targets", b.targets},
                              {"visemeTargets", b.visemeTargets},
                              {"channelTargets", b.channelTargets},

@@ -1831,9 +1831,11 @@ struct LipSyncRuntime {
     bool prevPlaying = false, prevSource = false, engaged = false;
     std::int32_t kind = 0;  // what was driven last: 0 nothing, 1 morph, 2 puppet2d, 3 sprite
     // Morph: the target indices per viseme and per mouth channel (jawOpen, smile, mouthRound, mouthWide, cheekPuff), built from
-    // `namesSeen`; `mode` 0 = no targets known, 1 = viseme targets, 2 = channel targets.
-    Json namesSeen = Json::array();
+    // the names whose hash is `namesHash`; `mode` 0 = no targets known, 1 = viseme targets, 2 = channel targets.
+    std::uint64_t namesHash = 0;
     std::vector<std::vector<int>> visemeTargets, channelTargets;
+    std::vector<float> scratchValue;  // per step, kept so a step allocates nothing
+    std::vector<char> scratchTouched;
     std::int32_t mode = 0;
     bool mapped = false;
     std::vector<Slot> slots;  // morph: per target index; puppet2d: mouthOpen, mouthSmile, mouthRound
@@ -1844,12 +1846,15 @@ struct LipSyncRuntime {
     bool savedPlaying = true, savedEnded = false;
     float savedTime = 0.0f;
     Json framesSeen;
+    std::string sheetTexture;              // the texture and sheet the frames were read from
+    std::shared_ptr<const void> sheetKey;  // (an assets::Sheet, kept so the same address means the same sheet)
+    bool sheetSeen = false;
     std::array<std::int32_t, 15> frameOf{};
     std::uint32_t frameMask = 0;
     std::int32_t cells = 1;
     // Problems already logged (once each).
     std::string warnedTrack, warnedFrames;
-    bool warnedNoTarget = false, warnedSource = false, warnedSprite = false;
+    bool warnedNoTarget = false, warnedSource = false, warnedSprite = false, warnedNames = false;
 };
 
 // Makes a face speak (M108): turns the visemes of a voice into mouth shapes. Fields only here; update_lip_sync does the work.

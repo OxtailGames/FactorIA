@@ -24,7 +24,8 @@ struct LipSyncHooks {
     // LipSync.mode "live": fills `out` with the weights of the voice playing on `lip.source` right now and returns true, or returns
     // false when nothing is heard (the mouth relaxes). Null hook: always false.
     std::function<bool(World& world, Entity entity, const LipSync& lip, VisemeWeights& out)> live;
-    // The sheet entry of a texture (the clips named viseme_<x>); null hook: assets::sheet.
+    // The sheet entry of a texture (the clips named viseme_<x>); null hook: assets::sheet. Asked every step while a sprite speaks: the same
+    // pointer must come back while the sheet is unchanged (a new one is a reloaded sheet, and the frames are read again).
     std::function<std::shared_ptr<const assets::Sheet>(const std::string& texture)> sheet;
 };
 

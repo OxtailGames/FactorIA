@@ -135,7 +135,7 @@ written by hand:
 | `format` | Always `"factoria.visemes/1"`. |
 | `audio` | The voice clip it was made from (informative). |
 | `seconds` | The length of the clip, 0 to 86400. Every cue is within it (1 ms of slack). |
-| `language` | `"en"`, `"es"`... (informative). |
+| `language` | `"en"`, `"es"`... (informative; `audio.visemes` takes at most 32 characters). |
 | `cues` | `{t, viseme, weight?}`: at time `t` seconds the mouth is in `viseme`, `weight` 0..1 of the way (default 1). Ascending in `t`, at least one millisecond apart; at most 100 000. |
 
 A cue holds its shape until the next one. Neighbouring cues cross-fade the way a mouth does (coarticulation): the change into a
@@ -171,13 +171,13 @@ the decoded clip):
 ```
 
 It writes `assets/voice/hello.visemes.json` next to the clip (`out` chooses another path; an existing file is kept unless
-`overwrite` is true; `dryRun` returns the result and writes nothing), as one Undo step, and replies with `{path, seconds, cues,
+`overwrite` is true; `dryRun` returns the result and writes nothing, and an existing `out` is then only a warning), as one Undo step, and replies with `{path, seconds, cues,
 visemesUsed, language, warnings, nextSteps}`. The track's `audio` is the clip's path. The command records a recipe in
 `assets.json` (the clip's SHA-256, the transcript and the language), so `project.validate` warns when the clip changed and
 `assets.regenerate` makes the track again. Then add a `LipSync` with `visemes` set to the track and `source` to the entity that
 plays the clip.
 
-The analysis reads it in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound It reads the clip in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound
+The analysis reads it in 32 ms windows every 10 ms, and measures each window: how loud it is, whether it is a voiced sound
 (a pitch), where the energy sits and the two lowest resonances of the mouth (the formants). It finds when somebody speaks
 (voice activity, with a hysteresis so a breath is not a word) and takes the loudness and the vowel space from the clip itself,
 so a quiet or a small voice works as well as a loud one. Nothing is downloaded and no model is used: on one platform the same
@@ -190,6 +190,8 @@ vowels share the weight when it is between them), a hiss to `SS`, `CH`, `FF` or 
 closure of that stop. The result is smoothed, a shape shorter than about 50 ms (20 ms for a stop) is absorbed by its neighbour,
 and each stretch becomes a cue placed at the middle of the transition into it. Expect the vowels and the open and closed mouth
 to follow the voice well, and consonants to be approximate: `RR`, `nn` and `TH` in particular are guessed.
+The analysis assumes an adult vowel space and corrects it only a little (about 10% either way, from the median formants of the clip), so
+a voice with much higher formants (a child's) may confuse neighbouring vowels; give a `transcript` for such a voice.
 
 **With a transcript** (`transcript` and `language`) the text decides which shapes come and the voice decides when. The text is
 turned into phonemes (Spanish by its near-phonemic spelling; English by rules and a list of about 250 irregular words),
@@ -211,8 +213,8 @@ as asked. A clip with no voice (silence, a very quiet clip) gives only the `sil`
 Limits: a clip over 86 400 s (24 hours), a sample rate outside 8000 to 384000 Hz, more than two channels and a transcript over
 100 000 bytes are errors that say how to split the work (one clip and one text per line of dialogue is the best size anyway);
 so is a clip that would make more than 100 000 cues (the limit of the document). Samples that are NaN or infinite count as
-silence. The analysis counts about 300 bytes of memory per 10 ms at its peak and refuses a clip that would need more than
-512 MiB (about 7 hours of speech).
+silence. The analysis counts about 256 bytes of memory per 10 ms at its peak and refuses a clip that would need more than
+512 MiB (about 5.8 hours of speech).
 
 ## Moods
 
@@ -272,8 +274,11 @@ What it writes:
 
 - `morph`: the weights of the viseme targets of `MorphWeights` (`viseme_aa`...), or, for a face with only channel targets,
   the mouth channels from the table above (`jawOpen`, `smile`, `mouthRound`, `mouthWide`, `cheekPuff`; `frown` is left to the
-  mood). A model whose `MorphWeights.names` lists no mouth target at all gets the engine's own `viseme_<x>` names added, since
-  `LipSync` cannot see the targets of the model file, only the names of the component.
+  mood). A model whose `MorphWeights.names` lists names but no mouth target gets the engine's own `viseme_<x>` names added, since
+  `LipSync` cannot see the targets of the model file, only the names of the component; the added names are saved with the scene.
+  When `names` is empty but `weights` is not (weights by index), nothing is added, so no weight changes meaning: `LipSync` logs
+  once that the mouth targets must be listed in `MorphWeights.names` (an ARKit model loaded with no names never moves `jawOpen`
+  until they are).
 - `puppet2d`: `mouthOpen`, `mouthSmile` and `mouthRound` of the `Puppet2D` on the entity.
 - `sprite`: the frame of the `SpriteAnimator` (see "Sprite faces").
 
@@ -288,10 +293,11 @@ The mouth. Each viseme's weight follows the track through `smoothing` (an expone
 once), and at most three visemes weigh in the mouth at once. The written values are the animated ones blended with the voice by
 `weight`: LipSync writes after the `Animator`, and a value that is no longer the one LipSync wrote last step (a clip or a script
 moved it) is taken as the new base, so a clip that also animates the jaw is overridden in proportion to `weight` while the voice
-speaks and gives the mouth back, through `smoothing`, when it ends. A `weight` or `smoothing` that is not a number counts as 0
-and 0.04; both are kept in their ranges.
+speaks and gives the mouth back, through `smoothing`, when it ends. A `weight` or `smoothing` that is not a finite number (NaN or
+infinity) counts as 0 and 0.04; both are kept in their ranges.
 
-Problems are logged once: a track that cannot be read (the message names the file and the JSON pointer), an entity with none of
+A track that cannot be read is not remembered: the next time the voice starts the file is read again, so a track made later in the
+session (`audio.visemes`) plays without a restart. Problems are logged once: a track that cannot be read (the message names the file and the JSON pointer), an entity with none of
 the targets, a `source` that is destroyed or has no `AudioSource` (the track then starts with `playing`), a bad `frames` entry.
 Mode `live` needs the voice analysis of the host; without it the mouth stays at rest.
 
@@ -327,7 +333,10 @@ nearest one that has, along a fixed chain; `sil` is the last resort, even when i
 The frame shown is the one of the viseme that weighs most. While a voice speaks LipSync takes the animator over: it does not
 play on its own, the grid is the sheet's (or the animator's) and the frame is written every step; when the voice ends the animator
 gets back what it had (its clip, which starts over, or its frames and `playing`). A `frames` entry that is not a viseme name
-(with a did-you-mean) or is outside the sheet is logged once and skipped. A sheet clip named `viseme_<name>` shows its first frame. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the function.
+(with a did-you-mean) or is outside the sheet is logged once and skipped. A sheet clip named `viseme_<name>` shows its first frame. The sprite path is all or nothing: the frame
+changes when a viseme wins, and a `weight` between 0 and 1 does not blend frames (only `weight` 0 gives the animator back). If no
+viseme has a frame, or the `Sprite` is removed while the voice speaks, the animator is left alone (or given back). If the sprite's
+texture or its sheet is reloaded while the voice speaks, the grid and the frames are read again. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the function.
 
 ## The Face component
 
