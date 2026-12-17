@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 
+#include "fa/core/features.h"
 #include "fa/scene/components.h"
 #include "fa/scene/lip_sync.h"
 #include "fa/scene/puppet2d.h"
@@ -73,6 +74,7 @@ struct Rig {
 }  // namespace
 
 TEST_CASE("lip sync: a face with viseme targets follows the track") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m = r.add_morph({"viseme_sil", "viseme_aa", "viseme_o", "other"});
     r.add_lip().playing = true;
@@ -91,6 +93,7 @@ TEST_CASE("lip sync: a face with viseme targets follows the track") {
 
 TEST_CASE(
     "lip sync: a face with only mouth channel targets, and one with ARKit names, speak through the channel table") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     for (auto names : {std::vector<const char*>{"jawOpen", "mouthRound", "smile"},
                        std::vector<const char*>{"jawOpen", "mouthFunnel", "mouthSmileLeft", "mouthSmileRight"}}) {
         Rig r;
@@ -108,6 +111,7 @@ TEST_CASE(
 }
 
 TEST_CASE("lip sync: a face that lists no mouth target gets the viseme_<x> names added") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m = r.add_morph({"blink_l"});
     r.add_lip().playing = true;
@@ -118,6 +122,7 @@ TEST_CASE("lip sync: a face that lists no mouth target gets the viseme_<x> names
 }
 
 TEST_CASE("lip sync: weights by index with no names are not renamed, and nothing is added") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m =
         r.world.add<MorphWeights>(r.e);  // an ARKit model loaded with no names: weights[0] is not viseme_sil
@@ -134,6 +139,7 @@ TEST_CASE("lip sync: weights by index with no names are not renamed, and nothing
 }
 
 TEST_CASE("lip sync: a MorphWeights with no names and no weights is not renamed either (the model's own order)") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m =
         r.world.add<MorphWeights>(r.e);  // an ARKit .glb with MorphWeights{}: names and weights both empty
@@ -145,6 +151,7 @@ TEST_CASE("lip sync: a MorphWeights with no names and no weights is not renamed 
 }
 
 TEST_CASE("lip sync: a changed names list builds the map again and keeps the new name") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m = r.add_morph({"other"});
     r.add_lip().playing = true;
@@ -158,6 +165,7 @@ TEST_CASE("lip sync: a changed names list builds the map again and keeps the new
 }
 
 TEST_CASE("lip sync: the track ends, the mouth relaxes and the animated value comes back") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m = r.add_morph({"viseme_aa", "viseme_sil", "jawOpen"});
     morph_set_weight(m, "viseme_aa", 0.25f);  // posed by a clip before the voice
@@ -175,6 +183,7 @@ TEST_CASE("lip sync: the track ends, the mouth relaxes and the animated value co
 }
 
 TEST_CASE("lip sync: a value an animator writes each step is the base, blended with the voice by weight") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     MorphWeights& m = r.add_morph({"viseme_aa", "viseme_sil"});
     LipSync& l = r.add_lip();
@@ -500,6 +509,7 @@ TEST_CASE("lip sync: live mode reads the hook and is silent without one") {
 }
 
 TEST_CASE("lip sync: the same run gives the same numbers") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     auto run = [] {
         Rig r;
         MorphWeights& m = r.add_morph({"viseme_aa", "viseme_o", "viseme_sil"});

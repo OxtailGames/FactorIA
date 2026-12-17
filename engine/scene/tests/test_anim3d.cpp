@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_gen.h"
@@ -769,6 +770,7 @@ TEST_CASE("ik3d: foot placement lowers the pelvis for a lower foot and lifts a f
 }
 
 TEST_CASE("ik3d: the solved pose is kept for a Face or SpringBones added after the Animator drew") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has neither Face nor SpringBones
     const Baked& p = *person();
     IKScene s(p, R"([{"type":"lookAt","bone":"head","target":[0,1.8,3]}])");
     const GroundRaycast none = [](Vec3, Vec3, float, std::int32_t, Entity) -> std::optional<GroundHit> {

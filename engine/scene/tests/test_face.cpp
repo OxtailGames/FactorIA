@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/face.h"
@@ -74,6 +75,7 @@ const std::initializer_list<const char*> kFaceNames = {"blinkLeft", "blinkRight"
 }  // namespace
 
 TEST_CASE("face: a mood blends to its channels over moodBlend, scaled by moodWeight") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -101,6 +103,7 @@ TEST_CASE("face: a mood blends to its channels over moodBlend, scaled by moodWei
 }
 
 TEST_CASE("face: an unknown mood keeps the face as it was and a moods document redefines names") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -168,6 +171,7 @@ std::vector<int> blink_starts(std::uint64_t seed, Vec2 interval, float duration,
 }  // namespace
 
 TEST_CASE("face: blinks are spaced inside blinkInterval, close the lids fully, and replay the same per seed") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     float peak = 0.0f;
     const std::vector<int> a = blink_starts(7, {1.0f, 2.0f}, 0.2f, 40.0f, &peak);
     CHECK(a.size() >= 20);
@@ -187,6 +191,7 @@ TEST_CASE("face: blinks are spaced inside blinkInterval, close the lids fully, a
 }
 
 TEST_CASE("face: blink off draws nothing, and the blink shuts the lids on top of the mood") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -218,6 +223,7 @@ TEST_CASE("face: blink off draws nothing, and the blink shuts the lids on top of
 }
 
 TEST_CASE("face: the mouth channels give way to the activity of a LipSync, the brows and lids do not") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -239,6 +245,7 @@ TEST_CASE("face: the mouth channels give way to the activity of a LipSync, the b
 }
 
 TEST_CASE("face: the look turns into lookLeft/lookRight/lookUp/lookDown, clamped by the limits") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -282,6 +289,7 @@ TEST_CASE("face: the look turns into lookLeft/lookRight/lookUp/lookDown, clamped
 }
 
 TEST_CASE("face: a target behind the head does not flip sides, a destroyed target lets the eyes return") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -304,6 +312,7 @@ TEST_CASE("face: a target behind the head does not flip sides, a destroyed targe
 }
 
 TEST_CASE("face: lookPoint is used when lookAtPoint is on, hostile numbers are no target") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -331,6 +340,7 @@ TEST_CASE("face: lookPoint is used when lookAtPoint is on, hostile numbers are n
 }
 
 TEST_CASE("face: ARKit names are driven like the engine's own") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph({"eyeBlinkLeft", "eyeBlinkRight", "browInnerUp", "mouthSmileLeft", "mouthSmileRight",
@@ -358,6 +368,7 @@ TEST_CASE("face: ARKit names are driven like the engine's own") {
 }
 
 TEST_CASE("face: it writes on top of an animator and gives the base back, never piling up") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -387,6 +398,7 @@ TEST_CASE("face: it writes on top of an animator and gives the base back, never 
 }
 
 TEST_CASE("face: the names of the targets can change between steps") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph({"smile", "other"});
@@ -489,6 +501,7 @@ TEST_CASE("face: an Animator with a model and no skeleton yet counts as 3D, so t
 }
 
 TEST_CASE("face: lookOrigin measures the look from the head, not from the feet") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -513,6 +526,7 @@ TEST_CASE("face: lookOrigin measures the look from the head, not from the feet")
 }
 
 TEST_CASE("face: a copied Face starts with a fresh runtime, so duplicates do not blink in step") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     f.blink = true;
@@ -532,6 +546,7 @@ TEST_CASE("face: a copied Face starts with a fresh runtime, so duplicates do not
 }
 
 TEST_CASE("face: release_face gives back a blink and a mood in the middle of the step, and not twice") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -551,6 +566,7 @@ TEST_CASE("face: release_face gives back a blink and a mood in the middle of the
 }
 
 TEST_CASE("face: lookX of a mood looks at the same side of the character in 3D and in 2D") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     auto doc = std::make_shared<MoodsDoc>();
     Mood glance;
     glance.name = "glance";
@@ -610,6 +626,7 @@ TEST_CASE("face: LipSync scales the Puppet2D mouth the same way") {
 }
 
 TEST_CASE("face: an entity with nothing to drive is left alone and the system carries on") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     Face& f = r.add_face();
     f.blink = true;
@@ -621,6 +638,7 @@ TEST_CASE("face: an entity with nothing to drive is left alone and the system ca
 }
 
 TEST_CASE("face: many faces step without a per-step growth of their scratch memory") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig r;
     std::vector<Entity> faces;
     for (int i = 0; i < 40; ++i) {
@@ -693,6 +711,7 @@ struct EyeRig : Rig {
 }  // namespace
 
 TEST_CASE("face eyes: the eye bones follow a target within the limits and come back") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     EyeRig r;
     Face& f = r.face();
     MorphWeights& m = r.add_morph(kFaceNames);
@@ -755,6 +774,7 @@ TEST_CASE("face eyes: the eyes turn at a speed, not at once, and the palettes ca
 }
 
 TEST_CASE("face eyes: a skeleton without eye bones is driven through its morph targets or nothing") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     EyeRig r(false);
     Face& f = r.face();
     MorphWeights& m = r.add_morph(kFaceNames);

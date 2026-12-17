@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "doctest.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -75,6 +76,7 @@ float eye_yaw(const Animator& a, std::size_t joint) {
 }  // namespace
 
 TEST_CASE("face: the eye bones of a skinned model follow a moving entity within the limits, in the running engine") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     const stdfs::path dir = make_project("fa_face_eyes", R"({"format":"factoria.scene/1","entities":[
       {"id":"cam","components":{"Camera":{}}},
       {"id":"hero","components":{"Transform":{},"Animator":{"model":"assets/face.glb"},
