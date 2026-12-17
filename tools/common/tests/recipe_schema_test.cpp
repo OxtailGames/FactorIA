@@ -12,6 +12,7 @@
 #include "asset_test_helpers.h"
 #include "rig2d_internal.h"
 #include "audio_test_wav.h"
+#include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
 
@@ -156,6 +157,8 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "assets.generate_texture",
         {{"path", "assets/tex/paper.png"}, {"preset", "paper"}, {"width", 64}, {"height", 64}});
     run(p, "assets.synth_sound", {{"path", "assets/audio/coin.wav"}, {"preset", "coin"}});
+    register_audio_visemes_commands(p.registry, p.dir);  // an audio command: the assets commands do not register it
+    run(p, "audio.visemes", {{"path", "assets/raw/door.wav"}});
     run(p, "assets.generate_loop", {{"path", "assets/audio/wind.wav"}, {"kind", "noise"}, {"seconds", 2}});
     run(p, "assets.draw_capsules", {{"keyArt", "store/keyart.png"}, {"stores", {"itch"}}, {"name", "Demo Game"}});
     run(p, "assets.pack_atlas", {{"folder", "art"}, {"out", "assets/atlas.png"}, {"table", "data/atlas.json"}});

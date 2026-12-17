@@ -92,6 +92,12 @@ struct VisemeAnalysisOptions {
     std::string language;
     // The project path of the clip, stored in the track's `audio` (informative).
     std::string audio;
+    // The most cues the track may have (0 or more than kMaxVisemeCues = kMaxVisemeCues, the document's limit): more is an error
+    // that says to split the clip, since the track could not be written.
+    std::size_t maxCues = 0;
+    // The most memory the analysis may need at its peak, in bytes (0 = 512 MiB, about 7 hours of speech); a longer clip is an error
+    // before anything is allocated. Lower it to test the limit.
+    std::size_t memoryBudget = 0;
 };
 
 // Analyses a decoded clip (one or two channels, 8000 to 384000 Hz). `warnings` (may be null) gets one line for anything the

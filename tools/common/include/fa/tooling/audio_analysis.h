@@ -44,6 +44,9 @@ void register_audio_mix_commands(CommandRegistry& registry, const std::string& p
 // audio.beats (audio_beats_commands.cpp); register_audio_commands registers it too.
 void register_audio_beats_commands(CommandRegistry& registry, const std::string& projectDir);
 
+// audio.visemes (audio_visemes_commands.cpp); register_audio_commands registers it too.
+void register_audio_visemes_commands(CommandRegistry& registry, const std::string& projectDir);
+
 // assets.analyze_audio
 void register_audio_commands(CommandRegistry& registry, const std::string& projectDir);
 

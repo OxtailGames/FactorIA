@@ -423,3 +423,49 @@ TEST_CASE("visemes.analyze: a voice that is a train of hisses and vowels gives s
     CHECK(std::abs(u.front() - 1.0) < 0.06);
     CHECK(r->cues.back().viseme == Viseme::sil);
 }
+
+TEST_CASE("visemes.analyze: a track with more cues than the limit is an error that says to split the clip") {
+    const Train t = make_train({kA, kI, kU, kO}, {});
+    VisemeAnalysisOptions options;
+    const auto ok = analyze_visemes(t.audio, options, nullptr);
+    REQUIRE(ok.ok());
+    REQUIRE(ok->cues.size() > 3);
+    options.maxCues = 3;
+    auto r = analyze_visemes(t.audio, options, nullptr);
+    REQUIRE(!r.ok());
+    CHECK(r.error().message.find("cues") != std::string::npos);
+    CHECK(r.error().hint.find("Split the clip") != std::string::npos);
+    options.transcript = "a i u o";
+    options.language = "es";
+    r = analyze_visemes(t.audio, options, nullptr);
+    REQUIRE(!r.ok());
+    CHECK(r.error().hint.find("Split the clip") != std::string::npos);
+}
+
+TEST_CASE("visemes.analyze: the memory budget is checked before anything is allocated") {
+    const Train t = make_train({kA, kI}, {});
+    VisemeAnalysisOptions options;
+    options.memoryBudget = 10000;  // bytes: a 3 s clip needs about 80 KB
+    const auto r = analyze_visemes(t.audio, options, nullptr);
+    REQUIRE(!r.ok());
+    CHECK(r.error().message.find("memory") != std::string::npos);
+    CHECK(r.error().hint.find("Cut the clip") != std::string::npos);
+    options.memoryBudget = std::size_t(64) << 20;
+    CHECK(analyze_visemes(t.audio, options, nullptr).ok());
+}
+
+TEST_CASE("visemes.analyze: the last cue is sil even when the voice stops right after a vowel") {
+    // A very short vowel at the end of the text: its closing sil falls within 20 ms of the vowel's own cue.
+    for (const double len : {0.03, 0.05, 0.08, 0.2}) {
+        const Train t = make_train({kA, kA}, {}, 16000, 130.0, 0.28, len);
+        VisemeAnalysisOptions options;
+        options.language = "es";
+        for (const char* text : {"", "ma", "mama", "a a"}) {
+            options.transcript = text;
+            const auto r = analyze_visemes(t.audio, options, nullptr);
+            REQUIRE(r.ok());
+            CHECK(r->cues.back().viseme == Viseme::sil);
+            for (std::size_t i = 1; i < r->cues.size(); ++i) CHECK(r->cues[i].t - r->cues[i - 1].t >= kVisemeMinGap);
+        }
+    }
+}
