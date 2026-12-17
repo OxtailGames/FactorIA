@@ -206,6 +206,7 @@ struct Engine::Impl {
         std::uint64_t mixed =
             0;               // the tap's count of mixed samples at the last read (it stands still while the mixer does)
         int staleSteps = 0;  // steps in a row that count did not move
+        std::uint64_t lastBlock = 0;  // samples the count moved by last time: the device's block
     };
     std::map<std::uint64_t, LiveLipSync> liveLipSync;  // by Entity::bits()
     std::uint64_t liveLipSyncStep = 0;

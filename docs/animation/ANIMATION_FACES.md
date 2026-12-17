@@ -278,7 +278,8 @@ What it writes:
   `LipSync` cannot see the targets of the model file, only the names of the component; the added names are saved with the scene.
   When `names` is empty (with `weights` or without: weights by index, the model's own order), nothing is added, so no weight
   changes meaning and the renderer keeps reading the model's own names: `LipSync` logs once that the mouth targets must be
-  listed in `MorphWeights.names` (an ARKit model loaded with no names never moves `jawOpen` until they are).
+  listed in `MorphWeights.names` (an ARKit model loaded with no names never moves `jawOpen` until they are); the same holds for a model
+  whose targets are already called `viseme_<x>`: list them, or the mouth does not move).
 - `puppet2d`: `mouthOpen`, `mouthSmile` and `mouthRound` of the `Puppet2D` on the entity.
 - `sprite`: the frame of the `SpriteAnimator` (see "Sprite faces").
 
@@ -314,7 +315,8 @@ the newest 32 ms of that voice (1536 samples at 48 kHz; the same time at any dev
   and `smoothing` and the 32 ms window add a little lag back. If it looks early, raise `smoothing`; there is no field to delay
   it. Use mode `track` when the mouth has to match the sound exactly.
 - **When the mixer stops.** Audio that is paused (`Audio::set_paused`), a stuck callback or a lost or changed output device stop
-  new samples from arriving while the game keeps running. A tap that gets nothing new for 100 ms counts as silence: `playing`
+  new samples from arriving while the game keeps running. A tap that gets nothing new for 100 ms (or two of the device's
+  blocks, when they are longer) counts as silence: `playing`
   turns false and the mouth goes to rest, instead of holding the last vowel.
 - **Not deterministic.** What a step reads depends on when the audio device mixed its last block, so two runs differ and a
   replay does not show the same mouth. Keep game rules, scripts and recorded checks off a live mouth; use mode `track` for a
@@ -404,7 +406,7 @@ turned with its entity looks the right way. Put the `Face` on the head entity, o
 character's root (the feet), a target at eye height is always above the origin and the morphs and the `Puppet2D` always look up.
 The eye bones of a skeleton aim from their own place and need neither.
 
-- 3D (an entity with `MorphWeights` or an `Animator` with a skeleton): the entity's +Z is straight ahead and +X is the character's left. The
+- 3D (an entity with `MorphWeights`, a `MeshRenderer`, or an `Animator` with a `model` or a skeleton): the entity's +Z is straight ahead and +X is the character's left. The
   yaw is the angle of the target around +Y, the pitch above the horizon; each is clamped by `lookYawLimit` and `lookPitchLimit`
   (a limit of 0 means the eyes do not turn on that axis) and divided by it, so `lookX` is -1 (`lookLeft`) when the target is
   at or past the left limit, +1 (`lookRight`) at the right one, and `lookY` is +1 (`lookUp`) up and -1 (`lookDown`) down. A

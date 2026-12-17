@@ -23,7 +23,9 @@ namespace {
 constexpr double kLiveWindowSeconds = 0.032;
 constexpr std::size_t kMinLiveWindow = 256;
 // A tap whose count of mixed samples does not move for this long is a mixer that stopped (paused audio, a stuck callback, a lost
-// or changed output device): its last samples are old and the mouth goes to rest instead of freezing on a viseme.
+// or changed output device): its last samples are old and the mouth goes to rest instead of freezing on a viseme. The count
+// moves one device block at a time, so a device with big blocks (4096 frames, 93 ms at 44.1 kHz) waits for two of its
+// blocks instead.
 constexpr double kStaleSeconds = 0.1;
 
 std::size_t live_window(int rate) {
@@ -66,6 +68,7 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
         live.havePrev = false;
         live.mixed = 0;
         live.staleSteps = 0;
+        live.lastBlock = 0;
     }
     if (!voice) return false;
     if (!I.audio.set_voice_tap(voice,
@@ -90,11 +93,13 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
     if (got == 0) return false;  // nothing mixed since the tap was set (or no audio at all)
     // The mixer's count of samples did not move: it is not running, and `buf` holds what it made before it stopped.
     if (live.mixed != 0 && mixed == live.mixed) {
-        const int limit = std::max(2, int(std::ceil(kStaleSeconds / std::max(I.fixedDt, 1e-6))));
+        const double block = rate > 0 ? 2.0 * double(live.lastBlock) / double(rate) : 0.0;
+        const int limit = std::max(2, int(std::ceil(std::max(kStaleSeconds, block) / std::max(I.fixedDt, 1e-6))));
         live.staleSteps = std::min(live.staleSteps + 1, limit);
         if (live.staleSteps >= limit) return false;
     } else {
         live.staleSteps = 0;
+        if (live.mixed != 0 && mixed > live.mixed) live.lastBlock = std::min<std::uint64_t>(mixed - live.mixed, 1u << 20);
     }
     live.mixed = mixed;
     const std::size_t window = live_window(rate);
