@@ -584,7 +584,8 @@ into offsets of the bones' transforms, so a clip, a timeline or a script drives 
 | `headTurn`, `headTilt` | 0 | -1 to 1 |
 | `eyeOpen` | 1 | 0 (closed) to 1 |
 | `browRaise`, `mouthSmile`, `lean` | 0 | -1 to 1 |
-| `mouthOpen`, `breath` | 0 | 0 to 1 |
+| `mouthOpen`, `mouthRound`, `breath` | 0 | 0 to 1 |
+| `lookX`, `lookY` | 0 | -1 to 1 |
 
 The parameters are ordinary float fields (`scene.set_component`, a clip track `{"path": "", "component": "Puppet2D", "field": "headTurn"}` when the Animator sits on the puppet's root, `entity.get("Puppet2D").headTurn = 1`);
 the range is only where the generated table has keys (a value outside the keys holds the last one). In the table

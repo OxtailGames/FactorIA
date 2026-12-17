@@ -62,7 +62,7 @@ TEST_CASE("puppet2d: the parameters have their documented defaults") {
     CHECK(p.eyeOpen == 1.0f);
     CHECK(p.headTurn == 0.0f);
     CHECK(p.mouthOpen == 0.0f);
-    CHECK(puppet2d_param_names().size() == 8);
+    CHECK(puppet2d_param_names().size() == 11);
     CHECK(puppet2d_param(p, 2) == 1.0f);
 }
 
