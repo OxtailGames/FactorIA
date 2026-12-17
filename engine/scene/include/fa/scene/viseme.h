@@ -47,7 +47,7 @@ enum class FaceChannel : std::uint8_t {
     browUpR,      //
     browDown,     // both brows are pulled down and together (a frown, anger)
     browInnerUp,  // the inner ends of both brows rise (worry, sadness)
-    lookX,        // eyes turn: -1 to the left, +1 to the right (the sides of Puppet2D.headTurn)
+    lookX,        // eyes turn on the CHARACTER's side, like Puppet2D.headTurn, in 3D and 2D: -1 its left, +1 its right
     lookY,        // eyes turn: -1 down, +1 up
     jawOpen,      // the jaw drops
     smile,        // the corners of the mouth go up

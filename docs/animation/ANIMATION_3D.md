@@ -169,6 +169,7 @@ each one a value, 0 the base shape and 1 the full target (negative and larger va
 names it drives. Without the component the model shows its own default weights.
 
 A `LipSync` on the same entity writes the mouth targets from a voice (`viseme_aa`, `jawOpen`...); see [Faces](ANIMATION_FACES.md).
+A `Face` on the same entity adds the blink, the brows, the mood and the look on top of the weights a clip or a LipSync left (`blinkLeft`, `browDownLeft`, `lookLeft`, `smile`...) and, when the skeleton has `eye_l` and `eye_r` bones, turns those instead of the look targets; see [Faces](ANIMATION_FACES.md#the-face-component).
 
 A model made in the engine can carry targets too: `mesh_to_glb` and `rig_to_glb` (with a `MeshMorphs`) write them as glTF `targets`
 (POSITION, and NORMAL and TANGENT where a target has them), `mesh.weights` for the default weights (0) and `mesh.extras.targetNames`

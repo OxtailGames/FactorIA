@@ -39,6 +39,7 @@
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/dialogue_runner.h"
+#include "fa/scene/face.h"
 #include "fa/scene/lip_sync.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
@@ -181,6 +182,13 @@ struct Engine::Impl {
     };
     std::map<std::string, VisemeTrackEntry> visemeTracks;
     LipSyncHooks lipSyncHooks;
+    // Face (update_face): the *.moods.json documents read so far by project path, kept like the tracks above.
+    struct MoodsEntry {
+        std::shared_ptr<const MoodsDoc> doc;
+        std::string error;
+    };
+    std::map<std::string, MoodsEntry> moodDocs;
+    FaceHooks faceHooks;
     // LipSync mode live (lip_sync_live.cpp): per LipSync entity, the voice of its `source` that is tapped and the analyzer of
     // its samples (made once, so a step allocates nothing). An entry its LipSync did not ask for in a step (gone, inactive, back
     // to mode track) gives its tap back and goes.

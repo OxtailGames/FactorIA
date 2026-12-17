@@ -841,6 +841,10 @@ void Engine::Impl::poll_hot_reload(bool force) {
             visemeTracks.clear();
             continue;
         }
+        if (ends_with(p, ".moods.json")) {  // the moods of a Face: read again the next step that asks for them
+            moodDocs.clear();
+            continue;
+        }
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
@@ -1002,9 +1006,12 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // result. The order "clips, then IK, then drawing" is the contract in docs/ANIMATION.md, "Bones and IK".
             // Puppet2D adds the offsets of its parameters to the bones the clips just posed, so IK2D and the skin see them.
             // LipSync turns the visemes of a voice into the mouth (morph weights, Puppet2D parameters, sprite frame) on the clip's pose;
-            // update_face (eyes, blinks, moods) goes right after it, then Puppet2D adds the parameters to the bones.
+            // update_face (moods, blinks, the look) goes right after it, then Puppet2D adds the parameters to the bones. Face writes on
+            // top of what the clips and LipSync left: face_begin_step gives those values back first (docs/animation/ANIMATION_FACES.md).
+            face_begin_step(world);
             update_lip_sync(world, float(fixedDt * scale), lipSyncHooks);
             sweep_lip_sync_live(*this);  // the taps of live LipSyncs that did not listen in this step go back
+            update_face(world, float(fixedDt * scale), faceHooks);
             update_puppets2d(world, float(fixedDt * scale));
             update_ik2d(world, [this](Vec2 from, Vec2 to, std::int32_t mask, Entity ignore) -> std::optional<Vec2> {
                 RaycastOptions ro;
@@ -1030,6 +1037,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                 if (!hit) return std::nullopt;
                                 return GroundHit{hit->point, hit->normal};
                             });
+            // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
+            if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
@@ -1821,6 +1830,26 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         }
         error = it->second.error;
         return it->second.track;
+    };
+    // The moods documents of Face: read through the project's files, once per path until the file changes (poll_hot_reload).
+    I.faceHooks.moods = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const MoodsDoc> {
+        auto it = I.moodDocs.find(path);
+        if (it == I.moodDocs.end()) {
+            Engine::Impl::MoodsEntry entry;
+            auto text = fs::read_text(path);
+            if (!text.ok()) {
+                entry.error = text.error().to_string();
+            } else if (auto json = parse_json(text.value(), path); !json.ok()) {
+                entry.error = json.error().to_string();
+            } else if (auto parsed = parse_moods(json.value(), path); !parsed.ok()) {
+                entry.error = parsed.error().to_string();
+            } else {
+                entry.doc = std::make_shared<const MoodsDoc>(std::move(parsed.value()));
+            }
+            it = I.moodDocs.emplace(path, std::move(entry)).first;
+        }
+        error = it->second.error;
+        return it->second.doc;
     };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
     if (I.scoreRecording) start_recording(I, false);
