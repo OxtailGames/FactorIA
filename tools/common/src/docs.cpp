@@ -234,6 +234,9 @@ const std::vector<DocManifestEntry>& manifest() {
          "Outdoors: TimeOfDay (sun, moon, stars, events), *.daycycle.json, the 2D day, wind, and Weather (rain, "
          "snow...).",
          aud({kGameAi})},
+        {"outdoors-weather",
+         "Outdoors, part: Weather states, the component, ambience, precipitation, roofs, the weather look, footprints.",
+         aud({kGameAi})},
         {"water-physics",
          "Floating: how a RigidBody3D with a Buoyancy floats on Water (points, lift, drag, the current, limits).",
          aud({kGameAi})},

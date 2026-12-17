@@ -12,7 +12,7 @@ skinned_sixty_four_joints.gltf (M76-P1b, P1c) and skinned_hundred_joints.gltf, s
 """
 import base64, json, math, struct, pathlib
 
-def build(extra):
+def build(extra, uv=False):
     tip = extra + 1  # index of "Tip" in the skin: after Root and the joints that carry nothing
     pos, jnt, wgt = [], [], []
     for ring, y in enumerate((0.0, 1.0, 2.0)):
@@ -53,8 +53,14 @@ def build(extra):
 
 
     pa = acc(add(b"".join(struct.pack("<3f", *p) for p in pos), 34962), 5126, 12, "VEC3", min=[-.25, 0, -.25], max=[.25, 2, .25])
+    attrs = {"POSITION": pa}
+    if uv:  # radial normals and a UV square over the column (u around, v up): what a coat of Shells needs
+        na = acc(add(b"".join(struct.pack("<3f", p[0] * 4, 0, p[2] * 4) for p in pos), 34962), 5126, 12, "VEC3")
+        ta = acc(add(b"".join(struct.pack("<2f", .5 * (p[0] + p[2]) + .5, p[1] / 2) for p in pos), 34962), 5126, 12, "VEC2")
+        attrs.update({"NORMAL": na, "TEXCOORD_0": ta})
     ja = acc(add(b"".join(struct.pack("<4B", *j) for j in jnt), 34962), 5121, 12, "VEC4")
     wa = acc(add(b"".join(struct.pack("<4f", *w) for w in wgt), 34962), 5126, 12, "VEC4")
+    attrs.update({"JOINTS_0": ja, "WEIGHTS_0": wa})
     ia = acc(add(b"".join(struct.pack("<H", i) for i in idx), 34963), 5123, len(idx), "SCALAR")
     ibm = acc(add(f(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
                    + f(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1) * extra
@@ -72,7 +78,7 @@ def build(extra):
         "nodes": [{"name": "Column", "mesh": 0, "skin": 0},
                   {"name": "Root", "children": [2] + [3 + i for i in range(extra)]},
                   {"name": "Tip", "translation": [0, 1, 0]}] + [{"name": "Extra%d" % i} for i in range(extra)],
-        "meshes": [{"name": "Column", "primitives": [{"attributes": {"POSITION": pa, "JOINTS_0": ja, "WEIGHTS_0": wa}, "indices": ia}]}],
+        "meshes": [{"name": "Column", "primitives": [{"attributes": attrs, "indices": ia}]}],
         "skins": [{"name": "Rig", "joints": [1] + [3 + i for i in range(extra)] + [2], "inverseBindMatrices": ibm, "skeleton": 1}],
         "animations": [
             {"name": "Bend", "samplers": [{"input": t01, "output": bend, "interpolation": "LINEAR"}],
@@ -91,8 +97,10 @@ def build(extra):
 
 here = pathlib.Path(__file__).parent
 # The rig of the tests (two joints) and the same column with a skin of 40, 64, 100 and 128 joints (all but two carry no vertex).
-for name, extra in (("skinned_two_bone.gltf", 0), ("skinned_forty_joints.gltf", 38), ("skinned_sixty_four_joints.gltf", 62),
-                    ("skinned_hundred_joints.gltf", 98), ("skinned_max_joints.gltf", 126)):
+# skinned_two_bone_uv.gltf (M111.5b) is the two-joint column with normals and UVs, for the Shells tests.
+for name, extra, uv in (("skinned_two_bone.gltf", 0, False), ("skinned_two_bone_uv.gltf", 0, True),
+                        ("skinned_forty_joints.gltf", 38, False), ("skinned_sixty_four_joints.gltf", 62, False),
+                        ("skinned_hundred_joints.gltf", 98, False), ("skinned_max_joints.gltf", 126, False)):
     out = here / name
-    out.write_text(json.dumps(build(extra), indent=1))
+    out.write_text(json.dumps(build(extra, uv), indent=1))
     print("wrote", out)

@@ -124,6 +124,101 @@ and `seed` (the node refers to them with `{"$knob": ...}`); the other fields and
 works as in `model.create`, and it checks and bakes like it. Then `model.variants {"path": ..., "vary": ["floors", "roof", "seed"]}`
 draws a street of different buildings from it.
 
+## Trees: `tree`
+
+A primitive that grows a tree, bush, palm or tuft of grass from a few numbers. The grower is the engine's own, recursive and
+deterministic: every random choice comes from a hash of `seed` and the path of the branch (child 3 of child 1 of the trunk), so the
+same fields give the same mesh bit for bit on every platform, and changing one branch's count does not shuffle the others.
+
+```json
+{"format": "factoria.model/1",
+ "materials": {"bark": {"texture": "assets/textures/bark.png"},
+               "leaf": {"texture": "assets/textures/leaf.png", "alphaMode": "mask", "doubleSided": true}},
+ "nodes": [{"op": "tree", "preset": "oak", "seed": 12, "height": 8, "leaves": {"size": 0.35, "density": 10}}]}
+```
+
+`assets.generate_texture` has the `bark` and `leaf` presets (and `grass`) for those two materials.
+`tree.create` writes such a document, with knobs, textures, a lower level and a trunk collider, and bakes it (docs/MODELING.md, "Trees").
+
+### What it makes
+
+- **Parts.** `trunk`, `branches` (every level and the twigs), `leaves` and `roots`, after the node's own `part` and an underscore when it
+  has one (`oak_trunk`). The bark parts take the material `barkMaterial` names (`""` is the same as leaving it out), else the document's `bark`, else the node's own; the
+  leaves take `leaves.material` (`""` too), else `leaf`, else the node's own. A part with no triangles (a bush has no trunk) makes no submesh.
+- **Colours.** Every vertex has a colour: bark tinted brown with a little variation per branch (roots darker), leaves green with
+  variation per leaf and darker at the attached edge. The vertex colour multiplies the texture.
+- **UVs.** Bark: `u` goes round the branch in whole turns, `v` along its length, scaled so a square texture is square at the base of
+  every branch. Leaves: the whole `leaf` texture on each card, `v` = 1 at the attached
+  edge and 0 at the tip; a frond or a blade maps the texture along its length.
+- **Wind data** (`windData` on, the default): `r` grows with the height above the ground (0 at the foot, 1 at the highest vertex,
+  smoothly), `g` runs from the base of each branch to its tip and goes on from the weight where the parent was (the trunk's is 0),
+  `b` is 0 on wood and on leaves 0.25 at the attached edge of a card (0.2 at the base of a frond or blade) and 1 at the free edge, `a` is a phase from 0 to 1 per branch, shared by its leaves.
+  Roots have all four at 0 (the part under the ground does not move). See [Wind data](../MODELING.md#wind-data).
+- **Counts.** `evaluate_model` returns, in `ModelBuild.trees`, the branches, twigs, roots, leaves and triangles of every enabled `tree`
+  node. `fa::model_tree_estimate` gives the same numbers from the fields alone, without growing anything.
+
+### The growth
+
+The trunk is a tube along a curve: `segments` pieces, `sides` sides round, tapering from `trunkRadius` to `trunkRadius * (1 -
+trunkTaper)`, with a flare at the foot and a little random bend (and a constant lean for the palm). A branch of level 0 starts on the
+trunk, a branch of level 1 on a branch of level 0 and so on (up to 4 levels, then the `children` twigs). For each level:
+
+| Field | What it does |
+|---|---|
+| `count` | Branches of this level on each parent. The trunk's branches are spread along the part of it the preset gives, in a spiral (the golden angle), so none line up. |
+| `angle` | Degrees from the direction of the parent at the place it forks (a little random per branch). |
+| `length` | Fraction of the parent's length. On the trunk it also follows the crown: round for an oak (short at both ends), conical for a conifer (long at the bottom). |
+| `radius` | Fraction of the parent's radius where the branch starts. |
+| `curl` | Degrees of random bend at every piece. |
+| `gravity` | -1 to 1. At every piece the direction is pulled towards down (or up when negative), more towards the tip: a branch droops in proportion to its length. |
+| `lightPull` | 0 to 1. The same towards +Y (the sky): the branch turns up as it grows. |
+| `children` | Twigs that fork near the tip of each branch of the level. They are the thin branches that carry the leaves. |
+
+A branch gets about as many pieces as `segments` allows by level (6/8, 4/8, 3/8, 3/8 of `segments`, at least 2) and fewer sides than the trunk
+(`sides` minus 2 per level, at least 3); twigs have 2 pieces and 3 sides. Roots (`rootCount`) are short branches that leave the foot of the
+trunk sideways and bend down (`gravity` 0.9) over `rootSpread` metres; they are the part `roots` and lie partly below y = 0.
+
+### Leaves
+
+`leaves.mode` `cards` makes quads for the `leaf` texture: two crossed quads per leaf (`cross` true, 8 vertices, 4 triangles) or one
+(`cross` false, 4 vertices, 2 triangles: give the leaf material `doubleSided: true`). `mesh` makes a small folded leaf (5 vertices, 4
+triangles, the whole texture mapped on it). `none` makes no leaves. `size` is the side of a card or the length of a leaf mesh in metres.
+
+Leaves grow on the twigs of every level that has `children`, else on the branches of the LAST level (a tree with `levels` of 3 and no
+`children` has its leaves on the level 2 branches). A thin branch gets `ceil(density * its length)` leaves (at least 1), the last at its tip.
+That number uses the length the level's fractions give, not the final length of a bent, random branch, so the count is known before
+anything is grown. `leaves.count` above 0 keeps at most that many leaves in all, evenly over every branch (the others are left out
+deterministically). A tree with `levels` empty has no leaves.
+
+`leaves.cut` is RESERVED: `{"budget": 8, "alpha": 0.5}` is what the command that cuts the cards to the outline of the leaf texture's alpha
+(`budget` vertices at most per card, `alpha` the threshold) will read. Here it is only checked (`budget` 4 to 64, `alpha` 0 to 1) and kept
+in the document; the mesh does not change.
+
+### Presets
+
+| `preset` | Height | Shape |
+|---|---|---|
+| `oak` | 6 m | A broad trunk with a flare and 5 roots; 7 branches on the trunk that spread at 55 degrees (rounded crown), 5 on each of those, 4 on each of those, with 3 twigs on each of the last that carry the leaves (cards, 12 per metre). About 18000 triangles. |
+| `conifer` | 9 m | An excurrent trunk (it reaches the top) that tapers to a point. Whorls: 14 rings of 5 branches each at 80 degrees that droop (`gravity` 0.45), the lower ones longest (a cone), 3 short drooping branches on each carrying the needle cards (5 per metre). About 19000 triangles. `levels[0].count` is the branches PER WHORL; the whorls (1.6 per metre of `height`) are the preset's. |
+| `palm` | 7 m | A bare trunk leaning 30 degrees, with a ring scar every 0.35 m (the radius alternates) and 14 fronds: arched ribbons 2.4 m long that leave the top and droop. `levels` and `roots` do not apply (`rootCount` still can); `leaves.size` is the frond's length and `leaves.density * 0.6` the fronds (so 24 gives 14). About 800 triangles. |
+| `bush` | 1.2 m | No trunk: `levels[0]` are the stems that start at the ground within a small disc (10 of them, 30 degrees from vertical, `length` is a fraction of `height`), `levels[1]` the branches on them; 3 twigs on each of those carry the leaves. About 6900 triangles. |
+| `dead` | 5 m | The oak's skeleton without leaves: a trunk broken off at 88% of its height, and about 45% of the branches broken short with a slanted splinter at the end. 3 levels. The default `leaves.mode` is `none`; give another to add leaves anyway. About 3200 triangles. |
+| `grass` | 0.5 m | A tuft of 36 curved blades (`leaves.density`), each a ribbon of 4 pieces that leans out and bends over, 0.55 to 1 times `height` long and `leaves.size` (0.04 m) wide at the base, darker at the root. No trunk, branches or roots, so `levels` and `rootCount` do not apply, and `leaves.mode` `none` is an error. About 250 triangles. |
+
+A field you give wins over the preset's; `model.info {}` lists every field with its range and default.
+
+### Limits and problems
+
+The numbers are checked from the fields alone, before anything is grown, and a document that would pass a limit is refused with the field
+to lower, at its JSON pointer: more than 50000 leaves (`/nodes/0/leaves/density`), more than 20000 branches, twigs and roots together (the
+`count` of the level that passes it, `/nodes/0/levels/2/count`: the branches multiply from level to level) and a mesh over 1048576 vertices
+(`/nodes/0/leaves/count` or `/nodes/0/segments`). Also reported: a `leaves.material` or `barkMaterial` that is not in `materials`, a `leaves.cut`
+out of range and every wrong nested field (`/nodes/0/levels/1/angle`). Knobs work in every field, nested ones too
+(`"angle": {"$knob": "spread"}`), so `model.variants` makes a forest from one document.
+
+LODs: `model.generate_lods` decimates triangles and does that badly to cards. Bake a tree's lower levels from the same document with a knob that
+lowers `leaves.density` (or `leaves.count`) and `segments`, and with `leaves.mode` `none` for the farthest one, instead of decimating.
+
 ## Mesh along a spline: `spline`
 
 A primitive that makes what a `SplineMesh` component makes (a profile swept along a curve, a piece repeated along it, or cables) from the
@@ -283,7 +378,7 @@ the solid into a triangle mesh. The result is an ordinary mesh node: `align` and
 
 | Node | What it is |
 |---|---|
-| `sdf` | The mesh of its children. `quality` or `voxelSize`, `targetTriangles` or `maxError`, and the noise fields. |
+| `sdf` | The mesh of its children. `quality` or `voxelSize`, `targetTriangles` or `maxError`, the noise fields and `strata`. |
 | `sdf_sphere` | `radius`. |
 | `sdf_capsule` | `radius`, `radiusTop` (left out: the same, a capsule; otherwise a round cone), `height` tip to tip, along Y. |
 | `sdf_ellipsoid` | `radii` [x, y, z]. |
@@ -343,6 +438,63 @@ surface moves along its normal by up to about the amplitude. It is for rock, bar
 platform. Normals are the gradient of the whole field, noise included, so the result is smooth without a `shade` node. UV coordinates are a box
 projection, one unit per metre, with vertices split where the projection changes axis.
 
+### Strata
+
+`strata` makes a rock out of layers. It is a list of layers from the bottom up; each is an object with `height` (the top of the layer in
+metres, in the sdf's own space, every top above the one before; the last layer goes on upwards), `color` (default white), `hardness` (0 to 1,
+default 0.5) and `erosion` (0 to 1, default 0.5). `strataAxis` (`y` by default, or `x`, `z`) says which way the layers stack and
+`strataDepth` (metres, default 0.08) how far a fully soft layer is worn back.
+
+A layer is worn back by `erosion * (1 - hardness) * strataDepth`: a soft layer between two hard ones retreats and the hard layer above it
+overhangs as a ledge, the way sandstone weathers. The layer colour goes into the vertex colours (multiplying the colours of the shapes), so a
+material with a white `color` shows the bands. The wear is added to the field as a function of the height alone, with a smooth step over a band centred on the boundary where two
+layers meet, a fifth of the thinner layer wide (a tenth on each side; 0.1 m wide when both are open ended), so the mesh is as closed and as deterministic as without strata; a 2 to 6 layers rock needs no more cells
+than the same rock without them. The pointer of a problem is the layer's own, for example `/nodes/0/strata/2/height` ("not above the layer before
+it") or `/nodes/0/strata/1/hardnes` (with "did you mean").
+
+### Rocks and rock sets
+
+`rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` writes a family of rocks for a `Foliage`.
+`kinds` are `boulder` (1 to 2.2 m, 1500 triangles, strata), `stone` (0.3 to 0.7 m, 600 triangles, strata) and `gravel` (5 to 15 cm, 160 triangles, the
+`pebbles` texture of `assets.generate_texture`, written once to `<path>/pebbles.png`). Each kind is one kit (an `sdf` of two or three lumps with
+noise): width, height, depth, roughness, noise seed and wear are knobs, and the `count` rocks of the kind are knob values drawn from `seed` with
+the logic of `model.variants` (the same seed, the same rocks). It writes `<path>/<kind>_<n>.model.json`, bakes `<kind>_<n>.glb` and
+`<kind>_<n>.lod1.glb` (the LOD1 name a `Foliage` draws beyond `lodDistance`), with the origin at the middle of the base. The result lists the
+rocks and `meshes`: `[{mesh, weight}]`, the list of a `ScatterRule` (at most 16 rocks in all; weights boulder 1, stone 3, gravel 6 unless `weights`
+says otherwise). `sizes` is `{kind: [min, max]}`, the longest side in metres; `sizes` and `weights` may only name kinds that `kinds`
+lists (another is an error at `/sizes/<kind>` or `/weights/<kind>`). The bake also writes `<kind>_<n>.prefab.json` for each rock (a MeshRenderer with
+the LODs and the collider; named in the result). Without `overwrite` a leftover `.model.json`, `.glb`, `.lod1.glb` or `.prefab.json` is an error before
+anything is written; with it they are replaced and so is `<path>/pebbles.png` (`textureWritten` says whether it was made now), so keep a picture you painted
+there under another name. `texture: false` leaves the gravel plain and writes no `pebbles.png`. The documents are ordinary kits: change a knob or a layer with `model.edit`.
+
+```json
+{"path": "assets/models/rocks", "kinds": ["boulder", "stone", "gravel"], "count": 3, "seed": 5}
+```
+
+### Cliffs
+
+`cliff` is a generator (like `spline`) that builds a wall of rock along a polyline: `points` (2 to 64 points, `[x, y, z]`), `height` (6 m), `depth` (2 m) and
+`sink` (0.5 m, how far the wall goes below the line). It is one `sdf` box per segment, each tilted to follow the slope of its segment, joined with
+`smooth` (0.5) and rounded by `round` (0.3), so `noiseAmplitude`, `noiseFrequency`, `noiseOctaves`, `noiseSeed`, `voxelSize` (0.25 m),
+`targetTriangles`, `maxError` and the strata fields `strata`, `strataAxis` and `strataDepth` work as in `sdf` ("Strata", "Meshing, resolution
+and cost"). The heights of the layers count from the lowest point of the wall along the strata axis, so the same layers cover a wall that climbs.
+The mesh is closed and the same bytes come out of the same document.
+
+The mesher's limits (12 million sample points, 300 million evaluations) are checked when the document is read: a long, high wall with a small
+`voxelSize` is a problem at `/nodes/N/voxelSize` that says how many points it would sample and which `voxelSize` fits. Other problems name their
+own pointer: `/points/K` (two points in the same place), `/round` (more than half the depth, or of the height with the sink), `/strata/K/height`.
+
+`rock.cliff {scene, path, spline | terrain, edge?, inset?, height?, depth?, step?, seed?, strata?, entity?, collider?, voxelSize?, bake?, place?, dryRun?, overwrite?}`
+reads the line from the scene: the `Spline` entity named by `spline` (in world space, one point every `step` metres, 4 by default) or the border of
+the `Terrain3D` named by `terrain` (`edge` is `north`, `east`, `south`, `west` or `all`, `inset` metres inside, `height` is the wall's height above
+the terrain). More than 64 points raise `step` and say so in `warnings`. It writes the `.model.json` (material `rock`, five layers of strata
+unless `strata` is false, a `gameReady` LOD1), bakes it and adds an entity at the first point with a `MeshRenderer`, a static `RigidBody3D` and a
+mesh `Collider3D` (`collider: false` leaves the collider out, `place: false` leaves the scene alone and returns `position` for `scene.*`).
+
+```json
+{"scene": "scenes/main.scene.json", "path": "assets/models/ridge.model.json", "spline": "Ridge", "height": 8, "depth": 3}
+```
+
 ### Examples
 
 Each was checked with `model.info` (all `valid`, `closed` with no boundary or non-manifold edge, no warnings). The numbers are what the
@@ -390,6 +542,28 @@ shapes on the +Z side are written.
       {"op": "sdf_ellipsoid", "id": "base", "radii": [0.8, 0.5, 0.6]},
       {"op": "sdf_ellipsoid", "id": "lump", "radii": [0.5, 0.4, 0.45], "position": [0.3, 0.2, 0.1], "rotation": [0, 30, 0], "smooth": 0.1},
       {"op": "sdf_sphere", "id": "pit", "radius": 0.22, "position": [0.55, 0.15, 0.4], "blend": "subtract", "smooth": 0.08}]}
+  ]
+}
+```
+
+**Rock with strata.** The same kind of shape with four layers: a hard base, a soft band that wears back, a hard cap and a soft top. `strataDepth` 0.12 sets how far the soft band retreats.
+
+```json
+{
+  "format": "factoria.model/1",
+  "doc": "A layered boulder: hard and soft bands, the soft ones worn back under the hard ledges.",
+  "materials": {"stone": {"color": [1, 1, 1, 1], "roughness": 1}},
+  "nodes": [
+    {"op": "sdf", "id": "layered", "align": "bottom", "material": "stone", "part": "rock", "noiseAmplitude": 0.03, "noiseFrequency": 3,
+     "noiseOctaves": 3, "noiseSeed": 4, "targetTriangles": 2500, "strataDepth": 0.12,
+     "strata": [
+       {"height": -0.3, "color": "#8d8374", "hardness": 0.9, "erosion": 0.3},
+       {"height": -0.05, "color": "#6d6558", "hardness": 0.2, "erosion": 0.9},
+       {"height": 0.25, "color": "#a39a88", "hardness": 0.85, "erosion": 0.4},
+       {"height": 0.6, "color": "#7a7164", "hardness": 0.35, "erosion": 0.8}],
+     "children": [
+       {"op": "sdf_ellipsoid", "id": "base", "radii": [0.8, 0.6, 0.7]},
+       {"op": "sdf_ellipsoid", "id": "lump", "radii": [0.5, 0.45, 0.45], "position": [0.3, 0.2, 0.1], "smooth": 0.1}]}
   ]
 }
 ```

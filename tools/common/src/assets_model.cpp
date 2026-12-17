@@ -163,6 +163,17 @@ Json build_json(const ModelBuild& b) {
          {"volume", round_to(s.volume, 4)},
          {"area", round_to(s.area, 4)},
          {"parts", parts}});
+    if (!b.trees.empty()) {
+        Json trees = Json::array();
+        for (const ModelTreeReport& t : b.trees)
+            trees.push_back(Json::object({{"pointer", t.pointer},
+                                          {"branches", t.branches},
+                                          {"twigs", t.twigs},
+                                          {"roots", t.roots},
+                                          {"leaves", t.leaves},
+                                          {"triangles", t.triangles}}));
+        out["trees"] = trees;
+    }
     if (b.uv) out["uv"] = model_uv_report_json(*b.uv);
     if (b.vertexColors) {
         const ModelVertexColorReport& v = *b.vertexColors;
@@ -1495,6 +1506,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_eyes_commands(registry, projectDir);
     register_model_compare_command(registry, projectDir);
     register_model_variants_command(registry, projectDir);
+    register_tree_command(registry, projectDir);
     register_model_hair_commands(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
@@ -1574,6 +1586,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     }
     register_building_commands(registry, projectDir);
     register_spline_bake_commands(registry, projectDir);
+    register_rock_commands(registry, projectDir);
+    register_cliff_commands(registry, projectDir);
     // Capabilities (capability.h): the documents and the .glb files they bake to are project files; info and select only look.
     using namespace capability_sets;
     declare_command_capabilities(registry,

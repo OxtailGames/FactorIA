@@ -1,4 +1,4 @@
-// The cover map of the precipitation (fa/scene/precipitation.h, docs/OUTDOORS.md, "Precipitation"): the rays. The scene
+// The cover map of the precipitation (fa/scene/precipitation.h, docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation"): the rays. The scene
 // module cannot ask the physics world, so the engine calls this right after update_precipitation(): while the map is
 // active it casts kPrecipRaysPerStep cells: from each one a ray straight up (the roof, kPrecipHeight metres long) and a
 // ray straight down (the ground, kPrecipGroundDepth metres long), both from the camera's height, so at least 2 *

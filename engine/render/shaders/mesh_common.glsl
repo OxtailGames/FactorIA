@@ -183,7 +183,7 @@ layout(location=FA_X_BASE+2) in vec4 fa_inst_d2;
 // The engine's own mesh program (mesh.glsl's fa_user defines FA_LM_BUILTIN, and only the `vs` program defines FA_LM_PASS) always reads
 // the uv1 buffer: the lightmap UV of a lightmapped entity, zeros otherwise. A custom material that declares "uv1" reads the same buffer
 // (its uv1 is the lightmap UV on a lightmapped entity).
-#if defined(FA_CH_UV1) || (defined(FA_LM_BUILTIN) && defined(FA_LM_PASS))
+#if defined(FA_CH_UV1) || (defined(FA_LM_BUILTIN) && (defined(FA_LM_PASS) || defined(FA_WIND_VERTEX)))
 #define FA_LM_ATTR
 layout(location=FA_X_BASE+FA_NINST) in vec2 fa_attr_uv1;
 #define FA_NUV1 1
@@ -218,9 +218,62 @@ void fa_inst_begin() {
 #ifdef FA_CH_UV1
     vertex_uv1 = fa_attr_uv1;
 #endif
+#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+    fa_wind_ch = fa_attr_uv1;  // the wind channel of the part, in the buffer of the lightmap UV (fa_wind_offset)
+#ifndef FA_BUFFER_INST
+    fa_wind_inst_a = fa_inst_m0.w;
+    fa_wind_inst_b = fa_inst_m1.w;
+#endif
+#endif
 #ifdef FA_CH_COLOR1
     vertex_color1 = fa_attr_color1;
 #endif
+}
+@end
+
+// The gust noise and the sway of the wind of the plants (M111.2b), shared by the engine's own plant programs (fa_wind_offset below) and by any
+// program that wants the same wind: a material's program asks for them with FA_WIND_NOISE (shells.glsl does, the `// shdc-defines:` line), which
+// places them before the snippet so its vertex() can call them. They read fa_wind_b (the gust amount and frequency) of fa_mesh_vs_params. The
+// gust noise is the twin of wind_gust_noise of engine/scene/src/wind.cpp, with the same integer hash.
+@block fa_wind_noise
+float fa_wind_lattice(int i, int j, uint salt) {
+    uint h = uint(i + 4194304) * 0x9E3779B1u ^ (uint(j + 4194304) + 0x7F4A7C15u) * 0x85EBCA6Bu ^ salt * 0xC2B2AE35u;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16u;
+    return float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
+}
+float fa_wind_fade(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+float fa_wind_value_noise(float u, float v, uint salt) {
+    float fu = floor(u), fv = floor(v);
+    int iu = int(fu), iv = int(fv);
+    float su = fa_wind_fade(u - fu), sv = fa_wind_fade(v - fv);
+    float a = fa_wind_lattice(iu, iv, salt), b = fa_wind_lattice(iu + 1, iv, salt);
+    float c = fa_wind_lattice(iu, iv + 1, salt), d = fa_wind_lattice(iu + 1, iv + 1, salt);
+    float x0 = a + (b - a) * su, x1 = c + (d - c) * su;
+    return x0 + (x1 - x0) * sv;
+}
+float fa_wind_gust_noise(vec3 position, vec3 direction, float time, float gust_frequency) {
+    vec3 side = cross(position, direction);
+    float u = clamp(time * gust_frequency - dot(position, direction) / 30.0, -1.0e6, 1.0e6);
+    float v = clamp((side.y + side.z + 0.5 * side.x) / 20.0, -1.0e6, 1.0e6);
+    float n = 0.65 * fa_wind_value_noise(u, v, 1u) + 0.35 * fa_wind_value_noise(2.3 * u + 17.1, 2.3 * v + 3.7, 2u);
+    return clamp(n, -1.0, 1.0);
+}
+// The factor the gusts give the scene's wind `wind` (m/s) at the world position `origin` and the time `t`: 1 without gusts (fa_wind_b.x = 0) or
+// without wind, else 1 + gust * noise, never below 0. WindField::at of engine/scene/src/wind.cpp, as the plants' sway reads it.
+float fa_wind_gust_k(vec3 origin, vec3 wind, float t) {
+    float speed = length(wind);
+    if (fa_wind_b.x > 0.0 && speed > 0.0) return max(0.0, 1.0 + fa_wind_b.x * fa_wind_gust_noise(origin, wind / speed, t, fa_wind_b.y));
+    return 1.0;
+}
+// The slow sway of a whole plant at the world position `origin`, -1..1, `freq` swings per second at the time `t` (foliage_sway of the CPU).
+float fa_wind_sway(vec3 origin, float freq, float t) {
+    float w = 6.2831853 * freq * t;
+    float phase = 0.21 * origin.x + 0.17 * origin.z;
+    return 0.75 * sin(w + phase) + 0.25 * sin(2.7 * w + 2.3 * phase + 1.0);
 }
 @end
 
@@ -235,6 +288,9 @@ layout(binding=0) uniform fa_mesh_vs_params {
                                 // aspect (width / height), z = 1 for affine texture mapping (the fragment stage undoes the perspective), w = 0
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (the vertex stage gets them as they are: only the fragment stage's are times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
+    vec4 fa_wind_a;             // the wind of the plants (M111.2b): xyz = the scene's wind in m/s (SceneSettings.wind), w = what this draw does with it: 0 = nothing (every draw
+                                // that is not a part with the wind channel drawn by the engine's own program), 1 = the trunk level only, 2 = trunk, branches and leaves
+    vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), zw not used
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -295,12 +351,83 @@ vec4 fa_time_now() { return fa_time; }
 vec4 fa_vtime = vec4(0.0);
 #define fa_time fa_vtime
 #endif
+#ifdef FA_WIND_NOISE
+@include_block fa_wind_noise
+#endif
 @include_block fa_user
+
+#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+#ifndef FA_WIND_NOISE
+@include_block fa_wind_noise
+#endif
+// The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
+// of mesh_wind.glsl; a material's programs and the clip programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
+// r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
+// into two floats (r + 256 g, b + 256 a: exact integers); the instance's values (windStrength, windFrequency, windStiffness, sceneWind,
+// branchWind, leafWind) come packed in the 4th row of its matrix (render_internal.h, pack_instance_wind). The gust noise is the twin of
+// wind_gust_noise of engine/scene/src/wind.cpp, with the same integer hash.
+vec2 fa_wind_ch = vec2(0.0);
+float fa_wind_inst_a = -1.0, fa_wind_inst_b = -1.0;  // the instance's packed values (fa_inst_begin reads them from its matrix)
+float fa_wind_take(inout float v, float range) {
+    float lo = mod(v, range);
+    v = floor(v / range);
+    return lo;
+}
+// The world-space displacement of the vertex at `position` of an instance drawn with `model`, at the time fa_time.x (the previous frame's in the
+// prepass's second run): the sway of the whole plant (the trunk weight times what foliage_sway and foliage_wind_sway of the CPU give), the
+// swing of the branches and the flutter of the leaves (level 2 of fa_wind_a.w). Zero for a draw with level 0 or an instance without the values.
+vec3 fa_wind_offset(mat4 model, vec3 position) {
+    if (fa_wind_a.w < 0.5) return vec3(0.0);
+    float pa = fa_wind_inst_a, pb = fa_wind_inst_b;
+    if (pa < 0.0 || pb < 0.0) return vec3(0.0);
+    // The steps of pack_instance_wind (render_internal.h): decimal, so 0.35 swings per second and a stiffness of 0.5 are what they were set to.
+    float strength = fa_wind_take(pa, 1024.0) / 100.0;
+    float freq = pa / 100.0;
+    float scene = fa_wind_take(pb, 128.0) / 20.0;
+    float branch = fa_wind_take(pb, 64.0) / 10.0;
+    float leaf = fa_wind_take(pb, 64.0) / 10.0;
+    float stiff = pb / 20.0;
+    float cx = fa_wind_ch.x, cy = fa_wind_ch.y;
+    float wr = fa_wind_take(cx, 256.0) / 255.0;
+    float wg = cx / 255.0;
+    float wb = fa_wind_take(cy, 256.0) / 255.0;
+    float wa = cy / 255.0;
+    vec3 origin = model[3].xyz;
+    float t = fa_time.x;
+    float s = fa_wind_sway(origin, freq, t);  // -1..1, as foliage_sway
+    float amp = strength;  // metres: what the plant moves by in all, which the branches and the leaves follow
+    vec2 move = strength * s * vec2(0.894, 0.447);
+    vec3 wind = fa_wind_a.xyz;
+    if (scene > 0.0 && dot(wind, wind) > 0.0) {
+        float k = fa_wind_gust_k(origin, wind, t);
+        vec2 sw = wind.xz * (k * scene);
+        float sp = length(sw);
+        if (sp > 0.0) {  // foliage_wind_sway: the lean along the wind and its flutter
+            float lean = min(sp * 0.04, 3.0);
+            move += sw / sp * (lean * (1.0 + s / 3.0));
+            amp += lean;
+        }
+    }
+    vec2 d = move * wr;
+    vec3 flutter = vec3(0.0);
+    if (fa_wind_a.w > 1.5 && amp > 0.0) {
+        vec2 dir = dot(move, move) > 0.0 ? normalize(move) : vec2(0.894, 0.447);
+        float bw = 6.2831853 * freq * 3.1 * t + 6.2831853 * wa;
+        d += (dir * sin(bw) + vec2(-dir.y, dir.x) * (0.5 * sin(1.37 * bw + 1.7))) * (amp * 0.35 * branch * wg);
+        float lw = 6.2831853 * freq * 7.3 * t + 6.2831853 * wa + dot(position, vec3(7.1, 11.3, 5.7));
+        flutter = vec3(sin(lw), 0.5 * sin(1.31 * lw + 0.7), cos(0.93 * lw + 1.9)) * ((0.02 + 0.1 * amp) * leaf * wb);
+    }
+    return (vec3(d.x, 0.0, d.y) + flutter) * (1.0 - stiff);
+}
+#endif
 
 // World space from the model matrix: the VertexData vertex() receives.
 VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
     VertexData v;
     v.world_pos = (model * vec4(position, 1.0)).xyz;
+#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+    v.world_pos += fa_wind_offset(model, position);
+#endif
     // Normal matrix = cofactor matrix of the upper 3x3 (inverse transpose up to a positive scale), so one
     // 64-byte matrix per instance is enough. s flips the handedness of mirrored instances.
     vec3 c0 = model[0].xyz;
@@ -460,6 +587,7 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
 @end
 
 @vs vs
+#define FA_WIND_VERTEX
 @include_block fa_vs_common
 @include_block fa_mesh_vs
 layout(location=0) in vec3 fa_position;
@@ -648,6 +776,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
+    vec4 fa_leaf_a;             // the light through leaves (M111.2; light_loop.glsl, block fa_light_loop): x transmission (0 = off: nothing of it runs), y the falloff of the glow off the light's axis
+    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w unused
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
@@ -1335,6 +1465,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
 @include_block fa_contact
 @include_block fa_transmission
 @include_block fa_light_hooks
+@include_block fa_leaf_shadow
 @include_block fa_ltc
 @include_block fa_area_light
 @end
@@ -1906,6 +2037,10 @@ void fa_prepass_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec
         VertexData pv = fa_vertex_data(prev_model, position, normal, tangent, texcoord0, color);
         vertex(pv);
         prev_world = pv.world_pos;
+#elif defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+        // the engine's plants (mesh_wind.glsl): the wind of the frame before moves the pixel's vector too
+        fa_vtime.x = fa_vel_on.y;
+        prev_world = (prev_model * vec4(position, 1.0)).xyz + fa_wind_offset(prev_model, position);
 #else
         vec4 lp = vec4(position, 1.0);
         prev_world = v.world_pos + (prev_model * lp).xyz - (model * lp).xyz;

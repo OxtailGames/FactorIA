@@ -376,3 +376,26 @@ TEST_CASE("model kernel: text extrudes glyph outlines and finds the holes") {
     CHECK(model_mesh_stats(arc).closed());
     CHECK(arc.triangle_count() > 8);
 }
+
+TEST_CASE("ModelMesh: windData follows append, transform and set_part; a mesh without it gets zeros") {
+    ModelMesh a = model_box({});
+    ModelMesh b = model_box({});
+    b.windData.assign(b.vertex_count(), Vec4{1, 0.5f, 0.25f, 0.75f});
+    ModelMesh both = a;
+    both.append(b);  // a has none, b has: a's vertices get zeros
+    REQUIRE(both.windData.size() == both.vertex_count());
+    CHECK(both.windData.front().x == 0);
+    CHECK(both.windData.back().w == doctest::Approx(0.75f));
+    ModelMesh other = b;
+    other.append(a);  // b has, a has none: the appended vertices get zeros
+    REQUIRE(other.windData.size() == other.vertex_count());
+    CHECK(other.windData.front().x == 1);
+    CHECK(other.windData.back().w == 0);
+    ModelMesh none = a;
+    none.append(a);
+    CHECK(none.windData.empty());
+    b.transform(Mat4::translate({1, 2, 3}));
+    b.set_part(2);
+    CHECK(b.windData.size() == b.vertex_count());
+    CHECK(b.windData[0].y == doctest::Approx(0.5f));
+}

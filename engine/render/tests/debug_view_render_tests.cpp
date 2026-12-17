@@ -10,6 +10,7 @@
 // The values are rounded before they are compared: an exact count on every backend, far from the rounding of either image format.
 #include "test_util.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -21,6 +22,9 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/card_cut.h"
+#include "fa/scene/impostor.h"
+#include "fa/scene/sprite_cut.h"
 
 #include "glsl_source.h"
 #include "render_internal.h"
@@ -340,6 +344,146 @@ TEST_CASE("debug view: every float of the GLES3 and WebGL2 prepass view fragment
     CHECK(bad.empty());
 }
 
+TEST_CASE("debug view overdraw: a card cut to its picture shades fewer fragments than its quad (M111.4a)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The picture of a leaf: a disc of alpha in a 64 x 64 card. The quad covers all of it, the cut polygon (16 vertices) only the disc.
+    Image leaf;
+    leaf.width = leaf.height = 64;
+    leaf.rgba.assign(64 * 64 * 4, 0);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const double dx = x + 0.5 - 32, dy = y + 0.5 - 32;
+            leaf.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3] = dx * dx + dy * dy <= 28 * 28 ? 255 : 0;
+        }
+    CardCutParams cp;
+    cp.budget = 16;
+    auto cut = cut_card(leaf, cp);
+    REQUIRE(cut.ok());
+
+    auto fragments = [&](bool cutCard) {
+        World w;
+        add_camera_down(w);
+        // 4 m square at the origin, lying flat; texel (tx, ty) is at x = (tx / 64 - 0.5) * 4, z = (ty / 64 - 0.5) * 4.
+        MeshInput in;
+        if (cutCard) {
+            for (std::size_t i = 0; i < cut->vertex_count(); ++i) {
+                in.positions.insert(in.positions.end(), {(cut->positions[i * 2] / 64.0f - 0.5f) * 4.0f, 0.0f,
+                                                         (cut->positions[i * 2 + 1] / 64.0f - 0.5f) * 4.0f});
+                in.uvs.insert(in.uvs.end(), {cut->positions[i * 2] / 64.0f, cut->positions[i * 2 + 1] / 64.0f});
+            }
+            in.indices.assign(cut->indices.begin(), cut->indices.end());
+        } else {
+            in.positions = {-2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2};
+            in.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+            in.indices = {0, 1, 2, 0, 2, 3};
+        }
+        in.hasIndices = true;
+        MeshSubmesh sm;
+        sm.count = kSubmeshToEnd;
+        sm.material.doubleSided = true;  // the winding of either mesh is not what this test is about
+        in.submeshes = {sm};
+        auto id = w.meshes().create(in);
+        REQUIRE_MESSAGE(id.ok(), id.error().to_string());
+        Entity e = make(w, "card", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = *id;
+        m.color = Color::white();
+        m.unlit = true;
+        Own o(g, DebugView::Overdraw);
+        REQUIRE(o.ok);
+        o.draw(w);
+        const Counts c = read(o);
+        long total = 0;
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) total += c.count(x, y);
+        return total;
+    };
+    const long quad = fragments(false);
+    const long polygon = fragments(true);
+    INFO("quad " << quad << " fragments, cut mesh " << polygon);
+    CHECK(quad > 3000);  // 4 m at about 15.6 px/m: about 62 x 62
+    CHECK(polygon > 0);
+    // A disc fills 60% of its square and the 16-gon around it about 65%: far fewer fragments, and the saving is real, not noise.
+    CHECK(polygon < quad * 0.8);
+    CHECK(polygon > quad * 0.5);
+}
+
+TEST_CASE("debug view overdraw: the polygon of an impostor card shades fewer fragments than its quad (M111.4b)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The atlas of the bake: 9 x 9 frames of 128 pixels, each a disc of a quarter of the frame in radius. impostor_card_cut is the polygon
+    // the renderer gives every card of the atlas; the debug view does not draw the cards themselves (renderer_draw.cpp: an impostor is
+    // skipped), so the same card is measured as an ordinary mesh of that polygon, 4 m a side, against the 4 m quad it replaces.
+    const int views = 9, frame = 128, side = views * frame;
+    std::vector<std::uint8_t> rgba(std::size_t(side) * std::size_t(side) * 4, 0);
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            const double dx = double(x % frame) + 0.5 - frame * 0.5, dy = double(y % frame) + 0.5 - frame * 0.5;
+            if (dx * dx + dy * dy <= double(frame) * frame / 16.0)
+                rgba[(std::size_t(y) * side + std::size_t(x)) * 4 + 3] = 255;
+        }
+    ImpostorAtlas atlas;
+    atlas.mode = ImpostorMode::HemiOctahedral;
+    atlas.views = views;
+    atlas.frameSize = frame;
+    atlas.albedo = "a.png";
+    atlas.normal = "n.png";
+    atlas.radius = 2.0f;
+    atlas.cutBudget = 8;
+    for (int j = 0; j < views; ++j)
+        for (int i = 0; i < views; ++i) atlas.cut.push_back(impostor_frame_polygon(rgba.data(), side, frame, i, j, 8));
+    const ImpostorCardCut card = impostor_card_cut(atlas);
+    REQUIRE(card.polygon.size() >= 8);
+
+    auto fragments = [&](bool cutCard) {
+        World w;
+        add_camera_down(w);
+        MeshInput in;
+        if (cutCard) {
+            for (std::size_t i = 0; i < card.polygon.size() / 2; ++i) {
+                const float kx = card.polygon[i * 2], ky = card.polygon[i * 2 + 1];
+                in.positions.insert(in.positions.end(), {kx * 2.0f, 0.0f, -ky * 2.0f});
+                in.uvs.insert(in.uvs.end(), {kx * 0.5f + 0.5f, 0.5f - ky * 0.5f});
+            }
+            for (std::size_t i = 2; i < card.polygon.size() / 2; ++i)
+                in.indices.insert(in.indices.end(), {0u, std::uint32_t(i - 1), std::uint32_t(i)});
+        } else {
+            in.positions = {-2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2};
+            in.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+            in.indices = {0, 1, 2, 0, 2, 3};
+        }
+        in.hasIndices = true;
+        MeshSubmesh sm;
+        sm.count = kSubmeshToEnd;
+        sm.material.doubleSided = true;
+        in.submeshes = {sm};
+        auto id = w.meshes().create(in);
+        REQUIRE_MESSAGE(id.ok(), id.error().to_string());
+        Entity e = make(w, "card", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = *id;
+        m.color = Color::white();
+        m.unlit = true;
+        Own o(g, DebugView::Overdraw);
+        REQUIRE(o.ok);
+        o.draw(w);
+        const Counts c = read(o);
+        long total = 0;
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) total += c.count(x, y);
+        return total;
+    };
+    const long quad = fragments(false);
+    const long polygon = fragments(true);
+    INFO("quad " << quad << " fragments, polygon mesh " << polygon << ", area fraction " << card.areaFraction);
+    CHECK(quad > 3000);
+    CHECK(polygon > 0);
+    // the fragments follow the polygon's area (a few percent for the pixel edges), and are fewer than the quad's by that share
+    CHECK(double(polygon) / double(quad) == doctest::Approx(double(card.areaFraction)).epsilon(0.08));
+    CHECK(polygon < quad * 0.9);
+}
+
 TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -372,5 +516,289 @@ TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {
         World w;
         scene(w);
         CHECK(expect_golden(o.draw(w), k.golden).ok());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// M111.4c: Sprite.cutBudget. A sprite is drawn as a polygon around its opaque pixels: the picture is the quad's (a pixel of edge at most)
+// and the overdraw view counts fewer fragments. Flip, 9-slice, a SpriteFx and a material keep the quad.
+// ---------------------------------------------------------------------------------------------------------------------------------
+namespace {
+
+// A 64 x 64 picture with a disc of 26 pixels in radius, soft at its edge (alpha ramps over two pixels), green with a lighter centre.
+void write_cut_disc(const char* path) {
+    Image img;
+    img.width = img.height = 64;
+    img.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const double dx = x + 0.5 - 32.0, dy = y + 0.5 - 32.0;
+            const double d = std::sqrt(dx * dx + dy * dy);
+            const double a = std::clamp((27.0 - d) * 0.5, 0.0, 1.0);
+            std::uint8_t* p = &img.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+            p[0] = std::uint8_t(60 + int(d * 2));
+            p[1] = std::uint8_t(200 - int(d * 3));
+            p[2] = 80;
+            p[3] = std::uint8_t(std::lround(a * 255.0));
+        }
+    REQUIRE(save_png(img, path).ok());
+}
+
+Entity add_cut_sprite(World& w, int cutBudget, bool pixelArt, float side) {
+    Entity cam = make(w, "cam");
+    w.add<Camera>(cam).clearColor = Color{0.9f, 0.3f, 0.2f, 1};
+    Entity e = make(w, "disc", {0, 0, 0});
+    auto& s = w.add<Sprite>(e);
+    s.texture = "assets/cut_disc.png";
+    s.size = {side, side};
+    s.pixelArt = pixelArt;
+    s.cutBudget = cutBudget;
+    return e;
+}
+
+long overdraw_total(Gfx& g, World& w) {
+    Own o(g, DebugView::Overdraw);
+    REQUIRE(o.ok);
+    o.draw(w);
+    const Counts c = read(o);
+    long total = 0;
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) total += c.count(x, y);
+    return total;
+}
+
+int differing_pixels(const Image& a, const Image& b, float t = 0.02f) {
+    REQUIRE(a.width == b.width);
+    REQUIRE(a.height == b.height);
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            if (std::fabs(p.r - q.r) > t || std::fabs(p.g - q.g) > t || std::fabs(p.b - q.b) > t) ++n;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "sprite cut: a sprite cut to its picture is the same image as its quad and shades fewer fragments (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    // 1:1 and magnified with nearest filtering, magnified and shrunk (mip levels) with linear filtering
+    const struct {
+        bool pixelArt;
+        float side;
+    } cases[] = {{true, 64.0f}, {true, 128.0f}, {false, 128.0f}, {false, 64.0f}, {false, 20.0f}, {true, 20.0f}};
+    for (const auto& k : cases) {
+        INFO("pixelArt " << k.pixelArt << " side " << k.side);
+        World quad, cut;
+        add_cut_sprite(quad, 0, k.pixelArt, k.side);
+        add_cut_sprite(cut, 16, k.pixelArt, k.side);
+        const long quadFragments = overdraw_total(g, quad);
+        const long cutFragments = overdraw_total(g, cut);
+        const Image quadImage = g.render(quad);
+        const Image cutImage = g.render(cut);
+        INFO("quad " << quadFragments << " fragments, cut " << cutFragments);
+        CHECK(quadFragments > 0);
+        // a disc of 26 in 32 half-width fills about 52% of its square, with the margin and the polygon around it well under 90%;
+        // a sprite shrunk 3 times (side 20) has a margin of 8 texels, which reaches the corners of the square: the cut is the quad then
+        if (k.side >= 32.0f)
+            CHECK(cutFragments < quadFragments * 0.9);
+        else
+            CHECK(cutFragments <= quadFragments);
+        CHECK(cutFragments > quadFragments * 0.5);
+        // the same picture: at most 0.1% of the pixels of the frame differ (the edge of a polygon on llvmpipe and WARP)
+        CHECK(differing_pixels(quadImage, cutImage) <= kW * kH / 1000);
+    }
+}
+
+TEST_CASE(
+    "sprite cut: a sprite shrunk 8 times keeps its faint edge (the margin follows the reduction), and a transparent "
+    "region draws nothing (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    for (float side : {8.0f, 12.0f, 16.0f}) {
+        INFO("side " << side);
+        World quad, cut;
+        add_cut_sprite(quad, 0, false, side);
+        add_cut_sprite(cut, 16, false, side);
+        CHECK(differing_pixels(g.render(quad), g.render(cut)) <= kW * kH / 1000);
+    }
+    // the corner of the picture holds no visible texel: the quad draws only transparent pixels, the cut sprite draws nothing
+    World quad, cut;
+    for (World* w : {&quad, &cut}) {
+        Entity e = add_cut_sprite(*w, w == &cut ? 16 : 0, true, 8.0f);
+        w->get<Sprite>(e)->region = Rect{0, 0, 8, 8};
+    }
+    CHECK(overdraw_total(g, quad) > 0);
+    CHECK(overdraw_total(g, cut) == 0);
+    CHECK(differing_pixels(g.render(quad), g.render(cut)) == 0);
+}
+
+TEST_CASE("sprite cut: flip, 9-slice, SpriteFx and a region that is not whole pixels keep the quad (M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_disc.png");
+    World reference;
+    add_cut_sprite(reference, 0, true, 64.0f);
+    const long quadFragments = overdraw_total(g, reference);
+    World cutOne;
+    add_cut_sprite(cutOne, 16, true, 64.0f);
+    REQUIRE(overdraw_total(g, cutOne) < quadFragments);  // the cut itself works here
+
+    auto keepsQuad = [&](const char* what, auto&& change) {
+        INFO(what);
+        World w;
+        Entity e = add_cut_sprite(w, 16, true, 64.0f);
+        change(w, e);
+        CHECK(overdraw_total(g, w) == quadFragments);
+    };
+    keepsQuad("flipX", [](World& w, Entity e) { w.get<Sprite>(e)->flipX = true; });
+    keepsQuad("flipY", [](World& w, Entity e) { w.get<Sprite>(e)->flipY = true; });
+    keepsQuad("slice", [](World& w, Entity e) { w.get<Sprite>(e)->slice = {8, 8, 8, 8}; });
+    keepsQuad("fractional region", [](World& w, Entity e) { w.get<Sprite>(e)->region = {0.5f, 0, 63, 64}; });
+    keepsQuad("SpriteFx", [](World& w, Entity e) { w.add<SpriteFx>(e); });
+    keepsQuad("mesh grid", [](World& w, Entity e) {
+        w.get<Sprite>(e)->meshColumns = 1;
+        w.get<Sprite>(e)->meshRows = 1;
+    });
+    keepsQuad("no budget", [](World& w, Entity e) { w.get<Sprite>(e)->cutBudget = 0; });
+}
+
+TEST_CASE("sprite cut: a polygon is made once per picture, region and budget, and again when the picture is reloaded "
+          "(M111.4c)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_cut_disc("assets/cut_cache.png");
+    render::Assets assets(*render::renderer_gpu(g.renderer));
+    render::TextureAsset* tex = assets.texture("assets/cut_cache.png");
+    REQUIRE(tex != nullptr);
+    REQUIRE(tex->width == 64);
+    const std::size_t before = assets.sprite_cut_count();
+    const SpriteCutShape* first = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(first != nullptr);
+    CHECK(first->vertex_count() <= 16);
+    CHECK(assets.sprite_cut_count() == before + 1);
+    for (int i = 0; i < 100; ++i) CHECK(assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    // the entity's memo answers the same polygon without a lookup
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_count() == before + 1);  // nothing was made again
+    // an entity of a very high index is memoized as well, without a table as long as its index (it was 90 MB at 1 << 20)
+    CHECK(assets.sprite_cut_of(0x7FFFFFFEu, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_of(0x7FFFFFFEu, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) == first);
+    CHECK(assets.sprite_cut_count() == before + 1);
+    // another budget and another region are polygons of their own; a region outside the picture is the quad
+    const SpriteCutShape* eight = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 8, 1);
+    REQUIRE(eight != nullptr);
+    CHECK(eight->vertex_count() <= 8);
+    CHECK(assets.sprite_cut("assets/cut_cache.png", *tex, 40, 40, 32, 32, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut_count() == before + 2);
+    const std::vector<float> positions = first->positions;
+    const std::vector<float> positions8 = eight->positions;
+
+    // the same call after a reload of an unchanged file gives the same polygon (deterministic) ...
+    assets.reload("assets/cut_cache.png");
+    CHECK(assets.sprite_cut_count() == before);
+    tex = assets.texture("assets/cut_cache.png");
+    const SpriteCutShape* again = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(again != nullptr);
+    CHECK(assets.sprite_cut_of(3, "assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1) ==
+          again);  // the memo did not keep the erased one
+    CHECK(again->positions == positions);
+    // ... and a picture that changed is cut again: a small square instead of the disc
+    Image square;
+    square.width = square.height = 64;
+    square.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (int y = 24; y < 40; ++y)
+        for (int x = 24; x < 40; ++x) square.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3] = 255;
+    REQUIRE(save_png(square, "assets/cut_cache.png").ok());
+    assets.reload("assets/cut_cache.png");
+    tex = assets.texture("assets/cut_cache.png");
+    const SpriteCutShape* small = assets.sprite_cut("assets/cut_cache.png", *tex, 0, 0, 64, 64, 16, 1);
+    REQUIRE(small != nullptr);
+    CHECK(small->savedFraction > 0.85);
+    CHECK(small->positions != positions);
+
+    // a picture that is not a project file is the quad, and costs no polygon
+    const std::size_t made = assets.sprite_cut_count();
+    CHECK(assets.sprite_cut("assets/missing_cut.png", *assets.texture("assets/missing_cut.png"), 0, 0, 4, 4, 16, 1) ==
+          nullptr);
+    CHECK(assets.sprite_cut("runtime:3", *tex, 0, 0, 64, 64, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut("", *tex, 0, 0, 64, 64, 16, 1) == nullptr);
+    CHECK(assets.sprite_cut_count() == made);
+    assets.clear();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// M111.2b: a plant with the wind channel (COLOR_1) and a wind strength is drawn by the wind variants of the programs; the debug views draw
+// it with their own programs and must still show it, at the place the wind moved it to (the sway is a small part of the plant's width).
+// ---------------------------------------------------------------------------------------------------------------------------------
+TEST_CASE("debug views: a plant with the wind channel under wind is drawn by every view, and its count is the still "
+          "plant's (M111.2b)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_bar_gltf("assets/wind_bar.gltf", true, 1.0f);
+    auto build = [](World& w, float strength) {
+        Entity cam = make(w, "cam", {0, 2, 0});
+        auto& c = w.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60.0f;
+        c.clearColor = Color{0, 0, 0, 1};
+        w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
+        Entity bar = make(w, "bar", {0, 0, -8});
+        auto& m = w.add<MeshRenderer>(bar);
+        m.mesh = "assets/wind_bar.gltf";
+        m.color = Color::white();
+        m.unlit = true;
+        m.windStrength = strength;
+        m.windFrequency = 1.0f;
+        w.advance_clock(0.35);
+    };
+    for (DebugView view :
+         {DebugView::Overdraw, DebugView::Cost}) {  // (the bar has no UVs: uvDensity has nothing to say)
+        INFO("view " << int(view));
+        World still, windy;
+        build(still, 0.0f);
+        build(windy, 1.0f);
+        long totals[2] = {};
+        int k = 0;
+        for (World* w : {&still, &windy}) {
+            Own o(g, view);
+            REQUIRE_MESSAGE(o.ok, o.error);
+            o.draw(*w);
+            const Counts c = read(o);
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x < kW; ++x) totals[k] += c.count(x, y) > 0 ? 1 : 0;
+            ++k;
+        }
+        INFO("still " << totals[0] << " px, windy " << totals[1] << " px");
+        CHECK(totals[0] > 100);  // the plant is in view
+        CHECK(totals[1] > 100);
+        // the top sways by a part of its width: the covered area stays about the same (it never vanishes or doubles)
+        CHECK(std::abs(totals[1] - totals[0]) <= totals[0] / 3);
+    }
+    // the views drawn through the prepass (depth, normals) show the plant too
+    World empty;
+    {
+        Entity cam = make(empty, "cam", {0, 2, 0});
+        auto& c = empty.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60.0f;
+        c.clearColor = Color{0, 0, 0, 1};
+        empty.settings().skyColor = empty.settings().horizonColor = Color{0, 0, 0, 1};
+    }
+    World windy;
+    build(windy, 1.0f);
+    for (DebugView view : {DebugView::Depth, DebugView::Normals}) {
+        INFO("view " << int(view));
+        Own o(g, view);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        const Image withPlant = o.draw(windy);
+        const Image without = o.draw(empty);
+        CHECK(differing_pixels(withPlant, without) > 100);
     }
 }

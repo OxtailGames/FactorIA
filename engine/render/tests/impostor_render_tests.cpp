@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fa/core/log.h"
+#include "fa/scene/foliage.h"
 #include "fa/scene/impostor.h"
 
 using namespace fa;
@@ -59,8 +60,10 @@ Color frame_colour(int i, int j) {
 
 // Writes assets/imp/<name>.impostor.json and its two pictures: 3 x 3 frames of 16 pixels, each one colour inside a disc of half the frame
 // (transparent around it), radius 1 around the origin. Returns the project path of the json.
+// `cutBudget` > 0 adds the polygons of the frames (impostor_frame_polygon) to the json, as model.bake_impostor does; the colours repeat every 3
+// frames so a bigger atlas still has 8-bit colours.
 std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMode::Octahedral, int views = 3,
-                        int frame = 16) {
+                        int frame = 16, int cutBudget = 0) {
     Gfx& g = gfx();
     std::filesystem::create_directories(g.projectDir / "assets" / "imp");
     ImpostorAtlas a;
@@ -81,7 +84,7 @@ std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMod
             const std::size_t at = (std::size_t(y) * std::size_t(side) + std::size_t(x)) * 4;
             const float fx = float(x % frame) + 0.5f - float(frame) * 0.5f,
                         fy = float(y % frame) + 0.5f - float(frame) * 0.5f;
-            const Color c = frame_colour(x / frame, y / frame);
+            const Color c = frame_colour((x / frame) % 3, (y / frame) % 3);
             const bool inside = std::sqrt(fx * fx + fy * fy) < float(frame) * 0.25f;
             albedo.rgba[at] = std::uint8_t(std::lround(c.r * 255.0f));
             albedo.rgba[at + 1] = std::uint8_t(std::lround(c.g * 255.0f));
@@ -92,6 +95,12 @@ std::string write_atlas(const std::string& name, ImpostorMode mode = ImpostorMod
             normal.rgba[at + 2] = 128;
             normal.rgba[at + 3] = 255;
         }
+    if (cutBudget > 0) {
+        a.cutBudget = cutBudget;
+        for (int j = 0; j < views; ++j)
+            for (int i = 0; i < views; ++i)
+                a.cut.push_back(impostor_frame_polygon(albedo.rgba.data(), side, frame, i, j, cutBudget));
+    }
     for (auto [img, path] : {std::pair<const Image*, std::string>{&albedo, a.albedo}, {&normal, a.normal}}) {
         const auto png = encode_png(*img);
         REQUIRE(
@@ -513,5 +522,414 @@ TEST_CASE("impostor render: the proxy fades in over the child's card with one cr
     CHECK(g.renderer.stats().hlodProxies == 1);
     CHECK(g.renderer.stats().impostors == 0);
     CHECK(g.renderer.stats().meshes == 1);
+    g.renderer.clear_asset_cache();
+}
+
+// ---- the cards cut to the silhouette (M111.4b) ----
+
+namespace {
+
+// A hemi atlas of 9 x 9 frames of 128 pixels: the grid is fine enough for a cut card and the frame big enough for its filtering margin.
+constexpr int kCutViews = 9, kCutFrame = 128;
+
+// The camera at `from` looking at the origin (no roll) and the tree at the origin; returns the image and the triangles drawn.
+struct CutShot {
+    Image image;
+    int triangles = 0, impostors = 0;
+};
+// `yaw` turns the camera about the vertical away from the tree (degrees): the tree then stands that far off the view axis (a little less with a
+// pitch), which a wide field of view shows.
+CutShot cut_shot(const std::string& atlas, Vec3 from, float roll = 0.0f, Vec3 scale = {1, 1, 1}, float yaw = 0.0f) {
+    Gfx& g = gfx();
+    World w;
+    // looking down is a negative rotation about x (a camera above the tree has -90)
+    const float pitch = -std::atan2(from.y, std::sqrt(from.x * from.x + from.z * from.z)) * 57.29578f;
+    add_camera(w, from, {pitch, yaw, roll});
+    Entity e = add_tree(w, {0, 0, 0}, atlas, 10.0f);
+    w.get<Transform>(e)->scale = scale;
+    CutShot out;
+    out.image = g.render(w);
+    out.triangles = g.renderer.stats().triangles;
+    out.impostors = g.renderer.stats().impostors;
+    return out;
+}
+
+// Pixels whose colour differs between two pictures by more than `tol` (of 1) in any channel.
+int differing(const Image& a, const Image& b, float tol) {
+    int n = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const Color p = a.pixel(x, y), q = b.pixel(x, y);
+            if (std::fabs(p.r - q.r) > tol || std::fabs(p.g - q.g) > tol || std::fabs(p.b - q.b) > tol) ++n;
+        }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("impostor render: a card cut to the silhouette draws the same picture with a polygon instead of the quad") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("cutcard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string plain = write_atlas("plaincard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    // The polygon the renderer reads from the json: the same function the test calls.
+    auto text = fs::read_text(fs::path_to_utf8(g.projectDir / "assets" / "imp" / "cutcard.impostor.json"));
+    REQUIRE(text.ok());
+    auto parsed = impostor_from_json(parse_json(*text, "cutcard.impostor.json").value(), "cutcard.impostor.json");
+    REQUIRE(parsed.ok());
+    const ImpostorCardCut card = impostor_card_cut(*parsed);
+    REQUIRE(card.polygon.size() >= 8);
+    const int verts = int(card.polygon.size() / 2);
+    CHECK(card.areaFraction < 0.97f);
+    // 12.4 m away and 14 degrees above the horizon: inside the elevations the polygon is made for (maxUp), no roll
+    const Vec3 from{0, 3, 12};
+    CHECK(normalize(from).y < card.maxUp);
+    const CutShot a = cut_shot(cut, from);
+    const CutShot b = cut_shot(plain, from);
+    REQUIRE(a.impostors == 1);
+    REQUIRE(b.impostors == 1);
+    // the quad is 2 triangles and the polygon `verts - 2`: the renderer drew the cut card, and only that one differs
+    CHECK(a.triangles - b.triangles == verts - 4);
+    // the pixels are the same: the polygon holds everything the frames draw (a few edge pixels of a different driver's filtering are allowed: 0.1%
+    // of the pixels of the tree, which llvmpipe and WARP round differently)
+    const Color background = b.image.pixel(0, 0);
+    int treePixels = 0;
+    for (int y = 0; y < b.image.height; ++y)
+        for (int x = 0; x < b.image.width; ++x) {
+            const Color p = b.image.pixel(x, y);
+            if (std::fabs(p.r - background.r) > 0.02f || std::fabs(p.g - background.g) > 0.02f ||
+                std::fabs(p.b - background.b) > 0.02f)
+                ++treePixels;
+        }
+    REQUIRE(treePixels > 200);
+    CHECK(differing(a.image, b.image, 3.0f / 255.0f) <= std::max(2, treePixels / 1000));
+    // the picture is not empty: the disc is there
+    const Color mid = a.image.pixel(160, 90);
+    CHECK(std::fabs(mid.b - 200.0f / 255.0f) < 0.1f);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a tree off the view axis keeps every pixel (the card is in the camera's plane, the frames "
+          "across the line to it)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("tiltcard", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string plain = write_atlas("tiltplain", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    const Vec3 from{0, 3, 12};
+    const int quadTriangles = cut_shot(plain, from).triangles;
+    // 9 degrees off the axis (a little less with the pitch): inside what the polygon is grown for, drawn as the polygon, and the same pixels
+    // as the quad with the whole of the tree on the screen.
+    const CutShot inAxis = cut_shot(cut, from, 0.0f, {1, 1, 1}, 9.0f);
+    const CutShot inAxisQuad = cut_shot(plain, from, 0.0f, {1, 1, 1}, 9.0f);
+    REQUIRE(inAxis.impostors == 1);
+    CHECK(inAxis.triangles > quadTriangles);
+    int lost = 0, shown = 0;
+    const Color background = inAxisQuad.image.pixel(0, 0);
+    for (int y = 0; y < inAxisQuad.image.height; ++y)
+        for (int x = 0; x < inAxisQuad.image.width; ++x) {
+            const Color q = inAxisQuad.image.pixel(x, y);
+            if (std::fabs(q.r - background.r) + std::fabs(q.g - background.g) + std::fabs(q.b - background.b) < 0.06f)
+                continue;
+            ++shown;
+            const Color p = inAxis.image.pixel(x, y);
+            if (std::fabs(p.r - q.r) > 3.0f / 255.0f || std::fabs(p.g - q.g) > 3.0f / 255.0f ||
+                std::fabs(p.b - q.b) > 3.0f / 255.0f)
+                ++lost;
+        }
+    REQUIRE(shown > 200);
+    CHECK(lost <= std::max(2, shown / 1000));
+    // 28 degrees off the axis (a wide view near its edge): the polygon is not grown for that, the card keeps the whole quad, and the picture is
+    // the quad's.
+    const CutShot wide = cut_shot(cut, from, 0.0f, {1, 1, 1}, 28.0f);
+    const CutShot wideQuad = cut_shot(plain, from, 0.0f, {1, 1, 1}, 28.0f);
+    REQUIRE(wide.impostors == 1);
+    CHECK(wide.triangles == quadTriangles);
+    CHECK(differing(wide.image, wideQuad.image, 3.0f / 255.0f) == 0);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: an atlas with no polygons (an older bake) keeps drawing the quad, and every case that does "
+          "not hold keeps it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string cut = write_atlas("keepquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 8);
+    const std::string old = write_atlas("oldquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, 0);
+    const Vec3 from{0, 3, 12};
+    const int quadTriangles = cut_shot(old, from).triangles;
+    const int cutTriangles = cut_shot(cut, from).triangles;
+    REQUIRE(cutTriangles > quadTriangles);  // the polygon is in use
+    // a camera rolled by 20 degrees: the frames' axes and the card's differ, the polygon would cut the picture: the quad
+    CHECK(cut_shot(cut, from, 20.0f).triangles == quadTriangles);
+    // a mirrored entity
+    CHECK(cut_shot(cut, from, 0.0f, {-1, 1, 1}).triangles == quadTriangles);
+    // a camera high above (the frames' axes turn from one to the next near the vertical)
+    CHECK(cut_shot(cut, {0, 12, 3}).triangles == quadTriangles);
+    // below the horizon of a hemi atlas
+    CHECK(cut_shot(cut, {0, -3, 12}).triangles == quadTriangles);
+    // the atlas replaced by one with no polygons and back: the card follows, and nothing dangles after the meshes are freed
+    World w;
+    add_camera(w, from, {-14.0f, 0, 0});
+    add_tree(w, {0, 0, 0}, cut, 10.0f);
+    g.render(w);
+    CHECK(g.renderer.stats().triangles == cutTriangles);
+    for (int round = 0; round < 3; ++round) {
+        write_atlas("keepquad", ImpostorMode::HemiOctahedral, kCutViews, kCutFrame, round % 2 == 0 ? 0 : 8);
+        g.renderer.reload_asset(cut);
+        g.renderer.reload_asset("assets/imp/keepquad.impostor.png");
+        g.renderer.reload_asset("assets/imp/keepquad.impostor.normal.png");
+        for (int i = 0; i < 4; ++i) g.render(w);
+        CHECK(g.renderer.stats().impostors == 1);
+        CHECK(g.renderer.stats().triangles == (round % 2 == 0 ? quadTriangles : cutTriangles));
+    }
+    g.renderer.clear_asset_cache();
+}
+
+// ---- Foliage.impostorDistance (M111): the instances of a Foliage far away are the card of their mesh ----
+
+namespace {
+
+// A plant model (a 4 m quad, .gltf) and, when `atlas`, its impostor next to it (assets/imp/<name>.impostor.json); returns the model's path.
+std::string write_plant(const std::string& name, bool atlas) {
+    Gfx& g = gfx();
+    std::filesystem::create_directories(g.projectDir / "assets" / "imp");
+    const std::string model = "assets/imp/" + name + ".gltf";
+    write_wind_bar_gltf(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(model)).c_str(), false);
+    if (atlas) write_atlas(name);
+    return model;
+}
+
+// A Foliage of `model` with one instance at each of `zs` (x = 0, scale `scale`), read and ready; the camera is at (0, 2, 0) looking down -z.
+struct FarForest {
+    World w;
+    Entity foliage;
+    FarForest(const std::string& model, const std::string& fileName, const std::vector<float>& zs,
+              float impostorDistance, float scale = 1.0f, const std::vector<float>& xs = {}) {
+        const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(fileName));
+        std::vector<FoliageInstance> in;
+        for (std::size_t i = 0; i < zs.size(); ++i) {
+            FoliageInstance f;
+            f.position = {i < xs.size() ? xs[i] : float(i % 3) * 0.01f, 0.0f, zs[i]};  // not exactly one over another
+            f.scale = scale;
+            in.push_back(f);
+        }
+        REQUIRE(write_foliage(file, in, 1).ok());
+        add_camera(w, {0, 2, 0});
+        w.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+        foliage = make(w, "forest", {0, 0, 0});
+        auto& f = w.add<Foliage>(foliage);
+        f.meshes = Json::array({model});
+        f.instances = file;
+        f.lodDistance = 150.0f;
+        f.fadeStart = 150.0f;
+        f.fadeEnd = 200.0f;
+        f.impostorDistance = impostorDistance;
+    }
+    RenderStats render() {
+        Gfx& g = gfx();
+        g.render(w);
+        g.renderer.wait_foliage_loaded();
+        g.render(w);
+        return g.renderer.stats();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("impostor render: a Foliage draws the card of its mesh past impostorDistance and the mesh before it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_pick", true);
+    // 3 instances at 10 m, one at 43 m (inside the cross-fade band of 4 m past 40 m: both are drawn), 4 at 80 m (the card alone)
+    const std::vector<float> zs = {-10, -10, -10, -43, -80, -80, -80, -80};
+    {
+        FarForest f(model, "fol_pick_a.foliage", zs, 0.0f);  // off (the default): everything is a mesh, as before
+        const RenderStats st = f.render();
+        CHECK(st.impostors == 0);
+        CHECK(st.foliageInstances == 8);
+    }
+    FarForest f(model, "fol_pick_b.foliage", zs, 40.0f);
+    RenderStats st = f.render();
+    CHECK(st.impostors == 5);         // the band's card and the four far ones
+    CHECK(st.foliageInstances == 4);  // the three near ones and the band's mesh
+    CHECK(st.meshes == 0);            // neither is a mesh of the scene
+    // the same distance as the camera moves: the instances at 80 m come within the distance, the cards go
+    f.w.get<Transform>(f.w.find("cam"))->position = {0, 2, -50};
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances >= 4);
+    // the distance is Foliage's own: changing it while it runs takes effect
+    f.w.get<Transform>(f.w.find("cam"))->position = {0, 2, 0};
+    f.w.get<Foliage>(f.foliage)->impostorDistance = 0.0f;
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 8);
+    g.renderer.clear_asset_cache();
+}
+
+// The pixels of `img` that are not the picture of an empty scene (`sky`).
+static int unlike_count(const Image& img, const Image& sky) {
+    int n = 0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color p = img.pixel(x, y), q = sky.pixel(x, y);
+            if (std::fabs(p.r - q.r) + std::fabs(p.g - q.g) + std::fabs(p.b - q.b) > 0.1f) ++n;
+        }
+    return n;
+}
+
+TEST_CASE("impostor render: the card of a Foliage instance is drawn, and fades out with fadeStart and fadeEnd like the "
+          "mesh") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_pixels", true);
+    World empty;
+    add_camera(empty, {0, 2, 0});
+    empty.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+    const Image sky = g.render(empty);
+    // a 4 x 4 m instance at 45 m, 30 m past impostorDistance 15: the card alone (its atlas is a coloured disc)
+    FarForest f(model, "fol_pixels.foliage", {-45.0f}, 15.0f, 4.0f);
+    RenderStats st = f.render();
+    REQUIRE(st.impostors == 1);
+    CHECK(st.foliageInstances == 0);
+    const Image solid = g.render(f.w);
+    const int unlike = unlike_count(solid, sky);
+    CHECK(unlike > 30);  // the card is in the picture
+    // fadeStart 30, fadeEnd 40: a card at 45 m is past the end, nothing is drawn
+    auto* fo = f.w.get<Foliage>(f.foliage);
+    fo->fadeStart = 30.0f;
+    fo->fadeEnd = 40.0f;
+    st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 0);
+    // fadeEnd 50: the card is in the fade-out (a share of its pixels), still one card
+    fo->fadeEnd = 50.0f;
+    st = f.render();
+    CHECK(st.impostors == 1);
+    // ... and it keeps fewer of the solid card's pixels (the fade is a dither of the card's own pixels: the others show what is behind, which
+    // is not the sky's colour either, so the count is of the pixels that are as the solid card drew them), but some
+    const Image fading = g.render(f.w);
+    int kept = 0;
+    for (int y = 0; y < solid.height; ++y)
+        for (int x = 0; x < solid.width; ++x) {
+            const Color p = solid.pixel(x, y), q = fading.pixel(x, y), b = sky.pixel(x, y);
+            const auto far = [](Color a, Color c) {
+                return std::fabs(a.r - c.r) + std::fabs(a.g - c.g) + std::fabs(a.b - c.b) > 0.1f;
+            };
+            if (far(p, b) && !far(p, q)) ++kept;
+        }
+    INFO("solid " << unlike << " kept " << kept);
+    CHECK(kept > 0);
+    CHECK(kept < unlike);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: in the band the mesh and its card are dithered complements, so together they cover about "
+          "what one of them covers alone") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_band", true);
+    World empty;
+    add_camera(empty, {0, 2, 0});
+    empty.settings().ambientLight = Color{0.35f, 0.35f, 0.35f, 1};
+    const Image sky = g.render(empty);
+    // One 4 m instance at 16 m. impostorDistance 0 = the mesh alone; 14 = past the band (1.4 m): the card alone; 15 = 1 m into the band
+    // of 1.5 m (the card takes 6 of 9 of the pixels, the mesh the other 3).
+    FarForest f(model, "fol_band.foliage", {-16.0f}, 0.0f, 4.0f);
+    auto cover = [&](float impostorDistance, int impostors, int meshes) {
+        f.w.get<Foliage>(f.foliage)->impostorDistance = impostorDistance;
+        const RenderStats st = f.render();
+        CHECK(st.impostors == impostors);
+        CHECK(st.foliageInstances == meshes);
+        return unlike_count(g.render(f.w), sky);
+    };
+    const int mesh = cover(0.0f, 0, 1);
+    const int card = cover(14.0f, 1, 0);
+    const int band = cover(15.0f, 1, 1);  // both are drawn
+    INFO("mesh " << mesh << " card " << card << " band " << band);
+    REQUIRE(mesh > 30);
+    REQUIRE(card > 30);
+    const int lo = std::min(mesh, card), hi = std::max(mesh, card);
+    // Not both in full (that would be as much as their union, up to mesh + card) and not one of them dropped: between the two, give or take
+    // the dither's rounding.
+    CHECK(band >= int(0.6 * double(lo)));
+    CHECK(band <= int(1.3 * double(hi)));
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: an instance in the cross-fade band that is out of the picture counts as culled once") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_culled", true);
+    // A at 16 m ahead (a mesh, in view); B 26 m to the right at the same depth, 30.6 m away: in the band of impostorDistance 30 (3 m), where it
+    // makes a mesh item and a card item, both outside the 60 degree view. The two share a chunk of 32 m, which is in view.
+    FarForest f(model, "fol_culled.foliage", {-16.0f, -16.0f}, 30.0f, 1.0f, {0.0f, 26.0f});
+    const RenderStats st = f.render();
+    CHECK(st.foliageInstances == 1);
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstancesCulled == 1);  // one instance, not one per item
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a card baked while the scene is open appears without a reload") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_baked_late", false);
+    FarForest f(model, "fol_baked_late.foliage", {-60.0f, -60.0f}, 40.0f);
+    RenderStats st = f.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 2);  // no atlas yet: the meshes
+    write_atlas(
+        "fol_baked_late");  // model.bake_impostor writes the files next to the model, and nobody reloads an asset
+    for (int i = 0; i < 40; ++i) g.render(f.w);  // the missing atlas is looked for again every 30 frames
+    st = g.renderer.stats();
+    CHECK(st.impostors == 2);
+    CHECK(st.foliageInstances == 0);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a Foliage mesh without an atlas keeps drawing, a broken atlas warns once, and neither "
+          "draws a card") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    const std::string none = write_plant("fol_noatlas", false);
+    FarForest a(none, "fol_noatlas.foliage", {-60, -60, -60}, 40.0f);
+    RenderStats st = a.render();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 3);
+    CHECK(log.count("impostor") == 0);  // no file: nothing to say, as for the next LOD of a mesh
+    const std::string broken = write_plant("fol_broken", false);
+    write_text("assets/imp/fol_broken.impostor.json", "{ not an atlas");
+    FarForest b(broken, "fol_broken.foliage", {-60, -60, -60}, 40.0f);
+    st = b.render();
+    for (int i = 0; i < 5; ++i) g.render(b.w);
+    st = g.renderer.stats();
+    CHECK(st.impostors == 0);
+    CHECK(st.foliageInstances == 3);  // the mesh keeps being drawn
+    CHECK(log.count("fol_broken.impostor.json") == 1);
+    CHECK(log.count("Foliage.impostorDistance") == 1);  // the warning says whose field to change
+    CHECK(log.count("model.bake_impostor") == 1);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE(
+    "impostor render: the cards of a Foliage cast shadows when castShadows is on, as a MeshRenderer impostor does") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string model = write_plant("fol_shadow", true);
+    FarForest f(model, "fol_shadow.foliage", {-12.0f}, 5.0f,
+                2.0f);  // 12 m: past 5 m + its 1 m band, in the first cascade
+    Entity sun = make(f.w, "sun", {0, 50, 0});
+    f.w.get<Transform>(sun)->rotation = {-55, 30, 0};
+    auto& l = f.w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    RenderStats st = f.render();
+    REQUIRE(st.impostors == 1);
+    CHECK(st.shadowCasters == 0);  // castShadows is off by default
+    f.w.get<Foliage>(f.foliage)->castShadows = true;
+    st = f.render();
+    CHECK(st.impostors == 1);
+    CHECK(st.shadowCasters >= 1);
     g.renderer.clear_asset_cache();
 }

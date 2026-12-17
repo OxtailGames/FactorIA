@@ -28,6 +28,8 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `volumetricFog` (quality) | off | on (low) | on (medium) | on (high) |
 | `lodDistanceScale` (the distance a level is picked at is multiplied by it, so levels switch sooner) | 2 | 1.5 | 1 | 1 |
 | `foliageDensity` / `foliageDistance` | 0.4 / 0.5 | 0.7 / 0.75 | 1 / 1 | 1 / 1 |
+| `vegetationQuality` (`off`: plants stand still and take no light through leaves; `cheap`: the wind of the trunk only, no branch swing or leaf flutter, no light through leaves; `full`: the three levels of wind of OUTDOORS.md, "Wind" and the leaf transmission of RENDERING_LIGHTING.md, "The light through leaves") | cheap | cheap | full | full |
+| `shellLayers` (the factor `Shells` multiplies its layer count by, after the distance has chosen it; `vegetationQuality` off draws no layers either) | 0.25 | 0.5 | 1 | 1 |
 | `terrainLodQuality` | 0.5 | 0.75 | 1 | 1 |
 | `waterDetail` (the grid density of a 3D Water surface, its vertex budget and the waves its pixels sum) | 0.5 | 0.75 | 1 | 1 |
 | `waterDepth` (3D water depth effects, rendering-3d-water) | off | on | on | on |

@@ -773,6 +773,7 @@ public:
     std::uint64_t upload(const std::string& path, PreparedMesh& p, MeshAsset& out) {
         for (const std::string& w : p.warnings) FA_WARN("render", "{}", w);
         std::uint64_t bytes = 0;
+        out.hasWind = false;  // set by the first part with the wind channel
         for (PreparedPart& part : p.parts) {
             // A skinned part of a scene that is ray traced is also read by the skinning kernel (rt_skin.glsl): its vertices and weights are
             // storage buffers too.
@@ -822,6 +823,17 @@ public:
                 sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
                                                part.color1.size() * sizeof(std::uint32_t), "color1");
                 bytes += part.color1.size() * sizeof(std::uint32_t);
+                // The wind channel (M111.2b): the same four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the high 16 bits),
+                // which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
+                std::vector<float> wind;
+                wind.reserve(part.color1.size() * 2);
+                for (const std::uint32_t c : part.color1) {
+                    wind.push_back(float(c & 0xFFFFu));
+                    wind.push_back(float(c >> 16));
+                }
+                sm.windVb = make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
+                bytes += wind.size() * sizeof(float);
+                out.hasWind = true;
             }
             if (part.morph && part.morph->targets > 0) {
                 sm.morph = part.morph;
@@ -971,10 +983,12 @@ void Assets::destroy_mesh(MeshAsset& m) {
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
         if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
         if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
+        if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
         if (p.morphView.id) gpu_.device().destroy_view(p.morphView);
         if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
     m.parts.clear();
+    m.hasWind = false;
 }
 
 std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
@@ -1066,6 +1080,8 @@ void Assets::clear() {
         if (g.tex) destroy_texture(*g.tex);
     generatedNormals_.clear();
     generatedNormalMemo_.clear();
+    spriteCuts_.clear();
+    spriteCutMemo_.clear();
     for (auto& [k, v] : videoTextures_) destroy_texture(*v.tex);
     videoTextures_.clear();
     for (auto& [k, t] : textures_) destroy_texture(*t);
@@ -1644,6 +1660,70 @@ TextureAsset* Assets::generated_normal(const std::string& path, bool fromHeight,
     return it->second.tex.get();
 }
 
+const SpriteCutShape* Assets::sprite_cut(const std::string& path, const TextureAsset& tex, int x, int y, int w, int h,
+                                         int budget, int margin) {
+    if (path.empty() || tex.placeholder || tex.live || is_target_id(path) || is_runtime_id(path) || is_compute_id(path))
+        return nullptr;
+    if (tex.width < 1 || tex.height < 1 || tex.width > kCardCutMaxSide || tex.height > kCardCutMaxSide) return nullptr;
+    if (w < 1 || h < 1 || x < 0 || y < 0 || x > tex.width - w || y > tex.height - h) return nullptr;
+    auto it = spriteCuts_.find(path);
+    if (it == spriteCuts_.end()) {
+        SpriteCutSource src;
+        src.source = fs::normalize(path);
+        if (src.source.empty()) src.source = path;
+        auto img = project_decal_source(importLimits_).load(src.source);
+        if (!img || img->empty() || img->width != tex.width || img->height != tex.height ||
+            img->rgba.size() < std::size_t(img->width) * std::size_t(img->height) * 4) {
+            src.failed = true;
+            FA_WARN("render",
+                    "Sprite.cutBudget: '{}' is drawn as its quad: {} (reported once per picture; reloading it tries "
+                    "again).",
+                    path,
+                    !img           ? img.error().message
+                    : img->empty() ? std::string("the picture is empty")
+                                   : std::string("the file's size is not the texture's"));
+        } else {
+            src.width = img->width;
+            src.height = img->height;
+            src.alpha.resize(std::size_t(src.width) * std::size_t(src.height));
+            for (std::size_t i = 0; i < src.alpha.size(); ++i) src.alpha[i] = img->rgba[i * 4 + 3];
+        }
+        it = spriteCuts_.emplace(path, std::move(src)).first;
+    }
+    SpriteCutSource& src = it->second;
+    if (src.failed || src.width != tex.width || src.height != tex.height) return nullptr;
+    const std::array<int, 6> key{x, y, w, h, budget, margin};
+    auto cut = src.cuts.find(key);
+    if (cut == src.cuts.end()) {
+        if (int(src.cuts.size()) >= kMaxSpriteCuts) return nullptr;
+        SpriteCutSource::Entry entry;
+        auto shape = cut_sprite(src.alpha.data(), src.width, src.height, x, y, w, h, budget, margin);
+        if (shape) entry.shape = std::move(*shape);  // an error leaves the quad (the arguments were checked above)
+        cut = src.cuts.emplace(key, std::move(entry)).first;
+    }
+    return cut->second.shape.empty() && !cut->second.shape.transparent ? nullptr : &cut->second.shape;
+}
+
+const SpriteCutShape* Assets::sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                            int x, int y, int w, int h, int budget, int margin) {
+    SpriteCutMemo& m = spriteCutMemo_[entityIndex];
+    if (m.shape && m.tex == &tex && m.x == x && m.y == y && m.w == w && m.h == h && m.budget == budget &&
+        m.margin == margin && m.path == path)
+        return m.shape;
+    const SpriteCutShape* shape = sprite_cut(path, tex, x, y, w, h, budget, margin);
+    // Only an answer that is a polygon (or a transparent rectangle) is kept: a null one (the quad) may become another answer when the
+    // picture finishes loading, and the cut itself finds it cheaply.
+    m = SpriteCutMemo{};
+    if (shape) m = SpriteCutMemo{shape, &tex, x, y, w, h, budget, margin, path};
+    return shape;
+}
+
+std::size_t Assets::sprite_cut_count() const {
+    std::size_t n = 0;
+    for (const auto& [k, s] : spriteCuts_) n += s.cuts.size();
+    return n;
+}
+
 std::string Assets::make_runtime_texture(const Image& img, bool keepCpuCopy) {
     const std::string id = "runtime:" + std::to_string(nextRuntime_++);
     auto t = std::make_unique<TextureAsset>();
@@ -2005,6 +2085,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         ok = loader.load(path, tmp, error, limitRefusal);
         if (ok) {
             m.parts = std::move(tmp.parts);
+            m.hasWind = tmp.hasWind;
             m.bmin = tmp.bmin;
             m.bmax = tmp.bmax;
         } else {
@@ -2331,6 +2412,7 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     p.ib = lm.ib;
                     p.uv1Vb = lm.uv;
                     p.color1Vb = lm.color1;
+                    p.windVb = {};  // a lightmapped part is drawn still
                     p.skinVb = {};
                     p.skin = -1;
                     p.morph =
@@ -2633,6 +2715,14 @@ void Assets::reload(const std::string& pathIn) {
         }
         make_generated_normal(g->first, g->second);
         ++g;
+    }
+    // M111.4c: the sprite polygons cut from this picture are cut again from the new one (the next frame that draws the sprite does it).
+    spriteCutMemo_.clear();  // its pointers may be the ones erased below
+    for (auto c = spriteCuts_.begin(); c != spriteCuts_.end();) {
+        if (c->second.source == path || c->second.source + kTextureTwinExtension == path)
+            c = spriteCuts_.erase(c);
+        else
+            ++c;
     }
     if (auto pl = palettes_.find(path); pl != palettes_.end()) {  // a palette file: forgotten like a LUT
         destroy_palette(*pl->second);

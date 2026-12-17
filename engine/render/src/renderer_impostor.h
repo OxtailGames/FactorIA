@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "fa/scene/impostor.h"
 #include "mesh_batch.h"
@@ -38,6 +39,10 @@ struct ImpostorDraw {
 // A usable atlas (ImpostorRenderer::resolve): valid for the frame that asked.
 struct ImpostorUse {
     const ImpostorAtlas* atlas = nullptr;
+    float cardMaxUp =
+        1.0f;  // ImpostorCardCut::maxUp: the card is cut only where the camera's |y| (model space) is below it
+    MeshAsset* card =
+        nullptr;  // the polygon the atlas's cards are cut to (impostor_card_cut), null = the quad (an atlas with no cut)
     TextureAsset* albedo = nullptr;
     TextureAsset* normal = nullptr;
     const void* id = nullptr;  // one value per atlas file
@@ -73,9 +78,16 @@ public:
     // whenever it is reloaded.
     bool resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const MeshRenderer& mr, Entity entity,
                  ImpostorUse& out);
+    // The same for the atlas file `impostor`, for a user other than a MeshRenderer (a Foliage): the warning reads "<owner> '<file>' (entity N):
+    // <problem> <fallback> Hint: bake it again with model.bake_impostor (...), <clearHint>".
+    bool resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const std::string& impostor, Entity entity,
+                 const char* owner, const char* fallback, const char* clearHint, ImpostorUse& out);
 
-    // Turns `item` (the entity's MeshItem as the scene gathered it) into its card: the quad, the impostor material, the world box of the card
-    // and its instance data (the centre and radius in the world, the rotation world -> model). `use` came from resolve() this frame.
+    // Turns `item` (the entity's MeshItem as the scene gathered it) into its card: the quad (or `use.card`, the polygon cut to the silhouettes,
+    // where its axes are the frames' to within kImpostorCutRollDegrees of roll: a mirrored entity, a camera with roll, a model turned
+    // about another axis than y and a hemiOctahedral atlas seen from below its horizon keep the quad), the impostor material, the world box
+    // of the card and its instance data (the centre and radius in the world, the rotation world -> model). `use` came from resolve() this
+    // frame.
     void make_item(MeshItem& item, ImpostorDraws& draws, const ImpostorUse& use, const ImpostorCamera& cam);
 
     // Frees every GPU resource (the context is going away or the world was replaced).
@@ -106,7 +118,16 @@ private:
             0;  // a reload was seen: until this frame a problem may be the files changing one by one
         bool settlePending =
             false;  // a problem was held back while the files settled; the first frame after it re-reads
+        std::vector<float> polygon;       // impostor_card_cut of the atlas (empty: the quad)
+        float cardMaxUp = 1.0f;           // impostor_card_cut(...).maxUp
+        bool cardDirty = false;           // the atlas was read again: `card` is made again from `polygon`
+        std::unique_ptr<MeshAsset> card;  // the polygon as a mesh (null: the quad)
     };
+    struct Retired {  // a card mesh an item of this frame may still point at: freed two frames later
+        std::unique_ptr<MeshAsset> mesh;
+        std::uint64_t serial = 0;
+    };
+    void free_mesh(MeshAsset& mesh);
     MeshAsset* quad(gpu::Device& device);
     MaterialAsset* material(gpu::Device& device);
 
@@ -117,6 +138,7 @@ private:
     std::string lastRaw_;
     Entry* lastEntry_ = nullptr;
     std::unique_ptr<MeshAsset> quad_;
+    std::vector<Retired> retired_;
     std::unique_ptr<MaterialAsset> material_;
     gpu::Shader shaders_[4]{};       // impostor, shadow, prepass, gbuffer (made by ensure_gbuffer)
     gpu::Device* device_ = nullptr;  // the device the card and the programs were made on (destroy() frees them there)

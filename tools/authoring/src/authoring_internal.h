@@ -76,5 +76,11 @@ void register_spline_terrain_commands(Engine& engine, Engine::Impl& impl);
 void register_water_commands_authoring(Engine& engine, Engine::Impl& impl);
 // foliage_commands.cpp: foliage.scatter, foliage.paint, foliage.clear, foliage.undo, foliage.redo (called by register_big_world_commands).
 void register_foliage_commands(Engine& engine, Engine::Impl& impl);
+// foliage_atlas_commands.cpp: foliage.pack_atlas (leaf and grass textures of the Foliage species in one atlas; M111.3).
+void register_foliage_atlas_commands(Engine& engine, Engine::Impl& impl);
+// foliage_cut_commands.cpp: foliage.cut_cards (the quads of foliage cards of a .glb cut to the picture's alpha; M111.4a).
+void register_foliage_cut_commands(Engine& engine, Engine::Impl& impl);
+// foliage_wind_commands.cpp: foliage.paint_wind (the wind mask of a Foliage; M111.2c).
+void register_foliage_wind_commands(Engine& engine, Engine::Impl& impl);
 
 }  // namespace fa

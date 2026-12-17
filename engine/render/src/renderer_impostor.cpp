@@ -105,14 +105,15 @@ void ImpostorRenderer::destroy() {
     byRaw_.clear();
     lastEntry_ = nullptr;
     lastRaw_.clear();
-    entries_.clear();
-    if (quad_) {
-        for (SubMesh& p : quad_->parts) {
-            if (p.vb.id) device_->destroy_buffer(p.vb);
-            if (p.ib.id) device_->destroy_buffer(p.ib);
-        }
-        quad_.reset();
+    if (device_) {
+        for (auto& [path, en] : entries_)
+            if (en->card) free_mesh(*en->card);
+        for (Retired& r : retired_) free_mesh(*r.mesh);
+        if (quad_) free_mesh(*quad_);
     }
+    entries_.clear();
+    retired_.clear();
+    quad_.reset();
     material_.reset();
     for (gpu::Shader& s : shaders_) {
         if (s.id) device_->destroy_shader(s);
@@ -124,46 +125,66 @@ void ImpostorRenderer::destroy() {
     device_ = nullptr;
 }
 
-// The card: the square (-1..1, -1..1) at z = 0, two triangles. vertex() of shaders/impostor.glsl places it from the instance data, so the
-// mesh only says which corner each vertex is.
-MeshAsset* ImpostorRenderer::quad(gpu::Device& device) {
-    if (quad_) return quad_.get();
-    std::vector<MeshVertex> v;
-    for (int k = 0; k < 4; ++k) {
-        MeshVertex m{};
-        m.px = (k & 1) ? 1.0f : -1.0f;
-        m.py = (k & 2) ? 1.0f : -1.0f;
-        m.nz = 1.0f;
-        m.u = (k & 1) ? 1.0f : 0.0f;
-        m.v = (k & 2) ? 0.0f : 1.0f;
-        m.tx = 1.0f;
-        m.tw = 1.0f;
-        v.push_back(m);
+void ImpostorRenderer::free_mesh(MeshAsset& mesh) {
+    for (SubMesh& p : mesh.parts) {
+        if (p.vb.id) device_->destroy_buffer(p.vb);
+        if (p.ib.id) device_->destroy_buffer(p.ib);
+        p.vb = {};
+        p.ib = {};
     }
-    const std::uint32_t idx[6] = {0, 1, 3, 0, 3, 2};
+}
+
+namespace {
+
+// A card mesh from its vertices and triangles. vertex() of shaders/impostor.glsl places it from the instance data and takes the picture's
+// coordinates from the position, so a vertex only says where on the card it is (x, y in -1..1).
+std::unique_ptr<MeshAsset> make_card_mesh(gpu::Device& device, const std::vector<MeshVertex>& v,
+                                          const std::vector<std::uint32_t>& idx, const char* label) {
     auto mesh = std::make_unique<MeshAsset>();
-    mesh->key = "<impostor-card>";
+    mesh->key = label;
     SubMesh sm;
     gpu::BufferDesc vb;
     vb.usage.vertexBuffer = true;
     vb.size = v.size() * sizeof(MeshVertex);
     vb.data = {v.data(), vb.size};
-    vb.label = "impostor-card";
+    vb.label = label;
     sm.vb = device.make_buffer(vb);
     gpu::BufferDesc ib;
     ib.usage.indexBuffer = true;
-    ib.size = sizeof idx;
-    ib.data = {idx, sizeof idx};
-    ib.label = vb.label;
+    ib.size = idx.size() * sizeof(std::uint32_t);
+    ib.data = {idx.data(), ib.size};
+    ib.label = label;
     sm.ib = device.make_buffer(ib);
-    sm.vertexCount = 4;
-    sm.indexCount = 6;
+    sm.vertexCount = int(v.size());
+    sm.indexCount = int(idx.size());
     sm.bmin = {-1, -1, 0};
     sm.bmax = {1, 1, 0};
     mesh->bmin = sm.bmin;
     mesh->bmax = sm.bmax;
     mesh->parts.push_back(sm);
-    quad_ = std::move(mesh);
+    return mesh;
+}
+
+MeshVertex card_vertex(float x, float y) {
+    MeshVertex m{};
+    m.px = x;
+    m.py = y;
+    m.nz = 1.0f;
+    m.u = x * 0.5f + 0.5f;
+    m.v = 0.5f - y * 0.5f;
+    m.tx = 1.0f;
+    m.tw = 1.0f;
+    return m;
+}
+
+}  // namespace
+
+// The card: the square (-1..1, -1..1) at z = 0, two triangles.
+MeshAsset* ImpostorRenderer::quad(gpu::Device& device) {
+    if (quad_) return quad_.get();
+    std::vector<MeshVertex> v;
+    for (int k = 0; k < 4; ++k) v.push_back(card_vertex((k & 1) ? 1.0f : -1.0f, (k & 2) ? 1.0f : -1.0f));
+    quad_ = make_card_mesh(device, v, {0, 1, 3, 0, 3, 2}, "impostor-card");
     return quad_.get();
 }
 
@@ -240,24 +261,40 @@ bool ImpostorRenderer::ensure_gbuffer(gpu::Device& device) {
 
 bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const MeshRenderer& mr,
                                Entity entity, ImpostorUse& out) {
+    return resolve(device, assets, serial, mr.impostor, entity, "MeshRenderer.impostor",
+                   "The last level of detail keeps being drawn instead.", "or clear MeshRenderer.impostor.", out);
+}
+
+bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_t serial, const std::string& impostor,
+                               Entity entity, const char* owner, const char* fallback, const char* clearHint,
+                               ImpostorUse& out) {
     device_ = &device;
     if (!material(device) || !quad(device)) return false;
+    for (std::size_t k = 0;
+         k < retired_.size();) {  // the cut cards of a file read again: no item of the frames since points at them
+        if (serial >= retired_[k].serial + 2) {
+            free_mesh(*retired_[k].mesh);
+            retired_.erase(retired_.begin() + std::ptrdiff_t(k));
+        } else {
+            ++k;
+        }
+    }
     Entry* slot = nullptr;
     std::string key;  // the normalised path, only where an entry is made or read again
-    if (lastEntry_ && lastRaw_ == mr.impostor) {
+    if (lastEntry_ && lastRaw_ == impostor) {
         slot = lastEntry_;
-    } else if (auto it = byRaw_.find(mr.impostor); it != byRaw_.end()) {
+    } else if (auto it = byRaw_.find(impostor); it != byRaw_.end()) {
         slot = it->second;
     } else {
-        key = fs::normalize(mr.impostor);
+        key = fs::normalize(impostor);
         std::unique_ptr<Entry>& owned = entries_[key];
         if (!owned) owned = std::make_unique<Entry>();
         slot = owned.get();
-        byRaw_.emplace(mr.impostor, slot);
+        byRaw_.emplace(impostor, slot);
     }
-    if (lastEntry_ != slot || lastRaw_ != mr.impostor) {
+    if (lastEntry_ != slot || lastRaw_ != impostor) {
         lastEntry_ = slot;
-        lastRaw_ = mr.impostor;
+        lastRaw_ = impostor;
     }
     Entry& en = *slot;
     const std::uint64_t generation = assets.reload_generation();
@@ -267,7 +304,7 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
     const bool retry = en.loaded && !en.ok && (settling || en.settlePending || serial - en.triedAt >= kRetryFrames);
     std::string problem;
     if (!en.loaded || reloaded || retry) {
-        if (key.empty()) key = fs::normalize(mr.impostor);
+        if (key.empty()) key = fs::normalize(impostor);
         en.loaded = true;
         en.ok = false;
         en.reloadSeen = generation;
@@ -287,6 +324,10 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
                     problem = atlas.error().message + " " + atlas.error().hint;
                 else {
                     en.atlas = *atlas;
+                    const ImpostorCardCut cutCard = impostor_card_cut(en.atlas);
+                    en.polygon = cutCard.polygon;
+                    en.cardMaxUp = cutCard.maxUp;
+                    en.cardDirty = true;
                     en.ok = true;
                     en.watch.insert(fs::normalize(en.atlas.albedo));
                     en.watch.insert(fs::normalize(en.atlas.normal));
@@ -323,18 +364,29 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
     if (!en.ok) {
         if (!problem.empty() && problem != en.note) {
             FA_WARN("render",
-                    "MeshRenderer.impostor '{}' (entity {}): {} The last level of detail keeps being drawn instead. "
-                    "Hint: bake it again "
-                    "with model.bake_impostor (its views, resolution and apply arguments write the files and set this "
-                    "field), or "
-                    "clear MeshRenderer.impostor.",
-                    mr.impostor, entity.bits(), problem);
+                    "{} '{}' (entity {}): {} {} Hint: bake it again with model.bake_impostor (it writes the files next "
+                    "to the model), {}",
+                    owner, impostor, entity.bits(), problem, fallback, clearHint);
             en.note = problem;
         }
         return false;
     }
     en.note.clear();
+    if (en.cardDirty) {  // the atlas was read: its polygon becomes the card (a mesh an item of this frame may point at is freed later)
+        en.cardDirty = false;
+        if (en.card) retired_.push_back({std::move(en.card), serial});
+        if (en.polygon.size() >= 6) {
+            std::vector<MeshVertex> v;
+            std::vector<std::uint32_t> idx;
+            for (std::size_t k = 0; k + 1 < en.polygon.size(); k += 2)
+                v.push_back(card_vertex(en.polygon[k], en.polygon[k + 1]));
+            for (std::uint32_t k = 1; k + 1 < std::uint32_t(v.size()); ++k) idx.insert(idx.end(), {0u, k, k + 1});
+            en.card = make_card_mesh(device, v, idx, "impostor-card-cut");
+        }
+    }
     out.atlas = &en.atlas;
+    out.card = en.card.get();
+    out.cardMaxUp = en.cardMaxUp;
     out.albedo = en.albedo;
     out.normal = en.normal;
     out.id = &en;
@@ -362,7 +414,27 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     const Vec3 centre = m.transform_point(use.atlas->center);
     const float radius = use.atlas->radius * scale;
     const ImpostorDraw* d = draws.draw(use, cam);
-    item.mesh = quad(*device_);  // item.mr stays the entity's own: its shadow, decal and unlit flags still apply
+    // The polygon cut to the silhouettes holds the pixels of the frames only where the card's axes are the frames' (impostor_card_cut): the
+    // model's up axis is the card's up to kImpostorCutRollDegrees (a camera or a model with roll, one turned about another axis than y, and
+    // a view from straight above or below do not qualify), the matrix does not mirror, and a hemiOctahedral atlas is seen from above.
+    bool cut = use.card && !mirrored;
+    const Vec3 toCam = normalize(cam.position - centre);
+    if (cut) {
+        // The card is in the camera's plane, a frame across the line to the model: the polygon is grown for kImpostorCutTiltDegrees off the view
+        // axis (impostor_card_cut) and a model further off it draws the whole quad. The view axis is -(right x up).
+        const float onAxis = dot(cross(cam.right, cam.up), toCam);
+        cut = onAxis >= std::cos(kImpostorCutTiltDegrees * 3.14159265f / 180.0f);
+    }
+    if (cut) {
+        const float upDot = dot(axis[1], toCam);
+        const float onCard = std::sqrt(std::max(0.0f, 1.0f - upDot * upDot));  // the model's up axis on the card
+        const float roll = std::sin(kImpostorCutRollDegrees * 3.14159265f / 180.0f);
+        cut = onCard > 0.2f && std::fabs(upDot) < use.cardMaxUp && dot(axis[1], cam.up) > 0.0f &&
+              std::fabs(dot(axis[1], cam.right)) <= roll * onCard &&
+              (use.atlas->mode == ImpostorMode::Octahedral || upDot >= 0.0f);
+    }
+    // item.mr stays the entity's own: its shadow, decal and unlit flags still apply
+    item.mesh = cut ? use.card : quad(*device_);
     item.material = material(*device_);
     item.tex = nullptr;
     item.normalTex = nullptr;

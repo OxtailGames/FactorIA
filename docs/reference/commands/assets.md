@@ -554,7 +554,7 @@ Like assets.generate_image, but the picture is a grid of `frames` animation fram
 
 Since 0.4.0.
 
-Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
+Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
 
 Capabilities: read, writeProject
 
@@ -569,6 +569,12 @@ Paints a procedural texture at `path` (under assets/, ending in .png) with no AI
 - fabric: woven cloth (plain weave): threads that go over and under, slubs and uneven tone (default colours #c4b490 thread, #6b5c3e shadows).
 - linen: linen or bookcloth: a fine, even, low-contrast weave (finer and quieter than fabric) (default colours #d9cfb6 thread, #a99d82 shadows).
 - stone: flagstone: blocks with joints, grain, cracks and speckles (default colours #9a968e stone, #4a4640 joints and cracks).
+- bark: tree bark: wandering vertical ridges with deep furrows, cracks and mottling (default colours #8a6a4a ridges, #2b1d12 furrows).
+- leaf: one leaf (tip at the top, a short stem at the bottom) with a midrib and side veins, transparent outside the blade; for a card, never repeats (default colours #4f8a3a leaf, #1f4a1c shade).
+- grass: a tuft of grass blades fanning out from the bottom middle, transparent around them; never repeats (default colours #7fae45 tips, #2d5a1e base).
+- moss: moss: soft clumps in different greens with a fine fuzz and dark pockets (default colours #6f9a3a moss, #263d14 pockets).
+- pebbles: gravel: rounded stones of different tones packed close, with dark gaps (default colours #b3aa9a stones, #2f2b26 gaps).
+- strata: layered rock: horizontal bands with their own tones, a fine seam between layers and grain (default colours #b8a58a light layers, #5a4a3a dark layers).
 - value: value noise (smooth blobs) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - fbm: fractal noise (clouds; `roughness` adds octaves) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - cellular: cellular (Worley) noise: distance to the nearest point, from `color` (at a point) to `accent` (default colours #202020 to #f2f2f2).
@@ -580,7 +586,7 @@ Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"hei
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Where to write the PNG, project-relative, under assets/ and ending in .png, e.g. "assets/textures/paper.png". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
+| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","bark","leaf","grass","moss","pebbles","strata","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
 | `width` | integer | no | Width in pixels (up to 2048; tile it for larger areas). Default 512. |
 | `height` | integer | no | Height in pixels. Default: the width (512 when neither is given). |
 | `seed` | integer | no | Chooses the take: the same arguments always give the same file; change it for another sample of the material. Default 0. |
@@ -2792,7 +2798,7 @@ Capabilities: read, state, writeProject
 
 Draws `model` (a .glb or .gltf, or a .model.json: its baked .glb) from views x views directions with a CPU rasterizer (orthographic, no GPU) and writes, next to the model, `<name>.impostor.json` (the atlas data), `<name>.impostor.png` (colour with alpha) and `<name>.impostor.normal.png` (model-space normals, so the quad is lit like the model). `resolution` is the side of the whole atlas in pixels (default 1024, at most 4096). Then set MeshRenderer.impostor and impostorDistance: the renderer draws the card from there on (docs/BIG_WORLDS_LOD.md, "Impostors"). Example: model.bake_impostor {"model":"assets/models/tree.glb","views":8,"mode":"hemiOctahedral"}.
 
-Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, radius, triangles, applied?, warnings?}.
+Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). `cutBudget` (default 8, 0 or 4 to 32) writes, for every frame, the convex polygon of its visible pixels (alpha >= 0.5) with at most that many vertices; the renderer then draws every card as one polygon around the model's silhouettes instead of a whole quad, so it shades fewer transparent pixels (the picture is the same; a card seen with roll, mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws the quad). 0 writes none. Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, cutBudget, radius, triangles, applied?, warnings?}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2800,6 +2806,7 @@ Frames cover a sphere around the model, so one frame size fits every direction. 
 | `views` | integer | no | Frames per side of the atlas: views x views directions. Default 8. |
 | `resolution` | integer | no | Pixels of the whole atlas side; one frame is resolution / views (at least 8). Default 1024. |
 | `mode` | string ["octahedral","hemiOctahedral"] | no | octahedral: every direction. hemiOctahedral: only from above (y >= 0), twice the resolution. Default "octahedral". |
+| `cutBudget` | integer | no | Vertices of the polygon each frame's silhouette is cut to (0 = none, the card is a whole quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer transparent pixels shaded, the same picture. Default 8. |
 | `apply` | boolean | no | Set MeshRenderer.impostor of the loaded scene's entities that draw the model (not saved). Default false. |
 | `overwrite` | boolean | no | Replace files at the output paths that no earlier bake of this command wrote. Default false. |
 
@@ -3836,6 +3843,64 @@ rig2d.create builds a Bone2D tree from named parts by fitting one of these templ
 |---|---|---|---|
 | `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
+## `rock.cliff` (modifies state)
+
+Since 0.67.0.
+
+Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write and bake the model, place the entity.
+
+Capabilities: read, writeProject
+
+Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` above the line, `depth` thick, rock noise and `strata` of hard and soft layers with their own colours) with a LOD1, bakes it to a .glb and adds an entity with a MeshRenderer and a static mesh collider to `scene`. The line is the curve of the Spline of the entity `spline` (in world space, so its Transform counts), or an `edge` of the Terrain3D of the entity `terrain` (north is -z, east +x; `all` goes round the four sides) at the height of the ground, `inset` metres in from the edge. The points of the document are relative to the first one, where the entity stands. At most 64 points: the `step` grows to fit, and a warning says so. Example: {"scene":"scenes/main.scene.json","path":"assets/models/ridge.model.json","spline":"ridge","height":12,"depth":4}
+
+`height` (0.5 to 200, default 8) and `depth` (0.5 to 100, default 3) are in metres. `step` (default 4): metres between points. `seed`: the noise pattern (default 1). `strata`: false leaves the rock plain. `entity`: the name of the new entity (default "cliff"; a number is added when it exists). `collider`: false leaves out the mesh collider. `voxelSize`: left out, a size is chosen so the wall fits the sdf mesher's limits. `bake`: false only writes the document. `place`: false writes the model but leaves the scene alone; the result then carries `position` and `components` for scene.spawn. `dryRun`: evaluates and writes nothing. `overwrite`: replaces the document. To tune the cliff afterwards edit the document (`cliff` fields: docs/modeling/MODELING_SHAPES.md, "Cliffs"). The scene is written last, so a failed bake leaves the scene untouched; the document stays written, and the next run needs `overwrite`: true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | yes | The scene file, project-relative, ending in .scene.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `spline` | string | no | The id or name of an entity with a 3D Spline: the cliff follows its curve. |
+| `terrain` | string | no | The id or name of an entity with a Terrain3D: the cliff follows its edge. |
+| `edge` | string ["north","east","south","west","all"] | no | Which edge of the terrain (default all). |
+| `inset` | number | no | Metres in from the terrain's edge (default half the depth). |
+| `height` | number | no | How far the wall rises above the line, metres (default 8). |
+| `depth` | number | no | Thickness of the wall, metres (default 3). |
+| `step` | number | no | Metres between the points of the line (default 4). |
+| `seed` | integer | no | The noise pattern (default 1). |
+| `strata` | boolean | no | Layers of hard and soft rock (default true). |
+| `entity` | string | no | The name of the new entity (default cliff). |
+| `collider` | boolean | no | A static mesh collider on the entity (default true). |
+| `voxelSize` | number | no | Sampling cell, metres. Left out: chosen to fit the mesher's limits. |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `place` | boolean | no | Add the entity to the scene file (default true). |
+| `dryRun` | boolean | no | Evaluate only; write nothing. |
+| `overwrite` | boolean | no | Replace the document and its .glb when they exist. |
+
+## `rock.create_set` (modifies state)
+
+Since 0.67.0.
+
+Make a set of rocks (boulders, stones, gravel) as model documents with strata, bake them with a LOD1 and return the `meshes` list of a ScatterRule.
+
+Capabilities: read, writeProject
+
+For each of `kinds` writes <path>/<kind>_<n>.model.json, `count` of them, and bakes <kind>_<n>.glb and <kind>_<n>.lod1.glb (the name a Foliage looks for, it draws the LOD beyond lodDistance). A kind is one kit, an `sdf` of lumps with seeded noise (and, for boulder and stone, `strata`: layers of hard and soft rock with their own colours, the soft ones worn back so the hard ones stand out as ledges), whose width, height, depth, roughness, noise seed and wear are knobs; the rocks are knob values drawn from `seed` with the logic of model.variants, so the same seed gives the same rocks. boulder: 1 to 2.2 m, 1500 triangles; stone: 0.3 to 0.7 m, 600; gravel: 5 to 15 cm, 160, with the `pebbles` texture (<path>/pebbles.png, made by assets.generate_texture, shared by the gravel rocks). The origin is the middle of the base, so the rock sits on the ground (scale a ScatterRule down a little to sink it). The result lists every rock (knob values, triangles, files) and `meshes`: [{mesh, weight}], ready to be the `meshes` of a ScatterRule or a Foliage (at most 16 in all). Example: {"path":"assets/models/rocks","kinds":["boulder","stone","gravel"],"count":4,"seed":5}
+
+`path`: the folder under assets/. `kinds`: boulder, stone, gravel (a list or one name; default boulder). `count`: rocks of each kind, 1 to 16, and count x kinds at most 16. `seed`: 0 to 4294967295 (default 1). `sizes`: {kind: [min, max]} the longest side in metres, narrows or widens the kind's range. `weights`: {kind: number} the chance of each mesh of the kind in the scatter list (default boulder 1, stone 3, gravel 6). `texture`: false leaves the gravel plain. `bake`: false only writes the documents. `dryRun`: writes nothing and lists in `conflicts` the files (the documents and, with `bake`, their .glb, .lod1.glb and prefab) that are already there. `overwrite`: replaces the files of an earlier run (otherwise they are an error) and makes <path>/pebbles.png again when the gravel uses it, replacing a picture you painted there. Each rock also gets a <kind>_<n>.prefab.json (its MeshRenderer, LODs and collider, written by the bake and named in `files`/`prefab`). `sizes` and `weights` may only name kinds that `kinds` lists (an error with the pointer otherwise). Strata: docs/modeling/MODELING_SHAPES.md, "Strata".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The folder for the rocks, project-relative, under assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `kinds` | array | no | Which kinds of rock. Default ["boulder"]. |
+| `count` | integer | no | Rocks of each kind (count x kinds at most 16). Default 4. |
+| `seed` | integer | no | The seed of the draw: the same seed gives the same rocks. Default 1. |
+| `sizes` | object | no | {kind: [min, max]}: the longest side of the rocks of a kind, metres. |
+| `weights` | object | no | {kind: number}: the weight of each mesh of the kind in `meshes`. |
+| `texture` | boolean | no | The gravel uses the pebbles texture. Default true. |
+| `bake` | boolean | no | Bake the .glb and the LOD1. Default true. |
+| `dryRun` | boolean | no | Only list what would be written. Default false. |
+| `overwrite` | boolean | no | Replace the files of an earlier run. Default false. |
+
 ## `sfx.bake` (modifies state)
 
 Since 0.16.0.
@@ -4326,6 +4391,28 @@ Writes `style.roles[path] = role` in assets.json. A role names what the picture 
 | `path` | string | yes | Project-relative file, folder ending in a slash, or glob ("assets/ui/**"). |
 | `role` | string ["ui","icon","effect"] | no | What the pictures are for. Required unless `remove`. |
 | `remove` | boolean | no | Delete the role of this path. Default false. |
+
+## `tree.create` (modifies state)
+
+Since 0.67.0.
+
+Make a tree, bush, palm, dead tree or grass tuft: a model document with a `tree` node, knobs, bark and leaf textures, LOD and trunk collider, baked to a .glb.
+
+Capabilities: read, writeProject
+
+Writes <path> (a .model.json under assets/) with one `tree` node of the chosen `preset` (oak, conifer, palm, bush, dead, grass) and slider knobs (seed, height, trunkRadius, detail, leafSize, leafDensity), the bark and leaf textures, a double-sided clipped leaf material with leaf light, one lower level `<name>.lod1.glb` and a trunk capsule collider; then bakes it (and, with `impostor`, the impostor atlas). The result lists the files that exist. Example: {"path":"assets/models/oak.model.json","preset":"oak","seed":7}
+
+Textures: <name>_bark.png and <name>_leaf.png (assets.generate_texture presets bark, leaf, grass). `gameReady`: the lower level keeps 30% of the triangles; the collider is the `trunk` part's capsule (none for bush and grass). The impostor is model.bake_impostor with 12 views, hemiOctahedral. Foliage uses only ONE lower level, `<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, "Foliage"); the decimation of leaf cards is rough, so for a better lower level bake another document with fewer leaves (docs/modeling/MODELING_SHAPES.md, "Trees"). Existing files are replaced only with overwrite true; dryRun checks everything and writes nothing: `wouldWrite` lists every file a real run writes (the document, the textures, the .glb, the .lod1.glb, the prefab and, with `impostor`, the atlas files) and `conflicts` those of them that are already there (a real run needs overwrite true then). The document is an ordinary model document: edit its `tree` node for more fields (levels, leaves, roots), model.info {} lists them.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["oak","conifer","palm","bush","dead","grass"] | no | The kind of plant. Default "oak". |
+| `seed` | integer | no | Picks the shapes: the same seed gives the same tree. Default 1. |
+| `height` | number | no | Height in metres. Left out: the preset's (oak 6, conifer 9, palm 7, bush 1.2, dead 5, grass 0.5). |
+| `impostor` | boolean | no | Also bake an impostor atlas (model.bake_impostor). Default false. |
+| `overwrite` | boolean | no | Replace the document, the textures and the baked files of an earlier run. |
+| `dryRun` | boolean | no | Check everything and list the files that would be written; write nothing. |
 
 ## `vector.add` (modifies state)
 

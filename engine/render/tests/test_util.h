@@ -4,6 +4,8 @@
 #include <doctest.h>
 
 #include <cctype>
+#include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -176,6 +178,46 @@ inline std::string triangle_gltf() {
            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],)"
            R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
            R"("min":[0,0,0],"max":[1,1,0]}]})";
+}
+
+// A glTF of a plant stand-in: a quad facing +Z, `width` wide and 4 m tall (y 0..4), from the project root `path`. With `channel` it has the wind
+// channel (COLOR_1: the root has weights 0, the top 1 on the trunk, the branch and the leaf, and a phase of 64/255), so the GPU wind
+// moves its top and not its root; without it the same quad is an ordinary mesh.
+inline void write_wind_bar_gltf(const char* path, bool channel, float width = 0.6f) {
+    const float h = width * 0.5f;
+    const float pos[12] = {-h, 0, 0, h, 0, 0, h, 4, 0, -h, 4, 0};
+    const std::uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
+    const std::uint8_t cols[16] = {0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 64, 255, 255, 255, 64};
+    std::vector<std::uint8_t> bytes(48 + 12 + 16);
+    std::memcpy(bytes.data(), pos, 48);
+    std::memcpy(bytes.data() + 48, ix, 12);
+    std::memcpy(bytes.data() + 60, cols, 16);
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::uint32_t n = (std::uint32_t(bytes[i]) << 16) |
+                                (i + 1 < bytes.size() ? std::uint32_t(bytes[i + 1]) << 8 : 0u) |
+                                (i + 2 < bytes.size() ? std::uint32_t(bytes[i + 2]) : 0u);
+        b64 += t[(n >> 18) & 63];
+        b64 += t[(n >> 12) & 63];
+        b64 += i + 1 < bytes.size() ? t[(n >> 6) & 63] : '=';
+        b64 += i + 2 < bytes.size() ? t[n & 63] : '=';
+    }
+    const std::string attrs = channel ? R"("POSITION":0,"COLOR_1":2)" : R"("POSITION":0)";
+    const std::string halfWidth = std::to_string(h);
+    const Json gltf = Json::parse(
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{)" +
+        attrs + R"(},"indices":1}]}],
+        "buffers":[{"byteLength":)" +
+        std::to_string(bytes.size()) + R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12},
+                       {"buffer":0,"byteOffset":60,"byteLength":16}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-)" +
+        halfWidth + R"(,0,0],"max":[)" + halfWidth + R"(,4,0]},
+                     {"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"},
+                     {"bufferView":2,"componentType":5121,"normalized":true,"count":4,"type":"VEC4"}]})");
+    REQUIRE(fs::write_text(path, gltf.dump()).ok());
 }
 
 inline Entity make(World& w, const char* name, Vec3 pos = {}) {

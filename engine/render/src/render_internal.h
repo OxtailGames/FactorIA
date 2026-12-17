@@ -29,6 +29,7 @@
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
 #include "fa/scene/rich_text.h"
+#include "fa/scene/sprite_cut.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/world.h"
 #include "gpu/device.h"
@@ -130,6 +131,56 @@ inline std::uint32_t pack_instance_tint(const Color& c) {
 inline void set_instance_extra(Mat4& m, int paletteBase, int prevPaletteBase, std::uint32_t tintRgb) {
     m.m[kInstPaletteSlot] = float(paletteBase < 0 ? -1 : paletteBase);
     m.m[kInstPrevPaletteSlot] = float(prevPaletteBase < 0 ? -1 : prevPaletteBase);
+    m.m[kInstTintSlot] = float(kInstTintWhite - (tintRgb & kInstTintWhite));
+}
+// The wind of a plant with the wind channel (M111.2b, shaders/mesh_common.glsl fa_wind_offset) travels in m0.w and m1.w of a NON-skinned
+// instance, which no program of such an instance reads otherwise: two exact integers below 2^24, -1 = none (the instance is not wind-driven).
+//  - m0.w = windStrength (10 bits, steps of 0.01 m, 0..10) | windFrequency (11 bits, steps of 0.01 swings per second, 0..20) << 10;
+//  - m1.w = sceneWind (7 bits, steps of 0.05, 0..4) | branchWind (6 bits, steps of 0.1, 0..4) << 7 | leafWind (6 bits, steps of 0.1, 0..4) << 13 |
+//    windStiffness (5 bits, steps of 0.05, 0..1) << 19.
+// Each field is clamped to its range and rounded to its step, and a NaN counts as 0. The steps are decimal, so a value of two decimals
+// (the frequency 0.35, the strength 0.05) and the stiffness 0.5 come back as they went in and the GPU sway keeps the CPU sway's phase
+// (a frequency off by 1 % separates the two within a minute); the shader (mesh_common.glsl fa_wind_offset) reads the same steps.
+struct InstanceWind {
+    float a = -1.0f, b = -1.0f;
+};
+// `calm` (M111.2c, Foliage.windMask) is the share 0..1 of the instance's wind that blows at its place: it multiplies the strength, the scene
+// wind and the leaves before they are rounded to their steps, so it costs no extra bits and never touches the frequency's. The branches follow
+// the strength. 1 gives the very values of an instance without a mask.
+inline InstanceWind pack_instance_wind(float strength, float frequency, float stiffness, float scene, float branch,
+                                       float leaf, float calm = 1.0f) {
+    calm = calm > 0.0f ? std::fmin(calm, 1.0f) : 0.0f;  // a NaN is 0
+    strength *= calm;
+    scene *= calm;
+    leaf *= calm;
+    auto q = [](float x, float hi, float perUnit) {  // the step count of x, clamped to 0..hi
+        if (!(x > 0.0f)) return std::uint32_t(0);    // also a NaN
+        return std::uint32_t(std::lround(std::fmin(x, hi) * perUnit));
+    };
+    const std::uint32_t a = q(strength, 10.0f, 100.0f) | (q(frequency, 20.0f, 100.0f) << 10);
+    const std::uint32_t b = q(scene, 4.0f, 20.0f) | (q(branch, 4.0f, 10.0f) << 7) | (q(leaf, 4.0f, 10.0f) << 13) |
+                            (q(stiffness, 1.0f, 20.0f) << 19);
+    return InstanceWind{float(a), float(b)};
+}
+// What pack_instance_wind wrote, as the shader decodes it (for the tests): the values of the fields, in the order of its parameters
+// (strength, frequency, stiffness, scene, branch, leaf).
+inline void unpack_instance_wind(const InstanceWind& w, float out[6]) {
+    const std::uint32_t a = std::uint32_t(w.a), b = std::uint32_t(w.b);
+    out[0] = float(a & 1023u) / 100.0f;
+    out[1] = float((a >> 10) & 2047u) / 100.0f;
+    out[2] = float((b >> 19) & 31u) / 20.0f;
+    out[3] = float(b & 127u) / 20.0f;
+    out[4] = float((b >> 7) & 63u) / 10.0f;
+    out[5] = float((b >> 13) & 63u) / 10.0f;
+}
+inline InstanceWind pack_instance_wind(const MeshRenderer& r, float calm = 1.0f) {
+    return pack_instance_wind(r.windStrength, r.windFrequency, r.windStiffness, r.sceneWind, r.branchWind, r.leafWind,
+                              calm);
+}
+// The same for a wind-driven instance (pack_instance_wind): the two wind values take the places of the palette bases.
+inline void set_instance_extra(Mat4& m, const InstanceWind& wind, std::uint32_t tintRgb) {
+    m.m[kInstPaletteSlot] = wind.a;
+    m.m[kInstPrevPaletteSlot] = wind.b;
     m.m[kInstTintSlot] = float(kInstTintWhite - (tintRgb & kInstTintWhite));
 }
 // What set_instance_extra wrote (the shaders' decoding, for the tests and the CPU readers).
@@ -400,7 +451,11 @@ struct SubMesh {
         uv1Vb{};  // TEXCOORD_1 (two floats per vertex) when the glTF primitive has it, else id 0 (a material's "uv1")
     gpu::Buffer
         color1Vb{};  // COLOR_1 (four normalized bytes per vertex, like MeshVertex::color) when it has it, else id 0
-    int skin = -1;   // index of the glTF skin that deforms it (-1 = not skinned)
+    // The wind channel of COLOR_1 (M111.2b), when the part has it: two floats per vertex, x = r + 256 g and y = b + 256 a of the four bytes
+    // (the trunk, branch and leaf weights and the phase; exact in a float). It takes the place of uv1 in the vertex buffer of the wind
+    // programs (kUv1Buffer); a part without COLOR_1, or lightmapped, is drawn without it. id 0 = none.
+    gpu::Buffer windVb{};
+    int skin = -1;                           // index of the glTF skin that deforms it (-1 = not skinned)
     std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
     // The GPU copy of `morph` (Assets::upload_morph; layout in morph.h): the delta image and its view (id 0 = none: the part is drawn in its
     // base shape), its width in texels, the targets it holds (the first ones of `morph`), its flags (kMorphFlagNormals / Tangents) and the
@@ -462,6 +517,8 @@ struct MeshAsset {
     std::vector<SubMesh> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool placeholder = false;
+    bool hasWind =
+        false;  // a part has the wind channel (SubMesh::windVb): the GPU moves its vertices, the CPU shear of Foliage does not
     // Counts the times the vertices or the buffers of the parts were replaced in place (a procedural mesh updated, a mesh loaded again): the
     // acceleration structures of the ray tracing scene (rt_scene.h) built from an older count are built again.
     std::uint64_t geometryVersion = 0;
@@ -1461,7 +1518,28 @@ public:
     // pointer stays valid). Null (flat) for an empty path, a render target or runtime texture, or a file that cannot be read (one
     // logged failure with the reason).
     TextureAsset* generated_normal(const std::string& path, bool fromHeight, float strength);
-    TextureAsset* white();                                         // 1x1 white
+    // M111.4c (Sprite.cutBudget): the polygon a sprite showing the rectangle (x, y, w, h) of the picture `path` (texels of the file) is drawn as
+    // instead of its quad: sprite_cut.h's cut_sprite on the picture's alpha, with `margin` texels of filtering around it. Made once, when
+    // first asked, from the picture's file (the texture file, its .ktx2 twin or the atlas an export packed it into: the project's own
+    // reader) and cached per picture, rectangle, budget and margin; the picture's alpha plane (a byte per texel) is kept while the
+    // texture is. Forgotten when the file is reloaded (reload()), so the next frame cuts the new picture. Null (draw the quad) for a texture
+    // that is not a file of the project (a run-time, target or compute picture, the missing-texture checker), a rectangle outside the
+    // picture, a file that cannot be read (one logged warning with the reason), a picture whose cut saves too little, and a picture that
+    // already has kMaxSpriteCuts rectangles cut. `tex` is the texture the sprite shows (its size says the picture is the one that loaded).
+    // Main thread only (the sprite gather's).
+    const SpriteCutShape* sprite_cut(const std::string& path, const TextureAsset& tex, int x, int y, int w, int h,
+                                     int budget, int margin);
+    // The most rectangles (frames of a sheet, budgets) one picture keeps a polygon of: past it the sprites of that picture keep their quad.
+    static constexpr int kMaxSpriteCuts = 1024;
+    // sprite_cut() for the sprite of the entity with this index, without the lookups of the path and the key every frame: the last polygon
+    // each entity got is kept (with what it was asked for) until a picture is reloaded or the assets are cleared, in a map by entity index
+    // (one entry per sprite drawn, whatever its index: a world with one entity of a high index does not allocate for the ones below). Main
+    // thread only.
+    const SpriteCutShape* sprite_cut_of(std::uint32_t entityIndex, const std::string& path, const TextureAsset& tex,
+                                        int x, int y, int w, int h, int budget, int margin);
+    std::size_t
+    sprite_cut_count() const;  // the polygons made (and the failed or too small cuts remembered), for the tests
+    TextureAsset* white();     // 1x1 white
     TextureAsset* placeholder() { return placeholderTex_.get(); }  // the missing-texture checker
     // Answers the render-target ids ("target:<name>", Camera.renderTarget): the resolver returns the live texture of the target or
     // null when no camera renders into that name (texture() then answers the checker and logs why, once per name).
@@ -1738,6 +1816,26 @@ private:
     };
     std::unordered_map<std::string, GeneratedNormal> generatedNormals_;
     void make_generated_normal(const std::string& key, GeneratedNormal& g);
+    // sprite_cut(): by the picture's path as the sprite wrote it.
+    struct SpriteCutSource {
+        std::string source;               // the normalised path (what reload() names)
+        int width = 0, height = 0;        // texels of the picture that was read
+        std::vector<std::uint8_t> alpha;  // width * height; empty when the picture could not be read
+        bool failed = false;
+        struct Entry {
+            SpriteCutShape shape;  // empty = the quad (no visible texel, a cut that saves too little, or an error)
+        };
+        std::map<std::array<int, 6>, Entry> cuts;  // x, y, w, h, budget, margin
+    };
+    std::unordered_map<std::string, SpriteCutSource> spriteCuts_;
+    // sprite_cut_of(): by entity index; emptied wherever spriteCuts_ loses entries (its pointers point into it).
+    struct SpriteCutMemo {
+        const SpriteCutShape* shape = nullptr;
+        const TextureAsset* tex = nullptr;
+        int x = 0, y = 0, w = 0, h = 0, budget = 0, margin = 0;
+        std::string path;
+    };
+    std::unordered_map<std::uint32_t, SpriteCutMemo> spriteCutMemo_;
     // generated_normal() answers from here without building a key: by the path as asked, then kind and strength (thousandths).
     struct GeneratedNormalMemo {
         bool fromHeight;
@@ -2066,6 +2164,18 @@ public:
     bool prepass_morph_ready(bool skinned, bool lod = false);
     bool gbuffer_morph_ready(bool skinned);
     bool debug_view_morph_ready(bool skinned);
+    // The wind variants of the engine's shadow, prepass (with its dither variant) and G-buffer programs (M111.2b, mesh_wind.glsl): they read
+    // the wind channel of the part (SubMesh::windVb, bound in the place of uv1) and the instance's wind values and move the vertices (the
+    // prepass also the previous position, at the previous time). Made on first use; false when the driver rejects one: the draw keeps the
+    // plain program, the plant still. Only for a non-skinned part with no morph and no material of its own.
+    bool shadow_wind_ready();
+    bool prepass_wind_ready(bool lod = false);
+    bool gbuffer_wind_ready();
+    // True once any of the wind variants above was asked for and could not be made (or was set so by a test): from then on no pass moves a
+    // plant, so a plant never moves in one pass (its shadow, its depth, its colour) and holds still in another. Ask it AFTER the *_wind_ready
+    // of the pass, which may be the one that fails.
+    bool wind_failed() const { return windFailed_; }
+    void set_wind_failed_for_test(bool failed) { windFailed_ = failed; }
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
     // main program's (every attribute), the culling the main pass's: `doubleSided` as for mesh_pipeline. Invalid when the built-in
     // shader cannot be made.
@@ -2077,9 +2187,11 @@ public:
     // `lod`: the built-in program (no `shader`) of a draw that cross-fades between two levels of detail (prepass_lod / prepass_skin_lod,
     // the prepass with the dither); it declares the slots of prepass_program().
     // `morph`: the built-in program's morph target variant (no `shader`; ask prepass_morph_ready() / gbuffer_morph_ready() first).
+    // `wind`: the built-in program's wind variant (no `shader`, not skinned, no `morph`; ask prepass_wind_ready() / gbuffer_wind_ready()
+    // first): its vertex layout adds the wind channel (uv1's place, kUv1Buffer) after the instance matrix.
     gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned = false,
                                    gpu::Shader shader = {}, MeshExtras extras = {}, bool cullFront = false,
-                                   bool lod = false, bool gbuffer = false, bool morph = false);
+                                   bool lod = false, bool gbuffer = false, bool morph = false, bool wind = false);
     gpu::Pipeline prepass_pipeline(bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                    MeshExtras extras = {}) {
         return prepass_pipeline(prepass_target_format(), doubleSided, skinned, shader, extras);
@@ -2173,11 +2285,13 @@ public:
     // vertex buffer 0, at locations 5, 6, 7 (skinned: 7, 8, 9) as shadow_vs of mesh_common.glsl declares them.
     // `extras` count only with `fullVertex` (the shadow programs without vertex() and clip do not read them).
     // `morph`: the built-in program's morph target variant (no `shader`; ask shadow_morph_ready() first), same vertex layout.
+    // `wind`: the wind variant (not skinned, no `shader`, no `morph`; ask shadow_wind_ready() first): the layout adds the wind channel at 5.
     gpu::Pipeline shadow_pipeline(const TargetFormat& format, bool skinned = false, gpu::Shader shader = {},
-                                  bool fullVertex = false, MeshExtras extras = {}, bool morph = false);
+                                  bool fullVertex = false, MeshExtras extras = {}, bool morph = false,
+                                  bool wind = false);
     gpu::Pipeline shadow_pipeline(bool skinned = false, gpu::Shader shader = {}, bool fullVertex = false,
-                                  MeshExtras extras = {}, bool morph = false) {
-        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras, morph);
+                                  MeshExtras extras = {}, bool morph = false, bool wind = false) {
+        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras, morph, wind);
     }
     // Destroys a custom material program together with the pipelines made from it.
     void destroy_shader(gpu::Shader shader);
@@ -2372,6 +2486,9 @@ public:
     // M108.1, the other passes' morph variants (made on first use): shadow, prepass, prepass with the dither, G-buffer, debug view; [skinned].
     gpu::Shader shadowMorphShader_[2]{}, prepassMorphShader_[2]{}, prepassMorphLodShader_[2]{},
         gbufferMorphShader_[2]{}, debugViewMorphShader_[2]{};
+    bool windFailed_ = false;  // wind_failed()
+    gpu::Shader shadowWindShader_{}, prepassWindShader_{}, prepassWindLodShader_{},
+        gbufferWindShader_{};  // M111.2b, made on first use
     gpu::Shader meshLodShader_{}, meshSkinLodShader_{}, prepassLodShader_{},
         prepassSkinLodShader_{};  // made on the first fade
     gpu::Shader bloom_shaders_[int(BloomStage::Count)]{};
@@ -2395,7 +2512,8 @@ private:
     // A morph target variant (M108.1): `slot` made on first use with builtin_shader and, when `prog` is given, its declared slots; true
     // when it works.
     template <class GeneratedShader>
-    bool morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label);
+    bool morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label,
+                       bool wind = false);
     // Destroys `s` when it was made and clears it.
     void drop_shader(gpu::Shader& s);
     bool shader_valid(gpu::Shader s) const;

@@ -2,8 +2,13 @@
 // thread (a job of the job system: the frame never waits for it), and per camera the chunks in view become MeshItems, one per instance, that
 // the ordinary mesh pipeline batches into instanced draws per (mesh, LOD): the prepass, the shadow maps, the clustered lights and the fog
 // treat them as they treat any MeshRenderer. What an instance needs on top of that is done on the CPU, so no program is added (nothing grows
-// in the players, and every backend draws it): the wind is a shear of the instance's matrix, the distance fade is the dither of the LOD
-// cross-fade in kFoliageFadeSteps steps, the thinning of `density` a stable rank per instance.
+// in the players, and every backend draws it): the wind of a mesh WITHOUT the wind channel is a shear of the instance's matrix, the distance
+// fade is the dither of the LOD cross-fade in kFoliageFadeSteps steps, the thinning of `density` a stable rank per instance. A mesh WITH the
+// wind channel (MeshAsset::hasWind, COLOR_1 of a `tree` model, M111.2b) is not sheared: its items carry the Foliage's wind fields in their
+// MeshRenderer and the GPU moves the vertices (trunk, branches and leaves; mesh_common.glsl fa_wind_offset), in every pass alike.
+// With Foliage::impostorDistance above 0 an instance beyond it is a camera-facing impostor card instead (M111): ImpostorRenderer::make_item
+// turns its item into the card of the atlas next to the mesh (`<model>.impostor.json`), so the cards are the same batches and shader as
+// a MeshRenderer's; a dither band of kFoliageImpostorBand of the distance crosses the mesh over to the card, and a card does not sway.
 #pragma once
 
 #include <cstdint>
@@ -15,9 +20,11 @@
 #include <vector>
 
 #include "fa/core/jobs.h"
+#include "fa/render/graphics_preset.h"
 #include "foliage_chunks.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
+#include "renderer_impostor.h"
 
 namespace fa {
 class World;
@@ -47,9 +54,17 @@ public:
         std::uint64_t serial = 0;  // Renderer::Impl::frameSerial
         const OcclusionBuffer* occlusion =
             nullptr;  // this camera's CPU depth buffer (null: no Occluder, nothing is tested)
+        VegetationQuality vegetation = VegetationQuality::
+            Full;  // the graphics preset: Off = nothing sways, Cheap = the trunk only (GPU), Full = all
         std::size_t maxItems = kFoliageMaxItems;  // the cap of items for this camera (tests lower it)
         float density = 1.0f;   // the graphics preset's factor on Foliage.density (QualityLimits.foliageDensity)
         float distance = 1.0f;  // ... and on lodDistance, fadeStart and fadeEnd (foliageDistance)
+        // What Foliage.impostorDistance needs (M111): the atlases, the device the cards are made on, this camera's draws and the camera the
+        // cards face. With `impostors` null no instance becomes a card.
+        ImpostorRenderer* impostors = nullptr;
+        gpu::Device* device = nullptr;
+        ImpostorDraws* impostorDraws = nullptr;
+        ImpostorCamera impostorCamera;
     };
     struct Counts {
         int entities = 0;  // Foliage entities with instances ready to draw
@@ -96,10 +111,21 @@ private:
         std::string problemSaid;  // the last problem of the component's own fields said (said once)
         // The meshes: what Foliage.meshes names, one MeshRenderer each (the items point at them), and the next LOD of each (a model's
         // "<name>.lod1.glb" when that file exists, else empty).
-        std::vector<std::string> names, lodNames;
+        std::vector<std::string> names, lodNames,
+            impostorNames;  // impostorNames: foliage_impostor_name when that file exists
         std::vector<MeshRenderer> mrs;
         std::uint64_t lodCheck = ~std::uint64_t(0);  // Assets::reload_generation() the lodNames were checked at
+        std::uint64_t impostorCheckedAt = 0;  // the frame (view.serial) the missing impostor files were last looked for
+        // The wind mask (Foliage.windMask, M111.2c): the picture as read (once per load or rewrite, never per frame) and the wind of every
+        // instance of `data` read from it (255 = full), one byte each, in the order of data->items; empty = no mask, full wind everywhere.
+        std::string maskFile, maskWarned;
+        std::int64_t maskTime = -1, maskSize = -1;
+        std::uint64_t maskChecked = 0, maskGen = 0, dataGen = 0, factorMaskGen = ~std::uint64_t(0),
+                      factorDataGen = ~std::uint64_t(0);
+        int maskW = 0, maskH = 0;
+        std::vector<std::uint8_t> maskPixels, windFactor;
     };
+    void update_mask(Entry& en, const std::string& entityId, const std::string& path, std::uint64_t serial);
     void start_load(Entry& en, const std::string& file, std::size_t meshes);
     void adopt(Entry& en, const std::string& entityId);
 
@@ -112,6 +138,9 @@ private:
         buckets_;  // gather(): the items of one Foliage by (mesh, level), appended in this order
     bool capWarned_ = false;
 };
+
+// How far past Foliage.impostorDistance the cross-fade between an instance's mesh and its card lasts: this share of the distance, at least 1 m.
+inline constexpr float kFoliageImpostorBand = 0.1f;
 
 // "<dir>/<name>.lod1.<ext>" for a model path "<dir>/<name>.<ext>" (.glb, .gltf; the extension in any case, the result in lower case: the
 // file model.generate_lods writes); "" for a primitive or any other name.

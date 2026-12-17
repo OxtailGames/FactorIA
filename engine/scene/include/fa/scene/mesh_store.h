@@ -62,6 +62,8 @@ struct MeshInput {
     std::vector<float> tangents;   // 4 (xyzw) or 3 (xyz, w = 1) per vertex; computed from the uvs when absent
     std::vector<float>
         colors;  // 4 (rgba) or 3 (rgb) per vertex; multiply the base color when drawn (glTF COLOR_0) and are saved as COLOR_0
+    std::vector<float>
+        windData;  // 4 per vertex (trunk bend, branch, leaf flutter, phase), saved as COLOR_1; empty = no wind data
     std::vector<std::uint32_t> indices;  // three per triangle; when absent on create: 0,1,2,3,4,5... (a triangle soup)
     std::vector<MeshSubmesh> submeshes;  // absent = one submesh with a default material over all the indices
     bool hasIndices = false;             // `indices` was given (an empty list is then an error, not "absent")
@@ -94,6 +96,8 @@ struct MeshData {
     std::vector<float> uvs;       // 2 per vertex (zeros when never given)
     std::vector<float> tangents;  // 4 per vertex
     std::vector<float> colors;    // 4 per vertex, or empty
+    std::vector<float>
+        windData;  // 4 per vertex (r trunk bend, g branch, b leaf flutter, a phase), or empty (no wind data)
     std::vector<std::uint32_t> indices;
     std::vector<MeshSubmesh>
         submeshes;  // at least one; each inside the index list (indices outside every submesh are not drawn)

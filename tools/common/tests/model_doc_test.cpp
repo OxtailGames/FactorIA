@@ -209,7 +209,7 @@ TEST_CASE("model.info: with no arguments lists the operations; with a document c
           "every issue of a broken one") {
     AssetsProject p;
     const Json catalog = p.ok("model.info", {});
-    REQUIRE(catalog["operations"].size() == 49);
+    REQUIRE(catalog["operations"].size() == 51);
     CHECK(catalog["operations"][0]["op"] == "box");
     // the modifiers are in the catalogue with their children, ranges and defaults
     const Json* array = nullptr;
@@ -579,7 +579,7 @@ TEST_CASE("docs/modeling/MODELING_SHAPES.md: every sdf example is a valid docume
         CHECK(build->warnings.empty());
         CHECK(build->stats.triangles > 100);
     }
-    CHECK(found == 4);  // the creature, the rock, the tree and the mushroom
+    CHECK(found == 5);  // the creature, the rock, the layered rock, the tree and the mushroom
 }
 
 TEST_CASE("model.select: tries a query on the mesh a node receives; model.info lists the queries and what each edit "

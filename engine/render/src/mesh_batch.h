@@ -91,6 +91,9 @@ struct MeshItem {
     // the instance matrix (render_internal.h, set_instance_extra), so it is NOT part of the batch key: items that differ only in it share a
     // draw. White (the default) changes nothing. Eight bits per channel.
     Color tint{1, 1, 1, 1};
+    // The share 0..1 of the wind that blows at the instance (M111.2c, Foliage.windMask): per INSTANCE like the tint, packed with the wind values
+    // into the 4th row (pack_instance_wind), so it is not part of the batch key either. 1 = the full wind.
+    float windScale = 1.0f;
     // Set when the mesh is drawn skinned by this Animator's palette. Entities that differ only in their Animator share a batch (M115.1:
     // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
     // targets or has a lightmap, or draws from a material's buffers: those stay alone.
@@ -131,6 +134,10 @@ struct MeshItem {
     // An instance of a Foliage (renderer_foliage.h): its `lodFade` is the distance fade (a share of the screen pattern that stays, not a
     // cross-fade), so the pass counts it as foliage, not as a LOD cross-fade, and it never shares a batch with a mesh that is not one.
     bool foliage = false;
+    // A layer of a Shells (renderer_shells.h): a copy of the entity's item drawn with the shells program; `terrainNode[0]` is its instance
+    // data (the layer's share of the height). Not a mesh of the scene (renderStats.meshes does not count it); never in the G-buffer or the ray
+    // tracing scene.
+    bool shell = false;
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
@@ -262,8 +269,9 @@ private:
         // clearcoatRoughness, sheenColor rgb, sheenRoughness, anisotropy, anisotropyRotation, specular, ior, then the
         // transmission and the volume (M73.6b): transmission, thickness, attenuationColor rgb, attenuationDistance, then the
         // subsurface (M73.5, subsurface_of: strength, radius, colour rgb), then the hair (M82): hair, hairShift, hairSecondaryShift,
-        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of
-        std::array<float, 40> shading;
+        // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of, then the leaf light (M111.2): leafTransmission,
+        // leafTransmissionColor rgb, leafBacklightFalloff
+        std::array<float, 45> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale

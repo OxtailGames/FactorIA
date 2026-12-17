@@ -50,8 +50,8 @@ TEST_CASE("m75 world: every new field and component is reflected with a doc stri
          {"heightmap", "size", "heightScale", "heightOffset", "splatMaps", "layers", "holes", "lodQuality",
           "castShadows", "collision"}},
         {"Foliage",
-         {"meshes", "instances", "density", "windStrength", "windFrequency", "lodDistance", "fadeStart", "fadeEnd",
-          "castShadows"}},
+         {"meshes", "instances", "density", "windStrength", "windFrequency", "lodDistance", "impostorDistance",
+          "fadeStart", "fadeEnd", "castShadows"}},
         {"ScatterRule",
          {"meshes", "density", "minSpacing", "slopeRange", "heightRange", "scaleRange", "alignToNormal", "layerMask",
           "seed", "terrain"}}};
@@ -331,6 +331,73 @@ TEST_CASE("m75 world: settings that do nothing are warnings, not errors") {
     CHECK(has(text, "warning /entities/3/components/LodGroup/hlodThreshold"));
 }
 
+TEST_CASE("m111 foliage: impostorDistance is off by default, names the atlas next to each model and is checked") {
+    ensure_builtin_components();
+    CHECK(Foliage{}.impostorDistance == 0.0f);
+    CHECK(foliage_impostor_name("assets/models/pine.glb") == "assets/models/pine.impostor.json");
+    CHECK(foliage_impostor_name("tree.gltf") == "tree.impostor.json");
+    CHECK(foliage_impostor_name("assets/Pine.GLB") == "assets/Pine.impostor.json");
+    CHECK(foliage_impostor_name("cube").empty());
+    CHECK(foliage_impostor_name(".glb").empty());
+    CHECK(foliage_impostor_name("assets/pine.png").empty());
+    Foliage f;  // the defaults: lodDistance 40, fadeStart 80, fadeEnd 100
+    f.meshes = Json::array({"assets/pine.glb"});
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 60.0f;
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 120.0f;  // beyond fadeEnd: never drawn
+    auto problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    CHECK(!problems[0].error);
+    CHECK(problems[0].message.find("fadeEnd") != std::string::npos);
+    f.impostorDistance = 30.0f;  // below lodDistance: the LOD is never used
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].message.find("lodDistance") != std::string::npos);
+    f.impostorDistance = -5.0f;
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].error);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    // The cross-fade band (a tenth of the distance, at least 1 m) must end at fadeStart or before: past it the distance fade cuts it short.
+    f.impostorDistance = 72.0f;  // band 7.2 m: ends at 79.2, before fadeStart 80
+    CHECK(foliage_problems(f).empty());
+    f.impostorDistance = 75.0f;  // ends at 82.5
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].pointer == "/impostorDistance");
+    CHECK(!problems[0].error);
+    CHECK(problems[0].message.find("fadeStart") != std::string::npos);
+    CHECK(problems[0].message.find("cross-fade") != std::string::npos);
+    f.impostorDistance = 95.0f;  // below fadeEnd 100 but its band reaches 104.5
+    CHECK(foliage_problems(f).size() == 1);
+    f.fadeStart = 90.0f;
+    f.fadeEnd = 200.0f;
+    f.impostorDistance = 82.0f;  // 82 + 8.2 = 90.2 > 90
+    CHECK(foliage_problems(f).size() == 1);
+    f.impostorDistance = 81.0f;  // 81 + 8.1 = 89.1
+    CHECK(foliage_problems(f).empty());
+    f.fadeStart = 80.0f;
+    f.fadeEnd = 100.0f;
+    f.lodDistance = 1.0f;
+    f.impostorDistance = 5.0f;  // the band is at least 1 m: 6 is below fadeStart
+    CHECK(foliage_problems(f).empty());
+    f.fadeStart = 5.5f;  // ... and 5 + 1 is not
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].message.find("1 m") != std::string::npos);
+    f.fadeStart = 80.0f;
+    f.lodDistance = 40.0f;
+    f.impostorDistance = 60.0f;
+    f.meshes = Json::array({"cube"});  // no model: nothing to bake an impostor of
+    problems = foliage_problems(f);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].hint.find("model.bake_impostor") != std::string::npos);
+    f.impostorDistance = 0.0f;
+    CHECK(foliage_problems(f).empty());
+}
+
 TEST_CASE("m75 world: screenSize entries of lods are checked against 0..1") {
     const std::string text = load_messages(R"({"format":"factoria.scene/1","entities":[
       {"id":"tree","components":{"MeshRenderer":{"mesh":"assets/t.glb","lodMode":"screenSize",
@@ -366,4 +433,19 @@ TEST_CASE("MeshRenderer.tint: white by default, saved and loaded, white in an ol
     CHECK(mr->tint.r == doctest::Approx(0.25f));
     CHECK(mr->tint.g == doctest::Approx(0.5f));
     CHECK(mr->tint.b == doctest::Approx(0.75f));
+}
+
+TEST_CASE("m111.2c foliage: windMask and the push fields have their defaults and are checked") {
+    const Foliage fo;
+    CHECK(fo.windMask.empty());
+    CHECK(fo.pushRadius == 0.0f);  // off
+    CHECK(fo.pushStrength == 0.5f);
+    CHECK(fo.pushTag.empty());
+    const std::string text = load_messages(R"({"format":"factoria.scene/1","entities":[
+      {"id":"a","components":{"Foliage":{"windMask":"a.txt","pushRadius":3,"pushStrength":0}}},
+      {"id":"b","components":{"Foliage":{"windMask":"scenes/b.windmask.png","pushRadius":3,"pushStrength":0.4,"pushTag":"walker"}}}]})");
+    INFO(text);
+    CHECK(has(text, "Foliage/windMask"));
+    CHECK(has(text, "Foliage/pushStrength"));
+    CHECK_FALSE(has(text, "(entity 'b')"));
 }

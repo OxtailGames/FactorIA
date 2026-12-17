@@ -9,6 +9,9 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_cliff.h"
+#include "fa/scene/model_strata.h"
+#include "fa/scene/model_tree.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -385,6 +388,8 @@ std::vector<ModelOpInfo> build_ops() {
     }
 
     ops.push_back(model_spline_op_info());  // a mesh along a curve (model_spline_op.cpp)
+    ops.push_back(model_tree_op_info());    // a tree, bush, palm or grass tuft (model_tree.cpp)
+    ops.push_back(model_cliff_op_info());   // a wall of rock along a line (model_cliff.cpp)
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
     ops.push_back(
@@ -891,6 +896,28 @@ std::vector<ModelOpInfo> build_ops() {
               number("noiseFrequency", "Noise features per metre (3 = a bump about every 0.3 m).", 3, 0.001, 1000),
               integer("noiseOctaves", "Layers of noise: each doubles the frequency and halves the amplitude.", 1, 1, 6),
               integer("noiseSeed", "Chooses the noise pattern; change it for another rock.", 0, 0, 2000000000),
+              [] {
+                  ModelFieldInfo f = field(
+                      "strata", "strata",
+                      "Layers of rock, from the bottom up: a list of {\"height\": top of the layer in metres (in the "
+                      "sdf's "
+                      "own space, each higher than the last; the last layer goes on upwards), \"color\": the layer's "
+                      "vertex "
+                      "colour (default white; it multiplies the shapes' colours), \"hardness\": 0 to 1 (default 0.5), "
+                      "\"erosion\": 0 to 1 (default 0.5)}. A soft layer is worn back from the hard ones around it by "
+                      "erosion * (1 - hardness) * `strataDepth`, so the harder layer above it overhangs as a ledge. 1 "
+                      "to 16 "
+                      "layers. Left out: no strata.");
+                  f.minItems = 1;
+                  f.maxItems = int(kModelStrataMax);
+                  return f;
+              }(),
+              choice("strataAxis",
+                     "The axis the layers are stacked along: \"y\" (default, horizontal layers), \"x\" or \"z\".",
+                     {"x", "y", "z"}, "y"),
+              number("strataDepth",
+                     "How far a fully soft layer (hardness 0, erosion 1) is worn back, metres. Only with `strata`.",
+                     0.08, 0, 5),
               field("children", "nodes",
                     "The shapes, joined in order (see `sdf_group`). At least one enabled shape; a shape's own "
                     "transform, part, material and colour apply to it.")}});
@@ -1269,6 +1296,28 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
         out = v;
         return true;
     }
+    if (t == "strata") {
+        const std::size_t before = r.issues.size();
+        if (v.is_array() &&
+            (v.size() < std::size_t(f.minItems.value_or(0)) || v.size() > std::size_t(f.maxItems.value_or(1 << 20))))
+            r.err(pointer,
+                  f.key + " needs 1 to " + std::to_string(f.maxItems.value_or(0)) + " layers, got " +
+                      std::to_string(v.size()),
+                  f.doc);
+        else
+            for (const ModelIssue& w : model_strata_problems(v)) r.err(pointer + w.pointer, w.message, w.hint);
+        if (r.issues.size() != before) return false;
+        out = v;
+        return true;
+    }
+    if (t == "treelevels" || t == "treeleaves") {
+        const std::size_t before = r.issues.size();
+        for (const ModelIssue& w : t == "treelevels" ? model_tree_levels_problems(v) : model_tree_leaves_problems(v))
+            r.err(pointer + w.pointer, w.message, w.hint);
+        if (r.issues.size() != before) return false;
+        out = v;
+        return true;
+    }
     if (t == "color") {
         if (!parse_color(v)) {
             r.err(pointer,
@@ -1313,6 +1362,11 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
     if (n.op == "spline")
         for (const WorldProblem& w : model_spline_op_problems(model_spline_op_read(p)))
             r.err(at + w.pointer, w.message, w.hint);
+    if (n.op == "cliff")
+        for (const ModelIssue& w : model_cliff_problems(model_cliff_op_read(p)))
+            r.err(at + w.pointer, w.message, w.hint);
+    if (n.op == "tree")
+        for (const ModelIssue& w : model_tree_problems(model_tree_op_read(p))) r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "building") {
         const Json& fp = p["footprint"];
         std::vector<Vec2> pts;
@@ -1346,11 +1400,22 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
                               p["door"].get<int>(), pts.size(), pts.size() - 1),
                   "Edge k runs from footprint point k to point k + 1. Use -1 for no door.");
     }
+    if (n.op == "tree" && p.contains("leaves") && p["leaves"].is_object() && p["leaves"].contains("material") &&
+        p["leaves"]["material"].is_string()) {
+        const std::string m = p["leaves"]["material"].get<std::string>();
+        if (!m.empty() && std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
+            r.err(at + "/leaves/material", "leaves.material \"" + m + "\" is not in the document's `materials`",
+                  r.materialNames.empty() ? "The document has no materials yet: add {\"materials\": {\"" + m +
+                                                "\": {\"texture\": \"leaf.png\", \"doubleSided\": true}}}."
+                                          : did_you_mean(m, r.materialNames));
+    }
     for (const char* key : {"newMaterial", "toMaterial", "wallMaterial", "roofMaterial", "windowMaterial",
-                            "doorMaterial", "trimMaterial"})
+                            "doorMaterial", "trimMaterial", "barkMaterial"})
         if (p.contains(key)) {
             const std::string m = p[key].get<std::string>();
-            if (std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
+            // "" is the default of a tree's `barkMaterial` ("bark", else the node's own), as it is for the evaluator
+            if (!(m.empty() && std::string(key) == "barkMaterial") &&
+                std::find(r.materialNames.begin(), r.materialNames.end(), m) == r.materialNames.end())
                 r.err(at + "/" + key, std::string(key) + " \"" + m + "\" is not in the document's `materials`",
                       r.materialNames.empty() ? "The document has no materials yet: add {\"materials\": {\"" + m +
                                                     "\": {\"color\": [0.6, 0.4, 0.2, 1]}}}."
@@ -2125,7 +2190,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                     r.err(at,
                           "a material must be an object like {\"color\": [r, g, b, a]}, got " + describe_json_value(*m),
                           "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, "
-                          "alphaCutoff, hair.");
+                          "alphaCutoff, hair, leaf.");
                     continue;
                 }
                 if (m->contains("name")) {
@@ -2405,6 +2470,27 @@ Json field_schema(const ModelFieldInfo& f) {
         s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
         if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "strata") {
+        s = Json::object(
+            {{"type", "array"},
+             {"items",
+              Json::object(
+                  {{"type", "object"},
+                   {"properties",
+                    Json::object({{"height", Json::object({{"type", "number"}})},
+                                  {"color", Json::object()},
+                                  {"hardness", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}})},
+                                  {"erosion", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}})}})},
+                   {"required", Json::array({"height"})},
+                   {"additionalProperties", false}})}});
+        if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "treelevels") {
+        s = Json::object({{"type", "array"}, {"items", Json::object({{"type", "object"}})}});
+        if (f.minItems) s["minItems"] = std::size_t(*f.minItems);
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "treeleaves") {
+        s = Json::object({{"type", "object"}});
     } else if (t == "rings") {
         Json section = Json::object(
             {{"type", "array"},
@@ -2561,7 +2647,40 @@ Json model_doc_schema() {
                                                       {"description", "Degrees that turn the strand direction round "
                                                                       "the normal; 90 for hair cards whose strands "
                                                                       "run along v (hair_cards). 0: the mesh "
-                                                                      "tangent."}})}})}})}})}});
+                                                                      "tangent."}})}})}})},
+               {"leaf",
+                Json::object(
+                    {{"type", "object"},
+                     {"additionalProperties", false},
+                     {"description",
+                      "The light that passes through a two-sided leaf (foliage, grass): the sun and the local lights "
+                      "behind it light the side the camera sees, tinted by `color` and the albedo, and shadowed. Use "
+                      "it on a `doubleSided` material. Written in the .glb as the material's extras (factoriaLeaf), "
+                      "so a baked tree carries it; a MeshRenderer's leafTransmission fields override it. Absent or "
+                      "`transmission` 0: off, the pixels of a material without it. Not shown by the path tracer or "
+                      "the ray tracing kernels."},
+                     {"properties",
+                      Json::object(
+                          {{"transmission", Json::object({{"type", "number"},
+                                                          {"minimum", 0},
+                                                          {"maximum", 1},
+                                                          {"description", "0..1: how much of the light behind the "
+                                                                          "leaf shows through it. 0 is off."}})},
+                           {"color", Json::object({{"type", "array"},
+                                                   {"minItems", 3},
+                                                   {"maxItems", 3},
+                                                   {"items", Json::object({{"type", "number"}})},
+                                                   {"description", "Linear [r, g, b] tint of the transmitted light, "
+                                                                   "each 0..4, times the albedo. Default white (the "
+                                                                   "albedo alone)."}})},
+                           {"falloff", Json::object({{"type", "number"},
+                                                     {"minimum", 0},
+                                                     {"maximum", 16},
+                                                     {"description", "0..16: how fast the glow dies off when the "
+                                                                     "camera does not look toward the light (the "
+                                                                     "exponent of the cosine between the view ray "
+                                                                     "and the light). 0 glows from every angle. "
+                                                                     "Default 2."}})}})}})}})}});
     const Json texturingProps = model_material_texturing_schema_properties();
     for (auto it = texturingProps.begin(); it != texturingProps.end(); ++it)
         material["properties"][it.key()] = it.value();

@@ -29,7 +29,7 @@ struct CellHash {
 };
 
 struct VertexKey {
-    std::array<std::uint32_t, 12> w;
+    std::array<std::uint32_t, 16> w;
     bool operator==(const VertexKey& o) const { return w == o.w; }
 };
 struct VertexKeyHash {
@@ -112,6 +112,7 @@ std::vector<std::uint32_t> cluster_points(const std::vector<Vec3>& points, float
 Soup to_soup(const ModelMesh& m, float tolerance, std::vector<std::uint32_t>* welded) {
     Soup s;
     s.colors = !m.colors.empty();
+    s.wind = !m.windData.empty();
     std::vector<std::uint32_t> id = cluster_points(m.positions, tolerance);
     if (welded) *welded = id;
     // the welded position of a cluster is its first vertex
@@ -136,6 +137,7 @@ Soup to_soup(const ModelMesh& m, float tolerance, std::vector<std::uint32_t>* we
             ids[std::size_t(k)] = id[v];
             at[std::size_t(k)].uv = v < m.uvs.size() ? m.uvs[v] : Vec2{};
             at[std::size_t(k)].color = v < m.colors.size() ? m.colors[v] : Vec4{1, 1, 1, 1};
+            at[std::size_t(k)].wind = v < m.windData.size() ? m.windData[v] : Vec4{0, 0, 0, 0};
         }
         if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2]) continue;  // collapsed by the weld: no area
         s.tris.push_back(ids);
@@ -203,18 +205,21 @@ ModelMesh dedup_vertices(const ModelMesh& m) {
     index.reserve(m.positions.size());
     std::vector<std::uint32_t> remap(m.positions.size());
     const bool hasUv = m.uvs.size() == m.positions.size(), hasColor = m.colors.size() == m.positions.size();
+    const bool hasWind = m.windData.size() == m.positions.size();
     for (std::size_t v = 0; v < m.positions.size(); ++v) {
         const Vec3 p = m.positions[v], n = v < m.normals.size() ? m.normals[v] : Vec3{};
         const Vec2 uv = hasUv ? m.uvs[v] : Vec2{};
         const Vec4 c = hasColor ? m.colors[v] : Vec4{1, 1, 1, 1};
+        const Vec4 w = hasWind ? m.windData[v] : Vec4{0, 0, 0, 0};
         VertexKey key{{bits(p.x), bits(p.y), bits(p.z), bits(n.x), bits(n.y), bits(n.z), bits(uv.x), bits(uv.y),
-                       bits(c.x), bits(c.y), bits(c.z), bits(c.w)}};
+                       bits(c.x), bits(c.y), bits(c.z), bits(c.w), bits(w.x), bits(w.y), bits(w.z), bits(w.w)}};
         auto [it, fresh] = index.emplace(key, std::uint32_t(out.positions.size()));
         if (fresh) {
             out.positions.push_back(p);
             out.normals.push_back(n);
             out.uvs.push_back(uv);
             if (hasColor) out.colors.push_back(c);
+            if (hasWind) out.windData.push_back(w);
         }
         remap[v] = it->second;
     }
@@ -253,13 +258,15 @@ ModelMesh from_soup_normals(const Soup& s, const std::vector<Vec3>& normals) {
             const Vec3 n = normals[t * 3 + std::size_t(k)];
             const Attr& a = s.attr[t][std::size_t(k)];
             VertexKey key{{bits(p.x), bits(p.y), bits(p.z), bits(n.x), bits(n.y), bits(n.z), bits(a.uv.x), bits(a.uv.y),
-                           bits(a.color.x), bits(a.color.y), bits(a.color.z), bits(a.color.w)}};
+                           bits(a.color.x), bits(a.color.y), bits(a.color.z), bits(a.color.w), bits(a.wind.x),
+                           bits(a.wind.y), bits(a.wind.z), bits(a.wind.w)}};
             auto [it, fresh] = index.emplace(key, std::uint32_t(m.positions.size()));
             if (fresh) {
                 m.positions.push_back(p);
                 m.normals.push_back(n);
                 m.uvs.push_back(a.uv);
                 if (s.colors) m.colors.push_back(a.color);
+                if (s.wind) m.windData.push_back(a.wind);
             }
             m.indices.push_back(it->second);
         }

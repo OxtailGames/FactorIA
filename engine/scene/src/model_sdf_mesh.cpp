@@ -27,16 +27,62 @@ struct Field {
     const ModelSdf& sdf;
     float noiseAmp, noiseFreq;
     int noiseOctaves, noiseSeed;
+    const std::vector<ModelSdfStratum>* strata;
+    int strataAxis;
+    float strataDepth;
     float operator()(Vec3 p) const {
         float d = sdf.distance(p);
         if (noiseAmp != 0) d += noiseAmp * model_sdf_noise(p, noiseFreq, noiseOctaves, noiseSeed);
+        if (!strata->empty()) d += model_strata_at(*strata, strataDepth, p[strataAxis]).recess;
         return d;
     }
 };
 
+float smooth_step(float lo, float hi, float x) {
+    const float t = clamp((x - lo) / (hi - lo), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
 std::string metres(double v) { return std::format("{:.4g}", v); }
 
 }  // namespace
+
+ModelStrataSample model_strata_at(const std::vector<ModelSdfStratum>& strata, float depth, float a) {
+    ModelStrataSample out;
+    const std::size_t n = strata.size();
+    if (n == 0) return out;
+    auto recess_of = [&](std::size_t i) { return strata[i].erosion * (1.0f - strata[i].hardness) * depth; };
+    auto mix = [&](std::size_t i, std::size_t j, float t) {
+        out.recess = recess_of(i) + (recess_of(j) - recess_of(i)) * t;
+        out.color = strata[i].color + (strata[j].color - strata[i].color) * t;
+    };
+    // the half width of the blend at the boundary above layer i (between i and i + 1)
+    auto half_band = [&](std::size_t i) {
+        const float inf = 1.0e30f;
+        const float below = i == 0 ? inf : strata[i].height - strata[i - 1].height;
+        const float above = i + 2 >= n ? inf : strata[i + 1].height - strata[i].height;
+        const float thin = std::min(below, above);
+        return thin >= inf ? 0.05f : 0.1f * thin;
+    };
+    std::size_t k = 0;
+    while (k + 1 < n && a > strata[k].height) ++k;
+    if (k > 0) {
+        const float hw = half_band(k - 1), b = strata[k - 1].height;
+        if (a < b + hw) {
+            mix(k - 1, k, smooth_step(b - hw, b + hw, a));
+            return out;
+        }
+    }
+    if (k + 1 < n) {
+        const float hw = half_band(k), b = strata[k].height;
+        if (a > b - hw) {
+            mix(k, k + 1, smooth_step(b - hw, b + hw, a));
+            return out;
+        }
+    }
+    mix(k, k, 0);
+    return out;
+}
 
 Result<ModelMesh> model_sdf_mesh(const ModelSdf& sdf, const ModelSdfMeshParams& P, ModelSdfMeshInfo* infoOut) {
     ModelSdfMeshInfo info;
@@ -49,7 +95,8 @@ Result<ModelMesh> model_sdf_mesh(const ModelSdf& sdf, const ModelSdfMeshParams& 
         done();
         return mesh;
     }
-    const Field field{sdf, P.noiseAmplitude, P.noiseFrequency, P.noiseOctaves, P.noiseSeed};
+    const Field field{sdf,         P.noiseAmplitude, P.noiseFrequency, P.noiseOctaves,
+                      P.noiseSeed, &P.strata,        P.strataAxis,     P.strataDepth};
     const float margin = std::fabs(P.noiseAmplitude);
     lo = lo - Vec3{margin, margin, margin};
     hi = hi + Vec3{margin, margin, margin};
@@ -262,7 +309,8 @@ Result<ModelMesh> model_sdf_mesh(const ModelSdf& sdf, const ModelSdfMeshParams& 
     const float e = std::max(0.5f * h, 1.0e-4f);
     std::vector<Vec3> normals(pos.size());
     std::vector<Vec4> colors;
-    if (sdf.has_color()) colors.resize(pos.size());
+    const bool colored = sdf.has_color() || !P.strata.empty();
+    if (colored) colors.resize(pos.size());
     for (std::size_t v = 0; v < pos.size(); ++v) {
         const Vec3 p = pos[v];
         const Vec3 grad{field({p.x + e, p.y, p.z}) - field({p.x - e, p.y, p.z}),
@@ -272,7 +320,14 @@ Result<ModelMesh> model_sdf_mesh(const ModelSdf& sdf, const ModelSdfMeshParams& 
         if (length_sq(n) < 0.5f) n = normalize(faceSum[v]);
         if (length_sq(n) < 0.5f) n = {0, 1, 0};
         normals[v] = n;
-        if (sdf.has_color()) colors[v] = sdf.sample(p).color;
+        if (colored) {
+            Vec4 c = sdf.has_color() ? sdf.sample(p).color : Vec4{1, 1, 1, 1};
+            if (!P.strata.empty()) {
+                const Vec4 l = model_strata_at(P.strata, P.strataDepth, p[P.strataAxis]).color;
+                c = {c.x * l.x, c.y * l.y, c.z * l.z, c.w * l.w};
+            }
+            colors[v] = c;
+        }
     }
 
     // ---- uvs: a box projection in metres, so a vertex is split where the projection axis changes ----------------------------------

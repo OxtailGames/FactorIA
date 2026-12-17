@@ -676,3 +676,22 @@ TEST_CASE(
     g.renderer.set_quality(QualityLimits{});
     g.renderer.set_ray_tracing(RayTracingSettings{});
 }
+
+TEST_CASE("graphics presets: vegetationQuality (off, cheap wind, full) and shellLayers (the layer factor of fur and "
+          "grass shells)") {
+    using render::VegetationQuality;
+    CHECK(graphics_preset_table(GraphicsPreset::Low).limits.vegetationQuality == VegetationQuality::Cheap);
+    CHECK(graphics_preset_table(GraphicsPreset::Medium).limits.vegetationQuality == VegetationQuality::Cheap);
+    CHECK(graphics_preset_table(GraphicsPreset::High).limits.vegetationQuality == VegetationQuality::Full);
+    CHECK(graphics_preset_table(GraphicsPreset::Ultra).limits.vegetationQuality == VegetationQuality::Full);
+    CHECK(QualityLimits{}.vegetationQuality == VegetationQuality::Full);
+    CHECK(QualityLimits{}.shellLayers == 1.0f);
+    CHECK(graphics_preset_table(GraphicsPreset::Low).limits.shellLayers == doctest::Approx(0.25f));
+    CHECK(graphics_preset_table(GraphicsPreset::Medium).limits.shellLayers == doctest::Approx(0.5f));
+    CHECK(graphics_preset_table(GraphicsPreset::High).limits.shellLayers == doctest::Approx(1.0f));
+    const Json low = quality_limits_to_json(graphics_preset_table(GraphicsPreset::Low).limits);
+    REQUIRE(low.contains("vegetationQuality"));
+    CHECK(low["vegetationQuality"] == "cheap");
+    CHECK(low["shellLayers"] == 0.25);
+    CHECK(quality_limits_to_json(QualityLimits{})["vegetationQuality"] == "full");
+}

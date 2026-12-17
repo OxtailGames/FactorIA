@@ -1,7 +1,7 @@
 // M109: the weather reaches the shaders. The Weather's output (wetness, snow cover, lightning flash, puddles) is the vec4 `fa_weather`
 // of the lit mesh shader and the terrain, which darken and shine a wet porous surface, whiten the faces that look up under snow and
-// brighten the ambient light and the sky in a flash (shaders/mesh_common.glsl fa_apply_weather, fa_flash_gain; docs/OUTDOORS.md,
-// "The weather look"). Every check compares two pictures of the same world, so the sun, the ambient light and the camera cancel out.
+// brighten the ambient light and the sky in a flash (shaders/mesh_common.glsl fa_apply_weather, fa_flash_gain;
+// docs/outdoors/OUTDOORS_WEATHER.md, "The weather look"). Every check compares two pictures of the same world, so the sun, the ambient light and the camera cancel out.
 // The tolerances hold on llvmpipe and WARP as well as on a real GPU (a difference of 0.15 or more where the look is on, 0.02 where it is not;
 // two pictures that must be the same are compared with same_picture, 2 steps of an 8-bit channel at most, never byte for byte, unless they are
 // two draws of the very same frame).

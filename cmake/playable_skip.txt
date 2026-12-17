@@ -19,7 +19,7 @@ file: test_video.cpp
 # ---- engine scene (engine/scene/tests)
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
-# components_world_m75_tests.cpp: 7 of 8 cases
+# components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
 case: m75 world: a scene with every new component saves, loads again and keeps the values
@@ -27,6 +27,7 @@ case: m75 world: enum names suggest the right one and numbers are range-checked
 case: m75 world: contradictions between fields are errors with a pointer, a name and a fix
 case: m75 world: settings that do nothing are warnings, not errors
 case: m75 world: screenSize entries of lods are checked against 0..1
+case: m111.2c foliage: windMask and the push fields have their defaults and are checked
 # test_anim3d.cpp: 3 of 17 cases
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity

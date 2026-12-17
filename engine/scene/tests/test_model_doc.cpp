@@ -65,7 +65,8 @@ TEST_CASE("model doc: the catalog lists every operation with documented fields")
         "radial_array", "bevel",         "subdivide",    "solidify",     "bend",          "twist",       "taper",
         "noise",        "smooth",        "weld",         "shade",        "extrude_faces", "inset_faces", "loop_cut",
         "bevel_edges",  "delete_faces",  "assign_faces", "hair_cards",   "sdf",           "sdf_group",   "sdf_sphere",
-        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus",   "spline"};
+        "sdf_capsule",  "sdf_ellipsoid", "sdf_box",      "sdf_cylinder", "sdf_cone",      "sdf_torus",   "spline",
+        "tree",         "cliff"};
     REQUIRE(model_ops().size() == std::size(expected));
     for (const char* name : expected) {
         const ModelOpInfo* found = nullptr;
@@ -464,4 +465,66 @@ TEST_CASE("model doc: the schema covers the modifiers") {
                     .empty());
     CHECK_FALSE(
         validate_json(schema, J(R"({"format":"factoria.model/1","nodes":[{"op":"mirror","axis":"q"}]})")).empty());
+}
+
+TEST_CASE("model doc: the sdf strata field is in the catalog and its problems carry the pointer of the layer") {
+    const ModelOpInfo* sdf = nullptr;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "sdf") sdf = &op;
+    REQUIRE(sdf);
+    for (const char* key : {"strata", "strataAxis", "strataDepth"}) {
+        const ModelFieldInfo* f = nullptr;
+        for (const ModelFieldInfo& fi : sdf->fields)
+            if (fi.key == key) f = &fi;
+        REQUIRE_MESSAGE(f, key);
+        CHECK_MESSAGE(f->doc.size() > 20, key);
+    }
+    const std::string head =
+        R"({"format":"factoria.model/1","nodes":[{"op":"sdf","children":[{"op":"sdf_sphere"}],"strata":)";
+    CHECK(has_issue(issues_of((head + R"([{"height":0.4,"hardnes":0.5}]}]})").c_str()), "/nodes/0/strata/0/hardnes",
+                    "unknown", "hardness"));
+    CHECK(has_issue(issues_of((head + R"([{"height":0.4},{"height":0.4}]}]})").c_str()), "/nodes/0/strata/1/height",
+                    "not above"));
+    CHECK(has_issue(issues_of((head + R"([{"height":"high"}]}]})").c_str()), "/nodes/0/strata/0/height", "number"));
+    CHECK(has_issue(
+        issues_of(
+            R"({"format":"factoria.model/1","nodes":[{"op":"sdf","strataAxis":"w","children":[{"op":"sdf_sphere"}]}]})"),
+        "/nodes/0/strataAxis", "y"));
+}
+
+TEST_CASE("model doc: the tree op reads, validates its nested fields with pointers, and grows") {
+    const ModelOpInfo* tree = nullptr;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "tree") tree = &op;
+    REQUIRE(tree);
+    for (const char* key : {"preset", "seed", "height", "trunkRadius", "trunkTaper", "levels", "rootCount",
+                            "rootSpread", "leaves", "windData", "segments", "sides"}) {
+        const ModelFieldInfo* f = nullptr;
+        for (const ModelFieldInfo& fi : tree->fields)
+            if (fi.key == key) f = &fi;
+        REQUIRE_MESSAGE(f, key);
+        CHECK_MESSAGE(f->doc.size() > 20, key);
+    }
+    auto doc = parse_model_doc(J(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"conifer","seed":4,
+        "levels":[{"count":8,"angle":70,"children":2},{"length":0.4}],"leaves":{"mode":"mesh","size":0.5}}]})"));
+    REQUIRE(doc.ok());
+    CHECK(doc->nodes[0].params["windData"] == true);
+    CHECK(doc->nodes[0].params["segments"] == 8);
+    auto built = evaluate_model(*doc);
+    REQUIRE(built.ok());
+    CHECK(built->stats.triangles > 100);
+    REQUIRE(built->trees.size() == 1);
+    CHECK(built->trees[0].pointer == "/nodes/0");
+    CHECK(built->trees[0].leaves > 0);
+
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","preset":"oakk"}]})"),
+                    "/nodes/0/preset", "oak"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","levels":[{"angle":200}]}]})"),
+                    "/nodes/0/levels/0/angle", "angle"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","levels":[{"cout":2}]}]})"),
+                    "/nodes/0/levels/0/cout", "unknown", "count"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","leaves":{"mode":"card"}}]})"),
+                    "/nodes/0/leaves/mode", "mode", "cards"));
+    CHECK(has_issue(issues_of(R"({"format":"factoria.model/1","nodes":[{"op":"tree","height":-3}]})"),
+                    "/nodes/0/height"));
 }

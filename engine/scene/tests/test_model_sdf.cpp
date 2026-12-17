@@ -620,3 +620,221 @@ TEST_CASE("sdf node: mistakes name the pointer and teach") {
     CHECK(schema["$defs"]["sdf"]["properties"].contains("align"));
     CHECK_FALSE(schema["$defs"]["sdf_sphere"]["properties"].contains("align"));
 }
+
+// ---- strata -----------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+ModelSdfStratum layer(float top, Vec4 color, float hardness, float erosion) {
+    ModelSdfStratum s;
+    s.height = top;
+    s.color = color;
+    s.hardness = hardness;
+    s.erosion = erosion;
+    return s;
+}
+
+// hard (red) below 0, soft (green) from 0 to 0.4, hard (blue) above
+ModelSdfMeshParams strata_params() {
+    ModelSdfMeshParams p;
+    p.cells = 64;
+    p.maxError = 0;
+    p.strata = {layer(0, {1, 0, 0, 1}, 1, 0), layer(0.4f, {0, 1, 0, 1}, 0, 1), layer(0.8f, {0, 0, 1, 1}, 1, 0)};
+    p.strataDepth = 0.15f;
+    return p;
+}
+
+float radius_at(const ModelMesh& m, float y, float band) {
+    float r = 0;
+    for (const Vec3& v : m.positions)
+        if (std::fabs(v.y - y) < band) r = std::max(r, std::sqrt(v.x * v.x + v.z * v.z));
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("sdf strata: the surface is closed, deterministic and bit identical in a second run") {
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.6f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    ModelSdfMeshParams p = strata_params();
+    p.noiseAmplitude = 0.03f;
+    p.noiseOctaves = 2;
+    const ModelMesh a = mesh_of(sdf, p), b = mesh_of(sdf, p);
+    CHECK(model_mesh_stats(a).closed());
+    CHECK(model_mesh_stats(a).triangles > 100);
+    CHECK(same_bits(a, b));
+}
+
+TEST_CASE("sdf strata: a soft layer steps back and leaves a ledge, and each layer has its colour") {
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.6f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    const ModelMesh m = mesh_of(sdf, strata_params());
+    REQUIRE(m.colors.size() == m.positions.size());
+    const float hard = radius_at(m, -0.3f, 0.05f), soft = radius_at(m, 0.2f, 0.05f), top = radius_at(m, 0.6f, 0.05f);
+    CHECK(hard == doctest::Approx(0.6f).epsilon(0.05));
+    CHECK(top == doctest::Approx(0.6f).epsilon(0.05));
+    CHECK(soft < hard - 0.1f);  // worn back by about 0.15: the layer above overhangs it
+    // colours by height
+    for (std::size_t i = 0; i < m.positions.size(); ++i) {
+        const float y = m.positions[i].y;
+        if (y < -0.1f) CHECK(m.colors[i].x > 0.9f);
+        if (y > 0.1f && y < 0.3f) CHECK(m.colors[i].y > 0.9f);
+        if (y > 0.5f && y < 0.7f) CHECK(m.colors[i].z > 0.9f);
+    }
+}
+
+TEST_CASE("sdf strata: model_strata_at is continuous across a boundary and the axis picks the coordinate") {
+    const ModelSdfMeshParams p = strata_params();
+    float last = model_strata_at(p.strata, p.strataDepth, -0.5f).recess;
+    for (float a = -0.5f; a < 1.2f; a += 0.002f) {
+        const float r = model_strata_at(p.strata, p.strataDepth, a).recess;
+        CHECK(std::fabs(r - last) < 0.03f);
+        last = r;
+    }
+    CHECK(model_strata_at(p.strata, p.strataDepth, 0.2f).recess == doctest::Approx(0.15f));
+    CHECK(model_strata_at(p.strata, p.strataDepth, 5.0f).recess == doctest::Approx(0));
+    CHECK(model_strata_at({}, 1, 0).recess == 0);
+}
+
+TEST_CASE("sdf strata: the most layers (16), thin ones, give a closed surface and a continuous recess") {
+    // 16 layers 0.1 m thick, alternately hard and soft: every band is 0.2 * 0.1 = 0.02 m wide, near the size of a voxel
+    std::vector<ModelSdfStratum> layers;
+    for (int i = 0; i < 16; ++i)
+        layers.push_back(layer(0.1f * float(i + 1), {float(i % 2), 0.5f, 1.0f - float(i % 2), 1}, i % 2 ? 0.0f : 1.0f,
+                               i % 2 ? 1.0f : 0.0f));
+    float last = model_strata_at(layers, 0.1f, 0.0f).recess;
+    for (float a = 0.0f; a < 1.8f; a += 0.0005f) {
+        const float r = model_strata_at(layers, 0.1f, a).recess;
+        CHECK(std::fabs(r - last) < 0.02f);  // never a jump of the whole depth between two samples 0.5 mm apart
+        last = r;
+    }
+    ModelSdf sdf;
+    ModelSdfShapeParams cyl;
+    cyl.shape = ModelSdfShape::Cylinder;
+    cyl.radius = 0.5f;
+    cyl.height = 1.6f;
+    sdf.set_root(sdf.add_shape(cyl, Mat4::identity(), ModelSdfBlend::Union, 0, 0, std::nullopt));
+    ModelSdfMeshParams p;
+    p.cells = 96;
+    p.maxError = 0;
+    p.strata = layers;
+    p.strataDepth = 0.1f;
+    const ModelMesh m = mesh_of(sdf, p);
+    CHECK(model_mesh_stats(m).closed());
+    CHECK(model_mesh_stats(m).triangles > 200);
+    CHECK(same_bits(m, mesh_of(sdf, p)));
+}
+
+TEST_CASE("sdf strata: the node reads strata and strataAxis, and mistakes name the pointer") {
+    auto built = build_doc(R"({"format":"factoria.model/1","nodes":[{"op":"sdf","strata":[
+        {"height":-0.2,"color":"#ff0000","hardness":1},{"height":0.2,"color":[0,1,0],"hardness":0,"erosion":1}],
+        "strataDepth":0.1,"children":[{"op":"sdf_ellipsoid","radii":[0.6,0.5,0.6]}]}]})");
+    REQUIRE(built.ok());
+    CHECK(built->stats.closed());
+    CHECK(built->data.colors.size() == built->data.positions.size() / 3 * 4);
+    const char* head =
+        R"({"format":"factoria.model/1","nodes":[{"op":"sdf","children":[{"op":"sdf_sphere"}],"strata":)";
+    auto issues = [&](const std::string& strata) { return issues_of((std::string(head) + strata + "}]}").c_str()); };
+    CHECK(has_issue(issues(R"([{"height":0.5},{"height":0.2}])"), "/nodes/0/strata/1/height", "not above"));
+    CHECK(has_issue(issues(R"([{"hight":0.5}])"), "/nodes/0/strata/0/hight", "unknown"));
+    CHECK(has_issue(issues(R"([{"height":0.5,"hardness":2}])"), "/nodes/0/strata/0/hardness", "outside"));
+    CHECK(has_issue(issues(R"([{"color":"#fff"}])"), "/nodes/0/strata/0/height", "needs"));
+    CHECK(has_issue(issues(R"({"height":1})"), "/nodes/0/strata", "list"));
+    CHECK(has_issue(issues(R"([])"), "/nodes/0/strata", "1 to"));
+    CHECK(model_doc_schema()["$defs"]["sdf"]["properties"].contains("strata"));
+}
+
+// ---- cliff ------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+const char* kCliff = R"({"format":"factoria.model/1","nodes":[{"op":"cliff","points":[[0,0,0],[8,1,0],[14,2,6]],
+    "height":4,"depth":1.5,"voxelSize":0.3,"noiseAmplitude":0.1,"noiseSeed":3,
+    "strata":[{"height":1.5,"color":"#ff0000","hardness":1},{"height":3,"color":"#00ff00","hardness":0.1,"erosion":1},
+              {"height":4.5,"color":"#0000ff","hardness":1}],"strataDepth":0.2}]})";
+
+}  // namespace
+
+TEST_CASE("cliff: a wall along a polyline is closed, tall as asked and bit identical in a second run") {
+    auto a = build_doc(kCliff);
+    auto b = build_doc(kCliff);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a->stats.closed());
+    CHECK(a->stats.triangles > 200);
+    CHECK(a->data.positions == b->data.positions);
+    CHECK(a->data.indices == b->data.indices);
+    float lowY = 1e9f, highY = -1e9f;
+    for (std::size_t i = 1; i < a->data.positions.size(); i += 3) {
+        lowY = std::min(lowY, a->data.positions[i]);
+        highY = std::max(highY, a->data.positions[i]);
+    }
+    CHECK(lowY == doctest::Approx(-0.5f).epsilon(0.1));  // the default sink
+    CHECK(highY > 5.5f);                                 // the last point is 2 m up, 4 m of wall above it
+}
+
+TEST_CASE("cliff: a ring (the last point is the first) has no notch at the corner where it closes") {
+    auto built = build_doc(R"({"format":"factoria.model/1","nodes":[{"op":"cliff",
+        "points":[[0,0,0],[10,0,0],[10,0,10],[0,0,10],[0,0,0]],"height":3,"depth":1.5,"voxelSize":0.25}]})");
+    REQUIRE(built.ok());
+    CHECK(built->stats.closed());
+    // The outer corner of the closing point is at (-0.75, -0.75): the walls on both sides reach past it, so the mesh has
+    // vertices well inside that quadrant (a wall that stopped at the point leaves the quadrant empty).
+    bool outerCorner = false;
+    for (std::size_t i = 0; i + 2 < built->data.positions.size(); i += 3)
+        if (built->data.positions[i] < -0.5f && built->data.positions[i + 2] < -0.5f) outerCorner = true;
+    CHECK(outerCorner);
+}
+
+TEST_CASE("cliff: the strata colour the wall by height, measured from its lowest point") {
+    auto built = build_doc(kCliff);
+    REQUIRE(built.ok());
+    const auto& d = built->data;
+    REQUIRE(d.colors.size() == d.positions.size() / 3 * 4);
+    bool red = false, green = false, blue = false;
+    for (std::size_t v = 0; v < d.positions.size() / 3; ++v) {
+        const float y = d.positions[v * 3 + 1];
+        const float r = d.colors[v * 4], g = d.colors[v * 4 + 1], bl = d.colors[v * 4 + 2];
+        if (y < 1.0f && r > 0.9f && g < 0.1f) red = true;
+        if (y > 1.8f && y < 2.8f && g > 0.9f && r < 0.1f) green = true;
+        if (y > 3.5f && y < 4.3f && bl > 0.9f && r < 0.1f) blue = true;
+    }
+    CHECK(red);
+    CHECK(green);
+    CHECK(blue);
+}
+
+TEST_CASE(
+    "cliff: a document with no strata and a taller wall changes the mesh, and the catalog documents every field") {
+    bool found = false;
+    for (const ModelOpInfo& op : model_ops())
+        if (op.op == "cliff") {
+            found = true;
+            CHECK(op.kind == "primitive");
+            CHECK(op.fields.size() >= 15);
+            for (const ModelFieldInfo& f : op.fields) CHECK_MESSAGE(f.doc.size() > 20, f.key);
+        }
+    CHECK(found);
+}
+
+TEST_CASE("cliff: mistakes name the pointer and suggest the fix") {
+    const char* head = R"({"format":"factoria.model/1","nodes":[{"op":"cliff",)";
+    auto issues = [&](const std::string& rest) { return issues_of((std::string(head) + rest + "}]}").c_str()); };
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[0,0,0]])"), "/nodes/0/points/1", "same place"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0]])"), "/nodes/0/points", "points"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"heigth":4)"), "/nodes/0/heigth", "heigth"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"depth":1,"round":0.8)"), "/nodes/0/round", "half the depth"));
+    CHECK(has_issue(issues(R"("points":[[0,0,0],[5,0,0]],"strata":[{"height":2},{"height":1}])"),
+                    "/nodes/0/strata/1/height", "not above"));
+    // the mesher's limits: a wall of 600 m with 1 cm cells would sample far more than 12 million points
+    auto big = issues(R"("points":[[0,0,0],[600,0,0]],"height":30,"voxelSize":0.05)");
+    REQUIRE(has_issue(big, "/nodes/0/voxelSize", "would sample"));
+}

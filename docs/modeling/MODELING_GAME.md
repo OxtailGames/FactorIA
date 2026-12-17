@@ -194,6 +194,10 @@ the background and lists the numbers next to the difference picture ([EDITOR_ANI
 View > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and
 uses the commands above, so what it writes is what the Console, an AI or a script would write:
 
+- **New tree**: a row under the toolbar (preset, seed with a dice, height, impostor, **Create**) that runs `tree.create` into a new
+  `assets/models/<preset>.model.json` (a number is added to the name when it is taken, nothing is replaced) in a child `factoria`, and
+  opens the document it made: its knobs (`seed`, `height`, `trunkRadius`, `detail`, `leafSize`, `leafDensity`) are the sliders. A refusal
+  shows the command's message under the row.
 - **The operation tree**, in document order, with a checkbox per node (`enabled`), Add (the catalog's operations, into the
   selected group or modifier, or at the top level) and Remove. Picking a node highlights the part it belongs to in the viewport.
 - **The viewport**: the evaluated mesh drawn by the same software renderer as `model.preview` (drag to turn, wheel to zoom;
@@ -255,3 +259,29 @@ unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bo
 fine `remeshCells` is an error. The decimator will not open non-manifold edges, so a thin shell or an open mesh may stay above
 the budget; the report says so and `remesh` helps. Skins and animations of the source are not read. `gameReady` (LODs, collider)
 is not written for you: add it with `model.game_ready` when the model is final.
+
+## Foliage cards cut to the picture: `foliage.cut_cards`
+
+A leaf or grass card is a quad whose texture is mostly transparent: the GPU shades the whole quad before the alpha test drops the
+corners. `foliage.cut_cards {path, budget, alpha, strips, dryRun}` rewrites a `.glb` so each such card is a polygon of at most
+`budget` vertices that covers every texel with alpha >= `alpha` (no visible texel is lost) and reports the texels saved per card
+and in total. `strips: true` cuts a tall plant in bands. A `*.model.json` is not edited: its leaf cards take the field
+`cut: {budget, alpha}` (`leaves.cut` of the `tree` op, which arrives in a later release) that the bake reads with the same cutter.
+Details, limits and the result: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
+```
+factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"strips":true}'
+```
+
+## Impostor cards cut to the silhouette: `model.bake_impostor {cutBudget}`
+
+The impostor of a far tree or rock is a card with its picture (docs/BIG_WORLDS_LOD.md, "Impostors"). A round tree fills about
+half of its square, so the bake also cuts a polygon around each frame's picture: `cutBudget` (4 to 32 vertices, default 8, 0 = no
+polygon) is written to `<name>.impostor.json` as `cutBudget` and `cut`, and the renderer draws the card as the polygon that holds all
+of them, so the GPU skips the transparent corners. The picture is the same; a card the polygon does not suit (a rolled camera, a
+mirrored entity, a model far from the middle of a wide view, a hemi atlas seen from below, a camera near the vertical) keeps the whole quad, and an older `.impostor.json`
+with no `cut` draws the quad too. Bake again to add the polygons to an old atlas:
+
+```
+factoria call model.bake_impostor '{"model":"assets/models/tree.glb","views":8,"resolution":1024,"cutBudget":8,"overwrite":true}'
+```

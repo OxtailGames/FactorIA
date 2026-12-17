@@ -713,16 +713,23 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc);
 }  // namespace
 
 template <class GeneratedShader>
-bool Gpu::morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label) {
+bool Gpu::morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label, bool wind) {
     if (!slot.id) {
         builtin_shader(slot, desc, label);
         if (prog && shader_valid(slot)) *prog = program_slots(slot, gpu::generated_shader_desc(*device_, desc));
-        if (!shader_valid(slot))
-            FA_WARN("render",
-                    "The morph target variant '{}' did not build on this GPU (the error above): the meshes it would "
-                    "blend are still drawn, in their base shape, in that pass. Hint: update the graphics driver; "
-                    "report the error if it persists.",
-                    label);
+        if (!shader_valid(slot)) {
+            if (wind)
+                FA_WARN("render",
+                        "The wind variant '{}' did not build on this GPU (the error above): the plants it would move "
+                        "stay still in that pass. Hint: update the graphics driver; report the error if it persists.",
+                        label);
+            else
+                FA_WARN("render",
+                        "The morph target variant '{}' did not build on this GPU (the error above): the meshes it "
+                        "would blend are still drawn, in their base shape, in that pass. Hint: update the graphics "
+                        "driver; report the error if it persists.",
+                        label);
+        }
     }
     return shader_valid(slot);
 }
@@ -783,6 +790,50 @@ bool Gpu::debug_view_morph_ready(bool skinned) {
                                    mesh_debugview_skin_morph_shader_desc, "mesh_debugview_skin_morph")
                    : morph_variant(debugViewMorphShader_[0], &debugViewProgram_[2], mesh_debugview_morph_shader_desc,
                                    "mesh_debugview_morph");
+}
+
+// The wind variants keep the attribute locations of the programs they vary, and add uv1 (the wind channel) where a custom material's would be.
+static_assert(ATTR_mesh_shadow_wind_fa_position == ATTR_mesh_shadow_fa_position,
+              "shadow_vs_wind has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_wind_fa_inst_m0 == ATTR_mesh_shadow_fa_inst_m0,
+              "shadow_vs_wind has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_wind_fa_attr_uv1 == ATTR_mesh_shadow_wind_fa_inst_m0 + 4,
+              "the wind channel follows the instance matrix");
+static_assert(ATTR_mesh_prepass_wind_fa_inst_m0 == ATTR_mesh_prepass_fa_inst_m0,
+              "prepass_vs_wind has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_wind_fa_attr_uv1 == kExtraAttrBase,
+              "the wind channel is the first extra of the prepass");
+static_assert(ATTR_mesh_prepass_wind_fa_prev_r0 == kExtraAttrBase + 1, "the previous model follows the wind channel");
+static_assert(ATTR_mesh_gbuffer_wind_fa_attr_uv1 == ATTR_mesh_prepass_wind_fa_attr_uv1 &&
+                  ATTR_mesh_gbuffer_wind_fa_prev_r0 == ATTR_mesh_prepass_wind_fa_prev_r0,
+              "gbuffer_wind has the attributes of prepass_wind");
+static_assert(ATTR_mesh_prepass_wind_lod_fa_prev_r0 == ATTR_mesh_prepass_wind_fa_prev_r0,
+              "prepass_wind_lod has the attributes of prepass_wind");
+
+bool Gpu::shadow_wind_ready() {
+    const bool ok = morph_variant(shadowWindShader_, nullptr, mesh_shadow_wind_shader_desc, "mesh_shadow_wind", true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
+}
+
+// Only a wind variant that fails to build stills every pass: a prepass or G-buffer that is not ready (and so does not run)
+// says nothing about the wind.
+bool Gpu::prepass_wind_ready(bool lod) {
+    if (!prepass_ready()) return false;
+    bool ok = morph_variant(prepassWindShader_, nullptr, mesh_prepass_wind_shader_desc, "mesh_prepass_wind", true);
+    if (ok && lod)
+        ok = morph_variant(prepassWindLodShader_, nullptr, mesh_prepass_wind_lod_shader_desc, "mesh_prepass_wind_lod",
+                           true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
+}
+
+bool Gpu::gbuffer_wind_ready() {
+    if (!gbuffer_ready()) return false;
+    const bool ok =
+        morph_variant(gbufferWindShader_, nullptr, mesh_gbuffer_wind_shader_desc, "mesh_gbuffer_wind", true);
+    windFailed_ = windFailed_ || !ok;
+    return ok;
 }
 
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
@@ -899,11 +950,14 @@ gpu::Pipeline Gpu::sky_pipeline(const TargetFormat& format, gpu::Shader shader) 
 }
 
 gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, bool skinned, gpu::Shader shader, bool fullVertex,
-                                   MeshExtras extras, bool morph) {
+                                   MeshExtras extras, bool morph, bool wind) {
     morph = morph && !shader.id && shadow_morph_ready(skinned);
-    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u) | (morph ? 4u : 0u), shader.id};
+    wind = wind && !shader.id && !skinned && !morph && shadow_wind_ready();
+    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u) | (morph ? 4u : 0u) | (wind ? 8u : 0u),
+                    shader.id};
     gpu::PipelineDesc d{};
     d.shader = shader.id ? shader
+               : wind    ? shadowWindShader_
                : morph ? shadowMorphShader_[skinned ? 1 : 0]
                        : (skinned ? builtin_shader(shadowSkinShader_, mesh_shadow_skin_shader_desc, "mesh_shadow_skin")
                                   : builtin_shader(shadow_shader_, mesh_shadow_shader_desc, "mesh_shadow"));
@@ -919,6 +973,11 @@ gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, bool skinned, gpu
     set_instance_layout(d, ATTR_mesh_shadow_fa_inst_m0, shader.id && extras.bufferInst);
     if (skinned) set_skin_layout(d, ATTR_mesh_shadow_skin_fa_joints, ATTR_mesh_shadow_skin_fa_weights);
     if (shader.id && fullVertex) set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
+    if (wind) {  // the wind channel: two floats per vertex in the buffer of uv1, at the location after the instance matrix
+        MeshExtras w;
+        w.uv1 = true;
+        set_extra_layout(d, ATTR_mesh_shadow_wind_fa_attr_uv1, w);
+    }
     d.indexType = gpu::IndexType::Uint32;
     d.depth.compare = gpu::CompareFunc::LessEqual;
     d.depth.writeEnabled = true;
@@ -1187,17 +1246,20 @@ bool Gpu::prepass_ready() {
 }
 
 gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, gpu::Shader shader,
-                                    MeshExtras extras, bool cullFront, bool lod, bool gbuffer, bool morph) {
+                                    MeshExtras extras, bool cullFront, bool lod, bool gbuffer, bool morph, bool wind) {
     if (!shader.id && !(gbuffer ? gbuffer_ready() : prepass_ready())) return {};
     lod = lod && !shader.id && !gbuffer;  // a custom material has no variant: its alphaMode "clip" program dithers
     morph = morph && !shader.id && (gbuffer ? gbuffer_morph_ready(skinned) : prepass_morph_ready(skinned, lod));
+    wind = wind && !shader.id && !skinned && !morph && (gbuffer ? gbuffer_wind_ready() : prepass_wind_ready(lod));
     PipelineKey key{0xC00u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (cullFront ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u) | (morph ? 0x40u : 0u),
+                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (wind ? 0x80u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     const int s = skinned ? 1 : 0;
     if (shader.id)
         d.shader = shader;
+    else if (wind)
+        d.shader = gbuffer ? gbufferWindShader_ : lod ? prepassWindLodShader_ : prepassWindShader_;
     else if (gbuffer)
         d.shader = morph ? gbufferMorphShader_[s] : skinned ? gbufferSkinShader_ : gbufferShader_;
     else if (morph)
@@ -1218,7 +1280,14 @@ gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided
     if (shader.id) set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
     // The previous model matrix (M76): in the layout of every program that declares it, drawing with the velocity image or not (a vertex
     // layout must hold every attribute the vertex shader reads); the pass binds a buffer that has no use for it when nothing asks.
-    if (const int prev = prepass_prev_attr(skinned, shader.id != 0, extras); prev >= 0) set_prev_layout(d, prev);
+    if (wind) {  // the wind channel is the first extra, so the previous model rows follow it
+        MeshExtras w;
+        w.uv1 = true;
+        set_extra_layout(d, kExtraAttrBase, w);
+        set_prev_layout(d, prepass_prev_attr(false, true, w));
+    } else if (const int prev = prepass_prev_attr(skinned, shader.id != 0, extras); prev >= 0) {
+        set_prev_layout(d, prev);
+    }
     d.indexType = gpu::IndexType::Uint32;
     d.depth.compare = gpu::CompareFunc::LessEqual;
     d.depth.writeEnabled = true;

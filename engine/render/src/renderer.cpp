@@ -783,6 +783,7 @@ void Renderer::shutdown() {
         im.terrains.destroy();
         im.waters.destroy();
         im.impostors.destroy();
+        im.shells.destroy();
         im.clipMaterial.destroy();
         im.foliage.destroy();
         im.assets.reset();
@@ -1601,6 +1602,7 @@ render::SkyBuilds RendererTestAccess::sky_builds(Renderer& r) {
 }
 int RendererTestAccess::hiz_reduces(Renderer& r) { return r.impl_ ? r.impl_->hizReduces : 0; }
 render::WaterRenderer* RendererTestAccess::waters(Renderer& r) { return r.impl_ ? &r.impl_->waters : nullptr; }
+render::ShellsRenderer* RendererTestAccess::shells(Renderer& r) { return r.impl_ ? &r.impl_->shells : nullptr; }
 render::RtScene* RendererTestAccess::rt_scene(Renderer& r) { return r.impl_ ? &r.impl_->rtScene : nullptr; }
 render::RtEffects* RendererTestAccess::rt_effects(Renderer& r) { return r.impl_ ? &r.impl_->rtEffects : nullptr; }
 render::RtGiProbes* RendererTestAccess::rt_gi(Renderer& r) { return r.impl_ ? &r.impl_->rtGi : nullptr; }

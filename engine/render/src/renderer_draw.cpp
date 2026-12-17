@@ -9,8 +9,10 @@
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/shells.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
+#include "fa/scene/wind.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "sprite_fx.h"
@@ -2002,9 +2004,30 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (qualityOn) {
             fv.density = quality.foliageDensity;
             fv.distance = quality.foliageDistance;
+            fv.vegetation = quality.vegetationQuality;
         }
+        fv.impostors = &impostors;  // Foliage.impostorDistance: the cards of the instances far away
+        fv.device = &gpu.device();
+        fv.impostorDraws = &ctx.impostorDraws;
+        fv.impostorCamera = ImpostorCamera{fr.cam.position, fr.cam.right, fr.cam.up, fr.linear};
         const FoliageRenderer::Counts fc = foliage.gather(fv, meshes, meshBlended);
         stats.foliageInstancesCulled += fc.culled;
+    }
+    // The layers of the Shells components (renderer_shells.h): copies of the entities' items, after the culling that decided what is visible.
+    if (world.any<Shells>() || shells.size() != 0) {
+        ShellsRenderer::View sv;
+        sv.world = &world;
+        sv.device = &gpu.device();
+        sv.viewProj = fr.cam.viewProj;
+        sv.z01 = z01;
+        sv.linear = fr.linear;
+        sv.time = double(fr.time);
+        sv.serial = frameSerial;
+        if (qualityOn) {  // the graphics preset: the share of the layers and what the wind does to them (Off = no layers)
+            sv.layerScale = quality.shellLayers;
+            sv.vegetation = quality.vegetationQuality;
+        }
+        shells.gather(sv, meshes, meshBlended);
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
@@ -2801,12 +2824,22 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
     bool clipped = false;
     // One run of palettes per visible skinned item, the skins of its Animator one after the other (skin s at skin_texel_offset from the first:
     // the instance carries the first, the part adds its skin's offset, fa_skin_info.x), all of them or none.
+    // The layers of a Shells component (M111.5b) are copies of their entity's item with the same Animator: they read the run the first of them
+    // wrote (an entity's items share its palettes), so 64 layers do not copy the palette 64 times.
+    std::unordered_map<std::uint64_t, int> runOfEntity;
     for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
         const MeshItem& mi = ctx.opaque[i];
         if (!mi.visible || !mi.anim) continue;
         bool skinned = false;
         for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
         if (!skinned) continue;
+        if (mi.shell) {
+            const auto shared = runOfEntity.find(std::uint64_t(mi.entity.bits()));
+            if (shared != runOfEntity.end()) {
+                ctx.prevPalBase[prev_palette_key(i)] = shared->second;
+                continue;
+            }
+        }
         // Only the skins up to the last one a part of the mesh uses (the importer can add tens of rigid skins to a character: the ones past
         // it take no texels). The palettes keep the offsets of the current image (skin_texel_offset), so an unused skin before a used one still
         // has its place.
@@ -2829,6 +2862,7 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
             offset += skin_palette_texels(palette_of(*mi.anim, skin).size());
         }
         ctx.prevPalBase[prev_palette_key(i)] = int(first);
+        runOfEntity.emplace(std::uint64_t(mi.entity.bits()), int(first));
     }
     if (clipped && !warnedPrevPalette) {
         warnedPrevPalette = true;
@@ -3183,7 +3217,12 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
             const auto it = prevPalBase.find(prev_palette_key(i));
             if (it != prevPalBase.end()) prev = it->second;
         }
-        set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
+        // A plant with the wind channel (M111.2b) carries its wind values where a skinned instance carries its palettes: the programs that
+        // move it (wind_level) read them, and no other program of such an instance reads those two places.
+        if (!mi.anim && !mi.lm.mesh && mi.mesh && mi.mesh->hasWind && mi.mr)
+            set_instance_extra(m, pack_instance_wind(*mi.mr, mi.windScale), pack_instance_tint(mi.tint));
+        else
+            set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
     };
     auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
         for (std::size_t bi = 0; bi < batches.size(); ++bi) {
@@ -3501,6 +3540,17 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     copy_mat(vuScene.fa_light_vp, ctx.doShadows && ctx.cascades > 0 ? ctx.fits[0].viewProj : Mat4::identity());
     if (mesh3d_on()) fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
     vuScene.fa_time[0] = float(world.time());
+    {  // the wind of the plants with the wind channel (mesh_common.glsl fa_wind_offset): the scene's wind and its gusts; w, the level, is set per draw
+        const WindField wf = scene_wind_field(ss, double(world.time()));
+        vuScene.fa_wind_a[0] = wf.wind.x;
+        vuScene.fa_wind_a[1] = wf.wind.y;
+        vuScene.fa_wind_a[2] = wf.wind.z;
+        vuScene.fa_wind_a[3] = 0.0f;
+        vuScene.fa_wind_b[0] = wf.gust;
+        vuScene.fa_wind_b[1] = wf.gustFrequency;
+        vuScene.fa_wind_b[2] = 0.0f;
+        vuScene.fa_wind_b[3] = 0.0f;
+    }
     vuScene.fa_time[1] = fr.cam.position.x;  // yzw: the camera position, for the vertex stage of a full-shader material
     vuScene.fa_time[2] = fr.cam.position.y;
     vuScene.fa_time[3] = fr.cam.position.z;
@@ -3891,12 +3941,28 @@ void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& par
                   channel + "), remove \"" + what + "\" from the material's vertexAttributes, or use another mesh.");
 }
 
+// The level of the wind of a part (mesh_common.glsl fa_wind_a.w, M111.2b): 0 = still, 1 = the trunk only (vegetationQuality cheap), 2 = the
+// trunk, the branches and the leaves. Only a part with the wind channel moves, and only when the engine's own program draws it as it comes:
+// not skinned or morphed, not lightmapped (its parts are the lightmap's, which have no channel), not drawn with a material (a clip leaf
+// card included), and not one of an Animator's meshes. Every pass takes the level from here, so the shadow, the depth and the colour agree.
+static int wind_level(render::VegetationQuality vq, const MeshItem& mi, const SubMesh& part, bool hasMaterial,
+                      bool skinned, bool morphed) {
+    if (!part.windVb.id || hasMaterial || skinned || morphed || mi.anim || mi.lm.mesh) return 0;
+    switch (vq) {
+        case render::VegetationQuality::Off: return 0;
+        case render::VegetationQuality::Cheap: return 1;
+        case render::VegetationQuality::Full: break;
+    }
+    return 2;
+}
+
 // The material layers of one part (fa_layers_a..d): the glTF material's factors, replaced field by field by the MeshRenderer's
 // when that is not at its default (a MeshRenderer field at its default leaves the model's value). Colours: the glTF ones are
 // linear values, the MeshRenderer's go through to_scene like its other colours. A MeshRenderer value outside its range is
 // clamped by the shader's own limits (the doc strings give the ranges); NaN counts as the default.
+// `leafLight` is whether the graphics preset lets a leaf transmit light (vegetationQuality full).
 static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, const SubMesh& part, bool error,
-                        bool linear) {
+                        bool linear, bool leafLight) {
     auto num = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
     const MaterialLayers& g = part.layers;
     static const MeshRenderer defaults;
@@ -3908,6 +3974,9 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
           hairWrap = defaults.hairWrap;
     float hairColor[3] = {1, 1, 1};
     bool hairFlow = false;
+    // The light through leaves (M111.2): off (0) on a material in error, under a lower vegetationQuality and on a mesh that has none.
+    float leafT = 0, leafFalloff = defaults.leafBacklightFalloff;
+    float leafColor[3] = {1, 1, 1};
     if (!error) {
         auto pick = [&](float m, float def, float fromModel) { return (num(m, def) != def) ? num(m, def) : fromModel; };
         coat = std::clamp(pick(mr.clearcoat, defaults.clearcoat, g.clearcoat), 0.0f, 1.0f);
@@ -3942,6 +4011,19 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
         hairColor[2] = mrHairColor ? hc.b : g.hairSecondaryColor[2];
         for (float& c : hairColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
         hairFlow = mr.hairFlowMap || g.hairFlowMap;
+        if (leafLight) {
+            leafT = std::clamp(pick(mr.leafTransmission, defaults.leafTransmission, g.leafTransmission), 0.0f, 1.0f);
+            leafFalloff = std::clamp(
+                pick(mr.leafBacklightFalloff, defaults.leafBacklightFalloff, g.leafBacklightFalloff), 0.0f, 16.0f);
+            const bool mrLeafColor = mr.leafTransmissionColor.r != defaults.leafTransmissionColor.r ||
+                                     mr.leafTransmissionColor.g != defaults.leafTransmissionColor.g ||
+                                     mr.leafTransmissionColor.b != defaults.leafTransmissionColor.b;
+            const Color lc = to_scene(mr.leafTransmissionColor, linear);
+            leafColor[0] = mrLeafColor ? lc.r : g.leafTransmissionColor[0];
+            leafColor[1] = mrLeafColor ? lc.g : g.leafTransmissionColor[1];
+            leafColor[2] = mrLeafColor ? lc.b : g.leafTransmissionColor[2];
+            for (float& c : leafColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
+        }
         // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
         const PartTransmission pt = resolve_part_transmission(mr, part, linear);
         ior = pt.ior;
@@ -3976,6 +4058,12 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     fu.fa_layers_e[3] = hairWrap;
     for (int i = 0; i < 3; ++i) fu.fa_layers_f[i] = hairColor[i];
     fu.fa_layers_f[3] = hairFlow ? 1.0f : 0.0f;
+    fu.fa_leaf_a[0] = leafT;
+    fu.fa_leaf_a[1] = leafFalloff;
+    fu.fa_leaf_a[2] = 0.0f;
+    fu.fa_leaf_a[3] = 0.0f;
+    for (int i = 0; i < 3; ++i) fu.fa_leaf_b[i] = leafColor[i];
+    fu.fa_leaf_b[3] = 0.0f;
 }
 
 // The reflection part of the fragment parameters (mesh_common.glsl fa_atlas, fa_rpa_*, fa_rpb_*; docs/design/ARCHITECTURE_PROBES.md,
@@ -4126,7 +4214,8 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     fu.fa_maps[3] = float(d.tex->tex_fix(linear, true) + 4 * d.emissive->tex_fix(linear, true) +
                           16 * (d.normal ? d.normal->tex_fix(linear, false) : 0) + 64 * d.mr->tex_fix(linear, false) +
                           256 * d.occlusion->tex_fix(linear, false));
-    fill_layers(fu, mr, part, d.error, linear);
+    fill_layers(fu, mr, part, d.error, linear,
+                !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);
     // A transmissive draw (M73.6b) reads the refraction atlas at the screen slot, or, with no atlas this frame, is a plain blend (the
     // shader tells them by fa_tr_a.w). An unlit surface or one that draws a full shader transmits nothing.
     if (unlit || (d.mat && d.mat->full) || fu.fa_tr_a[0] <= 0.0f) {
@@ -4704,13 +4793,20 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                             morphBase = -1;
                     }
                     const bool morphed = morphBase >= 0;
+                    // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
+                    const int windLvl = prog || mbu.active ? 0
+                                                           : wind_level(quality.vegetationQuality, rep, p,
+                                                                        pd.mat != nullptr, skinned, morphed);
+                    const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
+                    u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
                     cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
-                                         : gpu.shadow_pipeline(skinned, {}, false, {}, morphed));
+                                         : gpu.shadow_pipeline(skinned, {}, false, {}, morphed, wind));
                     gpu::Bindings b;
                     b.vertexBuffers[0] = p.vb;
                     b.vertexBuffers[1] = shadowInst;
                     b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
                     if (skinned) b.vertexBuffers[2] = p.skinVb;
+                    if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
                     if (prog) bind_extras(b, *pd.mat, p, ctx.shadowExtra, run.extra);
                     b.indexBuffer = p.ib;
                     b.indexBufferOffset = p.ibOffset;
@@ -5202,19 +5298,32 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned, morphed);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
+            // The wind (M111.2b): the same level as the main pass (wind_level); the wind program moves the vertex at this frame's time and,
+            // for the motion vectors, at the previous one.
+            const int windLvl = custom || mbu.active ? 0
+                                                     : wind_level(quality.vegetationQuality, mi, part,
+                                                                  pd0.mat != nullptr, skinned, morphed);
+            const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
+            vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             cl.set_pipeline(gpu.prepass_pipeline(
                 pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
                 custom ? custom->shader : gpu::Shader{}, custom ? pd0.mat->extras() : MeshExtras{}, backFaces,
-                mi.lodFade != 0.0f, false, morphed));  // the engine's program of a fading draw: with the dither
+                mi.lodFade != 0.0f, false, morphed, wind));  // the engine's program of a fading draw: with the dither
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
             b.vertexBuffers[1] = ctx.mainInst;
             b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
             if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
+            if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
             // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
             // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
-            if (prepass_prev_attr(skinned, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
+            MeshExtras windExtras;
+            windExtras.uv1 = true;
+            if (prepass_prev_attr(skinned, custom != nullptr || wind,
+                                  custom ? pd0.mat->extras()
+                                  : wind ? windExtras
+                                         : MeshExtras{}) >= 0) {
                 b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
                 b.vertexBufferOffsets[kPrevModelBuffer] =
                     int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
@@ -5280,6 +5389,8 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
     for (const MeshBatch& batch : ctx.opaqueBatches) {
         if (batch.mainCount == 0) continue;
         const MeshItem& mi = ctx.opaque[batch.rep];
+        if (mi.shell)
+            continue;  // a layer of a Shells: the engine's program cannot place it and the mesh itself is in the image
         const bool own = mi.terrain || mi.impostor;  // a program of its own, or nothing: the engine's cannot place it
         if (own && !(mi.terrain ? ctx.gbufferTerrainOk : ctx.gbufferImpostorOk)) continue;
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -5306,10 +5417,15 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             const MaterialProgram* prog = custom ? custom : &gpu.gbuffer_program(skinned, morphed);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
+            // The wind (M111.2b): the plant is where the depth image has it.
+            const int windLvl =
+                custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
+            const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
+            vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
                                      custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{},
-                                     false, false, true, morphed);
+                                     false, false, true, morphed, wind);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
             gpu::Bindings b;
@@ -5318,9 +5434,15 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
             if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
+            if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
             // The previous model of each instance (vertex buffer 6) is in the vertex layout of the prepass's programs: the instance buffer stands
             // in for it (never read: fa_vel_on.x is 0).
-            if (prepass_prev_attr(skinned, custom != nullptr, custom ? mat->extras() : MeshExtras{}) >= 0) {
+            MeshExtras windExtras;
+            windExtras.uv1 = true;
+            if (prepass_prev_attr(skinned, custom != nullptr || wind,
+                                  custom ? mat->extras()
+                                  : wind ? windExtras
+                                         : MeshExtras{}) >= 0) {
                 b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
                 b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
             }
@@ -5396,7 +5518,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || mi.water || !mi.mesh) continue;
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -6279,7 +6401,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 MaterialInputs inputs{};
                 if (mi.material && mi.material->ok) {
                     material_inputs(mi, mi.material, inputs);
-                    if (!mi.terrain && !mi.impostor && !mi.water) count_material(mi.material);
+                    if (!mi.terrain && !mi.impostor && !mi.water && !mi.shell) count_material(mi.material);
                 } else if (mi.material && std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(),
                                                     mi.material->path) == stats.materialFallbacks.end()) {
                     stats.materialFallbacks.push_back(mi.material->path);
@@ -6317,6 +6439,14 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         }
                     }
                     const bool morphed = morphBase >= 0;
+                    // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
+                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
+                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow.
+                    const int windLvl =
+                        mbu.active || gpu.wind_failed()
+                            ? 0
+                            : wind_level(quality.vegetationQuality, mi, part, pd.mat != nullptr, skinned, morphed);
+                    vu.fa_wind_a[3] = float(windLvl);
                     if (pd.error && mi.material && mi.material->ok &&
                         std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(), mi.material->path) ==
                             stats.materialFallbacks.end())
@@ -6355,8 +6485,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (skinned) b.vertexBuffers[2] = part.skinVb;
                         if (pd.mat)
                             bind_extras(b, *pd.mat, part, ctx.mainExtra, batch.mainExtra);
-                        else if (!skinned)  // the engine's program always reads uv1: the lightmap UV, or zeros
-                            b.vertexBuffers[kUv1Buffer] = part.uv1Vb.id && mi.lm.mesh
+                        else if (
+                            !skinned)  // the engine's program always reads uv1: the lightmap UV, the wind channel, or zeros
+                            b.vertexBuffers[kUv1Buffer] = windLvl > 0 ? part.windVb
+                                                          : part.uv1Vb.id && mi.lm.mesh
                                                               ? part.uv1Vb
                                                               : assets->zero_uv1(std::size_t(part.vertexCount));
                         b.indexBuffer = part.ib;
@@ -6405,6 +6537,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     ++stats.meshBatches;
                 } else if (mi.foliage) {  // its instances are not meshes of the scene
                     stats.foliageInstances += int(batch.mainCount);
+                    ++stats.meshBatches;
+                } else if (mi.shell) {  // its layers are not meshes of the scene either (renderer_shells.h)
                     ++stats.meshBatches;
                 } else if (anyDrawn || !mbu.active) {
                     stats.meshes += int(batch.mainCount);

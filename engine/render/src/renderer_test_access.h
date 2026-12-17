@@ -26,6 +26,7 @@ class RtEffects;
 class RtGiProbes;
 class RtDenoiser;
 class WaterRenderer;
+class ShellsRenderer;
 class OceanFft;
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
@@ -100,6 +101,8 @@ struct RendererTestAccess {
     static render::RtScene* rt_scene(Renderer& r);
     // M109 W1: the 3D water renderer (renderer_water.h: the ribbons it built, the memory it holds); null before init.
     static render::WaterRenderer* waters(Renderer& r);
+    // M111.5: the layers of the Shells components (renderer_shells.h: the layer items the last view made); null before init.
+    static render::ShellsRenderer* shells(Renderer& r);
     // M79-P2a-1: the shaders and images of the ray traced effects (rt_effect.h); null before init.
     static render::RtEffects* rt_effects(Renderer& r);
     // M79-P4a: the GI probes updated by rays (rt_gi.h); null before init.

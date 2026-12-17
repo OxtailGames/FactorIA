@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
 #include "fa/scene/character_appearance.h"
@@ -789,7 +790,33 @@ static void register_core_and_2d(TypeRegistry& r) {
             "its motion vector. A sprite with a material of its own is "
             "marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. "
             "Nothing changes without a temporal effect.")
-        .range(-1, 1);
+        .range(-1, 1)
+        .field(
+            "cutBudget", &Sprite::cutBudget,
+            "0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up "
+            "to N "
+            "vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or "
+            "two-pixel margin "
+            "for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle "
+            "sprite: "
+            "less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits "
+            "most "
+            "sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's "
+            "file (a "
+            ".ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first "
+            "frame that "
+            "draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its "
+            "quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, "
+            "a "
+            "`material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no "
+            "texture "
+            "or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent "
+            "pixel "
+            "to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A "
+            "Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds "
+            "and "
+            "picking still use the quad.")
+        .range(0, kCardCutMaxBudget);
 
     r.add<SpriteFx>(
          "SpriteFx",
@@ -2784,6 +2811,29 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh "
                "shader has no spare texture unit for a map of its own. Has an "
                "effect only when hair is above 0.")
+        .field("leafTransmission", &MeshRenderer::leafTransmission,
+               "Light through leaves, 0..1: how much of the sun and of the local lights behind a two-sided leaf shows "
+               "on the side the camera sees (foliage, grass, petals; use it on a doubleSided material). The light is "
+               "tinted by the albedo and leafTransmissionColor, fades with leafBacklightFalloff when the camera "
+               "looks away from the light, and is shadowed like the light itself. 0 (default) = off, the same "
+               "picture as without the field. A glTF model's own factors (material extras factoriaLeaf, or `leaf` in "
+               "a model document's material) are replaced field by field by the fields here that are not at their "
+               "default; a model whose material has extras.factoriaLeaf keeps its transmission when this field is 0 "
+               "(0 is the default, not an off switch), so turning it off means editing the model's material. Costs "
+               "nothing on a mesh that has none; the graphics preset's vegetationQuality turns it off below "
+               "`full`. Not shown by the path tracer or the ray tracing kernels; a \"custom\" lighting draws "
+               "none of it.")
+        .range(0, 1)
+        .field("leafTransmissionColor", &MeshRenderer::leafTransmissionColor,
+               "Tint of the light that passes through the leaf (a yellow green gives the glow of a sunlit leaf), "
+               "multiplied by the albedo. White (default) leaves the model's own value; the albedo alone tints the "
+               "light then. Has an effect only when leafTransmission is above 0.")
+        .field("leafBacklightFalloff", &MeshRenderer::leafBacklightFalloff,
+               "How fast the glow of the transmitted light dies off, 0..16, when the camera does not look straight "
+               "toward the light: the exponent of the cosine between the view ray and the light direction. 0 glows "
+               "from every angle, 2 (default; it also leaves the model's own value) a soft glow, 8 a tight one "
+               "around the light. Has an effect only when leafTransmission is above 0.")
+        .range(0, 16)
         .field("specular", &MeshRenderer::specular,
                "Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the "
                "usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x "
@@ -2850,6 +2900,42 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "engine's own lighting gets the change after surface() runs; with a custom lighting() it sees the "
                "changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light "
                "and the reflections. With no Weather in the scene nothing changes. Drawn since M109.")
+        .range(0, 1)
+        .field(
+            "windStrength", &MeshRenderer::windStrength,
+            "Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the "
+            "wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk "
+            "weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put "
+            "and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The "
+            "GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors "
+            "alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality "
+            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, "
+            "morphed or lightmapped mesh, one with a material of its own or alphaMode \"clip\", and the path "
+            "tracer and ray tracing, stay still. docs/OUTDOORS.md, \"Wind\".")
+        .range(0, 10)
+        .field("windFrequency", &MeshRenderer::windFrequency,
+               "Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and "
+               "the leaves about 7 times faster. Default 0.5. 0 holds the plant still.")
+        .range(0, 20)
+        .field("sceneWind", &MeshRenderer::sceneWind,
+               "Plants (M111.2b): how much the scene's wind (SceneSettings.wind, with its gusts, read at the plant's "
+               "own place) moves a mesh with the wind channel, 0..4. 1 (default) = the top leans 0.04 m for every m/s "
+               "of wind (at most 3 m) and the branches and leaves follow it; 0 = the plant ignores the scene's wind. "
+               "With no wind in the scene and windStrength 0 nothing moves.")
+        .range(0, 4)
+        .field("branchWind", &MeshRenderer::branchWind,
+               "Plants (M111.2b): how much the branches swing, 0..4 times the default (1): a swing of about a third "
+               "of the plant's own movement, weighted by the branch weight of each vertex and shifted by its phase. "
+               "Drawn only with vegetationQuality full.")
+        .range(0, 4)
+        .field("leafWind", &MeshRenderer::leafWind,
+               "Plants (M111.2b): how much the leaves flutter, 0..4 times the default (1): a small fast shake of "
+               "2 cm plus a tenth of the plant's own movement, weighted by the leaf weight of each vertex. There is "
+               "no flutter while nothing moves the plant. Drawn only with vegetationQuality full.")
+        .range(0, 4)
+        .field("windStiffness", &MeshRenderer::windStiffness,
+               "Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = "
+               "all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU.")
         .range(0, 1)
         .enum_field("lodMode", &MeshRenderer::lodMode, {"distance", "screenSize"},
                     "What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between "
@@ -5725,7 +5811,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and "
             "keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 "
             "drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. "
-            "Read from the first Weather by priority. Docs/OUTDOORS.md, \"Precipitation\".")
+            "Read from the first Weather by priority. docs/outdoors/OUTDOORS_WEATHER.md, \"Precipitation\".")
         .field(
             "precipitationLooks", &Weather::precipitationLooks,
             "Object {kind: prefab}: your own particles for what falls, e.g. {\"rain\": \"prefabs/rain.prefab.json\", "

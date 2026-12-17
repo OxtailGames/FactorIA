@@ -1,4 +1,4 @@
-// Precipitation (M109 P6, docs/OUTDOORS.md, "Precipitation"): the rain, snow and dust a Weather lets fall, drawn with the ordinary
+// Precipitation (M109 P6, docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation"): the rain, snow and dust a Weather lets fall, drawn with the ordinary
 // particle system, and the COVER MAP that keeps them off what is under a roof.
 //
 // ---- The emitter ----

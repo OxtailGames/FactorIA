@@ -49,6 +49,9 @@ struct ModelMaterialTexturing {
     int sharpness = 4;      // triplanar: how fast the three projections hand over to each other (1 soft .. 16 hard)
     Vec3 offset{0, 0, 0};   // triplanar: metres the texture is shifted by
     Vec4 tint{1, 1, 1, 1};  // multiplies the texture (and the material colour)
+    // mapping "uv": the part of `texture` (a packed atlas) this material uses, [x, y, w, h] in 0..1 from the top-left of the picture
+    // (what foliage.pack_atlas writes). The bake maps the uvs of the material's submeshes into it. None: the whole picture.
+    std::optional<Vec4> rect;
 };
 
 // ---- vertex colour palettes --------------------------------------------------------------------------------------------------

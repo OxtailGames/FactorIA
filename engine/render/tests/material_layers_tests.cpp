@@ -550,6 +550,169 @@ TEST_CASE("hair: off draws the same pixels, on adds two highlights along the str
     CHECK(half < mean_abs_diff(plain, hair));
 }
 
+TEST_CASE("leaf: a surface lit from behind stays dark, and with the leaf light it shows the light through it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Ball ball(Color{0.2f, 0.5f, 0.1f, 1}, 0.0f, 0.8f, 3.0f);
+    // The sun is behind the ball and shines toward the camera: the side the camera sees faces away from it.
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 180, 0};
+    const Image plain = g.render(ball.world);
+    const float dark = centre_red(plain);
+
+    // The other leaf fields do nothing while the transmission is 0: the same bytes as before.
+    ball.mesh().leafTransmissionColor = Color{1, 0, 0, 1};
+    ball.mesh().leafBacklightFalloff = 6.0f;
+    CHECK(g.render(ball.world).rgba == plain.rgba);
+
+    ball.mesh().leafBacklightFalloff = 2.0f;
+    ball.mesh().leafTransmissionColor = Color{1, 1, 1, 1};
+    ball.mesh().leafTransmission = 1.0f;
+    const Image leaf = g.render(ball.world);
+    CHECK(centre_red(leaf) > dark + 0.05f);
+    CHECK(brightness(leaf) > brightness(plain) * 1.2);
+
+    // The strength scales it, and the falloff narrows the glow to the camera looking at the light.
+    ball.mesh().leafTransmission = 0.5f;
+    const Image half = g.render(ball.world);
+    CHECK(brightness(half) < brightness(leaf));
+    CHECK(brightness(half) > brightness(plain));
+    ball.mesh().leafTransmission = 1.0f;
+    ball.mesh().leafBacklightFalloff = 12.0f;
+    CHECK(brightness(g.render(ball.world)) < brightness(leaf));
+
+    // A light on the camera's side lights the ball the usual way and the leaf light adds nothing of its own: the picture does not change
+    // with the transmission.
+    ball.mesh().leafBacklightFalloff = 2.0f;
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 0, 0};
+    ball.mesh().leafTransmission = 0.0f;
+    const Image front = g.render(ball.world);
+    ball.mesh().leafTransmission = 1.0f;
+    CHECK(mean_abs_diff(front, g.render(ball.world)) < 0.002);
+
+    // The graphics preset below "full" vegetation turns it off, and "full" keeps it.
+    ball.world.get<Transform>(ball.sun)->rotation = {0, 180, 0};
+    render::QualityLimits limits;
+    limits.vegetationQuality = render::VegetationQuality::Cheap;
+    g.renderer.set_quality(limits);
+    const Image capped = g.render(ball.world);
+    limits.vegetationQuality = render::VegetationQuality::Full;
+    g.renderer.set_quality(limits);
+    const Image full = g.render(ball.world);
+    g.renderer.set_quality(render::QualityLimits{});
+    CHECK(capped.rgba == plain.rgba);
+    CHECK(full.rgba == leaf.rgba);
+}
+
+namespace {
+// A leaf for the shadow cases: a quad that faces the camera (+Z) on a black sky, with one light BEHIND it (shining toward +Z). The ball of the
+// cases above is no use here: its own far side would shadow the light, as it should.
+struct LeafScene {
+    World world;
+    Entity leaf, blocker = kNullEntity, lamp;
+    explicit LeafScene(LightType type) {
+        Entity cam = make(world, "cam", {0, 0, 4});
+        auto& c = world.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 40;
+        world.settings().ambientLight = Color{0, 0, 0, 1};
+        world.settings().skyColor = Color{0, 0, 0, 1};
+        world.settings().horizonColor = Color{0, 0, 0, 1};
+        leaf = make(world, "leaf", {0, 0, 0});
+        world.get<Transform>(leaf)->scale = {2, 2, 1};
+        auto& m = world.add<MeshRenderer>(leaf);
+        m.mesh = "quad";
+        m.color = Color{0.2f, 0.5f, 0.1f, 1};
+        m.roughness = 0.8f;
+        m.castShadows = true;
+        lamp = make(world, "lamp", {0, 0, type == LightType::Directional ? 4.0f : -3.0f});
+        world.get<Transform>(lamp)->rotation = {0, 180, 0};
+        auto& l = world.add<Light>(lamp);
+        l.type = type;
+        l.intensity = type == LightType::Directional ? 3.0f : 12.0f;
+        l.range = 12.0f;
+        l.spotAngle = 50.0f;
+        l.castShadows = true;
+    }
+    // An opaque wall between the light and the leaf.
+    void add_blocker(float z) {
+        blocker = make(world, "blocker", {0, 0, z});
+        world.get<Transform>(blocker)->scale = {8, 8, 1};
+        auto& m = world.add<MeshRenderer>(blocker);
+        m.mesh = "quad";
+        m.color = Color{0.5f, 0.5f, 0.5f, 1};
+        m.castShadows = true;
+    }
+    void set_leaf(float transmission) { world.get<MeshRenderer>(leaf)->leafTransmission = transmission; }
+};
+
+// Mean green of the middle fifth of the picture, which the leaf covers: no single pixel decides it (llvmpipe, WARP).
+float leaf_green(const Image& img) {
+    double sum = 0;
+    int n = 0;
+    for (int y = img.height * 2 / 5; y < img.height * 3 / 5; ++y)
+        for (int x = img.width * 2 / 5; x < img.width * 3 / 5; ++x, ++n) sum += img.pixel(x, y).g;
+    return float(sum / double(n));
+}
+
+// The light behind the leaf shows through it when nothing is between them (the lookup starts on the near side of the leaf, so the leaf does
+// not shadow itself), and a wall between the light and the leaf takes it away again.
+void leaf_shadowed_case(LightType type) {
+    Gfx& g = gfx();
+    LeafScene scene(type);
+    scene.set_leaf(0.0f);
+    const float dark = leaf_green(g.render(scene.world));
+    scene.set_leaf(1.0f);
+    const float lit = leaf_green(g.render(scene.world));
+    CHECK(lit > dark + 0.1f);
+    // The wall shadows the light: the leaf goes back to the picture without the leaf light.
+    scene.add_blocker(type == LightType::Directional ? -1.0f : -1.5f);
+    const float blocked = leaf_green(g.render(scene.world));
+    CHECK(blocked < dark + 0.03f);
+    // With the leaf light off, the wall changes nothing on the leaf.
+    scene.set_leaf(0.0f);
+    CHECK(leaf_green(g.render(scene.world)) == doctest::Approx(dark).epsilon(0.05).scale(0.1));
+}
+}  // namespace
+
+TEST_CASE("leaf: a shadowed sun behind the leaf shows through it, and a wall between them shadows it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    leaf_shadowed_case(LightType::Directional);
+}
+
+TEST_CASE("leaf: a point light behind the leaf shows through it, with and without its shadow") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // No shadow: the light reaches the leaf whatever stands between them, so the wall changes nothing.
+    {
+        LeafScene scene(LightType::Point);
+        scene.world.get<Light>(scene.lamp)->castShadows = false;
+        scene.set_leaf(0.0f);
+        const float dark = leaf_green(g.render(scene.world));
+        scene.set_leaf(1.0f);
+        CHECK(leaf_green(g.render(scene.world)) > dark + 0.1f);
+    }
+    if (g.renderer.supports("pointShadows")) leaf_shadowed_case(LightType::Point);
+}
+
+TEST_CASE("leaf: a spot light behind the leaf shows through it, and its cone leaves the rest dark") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    {
+        LeafScene scene(LightType::Spot);
+        scene.world.get<Light>(scene.lamp)->castShadows = false;
+        scene.set_leaf(0.0f);
+        const float dark = leaf_green(g.render(scene.world));
+        scene.set_leaf(1.0f);
+        const Image lit = g.render(scene.world);
+        CHECK(leaf_green(lit) > dark + 0.1f);
+        // A spot that points away from the leaf gives it nothing.
+        scene.world.get<Transform>(scene.lamp)->rotation = {0, 0, 0};
+        CHECK(leaf_green(g.render(scene.world)) < dark + 0.03f);
+    }
+    if (g.renderer.supports("spotShadows")) leaf_shadowed_case(LightType::Spot);
+}
+
 TEST_CASE("hair: a row of spheres (golden)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

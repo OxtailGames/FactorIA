@@ -188,6 +188,7 @@ void Editor::draw_modeler_panel() {
     }
     u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     draw_modeler_toolbar(m);
+    draw_modeler_new_tree(m);
     if (!m.is_open()) {
         ImGui::Spacing();
         ImGui::TextDisabled(
@@ -283,6 +284,176 @@ void Editor::draw_modeler_toolbar(ModelerModel& m) {
     if (!m.status().empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", m.status().c_str());
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ New tree --
+namespace {
+
+constexpr double kTreeTimeoutSeconds =
+    1800;  // a safety net far above a normal run (a bake and, with an impostor, twelve views)
+
+// The next widget goes on the line of the previous one when `width` more pixels fit in the window, else on a new line: the row wraps in a
+// small window (the macOS CI window is 1024x642) instead of running out of it.
+void same_line_if_fits(float width) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
+}
+
+float labelled_width(float field, const char* label) {
+    return field + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+}
+
+}  // namespace
+
+void Editor::draw_modeler_new_tree(ModelerModel&) {
+    ModelerUi& u = modeler_;
+    const std::vector<std::string>& presets = modeler_tree_presets();
+    u.treePreset = std::clamp(u.treePreset, 0, int(presets.size()) - 1);
+    const bool canEdit = play_ == PlayState::Edit && !u.treeRunning;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("New tree");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("tree.create: a model document with a `tree` node of the preset, its bark and leaf textures, "
+                          "a lower level and a "
+                          "trunk collider, baked to a .glb. It opens here, and its knobs are the sliders.");
+    ImGui::BeginDisabled(!canEdit);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    if (ImGui::BeginCombo("##mod_tree_preset", presets[std::size_t(u.treePreset)].c_str())) {
+        for (std::size_t i = 0; i < presets.size(); ++i) {
+            if (ImGui::Selectable(presets[i].c_str(), int(i) == u.treePreset)) u.treePreset = int(i);
+            at_track("mod:tree:preset:" + presets[i], canEdit);
+        }
+        ImGui::EndCombo();
+    }
+    at_track("mod:tree:preset", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("The kind of plant: oak, conifer, palm, bush, dead tree or grass tuft.");
+    same_line_if_fits(labelled_width(90, "seed"));
+    ImGui::SetNextItemWidth(90);
+    ImGui::InputInt("seed##mod_tree", &u.treeSeed, 0, 0);
+    u.treeSeed = std::max(u.treeSeed, 0);
+    at_track("mod:tree:seed", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Picks the shapes: the same seed grows the same tree, another seed another one.");
+    same_line_if_fits(ImGui::CalcTextSize("Dice").x + ImGui::GetStyle().FramePadding.x * 2);
+    if (ImGui::Button("Dice##mod_tree")) u.treeSeed = int(modeler_dice_seed(u.treeRng));
+    at_track("mod:tree:dice", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Rolls a new seed (the editor's own repeatable generator, 0 to 9999).");
+    same_line_if_fits(labelled_width(80, "height m"));
+    ImGui::SetNextItemWidth(80);
+    ImGui::InputFloat("height m##mod_tree", &u.treeHeight, 0, 0, "%.2f");
+    u.treeHeight = std::clamp(u.treeHeight, 0.0f, 100.0f);
+    at_track("mod:tree:height", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Height in metres, 0.05 to 100. 0 leaves it to the preset (oak 6, conifer 9, palm 7, bush "
+                          "1.2, dead 5, grass 0.5).");
+    same_line_if_fits(labelled_width(ImGui::GetFrameHeight(), "Impostor"));
+    ImGui::Checkbox("Impostor##mod_tree", &u.treeImpostor);
+    at_track("mod:tree:impostor", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Also bakes the impostor atlas (model.bake_impostor, 12 views): the flat picture a far tree "
+                          "is drawn with. Takes longer.");
+    same_line_if_fits(ImGui::CalcTextSize("Create").x + ImGui::GetStyle().FramePadding.x * 2);
+    if (ImGui::Button("Create##mod_tree")) modeler_start_tree();
+    at_track("mod:tree:create", canEdit);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Runs tree.create into a new assets/models/<preset>.model.json (a number is added when the "
+                          "name is taken: nothing is "
+                          "replaced). It is not an undo step: the new files stay until you delete them.");
+    ImGui::EndDisabled();
+    if (u.treeRunning) {
+        same_line_if_fits(ImGui::CalcTextSize("Cancel").x + ImGui::GetStyle().FramePadding.x * 2);
+        if (ImGui::Button("Cancel##mod_tree")) modelerTreeJob_.cancel();
+        at_track("mod:tree:cancel");
+        ImGui::SameLine();
+        ImGui::TextDisabled("growing %s... %.0f s", u.treeDoc.c_str(), modelerTreeJob_.elapsed_seconds());
+        at_track("mod:tree:running");
+    }
+    if (!u.treeMessage.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, u.treeBad ? kBad : kGood);
+        ImGui::TextWrapped("%s", u.treeMessage.c_str());
+        ImGui::PopStyleColor();
+        at_track("mod:tree:message");
+    }
+}
+
+void Editor::modeler_start_tree() {
+    ModelerUi& u = modeler_;
+    if (!engine_ || u.treeRunning || play_ != PlayState::Edit) return;
+    ModelerTreeRequest req;
+    req.preset =
+        modeler_tree_presets()[std::size_t(std::clamp(u.treePreset, 0, int(modeler_tree_presets().size()) - 1))];
+    req.seed = u.treeSeed;
+    req.height = double(u.treeHeight);
+    req.impostor = u.treeImpostor;
+    u.treeDoc = modeler_free_tree_path(projectDir_, req.preset);
+    u.treeProject = projectDir_;
+    u.treeOpenAtStart = u.model && u.model->is_open() ? u.model->path() : std::string();
+    u.treeBad = false;
+    u.treeMessage.clear();
+    if (modelerTreeJob_.start(fs::path_from_utf8(projectDir_), "tree.create", modeler_tree_args(u.treeDoc, req),
+                              kTreeTimeoutSeconds))
+        u.treeRunning = true;
+    else {
+        u.treeBad = true;
+        u.treeMessage = "tree.create could not start: another command of this panel is still running.";
+    }
+}
+
+void Editor::modeler_cancel_tree() {
+    modelerTreeJob_.cancel();
+    modelerTreeJob_.wait();
+    (void)modelerTreeJob_.take_result();
+    modeler_.treeRunning = false;
+    modeler_.treeMessage.clear();
+}
+
+void Editor::modeler_poll_tree() {
+    ModelerUi& u = modeler_;
+    if (!u.treeRunning) return;
+    std::optional<ChildCommandOutcome> done = modelerTreeJob_.take_result();
+    if (!done) return;
+    u.treeRunning = false;
+    ++u.treeCount;
+    project_files_changed();  // the document, the textures and the baked files are new (a cancelled run may have written some)
+    if (done->cancelled) {
+        u.treeBad = false;
+        u.treeMessage = "Cancelled: tree.create may have written some files of " + u.treeDoc + ".";
+        return;
+    }
+    if (!done->ok) {
+        u.treeBad = true;
+        u.treeMessage =
+            "Could not make the tree: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
+        return;
+    }
+    // The result belongs to the project it ran for: a project switch kills the job, but nothing here opens a document of another one.
+    const std::string doc =
+        done->value.is_object() && done->value.contains("document") && done->value["document"].is_string()
+            ? done->value["document"].get<std::string>()
+            : u.treeDoc;
+    if (u.treeProject != projectDir_) return;
+    u.treeBad = false;
+    u.treeMessage = "Made " + doc + " (seed " +
+                    std::to_string(done->value.is_object() ? done->value.value("seed", 0) : 0) +
+                    "): its knobs are the sliders on the right. Save bakes it again after you change them.";
+    if (done->value.is_object() && done->value.contains("warnings") && done->value["warnings"].is_array() &&
+        !done->value["warnings"].empty() && done->value["warnings"][0].is_string())
+        u.treeMessage += " " + done->value["warnings"][0].get<std::string>();
+    // The run takes seconds: the new document takes the panel only if the panel is still where Create was pressed (shown,
+    // with the same document open); otherwise it must not steal the focus or replace what is being edited.
+    const std::string openNow = u.model && u.model->is_open() ? u.model->path() : std::string();
+    if (!showModeler_ || openNow != u.treeOpenAtStart) {
+        u.treeMessage = "Made " + doc + ": open it from the Model panel's list.";
+        notify(u.treeMessage, 0);
+        return;
+    }
+    if (!open_model_document(doc)) {
+        u.treeBad = true;
+        u.treeMessage = "The tree was made (" + doc + ") but the panel could not open it: " + u.openError;
     }
 }
 

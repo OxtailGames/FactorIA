@@ -7351,6 +7351,11 @@ declare module "factoria" {
      * @since 0.36.0
      */
     reactive: number;
+    /**
+     * 0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up to N vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or two-pixel margin for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle sprite: less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits most sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's file (a .ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first frame that draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, a `material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no texture or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent pixel to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds and picking still use the quad.
+     * @since 0.67.0
+     */
+    cutBudget: number;
   }
   /**
    * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
@@ -9176,6 +9181,22 @@ declare module "factoria" {
      */
     hairFlowMap: boolean;
     /**
+     * Light through leaves, 0..1: how much of the sun and of the local lights behind a two-sided leaf shows on the side the camera sees (foliage, grass, petals; use it on a doubleSided material). The light is tinted by the albedo and leafTransmissionColor, fades with leafBacklightFalloff when the camera looks away from the light, and is shadowed like the light itself. 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaLeaf, or `leaf` in a model document's material) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaLeaf keeps its transmission when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Costs nothing on a mesh that has none; the graphics preset's vegetationQuality turns it off below `full`. Not shown by the path tracer or the ray tracing kernels; a "custom" lighting draws none of it.
+     * @since 0.67.0
+     */
+    leafTransmission: number;
+    /**
+     * Tint of the light that passes through the leaf (a yellow green gives the glow of a sunlit leaf), multiplied by the albedo. White (default) leaves the model's own value; the albedo alone tints the light then. Has an effect only when leafTransmission is above 0.
+     * @since 0.67.0
+     */
+    get leafTransmissionColor(): Color;
+    set leafTransmissionColor(value: ColorLike);
+    /**
+     * How fast the glow of the transmitted light dies off, 0..16, when the camera does not look straight toward the light: the exponent of the cosine between the view ray and the light direction. 0 glows from every angle, 2 (default; it also leaves the model's own value) a soft glow, 8 a tight one around the light. Has an effect only when leafTransmission is above 0.
+     * @since 0.67.0
+     */
+    leafBacklightFalloff: number;
+    /**
      * Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own.
      * @since 0.33.0
      */
@@ -9237,6 +9258,36 @@ declare module "factoria" {
      * @since 0.64.0
      */
     weatherResponse: number;
+    /**
+     * Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, morphed or lightmapped mesh, one with a material of its own or alphaMode "clip", and the path tracer and ray tracing, stay still. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    windStrength: number;
+    /**
+     * Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and the leaves about 7 times faster. Default 0.5. 0 holds the plant still.
+     * @since 0.67.0
+     */
+    windFrequency: number;
+    /**
+     * Plants (M111.2b): how much the scene's wind (SceneSettings.wind, with its gusts, read at the plant's own place) moves a mesh with the wind channel, 0..4. 1 (default) = the top leans 0.04 m for every m/s of wind (at most 3 m) and the branches and leaves follow it; 0 = the plant ignores the scene's wind. With no wind in the scene and windStrength 0 nothing moves.
+     * @since 0.67.0
+     */
+    sceneWind: number;
+    /**
+     * Plants (M111.2b): how much the branches swing, 0..4 times the default (1): a swing of about a third of the plant's own movement, weighted by the branch weight of each vertex and shifted by its phase. Drawn only with vegetationQuality full.
+     * @since 0.67.0
+     */
+    branchWind: number;
+    /**
+     * Plants (M111.2b): how much the leaves flutter, 0..4 times the default (1): a small fast shake of 2 cm plus a tenth of the plant's own movement, weighted by the leaf weight of each vertex. There is no flutter while nothing moves the plant. Drawn only with vegetationQuality full.
+     * @since 0.67.0
+     */
+    leafWind: number;
+    /**
+     * Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU.
+     * @since 0.67.0
+     */
+    windStiffness: number;
     /**
      * What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between the camera and the entity's origin, as every scene made before M75 has it. screenSize: the diameter of the mesh's world-space bounding sphere divided by the height of the view at that distance (2 * d * tan(fovY / 2) in perspective, 2 * orthoSize in orthographic): 1 = as tall as the screen, 0.1 = a tenth of it. A fraction, so a threshold means the same at every resolution; it does change with the field of view, the zoom and the size of the object. The distance d is the one to the entity's origin; the sphere's diameter is the diagonal of the mesh's box (the full-detail mesh) times the entity's largest scale. Drawn by the 3D renderer.
      * @since 0.35.0
@@ -14091,6 +14142,87 @@ declare module "factoria" {
     open: boolean;
   }
   /**
+   * Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. The strands are a procedural pattern over the mesh's UVs (`density`, `thickness`, `noise`), coloured from `rootColor` to `tipColor`, pulled by `gravity` and `curl`, and moved by the wind. Fewer layers are drawn with distance (`lodDistance`, `fadeEnd`), and the layers are skipped past `fadeEnd`: only the entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the distance. For a mesh with a MeshRenderer on the same entity: a static mesh, or a skinned one, whose layers follow the bones of its Animator (a mesh that blends morph targets gets no layers yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep `layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers do not cast shadows unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, "Shells".
+   * 
+   * Category: 3D
+   * @since 0.67.0
+   */
+  export interface ShellsComponent {
+    /**
+     * How many shell copies of the mesh are drawn up to lodDistance, 2..64. More layers make a smoother, denser coat and cost more (each is a full draw of the mesh). Default 16.
+     * @since 0.67.0
+     */
+    layers: number;
+    /**
+     * Metres from the surface to the tip of the longest strand, 0.001..2: the layers are spread evenly over this height along the surface normal, in world metres whatever the entity's scale. Default 0.05.
+     * @since 0.67.0
+     */
+    height: number;
+    /**
+     * Strands per UV unit along each side of the mesh's UV square (so density 100 on a mesh whose UVs cover 0..1 once is 100 x 100 strands); a mesh whose UVs repeat or are small shows more or fewer strands per metre. 1..4000. Past about 8 strands per screen pixel the pattern turns to noise: lower it or give the mesh larger UVs. Default 120.
+     * @since 0.67.0
+     */
+    density: number;
+    /**
+     * The width of a strand at its root as a share of its cell, 0.05..1: strands taper to a point at their tips. Thin strands look like hair, 1 fills the layer like moss. Default 0.6.
+     * @since 0.67.0
+     */
+    thickness: number;
+    /**
+     * Colour of the strands at the surface (the alpha is not used). The roots are also shaded darker, as the light does not reach them. Default a dark brown.
+     * @since 0.67.0
+     */
+    get rootColor(): Color;
+    set rootColor(value: ColorLike);
+    /**
+     * Colour of the strands at their tips; each strand also varies a little around the blend. Default a light brown.
+     * @since 0.67.0
+     */
+    get tipColor(): Color;
+    set tipColor(value: ColorLike);
+    /**
+     * Seed of the strand pattern (which cell has which strand, its length, its slight offset and shade): the same seed on the same mesh always gives the same coat. Default 1.
+     * @since 0.67.0
+     */
+    noise: number;
+    /**
+     * World-space metres the strand tips are pulled by, [x, y, z], -10..10: the top layer moves by the whole vector, the layers below by the square of their share of the height, so the strands bend and the roots stay put. [0, -0.02, 0] (default) droops slightly; [0, 0, 0] stands straight.
+     * @since 0.67.0
+     */
+    get gravity(): Vec3;
+    set gravity(value: Vec3Like);
+    /**
+     * 0..1: how far the strands wave sideways along the surface (a wave around the strand's height, in phase with its place), as a share of `height`. 0 (default) = straight.
+     * @since 0.67.0
+     */
+    curl: number;
+    /**
+     * Metres from the camera up to which every layer is drawn, 0..100000; from there to fadeEnd the number of layers falls linearly (never below 2). The height of the coat does not change, the layers just get further apart. Default 12.
+     * @since 0.67.0
+     */
+    lodDistance: number;
+    /**
+     * Metres from the camera beyond which no layer is drawn, 0..100000; above lodDistance (an error otherwise). Default 30.
+     * @since 0.67.0
+     */
+    fadeEnd: number;
+    /**
+     * Whether the layers cast shadows (each into every shadow map: expensive, and the cut-out strands make a noisy shadow). false (default): the fur darkens toward its roots instead, and the entity's own mesh keeps the MeshRenderer.castShadows it has.
+     * @since 0.67.0
+     */
+    castShadows: boolean;
+    /**
+     * Metres the tips sway in a breeze of the component's own, 0..2, with a phase that follows the surface so neighbouring strands move together; the roots stay put. 0 (default) = no sway of its own.
+     * @since 0.67.0
+     */
+    windStrength: number;
+    /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts: the same noise as the plants) leans the strands, 0..4: at 1 (default) the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of `height`), along the wind's horizontal direction, the roots staying put; the graphics preset's vegetationQuality full adds a swing across it and a small flutter of the tips, cheap only the lean, off draws no layers. It adds to windStrength. 0 = ignores the wind. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    sceneWind: number;
+  }
+  /**
    * Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the `world.cells` command lists them), and the cells nearer than loadRadius to any enabled anchor are loaded, those farther than unloadRadius from all of them are unloaded. Put it on the player or on the camera. A scene with no anchor loads every cell. Streaming (M75.3): see docs/BIG_WORLDS_STREAMING.md, "Streaming".
    * 
    * Category: World
@@ -14267,6 +14399,46 @@ declare module "factoria" {
      * @since 0.64.0
      */
     sceneWind: number;
+    /**
+     * How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    branchWind: number;
+    /**
+     * How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The graphics preset's vegetationQuality draws it only at full.
+     * @since 0.67.0
+     */
+    leafWind: number;
+    /**
+     * 0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. Applies to both the shear of a mesh without the wind channel and the three levels of one with it.
+     * @since 0.67.0
+     */
+    windStiffness: number;
+    /**
+     * Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (asset path: any)
+     * @since 0.67.0
+     */
+    windMask: string;
+    /**
+     * Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside".
+     * @since 0.67.0
+     */
+    pushRadius: number;
+    /**
+     * How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.
+     * @since 0.67.0
+     */
+    pushStrength: number;
+    /**
+     * The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D.
+     * @since 0.67.0
+     */
+    pushTag: string;
+    /**
+     * Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors".
+     * @since 0.67.0
+     */
+    impostorDistance: number;
     /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
@@ -14535,7 +14707,7 @@ declare module "factoria" {
     enabled: boolean;
   }
   /**
-   * Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/OUTDOORS.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
+   * Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
    * 
    * Category: Scene
    * @since 0.64.0
@@ -15400,7 +15572,7 @@ declare module "factoria" {
      */
     thunder: any;
     /**
-     * true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. Docs/OUTDOORS.md, "Precipitation".
+     * true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation".
      * @since 0.64.0
      */
     precipitationParticles: boolean;
@@ -15848,6 +16020,7 @@ declare module "factoria" {
     Occluder: OccluderComponent;
     OcclusionArea: OcclusionAreaComponent;
     OcclusionPortal: OcclusionPortalComponent;
+    Shells: ShellsComponent;
     StreamingAnchor: StreamingAnchorComponent;
     StreamedWorld: StreamedWorldComponent;
     Terrain: TerrainComponent;
@@ -15873,7 +16046,7 @@ declare module "factoria" {
     EntityInfo: { id?: string; name?: string; active?: boolean };
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
-    Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
+    Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number; cutBudget?: number };
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
@@ -15892,7 +16065,7 @@ declare module "factoria" {
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -15940,10 +16113,11 @@ declare module "factoria" {
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
     OcclusionPortal: { size?: Vec3Like; areaA?: number; areaB?: number; open?: boolean };
+    Shells: { layers?: number; height?: number; density?: number; thickness?: number; rootColor?: ColorLike; tipColor?: ColorLike; noise?: number; gravity?: Vec3Like; curl?: number; lodDistance?: number; fadeEnd?: number; castShadows?: boolean; windStrength?: number; sceneWind?: number };
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; impostorDistance?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };

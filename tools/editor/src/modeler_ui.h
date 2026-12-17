@@ -72,6 +72,19 @@ struct ModelerUi {
     std::string variantsMessage;
     bool variantsBad = false;
 
+    // ---- New tree (modeler_panel.cpp): tree.create runs in a child factoria, its bake takes seconds
+    int treePreset = 0;    // an index into modeler_tree_presets()
+    int treeSeed = 1;      // 0 to 2147483647
+    float treeHeight = 0;  // metres; 0 = the preset's
+    bool treeImpostor = false;
+    Rng treeRng{0x7472656573656564ULL};  // the dice button's chain: a fixed start, no clock (modeler_dice_seed)
+    bool treeRunning = false;            // tree.create runs
+    std::string treeDoc, treeProject;    // the document it makes, and the project it runs for
+    std::string treeOpenAtStart;         // the document the panel had open when Create was pressed ("" = none)
+    std::string treeMessage;             // what the last run said (a teaching error, or what it made)
+    bool treeBad = false;
+    std::uint64_t treeCount = 0;  // results taken so far (the autotest waits for it to change)
+
     // ---- compare with a reference picture (modeler_compare_panel.cpp)
     struct CompareChoice {
         std::string image;  // project-relative reference picture ("" = none picked)

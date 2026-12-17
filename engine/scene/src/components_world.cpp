@@ -3,12 +3,15 @@
 #include "fa/scene/components_world.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <format>
 
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/scene/component_features.h"
+#include "fa/scene/shells.h"
 
 namespace fa {
 
@@ -375,6 +378,18 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
     return out;
 }
 
+std::string foliage_impostor_name(const std::string& mesh) {
+    for (const char* ext : {".glb", ".gltf"}) {
+        const std::size_t n = std::strlen(ext);
+        if (mesh.size() <= n) continue;
+        bool same = true;
+        for (std::size_t i = 0; i < n && same; ++i)
+            same = std::tolower(static_cast<unsigned char>(mesh[mesh.size() - n + i])) == ext[i];
+        if (same) return mesh.substr(0, mesh.size() - n) + ".impostor.json";
+    }
+    return {};
+}
+
 std::vector<WorldProblem> foliage_problems(const Foliage& f) {
     std::vector<WorldProblem> out;
     if (!f.meshes.is_array()) {
@@ -402,11 +417,59 @@ std::vector<WorldProblem> foliage_problems(const Foliage& f) {
                 "Foliage.fadeEnd is " + num(f.fadeEnd) + ", not above fadeStart (" + num(f.fadeStart) + ")",
                 "Instances fade out between fadeStart and fadeEnd metres, so fadeEnd is the larger, for example 80 and "
                 "100.");
+    if (!f.windMask.empty() && !(f.windMask.size() > 4 && (f.windMask.compare(f.windMask.size() - 4, 4, ".png") == 0 ||
+                                                           f.windMask.compare(f.windMask.size() - 4, 4, ".PNG") == 0)))
+        problem(out, false, "/windMask", "Foliage.windMask '" + f.windMask + "' is not a .png file",
+                "foliage.paint_wind writes a PNG; point windMask at it, e.g. \"scenes/main.forest.windmask.png\".");
+    if (f.pushRadius > 0.0f && !(f.pushStrength > 0.0f))
+        problem(out, false, "/pushStrength",
+                "Foliage.pushStrength is " + num(f.pushStrength) + ", so pushRadius " + num(f.pushRadius) +
+                    " moves nothing",
+                "Raise pushStrength (0..2, default 0.5), or set pushRadius to 0.");
     if (f.lodDistance > f.fadeEnd)
         problem(out, false, "/lodDistance",
                 "Foliage.lodDistance " + num(f.lodDistance) + " is beyond fadeEnd (" + num(f.fadeEnd) +
                     "), where the instances are no longer drawn, so the next LOD is never used",
                 "Make lodDistance smaller than fadeEnd.");
+    if (f.impostorDistance < 0.0f || !std::isfinite(f.impostorDistance))
+        problem(out, true, "/impostorDistance",
+                "Foliage.impostorDistance is " + num(f.impostorDistance) + ", not a distance in metres",
+                "Use 0 (no impostors) or the metres beyond which an instance is drawn as its impostor, for example "
+                "60.");
+    else if (f.impostorDistance > 0.0f && f.impostorDistance >= f.fadeEnd)
+        problem(out, false, "/impostorDistance",
+                "Foliage.impostorDistance " + num(f.impostorDistance) + " is not below fadeEnd (" + num(f.fadeEnd) +
+                    "), where the instances are no longer drawn, so the impostors are never used",
+                "Make impostorDistance smaller than fadeEnd, or raise fadeEnd.");
+    else if (f.impostorDistance > 0.0f && f.impostorDistance < f.lodDistance)
+        problem(out, false, "/impostorDistance",
+                "Foliage.impostorDistance " + num(f.impostorDistance) + " is below lodDistance (" + num(f.lodDistance) +
+                    "), so the next LOD of the meshes is never drawn: the impostor takes over first",
+                "Make impostorDistance larger than lodDistance, or lodDistance smaller than impostorDistance.");
+    if (f.impostorDistance > 0.0f && f.impostorDistance < f.fadeEnd && std::isfinite(f.impostorDistance)) {
+        // The mesh -> card cross-fade runs from impostorDistance over max(a tenth of it, 1 m); the distance fade (fadeStart..fadeEnd) takes
+        // over where it starts, and cuts the cross-fade short.
+        const float bandEnd = f.impostorDistance + std::max(f.impostorDistance * 0.1f, 1.0f);
+        if (bandEnd > f.fadeStart)
+            problem(out, false, "/impostorDistance",
+                    "Foliage.impostorDistance " + num(f.impostorDistance) + " plus its cross-fade band (" +
+                        num(bandEnd - f.impostorDistance) + " m, up to " + num(bandEnd) + ") reaches past fadeStart (" +
+                        num(f.fadeStart) + "), where the distance fade starts, so the mesh pops into the card",
+                    "Make impostorDistance at most " +
+                        num(std::max(std::min(f.fadeStart / 1.1f, f.fadeStart - 1.0f), 0.0f)) +
+                        " so that its band ends at fadeStart, or raise fadeStart.");
+    }
+    if (f.impostorDistance > 0.0f && f.meshes.is_array()) {
+        bool any = false;
+        for (const Json& m : f.meshes)
+            any = any || (m.is_string() && !foliage_impostor_name(m.get<std::string>()).empty());
+        if (!any)
+            problem(out, false, "/impostorDistance",
+                    "Foliage.impostorDistance is " + num(f.impostorDistance) +
+                        " but no mesh of Foliage.meshes is a .glb or .gltf model, so there is no impostor to draw",
+                    "Bake one per model with `model.bake_impostor` (it writes <model>.impostor.json next to the "
+                    "model), or set impostorDistance to 0.");
+    }
     return out;
 }
 
@@ -787,6 +850,61 @@ static void register_terrain_components(TypeRegistry& r) {
                "adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. "
                "docs/OUTDOORS.md, \"Wind\".")
         .range(0, 4)
+        .field("branchWind", &Foliage::branchWind,
+               "How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) "
+               "swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and "
+               "sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "
+               "\"Wind\".")
+        .range(0, 4)
+        .field("leafWind", &Foliage::leafWind,
+               "How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The "
+               "graphics preset's vegetationQuality draws it only at full.")
+        .range(0, 4)
+        .field("windStiffness", &Foliage::windStiffness,
+               "0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. "
+               "Applies to both the shear of a mesh without the wind channel and the three levels of one with it.")
+        .range(0, 1)
+        .asset_field(
+            "windMask", &Foliage::windMask, "any",
+            "Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane "
+            "(foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the "
+            "wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the "
+            "cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 "
+            "metres; "
+            "ground outside the picture has the full wind. Read once per load and again when the file changes, never "
+            "per "
+            "frame; at most 1024 x 1024 pixels. \"\" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, \"Foliage "
+            "commands\".")
+        .field(
+            "pushRadius", &Foliage::pushRadius,
+            "Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is "
+            "empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance "
+            "between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay "
+            "shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The "
+            "graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, \"Wind "
+            "zones and plants that step aside\".")
+        .range(0, 20)
+        .field("pushStrength", &Foliage::pushStrength,
+               "How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top "
+               "moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.")
+        .range(0, 2)
+        .field("pushTag", &Foliage::pushTag,
+               "The tag of the entities that push the plants (EntityInfo tags). \"\" (default) = every entity with a "
+               "CharacterController3D.")
+        .field(
+            "impostorDistance", &Foliage::impostorDistance,
+            "Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for "
+            "`meshes[i]` = \"assets/models/pine.glb\" the atlas `assets/models/pine.impostor.json` that "
+            "`model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh "
+            "without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance "
+            "(at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same "
+            "dither as MeshRenderer, and the card then fades out between fadeStart and "
+            "fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the "
+            "distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the "
+            "mesh at rest: it does not sway in the wind. "
+            "Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance "
+            "and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, \"Impostors\".")
+        .range(0, 100000)
         .field("lodDistance", &Foliage::lodDistance,
                "Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "
                "\"assets/models/grass.glb\" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake "
@@ -850,9 +968,10 @@ static void register_terrain_components(TypeRegistry& r) {
 }
 
 void register_world_components(TypeRegistry& r, FeatureSet fs) {
-    if (feature_on(fs, Feature::Mesh3D))
+    if (feature_on(fs, Feature::Mesh3D)) {
         register_mesh_world_components(r);
-    else
+        register_shells_components(r);  // shells.cpp (M111.5)
+    } else
         mark_feature_components_unavailable(r, Feature::Mesh3D);
     if (feature_on(fs, Feature::Terrain))
         register_terrain_components(r);

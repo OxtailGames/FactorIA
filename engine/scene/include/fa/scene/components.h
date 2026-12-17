@@ -214,6 +214,8 @@ struct Sprite {
         0;  // 0 = the sprite's one quad; N > 0 = N quads in ONE draw, placed by the material's vertex() from its compute buffers
     float reactive =
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
+    std::int32_t cutBudget =
+        0;  // M111: 0 = the sprite's quad; N >= 4 = a polygon of up to N vertices around the picture's opaque pixels (docs/rendering/RENDERING_PASSES.md, "Sprites cut to the silhouette")
 };
 
 // How a Billboard turns toward the camera (Billboard.mode).
@@ -1546,8 +1548,14 @@ struct MeshRenderer {
     Color hairSecondaryColor{1, 1, 1, 1};  // M82: the colour of the secondary highlight
     float hairWrap = 0.3f;                 // M82: how far the diffuse light wraps past the terminator
     bool hairFlowMap = false;              // M82: the RG of the normal map is the strand direction instead of a bump
-    float specular = 1.0f;                 // M73.6: strength of the dielectric specular (KHR_materials_specular)
-    float ior = 1.5f;                      // M73.6: index of refraction (KHR_materials_ior)
+    float leafTransmission =
+        0.0f;  // M111.2: how much of the light behind a two-sided leaf shows through it; 0 = off (the model's own value)
+    Color leafTransmissionColor{
+        1, 1, 1, 1};  // M111.2: the tint of that light, times the albedo; white leaves the model's own value
+    float leafBacklightFalloff =
+        2.0f;               // M111.2: how fast the glow dies off the light's axis; 2 leaves the model's own value
+    float specular = 1.0f;  // M73.6: strength of the dielectric specular (KHR_materials_specular)
+    float ior = 1.5f;       // M73.6: index of refraction (KHR_materials_ior)
     float transmission =
         0.0f;                // M73.6: how much light passes through instead of reflecting (KHR_materials_transmission)
     float thickness = 0.0f;  // M73.6: metres the light travels inside (KHR_materials_volume)
@@ -1560,6 +1568,14 @@ struct MeshRenderer {
     std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
     float weatherResponse =
         1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
+    // The wind of plants (M111.2b): read for a mesh that has the wind channel (COLOR_1 of the model, which the `tree` op writes) and for nothing else.
+    float windStrength =
+        0.0f;  // metres the top of the plant sways by itself, 0..10; 0 = only the scene's wind moves it
+    float windFrequency = 0.5f;  // swings per second of all three levels, 0..20
+    float sceneWind = 1.0f;      // how much the scene's wind (SceneSettings.wind, with its gusts) moves the plant, 0..4
+    float branchWind = 1.0f;     // the branches' swing, 0..4 times its default
+    float leafWind = 1.0f;       // the leaves' flutter, 0..4 times its default
+    float windStiffness = 0.0f;  // 0..1: how much of the sway the plant resists; 1 = none
     // The fields below belong to the big worlds of M75 (docs/BIG_WORLDS.md): read, written and validated today, drawn by the
     // package named in each doc string. Their defaults keep the LOD of every scene made before M75.
     LodMode lodMode = LodMode::Distance;  // M75.1: what the thresholds of `lods` and `impostorDistance` measure

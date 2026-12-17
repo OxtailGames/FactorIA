@@ -10,6 +10,7 @@
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/model_game_ready.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -486,6 +487,26 @@ TEST_CASE("mesh material json: the hair object sets the hair model and its direc
     CHECK(has(range.error().message, "strength"));
 }
 
+TEST_CASE("mesh material json: the leaf object sets the light through leaves, and a wrong one teaches") {
+    auto m = mesh_material_from_json(
+        Json::parse(R"({"doubleSided":true,"leaf":{"transmission":0.5,"color":[0.7,0.9,0.3],"falloff":4}})"),
+        "/materials/leaf");
+    REQUIRE(m.ok());
+    CHECK(m->layers.leafTransmission == doctest::Approx(0.5f));
+    CHECK(m->layers.leafTransmissionColor[2] == doctest::Approx(0.3f));
+    CHECK(m->layers.leafBacklightFalloff == doctest::Approx(4.0f));
+    auto typo = mesh_material_from_json(Json::parse(R"({"leaf":{"transmision":1}})"), "/materials/leaf");
+    REQUIRE_FALSE(typo.ok());
+    CHECK(has(typo.error().message, "/materials/leaf"));
+    CHECK(has(typo.error().hint, "transmission"));
+    auto range = mesh_material_from_json(Json::parse(R"({"leaf":{"transmission":2}})"), "/materials/leaf");
+    REQUIRE_FALSE(range.ok());
+    CHECK(has(range.error().message, "leaf.transmission"));
+    auto color = mesh_material_from_json(Json::parse(R"({"leaf":{"color":[1,1]}})"), "/materials/leaf");
+    REQUIRE_FALSE(color.ok());
+    CHECK(has(color.error().message, "leaf.color"));
+}
+
 TEST_CASE("mesh glb: a run-time texture cannot be saved, and the error says what to use instead") {
     MeshInput in = quad();
     MeshMaterial m;
@@ -498,4 +519,82 @@ TEST_CASE("mesh glb: a run-time texture cannot be saved, and the error says what
     REQUIRE_FALSE(glb.ok());
     CHECK(has(glb.error().message, "runtime:3"));
     CHECK(has(glb.error().hint, "project-relative"));
+}
+
+namespace {
+// A flat grid of n x n quads in XZ whose wind data grows with x (r) and z (g), b = 0.5, a = 0.25.
+MeshInput wind_grid(int n) {
+    MeshInput in;
+    for (int z = 0; z <= n; ++z)
+        for (int x = 0; x <= n; ++x) {
+            const float fx = float(x) / float(n), fz = float(z) / float(n);
+            in.positions.insert(in.positions.end(), {fx, 0, fz});
+            in.normals.insert(in.normals.end(), {0, 1, 0});
+            in.uvs.insert(in.uvs.end(), {fx, fz});
+            in.windData.insert(in.windData.end(), {fx, fz, 0.5f, 0.25f});
+        }
+    for (int z = 0; z < n; ++z)
+        for (int x = 0; x < n; ++x) {
+            const std::uint32_t a = std::uint32_t(z * (n + 1) + x), b = a + 1, c = a + std::uint32_t(n + 1), d = c + 1;
+            in.indices.insert(in.indices.end(), {a, c, b, b, c, d});
+        }
+    in.hasIndices = true;
+    return in;
+}
+}  // namespace
+
+TEST_CASE("mesh glb: windData is saved as COLOR_1 and read back; a mesh without it has no COLOR_1") {
+    auto data = build_mesh_data(wind_grid(2));
+    REQUIRE(data.ok());
+    REQUIRE(data->windData.size() == data->vertex_count() * 4);
+    auto glb = mesh_to_glb(*data, "assets/models/tree.glb");
+    REQUIRE(glb.ok());
+    CHECK(has(std::string(glb->begin(), glb->end()), "\"COLOR_1\""));
+    auto back = read_gltf_mesh_bytes(*glb, "assets/models/tree.glb");
+    REQUIRE(back.ok());
+    REQUIRE(back->data.windData.size() == data->windData.size());
+    for (std::size_t i = 0; i < data->windData.size(); ++i)
+        CHECK(back->data.windData[i] == doctest::Approx(data->windData[i]));
+
+    auto plain = build_mesh_data(quad());
+    REQUIRE(plain.ok());
+    CHECK(plain->windData.empty());
+    auto glb2 = mesh_to_glb(*plain, "assets/models/plain.glb");
+    REQUIRE(glb2.ok());
+    CHECK_FALSE(has(std::string(glb2->begin(), glb2->end()), "COLOR_1"));
+    auto back2 = read_gltf_mesh_bytes(*glb2, "assets/models/plain.glb");
+    REQUIRE(back2.ok());
+    CHECK(back2->data.windData.empty());
+
+    MeshInput bad = wind_grid(1);
+    bad.windData.pop_back();
+    auto e = build_mesh_data(bad);
+    REQUIRE_FALSE(e.ok());
+    CHECK(e.error().message.find("windData") != std::string::npos);
+}
+
+TEST_CASE("mesh windData: kept by merge and LOD reduction") {
+    auto data = build_mesh_data(wind_grid(12));
+    REQUIRE(data.ok());
+    auto merged = model_merge_by_material(*data);
+    REQUIRE(merged.ok());
+    REQUIRE(merged->windData.size() == merged->vertex_count() * 4);
+    // a merge only reorders and welds identical vertices: every vertex keeps the wind data of its place (r = x, g = z)
+    for (std::size_t v = 0; v < merged->vertex_count(); ++v) {
+        CHECK(merged->windData[v * 4] == doctest::Approx(merged->positions[v * 3]));
+        CHECK(merged->windData[v * 4 + 1] == doctest::Approx(merged->positions[v * 3 + 2]));
+        CHECK(merged->windData[v * 4 + 3] == doctest::Approx(0.25f));
+    }
+    ModelLodSpec spec;
+    spec.ratio = 0.5;
+    spec.lockBorder = false;
+    auto lod = model_make_lod(*merged, spec);
+    REQUIRE(lod.ok());
+    CHECK(lod->triangle_count() < merged->triangle_count());
+    REQUIRE(lod->windData.size() == lod->vertex_count() * 4);
+    for (std::size_t v = 0; v < lod->vertex_count(); ++v) {
+        // weighed like the colours: the data of a survivor stays in 0..1 and follows the surface
+        CHECK(lod->windData[v * 4] == doctest::Approx(lod->positions[v * 3]).epsilon(0.02));
+        CHECK(lod->windData[v * 4 + 3] == doctest::Approx(0.25f).epsilon(0.05));
+    }
 }

@@ -13,6 +13,7 @@
 #include "fa/authoring/authoring.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
@@ -692,4 +693,159 @@ TEST_CASE("foliage commands: the entity revision moves only when instances were 
     CHECK(again["added"] == 0);
     CHECK(w.entity_revision(f) == r);  // the same stroke adds nothing
     CHECK_FALSE(again.contains("__unchanged"));
+}
+
+// ---- M111.2c: foliage.paint_wind ----
+namespace {
+
+struct Pixels {
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> v;
+    std::uint8_t at(int i, int j) const { return v[std::size_t(j) * std::size_t(w) + std::size_t(i)]; }
+};
+
+Pixels read_mask(const std::string& file) {
+    auto img = load_image(file);
+    REQUIRE_MESSAGE(img.ok(), file);
+    Pixels p;
+    p.w = img->width;
+    p.h = img->height;
+    for (std::size_t i = 0; i < std::size_t(p.w) * std::size_t(p.h); ++i) p.v.push_back(img->rgba[i * 4]);
+    return p;
+}
+
+void spawn_forest(Project& p, const char* id = "w", const char* extra = "") {
+    p.ok("scene.spawn", std::string(R"({"id":")") + id + R"(","components":{"Foliage":{"instances":"assets/foliage/)" +
+                            id + R"(.foliage"}})" + extra + "}");
+}
+
+}  // namespace
+
+TEST_CASE(
+    "foliage.paint_wind: set, add and clear paint the cells inside the brush and grow the picture about the origin") {
+    Project p(false);
+    spawn_forest(p);
+    // A 6 m brush at (3, 3): the picture grows to hold it (cells 2 m, centred on the origin).
+    Json r = p.ok("foliage.paint_wind", R"({"entity":"w","center":[3,3],"radius":6,"strength":0,"mode":"set"})");
+    CHECK(r["written"].get<bool>());
+    CHECK(r["file"].get<std::string>() == "assets/foliage/w.windmask.png");
+    CHECK(p.e.world().get<Foliage>(p.e.world().find("w"))->windMask == "assets/foliage/w.windmask.png");
+    Pixels m = read_mask(r["file"].get<std::string>());
+    CHECK(m.w == m.h);
+    CHECK(m.w % 2 == 0);
+    const int c = m.w / 2;             // pixel c holds local x in [0, 2)
+    CHECK(m.at(c + 1, c + 1) == 0);    // the cell at (3, 3) is still air
+    CHECK(m.at(c - 1, c - 1) == 0);    // the cell centred on (-1, -1) is 5.7 m from the centre of the brush: inside
+    CHECK(m.at(c - 2, c - 2) == 255);  // (-3, -3) is 8.5 m away: outside
+    CHECK(m.at(0, 0) == 255);
+    CHECK(r["cellsChanged"].get<int>() > 20);
+    // add: the cells gain the strength, up to the full wind.
+    r = p.ok("foliage.paint_wind", R"({"entity":"w","center":[3,3],"radius":2,"strength":0.5,"mode":"add"})");
+    m = read_mask("assets/foliage/w.windmask.png");
+    CHECK(m.at(c + 1, c + 1) == 128);
+    p.ok("foliage.paint_wind", R"({"entity":"w","center":[3,3],"radius":2,"strength":1,"mode":"add"})");
+    CHECK(read_mask("assets/foliage/w.windmask.png").at(c + 1, c + 1) == 255);
+    // clear: back to the full wind.
+    p.ok("foliage.paint_wind", R"({"entity":"w","center":[3,3],"radius":6,"strength":0,"mode":"set"})");
+    r = p.ok("foliage.paint_wind", R"({"entity":"w","center":[3,3],"radius":6,"mode":"clear"})");
+    m = read_mask("assets/foliage/w.windmask.png");
+    CHECK(std::all_of(m.v.begin(), m.v.end(), [](std::uint8_t v) { return v == 255; }));
+}
+
+TEST_CASE("foliage.paint_wind: the same calls write the same bytes, points are the stamps one by one, dryRun writes "
+          "nothing") {
+    // One engine at a time: several live GL contexts at once tripped a GL error in sokol on llvmpipe (CI).
+    std::vector<std::uint8_t> stamped, one_by_one, again;
+    {
+        Project a(false);
+        spawn_forest(a);
+        a.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
+        stamped = a.bytes("assets/foliage/w.windmask.png");
+    }
+    {
+        Project b(false);
+        spawn_forest(b);
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":5,"strength":0.25})");
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[10,4],"radius":5,"strength":0.25})");
+        b.ok("foliage.paint_wind", R"({"entity":"w","center":[-8,-20],"radius":5,"strength":0.25})");
+        one_by_one = b.bytes("assets/foliage/w.windmask.png");
+    }
+    {
+        Project c(false);
+        spawn_forest(c);
+        c.ok("foliage.paint_wind", R"({"entity":"w","points":[[0,0],[10,4],[-8,-20]],"radius":5,"strength":0.25})");
+        again = c.bytes("assets/foliage/w.windmask.png");
+    }
+    CHECK_FALSE(stamped.empty());
+    CHECK(stamped == one_by_one);
+    CHECK(stamped == again);
+    // dryRun: the report of the real call, no file and no field.
+    Project d(false);
+    spawn_forest(d);
+    const Json dry =
+        d.ok("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":5,"strength":0,"dryRun":true})");
+    CHECK_FALSE(dry["written"].get<bool>());
+    CHECK(dry["cellsChanged"].get<int>() > 0);
+    CHECK_FALSE(fs::exists("assets/foliage/w.windmask.png"));
+    CHECK(d.e.world().get<Foliage>(d.e.world().find("w"))->windMask.empty());
+    const Json real = d.ok("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":5,"strength":0})");
+    CHECK(real["cellsChanged"] == dry["cellsChanged"]);
+    CHECK(real["width"] == dry["width"]);
+}
+
+TEST_CASE("foliage.paint_wind: a transformed entity paints in its local space, and the errors teach") {
+    Project p(false);
+    p.ok(
+        "scene.spawn",
+        R"({"id":"w","components":{"Transform":{"position":[100,0,0]},"Foliage":{"instances":"assets/foliage/w.foliage"}}})");
+    // World (103, 3) is local (3, 3).
+    p.ok("foliage.paint_wind", R"({"entity":"w","center":[103,3],"radius":3,"strength":0})");
+    const Pixels m = read_mask("assets/foliage/w.windmask.png");
+    CHECK(m.at(m.w / 2 + 1, m.h / 2 + 1) == 0);
+    p.ok("scene.spawn", R"({"id":"plain","components":{}})");
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"plain","center":[0,0],"radius":3,"strength":0})"),
+                   "no Foliage"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":0.1,"strength":0})"),
+                   "/radius"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":9000,"strength":0})"),
+                   "/radius"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":3,"strength":2})"),
+                   "/strength"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":3})"), "/strength"));
+    const std::string bad_mode =
+        p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"radius":3,"strength":0,"mode":"sett"})");
+    CHECK(contains(bad_mode, "/mode"));
+    CHECK(contains(bad_mode, "set"));  // did you mean
+    CHECK(contains(
+        p.refused("foliage.paint_wind", R"({"entity":"w","center":[0,0],"points":[[0,0]],"radius":3,"strength":0})"),
+        "/points"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","radius":3,"strength":0})"), "/center"));
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"w","center":[5000,0],"radius":3,"strength":0})"),
+                   "1024"));
+    p.ok("scene.spawn", R"({"id":"empty","components":{"Foliage":{}}})");
+    CHECK(contains(p.refused("foliage.paint_wind", R"({"entity":"empty","center":[0,0],"radius":3,"strength":0})"),
+                   "instances"));
+}
+
+TEST_CASE("foliage.paint_wind: a hand-written mask with odd sides grows without leaving its bounds") {
+    const int sizes[2][2] = {{5, 5}, {5, 4}};
+    for (const auto& sz : sizes) {
+        Project p(false);
+        spawn_forest(p);
+        const int w = sz[0], h = sz[1];
+        std::vector<std::uint8_t> grey(std::size_t(w) * std::size_t(h), 100);
+        const auto png = encode_png_gray8(w, h, grey.data());
+        REQUIRE(fs::write_bytes("assets/foliage/w.windmask.png", png.data(), png.size()).ok());
+        p.ok("scene.set_component",
+             R"({"id":"w","component":"Foliage","fields":{"windMask":"assets/foliage/w.windmask.png"}})");
+        // A brush far out makes the picture grow; the old pixels keep their cells.
+        p.ok("foliage.paint_wind", R"({"entity":"w","center":[30,-30],"radius":3,"strength":0})");
+        const Pixels m = read_mask("assets/foliage/w.windmask.png");
+        CHECK(m.w % 2 == 0);
+        CHECK(m.h % 2 == 0);
+        // Cell (cx, cz) of the old picture was pixel (cx + w / 2, cz + h / 2): it must hold 100 still.
+        CHECK(m.at(m.w / 2 + 0, m.h / 2 + 0) == 100);
+        CHECK(m.at(m.w / 2 - w / 2, m.h / 2 - h / 2) == 100);
+        CHECK(m.at(m.w / 2 - w / 2 + w - 1, m.h / 2 - h / 2 + h - 1) == 100);
+    }
 }

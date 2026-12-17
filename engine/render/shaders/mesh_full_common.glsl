@@ -206,6 +206,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_retro_b;  // see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_layers_e;  // the hair shading (M82), see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_layers_f;
+    vec4 fa_leaf_a;  // the light through leaves (M111.2), see mesh_common.glsl (a full shader does not read it)
+    vec4 fa_leaf_b;
     vec4 fa_weather;  // the weather, see mesh_common.glsl
     vec4 fa_weather2;  // the rain, the snow and the wind, see mesh_common.glsl
     vec4 fa_weather3;  // the roof map of the weather look, see mesh_common.glsl (internal: the roof map; a full shader does not read it)

@@ -130,9 +130,19 @@ struct Foliage {
     float windStrength = 0.0f;   // metres the top of an instance sways; 0 = no wind
     float windFrequency = 0.5f;  // swings per second
     float sceneWind = 1.0f;      // how much the scene's wind (SceneSettings.wind) bends the instances; 0 = ignores it
-    float lodDistance = 40.0f;   // metres beyond which an instance uses the next LOD of its mesh
-    float fadeStart = 80.0f;     // metres where instances start to fade out
-    float fadeEnd = 100.0f;      // metres beyond which instances are not drawn; above fadeStart
+    float branchWind = 1.0f;     // M111.2b: the branches' swing of a mesh with the wind channel, 0..4 times its default
+    float leafWind = 1.0f;       // M111.2b: the leaves' flutter of a mesh with the wind channel, 0..4 times its default
+    float windStiffness = 0.0f;  // M111.2b: 0..1, how much of the sway the instances resist; 1 = none
+    std::string
+        windMask;  // M111.2c: PNG of the wind per 2 m cell (foliage.paint_wind) in the entity's local space; "" = none
+    float pushRadius = 0.0f;    // M111.2c: metres around an actor within which the plants bend away; 0 = off
+    float pushStrength = 0.5f;  // M111.2c: how far the top bends at the actor, in plant heights (0..2); 0 = off
+    std::string pushTag;        // M111.2c: the entities with this tag push; "" = those with a CharacterController3D
+    float lodDistance = 40.0f;  // metres beyond which an instance uses the next LOD of its mesh
+    float impostorDistance =
+        0.0f;                 // M111: metres beyond which an instance is drawn as its mesh's baked impostor; 0 = never
+    float fadeStart = 80.0f;  // metres where instances start to fade out
+    float fadeEnd = 100.0f;   // metres beyond which instances are not drawn; above fadeStart
     bool castShadows = false;
 };
 
@@ -164,6 +174,10 @@ std::vector<WorldProblem> streaming_anchor_problems(const StreamingAnchor& a);
 std::vector<WorldProblem> streamed_world_problems(const StreamedWorld& w);
 std::vector<WorldProblem> terrain_problems(const Terrain3D& t);
 std::vector<WorldProblem> foliage_problems(const Foliage& f);
+// The impostor atlas a Foliage draws for `mesh` beyond impostorDistance: "<dir>/<name>.impostor.json" for a model path
+// "<dir>/<name>.glb" or ".gltf" (the extension in any case; the file model.bake_impostor writes next to the model); "" for a
+// primitive or any other name.
+std::string foliage_impostor_name(const std::string& mesh);
 std::vector<WorldProblem> scatter_rule_problems(const ScatterRule& r);
 
 // Registers the components above (components.cpp calls it).

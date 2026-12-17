@@ -311,7 +311,7 @@ the collider follows `holesVersion` and the heights follow `dirty_since`. A tool
 with no compute shader (`renderer.supports` `foliage` is `true`). Its fields: `meshes` (an array of 1 to 16 primitive
 names or asset paths; every instance stores the index of its mesh in this array), `instances` (the data file; empty =
 none), `density` (0..1, the share drawn), `windStrength` (metres) and `windFrequency` (swings per second),
-`lodDistance`, `fadeStart` and `fadeEnd` (metres; `fadeEnd` above `fadeStart`) and `castShadows`. The Foliage entity's
+`lodDistance`, `impostorDistance`, `fadeStart` and `fadeEnd` (metres; `fadeEnd` above `fadeStart`) and `castShadows`. The Foliage entity's
 own transform moves and rotates all the instances (their positions are local to it); the floating origin works, as for
 any entity.
 
@@ -364,6 +364,24 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level; `grass.GLB` looks for
   `grass.lod1.glb`); when that file does not exist the mesh stays. There is no cross-fade between the two (the switch is
   one hard step). Instances of the same mesh and LOD are drawn as one instanced draw, like any other meshes.
+  A tree from `tree.create` (docs/MODELING.md, "Trees") fits: put `assets/models/oak.glb` in `meshes` and its far level
+  `oak.lod1.glb` is used beyond `lodDistance`. Foliage draws only that ONE lower level (`.lod2.glb` and the later ones of a
+  chain, are not used by it).
+- beyond `impostorDistance` (metres, 0 = off, the default; above `lodDistance`) an instance is drawn as the impostor card of
+  its mesh, the atlas `model.bake_impostor` writes next to the model (docs/BIG_WORLDS_LOD.md, "Impostors"): for
+  `assets/models/oak.glb` the file `assets/models/oak.impostor.json` (`.glb` and `.gltf` meshes only, in any case; a primitive
+  name has none). A mesh whose atlas file does not exist keeps drawing as a mesh, silently; an atlas that cannot be read or
+  does not validate warns once (`Foliage impostor ...`) and the mesh keeps drawing. The cards are the cards of a
+  `MeshRenderer.impostor`: the same shader, atlas views blending, lighting and cut to the silhouette, the instances of one
+  mesh as one instanced draw, `renderStats.impostors` counts them as it counts those of a `MeshRenderer`, and the instances drawn as cards are not in
+  `foliageInstances`. The mesh crosses over to the card inside a band of 10% of the distance (at least 1 m) with the same
+  dither as the fade (8 steps, nothing stored between frames: it depends on the distance only), and `fadeStart` and
+  `fadeEnd` still fade the card out. `impostorDistance` is scaled by the graphics preset's `foliageDistance` like
+  `lodDistance`. A card does NOT sway: it is the plant at rest (the wind of the mesh, CPU shear or the three GPU levels, is
+  not applied), which is the usual cost of a far impostor; give a Foliage with strong wind a distance where the sway is
+  small. Shadows follow `castShadows`, as for a `MeshRenderer.impostor`: with it on, the card casts a card-shaped shadow
+  (the incoming card inside the band, never the outgoing mesh). Cards of a Foliage are not batched with the cards of a
+  `MeshRenderer` of the same atlas (two draws).
 - `density` keeps the instances whose fixed pseudo-random rank (from the instance index) is below it: the same instances
   stay when you raise or lower it, so nothing flickers.
 - `windStrength` shears the instance sideways in proportion to its height: the base is fixed, the top moves by up to
@@ -374,6 +392,14 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
 - `sceneWind` (0..4, default 1) scales what the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") adds to
   that sway: a lean along the wind of about 0.04 m per m/s (at most 3 m) with a flutter of a third on top, read at each
   instance's own place. 0 ignores the scene wind; with no scene wind nothing changes.
+- `branchWind`, `leafWind` (0..4, default 1) and `windStiffness` (0..1, default 0) belong to the GPU wind of a mesh with the
+  wind channel (a model with `COLOR_1` from the `tree` op, docs/OUTDOORS.md "Three levels of wind for plants"): the instances of such a
+  mesh are NOT sheared on the CPU, the vertex stage moves the trunk, the branches and the leaves, and the chunk bounds grow by the reach of
+  the three levels. `windStiffness` also scales down the CPU shear of a mesh without the channel. The graphics preset's
+  `vegetationQuality` `off` stops all of it, `cheap` keeps the trunk level.
+- `windMask` (a path, default none) multiplies the wind of each instance by the cell of a mask painted with `foliage.paint_wind`
+  (above); `pushRadius`, `pushStrength` and `pushTag` make the plants step aside from an actor ("Wind zones and plants
+  that step aside" below).
 - `castShadows` puts the instances (with the wind and the fade) in the shadow maps; false (default) leaves them out.
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera
@@ -392,6 +418,37 @@ Foliage instances are not added to `renderStats.meshes`; each (mesh, LOD) batch 
 instances) and `terrain` (the entity with the `Terrain`; empty = this entity or its parent). `foliage.scatter` writes
 into ONE `Foliage` entity: it sets its `meshes` to all the meshes of the rule and fills the instances file with their
 indices.
+
+### Foliage atlas
+
+Each leaf or grass picture is a batch of its own: a species with three textures costs three draw calls per mesh and LOD
+level before a single instance is counted. `foliage.pack_atlas {out?, maxSize?, padding?, dryRun?}` puts the pictures of
+every Foliage entity of the scene into ONE atlas, `assets/atlases/<scene file name>_foliage.png` (or `out`), and reports
+what that saves.
+
+- What goes in: the base textures of the materials of `Foliage.meshes` (and of the `<name>.lod1.glb` of each) that have
+  alpha `clip` or `blend`, or `leaf`, `leaves` or `grass` in the texture or material name. Each picture keeps `padding`
+  pixels (default 8) of its own edge repeated around it, so mip levels (the first three at 8) and bilinear filtering never
+  blend a neighbour. The pictures are packed in rows on the smallest square page (a power of two, up to `maxSize`, default
+  2048) that holds them, and the file is cut to the used area, rounded up to a whole number of 4x4 blocks: `size` is that
+  area, not a power of two. A picture goes in only when a model that the command edits uses it (see below): the pictures
+  of a model that is only reported stay out, and so does the atlas itself, so a second run finds nothing left to pack.
+- What is refused: a texture that tiles (a uv outside 0..1 in one of its meshes) cannot share a page. It is named in
+  `rejected` with the models it repeats in; so is a picture that cannot be read.
+- Models from a `*.model.json`: the command edits the document. The material's `texture` becomes the atlas and the new
+  material field `textureRect` (`[x, y, w, h]` as fractions of the picture, from its top-left) says which part of it the
+  material uses; `model.bake` maps the material's uvs into that rectangle, in the `.glb` and in its LOD files, and the
+  command bakes it again. The document is written back whole with `dump(2)` (two-space indent), so a hand-formatted file
+  is reformatted. A document that fails to bake is put back as it was. A model with a `texturing` section, a
+  triplanar material, a texture set by a knob, or no document at all (an imported `.glb`) is NOT changed: it is listed in
+  `models` as `report_only` with the reason, and counts the same draw calls after as before.
+- Draw calls are counted from the meshes, not from a frame: the (mesh, LOD level, material) batches the foliage renderer
+  makes over every Foliage entity (materials with the same texture and state are one batch). `drawCallsBefore`,
+  `drawCallsAfter` and `saved` are the same on every machine. Materials that share the atlas and the rest of their state
+  (colour, blend, double sidedness...) become one batch; a mesh that already had one texture saves nothing.
+- `dryRun` reports the entries, the models that would change and the counts, and writes nothing.
+- Result: `{atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, drawCallsAfter, saved, dryRun,
+  written}` (`rect` in pixels).
 
 ### Foliage commands
 
@@ -457,3 +514,76 @@ foliage in the editor" below) calls `foliage.paint`; a script, the Console and t
   left, and so does any change of them made outside the foliage commands (a text edit, a script, a version-control
   restore): the next editing command says `historyReset`, and `foliage.undo` answers `stale_history`. `foliage.restore`
   (with the whole file as base64) no longer exists.
+
+- `foliage.paint_wind {entity, center | points, radius, strength?, mode?, dryRun?}` (M111.2c) paints where the wind blows on a
+  Foliage: a circle of `radius` metres (0.5..200) at `center` `[x, z]` in world metres (or a stroke of up to 512 `points`) into
+  its wind mask, an 8-bit greyscale PNG with one pixel per 2 m of the entity's LOCAL x/z plane, centred on its origin (so the
+  mask moves with the entity). 255 is the full wind, 0 still air. `mode` is `set` (the cells take `strength`, 0..1; the default),
+  `add` (they gain it, up to 1) or `clear` (they go back to the full wind; no `strength`). A cell is painted when its centre is
+  inside the circle. The file is `<instances without .foliage>.windmask.png` next to the instances file unless
+  `Foliage.windMask` already names one, and the command sets that field. The picture grows about the origin to hold the brush
+  (at most 1024 x 1024 pixels, 1024 m each way) and ground outside it has the full wind. The same calls write the same bytes;
+  `dryRun` reports `cellsChanged` and the size and writes nothing. There is no undo (the file is a plain PNG). The renderer reads
+  the mask once when the instances load and again when the file changes (a look every 30 frames), turns it into one byte per
+  instance, and multiplies that instance's sway by it: the CPU shear of a mesh without the wind channel, and the strength, scene
+  wind and leaves of a mesh with it (the packed frequency keeps its bits). Errors: an entity with no `Foliage` or no instances
+  file, a radius or strength outside the range, a `mode` that is not `set`, `add` or `clear` (with the closest names), `center`
+  and `points` together, a brush beyond the reach of a mask.
+
+### Wind zones and plants that step aside
+
+Two more things act on the plants of a `Foliage`, on top of the wind above (M111.2c).
+
+- **Wind mask.** `foliage.paint_wind` paints a low resolution picture (one 8-bit pixel per 2 m of the entity's local plane,
+  `Foliage.windMask`, "Foliage commands" above) where 255 is the full wind and 0 still air. The renderer reads
+  it on the CPU once per load (and when the file changes), keeps one byte per instance and multiplies that instance's wind by it:
+  the shear of a mesh without the wind channel, and the trunk, scene wind and leaves of one with it (the branches follow the trunk).
+  A zone with 0 holds its plants still, a zone with 255 is the same as having no mask. No cost per frame beyond one byte per
+  instance in the packed matrix; `vegetationQuality` `off` stops the wind (and so the mask matters not).
+- **Plants that step aside.** `Foliage.pushRadius` (metres, 0..20, 0 = off), `pushStrength` (0..2, default 0.5: the top moves
+  that many plant heights away at the actor) and `pushTag`. The actors are the entities with that tag, or with a
+  `CharacterController3D` when the tag is empty; the 8 nearest to the camera push. The lean is a function of the horizontal
+  distance between each instance and each actor in that frame alone (smooth, 0 at the radius, eased at the actor's own place, with
+  no state, so the same positions give the same picture and a replay or rewind shows no trace), added to the matrix of the instance
+  as a shear whatever mesh it is, so the shadow and the culling follow it. Cost: one distance test per drawn instance per actor
+  (at most 8) on the CPU, none when the Foliage has no actor; the GPU, the shaders and the batches are unchanged. The plants spring
+  back as soon as the actor leaves (there is no memory of the step). `vegetationQuality` `off` holds every plant still, the push
+  included.
+
+### Cards cut to the picture: `foliage.cut_cards`
+
+A grass tuft, a leaf or a fern is a card: a quad with a texture whose alpha leaves most of the corners transparent. The GPU
+still shades every pixel of the quad (the alpha test comes after), and a thousand overlapping cards make overdraw the cost of
+a forest. `foliage.cut_cards {path, budget?, alpha?, strips?, dryRun?}` replaces each such quad of a `.glb` by a polygon that
+follows the picture, so those pixels are never drawn.
+
+```
+factoria call foliage.cut_cards '{"path":"assets/models/fern.glb","budget":12,"dryRun":true}'
+```
+
+- **What is a card.** Two triangles that share an edge and make a flat quad, whose material has a base colour texture, draws its alpha
+  (`alphaMode` clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1 (a part of an atlas is fine). Cards are
+  found by the edge they share, so cards that only meet at a point (the tuft of cards around one pivot) are still cards.
+  Every other triangle and every card that does not fit is copied as it is and listed in `skipped` with the reason (an opaque material, a
+  bent card, uvs that tile, a card with no visible texel).
+- **What the polygon covers.** Every texel with alpha >= `alpha` (0..1; left out: the material's `alphaCutoff` for a clip
+  material, 0.05 for a blend one), the whole texel square: no visible texel is cut (a pixel the sampler blends from a texel outside the polygon is not a texel of its own), whatever `budget` is (4..256 vertices; 4 is
+  the quad). The outline of the visible texels is traced (marching squares, holes filled), simplified to the budget with steps
+  that only add area, and triangulated. Separate islands each get a share of the budget; when there are more islands than the
+  budget has room for (4 vertices each) one polygon holds them all. The new vertices take their position, normal, uv and colour from the quad;
+  the uv is the position of the vertex on the card.
+- **`strips: true`** is for a tall plant (a reed, a blade, a fern frond): the card is cut into 2 to 8 bands of rows, about one per
+  card width of height and never fewer than 2 (a card wider than tall gets 2 as well; fewer only when `budget` has no room for
+  more), and each band gets its own polygon, so a plant that bends or leans is followed instead of boxed.
+- **The report.** Per card and in total: the card's rectangle in texels, the polygon's area and `savedTexels` (the difference), plus the triangles
+  before and after. Pixels on screen are those texels scaled by the card's size and distance; the overdraw view
+  ([RENDERING_PASSES.md](rendering/RENDERING_PASSES.md), "Overdraw, cost and texel density") shows the count change: it counts
+  the fragments of the cut mesh, not those of the quad.
+- **What it writes.** The same `.glb`, in place (like `model.import_clean`: a rigged or animated file loses its skin, its morph targets and its node hierarchy (the
+  mesh is written as one node), so cut a static model; an `.glb` with images embedded in the file is refused). `dryRun` writes nothing.
+- **A model document.** `foliage.cut_cards` on a `*.model.json` writes nothing and answers `cut: {budget, alpha}`: the name of
+  the field the leaf cards of the `tree` op take (`leaves.cut`) so the bake cuts them with the same kernel
+  (`cut_card` in `fa/scene/card_cut.h`, GPU-free and deterministic). That op comes later; until then cut the baked `.glb`.
+
+The cut costs vertices for pixels: a 12-vertex polygon is 10 triangles against 2. It pays when the transparent part of the card
+is big (a leaf, a frond, a tuft of grass); a card that is mostly opaque gains nothing and `savedTexels` says so.

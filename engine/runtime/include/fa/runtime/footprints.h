@@ -1,4 +1,4 @@
-// The marks of Footprints (fa/scene/footprints.h, docs/OUTDOORS.md, "Footprints"): the runtime system.
+// The marks of Footprints (fa/scene/footprints.h, docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"): the runtime system.
 //
 // update_footprints() runs once per fixed step, right after the weather and its cover map. For every enabled Footprints of a world a
 // Weather drives, it follows the entity over the ground and, every `stride` metres of horizontal travel, leaves a mark when the

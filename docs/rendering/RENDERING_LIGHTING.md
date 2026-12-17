@@ -245,6 +245,7 @@ The retro 3D fields (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDithe
 | `sheenColor`, `sheenRoughness` | colour; 0..1 | black, 0.5 | drawn (M73.6a) |
 | `anisotropy`, `anisotropyRotation` | -1..1; degrees | 0, 0 | drawn (M73.6a) |
 | `hair`, `hairShift`, `hairSecondaryShift`, `hairSecondaryColor`, `hairWrap`, `hairFlowMap` | 0..1; -1..1; -1..1; colour; 0..1; bool | 0, -0.1, 0.2, white, 0.3, false | drawn (M82), see "Hair" |
+| `leafTransmission`, `leafTransmissionColor`, `leafBacklightFalloff` | 0..1; colour; 0..16 | 0, white, 2 | drawn (M111.2), see "The light through leaves" |
 | `specular`, `ior` | 0..1; 1..3 | 1, 1.5 | drawn (M73.6a) |
 | `transmission`, `thickness`, `attenuationColor`, `attenuationDistance` | 0..1; m; colour; m | 0, 0, white, 0 | drawn (M73.6b): [page](RENDERING_TRANSMISSION.md) |
 | `subsurface`, `subsurfaceRadius`, `subsurfaceColor` | 0..1; 0..0.5 m; colour | 0, 0.01, (1, 0.4, 0.25) | drawn (M73.5), see "Subsurface scattering" |
@@ -376,6 +377,32 @@ that is not at its default replaces the model's, like the other layers.
 
 A model document sets the same factors in a material's `hair` object (`strength`, `shift`, `secondaryShift`, `secondaryColor`, `wrap`,
 `flowMap`, and `rotation` in degrees for `anisotropyRotation`), and `model.hair_cards` writes cards, strand picture and material in one call.
+
+### The light through leaves (M111.2)
+
+A leaf is thin: the sun behind it lights the side the camera sees. `leafTransmission` (0..1, default 0 = off) adds that light to the
+surface for every directional, point and spot light (an area light has no transmitted term). For a light on the far side of the surface from
+the camera the standard shading gives black; with the field on, the surface also gets the light's colour times the albedo times
+`leafTransmissionColor` (a linear colour, 0..4 per channel, default white, so the albedo alone tints it), scaled by how squarely the light
+faces the back of the surface and by `dot(view, -lightDirection)` raised to `leafBacklightFalloff` (0..16, default 2: the glow is
+strongest when the camera looks toward the light and narrows as the value grows). The shadow of the light applies, and for such a back-lit
+surface the shadow lookup starts on the side the light reaches first, so a leaf does not shadow itself. The surface is shaded by the
+lights it already had (the same `n.l` and specular on the camera's side); nothing is taken away.
+
+- Cost: a surface with `leafTransmission` 0 runs none of it and draws exactly the same pixels as before; the prepass and the shadow maps
+  have no part of it, and it adds no texture unit.
+- Graphics preset: the knob `vegetationQuality` (`off`, `cheap`, `full`, [UPSCALING_PRESETS.md](../UPSCALING_PRESETS.md)) gates it; below `full`
+  (Low and Medium presets) the renderer sends a transmission of 0, so the surface looks as the plain material does. Ultra and High, and a
+  game with no preset, are `full`. The same knob sets the wind of the plants: `off` none, `cheap` the trunk only, `full` the three levels
+  (OUTDOORS.md, "Wind").
+- The fields travel with the material: a glTF model carries them in the material's `extras`, `{"factoriaLeaf": {"transmission", "color":
+  [r, g, b], "falloff"}}` (`mesh.save` writes them back when `transmission` is above 0), a model document sets them in a material's `leaf`
+  object (`transmission`, `color`, `falloff`), and a `MeshRenderer` field that is not at its default replaces the model's, like the other
+  layers. A field at its default leaves the model's value, so turning the model's leaf light off means editing its material.
+- Not shown by: the path tracer and the ray traced effects (RT shadows, reflections, translucency, GI) do not know the term: they show the leaf
+  as the plain material does. The baked lightmaps and the probes do not carry it either; it is a direct-light effect of the raster.
+- A custom material (a `.shader` with a `lighting` section) and a surface with subsurface scattering do not get it: their light loops are
+  their own.
 
 ### Cutouts: alphaMode clip (M82)
 

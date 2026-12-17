@@ -219,6 +219,49 @@ TEST_CASE("material layers: the hair model travels in the material's extras, cla
     CHECK(any_warning_has(clamped->warnings, "factoriaHair.strength 7 is outside 0..1, clamped to 1"));
 }
 
+TEST_CASE(
+    "material layers: the leaf light travels in the material's extras next to the hair, clamped with a report, and "
+    "mesh.save writes it back") {
+    Json mat = {
+        {"name", "leaf"},
+        {"extras",
+         {{"factoriaHair", {{"strength", 0.5}}},
+          {"factoriaLeaf", {{"transmission", 0.6}, {"color", Json::array({0.7, 0.9, 0.3})}, {"falloff", 3.5}}}}}};
+    auto mesh = read_gltf_mesh_bytes(triangle_glb(mat, false), "assets/tree.glb");
+    REQUIRE(mesh.ok());
+    const MaterialLayers& L = mesh->materials[0].layers;
+    CHECK(L.leafTransmission == doctest::Approx(0.6f));
+    CHECK(L.leafTransmissionColor[1] == doctest::Approx(0.9f));
+    CHECK(L.leafBacklightFalloff == doctest::Approx(3.5f));
+    CHECK(L.hair == doctest::Approx(0.5f));  // the two blocks live side by side in the extras
+    CHECK(L.any());
+
+    auto saved = mesh_to_glb(mesh->data, "assets/models/out.glb");
+    REQUIRE(saved.ok());
+    auto again = read_gltf_mesh_bytes(*saved, "assets/models/out.glb");
+    REQUIRE(again.ok());
+    REQUIRE(again->materials.size() == 1);
+    CHECK(again->materials[0].layers == L);
+
+    // Only the leaf block, and one that is off: the other leaf fields mean nothing, so they do not make a layer.
+    Json off = {{"name", "off"}, {"extras", {{"factoriaLeaf", {{"transmission", 0.0}, {"falloff", 9.0}}}}}};
+    auto offMesh = read_gltf_mesh_bytes(triangle_glb(off, false), "off.glb");
+    REQUIRE(offMesh.ok());
+    CHECK_FALSE(offMesh->materials[0].layers.any());
+
+    // A value out of range is clamped with a report.
+    Json bad = {
+        {"name", "wild"},
+        {"extras", {{"factoriaLeaf", {{"transmission", 7.0}, {"falloff", -1.0}, {"color", Json::array({9, 1, 1})}}}}}};
+    auto clamped = read_gltf_mesh_bytes(triangle_glb(bad, false), "wild.glb");
+    REQUIRE(clamped.ok());
+    const MaterialLayers& C = clamped->materials[0].layers;
+    CHECK(C.leafTransmission == 1.0f);
+    CHECK(C.leafBacklightFalloff == 0.0f);
+    CHECK(C.leafTransmissionColor[0] == 4.0f);
+    CHECK(any_warning_has(clamped->warnings, "factoriaLeaf.transmission 7 is outside 0..1, clamped to 1"));
+}
+
 TEST_CASE("material layers: transmission, volume and ior are read, an infinite distance is 0, and mesh.save writes "
           "them back") {
     // attenuationDistance is left out: glTF's default is infinity ("no tint"), which the engine keeps as 0.

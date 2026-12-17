@@ -1,4 +1,4 @@
-// weather.covered (docs/OUTDOORS.md, "Precipitation"): whether a point is under a roof, from the cover map of the
+// weather.covered (docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation"): whether a point is under a roof, from the cover map of the
 // weather.
 #include <cmath>
 #include <algorithm>
@@ -35,7 +35,8 @@ double number_arg(const Json& a, const char* key) {
 void register_weather_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"weather.covered", "Is a world point under a roof? Read from the cover map of the weather's precipitation.",
-         "Asks the cover map (docs/OUTDOORS.md, \"Precipitation\") about the world point (x, y, z) in metres. The map "
+         "Asks the cover map (docs/outdoors/OUTDOORS_WEATHER.md, \"Precipitation\") about the world point (x, y, z) in "
+         "metres. The map "
          "is a "
          "32 x 32 grid of 1 m cells around the active perspective camera, rebuilt a few cells a step with rays cast "
          "straight up from "
@@ -71,7 +72,7 @@ void register_weather_commands(Engine& /*engine*/, Engine::Impl& I) {
          "The prints the Footprints components of the scene have made: the live marks of each, and why a mark would "
          "not appear now.",
          "Lists, for every entity with Footprints (or only `entity`), the live marks that the engine made for it "
-         "(docs/OUTDOORS.md, "
+         "(docs/outdoors/OUTDOORS_WEATHER.md, "
          "\"Footprints\"): position in world units, whether it is a snow or a mud print, its age in seconds and its "
          "opacity now. "
          "Result: {weather, ground, count, total, entities:[{entity, ground, reason, count, marks:[{x, y, z, kind, "

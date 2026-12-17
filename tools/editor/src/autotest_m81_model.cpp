@@ -5,10 +5,12 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/tooling/model_compare.h"
 #include "fa/tooling/model_view.h"
@@ -39,6 +41,10 @@ void Editor::at_section_M6(AtScript& at) {
         std::uint64_t renders = 0;
         Vec2 start{};
         bool exe = false;
+        Rng dice;
+        std::uint64_t trees = 0;
+        std::string openDoc;  // the document the panel had open before an extra New tree run
+        bool raced = false;   // the run finished before the script could act on it
     };
     auto ks = std::make_shared<Ks>();
     const std::string dir = "assets/at-knobs";
@@ -63,6 +69,33 @@ void Editor::at_section_M6(AtScript& at) {
     auto extent_x = [this]() -> double {
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
         return b ? double(b->stats.bmax.x - b->stats.bmin.x) : 0.0;
+    };
+    // The files tree.create writes for `name` (a preset, with the _2.. suffix of a taken name): removed by exact name before
+    // the runs and after them, so a leftover of an earlier run never changes the name the next one gets.
+    auto drop_tree_files = [this] {
+        std::error_code ec;
+        for (const char* preset : {"conifer", "grass"})
+            for (int n = 1; n <= 6; ++n) {
+                const std::string name = n == 1 ? std::string(preset) : std::string(preset) + "_" + std::to_string(n);
+                for (const std::string& rel :
+                     {"assets/models/" + name + ".model.json", "assets/models/" + name + ".glb",
+                      "assets/models/" + name + ".lod1.glb", "assets/models/" + name + ".prefab.json",
+                      "assets/textures/" + name + "_bark.png", "assets/textures/" + name + "_leaf.png"})
+                    stdfs::remove(fs::path_from_utf8(projectDir_) / fs::path_from_utf8(rel), ec);
+            }
+        project_files_changed();
+    };
+    // A click on a widget that is there only while something holds (the Cancel button of a run): nothing happens otherwise.
+    auto click_if = [this, &step](const std::string& name, std::function<bool()> cond) {
+        step(2, [this, name, cond] {
+            if (cond() && at_visible(name)) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name));
+        });
+        step(2, [this, name, cond] {
+            if (cond() && at_visible(name)) inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name));
+        });
+        step(4, [this, name, cond] {
+            if (cond() && at_visible(name)) inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name));
+        });
     };
     auto file_json = [this](const std::string& rel) {
         Json j = Json::parse(read_file(projectDir_ + "/" + rel), nullptr, false);
@@ -407,12 +440,165 @@ void Editor::at_section_M6(AtScript& at) {
                  "...and the numbers of the earlier run are not shown beside it");
     });
 
+    // ---- New tree: the dice rolls the editor's own chain, Create runs tree.create in a child factoria and the document it made opens in the
+    // panel with its knobs as sliders; the run is no undo step. Without a factoria executable the row's message says so.
+    step(2, [this, ks, drop_tree_files] {
+        drop_tree_files();
+        ks->undo = undo_depth();
+        ks->trees = modeler_.treeCount;
+        ks->dice = modeler_.treeRng;
+        review_.show = false;
+        modeler_.treeMessage.clear();
+        const std::vector<std::string>& presets = modeler_tree_presets();
+        modeler_.treePreset = int(std::find(presets.begin(), presets.end(), "conifer") - presets.begin());
+        modeler_.treeSeed = 7;
+        modeler_.treeHeight = 0;
+        modeler_.treeImpostor = false;
+    });
+    wait_until(
+        [this] { return at_visible("mod:tree:dice") && at_visible("mod:tree:create") && at_visible("mod:tree:seed"); });
+    snap("editor_model_new_tree.png");
+    click_widget("mod:tree:dice");
+    step(3, [this, ks] {
+        at_check(modeler_.treeSeed == int(modeler_dice_seed(ks->dice)) && modeler_.treeSeed >= 0 &&
+                     modeler_.treeSeed <= 9999,
+                 "the dice rolled the next seed of the editor's own chain: " + std::to_string(modeler_.treeSeed));
+        at_check(undo_depth() == ks->undo, "...and is no undo step");
+    });
+    click_widget("mod:tree:create");
+    step(1, [this, ks] {
+        atWaitCount_ = 0;
+        atWaitWhat_ = "tree.create to finish in its child factoria";
+        atWaitUntil_ = [this, ks] { return modeler_.treeCount > ks->trees && !modeler_.treeRunning; };
+    });
+    wait_until([this, settled] { return !modeler_.treeBad ? settled() : true; });
+    step(4, [this, ks] {
+        at_check(modeler_.treeCount == ks->trees + 1 && !modeler_.treeRunning, "Create ran once and finished");
+        at_check(undo_depth() == ks->undo, "Create is not an edit of the open document: no undo step");
+        if (ks->exe) {
+            const std::string made = "assets/models/conifer.model.json";
+            at_check(!modeler_.treeBad, "tree.create ran: " + modeler_.treeMessage);
+            at_check(stdfs::exists(projectDir_ + "/" + made) &&
+                         stdfs::exists(projectDir_ + "/assets/models/conifer.glb"),
+                     "...the document and its baked .glb exist");
+            at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == made &&
+                         modeler_.model->valid(),
+                     "...and the document opened in the panel");
+            const std::vector<ModelKnob>* knobs = modeler_.model ? modeler_.model->knobs() : nullptr;
+            bool seedKnob = false;
+            if (knobs)
+                for (const ModelKnob& k : *knobs) seedKnob = seedKnob || k.name == "seed";
+            at_check(seedKnob && at_visible("mod:knob:seed"), "...with its seed knob as a slider");
+        } else {
+            at_check(modeler_.treeBad && !modeler_.treeMessage.empty(),
+                     "with no factoria executable the row says so: " + modeler_.treeMessage);
+            atLog_.push_back("NOTE M6: no factoria next to the editor and no FA_FACTORIA_EXE: New tree was checked for "
+                             "its error message only");
+        }
+    });
+
+    // ---- New tree, three more runs of the cheap grass preset (a wait of 60 s each, whatever the machine): Cancel stops a run and says
+    // so, a run whose project changed opens and says nothing, and a run that ends with the panel closed leaves the open document
+    // alone and only tells the user where the new one is. Each needs the child factoria: without it the row refuses to start.
+    auto start_grass = [this, ks, &step](const std::string& what) {
+        step(2, [this, ks] {
+            if (!ks->exe) return;
+            ks->trees = modeler_.treeCount;
+            ks->raced = false;
+            ks->openDoc = modeler_.model && modeler_.model->is_open() ? modeler_.model->path() : std::string();
+            modeler_.treeMessage.clear();
+            modeler_.treeBad = false;
+            const std::vector<std::string>& presets = modeler_tree_presets();
+            modeler_.treePreset = int(std::find(presets.begin(), presets.end(), "grass") - presets.begin());
+            modeler_.treeSeed = 3;
+        });
+        // The call the Create button makes (the click itself is checked by the conifer run above): the grass document the
+        // panel may have opened can push the row below the window, where a click would land nowhere.
+        step(1, [this, ks] {
+            if (ks->exe) modeler_start_tree();
+        });
+        step(1, [this, ks, what] {
+            atWaitCount_ = 0;
+            atWaitWhat_ = "tree.create (" + what + ") to start in its child factoria";
+            atWaitUntil_ = [this, ks] { return !ks->exe || modeler_.treeRunning || modeler_.treeCount > ks->trees; };
+        });
+    };
+    auto finish_run = [this, ks, &step](const std::string& what) {
+        step(1, [this, ks, what] {
+            atWaitCount_ = 0;
+            atWaitWhat_ = "tree.create (" + what + ") to finish in its child factoria";
+            atWaitUntil_ = [this, ks] { return !ks->exe || (modeler_.treeCount > ks->trees && !modeler_.treeRunning); };
+        });
+    };
+
+    // Cancel while it grows.
+    start_grass("Cancel");
+    click_if("mod:tree:cancel", [this, ks] { return ks->exe && modeler_.treeRunning; });
+    finish_run("Cancel");
+    step(4, [this, ks] {
+        if (!ks->exe) return;
+        at_check(modeler_.treeCount == ks->trees + 1 && !modeler_.treeRunning, "a cancelled run ends and counts once");
+        if (modeler_.treeMessage.rfind("Cancelled", 0) == 0) {
+            at_check(!modeler_.treeBad, "Cancel is not an error");
+            at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == ks->openDoc,
+                     "...and the document that was open stays open");
+        } else {
+            // A finished run opens its new document, as it should: only a cancelled one leaves the old one open.
+            atLog_.push_back(
+                "NOTE M6: tree.create (grass) finished before the click on Cancel: the cancelled message and the "
+                "document left open were not checked");
+        }
+    });
+
+    // The project changes while it grows: the result is dropped without a word and no document opens.
+    start_grass("project change");
+    step(2, [this, ks] {
+        if (!ks->exe) return;
+        ks->raced = !modeler_.treeRunning;
+        modeler_.treeProject = "/not/this/project";
+    });
+    finish_run("project change");
+    step(4, [this, ks] {
+        if (!ks->exe) return;
+        if (ks->raced) {
+            atLog_.push_back("NOTE M6: tree.create (grass) finished before the project was changed: not checked");
+            return;
+        }
+        at_check(modeler_.treeCount == ks->trees + 1, "the run of the other project ended");
+        at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == ks->openDoc,
+                 "a result of another project opens no document");
+        at_check(modeler_.treeMessage.empty() && !modeler_.treeBad, "...and says nothing: " + modeler_.treeMessage);
+    });
+
+    // The panel is closed while it grows: no focus theft, a message says where the document is.
+    start_grass("panel closed");
+    step(2, [this, ks] {
+        if (!ks->exe) return;
+        ks->raced = !modeler_.treeRunning;
+        showModeler_ = false;
+    });
+    finish_run("panel closed");
+    step(4, [this, ks] {
+        if (!ks->exe) return;
+        if (ks->raced) {
+            atLog_.push_back("NOTE M6: tree.create (grass) finished before the panel was closed: not checked");
+            return;
+        }
+        at_check(!modeler_.treeBad && modeler_.treeMessage.rfind("Made ", 0) == 0 &&
+                     modeler_.treeMessage.find("grass") != std::string::npos,
+                 "the run says what it made: " + modeler_.treeMessage);
+        at_check(!showModeler_, "...without opening the panel again");
+        at_check(modeler_.model && modeler_.model->is_open() && modeler_.model->path() == ks->openDoc,
+                 "...and without replacing the document that was open");
+    });
+
     // ---- clean up
-    step(2, [this, dir] {
+    step(2, [this, dir, drop_tree_files] {
         modeler_cancel_compare();
         modeler_.compareOpen = false;
         modeler_.compareChoice.clear();
         modeler_cancel_variants();
+        modeler_cancel_tree();
         review_.show = false;
         reset_review_state();  // the Review reader may hold the previews open (Windows cannot delete them then)
         modeler_.variantsOpen = false;
@@ -420,6 +606,7 @@ void Editor::at_section_M6(AtScript& at) {
         modeler_close_document();
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/" + dir, ec);
+        drop_tree_files();  // what New tree made, by exact name
         project_files_changed();
     });
 }

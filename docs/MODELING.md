@@ -29,7 +29,7 @@ returns the same catalog this page describes, with every field, range and defaul
 
 ## Pages
 
-- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, buildings from a footprint, modifiers and sdf.
+- [Modeling: shapes](modeling/MODELING_SHAPES.md): Primitives, profile shapes, buildings from a footprint, trees, modifiers and sdf.
 - [Modeling: editing, UVs and texturing](modeling/MODELING_EDITING.md): Selections and edits, UVs, parts, materials and texturing.
 - [Modeling: game-ready models and tools](modeling/MODELING_GAME.md): Game-ready models, preview and check, the Model panel and cleaning an imported mesh.
 - [Modeling: meshes along a spline](modeling/MODELING_SPLINES.md): Roads, rails, walls, fences, pipes, repeated models and cables that follow a `Spline`, with colliders, made again when the spline is edited.
@@ -70,6 +70,29 @@ applies to everything inside it.
 Metres, right-handed, +Y up, as everywhere in the engine. Triangles are counter-clockwise seen from outside and every
 normal points out of the solid. A mirrored node keeps that. Every primitive is built centred on its origin (`text` starts at its
 baseline); use `align` and `position` to place it.
+
+## Wind data
+
+A mesh can carry four wind weights per vertex, for a vertex shader that moves trees and plants (`ModelMesh.windData`,
+`MeshData.windData`). A baked `.glb` writes them as `COLOR_1` (the second vertex colour, RGBA floats), and `read_gltf_mesh` reads them
+back, so a custom material that lists `"color1"` in its `vertexAttributes` (docs/SHADERS.md) sees them in `vertex()`:
+
+| Channel | Meaning |
+|---|---|
+| `r` | Trunk bend: 0 at the foot of the trunk, 1 at the top. The whole tree leans with it. |
+| `g` | Branch weight: 0 where a branch starts, 1 at its tip. |
+| `b` | Leaf flutter: 0 on wood, up to 1 on a leaf. |
+| `a` | Phase from 0 to 1, one value per branch, so neighbouring branches do not move together. |
+
+A mesh with no wind data has no `COLOR_1` at all. The `tree` node makes the channel when its `windData` is on. The model kernel keeps it
+through `append` (a mesh that has none gives zeros), the modifiers that work on the welded surface (`bevel`, `subdivide`, the edits),
+`weld`, `gameReady` merging and the LODs (a reduction weighs it like the vertex colours, so a surviving vertex keeps data that follows
+the surface), and `mesh.update` keeps it when the new data gives none. `boolean` does not carry it: do not cut a tree.
+
+Wind data comes only from the `tree` node and from `.glb` files that carry `COLOR_1`. The run-time mesh commands do not take or
+report it: `mesh.create` and `mesh.update` read no `windData` field (a mesh made from JSON arrays has none, and `mesh.update` keeps
+what the mesh already had), and the info of `mesh.info` has no `hasWindData`. To get wind weights, bake a model document
+(`tree.create`, `model.bake`); a `.glb` that carries `COLOR_1` keeps it when it is loaded as a model.
 
 ## Knobs
 
@@ -129,6 +152,20 @@ giving other values for the knobs. A document with no `knobs` section reads, bak
   in its field names the knob and the value that gave it. An override for a knob the document does not declare is
   reported at `/knobs/<name>`. A knob that nothing refers to is a WARNING, not an error: `knobWarnings` in
   `model.info` and `model.edit`, and a warning in `project.validate`.
+- **Example: a tree you can vary.** A `tree` node reads knobs in every field, nested ones too, so one document is a whole forest:
+
+  ```json
+  {"format": "factoria.model/1",
+   "knobs": {"seed": {"default": 1, "min": 0, "max": 999, "step": 1, "doc": "Which tree: each seed grows a different one."},
+             "height": {"default": 6, "min": 3, "max": 14, "doc": "Height of the trunk in metres."},
+             "spread": {"default": 55, "min": 20, "max": 90, "doc": "Angle in degrees of the main branches from the trunk."}},
+   "materials": {"bark": {"color": [0.45, 0.35, 0.27, 1]}, "leaf": {"color": [0.3, 0.55, 0.2, 1], "doubleSided": true}},
+   "nodes": [{"op": "tree", "preset": "oak", "seed": {"$knob": "seed"}, "height": {"$knob": "height"},
+              "levels": [{"count": 7, "angle": {"$knob": "spread"}, "length": 0.5, "gravity": 0.1}]}]}
+  ```
+
+  `model.bake {path, knobs: {seed: 7, height: 9}}` writes that tree; `model.variants` bakes a row of them. The `tree` node is described in
+  [Modeling: shapes](modeling/MODELING_SHAPES.md#trees-tree).
 - **Baking.** `model.bake {path, knobs}` writes the `.glb` of that member of the kit and records the overrides in the
   recipe in `assets.json`, so `assets.regenerate` and `factoria export` rebuild the same member when the document
   changes (if the recorded values no longer fit the document, the bake uses the defaults and says so in a warning).
@@ -164,6 +201,28 @@ distinct sets of knob values from `seed` and writes each as its own small docume
   other variant documents to the review drop folder. The variant documents are ordinary `*.model.json` files: `factoria export` bakes
   every one still in the project, so delete the ones you do not want.
 
+## Trees
+
+`tree.create {path, preset, seed?, height?, impostor?, overwrite?, dryRun?}` makes a plant ready for a game in one call: `preset` is
+`oak`, `conifer`, `palm`, `bush`, `dead` or `grass`. It writes `<name>.model.json` with one `tree` node, the textures `<name>_bark.png` and
+`<name>_leaf.png` (`assets.generate_texture` with the presets `bark`, `leaf` and `grass`), and bakes it. The document has:
+
+- knobs `seed`, `height`, `trunkRadius` (not for bush and grass), `detail` (the pieces of the trunk and branches), `leafSize` and
+  `leafDensity` (not for dead), each with `min`, `max` and `step`, so the editor's sliders, `model.edit` and `model.variants` work on it
+  (`model.variants` on it draws a forest). The number of branch levels is a list in the node, not a knob: edit the node's `levels`.
+- the materials `bark` and `leaf`. The leaf is `doubleSided`, `alphaMode` `clip` and has `leaf: {transmission: 0.6, falloff: 2}`, the light
+  through leaves (docs/rendering/RENDERING_LIGHTING.md, "The light through leaves").
+- `gameReady`: the foot of the trunk is at the origin (the grower puts it at y = 0, so `origin` stays `keep`), `merge`, ONE lower level
+  (`<name>.lod1.glb`, 30% of the triangles, from 6 times the height away) and, except for bush and grass, a capsule collider of the
+  `trunk` part only, so the crown does not block. The decimation of leaf cards is rough: for a cleaner far level, bake a second document
+  with a lower `leafDensity` (docs/modeling/MODELING_SHAPES.md, "Trees").
+
+With `impostor: true` it also bakes the impostor atlas of the model (`model.bake_impostor`: 12 views, hemiOctahedral; from the lower
+level when the model has too many triangles). The result lists the files that exist (`files`), the counts of the tree (`trees`, also in
+`model.info`'s measurements) and `warnings`; it refuses to replace files without `overwrite`, and `dryRun` writes nothing. To plant it,
+put the `.glb` in a `Foliage`'s `meshes`: docs/BIG_WORLDS_TERRAIN.md, "Foliage". The `tree` node and its fields:
+[Modeling: shapes](modeling/MODELING_SHAPES.md#trees-tree).
+
 ## Determinism
 
 The same document gives the same mesh and the same `.glb` bytes on every platform. The kernel builds with `+ - * /`, `sqrt`
@@ -177,8 +236,11 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.info {}` | The catalog: operations with their fields (type, range, default, doc), and the fields every node takes. |
 | `model.info {path, knobs?}` (or `{document}`) | Checks a document, returns the tree (pointer, op, id, part, material), its knobs (name, type, default, value, range, choices, doc, where used; see "Knobs"), where it bakes to, whether the `.glb` is fresh, and (unless `evaluate` is false) measurements: vertices, triangles, bounds and size, closed surface, volume, and the triangles and bounds of each part. A document with mistakes returns `valid: false` and ALL its issues. |
 | `model.select {path, node, faces? | edges?}` | Tries a face or edge selection chosen by meaning on the mesh a node receives and reports how many matched, their area or length, bounds and parts, with a teaching warning when nothing matched. |
+| `tree.create {path, preset, seed?, height?, impostor?, overwrite?, dryRun?}` | A tree, palm, bush, dead tree or grass tuft: document with knobs, textures, LOD and trunk collider, baked (see "Trees"). |
 | `model.create {path, nodes?, materials?, knobs?, uv?, texturing?, vertexColors?, output?, doc?, overwrite?, bake?}` | Writes a document (default: one box), gives the nodes ids, bakes it. |
 | `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?}` | Draws the model from 1, 2, 4, 8 or 16 compass directions into a sprite sheet (a sheet per variant of its knobs, every clip of a glTF) for 2D, top-down and isometric games (docs/assets/ASSETS_BAKE_DIRECTIONS.md). |
+| `rock.cliff {scene, path, spline \| terrain, edge?, inset?, height?, depth?, step?, seed?, strata?, entity?, collider?, voxelSize?, bake?, place?, dryRun?, overwrite?}` | Writes a `cliff` model (a wall of rock with strata and noise) along a `Spline` of the scene or the edge of a `Terrain3D`, bakes it with its LOD1 and places an entity with a mesh collider (`place: false` returns `position` only). See [Modeling: shapes](modeling/MODELING_SHAPES.md#cliffs). |
+| `rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` | Writes `count` rocks of each kind (`boulder`, `stone`, `gravel`: `sdf` kits with noise and `strata`, knobs drawn from `seed` like `model.variants`), bakes each `.glb` with its `.lod1.glb` and returns `meshes: [{mesh, weight}]` for a `ScatterRule`. See [Modeling: shapes](modeling/MODELING_SHAPES.md#rocks-and-rock-sets). |
 | `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
 | `model.uv {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Gives the model UVs: merges `set` into the document's `uv` section (or replaces or clears it), checks the whole document, bakes the `.glb` again and returns the measurements and the layout picture. With neither `set` nor `clear` it only measures. See "UVs". |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |

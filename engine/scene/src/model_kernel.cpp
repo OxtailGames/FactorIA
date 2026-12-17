@@ -19,6 +19,13 @@ void ModelMesh::append(const ModelMesh& o) {
         else
             colors.insert(colors.end(), o.colors.begin(), o.colors.end());
     }
+    if (!windData.empty() || !o.windData.empty()) {
+        windData.resize(positions.size(), Vec4{0, 0, 0, 0});
+        if (o.windData.empty())
+            windData.resize(windData.size() + o.positions.size(), Vec4{0, 0, 0, 0});
+        else
+            windData.insert(windData.end(), o.windData.begin(), o.windData.end());
+    }
     positions.insert(positions.end(), o.positions.begin(), o.positions.end());
     normals.insert(normals.end(), o.normals.begin(), o.normals.end());
     uvs.insert(uvs.end(), o.uvs.begin(), o.uvs.end());

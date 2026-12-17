@@ -18,6 +18,7 @@
 #include "fa/scene/component_features.h"
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/particles.h"
+#include "fa/scene/shells.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
@@ -796,6 +797,8 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         // A Water is a Mesh3D component and a Buoyancy a Physics3D one: the small player has neither (and not their checks).
         if (feature_on(player_features(), Feature::Mesh3D))
             if (const Water* wa = world_.get<Water>(e)) world_problems("Water", water_problems(*wa));
+        if (feature_on(player_features(), Feature::Mesh3D))
+            if (const Shells* sh = world_.get<Shells>(e)) world_problems("Shells", shells_problems(*sh));
         if (feature_on(player_features(), Feature::Physics3D))
             if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))

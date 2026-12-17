@@ -94,6 +94,7 @@ Draws a textured (or solid color) quad. Use `region` to pick a frame from a spri
 | `materialParams` | json | `{}` | Per-entity overrides of the material's params and textures, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. Same meaning as MeshRenderer.materialParams. Entities that share the same material and the same params are still drawn in one batch. A param the material declares with "instanced": true is sent with each quad, so entities that differ only in it stay in one batch; any other param that differs draws in a separate batch.  (since 0.32.0) |
 | `instances` | int | `0` | 0 (default) = the sprite draws its one quad. N > 0 = ONE draw of N quads (GPU particles, 2D crowds), whose data the material reads from compute buffers (the sprite material declares "buffers", and materialParams gives the id of a compute buffer for each: {"particles": 3}; docs/shaders/SHADERS_COMPUTE.md, "Sprites from a compute buffer"). The sprite's own quad (its Transform, size, pivot, texture, region and colour) is the template every instance starts from: the material's vertex() gets the instance number as fa_instance_index (0..N-1) (fragment() gets it too) and moves the corners of the quad to where that instance is (QuadVertex.world_pos, uv, color). Every buffer the material reads must hold at least N elements (otherwise the sprite is not drawn and the log says why), and N is at most 16777216: size the buffers for it. The instances are one item of the sprite's layer, drawn on top of the sprites below it and under those above, and never batched with other sprites. A sprite with instances ignores meshColumns, slice, SpriteSkin and a Parallax repeat (it is its one plain quad). Needs a sprite material with buffers, on Metal, D3D11 or OpenGL 4.3 (not GLES3, WebGL2 or macOS OpenGL); with another material, or none, instances > 0 draws nothing and logs why. Range 0..16777216. (since 0.32.0) |
 | `reactive` | float | `-1.0` | -1..1: how much the temporal antialiasing and the temporal upscaler (PostProcess.temporalAAEnabled, render.upscaler "temporal") trust this sprite over their history, for a sprite that changes faster than its motion shows: a glowing or fading overlay, a world-space HUD element, a flash. Above 0 the sprite writes this value, times its alpha, into the reactive mask (PostProcess.temporalAAReactiveScale scales it) instead of its motion vector, so the resolve uses the current frame there. 0 = never reactive, an Additive sprite too (it then writes neither the mask nor a vector: it is resolved like the rest of the picture and may leave a trail). Any negative value (the default, -1) leaves it to the blend mode: an Additive sprite counts as 1 (a glow has no velocity and would leave a trail), any other writes its motion vector. A sprite with a material of its own is marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. Nothing changes without a temporal effect. Range -1.0..1.0. (since 0.36.0) |
+| `cutBudget` | int | `0` | 0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up to N vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or two-pixel margin for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle sprite: less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits most sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's file (a .ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first frame that draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, a `material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no texture or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent pixel to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds and picking still use the quad. Range 0..256. (since 0.67.0) |
 
 ### SpriteFx
 
@@ -597,6 +598,9 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `hairSecondaryColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0. (since 0.48.0) |
 | `hairWrap` | float | `0.3` | How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0. Range 0.0..1.0. (since 0.48.0) |
 | `hairFlowMap` | bool | `false` | true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0. (since 0.48.0) |
+| `leafTransmission` | float | `0.0` | Light through leaves, 0..1: how much of the sun and of the local lights behind a two-sided leaf shows on the side the camera sees (foliage, grass, petals; use it on a doubleSided material). The light is tinted by the albedo and leafTransmissionColor, fades with leafBacklightFalloff when the camera looks away from the light, and is shadowed like the light itself. 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaLeaf, or `leaf` in a model document's material) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaLeaf keeps its transmission when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Costs nothing on a mesh that has none; the graphics preset's vegetationQuality turns it off below `full`. Not shown by the path tracer or the ray tracing kernels; a "custom" lighting draws none of it. Range 0.0..1.0. (since 0.67.0) |
+| `leafTransmissionColor` | color | `[1.0,1.0,1.0,1.0]` | Tint of the light that passes through the leaf (a yellow green gives the glow of a sunlit leaf), multiplied by the albedo. White (default) leaves the model's own value; the albedo alone tints the light then. Has an effect only when leafTransmission is above 0. (since 0.67.0) |
+| `leafBacklightFalloff` | float | `2.0` | How fast the glow of the transmitted light dies off, 0..16, when the camera does not look straight toward the light: the exponent of the cosine between the view ray and the light direction. 0 glows from every angle, 2 (default; it also leaves the model's own value) a soft glow, 8 a tight one around the light. Has an effect only when leafTransmission is above 0. Range 0.0..16.0. (since 0.67.0) |
 | `specular` | float | `1.0` | Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own. Range 0.0..1.0. (since 0.33.0) |
 | `ior` | float | `1.5` | Index of refraction, 1..3 (glTF KHR_materials_ior): 1.5 is glass and plastic, 1.33 water, 2.4 diamond. It sets the reflectance of a non-metal at normal incidence, ((ior - 1) / (ior + 1))^2 (1.5 = 4%). Another value replaces the model's own. Range 1.0..3.0. (since 0.33.0) |
 | `transmission` | float | `0.0` | How much light 0..1 passes through the surface instead of reflecting, as glass does (glTF KHR_materials_transmission). 0 = opaque. The mesh is drawn after the opaque ones (like a blended mesh) and shows the opaque picture behind it, refracted and blurred by roughness (docs/rendering/RENDERING_TRANSMISSION.md). Range 0.0..1.0. (since 0.33.0) |
@@ -609,6 +613,12 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `receiveDecals` | bool | `true` | true (default): the Decal components whose box reaches this mesh paint it. false: decals skip it (a character that must stay clean, a mesh drawn by a custom shader that does not call fa_apply_decals). Drawn since M73.5b. (since 0.33.0) |
 | `decalLayer` | int | `0` | 0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b. Range 0..15. (since 0.33.0) |
 | `weatherResponse` | float | `1.0` | 0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow white on the faces that look up (snowCover; snow covers the wet); this field scales both, so 0.5 is half as wet and snowy and 0 turns the look off: use 0 for an indoor prop, water, glass or a mesh whose colours must not change. An unlit mesh never changes (it draws its colour as it is), and a material in `full` mode draws its own look (read fa_weather). A material with a surface() and the engine's own lighting gets the change after surface() runs; with a custom lighting() it sees the changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light and the reflections. With no Weather in the scene nothing changes. Drawn since M109. Range 0.0..1.0. (since 0.64.0) |
+| `windStrength` | float | `0.0` | Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, morphed or lightmapped mesh, one with a material of its own or alphaMode "clip", and the path tracer and ray tracing, stay still. docs/OUTDOORS.md, "Wind". Range 0.0..10.0. (since 0.67.0) |
+| `windFrequency` | float | `0.5` | Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and the leaves about 7 times faster. Default 0.5. 0 holds the plant still. Range 0.0..20.0. (since 0.67.0) |
+| `sceneWind` | float | `1.0` | Plants (M111.2b): how much the scene's wind (SceneSettings.wind, with its gusts, read at the plant's own place) moves a mesh with the wind channel, 0..4. 1 (default) = the top leans 0.04 m for every m/s of wind (at most 3 m) and the branches and leaves follow it; 0 = the plant ignores the scene's wind. With no wind in the scene and windStrength 0 nothing moves. Range 0.0..4.0. (since 0.67.0) |
+| `branchWind` | float | `1.0` | Plants (M111.2b): how much the branches swing, 0..4 times the default (1): a swing of about a third of the plant's own movement, weighted by the branch weight of each vertex and shifted by its phase. Drawn only with vegetationQuality full. Range 0.0..4.0. (since 0.67.0) |
+| `leafWind` | float | `1.0` | Plants (M111.2b): how much the leaves flutter, 0..4 times the default (1): a small fast shake of 2 cm plus a tenth of the plant's own movement, weighted by the leaf weight of each vertex. There is no flutter while nothing moves the plant. Drawn only with vegetationQuality full. Range 0.0..4.0. (since 0.67.0) |
+| `windStiffness` | float | `0.0` | Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU. Range 0.0..1.0. (since 0.67.0) |
 | `lodMode` | enum: distance \| screenSize | `"distance"` | What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between the camera and the entity's origin, as every scene made before M75 has it. screenSize: the diameter of the mesh's world-space bounding sphere divided by the height of the view at that distance (2 * d * tan(fovY / 2) in perspective, 2 * orthoSize in orthographic): 1 = as tall as the screen, 0.1 = a tenth of it. A fraction, so a threshold means the same at every resolution; it does change with the field of view, the zoom and the size of the object. The distance d is the one to the entity's origin; the sphere's diameter is the diagonal of the mesh's box (the full-detail mesh) times the entity's largest scale. Drawn by the 3D renderer. (since 0.35.0) |
 | `lodCrossFade` | float | `0.0` | Seconds a switch between two LODs (and to the impostor) fades over, as a dithered cross-fade, so the change does not pop. 0 (default) = a hard switch. 0..5. During the fade both levels are drawn, each on a complementary screen-space dither (two draws of the entity; renderStats.lodCrossFades counts them), so a mesh fades by dissolving, with no blending and no sorting. A mesh switches at once, with no fade, when its material is a full shader, a custom material that is not alphaMode "clip" (only the engine's own program and a clip material have the dither), or when it has subsurface scattering. The shadow passes draw the new level only. An entity that is fading is drawn on its own, outside the instanced batch of its mesh. The fade lasts lodCrossFade seconds of the frame delta and is never part of the simulation; going back to the first level during a fade turns it round where it stands. `renderer.supports` lodCrossFade is true on every backend. Range 0.0..5.0. (since 0.35.0) |
 | `impostor` | asset (any) | `""` | Project-relative path of a baked impostor (a *.impostor.json that `model.bake_impostor` writes next to its atlas): a ring of pictures of the model that a camera-facing quad shows from impostorDistance on, for trees and other things that are far away. "" (default) = none. A missing or invalid file warns once and the last LOD keeps drawing. See docs/BIG_WORLDS_LOD.md, "Impostors". (since 0.35.0) |
@@ -1913,6 +1923,29 @@ An opening between two OcclusionArea rooms (M75.2; a door, a window, an archway)
 | `areaB` | int | `0` | The OcclusionArea.areaId on the entity's +Z side; 0 (default) = outside every area. A portal with areaA equal to areaB does nothing. Range 0..65535. |
 | `open` | bool | `true` | true (default) = the portal lets the view through. false = shut (a closed door): the areas behind it are hidden. A script opens and closes it at run time. |
 
+### Shells
+
+Since 0.67.0.
+
+Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. The strands are a procedural pattern over the mesh's UVs (`density`, `thickness`, `noise`), coloured from `rootColor` to `tipColor`, pulled by `gravity` and `curl`, and moved by the wind. Fewer layers are drawn with distance (`lodDistance`, `fadeEnd`), and the layers are skipped past `fadeEnd`: only the entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the distance. For a mesh with a MeshRenderer on the same entity: a static mesh, or a skinned one, whose layers follow the bones of its Animator (a mesh that blends morph targets gets no layers yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep `layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers do not cast shadows unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, "Shells".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `layers` | int | `16` | How many shell copies of the mesh are drawn up to lodDistance, 2..64. More layers make a smoother, denser coat and cost more (each is a full draw of the mesh). Default 16. Range 2..64. |
+| `height` | float | `0.05` | Metres from the surface to the tip of the longest strand, 0.001..2: the layers are spread evenly over this height along the surface normal, in world metres whatever the entity's scale. Default 0.05. Range 0.001..2.0. |
+| `density` | float | `120.0` | Strands per UV unit along each side of the mesh's UV square (so density 100 on a mesh whose UVs cover 0..1 once is 100 x 100 strands); a mesh whose UVs repeat or are small shows more or fewer strands per metre. 1..4000. Past about 8 strands per screen pixel the pattern turns to noise: lower it or give the mesh larger UVs. Default 120. Range 1.0..4000.0. |
+| `thickness` | float | `0.6` | The width of a strand at its root as a share of its cell, 0.05..1: strands taper to a point at their tips. Thin strands look like hair, 1 fills the layer like moss. Default 0.6. Range 0.05..1.0. |
+| `rootColor` | color | `[0.16,0.1,0.06,1.0]` | Colour of the strands at the surface (the alpha is not used). The roots are also shaded darker, as the light does not reach them. Default a dark brown. |
+| `tipColor` | color | `[0.58,0.45,0.3,1.0]` | Colour of the strands at their tips; each strand also varies a little around the blend. Default a light brown. |
+| `noise` | int | `1` | Seed of the strand pattern (which cell has which strand, its length, its slight offset and shade): the same seed on the same mesh always gives the same coat. Default 1. |
+| `gravity` | vec3 | `[0.0,-0.02,0.0]` | World-space metres the strand tips are pulled by, [x, y, z], -10..10: the top layer moves by the whole vector, the layers below by the square of their share of the height, so the strands bend and the roots stay put. [0, -0.02, 0] (default) droops slightly; [0, 0, 0] stands straight. Range -10.0..10.0. |
+| `curl` | float | `0.0` | 0..1: how far the strands wave sideways along the surface (a wave around the strand's height, in phase with its place), as a share of `height`. 0 (default) = straight. Range 0.0..1.0. |
+| `lodDistance` | float | `12.0` | Metres from the camera up to which every layer is drawn, 0..100000; from there to fadeEnd the number of layers falls linearly (never below 2). The height of the coat does not change, the layers just get further apart. Default 12. Range 0.0..100000.0. |
+| `fadeEnd` | float | `30.0` | Metres from the camera beyond which no layer is drawn, 0..100000; above lodDistance (an error otherwise). Default 30. Range 0.0..100000.0. |
+| `castShadows` | bool | `false` | Whether the layers cast shadows (each into every shadow map: expensive, and the cut-out strands make a noisy shadow). false (default): the fur darkens toward its roots instead, and the entity's own mesh keeps the MeshRenderer.castShadows it has. |
+| `windStrength` | float | `0.0` | Metres the tips sway in a breeze of the component's own, 0..2, with a phase that follows the surface so neighbouring strands move together; the roots stay put. 0 (default) = no sway of its own. Range 0.0..2.0. |
+| `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, with its gusts: the same noise as the plants) leans the strands, 0..4: at 1 (default) the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of `height`), along the wind's horizontal direction, the roots staying put; the graphics preset's vegetationQuality full adds a swing across it and a small flutter of the tips, cheap only the lean, off draws no layers. It adds to windStrength. 0 = ignores the wind. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. |
+
 ## World
 
 ### StreamingAnchor
@@ -1981,6 +2014,14 @@ Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU insta
 | `windStrength` | float | `0.0` | Metres the top of an instance sways in the wind, 0..10; the base stays put (the mesh is sheared in its height, so a flat mesh sways its top edge). The phase depends on the instance position. 0 (default) = no wind. Range 0.0..10.0. |
 | `windFrequency` | float | `0.5` | Swings per second of the wind sway, 0..20. Default 0.5. Range 0.0..20.0. |
 | `sceneWind` | float | `1.0` | How much the scene's wind (SceneSettings.wind, with its gusts) bends the instances, 0..4. 1 (default) = the top of an instance leans 0.04 m for every m/s of wind at its place (at most 3 m), along the wind's horizontal direction, and flutters by a third of that at windFrequency swings per second; it adds to windStrength. 0 = the foliage ignores the wind. With no wind in the scene nothing changes. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. (since 0.64.0) |
+| `branchWind` | float | `1.0` | How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "Wind". Range 0.0..4.0. (since 0.67.0) |
+| `leafWind` | float | `1.0` | How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The graphics preset's vegetationQuality draws it only at full. Range 0.0..4.0. (since 0.67.0) |
+| `windStiffness` | float | `0.0` | 0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. Applies to both the shear of a mesh without the wind channel and the three levels of one with it. Range 0.0..1.0. (since 0.67.0) |
+| `windMask` | asset (any) | `""` | Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (since 0.67.0) |
+| `pushRadius` | float | `0.0` | Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside". Range 0.0..20.0. (since 0.67.0) |
+| `pushStrength` | float | `0.5` | How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0. Range 0.0..2.0. (since 0.67.0) |
+| `pushTag` | string | `""` | The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D. (since 0.67.0) |
+| `impostorDistance` | float | `0.0` | Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors". Range 0.0..100000.0. (since 0.67.0) |
 | `lodDistance` | float | `40.0` | Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40. Range 0.1..100000.0. |
 | `fadeStart` | float | `80.0` | Metres from the camera where instances start to fade out (a dithered fade in 8 steps), 0..100000. Default 80. Range 0.0..100000.0. |
 | `fadeEnd` | float | `100.0` | Metres from the camera beyond which instances are not drawn at all; above fadeStart. 0..100000. Default 100. Range 0.0..100000.0. |
@@ -2079,7 +2120,7 @@ Dresses this entity from a character kit (a *.kit.json: slots such as body, hair
 
 Since 0.64.0.
 
-Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/OUTDOORS.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
+Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -2314,7 +2355,7 @@ The weather of the scene (docs/OUTDOORS.md, "Weather"): blends weather STATES (t
 | `ambienceBus` | string | `"sfx"` | The audio bus the beds and the thunder play on: "sfx" (default), "music", "ui" or a bus of the project (factoria.json "audio.buses"; declare an "ambience" bus there to route and duck the weather on its own). The engine has no bus of its own for it. |
 | `ambienceClips` | json | `{}` | Object {stateName: clip}: the bed of a state, which wins over the `ambience` of its document and gives the built-in states a sound, e.g. {"rain": "audio/rain.ogg", "storm": {"clip": "audio/storm.ogg", "volume": 0.8}, "snow": false}. A value of false (or null, or "") turns the bed of that state off. The clip loops, at its volume times the strength of the rain or wind of the state. Default {}. |
 | `thunder` | json | `[]` | List of clip paths played on a lightning flash, e.g. ["audio/thunder1.ogg", "audio/thunder2.ogg"] (at most 16). Not empty: it replaces the `thunder` list of the state's document. The clip is picked and the delay (up to 6 seconds, the farther the strike the later and quieter) is derived from the Weather's seeded lightning stream, so a seed gives the same storm every run. Default [] (the document's list). |
-| `precipitationParticles` | bool | `true` | true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. Docs/OUTDOORS.md, "Precipitation". |
+| `precipitationParticles` | bool | `true` | true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation". |
 | `precipitationLooks` | json | `{}` | Object {kind: prefab}: your own particles for what falls, e.g. {"rain": "prefabs/rain.prefab.json", "snow": "prefabs/snow.prefab.json"}. The kinds are rain, snow and dust; the prefab is an entity with a ParticleEmitter (its first one is used). Its look (texture, colours, sizes, lifetime, gravity, drag, turbulence, material, trails...) is kept and `rate` is the rate at precipitation 1; the engine decides where the drops are born (a box around the camera), that they live in world space, that they follow the scene's wind and that at most 4000 live. A kind with no entry, or a prefab that cannot be read (warned once), uses the built-in look. Read once per path. Default {}. |
 | `wetnessRise` | float | `0.1` | How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from dry to wet). Default 0.1. Range 0.0..10.0. |
 | `wetnessFall` | float | `0.01` | How fast wetness dries after the rain stops, per second (0.01: a hundred seconds). Default 0.01. Range 0.0..10.0. |
@@ -4103,7 +4144,7 @@ Like assets.generate_image, but the picture is a grid of `frames` animation fram
 
 Since 0.4.0.
 
-Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
+Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
 
 Capabilities: read, writeProject
 
@@ -4118,6 +4159,12 @@ Paints a procedural texture at `path` (under assets/, ending in .png) with no AI
 - fabric: woven cloth (plain weave): threads that go over and under, slubs and uneven tone (default colours #c4b490 thread, #6b5c3e shadows).
 - linen: linen or bookcloth: a fine, even, low-contrast weave (finer and quieter than fabric) (default colours #d9cfb6 thread, #a99d82 shadows).
 - stone: flagstone: blocks with joints, grain, cracks and speckles (default colours #9a968e stone, #4a4640 joints and cracks).
+- bark: tree bark: wandering vertical ridges with deep furrows, cracks and mottling (default colours #8a6a4a ridges, #2b1d12 furrows).
+- leaf: one leaf (tip at the top, a short stem at the bottom) with a midrib and side veins, transparent outside the blade; for a card, never repeats (default colours #4f8a3a leaf, #1f4a1c shade).
+- grass: a tuft of grass blades fanning out from the bottom middle, transparent around them; never repeats (default colours #7fae45 tips, #2d5a1e base).
+- moss: moss: soft clumps in different greens with a fine fuzz and dark pockets (default colours #6f9a3a moss, #263d14 pockets).
+- pebbles: gravel: rounded stones of different tones packed close, with dark gaps (default colours #b3aa9a stones, #2f2b26 gaps).
+- strata: layered rock: horizontal bands with their own tones, a fine seam between layers and grain (default colours #b8a58a light layers, #5a4a3a dark layers).
 - value: value noise (smooth blobs) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - fbm: fractal noise (clouds; `roughness` adds octaves) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - cellular: cellular (Worley) noise: distance to the nearest point, from `color` (at a point) to `accent` (default colours #202020 to #f2f2f2).
@@ -4129,7 +4176,7 @@ Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"hei
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Where to write the PNG, project-relative, under assets/ and ending in .png, e.g. "assets/textures/paper.png". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
+| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","bark","leaf","grass","moss","pebbles","strata","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
 | `width` | integer | no | Width in pixels (up to 2048; tile it for larger areas). Default 512. |
 | `height` | integer | no | Height in pixels. Default: the width (512 when neither is given). |
 | `seed` | integer | no | Chooses the take: the same arguments always give the same file; change it for another sample of the material. Default 0. |
@@ -6492,6 +6539,45 @@ A Foliage with no file, or a file with nothing in the region, changes nothing (n
 | `entity` | string | yes | Entity id of the Foliage. |
 | `region` | array | no | [minX, minZ, maxX, maxZ] in world metres; omit for all. |
 
+### `foliage.cut_cards` (modifies state)
+
+Since 0.67.0.
+
+Replace the quads of the foliage cards of a .glb by a mesh cut to the picture's alpha.
+
+Capabilities: read, state, writeProject
+
+Rewrites the quads of the foliage cards of the .glb `path` as polygons of at most `budget` vertices (4..256) that cover every texel with alpha >= `alpha` (0..1), so no visible texel is lost. `strips` cuts a tall plant in bands; `dryRun` only reports; a *.model.json is not changed (it answers `cut: {budget, alpha}`). Reports the texels saved per card and in total. Example: foliage.cut_cards {"path":"assets/models/fern.glb","budget":12}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Cards cut to the picture".
+
+A card is two triangles that share an edge and make a flat quad, whose material has a base color texture, draws its alpha (alphaMode clip or blend) and whose uvs are an axis-aligned rectangle inside 0..1. `alpha` omitted: the material's alphaCutoff for clip, 0.05 for blend. The polygon has uvs = positions; the new vertices take position, normal and color from the quad. `strips` makes 2 to 8 bands (about one per card width of height, never fewer than 2, fewer when the budget has no room), each with its own polygon and a share of the budget. Other triangles, other materials and cards that do not fit (bent, rotated uvs, tiled, no visible texel) are copied as they are and listed in `skipped` with the reason. The file is rewritten in place (like model.import_clean: skins, animations, morph targets and the node hierarchy are not kept, so cut a static model); a .glb with embedded images is refused. savedTexels = the card's rectangle in texels minus the polygon's area. Result: {path, kind, dryRun, written, cardsCut, cards: [{submesh, material, texture, texels, alphaMin, strips, polygons, vertices, triangles, quadTexels, polygonTexels, savedTexels}], quadTexels, polygonTexels, savedTexels, trianglesBefore, trianglesAfter, skipped, warnings}. There is no backup: keep the source in version control. A card with no visible texel and a texture the project cannot read are left as they are.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A .glb with foliage cards (rewritten in place), or a *.model.json (not changed). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `budget` | integer | no | Most vertices of one card (4 = the quad). Default 16. |
+| `alpha` | number | no | A texel with alpha >= this is visible and stays inside the polygon. Omitted: the material's alphaCutoff (clip) or 0.05 (blend). |
+| `strips` | boolean | no | Cut a tall card in 2 to 8 bands (about one per card width of height), each with its own polygon. Default false. |
+| `dryRun` | boolean | no | Only report the cards and the texels saved: nothing is written. Default false. |
+
+### `foliage.pack_atlas` (modifies state)
+
+Since 0.67.0.
+
+Pack the leaf and grass textures of the scene's Foliage species into one atlas and report the draw calls saved.
+
+Capabilities: read, state, writeProject
+
+Reads every Foliage entity of the scene (its `meshes` and their LOD 1 files, materials and base textures) and packs the textures with alpha clip or blend, or `leaf`/`grass` in the name, into ONE picture, `assets/atlases/<scene>_foliage.png`, with `padding` pixels of edge repeated around each against mip bleeding. A texture that repeats is refused and named in `rejected`. A model baked from a `*.model.json` is edited (material `texture` and `textureRect`) and baked again; an imported .glb is only reported. Draw calls are counted from the meshes (mesh, LOD level, material batches), not from a frame. `dryRun` writes nothing. Result: {atlas, size, entries: [{texture, rect}], rejected, models, drawCallsBefore, drawCallsAfter, saved, dryRun, written, note?}. Details: docs/BIG_WORLDS_TERRAIN.md, "Foliage atlas". Example: foliage.pack_atlas {"dryRun":true}
+
+A model with a document: its `materials.<name>.texture` becomes the atlas and `textureRect` ([x, y, w, h] as fractions of the picture) the part it uses; model.bake maps the uvs into it, in the .glb and its LOD files. Writes the atlas PNG, the model documents (`materials.<name>.texture` and `textureRect`) and, through model.bake, their .glb and LOD files. A document whose bake fails is put back as it was and the command stops with the error (documents done before it stay done). A model with its own `texturing` section, a triplanar material, a texture given by a knob, or a .glb with no document is not changed. Edits no scene field: Foliage.meshes keep their paths, the renderer reloads the changed files. Run `dryRun` first.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | no | Project-relative .png to write. Default assets/atlases/<scene file name>_foliage.png. Replaced if it exists. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `maxSize` | integer | no | Largest side of the atlas page in pixels (2048 is what every phone samples, 4096 what desktops do). Pictures that do not fit are an error. Default 2048. |
+| `padding` | integer | no | Pixels of each picture's own edge repeated around it, against mipmap bleeding. 8 keeps the first three mip levels clean. Default 8. |
+| `dryRun` | boolean | no | Only report the entries, the models that would change and the draw calls: no atlas, document or model is written. Default false. |
+
 ### `foliage.paint` (modifies state)
 
 Since 0.35.0.
@@ -6516,6 +6602,28 @@ A stroke never puts two instances closer than half the average gap of `density` 
 | `mesh` | string | no | Limit the brush to this mesh of Foliage.meshes. |
 | `seed` | integer | no | Seed of the draw (default: the rule's seed). The same arguments always give the same instances. |
 | `continueStroke` | boolean | no | Add this call to the Foliage's newest undo step instead of making a new one: a stroke sent in pieces is still ONE undo step. The newest step must be a foliage.paint and nothing may have been undone since; otherwise an error (foliage.scatter and foliage.clear refuse it). The first piece is sent without it. Default false. |
+
+### `foliage.paint_wind` (modifies state)
+
+Since 0.67.0.
+
+Paint where the wind blows on a Foliage: a low resolution mask the plants' sway is multiplied by.
+
+Capabilities: read, state, writeProject
+
+Paints a circle (`center` [x, z] in world metres, or `points` for a stroke) of `radius` metres into the wind mask of the Foliage `entity`, a greyscale PNG with one pixel per 2 m of the entity's local x/z plane (Foliage.windMask; written next to the instances file when empty). mode `set` gives the cells `strength` (0 = still air, 1 = the full wind), `add` adds it (up to 1), `clear` puts them back to the full wind. The renderer multiplies the wind of each instance (windStrength, sceneWind, the branches and the leaves) by the cell it stands in. `dryRun` only reports. Example: foliage.paint_wind {"entity":"forest","center":[10,20],"radius":8,"strength":0}. Docs: docs/BIG_WORLDS_TERRAIN.md, "Foliage commands".
+
+A cell is painted when its centre is inside the circle. The picture grows about the entity's origin to hold the brush (each side at most 1024 pixels, 2048 m); ground outside it has the full wind, so a new picture starts at 1 everywhere. There is no undo: the file is a plain PNG, keep it in version control. Same calls, same bytes. Result: {entity, file, mode, dryRun, cellMetres, width, height, cellsChanged, written, bytes}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity with the Foliage component. |
+| `center` | array | no | World metres [x, z]. Give center or points, not both. |
+| `points` | array | no | Several stamps as world metres [[x, z], ...], at most 512. |
+| `radius` | number | yes | Brush radius in metres. |
+| `strength` | number | no | The wind the cells get (set) or gain (add): 0 = still air, 1 = the full wind. Not needed for clear. |
+| `mode` | string ["set","add","clear"] | no | set, add or clear. Default "set". |
+| `dryRun` | boolean | no | Only report the cells that would change: nothing is written. Default false. |
 
 ### `foliage.redo` (modifies state)
 
@@ -6573,7 +6681,7 @@ The prints the Footprints components of the scene have made: the live marks of e
 
 Capabilities: read
 
-Lists, for every entity with Footprints (or only `entity`), the live marks that the engine made for it (docs/OUTDOORS.md, "Footprints"): position in world units, whether it is a snow or a mud print, its age in seconds and its opacity now. Result: {weather, ground, count, total, entities:[{entity, ground, reason, count, marks:[{x, y, z, kind, age, opacity}]}]}. Every entity with Footprints is listed, with count 0 when it has no marks. `weather` is false when no Weather drives the world (then there are no marks); `ground` is "snow", "mud" or "dry": what the ground is now for the Weather's snowCover and wetness against the thresholds (minSnow, minWetness) of that entity (the top-level one is the first entity listed). `reason` says why the entity leaves nothing now: "no Weather", "disabled", "no step has run yet", "dry ground" or "no ground" (the last ray found none); null when nothing stops it. `total` counts every mark of the world (cap 256). Read-only. Example: footprints.list {"entity": "hero"}
+Lists, for every entity with Footprints (or only `entity`), the live marks that the engine made for it (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"): position in world units, whether it is a snow or a mud print, its age in seconds and its opacity now. Result: {weather, ground, count, total, entities:[{entity, ground, reason, count, marks:[{x, y, z, kind, age, opacity}]}]}. Every entity with Footprints is listed, with count 0 when it has no marks. `weather` is false when no Weather drives the world (then there are no marks); `ground` is "snow", "mud" or "dry": what the ground is now for the Weather's snowCover and wetness against the thresholds (minSnow, minWetness) of that entity (the top-level one is the first entity listed). `reason` says why the entity leaves nothing now: "no Weather", "disabled", "no step has run yet", "dry ground" or "no ground" (the last ray found none); null when nothing stops it. `total` counts every mark of the world (cap 256). Read-only. Example: footprints.list {"entity": "hero"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8761,7 +8869,7 @@ Capabilities: read, state, writeProject
 
 Draws `model` (a .glb or .gltf, or a .model.json: its baked .glb) from views x views directions with a CPU rasterizer (orthographic, no GPU) and writes, next to the model, `<name>.impostor.json` (the atlas data), `<name>.impostor.png` (colour with alpha) and `<name>.impostor.normal.png` (model-space normals, so the quad is lit like the model). `resolution` is the side of the whole atlas in pixels (default 1024, at most 4096). Then set MeshRenderer.impostor and impostorDistance: the renderer draws the card from there on (docs/BIG_WORLDS_LOD.md, "Impostors"). Example: model.bake_impostor {"model":"assets/models/tree.glb","views":8,"mode":"hemiOctahedral"}.
 
-Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, radius, triangles, applied?, warnings?}.
+Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). `cutBudget` (default 8, 0 or 4 to 32) writes, for every frame, the convex polygon of its visible pixels (alpha >= 0.5) with at most that many vertices; the renderer then draws every card as one polygon around the model's silhouettes instead of a whole quad, so it shades fewer transparent pixels (the picture is the same; a card seen with roll, mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws the quad). 0 writes none. Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, cutBudget, radius, triangles, applied?, warnings?}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8769,6 +8877,7 @@ Frames cover a sphere around the model, so one frame size fits every direction. 
 | `views` | integer | no | Frames per side of the atlas: views x views directions. Default 8. |
 | `resolution` | integer | no | Pixels of the whole atlas side; one frame is resolution / views (at least 8). Default 1024. |
 | `mode` | string ["octahedral","hemiOctahedral"] | no | octahedral: every direction. hemiOctahedral: only from above (y >= 0), twice the resolution. Default "octahedral". |
+| `cutBudget` | integer | no | Vertices of the polygon each frame's silhouette is cut to (0 = none, the card is a whole quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer transparent pixels shaded, the same picture. Default 8. |
 | `apply` | boolean | no | Set MeshRenderer.impostor of the loaded scene's entities that draw the model (not saved). Default false. |
 | `overwrite` | boolean | no | Replace files at the output paths that no earlier bake of this command wrote. Default false. |
 
@@ -11543,6 +11652,64 @@ rig2d.create builds a Bone2D tree from named parts by fitting one of these templ
 |---|---|---|---|
 | `template` | string | no | humanoid_side, humanoid_front, quadruped, bird or chain. Leave out for the catalog. |
 
+### `rock.cliff` (modifies state)
+
+Since 0.67.0.
+
+Make a cliff (a wall of layered rock) along a Spline of a scene or the edge of a terrain: write and bake the model, place the entity.
+
+Capabilities: read, writeProject
+
+Samples a line, writes `path` (a *.model.json with one `cliff` node: `height` above the line, `depth` thick, rock noise and `strata` of hard and soft layers with their own colours) with a LOD1, bakes it to a .glb and adds an entity with a MeshRenderer and a static mesh collider to `scene`. The line is the curve of the Spline of the entity `spline` (in world space, so its Transform counts), or an `edge` of the Terrain3D of the entity `terrain` (north is -z, east +x; `all` goes round the four sides) at the height of the ground, `inset` metres in from the edge. The points of the document are relative to the first one, where the entity stands. At most 64 points: the `step` grows to fit, and a warning says so. Example: {"scene":"scenes/main.scene.json","path":"assets/models/ridge.model.json","spline":"ridge","height":12,"depth":4}
+
+`height` (0.5 to 200, default 8) and `depth` (0.5 to 100, default 3) are in metres. `step` (default 4): metres between points. `seed`: the noise pattern (default 1). `strata`: false leaves the rock plain. `entity`: the name of the new entity (default "cliff"; a number is added when it exists). `collider`: false leaves out the mesh collider. `voxelSize`: left out, a size is chosen so the wall fits the sdf mesher's limits. `bake`: false only writes the document. `place`: false writes the model but leaves the scene alone; the result then carries `position` and `components` for scene.spawn. `dryRun`: evaluates and writes nothing. `overwrite`: replaces the document. To tune the cliff afterwards edit the document (`cliff` fields: docs/modeling/MODELING_SHAPES.md, "Cliffs"). The scene is written last, so a failed bake leaves the scene untouched; the document stays written, and the next run needs `overwrite`: true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | yes | The scene file, project-relative, ending in .scene.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `spline` | string | no | The id or name of an entity with a 3D Spline: the cliff follows its curve. |
+| `terrain` | string | no | The id or name of an entity with a Terrain3D: the cliff follows its edge. |
+| `edge` | string ["north","east","south","west","all"] | no | Which edge of the terrain (default all). |
+| `inset` | number | no | Metres in from the terrain's edge (default half the depth). |
+| `height` | number | no | How far the wall rises above the line, metres (default 8). |
+| `depth` | number | no | Thickness of the wall, metres (default 3). |
+| `step` | number | no | Metres between the points of the line (default 4). |
+| `seed` | integer | no | The noise pattern (default 1). |
+| `strata` | boolean | no | Layers of hard and soft rock (default true). |
+| `entity` | string | no | The name of the new entity (default cliff). |
+| `collider` | boolean | no | A static mesh collider on the entity (default true). |
+| `voxelSize` | number | no | Sampling cell, metres. Left out: chosen to fit the mesher's limits. |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `place` | boolean | no | Add the entity to the scene file (default true). |
+| `dryRun` | boolean | no | Evaluate only; write nothing. |
+| `overwrite` | boolean | no | Replace the document and its .glb when they exist. |
+
+### `rock.create_set` (modifies state)
+
+Since 0.67.0.
+
+Make a set of rocks (boulders, stones, gravel) as model documents with strata, bake them with a LOD1 and return the `meshes` list of a ScatterRule.
+
+Capabilities: read, writeProject
+
+For each of `kinds` writes <path>/<kind>_<n>.model.json, `count` of them, and bakes <kind>_<n>.glb and <kind>_<n>.lod1.glb (the name a Foliage looks for, it draws the LOD beyond lodDistance). A kind is one kit, an `sdf` of lumps with seeded noise (and, for boulder and stone, `strata`: layers of hard and soft rock with their own colours, the soft ones worn back so the hard ones stand out as ledges), whose width, height, depth, roughness, noise seed and wear are knobs; the rocks are knob values drawn from `seed` with the logic of model.variants, so the same seed gives the same rocks. boulder: 1 to 2.2 m, 1500 triangles; stone: 0.3 to 0.7 m, 600; gravel: 5 to 15 cm, 160, with the `pebbles` texture (<path>/pebbles.png, made by assets.generate_texture, shared by the gravel rocks). The origin is the middle of the base, so the rock sits on the ground (scale a ScatterRule down a little to sink it). The result lists every rock (knob values, triangles, files) and `meshes`: [{mesh, weight}], ready to be the `meshes` of a ScatterRule or a Foliage (at most 16 in all). Example: {"path":"assets/models/rocks","kinds":["boulder","stone","gravel"],"count":4,"seed":5}
+
+`path`: the folder under assets/. `kinds`: boulder, stone, gravel (a list or one name; default boulder). `count`: rocks of each kind, 1 to 16, and count x kinds at most 16. `seed`: 0 to 4294967295 (default 1). `sizes`: {kind: [min, max]} the longest side in metres, narrows or widens the kind's range. `weights`: {kind: number} the chance of each mesh of the kind in the scatter list (default boulder 1, stone 3, gravel 6). `texture`: false leaves the gravel plain. `bake`: false only writes the documents. `dryRun`: writes nothing and lists in `conflicts` the files (the documents and, with `bake`, their .glb, .lod1.glb and prefab) that are already there. `overwrite`: replaces the files of an earlier run (otherwise they are an error) and makes <path>/pebbles.png again when the gravel uses it, replacing a picture you painted there. Each rock also gets a <kind>_<n>.prefab.json (its MeshRenderer, LODs and collider, written by the bake and named in `files`/`prefab`). `sizes` and `weights` may only name kinds that `kinds` lists (an error with the pointer otherwise). Strata: docs/modeling/MODELING_SHAPES.md, "Strata".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The folder for the rocks, project-relative, under assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `kinds` | array | no | Which kinds of rock. Default ["boulder"]. |
+| `count` | integer | no | Rocks of each kind (count x kinds at most 16). Default 4. |
+| `seed` | integer | no | The seed of the draw: the same seed gives the same rocks. Default 1. |
+| `sizes` | object | no | {kind: [min, max]}: the longest side of the rocks of a kind, metres. |
+| `weights` | object | no | {kind: number}: the weight of each mesh of the kind in `meshes`. |
+| `texture` | boolean | no | The gravel uses the pebbles texture. Default true. |
+| `bake` | boolean | no | Bake the .glb and the LOD1. Default true. |
+| `dryRun` | boolean | no | Only list what would be written. Default false. |
+| `overwrite` | boolean | no | Replace the files of an earlier run. Default false. |
+
 ## scene
 
 ### `scene.ascii_edit` (modifies state)
@@ -13667,6 +13834,30 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 | `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
 | `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
 
+## assets
+
+### `tree.create` (modifies state)
+
+Since 0.67.0.
+
+Make a tree, bush, palm, dead tree or grass tuft: a model document with a `tree` node, knobs, bark and leaf textures, LOD and trunk collider, baked to a .glb.
+
+Capabilities: read, writeProject
+
+Writes <path> (a .model.json under assets/) with one `tree` node of the chosen `preset` (oak, conifer, palm, bush, dead, grass) and slider knobs (seed, height, trunkRadius, detail, leafSize, leafDensity), the bark and leaf textures, a double-sided clipped leaf material with leaf light, one lower level `<name>.lod1.glb` and a trunk capsule collider; then bakes it (and, with `impostor`, the impostor atlas). The result lists the files that exist. Example: {"path":"assets/models/oak.model.json","preset":"oak","seed":7}
+
+Textures: <name>_bark.png and <name>_leaf.png (assets.generate_texture presets bark, leaf, grass). `gameReady`: the lower level keeps 30% of the triangles; the collider is the `trunk` part's capsule (none for bush and grass). The impostor is model.bake_impostor with 12 views, hemiOctahedral. Foliage uses only ONE lower level, `<name>.lod1.glb`, from its lodDistance (docs/BIG_WORLDS_TERRAIN.md, "Foliage"); the decimation of leaf cards is rough, so for a better lower level bake another document with fewer leaves (docs/modeling/MODELING_SHAPES.md, "Trees"). Existing files are replaced only with overwrite true; dryRun checks everything and writes nothing: `wouldWrite` lists every file a real run writes (the document, the textures, the .glb, the .lod1.glb, the prefab and, with `impostor`, the atlas files) and `conflicts` those of them that are already there (a real run needs overwrite true then). The document is an ordinary model document: edit its `tree` node for more fields (levels, leaves, roots), model.info {} lists them.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preset` | string ["oak","conifer","palm","bush","dead","grass"] | no | The kind of plant. Default "oak". |
+| `seed` | integer | no | Picks the shapes: the same seed gives the same tree. Default 1. |
+| `height` | number | no | Height in metres. Left out: the preset's (oak 6, conifer 9, palm 7, bush 1.2, dead 5, grass 0.5). |
+| `impostor` | boolean | no | Also bake an impostor atlas (model.bake_impostor). Default false. |
+| `overwrite` | boolean | no | Replace the document, the textures and the baked files of an earlier run. |
+| `dryRun` | boolean | no | Check everything and list the files that would be written; write nothing. |
+
 ## ui
 
 ### `ui.caption` (modifies state)
@@ -15074,7 +15265,7 @@ Is a world point under a roof? Read from the cover map of the weather's precipit
 
 Capabilities: read
 
-Asks the cover map (docs/OUTDOORS.md, "Precipitation") about the world point (x, y, z) in metres. The map is a 32 x 32 grid of 1 m cells around the active perspective camera, rebuilt a few cells a step with rays cast straight up from the camera's height (12 m long, static colliders only). Result: {covered, known, roofY}. `known` is false when the map cannot say: no Weather drives the world, `precipitationParticles` is off, nothing is falling or wet yet, the camera is orthographic (the map is 3D only), the point is more than 16 m from the camera or its cell has not been measured yet; `covered` is then false. `covered` is true when the cell has a roof above the camera's height and the point is below it; `roofY` is the height of that roof (null when there is none). A roof lower than the camera does not count. Example: weather.covered {"x": 4, "y": 1.5, "z": -2}
+Asks the cover map (docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation") about the world point (x, y, z) in metres. The map is a 32 x 32 grid of 1 m cells around the active perspective camera, rebuilt a few cells a step with rays cast straight up from the camera's height (12 m long, static colliders only). Result: {covered, known, roofY}. `known` is false when the map cannot say: no Weather drives the world, `precipitationParticles` is off, nothing is falling or wet yet, the camera is orthographic (the map is 3D only), the point is more than 16 m from the camera or its cell has not been measured yet; `covered` is then false. `covered` is true when the cell has a roof above the camera's height and the point is below it; `roofY` is the height of that roof (null when there is none). A roof lower than the camera does not count. Example: weather.covered {"x": 4, "y": 1.5, "z": -2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -22606,6 +22797,11 @@ declare module "factoria" {
      * @since 0.36.0
      */
     reactive: number;
+    /**
+     * 0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up to N vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or two-pixel margin for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle sprite: less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits most sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's file (a .ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first frame that draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, a `material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no texture or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent pixel to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds and picking still use the quad.
+     * @since 0.67.0
+     */
+    cutBudget: number;
   }
   /**
    * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
@@ -24431,6 +24627,22 @@ declare module "factoria" {
      */
     hairFlowMap: boolean;
     /**
+     * Light through leaves, 0..1: how much of the sun and of the local lights behind a two-sided leaf shows on the side the camera sees (foliage, grass, petals; use it on a doubleSided material). The light is tinted by the albedo and leafTransmissionColor, fades with leafBacklightFalloff when the camera looks away from the light, and is shadowed like the light itself. 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaLeaf, or `leaf` in a model document's material) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaLeaf keeps its transmission when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Costs nothing on a mesh that has none; the graphics preset's vegetationQuality turns it off below `full`. Not shown by the path tracer or the ray tracing kernels; a "custom" lighting draws none of it.
+     * @since 0.67.0
+     */
+    leafTransmission: number;
+    /**
+     * Tint of the light that passes through the leaf (a yellow green gives the glow of a sunlit leaf), multiplied by the albedo. White (default) leaves the model's own value; the albedo alone tints the light then. Has an effect only when leafTransmission is above 0.
+     * @since 0.67.0
+     */
+    get leafTransmissionColor(): Color;
+    set leafTransmissionColor(value: ColorLike);
+    /**
+     * How fast the glow of the transmitted light dies off, 0..16, when the camera does not look straight toward the light: the exponent of the cosine between the view ray and the light direction. 0 glows from every angle, 2 (default; it also leaves the model's own value) a soft glow, 8 a tight one around the light. Has an effect only when leafTransmission is above 0.
+     * @since 0.67.0
+     */
+    leafBacklightFalloff: number;
+    /**
      * Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own.
      * @since 0.33.0
      */
@@ -24492,6 +24704,36 @@ declare module "factoria" {
      * @since 0.64.0
      */
     weatherResponse: number;
+    /**
+     * Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, morphed or lightmapped mesh, one with a material of its own or alphaMode "clip", and the path tracer and ray tracing, stay still. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    windStrength: number;
+    /**
+     * Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and the leaves about 7 times faster. Default 0.5. 0 holds the plant still.
+     * @since 0.67.0
+     */
+    windFrequency: number;
+    /**
+     * Plants (M111.2b): how much the scene's wind (SceneSettings.wind, with its gusts, read at the plant's own place) moves a mesh with the wind channel, 0..4. 1 (default) = the top leans 0.04 m for every m/s of wind (at most 3 m) and the branches and leaves follow it; 0 = the plant ignores the scene's wind. With no wind in the scene and windStrength 0 nothing moves.
+     * @since 0.67.0
+     */
+    sceneWind: number;
+    /**
+     * Plants (M111.2b): how much the branches swing, 0..4 times the default (1): a swing of about a third of the plant's own movement, weighted by the branch weight of each vertex and shifted by its phase. Drawn only with vegetationQuality full.
+     * @since 0.67.0
+     */
+    branchWind: number;
+    /**
+     * Plants (M111.2b): how much the leaves flutter, 0..4 times the default (1): a small fast shake of 2 cm plus a tenth of the plant's own movement, weighted by the leaf weight of each vertex. There is no flutter while nothing moves the plant. Drawn only with vegetationQuality full.
+     * @since 0.67.0
+     */
+    leafWind: number;
+    /**
+     * Plants (M111.2b): 0..1, how much of the sway (the three levels) the plant resists: 0 (default) = all of it, 0.5 = half, 1 = it stays still. Quantized to steps of 0.05 on the GPU.
+     * @since 0.67.0
+     */
+    windStiffness: number;
     /**
      * What the thresholds of `lods` and `impostorDistance` measure. distance (default): metres between the camera and the entity's origin, as every scene made before M75 has it. screenSize: the diameter of the mesh's world-space bounding sphere divided by the height of the view at that distance (2 * d * tan(fovY / 2) in perspective, 2 * orthoSize in orthographic): 1 = as tall as the screen, 0.1 = a tenth of it. A fraction, so a threshold means the same at every resolution; it does change with the field of view, the zoom and the size of the object. The distance d is the one to the entity's origin; the sphere's diameter is the diagonal of the mesh's box (the full-detail mesh) times the entity's largest scale. Drawn by the 3D renderer.
      * @since 0.35.0
@@ -29346,6 +29588,87 @@ declare module "factoria" {
     open: boolean;
   }
   /**
+   * Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. The strands are a procedural pattern over the mesh's UVs (`density`, `thickness`, `noise`), coloured from `rootColor` to `tipColor`, pulled by `gravity` and `curl`, and moved by the wind. Fewer layers are drawn with distance (`lodDistance`, `fadeEnd`), and the layers are skipped past `fadeEnd`: only the entity's own mesh is left, so give the MeshRenderer a colour near `rootColor` (or `tipColor`) for the distance. For a mesh with a MeshRenderer on the same entity: a static mesh, or a skinned one, whose layers follow the bones of its Animator (a mesh that blends morph targets gets no layers yet); it needs the Mesh3D feature. The layers are opaque cut-outs: a lot of overdraw, so keep `layers` low and the entity small on screen (the overdraw and cost debug views leave the layers out). Layers do not cast shadows unless `castShadows` is on, and ray tracing does not see them. docs/OUTDOORS.md, "Shells".
+   * 
+   * Category: 3D
+   * @since 0.67.0
+   */
+  export interface ShellsComponent {
+    /**
+     * How many shell copies of the mesh are drawn up to lodDistance, 2..64. More layers make a smoother, denser coat and cost more (each is a full draw of the mesh). Default 16.
+     * @since 0.67.0
+     */
+    layers: number;
+    /**
+     * Metres from the surface to the tip of the longest strand, 0.001..2: the layers are spread evenly over this height along the surface normal, in world metres whatever the entity's scale. Default 0.05.
+     * @since 0.67.0
+     */
+    height: number;
+    /**
+     * Strands per UV unit along each side of the mesh's UV square (so density 100 on a mesh whose UVs cover 0..1 once is 100 x 100 strands); a mesh whose UVs repeat or are small shows more or fewer strands per metre. 1..4000. Past about 8 strands per screen pixel the pattern turns to noise: lower it or give the mesh larger UVs. Default 120.
+     * @since 0.67.0
+     */
+    density: number;
+    /**
+     * The width of a strand at its root as a share of its cell, 0.05..1: strands taper to a point at their tips. Thin strands look like hair, 1 fills the layer like moss. Default 0.6.
+     * @since 0.67.0
+     */
+    thickness: number;
+    /**
+     * Colour of the strands at the surface (the alpha is not used). The roots are also shaded darker, as the light does not reach them. Default a dark brown.
+     * @since 0.67.0
+     */
+    get rootColor(): Color;
+    set rootColor(value: ColorLike);
+    /**
+     * Colour of the strands at their tips; each strand also varies a little around the blend. Default a light brown.
+     * @since 0.67.0
+     */
+    get tipColor(): Color;
+    set tipColor(value: ColorLike);
+    /**
+     * Seed of the strand pattern (which cell has which strand, its length, its slight offset and shade): the same seed on the same mesh always gives the same coat. Default 1.
+     * @since 0.67.0
+     */
+    noise: number;
+    /**
+     * World-space metres the strand tips are pulled by, [x, y, z], -10..10: the top layer moves by the whole vector, the layers below by the square of their share of the height, so the strands bend and the roots stay put. [0, -0.02, 0] (default) droops slightly; [0, 0, 0] stands straight.
+     * @since 0.67.0
+     */
+    get gravity(): Vec3;
+    set gravity(value: Vec3Like);
+    /**
+     * 0..1: how far the strands wave sideways along the surface (a wave around the strand's height, in phase with its place), as a share of `height`. 0 (default) = straight.
+     * @since 0.67.0
+     */
+    curl: number;
+    /**
+     * Metres from the camera up to which every layer is drawn, 0..100000; from there to fadeEnd the number of layers falls linearly (never below 2). The height of the coat does not change, the layers just get further apart. Default 12.
+     * @since 0.67.0
+     */
+    lodDistance: number;
+    /**
+     * Metres from the camera beyond which no layer is drawn, 0..100000; above lodDistance (an error otherwise). Default 30.
+     * @since 0.67.0
+     */
+    fadeEnd: number;
+    /**
+     * Whether the layers cast shadows (each into every shadow map: expensive, and the cut-out strands make a noisy shadow). false (default): the fur darkens toward its roots instead, and the entity's own mesh keeps the MeshRenderer.castShadows it has.
+     * @since 0.67.0
+     */
+    castShadows: boolean;
+    /**
+     * Metres the tips sway in a breeze of the component's own, 0..2, with a phase that follows the surface so neighbouring strands move together; the roots stay put. 0 (default) = no sway of its own.
+     * @since 0.67.0
+     */
+    windStrength: number;
+    /**
+     * How much the scene's wind (SceneSettings.wind, with its gusts: the same noise as the plants) leans the strands, 0..4: at 1 (default) the tips lean 0.02 m for every m/s of wind at the entity (at most 60% of `height`), along the wind's horizontal direction, the roots staying put; the graphics preset's vegetationQuality full adds a swing across it and a small flutter of the tips, cheap only the lean, off draws no layers. It adds to windStrength. 0 = ignores the wind. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    sceneWind: number;
+  }
+  /**
    * Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the `world.cells` command lists them), and the cells nearer than loadRadius to any enabled anchor are loaded, those farther than unloadRadius from all of them are unloaded. Put it on the player or on the camera. A scene with no anchor loads every cell. Streaming (M75.3): see docs/BIG_WORLDS_STREAMING.md, "Streaming".
    * 
    * Category: World
@@ -29522,6 +29845,46 @@ declare module "factoria" {
      * @since 0.64.0
      */
     sceneWind: number;
+    /**
+     * How much the branches of a mesh with the wind channel (COLOR_1 of a model whose `tree` op wrote it) swing, 0..4 times the default (1). Meshes without the channel keep the shear of windStrength and sceneWind. The graphics preset's vegetationQuality draws it only at full. docs/OUTDOORS.md, "Wind".
+     * @since 0.67.0
+     */
+    branchWind: number;
+    /**
+     * How much the leaves of a mesh with the wind channel flutter, 0..4 times the default (1). The graphics preset's vegetationQuality draws it only at full.
+     * @since 0.67.0
+     */
+    leafWind: number;
+    /**
+     * 0..1: how much of the sway the instances resist: 0 (default) = all of it, 1 = they stay still. Applies to both the shear of a mesh without the wind channel and the three levels of one with it.
+     * @since 0.67.0
+     */
+    windStiffness: number;
+    /**
+     * Project-relative 8-bit greyscale PNG with the wind of each 2 m cell of the entity's local x/z plane (foliage.paint_wind writes it next to the instances file): 255 = the full wind, 0 = still air; the wind-driven sway of an instance (windStrength, sceneWind, the branches and leaves) is multiplied by the cell it stands in. Pixel (i, j) covers local x from (i - width/2) * 2 and z from (j - height/2) * 2 metres; ground outside the picture has the full wind. Read once per load and again when the file changes, never per frame; at most 1024 x 1024 pixels. "" (default) = no mask. docs/BIG_WORLDS_TERRAIN.md, "Foliage commands". (asset path: any)
+     * @since 0.67.0
+     */
+    windMask: string;
+    /**
+     * Metres around an actor (an entity with Foliage.pushTag, or with a CharacterController3D when the tag is empty) within which the plants bend away from it, 0..20. The lean is a pure function of the distance between the instance and the actor in that frame, smooth down to 0 at the radius: no state, so a replay shows the same picture. At most the 8 actors nearest to the camera push. 0 (default) = off. The graphics preset's vegetationQuality off holds every plant still. docs/BIG_WORLDS_TERRAIN.md, "Wind zones and plants that step aside".
+     * @since 0.67.0
+     */
+    pushRadius: number;
+    /**
+     * How far the top of a plant bends away at the actor, in plant heights, 0..2: 0.5 (default) = the top moves half its height sideways (a flat lean of about 27 degrees). 0 = off. Needs pushRadius above 0.
+     * @since 0.67.0
+     */
+    pushStrength: number;
+    /**
+     * The tag of the entities that push the plants (EntityInfo tags). "" (default) = every entity with a CharacterController3D.
+     * @since 0.67.0
+     */
+    pushTag: string;
+    /**
+     * Metres from the camera beyond which an instance is drawn as the baked impostor of its mesh: for `meshes[i]` = "assets/models/pine.glb" the atlas `assets/models/pine.impostor.json` that `model.bake_impostor` writes next to the model (the same one MeshRenderer.impostor names); a mesh without that file keeps being drawn as a mesh. The switch cross-fades over a tenth of this distance (at least 1 m: from impostorDistance to impostorDistance + max(0.1 * impostorDistance, 1)) with the same dither as MeshRenderer, and the card then fades out between fadeStart and fadeEnd like a mesh; keep the band's end (impostorDistance + that) at or below fadeStart, or the distance fade cuts the cross-fade short and `factoria validate` warns. The impostor is a picture of the mesh at rest: it does not sway in the wind. Shadows follow castShadows, as for a MeshRenderer impostor. 0 (default) = never; above lodDistance and below fadeEnd, or `factoria validate` warns. 0..100000. docs/BIG_WORLDS_LOD.md, "Impostors".
+     * @since 0.67.0
+     */
+    impostorDistance: number;
     /**
      * Metres from the camera beyond which an instance uses the next LOD of its mesh: for `meshes[i]` = "assets/models/grass.glb" the file `assets/models/grass.lod1.glb` (the name the model LOD chain bake gives its first level); without that file the instance keeps its mesh. 0.1..100000. Default 40.
      * @since 0.35.0
@@ -29790,7 +30153,7 @@ declare module "factoria" {
     enabled: boolean;
   }
   /**
-   * Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/OUTDOORS.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
+   * Put it on a character or a vehicle: while it moves over snow, mud or wet ground it leaves prints (docs/outdoors/OUTDOORS_WEATHER.md, "Footprints"). Needs a Weather in the scene: the prints appear only where the Weather's snowCover (snow prints) or wetness (mud prints) reach `minSnow` / `minWetness`, and a dry scene, or one with no Weather, leaves none and costs nothing. In a 3D scene a mark is a Decal projected onto the ground below the entity (a physics ray from its feet, turned to the ground's normal; no ground, no mark); with an orthographic camera it is a Sprite on the layer just under the entity's own Sprite. The marks are entities made and removed by the engine (never saved, not in the Hierarchy). A mark fades with `lifetime` and faster while it snows, and is gone when it has faded; at most `maxMarks` live per component (the oldest is reused) and 256 in the whole world. The texture is made in code, no file needed. Deterministic: no random numbers and no clock.
    * 
    * Category: Scene
    * @since 0.64.0
@@ -30655,7 +31018,7 @@ declare module "factoria" {
      */
     thunder: any;
     /**
-     * true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. Docs/OUTDOORS.md, "Precipitation".
+     * true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the engine drives one ParticleEmitter around the active camera (born above a perspective camera, in a strip above an orthographic view), at a rate that follows the precipitation, pushed by the scene's wind, and keeps what falls off the places under a roof (the cover map, command weather.covered). At most 4000 drops live at once. false: no emitter and no cover rays, so a game that draws its own rain pays nothing. Read from the first Weather by priority. docs/outdoors/OUTDOORS_WEATHER.md, "Precipitation".
      * @since 0.64.0
      */
     precipitationParticles: boolean;
@@ -31103,6 +31466,7 @@ declare module "factoria" {
     Occluder: OccluderComponent;
     OcclusionArea: OcclusionAreaComponent;
     OcclusionPortal: OcclusionPortalComponent;
+    Shells: ShellsComponent;
     StreamingAnchor: StreamingAnchorComponent;
     StreamedWorld: StreamedWorldComponent;
     Terrain: TerrainComponent;
@@ -31128,7 +31492,7 @@ declare module "factoria" {
     EntityInfo: { id?: string; name?: string; active?: boolean };
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
-    Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
+    Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number; cutBudget?: number };
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
@@ -31147,7 +31511,7 @@ declare module "factoria" {
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -31195,10 +31559,11 @@ declare module "factoria" {
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
     OcclusionPortal: { size?: Vec3Like; areaA?: number; areaB?: number; open?: boolean };
+    Shells: { layers?: number; height?: number; density?: number; thickness?: number; rootColor?: ColorLike; tipColor?: ColorLike; noise?: number; gravity?: Vec3Like; curl?: number; lodDistance?: number; fadeEnd?: number; castShadows?: boolean; windStrength?: number; sceneWind?: number };
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; impostorDistance?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };

@@ -48,7 +48,7 @@ struct ModelIssue {
 // One field of an operation, as the catalog lists it and as the reader checks it. `type`:
 //   "number", "integer", "boolean", "string", "choice" (one of `choices`), "vec3" ([x, y, z]), "size3" (a number for all three, or
 //   [x, y, z]), "count3" (an integer for all three, or [x, y, z]), "count2" (an integer for both, or [x, z]), "color" ([r, g, b] or
-//   [r, g, b, a] in 0..1, or "#rrggbb" / "#rrggbbaa"), "points2" (a list of [a, b] pairs), "points3" (a list of [x, y, z]), "splinepoints" (the points of a Spline component: a list of objects, checked by spline_problems), "rings" (a list
+//   [r, g, b, a] in 0..1, or "#rrggbb" / "#rrggbbaa"), "points2" (a list of [a, b] pairs), "points3" (a list of [x, y, z]), "splinepoints" (the points of a Spline component: a list of objects, checked by spline_problems), "strata" (the layers of an sdf node, checked by model_strata_problems), "treelevels" / "treeleaves" (the branch levels and the leaf settings of a tree node, checked by model_tree_levels_problems / model_tree_leaves_problems), "rings" (a list
 //   of lists of [x, y, z]: the sections of a loft), "nodes" (a list of nodes), "faces" / "edges" (a selection query, an object with a `by`:
 //   model_select.h, docs/modeling/MODELING_EDITING.md "Selections and edits").
 // `min` / `max` bound every number inside a vec / points field; `minItems` / `maxItems` bound the length of a points list or of the list of
@@ -226,11 +226,19 @@ struct ModelPartInfo {
     Vec3 bmin{}, bmax{};
 };
 
+// What one `tree` node grew (model_tree.h): branches of all levels, twigs, roots and leaves.
+struct ModelTreeReport {
+    std::string pointer;  // the node, e.g. "/nodes/0"
+    int branches = 0, twigs = 0, roots = 0, leaves = 0;
+    std::size_t triangles = 0;
+};
+
 struct ModelBuild {
     MeshData data;  // ready for MeshStore / mesh_to_glb; one submesh per entry of `parts`, in the same order
     std::vector<ModelPartInfo> parts;
     ModelMeshStats stats;  // vertices, triangles, bounds, welded surface checks (closed, volume...)
     std::vector<std::string> warnings;
+    std::vector<ModelTreeReport> trees;  // one per enabled `tree` node, in evaluation order
     MorphSummary
         morphs;  // the morph targets of the `mesh` nodes' source files (`data` keeps none: model.check reports them)
     std::vector<ModelSelectionReport>

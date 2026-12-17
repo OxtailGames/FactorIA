@@ -8,6 +8,7 @@
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
+#include "fa/scene/sprite_cut.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
@@ -461,6 +462,9 @@ struct SpritePrep {
     std::uint32_t slotIndex = 0;  // the Scene2D slot of the entity (Entity::index)
     bool share = false;           // the first drawing of a shareable Sprite: Scene2D keeps where its items end up
     std::uint64_t block = 0;      // QuadItem::block: the layer of a dressed CharacterAppearance
+    // M111.4c: the polygon of Sprite.cutBudget the sprite is drawn as instead of its quad (Assets::sprite_cut; null = the quad). Only
+    // set for the plain rectangle: no flip, slice, mesh grid, skin, buffers, material or SpriteFx (sprite_cut_for).
+    const SpriteCutShape* cut = nullptr;
 };
 
 // What drawing a Sprite had to report: gather_2d logs it afterwards, in the order of the sprites, so the warnings (each
@@ -668,6 +672,21 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
                     const Vec2 hi = tex->uv(r.x + us[i + 1] * r.w, r.y + vs[j + 1] * r.h);
                     em.rect(mx(xs[i]), my(ys[j + 1]), mx(xs[i + 1]), my(ys[j]), lo.x, lo.y, hi.x, hi.y);
                 }
+            return;
+        }
+        if (prep.cut && !nine && fxPadX <= 0.0f && fxPadY <= 0.0f) {
+            // Cut to the picture (Sprite.cutBudget): the polygon's vertices are fractions of the region, laid out like the mesh grid's
+            // (row 0 = the top edge); each quad holds two of its triangles, in the sprite's item and batch.
+            const SpriteCutShape& c = *prep.cut;
+            const Vec2 lo = tex->uv(r.x, r.y), hi = tex->uv(r.x + r.w, r.y + r.h);
+            auto vert = [&](std::uint32_t i) {
+                const float fx = c.positions[std::size_t(i) * 2], fy = c.positions[std::size_t(i) * 2 + 1];
+                const Vec3 p = em.xf(bx0 + (bx1 - bx0) * fx, by1 + (by0 - by1) * fy);
+                return Vertex2D{p.x,      p.y,     p.z,   lo.x + (hi.x - lo.x) * fx, lo.y + (hi.y - lo.y) * fy,
+                                em.color, em.mode, em.aux};
+            };
+            for (std::size_t q = 0; q + 3 < c.quads.size(); q += 4)
+                list.quad(vert(c.quads[q]), vert(c.quads[q + 1]), vert(c.quads[q + 2]), vert(c.quads[q + 3]));
             return;
         }
         const Vec2 lo = tex->uv(r.x, r.y), hi = tex->uv(r.x + r.w, r.y + r.h);  // inside the atlas when packed
@@ -1212,6 +1231,38 @@ bool camera_independent(const World& world, Entity e, bool screen, const std::st
 
 }  // namespace
 
+namespace {
+
+// M111.4c: the polygon Sprite.cutBudget cuts out of `s`'s picture, or null when the sprite is drawn as its quad: it has no budget, its
+// picture is not a project file or its region is not whole pixels inside it, or it is not the plain rectangle (flip, 9-slice, mesh
+// grid, skin, buffers, a material or a SpriteFx, which can draw or move pixels where the picture has none). The decision is the same
+// every frame for the same sprite; Assets::sprite_cut does the cut once.
+const SpriteCutShape* sprite_cut_for(const World& world, Entity e, const Sprite& s, const SpritePrep& p,
+                                     Assets& assets) {
+    const int budget = sprite_cut_budget(s.cutBudget);
+    if (budget < 0 || s.texture.empty() || !p.tex || p.instances > 0 || p.material.use) return nullptr;
+    if (s.flipX || s.flipY || s.slice.x > 0 || s.slice.y > 0 || s.slice.z > 0 || s.slice.w > 0) return nullptr;
+    if (s.meshColumns > 0 || s.meshRows > 0) return nullptr;
+    if (world.has<SpriteSkin>(e) || world.has<SpriteFx>(e)) return nullptr;
+    Rect r = s.region;
+    if (r.w <= 0 || r.h <= 0) r = Rect{0, 0, float(p.tex->width), float(p.tex->height)};
+    auto whole = [](float v) { return std::isfinite(v) && v >= 0.0f && v < 65536.0f && v == std::floor(v); };
+    if (!whole(r.x) || !whole(r.y) || !whole(r.w) || !whole(r.h)) return nullptr;
+    // The filtering reach around the visible texels: one texel for a nearest-neighbour picture, and for a linear one two texels for each
+    // texel of the picture that one texel of the sprite's size covers (the mip level and the bilinear taps of a shrunk picture reach that
+    // far past the edge), at most 8. The size is the sprite's in world units, at one pixel per unit: a camera that shrinks it further
+    // (a zoom out, a small render scale) is not in the key, so a sprite shown much smaller than its size may lose a faint edge texel.
+    int margin = 1;
+    if (!s.pixelArt) {
+        const float sx = s.size.x > 0.0f ? s.size.x : r.w, sy = s.size.y > 0.0f ? s.size.y : r.h;
+        const float reduction = std::max(r.w / std::max(sx, 1e-3f), r.h / std::max(sy, 1e-3f));
+        margin = std::isfinite(reduction) ? std::clamp(int(std::ceil(std::min(reduction, 8.0f))) * 2, 2, 8) : 8;
+    }
+    return assets.sprite_cut_of(e.index, s.texture, *p.tex, int(r.x), int(r.y), int(r.w), int(r.h), budget, margin);
+}
+
+}  // namespace
+
 void Scene2D::gather_sprites(World& world, Frame& f) {
     Assets& assets = *f.assets;
     using State = Slot::State;
@@ -1289,6 +1340,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
             p.fx.rim[1] = std::max(rc.g, 0.0f) * k;
             p.fx.rim[2] = std::max(rc.b, 0.0f) * k;
         }
+        p.cut = sprite_cut_for(world, e, s, p, assets);
         p.pivot = s.pivot;
         if (const SpriteAnimator* anim = world.get<SpriteAnimator>(e))
             p.pivot = sprite_effective_pivot(s, *anim, animator_plan(f, *anim, s.texture));

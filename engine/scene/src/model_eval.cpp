@@ -12,8 +12,11 @@
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
+#include "fa/scene/model_cliff.h"
 #include "fa/scene/model_sdf.h"
 #include "fa/scene/model_spline_op.h"
+#include "fa/scene/model_strata.h"
+#include "fa/scene/model_tree.h"
 
 namespace fa {
 
@@ -229,6 +232,11 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
         for (std::size_t v = 0; v < verts; ++v)
             mesh.colors[v] = {d.colors[v * 4], d.colors[v * 4 + 1], d.colors[v * 4 + 2], d.colors[v * 4 + 3]};
     }
+    if (!d.windData.empty()) {
+        mesh.windData.resize(verts);
+        for (std::size_t v = 0; v < verts; ++v)
+            mesh.windData[v] = {d.windData[v * 4], d.windData[v * 4 + 1], d.windData[v * 4 + 2], d.windData[v * 4 + 3]};
+    }
     std::set<std::string> unknown;
     for (const MeshSubmesh& sm : d.submeshes) {
         Inherited g = in;
@@ -385,6 +393,52 @@ bool build_building(Eval& eval, const ModelNode& n, const Inherited& in, ModelMe
     return true;
 }
 
+// A `tree` node: its four parts (`trunk`, `branches`, `leaves`, `roots`, after the node's own part and an underscore when it names
+// one). The bark parts take `barkMaterial`, else the document's "bark" material, else the inherited one; the leaves take
+// `leaves.material`, else "leaf", else the inherited one.
+bool build_tree(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    auto grown = model_tree(model_tree_op_read(n.params));
+    if (!grown.ok()) {
+        fail(eval, n, grown.error().message, grown.error().hint);
+        return false;
+    }
+    if (!within_limit(eval, n, "the tree", grown->mesh.triangle_count(),
+                      "Lower `leaves.density` or the branch counts."))
+        return false;
+    auto has_material = [&](const std::string& key) {
+        for (const auto& m : eval.doc.materials)
+            if (m.first == key) return true;
+        return false;
+    };
+    auto pick = [&](const Json& v, const char* key, const char* fallback) -> std::optional<std::string> {
+        if (v.is_object() && v.contains(key) && v[key].is_string() && !v[key].get<std::string>().empty())
+            return v[key].get<std::string>();
+        if (has_material(fallback)) return std::string(fallback);
+        return in.material;
+    };
+    const std::optional<std::string> bark = pick(n.params, "barkMaterial", "bark");
+    const std::optional<std::string> leaf =
+        pick(n.params.contains("leaves") ? n.params["leaves"] : Json::object(), "material", "leaf");
+    std::uint32_t groupOf[4];
+    for (std::size_t k = 0; k < 4; ++k) {
+        Inherited g = in;
+        g.part = in.part ? *in.part + "_" + kTreePartNames[k] : std::string(kTreePartNames[k]);
+        g.material = k == 2 ? leaf : bark;
+        groupOf[k] = eval.group_of(g);
+    }
+    ModelTreeReport report;
+    report.pointer = n.pointer;
+    report.branches = grown->stats.branches;
+    report.twigs = grown->stats.twigs;
+    report.roots = grown->stats.roots;
+    report.leaves = grown->stats.leaves;
+    report.triangles = grown->stats.triangles;
+    eval.out.trees.push_back(report);
+    mesh = std::move(grown->mesh);
+    for (std::uint32_t& part : mesh.triParts) part = groupOf[part];
+    return true;
+}
+
 bool eval_nodes(Eval& eval, const std::vector<ModelNode>& nodes, const Inherited& in, ModelMesh& into);
 bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMesh& into);
 
@@ -496,6 +550,11 @@ bool eval_boolean(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh
         ModelMesh operand;
         if (!eval_node(eval, child, in, operand)) return false;
         if (operand.empty()) continue;
+        if (!operand.windData.empty())
+            eval.out.warnings.push_back(child.pointer +
+                                        ": the boolean does not keep the per-vertex wind data of its operands "
+                                        "(the result has none): do the boolean first and add the tree or the wind "
+                                        "after it");
         operands.push_back(std::move(operand));
         names.push_back(child.pointer);
     }
@@ -792,6 +851,12 @@ bool eval_sdf(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& me
     q.noiseFrequency = f(p, "noiseFrequency");
     q.noiseOctaves = i(p, "noiseOctaves");
     q.noiseSeed = i(p, "noiseSeed");
+    if (p.contains("strata")) {
+        q.strata = model_strata_parse(p["strata"]);
+        const std::string axis = p.contains("strataAxis") ? p["strataAxis"].get<std::string>() : "y";
+        q.strataAxis = axis == "x" ? 0 : axis == "z" ? 2 : 1;
+        q.strataDepth = f(p, "strataDepth");
+    }
     if (p.contains("targetTriangles")) q.targetTriangles = static_cast<std::size_t>(i(p, "targetTriangles"));
     if (p.contains("maxError")) q.maxError = f(p, "maxError");
     ModelSdfMeshInfo info;
@@ -812,6 +877,29 @@ bool eval_sdf(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& me
                                                 "there; lower `noiseAmplitude` or report this");
     if (!within_limit(eval, n, "the sdf", made->triangle_count(),
                       "Raise `voxelSize`, lower `quality` or set `targetTriangles`."))
+        return false;
+    mesh = std::move(*made);
+    return true;
+}
+
+// A `cliff` node (model_cliff.h): one sdf piece per segment, meshed like an `sdf` node.
+bool build_cliff(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
+    ModelSdfMeshInfo info;
+    auto made = model_cliff_mesh(model_cliff_op_read(n.params), eval.group_of(in), in.color, &info);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    if (made->empty()) {
+        eval.out.warnings.push_back(n.pointer + ": the cliff has no surface (a cell of " +
+                                    std::format("{:g}", info.voxelSize) +
+                                    " m is larger than the wall): lower `voxelSize`");
+        return true;
+    }
+    if (info.touchedEdge)
+        eval.out.warnings.push_back(n.pointer + ": the cliff surface reached the edge of its sampling box and was cut "
+                                                "there; lower `noiseAmplitude` or report this");
+    if (!within_limit(eval, n, "the cliff", made->triangle_count(), "Raise `voxelSize` or set `targetTriangles`."))
         return false;
     mesh = std::move(*made);
     return true;
@@ -861,6 +949,27 @@ bool eval_node(Eval& eval, const ModelNode& n, const Inherited& parent, ModelMes
         else if (n.align == "top")
             mesh.transform(Mat4::translate({0, -bmax.y, 0}));
         if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "tree") {
+        if (!build_tree(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
+        if (in.color) mesh.set_color(*in.color);
+        probe(eval, n, mesh, in);
+    } else if (n.op == "cliff") {
+        if (!build_cliff(eval, n, in, mesh)) return false;
+        if (mesh.empty()) return true;
+        Vec3 bmin, bmax;
+        mesh.bounds(bmin, bmax);
+        if (n.align == "bottom")
+            mesh.transform(Mat4::translate({0, -bmin.y, 0}));
+        else if (n.align == "top")
+            mesh.transform(Mat4::translate({0, -bmax.y, 0}));
         probe(eval, n, mesh, in);
     } else if (n.op == "spline") {
         if (!build_spline(eval, n, in, mesh)) return false;
@@ -983,6 +1092,8 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
     for (const Vec3& n : mesh.normals) in.normals.insert(in.normals.end(), {n.x, n.y, n.z});
     for (const Vec2& t : mesh.uvs) in.uvs.insert(in.uvs.end(), {t.x, t.y});
     for (const Vec4& c : mesh.colors) in.colors.insert(in.colors.end(), {c.x, c.y, c.z, c.w});
+    if (mesh.windData.size() == mesh.vertex_count())
+        for (const Vec4& c : mesh.windData) in.windData.insert(in.windData.end(), {c.x, c.y, c.z, c.w});
     in.indices = std::move(sorted);
     in.hasIndices = true;
     for (std::size_t g = 0; g < groupCount; ++g) {

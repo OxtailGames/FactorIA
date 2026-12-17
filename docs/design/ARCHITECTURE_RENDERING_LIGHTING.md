@@ -248,6 +248,32 @@ because the standard mesh has no free unit (GLES3 and D3D11 budgets). Tests: `ma
 bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material_layers.cpp` (the extras round trip),
 `sort_key_tests.cpp` (the fields are part of the batch and sort keys).
 
+**The wind of the plants (M111.2b).** The vertex stage of the engine's own mesh program (`vs`, `mesh_common.glsl` `fa_wind_offset`; the
+clip programs and the materials' programs do not define `FA_WIND_VERTEX`) adds a world-space displacement to a part that has the wind channel:
+the part's COLOR_1 (`SubMesh::windVb`, the four bytes as two floats, bound where the uv1 buffer goes, which a lightmapped part still uses
+for its own UV, hence a lightmapped item stays still) and the instance's values (`pack_instance_wind` in `render_internal.h`: windStrength,
+windFrequency, windStiffness, sceneWind, branchWind, leafWind, 4 + 2 integers in the 4th row of its matrix, where a non-skinned instance carries no
+palette base; `MeshAsset::hasWind`). `fa_wind_a` (the scene wind and, in w, the level of the draw: 0 still, 1 trunk, 2 all three) and `fa_wind_b` (the gust)
+come in `fa_mesh_vs_params`; `wind_level` (`renderer_draw.cpp`) picks the level from `vegetationQuality`, and every pass takes it from there. The
+shadow, the prepass and the G-buffer have `*_wind` program variants (`mesh_wind.glsl`: uv1 at the attribute where the prepass keeps its extras, the
+previous model after it); the prepass's second run (the previous model and `fa_vtime.x` = the previous game time) adds the offset of the frame
+before, so the velocity image holds the motion of the sway. The gust noise is a 32-bit integer hash, the same on the CPU (`wind.cpp`) and in
+GLSL (a twin held by `test_wind.cpp`). Foliage's CPU shear is skipped for a mesh with `hasWind`, and the chunk bounds grow by its reach
+(`gpuReach` in `renderer_foliage.cpp`). The ray tracing scene and the path tracer read the vertices as they are: no wind.
+
+**The light through leaves (M111.2).** The same path as the hair, with two more vec4 after `fa_layers_f` in
+`fa_mesh_fs_params` (and its copy): `fa_leaf_a` = transmission, falloff; `fa_leaf_b` = colour rgb.
+`MaterialLayers::leafTransmission`, `leafTransmissionColor`, `leafBacklightFalloff` (glTF `extras.factoriaLeaf`, the model
+document's material `leaf`), the MeshRenderer fields and the batch and sort keys (`Rest::shading` is 45 floats) follow the
+hair's. `fill_layers` writes zero when the graphics preset's `vegetationQuality` is below `full`. In `fa_light_loop`
+(`light_loop.glsl`, the non-custom, non-SSS branch) a surface with `fa_leaf_a.x > 0` flips the normal handed to
+`fa_light_shadowed` (`fa_leaf_shadow_normal`) when a directional, point or spot light is behind the geometric normal, so the
+shadow lookup starts on the side the light reaches first, and adds `albedo * leafColor * lightColor * attenuation * shadow *
+transmission * clamp(-n.l) * pow(clamp(v.-l), falloff)`. It is one `fa_light_shadowed` call (no second contact-shadow loop, no
+sampler, no texelFetch loop beyond the existing one); the prepass and the shadow programs do not include it. Custom materials
+and the subsurface branch do not get it. Tests: `material_layers_tests.cpp` ("leaf": off is bit-identical, a back-lit ball is brighter,
+the preset gate), `test_material_layers.cpp`, `test_mesh_store.cpp`, `sort_key_tests.cpp`, `graphics_preset_tests.cpp`.
+
 **Cutouts of the standard material (M82, `alphaMode` "clip").** `MeshMaterial::clip` / `alphaCutoff` (glTF `MASK` /
 `alphaCutoff`, `mesh_material_from_json`, `gltf_mesh.cpp`, the .glb writer, the model documents) become
 `SubMesh::alphaClip` / `alphaCutoff`. The standard programs have no `discard` (early depth test kept); a second compiled
