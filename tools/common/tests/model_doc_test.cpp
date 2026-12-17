@@ -1373,3 +1373,47 @@ TEST_CASE(
     REQUIRE(other.ok());
     CHECK(other->stats.bmax.x - other->stats.bmin.x > base->stats.bmax.x - base->stats.bmin.x);
 }
+
+TEST_CASE("model document face section: reads, normalises, writes back the same, and every mistake has its pointer") {
+    const Json good = parse_json(R"({"format":"factoria.model/1","face":{
+        "eyeL":{"at":[0.03,1.7,0.1],"radius":0.02,"part":"eye_l"},"eyeR":{"at":[-0.03,1.7,0.1],"radius":0.02},
+        "browL":{"at":[0.03,1.74,0.1],"radius":0.02},"jaw":{"at":[0,1.65,0],"radius":0.12},"forward":[0,0,2]},
+        "nodes":[{"op":"box","part":"head"},{"op":"box","part":"eye_l"}]})",
+                                 "face")
+                          .value();
+    std::vector<ModelIssue> issues;
+    auto doc = parse_model_doc(good, "face", &issues);
+    REQUIRE_MESSAGE(doc.ok(), (doc.ok() ? std::string() : doc.error().to_string()));
+    REQUIRE(doc->face.has_value());
+    CHECK(doc->face->landmarks.size() == 4);
+    CHECK(doc->face->landmarks[0].name == "eyeL");         // canonical order
+    CHECK(doc->face->forward.z == doctest::Approx(1.0f));  // normalised
+    CHECK(doc->face->up.y == doctest::Approx(1.0f));
+    const Json written = model_face_to_json(*doc->face);
+    std::vector<ModelIssue> again;
+    auto round = parse_model_face(written, again);
+    REQUIRE(round.has_value());
+    CHECK(model_face_to_json(*round) == written);
+    CHECK(model_doc_schema()["properties"].contains("face"));
+
+    auto problems = [&](const char* faceJson) {
+        Json j = good;
+        j["face"] = parse_json(faceJson, "face").value();
+        std::vector<ModelIssue> list;
+        (void)parse_model_doc(j, "face", &list);
+        std::string all;
+        for (const ModelIssue& i : list) all += i.pointer + ": " + i.message + " | " + i.hint + "\n";
+        return all;
+    };
+    CHECK(problems(R"({"eyeLeft":{"at":[0,1,0],"radius":0.1}})").find("/face/eyeLeft") != std::string::npos);
+    CHECK(problems(R"({"eyeLeft":{"at":[0,1,0],"radius":0.1}})").find("eyeL") != std::string::npos);
+    CHECK(problems(R"({"mouth":{"at":[0,1,0],"radius":-1}})").find("/face/mouth/radius") != std::string::npos);
+    CHECK(problems(R"({"mouth":{"at":[0,1],"radius":1}})").find("/face/mouth/at") != std::string::npos);
+    CHECK(problems(R"({"mouth":{"radius":1}})").find("/face/mouth/at") != std::string::npos);
+    CHECK(problems(R"({"mouth":{"at":[0,1,0],"radius":1,"colour":1}})").find("/face/mouth/colour") !=
+          std::string::npos);
+    CHECK(problems(R"({"browL":{"at":[0,1,0],"radius":1}})").find("eyeL and eyeR") != std::string::npos);
+    CHECK(problems(R"({"eyeL":{"at":[0,1,0],"radius":1},"forward":[0,1,0]})").find("/face/up") != std::string::npos);
+    CHECK(problems(R"({})").find("no landmark") != std::string::npos);
+    CHECK(problems("3").find("/face") != std::string::npos);
+}

@@ -288,12 +288,13 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
                            "evaluated on the mesh below the node each time the document is evaluated. model.select "
                            "tries one and reports what it matched."},
                    {"queries", query_catalog()}})},
-             {"document", Json::object({{"format", kModelDocFormat},
-                                        {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv",
-                                                                "texturing", "vertexColors", "gameReady", "nodes"})},
-                                        {"maxNodes", kModelDocMaxNodes},
-                                        {"maxKnobs", kModelDocMaxKnobs},
-                                        {"maxDepth", kModelDocMaxDepth}})},
+             {"document",
+              Json::object({{"format", kModelDocFormat},
+                            {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv", "texturing",
+                                                    "vertexColors", "gameReady", "face", "nodes"})},
+                            {"maxNodes", kModelDocMaxNodes},
+                            {"maxKnobs", kModelDocMaxKnobs},
+                            {"maxDepth", kModelDocMaxDepth}})},
              {"nextSteps",
               Json::array({"model.create "
                            "{\"path\":\"assets/models/"
@@ -326,6 +327,7 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
     if (!loaded.doc.warnings.empty()) result["knobWarnings"] = issues_json(loaded.doc.warnings);
     if (!inlineDoc) result["bake"] = bake_json(model_bake_status(projectDir, loaded.rel));
     if (!loaded.doc.gameReady.is_null()) result["gameReady"] = loaded.doc.gameReady;
+    if (loaded.doc.face) result["face"] = model_face_to_json(*loaded.doc.face);
     if (loaded.doc.texturing)
         result["texturing"] = model_texturing_json(*loaded.doc.texturing);  // with the defaults filled in
     if (loaded.doc.vertexColors) result["vertexColors"] = model_vertex_colors_json(*loaded.doc.vertexColors);
@@ -1502,6 +1504,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         });
     }
     register_model_uv_command(registry, projectDir);
+    register_model_face_command(registry, projectDir);
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
     register_model_compare_command(registry, projectDir);

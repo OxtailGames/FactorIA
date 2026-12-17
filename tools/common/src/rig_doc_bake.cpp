@@ -11,6 +11,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_game_ready.h"
+#include "fa/scene/rig_face.h"
 #include "fa/scene/rig_glb.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/project_fs.h"
@@ -150,6 +151,14 @@ Result<RigEvaluation> rig_evaluate(const std::string& projectDir, const RigDoc& 
         out.skin = std::move(*skin);
         out.hasSkin = true;
         for (const std::string& w : out.skin.report.warnings) out.warnings.push_back(w);
+    }
+    if (out.model.face) {
+        // the optional face bones (jaw, eye_l, eye_r), added after the template's skin is solved so nothing else changes
+        const ModelFace face = model_face_translated(*out.model.face, out.originOffset);
+        std::vector<std::string> faceWarnings;
+        if (rig_add_face_bones(out.fit, face, faceWarnings) > 0 && out.hasSkin)
+            rig_apply_face_weights(out.fit, face, out.mesh, out.skin);
+        for (std::string& w : faceWarnings) out.warnings.push_back(std::move(w));
     }
 
     out.inputs.push_back(out.modelPath);

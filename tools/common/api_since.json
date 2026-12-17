@@ -2053,6 +2053,7 @@
     "model.create": "0.16.0",
     "model.decal": "0.16.0",
     "model.edit": "0.16.0",
+    "model.face": "unreleased",
     "model.game_ready": "0.16.0",
     "model.generate_lods": "0.35.0",
     "model.hair_cards": "0.48.0",
