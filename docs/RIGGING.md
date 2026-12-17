@@ -153,6 +153,24 @@ Which bones move each vertex, and how much, is the `skin` section of the documen
 bones, strongest first, and its weights sum to 1. The weights are never stored: they are computed from the document, the fitted
 skeleton and the model every time the `.glb` is baked, deterministically, so the same inputs give the same bytes.
 
+### Face bones
+
+When the model document has a `face` section (docs/MODELING.md, "Face regions"), the rig gets up to three more bones, children of
+`head`, added after the template's bones (so every other bone keeps its place in the joint order, its rest position and its weights; a
+model with no face section gets none of them):
+
+| Bone | Role | Head | Weights |
+|---|---|---|---|
+| `jaw` | `jaw` | the `jaw` landmark | vertices within its radius that the template binds mostly to `head` (never the neck's), below the mouth line (the `mouth` landmark's height along `up`; the jaw's own height without a mouth) and not behind the hinge, fading out at the radius |
+| `eye_l`, `eye_r` | `eye`, side `l` / `r` | the eye landmarks | vertices within the landmark's radius: full inside 70% of it, fading to the radius |
+
+A landmark with a `part` takes only the vertices of that part within its radius, at full weight (and a jaw with a part needs no mouth
+line). The face bones take their share from the bones that moved those vertices, so every vertex still sums to 1; at most four bones
+per vertex. They are found like any role (`Rig3D::find_role("eye", 0, "l")`, canonical names `eye_l` and `eye_r`), which is how an `IK3D` `lookAt` solver can aim them.
+Without a `head` bone (tail and chain templates) or when the rig would pass 128 bones, no face bone is added and the rig says why in
+its warnings; a bone of the rig already named `jaw`, `eye_l` or `eye_r` stops them too. The bones have no animation of their own:
+clips and expression tools drive them.
+
 ### Staleness and provenance
 
 `assets.json` records the provenance (provider `factoria rig.bake`, kind `model3d`) and a recipe whose inputs are the rig document,

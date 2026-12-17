@@ -243,6 +243,7 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` | Writes `count` rocks of each kind (`boulder`, `stone`, `gravel`: `sdf` kits with noise and `strata`, knobs drawn from `seed` like `model.variants`), bakes each `.glb` with its `.lod1.glb` and returns `meshes: [{mesh, weight}]` for a `ScatterRule`. See [Modeling: shapes](modeling/MODELING_SHAPES.md#rocks-and-rock-sets). |
 | `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
 | `model.uv {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Gives the model UVs: merges `set` into the document's `uv` section (or replaces or clears it), checks the whole document, bakes the `.glb` again and returns the measurements and the layout picture. With neither `set` nor `clear` it only measures. See "UVs". |
+| `model.face {path, detect?, replace?, set?, remove?, bake?}` | Sets the document's `face` section (eyes, mouth, jaw hinge, brows, nose): `detect` finds them from the parts named like them or from a head part's front, `set` and `remove` change single landmarks by hand. Reports `source` and `confidence` per landmark. The document changes, so an existing .glb is baked again (`bake: false` leaves it stale until `model.bake`). See "Face regions". |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |
 | `model.decal {path, add?, remove?, clear?, bake?, overwrite?, picture?}` | Adds, replaces, removes or lists the decals of the `texturing` section; reports the texels each one painted. |
 | `model.palette {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `vertexColors` section (style palette or your colours, a colour or gradient per part, flat low-poly faces, variation) and returns the report and the palette swatches. |
@@ -267,6 +268,38 @@ baked is never replaced unless `overwrite` is true.
 The recipe in `assets.json` records the hash of the document and of every file it reads (a project font, a material
 texture). When any of them changes the `.glb` is stale: `model.info` says so, `project.validate` warns, and `model.bake` or
 `assets.regenerate {"stale": true}` builds it again.
+
+## Face regions
+
+A character's face is a `face` section of the document: landmarks of the model's own space (+Y up, the face looks towards +Z,
+character-left is +X), each `{at: [x, y, z], radius, part?}`. `radius` is how far the region reaches around `at`, in metres, and `part`
+(optional) names a part of the document that IS the region (an eyeball), so only that part's vertices belong to it.
+
+| Landmark | Is | Used by |
+|---|---|---|
+| `eyeL`, `eyeR` | the centre of the eye | the rig's `eye_l` and `eye_r` bones |
+| `mouth` | the centre of the mouth opening | the line below which the jaw moves |
+| `jaw` | the pivot (the hinge, near the ear) and how far the jaw reaches | the rig's `jaw` bone |
+| `browL`, `browR` | the brows; both eyes must be given too | expression tools |
+| `nose` | the tip of the nose, optional | expression tools |
+
+`forward` (default `[0, 0, 1]`) and `up` (default `[0, 1, 0]`) say where the face looks and where the top of the head is; they are
+normalised and must differ. A document with no `face` section is exactly what it was: nothing else reads the section, and every
+command that edits the document keeps it.
+
+`model.face {path, detect: true}` fills it. Detection reads the part names as words (`eye_L`, `EyeBall`, `left-eye`: eye, eyes, eyeball,
+pupil, iris; brow, eyebrow; mouth, lips; jaw, chin; nose; head, face, skull). `l`/`left` is +X, `r`/`right` is -X; a side-less part
+goes to the side its centre is on, and one part that spans the head's plane is split at it. What no part gives comes from the head
+part's front, when a part named head, face or skull exists: eyes at 60% of the head's height and 20% of its width off the centre,
+brows at 72%, nose at 45%, mouth at 30%, the jaw hinge at 40% of the height in the middle of its depth, each on the front surface of
+the head. A landmark reports `source` (`part`, `geometry` or `manual`) and `confidence`: `high` is named parts on both sides, `medium`
+inferred sides, `low` the head's geometry, an estimate (a head that is not a box, or a character that looks along another axis, needs
+`set` to correct it). The jaw bone of a landmark with no `part` only takes vertices the template binds mostly to the head, below the mouth line and
+within its radius, so the neck never follows the jaw; give the jaw a `part` to choose its vertices exactly. A landmark the document already has is kept (and reported as
+`manual`) unless `replace: true`. `set` merges fields (`{"mouth": {"radius": 0.04}}`; null removes a field or a landmark) and `remove`
+lists landmarks to drop; the document is checked as a whole and a mistake writes nothing. The document's hash is part of the .glb's recipe, so a .glb that exists is baked again unless `bake: false` (then it is stale until `model.bake`). There is no picture: `model.preview` shows the model.
+
+The rig reads the section: with landmarks, `rig.create` and `rig.fit` add the bones `jaw`, `eye_l` and `eye_r` (docs/RIGGING.md, "Face bones").
 
 ## Errors
 
@@ -308,7 +341,7 @@ when the file is read (vertex and index streams with the octahedral, quaternion,
 
 ## Limits and known gaps
 
-- A model has no region tags yet; that comes with a later milestone. A group with negative `scale` mirrors its children.
+- A model's only region tags are its parts and the `face` section (eyes, mouth, jaw, brows, nose; "Face regions"). A group with negative `scale` mirrors its children.
 - `sdf`: no sharp features (a box is rounded to about a cell; use the `box` primitive for a crisp one), a feature thinner than a cell can vanish, and The distance of an ellipsoid and of a shape with a non-uniform `scale` is an approximation, exact on the surface, so a `smooth` next to one is a little wider or narrower than its number. An `sdf` node is meshed on its own: two `sdf` nodes do not blend into each other (put both in one).
 - `bevel` leaves an edge sharp where it ends inside a smooth surface or meets other bevelled edges in a way it cannot join cleanly, and `subdivide` merges triangle pairs into quads only when they are coplanar. `smooth` with `taubin` can move the extremes of a shape a little outside its original bounds. A `bend` keeps the model straight beyond `from` and `to`.
 - `text`: overlapping contours of a glyph are not merged (holes are found by nesting), and the ear-clipping triangulation may drop a sliver of almost no area; a glyph the font does not have is left out with a warning.

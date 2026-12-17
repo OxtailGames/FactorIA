@@ -2133,7 +2133,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                                         "\"} (model.edit op bind), or remove it (model.edit op remove_knob)."});
     static const std::vector<std::string> topKeys = {"$schema",      "format",    "doc",  "output",
                                                      "knobs",        "materials", "uv",   "texturing",
-                                                     "vertexColors", "gameReady", "nodes"};
+                                                     "vertexColors", "gameReady", "face", "nodes"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             r.err("/" + it.key(), "\"" + it.key() + "\" is not a field of a model document",
@@ -2229,6 +2229,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
         for (std::size_t i = 0; i < it->size(); ++i)
             doc.nodes.push_back(read_node(r, (*it)[i], "/nodes/" + std::to_string(i), 1));
     if (auto it = json.find("uv"); it != json.end()) doc.uv = parse_model_uv(*it, r.issues);
+    if (auto it = json.find("face"); it != json.end()) doc.face = parse_model_face(*it, r.issues);
     if (auto it = json.find("vertexColors"); it != json.end())
         doc.vertexColors = parse_model_vertex_colors(*it, r.issues);
     if (auto it = json.find("texturing"); it != json.end()) {
@@ -2728,6 +2729,7 @@ Json model_doc_schema() {
                                            {"description", "Named materials the nodes refer to with `material`."},
                                            {"additionalProperties", material}})},
                {"uv", model_uv_schema()},
+               {"face", model_face_schema()},
                {"texturing", model_texturing_schema()},
                {"vertexColors", model_vertex_colors_schema()},
                {"nodes",

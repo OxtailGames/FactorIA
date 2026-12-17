@@ -225,6 +225,8 @@ void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
                                const std::string& projectDir);  // model.uv (assets_model_uv.cpp)
+void register_model_face_command(CommandRegistry& registry,
+                                 const std::string& projectDir);  // model.face (assets_model_face.cpp)
 void register_model_texture_commands(
     CommandRegistry& registry,
     const std::string&

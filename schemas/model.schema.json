@@ -750,6 +750,235 @@
         }
       }
     },
+    "face": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Where the face is, for the tools that make expressions (rig face bones, morph targets, look-at): landmarks in the model's space (+Y up, the face looks towards +Z, character-left is +X). `model.face` fills it. The brows need both eyes.",
+      "properties": {
+        "eyeL": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The character's left eye (larger x): the pivot of the eye bone and the vertices it moves.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "eyeR": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The character's right eye.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "mouth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The centre of the mouth opening; the jaw bone moves what is below its line.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "jaw": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The pivot of the jaw (the hinge, near the ear) and how far the jaw reaches.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "browL": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The left brow.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "browR": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The right brow.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "nose": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The tip of the nose (optional).",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "forward": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Unit direction the face looks. Default [0, 0, 1]."
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Unit direction of the top of the head. Default [0, 1, 0]."
+        }
+      }
+    },
     "texturing": {
       "type": "object",
       "additionalProperties": false,

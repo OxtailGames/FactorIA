@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.67](chang
 ## Unreleased
 
 - **Morph targets in an engine-made .glb (M108).** `mesh_to_glb` and `rig_to_glb` can write morph targets (names, default weights, sparse accessors for small moves) from a `MeshMorphs` kept next to the mesh, `compute_morph_delta` makes a target from an edited copy with the same topology, and `read_gltf_mesh` returns the targets of a file in `GltfMesh::targets`. The commands that use them come with the next packages.
+- **Face regions and face bones (M108).** A model document has an optional `face` section (landmarks `eyeL`, `eyeR`, `mouth`, `jaw`, `browL`, `browR`, `nose`, each `{at, radius, part?}`, plus `forward` and `up`), checked with JSON-pointer errors and kept by every command that edits the document; `model.face {path, detect?, replace?, set?, remove?}` fills it from the parts named like the face or from a head part's front and reports `source` and `confidence` per landmark. With landmarks, `rig.create` / `rig.fit` add the optional bones `jaw`, `eye_l` and `eye_r` under `head` with weights limited to the landmark radius (roles `jaw` and `eye`, so `IK3D` `lookAt` finds the eyes); a model with no face section rigs exactly as before. docs/MODELING.md "Face regions", docs/RIGGING.md "Face bones".
 
 ## 0.68.0
 
