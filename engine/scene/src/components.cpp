@@ -3610,9 +3610,14 @@ static void register_face_components(TypeRegistry& r) {
          "docs/animation/ANIMATION_FACES.md.",
          "Animation")
         .field("lookAt", &Face::lookAt,
-               "Id of the entity the eyes look at (a head or a camera, say). Empty = look at `lookPoint`.")
+               "Id of the entity the eyes look at (a head or a camera, say). Empty = look at `lookPoint` when "
+               "`lookAtPoint` is "
+               "true, else straight ahead.")
         .field("lookPoint", &Face::lookPoint,
-               "A world point to look at when `lookAt` is empty. (0, 0, 0), the default, means no point: the eyes look "
+               "A world point [x, y, z] to look at when `lookAt` is empty and `lookAtPoint` is true. Any point, the "
+               "world origin included.")
+        .field("lookAtPoint", &Face::lookAtPoint,
+               "true = when `lookAt` is empty, look at `lookPoint`. false (default) = with no `lookAt` the eyes look "
                "straight ahead.")
         .field("lookWeight", &Face::lookWeight,
                "0..1: how far the eyes follow the target; 0 = straight ahead, 1 = all the way to the limits at most.")
@@ -3626,9 +3631,12 @@ static void register_face_components(TypeRegistry& r) {
         .field("blink", &Face::blink,
                "true = the eyelids blink on their own, at a random time between `blinkInterval[0]` and "
                "`blinkInterval[1]` seconds after the last blink. false = they never do (an animation may still).")
-        .field("blinkInterval", &Face::blinkInterval,
-               "[min, max] seconds between two blinks: [2, 6] by default. The next time is drawn between them from "
-               "`world.rng()` after each blink, so it is the same on every run of a seed.")
+        .field(
+            "blinkInterval", &Face::blinkInterval,
+            "[min, max] seconds between two blinks: [2, 6] by default, each 0 to 3600. The next time is drawn between "
+            "them from `world.rng()` after each blink, so it is the same on every run of a seed. A pair with min "
+            "above max, or a NaN, is put right when used (the smaller is the minimum), never an error.")
+        .range(0.0f, 3600.0f)
         .field("blinkDuration", &Face::blinkDuration,
                "Seconds one blink takes, from open to closed to open again: 0.15 by default.")
         .range(0.02f, 2.0f)

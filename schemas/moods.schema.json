@@ -29,7 +29,7 @@
           "channels": {
             "type": "object",
             "additionalProperties": false,
-            "description": "Channel name -> weight from -1 to 1 (lookX and lookY go both ways, the others 0 to 1).",
+            "description": "Channel name -> weight from -1 to 1 for every channel (a negative weight pulls the channel the other way; the face keeps the written value inside the channel's own range). Names are the canonical spelling listed here; the engine also reads them ignoring case.",
             "properties": {
               "blinkL": {
                 "type": "number",

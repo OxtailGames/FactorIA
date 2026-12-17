@@ -284,6 +284,7 @@
     "Face.blinkDuration": "unreleased",
     "Face.blinkInterval": "unreleased",
     "Face.lookAt": "unreleased",
+    "Face.lookAtPoint": "unreleased",
     "Face.lookPitchLimit": "unreleased",
     "Face.lookPoint": "unreleased",
     "Face.lookWeight": "unreleased",

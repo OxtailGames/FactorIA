@@ -135,8 +135,9 @@ inline constexpr double kMaxVisemeSeconds = 86400.0;
 // Cues are at least this far apart (one millisecond, the precision files are written with), so a window of the blend only ever
 // holds a handful of them.
 inline constexpr double kVisemeMinGap = 0.001;
-// The width of the cross-fade between two neighbouring cues, seconds: the shape of a cue is fully in at its `t`, and the change
-// from the cue before starts half of this earlier and ends half of it later (a smoothstep).
+// The width of the cross-fade between two neighbouring cues, seconds: the change into a cue is centred on its `t` (a smoothstep
+// that starts half of this before `t`, is half way at `t` and is complete half of it after). A first cue at t = 0 is therefore
+// only half in at t = 0: start a hand-written track with a `sil` cue, or put the first shape 40 ms in.
 inline constexpr double kVisemeBlendSeconds = 0.08;
 
 struct VisemeCue {
@@ -146,9 +147,9 @@ struct VisemeCue {
 };
 
 struct VisemeTrack {
-    std::string audio;     // the project path of the voice clip it was made from ("" = none)
-    double seconds = 0.0;  // the length of the clip; the cues are within 0..seconds
-    std::string language;  // "en", "es"... ("" = unknown)
+    std::string audio;            // the project path of the voice clip it was made from ("" = none)
+    double seconds = 0.0;         // the length of the clip; the cues are within 0..seconds
+    std::string language;         // "en", "es"... ("" = unknown)
     std::vector<VisemeCue> cues;  // ascending in t, at least kVisemeMinGap apart
 };
 
@@ -159,12 +160,14 @@ bool is_visemes_json(const Json& json);
 // 0..seconds (1 ms of slack), NaN or infinity, a weight outside 0..1, an unknown key and more than kMaxVisemeCues cues are errors.
 Result<VisemeTrack> parse_visemes(const Json& json, std::string_view path);
 // The document as JSON, the way parse_visemes reads it back: times, `seconds` and weights rounded to a millisecond (0.001), a
-// weight of 1 left out, and a cue that rounds to the same millisecond as the one before it (or is not finite) left out.
+// weight of 1 left out. It never writes a document parse_visemes refuses: a cue that is not finite, is out of order (before the cue
+// kept before it), rounds to the same millisecond as that one, is past 86400 seconds or is the 100001st is left out, and `seconds`
+// is raised to the last cue's time when the cues go beyond it.
 Json write_visemes(const VisemeTrack& track);
 
 // The blend of visemes at time `t` (seconds; NaN counts as 0). Before the first cue and after `seconds` the mouth is `sil`
-// (the last cue holds until `seconds`). Each cue is the shape from its `t` until the next cue, and neighbours cross-fade over kVisemeBlendSeconds
-// (coarticulation): at most 3 visemes are non-zero, the weights are never negative and their sum is at most 1 (less when a
+// (the last cue holds until `seconds`). Each cue is the shape around its `t` until the next cue, and neighbours cross-fade over
+// kVisemeBlendSeconds, centred on each `t` (coarticulation; the shape is half in at `t`, complete kVisemeBlendSeconds / 2 later): at most 3 visemes are non-zero, the weights are never negative and their sum is at most 1 (less when a
 // cue's `weight` is under 1: the mouth is partly relaxed). Deterministic; the same track and time give the same numbers.
 void sample_visemes(const VisemeTrack& track, double t, VisemeWeights& out);
 

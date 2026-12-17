@@ -1,7 +1,11 @@
 #include "fa/scene/viseme.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <initializer_list>
+#include <limits>
+#include <utility>
 
 #include "fa/core/strings.h"
 
@@ -15,8 +19,8 @@ constexpr std::array<std::string_view, kVisemeCount> kVisemeMorphNames = {
     "viseme_sil", "viseme_pp", "viseme_ff", "viseme_th", "viseme_dd", "viseme_kk", "viseme_ch", "viseme_ss",
     "viseme_nn",  "viseme_rr", "viseme_aa", "viseme_e",  "viseme_i",  "viseme_o",  "viseme_u"};
 constexpr std::array<std::string_view, kFaceChannelCount> kChannelNames = {
-    "blinkL",   "blinkR",     "squintL", "squintR",    "browUpL",    "browUpR",    "browDown",  "browInnerUp", "lookX",
-    "lookY",    "jawOpen",    "smile",   "frown",      "mouthRound", "mouthWide",  "sneer",     "cheekPuff"};
+    "blinkL", "blinkR",  "squintL", "squintR", "browUpL",    "browUpR",   "browDown", "browInnerUp", "lookX",
+    "lookY",  "jawOpen", "smile",   "frown",   "mouthRound", "mouthWide", "sneer",    "cheekPuff"};
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -70,21 +74,21 @@ struct Chain {
 };
 constexpr Viseme kEnd = Viseme::Count;
 constexpr std::array<Chain, kVisemeCount> kChains = {{
-    {{kEnd, kEnd, kEnd, kEnd}},                                    // sil
-    {{Viseme::sil, Viseme::nn, Viseme::DD, kEnd}},                 // PP
-    {{Viseme::TH, Viseme::SS, Viseme::DD, kEnd}},                  // FF
-    {{Viseme::DD, Viseme::SS, Viseme::nn, kEnd}},                  // TH
-    {{Viseme::nn, Viseme::TH, Viseme::kk, Viseme::SS}},            // DD
-    {{Viseme::DD, Viseme::nn, Viseme::CH, Viseme::aa}},            // kk
-    {{Viseme::SS, Viseme::DD, Viseme::kk, Viseme::nn}},            // CH
-    {{Viseme::CH, Viseme::DD, Viseme::I, kEnd}},                   // SS
-    {{Viseme::DD, Viseme::kk, Viseme::TH, kEnd}},                  // nn
-    {{Viseme::O, Viseme::U, Viseme::DD, kEnd}},                    // RR
-    {{Viseme::E, Viseme::O, Viseme::I, kEnd}},                     // aa
-    {{Viseme::I, Viseme::aa, kEnd, kEnd}},                         // E
-    {{Viseme::E, Viseme::aa, kEnd, kEnd}},                         // I
-    {{Viseme::U, Viseme::aa, kEnd, kEnd}},                         // O
-    {{Viseme::O, Viseme::aa, kEnd, kEnd}},                         // U
+    {{kEnd, kEnd, kEnd, kEnd}},                          // sil
+    {{Viseme::sil, Viseme::nn, Viseme::DD, kEnd}},       // PP
+    {{Viseme::TH, Viseme::SS, Viseme::DD, kEnd}},        // FF
+    {{Viseme::DD, Viseme::SS, Viseme::nn, kEnd}},        // TH
+    {{Viseme::nn, Viseme::TH, Viseme::kk, Viseme::SS}},  // DD
+    {{Viseme::DD, Viseme::nn, Viseme::CH, Viseme::aa}},  // kk
+    {{Viseme::SS, Viseme::DD, Viseme::kk, Viseme::nn}},  // CH
+    {{Viseme::CH, Viseme::DD, Viseme::I, kEnd}},         // SS
+    {{Viseme::DD, Viseme::kk, Viseme::TH, kEnd}},        // nn
+    {{Viseme::O, Viseme::U, Viseme::DD, kEnd}},          // RR
+    {{Viseme::E, Viseme::O, Viseme::I, kEnd}},           // aa
+    {{Viseme::I, Viseme::aa, kEnd, kEnd}},               // E
+    {{Viseme::E, Viseme::aa, kEnd, kEnd}},               // I
+    {{Viseme::U, Viseme::aa, kEnd, kEnd}},               // O
+    {{Viseme::O, Viseme::aa, kEnd, kEnd}},               // U
 }};
 
 // -------------------------------------------------------------------------------------------------------------- aliases --
@@ -107,7 +111,7 @@ void add_channel(std::vector<Alias>& out, FaceChannel c, std::initializer_list<s
 std::vector<Alias> build_aliases() {
     std::vector<Alias> a;
     for (int i = 0; i < kVisemeCount; ++i) {
-        add(a, kVisemeNames[std::size_t(i)], AliasKind::Viseme, i);      // "pp", "aa"
+        add(a, kVisemeNames[std::size_t(i)], AliasKind::Viseme, i);       // "pp", "aa"
         add(a, kVisemeMorphNames[std::size_t(i)], AliasKind::Viseme, i);  // "viseme_pp" (the Oculus "viseme_PP" too)
     }
     // VRM expressions.
@@ -121,20 +125,22 @@ std::vector<Alias> build_aliases() {
     add_channel(a, C::blinkR, {"blink_r", "blinkright", "blink_right", "eyeblinkright", "eye_blink_right", "blink"});
     add_channel(a, C::squintL, {"squint_l", "squintleft", "eyesquintleft", "eye_squint_left"});
     add_channel(a, C::squintR, {"squint_r", "squintright", "eyesquintright", "eye_squint_right"});
-    add_channel(a, C::browUpL, {"browup_l", "browupleft", "browouterupleft", "brow_up_left", "browup", "brow_up",
-                                "browouterup"});
-    add_channel(a, C::browUpR, {"browup_r", "browupright", "browouterupright", "brow_up_right", "browup", "brow_up",
-                                "browouterup"});
-    add_channel(a, C::browDown, {"brow_down", "browdown_l", "browdown_r", "browdownleft", "browdownright",
-                                 "brow_down_left", "brow_down_right"});
+    add_channel(a, C::browUpL,
+                {"browup_l", "browupleft", "browouterupleft", "brow_up_left", "browup", "brow_up", "browouterup"});
+    add_channel(a, C::browUpR,
+                {"browup_r", "browupright", "browouterupright", "brow_up_right", "browup", "brow_up", "browouterup"});
+    add_channel(a, C::browDown,
+                {"brow_down", "browdown_l", "browdown_r", "browdownleft", "browdownright", "brow_down_left",
+                 "brow_down_right"});
     add_channel(a, C::browInnerUp, {"brow_inner_up"});
     add_channel(a, C::lookX, {"lookright", "look_right"});
     add_channel(a, C::lookX, {"lookleft", "look_left"}, AliasKind::ChannelNegative);
     add_channel(a, C::lookY, {"lookup", "look_up"});
     add_channel(a, C::lookY, {"lookdown", "look_down"}, AliasKind::ChannelNegative);
     add_channel(a, C::jawOpen, {"jaw_open"});
-    add_channel(a, C::smile, {"mouthsmile", "mouthsmileleft", "mouthsmileright", "mouthsmile_l", "mouthsmile_r",
-                              "mouth_smile_left", "mouth_smile_right"});
+    add_channel(a, C::smile,
+                {"mouthsmile", "mouthsmileleft", "mouthsmileright", "mouthsmile_l", "mouthsmile_r", "mouth_smile_left",
+                 "mouth_smile_right"});
     add_channel(a, C::frown, {"mouthfrown", "mouthfrownleft", "mouthfrownright", "mouthfrown_l", "mouthfrown_r"});
     add_channel(a, C::mouthRound, {"mouth_round", "mouthfunnel", "mouthpucker"});
     add_channel(a, C::mouthWide, {"mouth_wide", "mouthstretchleft", "mouthstretchright"});
@@ -310,8 +316,28 @@ namespace {
 
 double round_ms(double v) { return std::round(v * 1000.0) / 1000.0; }
 
+// A pointer token as the JSON pointer spec writes it (~ and / escaped).
+std::string escape(const std::string& key) {
+    std::string out;
+    for (char c : key) {
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
+    }
+    return out;
+}
+
 std::string where(std::string_view path, const std::string& pointer) {
     return std::string(path) + ": " + (pointer.empty() ? std::string("/") : pointer);
+}
+
+std::string join_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : ", ") + n;
+    return out;
 }
 
 bool number_of(const Json& j, double& out) {
@@ -330,14 +356,16 @@ bool is_visemes_json(const Json& json) {
 Result<VisemeTrack> parse_visemes(const Json& json, std::string_view path) {
     const std::string schemaHint = "schemas/visemes.schema.json describes the format.";
     if (!json.is_object())
-        return make_error(where(path, "") + " a visemes document is a JSON object",
-                          "Write {\"format\": \"factoria.visemes/1\", \"seconds\": 2.5, \"cues\": [{\"t\": 0, \"viseme\": "
-                          "\"sil\"}]}; " + schemaHint);
+        return make_error(
+            where(path, "") + " a visemes document is a JSON object",
+            "Write {\"format\": \"factoria.visemes/1\", \"seconds\": 2.5, \"cues\": [{\"t\": 0, \"viseme\": "
+            "\"sil\"}]}; " +
+                schemaHint);
     static const std::vector<std::string> topKeys = {"format", "audio", "seconds", "language", "cues"};
     for (auto it = json.begin(); it != json.end(); ++it) {
         if (it.key() == "$schema") continue;
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
-            return make_error(where(path, "/" + it.key()) + " is not a key of a visemes document",
+            return make_error(where(path, "/" + escape(it.key())) + " is not a key of a visemes document",
                               did_you_mean(it.key(), topKeys));
     }
     if (!json.contains("format") || !json["format"].is_string())
@@ -362,14 +390,16 @@ Result<VisemeTrack> parse_visemes(const Json& json, std::string_view path) {
         track.language = json["language"].get<std::string>();
     }
     if (!json.contains("seconds"))
-        return make_error(where(path, "/seconds") + " is missing",
-                          "Add the length of the audio in seconds, for example \"seconds\": 2.5; every cue time is within it.");
+        return make_error(
+            where(path, "/seconds") + " is missing",
+            "Add the length of the audio in seconds, for example \"seconds\": 2.5; every cue time is within it.");
     if (!number_of(json["seconds"], track.seconds) || track.seconds < 0.0 || track.seconds > kMaxVisemeSeconds)
         return make_error(where(path, "/seconds") + " must be a number from 0 to 86400 (24 hours)",
                           "It is the length of the voice clip in seconds.");
     if (!json.contains("cues") || !json["cues"].is_array())
         return make_error(where(path, "/cues") + " must be an array of {t, viseme, weight?}",
-                          "Write \"cues\": [{\"t\": 0, \"viseme\": \"sil\"}, {\"t\": 0.12, \"viseme\": \"aa\"}]; an empty array is a silent clip.");
+                          "Write \"cues\": [{\"t\": 0, \"viseme\": \"sil\"}, {\"t\": 0.12, \"viseme\": \"aa\"}]; an "
+                          "empty array is a silent clip.");
     const Json& cues = json["cues"];
     if (cues.size() > kMaxVisemeCues)
         return make_error(where(path, "/cues") + " has " + std::to_string(cues.size()) + " cues, at most " +
@@ -386,29 +416,33 @@ Result<VisemeTrack> parse_visemes(const Json& json, std::string_view path) {
                               "Write {\"t\": 0.12, \"viseme\": \"aa\"}.");
         for (auto it = c.begin(); it != c.end(); ++it)
             if (std::find(cueKeys.begin(), cueKeys.end(), it.key()) == cueKeys.end())
-                return make_error(where(path, at + "/" + it.key()) + " is not a key of a cue", did_you_mean(it.key(), cueKeys));
+                return make_error(where(path, at + "/" + escape(it.key())) + " is not a key of a cue",
+                                  did_you_mean(it.key(), cueKeys));
         VisemeCue cue;
         if (!c.contains("t"))
-            return make_error(where(path, at + "/t") + " is missing", "Every cue needs its time in seconds, for example \"t\": 0.12.");
+            return make_error(where(path, at + "/t") + " is missing",
+                              "Every cue needs its time in seconds, for example \"t\": 0.12.");
         if (!number_of(c["t"], cue.t) || cue.t < 0.0)
             return make_error(where(path, at + "/t") + " must be a finite number of seconds, 0 or more",
                               "A negative time, NaN or infinity is not a moment of the audio.");
         if (cue.t > track.seconds + kVisemeMinGap)
-            return make_error(where(path, at + "/t") + " is " + std::to_string(cue.t) + ", after the end of the audio (`seconds` is " +
-                                  std::to_string(track.seconds) + ")",
+            return make_error(where(path, at + "/t") + " is " + std::to_string(cue.t) +
+                                  ", after the end of the audio (`seconds` is " + std::to_string(track.seconds) + ")",
                               "Move the cue inside the clip or raise `seconds`.");
         if (i > 0 && cue.t - prev < kVisemeMinGap - 1e-9)
-            return make_error(where(path, at + "/t") + " is " + std::to_string(cue.t) + ", not at least 1 ms after the cue before (" +
-                                  std::to_string(prev) + ")",
-                              "Cues go in ascending order of `t`, one millisecond or more apart: sort them and drop one of two that coincide.");
+            return make_error(where(path, at + "/t") + " is " + std::to_string(cue.t) +
+                                  ", not at least 1 ms after the cue before (" + std::to_string(prev) + ")",
+                              "Cues go in ascending order of `t`, one millisecond or more apart: sort them and drop "
+                              "one of two that coincide.");
         prev = cue.t;
         if (!c.contains("viseme") || !c["viseme"].is_string())
             return make_error(where(path, at + "/viseme") + " is missing or not a string",
-                              "Name a viseme. " + did_you_mean("", viseme_names()));
+                              "Name a viseme: " + join_names(viseme_names()) + ".");
         const std::string vname = c["viseme"].get<std::string>();
         const std::optional<Viseme> v = parse_viseme(vname);
         if (!v)
-            return make_error(where(path, at + "/viseme") + " '" + vname + "' is not a viseme", did_you_mean(vname, viseme_names()));
+            return make_error(where(path, at + "/viseme") + " '" + vname + "' is not a viseme",
+                              did_you_mean(vname, viseme_names(), std::size_t(kVisemeCount)));
         cue.viseme = *v;
         if (c.contains("weight")) {
             double w = 0.0;
@@ -426,14 +460,18 @@ Json write_visemes(const VisemeTrack& track) {
     Json out = Json::object();
     out["format"] = std::string(kVisemesFormat);
     if (!track.audio.empty()) out["audio"] = track.audio;
-    out["seconds"] = round_ms(std::isfinite(track.seconds) ? std::clamp(track.seconds, 0.0, kMaxVisemeSeconds) : 0.0);
-    if (!track.language.empty()) out["language"] = track.language;
+    out["seconds"] = 0.0;  // set below, once the cues are known (the key keeps its place)
+    if (!track.language.empty() && track.language.size() <= 32) out["language"] = track.language;
     Json cues = Json::array();
     double prev = -1.0;
     for (const VisemeCue& c : track.cues) {
-        if (!std::isfinite(c.t) || c.t < 0.0 || int(c.viseme) < 0 || int(c.viseme) >= kVisemeCount) continue;
+        if (cues.size() >= kMaxVisemeCues) break;
+        if (!std::isfinite(c.t) || c.t < 0.0 || c.t > kMaxVisemeSeconds || int(c.viseme) < 0 ||
+            int(c.viseme) >= kVisemeCount)
+            continue;
         const double t = round_ms(c.t);
-        if (!cues.empty() && t - prev < kVisemeMinGap - 1e-9) continue;  // the same millisecond as the cue before
+        if (!cues.empty() && t - prev < kVisemeMinGap - 1e-9)
+            continue;  // out of order, or the same millisecond as the cue before
         prev = t;
         Json j = Json::object();
         j["t"] = t;
@@ -442,6 +480,10 @@ Json write_visemes(const VisemeTrack& track) {
         if (w != 1.0) j["weight"] = w;
         cues.push_back(std::move(j));
     }
+    // The length covers the last cue (parse_visemes refuses a cue after the end).
+    double seconds = round_ms(std::isfinite(track.seconds) ? std::clamp(track.seconds, 0.0, kMaxVisemeSeconds) : 0.0);
+    if (!cues.empty()) seconds = std::max(seconds, prev);
+    out["seconds"] = seconds;
     out["cues"] = std::move(cues);
     return out;
 }
@@ -451,8 +493,8 @@ void sample_visemes(const VisemeTrack& track, double t, VisemeWeights& out) {
     if (!std::isfinite(t)) t = 0.0;
     const long n = long(track.cues.size());
     const double half = kVisemeBlendSeconds * 0.5;
-    const double endT = std::max(std::isfinite(track.seconds) ? track.seconds : 0.0,
-                                 n > 0 ? track.cues.back().t + kVisemeMinGap : 0.0);
+    const double endT =
+        std::max(std::isfinite(track.seconds) ? track.seconds : 0.0, n > 0 ? track.cues.back().t + kVisemeMinGap : 0.0);
     // Time of the virtual boundaries 0..n: the cues' own times, then the end of the clip (the mouth rests there).
     auto time_of = [&](long j) { return j >= n ? endT : track.cues[std::size_t(j)].t; };
     // Ramp j (-1..n+1): 1 before cue j is in, 0 after; smoothstep across kVisemeBlendSeconds centred on its time. The weight of
@@ -504,7 +546,8 @@ void sample_visemes(const VisemeTrack& track, double t, VisemeWeights& out) {
     if (live > 3) {
         std::array<int, kVisemeCount> order{};
         for (int i = 0; i < kVisemeCount; ++i) order[std::size_t(i)] = i;
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return acc[std::size_t(a)] > acc[std::size_t(b)]; });
+        std::stable_sort(order.begin(), order.end(),
+                         [&](int a, int b) { return acc[std::size_t(a)] > acc[std::size_t(b)]; });
         double kept = 0.0;
         for (int k = 0; k < 3; ++k) kept += acc[std::size_t(order[std::size_t(k)])];
         const double scale = kept > 0.0 ? total / kept : 0.0;

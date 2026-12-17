@@ -14,12 +14,13 @@
 namespace fa {
 
 inline constexpr std::string_view kMoodsFormat = "factoria.moods/1";
-inline constexpr std::size_t kMaxMoods = 256;           // moods in one document
+inline constexpr std::size_t kMaxMoods = 256;          // moods in one document
 inline constexpr std::size_t kMaxMoodNameLength = 64;  // characters of a mood name
 
 struct Mood {
     std::string name;
-    FaceWeights channels{};  // the weight of every channel at full mood, -1..1; channels the document does not name are 0
+    FaceWeights
+        channels{};  // the weight of every channel at full mood, -1..1 for any channel (a negative one pulls it the other way); channels the document does not name are 0
 };
 
 struct MoodsDoc {
@@ -33,7 +34,9 @@ bool is_moods_json(const Json& json);
 // unknown keys, an empty or over-long mood name, two names that differ only in case, a weight that is not a number from -1 to 1,
 // and more than kMaxMoods moods are errors.
 Result<MoodsDoc> parse_moods(const Json& json, std::string_view path);
-// The document as JSON, the way parse_moods reads it back: weights rounded to 0.001, channels that are 0 left out.
+// The document as JSON, the way parse_moods reads it back: weights rounded to 0.001, channels that are 0 left out. It never writes
+// a document parse_moods refuses: a mood with an empty or over-long name, one whose name repeats an earlier one in any case and
+// the moods after the kMaxMoods-th are left out.
 Json write_moods(const MoodsDoc& doc);
 
 // The eight presets every face has without a file: neutral (all 0), happy, sad, angry, surprised, afraid, disgusted, thinking.

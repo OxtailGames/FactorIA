@@ -37,7 +37,7 @@ morph targets `viseme_<lowercase>`: `viseme_sil`, `viseme_pp`, `viseme_ff`... `v
 ## Face channels
 
 A mood, the eyes and the visemes do not name morph targets or puppet parameters; they write 17 abstract channels, and the
-channels reach whatever the entity has. The weight is 0 to 1 except `lookX` and `lookY` (-1 to 1).
+channels reach whatever the entity has. A channel's value, as the face writes it, is 0 to 1 except `lookX` and `lookY` (-1 to 1).
 
 | Channel | What it does |
 |---|---|
@@ -139,14 +139,18 @@ written by hand:
 | `cues` | `{t, viseme, weight?}`: at time `t` seconds the mouth is in `viseme`, `weight` 0..1 of the way (default 1). Ascending in `t`, at least one millisecond apart; at most 100 000. |
 
 A cue holds its shape until the next one. Neighbouring cues cross-fade the way a mouth does (coarticulation): the change into a
-cue starts 40 ms before its `t` and ends 40 ms after (a smoothstep over `kVisemeBlendSeconds`, 80 ms), so the shape is
-complete at `t` and the sound is not cut. `sample_visemes(track, t, weights)` gives the mix at any time: before the first cue
+cue is centred on its `t`: it starts 40 ms before, is half way at `t` and is complete 40 ms after (a smoothstep over
+`kVisemeBlendSeconds`, 80 ms), so a mouth moves into a sound slightly ahead of it, as a speaker's does. A first cue at `t` 0
+is therefore only half in at 0: start a hand-written track with a `sil` cue, or put the first shape 40 ms in, and leave a
+cue's `t` where the sound is at its clearest, not where it starts. `sample_visemes(track, t, weights)` gives the mix at any time: before the first cue
 and after `seconds` the mouth is `sil`, at most three visemes are non-zero, no weight is negative and the weights add up to
 1 or less (less when a cue's `weight` is under 1: the mouth is partly at rest). A mouth quicker than the blend (cues 10 ms
 apart) keeps the three heaviest. The result depends only on the track and the time.
 
-`write_visemes` rounds times, `seconds` and weights to the millisecond, leaves a weight of 1 out and drops a cue that lands in
-the same millisecond as the one before. Reading it again gives the same track.
+`write_visemes` rounds times, `seconds` and weights to the millisecond and leaves a weight of 1 out. It never writes a file
+the reader refuses: a cue that is not finite, is out of order (before the cue kept before it), lands in the same millisecond as
+that one, is past 86400 seconds or is the 100 001st is dropped, and `seconds` is raised to the last cue's time when the cues go
+beyond it. Reading it again gives the same track.
 
 An error names the file, the JSON pointer, what is wrong and the fix: `hello.visemes.json: /cues/3/viseme 'aaa' is not a
 viseme. Did you mean 'aa'? Valid: sil, PP, ...`. A cue that is not after the one before, a time below 0, after the end,
@@ -170,8 +174,10 @@ exist in every project:
 | `thinking` | browUpL 0.55, browDown 0.2, squintR 0.35, mouthRound 0.25, frown 0.15 |
 
 Your own moods go in a `*.moods.json` (`schemas/moods.schema.json`, format `factoria.moods/1`) that `Face.moods` names; a name
-there wins over a built-in of the same name. Names are 1 to 64 characters and not case-sensitive; a weight is -1 to 1 and a
-channel that is not named stays 0:
+there wins over a built-in of the same name. Names are 1 to 64 characters and not case-sensitive; a
+channel that is not named stays 0. A mood's weight is -1 to 1 for every channel (a negative one pulls the channel the other way, for
+instance a `smile` of -0.3 helps a frown); the face keeps what it writes inside the channel's own range, 0 to 1, or -1 to 1
+for `lookX` and `lookY`. Channel names are read ignoring case, and `schemas/moods.schema.json` lists the canonical spelling:
 
 ```json
 {
@@ -184,7 +190,8 @@ channel that is not named stays 0:
 ```
 
 An unknown mood name is an error with a did-you-mean list of every name that can be used; an unknown channel in a document is
-an error at its JSON pointer with the list of the 17 channels. `mood_lookup(doc, name)` is the lookup, `builtin_moods()` the
+an error at its JSON pointer with the list of the 17 channels. `write_moods` never writes a file the reader refuses: a mood with
+an empty or over-long name, one that repeats an earlier name in any case, and those after the 256th are dropped. `mood_lookup(doc, name)` is the lookup, `builtin_moods()` the
 presets.
 
 ## The LipSync component
@@ -251,12 +258,13 @@ drives it. `viseme_fallback(viseme, presentMask)` in `fa/scene/viseme.h` is the 
 
 | Field | Meaning |
 |---|---|
-| `lookAt` | The entity the eyes look at. Empty: `lookPoint`. |
-| `lookPoint` | A world point to look at when `lookAt` is empty; (0, 0, 0) means none and the eyes look straight ahead. |
+| `lookAt` | The entity the eyes look at. Empty: `lookPoint` when `lookAtPoint` is on. |
+| `lookPoint` | A world point to look at when `lookAt` is empty and `lookAtPoint` is on (any point, the world origin too). |
+| `lookAtPoint` | Look at `lookPoint` when `lookAt` is empty. Off (default): with no `lookAt` the eyes look straight ahead. |
 | `lookWeight` | 0 to 1: how far the eyes follow (0 = straight ahead). |
 | `lookYawLimit`, `lookPitchLimit` | Degrees the eyes may turn sideways and up or down. |
 | `blink` | The eyelids blink on their own (default true). |
-| `blinkInterval` | `[min, max]` seconds between two blinks, default `[2, 6]`. |
+| `blinkInterval` | `[min, max]` seconds between two blinks, default `[2, 6]`, each 0 to 3600. A pair with min above max is put right when used (`face_blink_range`: the smaller is the minimum), not an error. |
 | `blinkDuration` | Seconds one blink takes, default 0.15. |
 | `mood`, `moodWeight`, `moodBlend` | The expression, how strongly it shows, and the seconds a change takes (default `neutral`, 1, 0.25). |
 | `moods` | Optional `*.moods.json` with moods of your own. |

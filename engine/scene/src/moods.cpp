@@ -1,7 +1,11 @@
 #include "fa/scene/moods.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <initializer_list>
+#include <limits>
+#include <utility>
 
 #include "fa/core/strings.h"
 
@@ -51,36 +55,23 @@ MoodsDoc build_builtins() {
                                           {C::browUpL, 0.1f},
                                           {C::browUpR, 0.1f},
                                           {C::browInnerUp, 0.1f}}));
-    d.moods.push_back(make_mood("sad", {{C::frown, 0.7f},
-                                        {C::browInnerUp, 0.8f},
-                                        {C::browDown, 0.15f},
-                                        {C::squintL, 0.15f},
-                                        {C::squintR, 0.15f}}));
-    d.moods.push_back(make_mood("angry", {{C::browDown, 0.9f},
-                                          {C::frown, 0.4f},
-                                          {C::squintL, 0.4f},
-                                          {C::squintR, 0.4f},
-                                          {C::sneer, 0.3f}}));
-    d.moods.push_back(make_mood("surprised", {{C::browUpL, 0.9f},
-                                              {C::browUpR, 0.9f},
-                                              {C::browInnerUp, 0.7f},
-                                              {C::jawOpen, 0.5f},
-                                              {C::mouthRound, 0.3f}}));
-    d.moods.push_back(make_mood("afraid", {{C::browInnerUp, 0.9f},
-                                           {C::browUpL, 0.5f},
-                                           {C::browUpR, 0.5f},
-                                           {C::jawOpen, 0.25f},
-                                           {C::mouthWide, 0.5f}}));
-    d.moods.push_back(make_mood("disgusted", {{C::sneer, 0.9f},
-                                              {C::browDown, 0.4f},
-                                              {C::frown, 0.5f},
-                                              {C::squintL, 0.4f},
-                                              {C::squintR, 0.4f}}));
-    d.moods.push_back(make_mood("thinking", {{C::browUpL, 0.55f},
-                                             {C::browDown, 0.2f},
-                                             {C::squintR, 0.35f},
-                                             {C::mouthRound, 0.25f},
-                                             {C::frown, 0.15f}}));
+    d.moods.push_back(make_mood(
+        "sad",
+        {{C::frown, 0.7f}, {C::browInnerUp, 0.8f}, {C::browDown, 0.15f}, {C::squintL, 0.15f}, {C::squintR, 0.15f}}));
+    d.moods.push_back(make_mood(
+        "angry", {{C::browDown, 0.9f}, {C::frown, 0.4f}, {C::squintL, 0.4f}, {C::squintR, 0.4f}, {C::sneer, 0.3f}}));
+    d.moods.push_back(make_mood(
+        "surprised",
+        {{C::browUpL, 0.9f}, {C::browUpR, 0.9f}, {C::browInnerUp, 0.7f}, {C::jawOpen, 0.5f}, {C::mouthRound, 0.3f}}));
+    d.moods.push_back(make_mood(
+        "afraid",
+        {{C::browInnerUp, 0.9f}, {C::browUpL, 0.5f}, {C::browUpR, 0.5f}, {C::jawOpen, 0.25f}, {C::mouthWide, 0.5f}}));
+    d.moods.push_back(
+        make_mood("disgusted",
+                  {{C::sneer, 0.9f}, {C::browDown, 0.4f}, {C::frown, 0.5f}, {C::squintL, 0.4f}, {C::squintR, 0.4f}}));
+    d.moods.push_back(make_mood(
+        "thinking",
+        {{C::browUpL, 0.55f}, {C::browDown, 0.2f}, {C::squintR, 0.35f}, {C::mouthRound, 0.25f}, {C::frown, 0.15f}}));
     return d;
 }
 
@@ -96,9 +87,10 @@ bool is_moods_json(const Json& json) {
 Result<MoodsDoc> parse_moods(const Json& json, std::string_view path) {
     const std::string schemaHint = "schemas/moods.schema.json describes the format.";
     if (!json.is_object())
-        return make_error(where(path, "") + " a moods document is a JSON object",
-                          "Write {\"format\": \"factoria.moods/1\", \"moods\": {\"smug\": {\"channels\": {\"smile\": 0.4}}}}; " +
-                              schemaHint);
+        return make_error(
+            where(path, "") + " a moods document is a JSON object",
+            "Write {\"format\": \"factoria.moods/1\", \"moods\": {\"smug\": {\"channels\": {\"smile\": 0.4}}}}; " +
+                schemaHint);
     static const std::vector<std::string> topKeys = {"format", "moods"};
     for (auto it = json.begin(); it != json.end(); ++it) {
         if (it.key() == "$schema") continue;
@@ -107,7 +99,8 @@ Result<MoodsDoc> parse_moods(const Json& json, std::string_view path) {
                               did_you_mean(it.key(), topKeys));
     }
     if (!json.contains("format") || !json["format"].is_string())
-        return make_error(where(path, "/format") + " is missing", "Add \"format\": \"factoria.moods/1\" to say what the file is.");
+        return make_error(where(path, "/format") + " is missing",
+                          "Add \"format\": \"factoria.moods/1\" to say what the file is.");
     if (json["format"].get<std::string>() != kMoodsFormat)
         return make_error(where(path, "/format") + " is '" + json["format"].get<std::string>() +
                               "', this engine reads 'factoria.moods/1'",
@@ -140,23 +133,27 @@ Result<MoodsDoc> parse_moods(const Json& json, std::string_view path) {
                               "Write {\"channels\": {\"smile\": 0.4}}.");
         for (auto k = m.begin(); k != m.end(); ++k)
             if (k.key() != "channels")
-                return make_error(where(path, at + "/" + escape(k.key())) + " is not a key of a mood", did_you_mean(k.key(), moodKeys));
+                return make_error(where(path, at + "/" + escape(k.key())) + " is not a key of a mood",
+                                  did_you_mean(k.key(), moodKeys));
         Mood mood;
         mood.name = name;
         if (m.contains("channels")) {
             const Json& ch = m["channels"];
             if (!ch.is_object())
-                return make_error(where(path, at + "/channels") + " must be an object that maps a channel name to a weight",
+                return make_error(where(path, at + "/channels") +
+                                      " must be an object that maps a channel name to a weight",
                                   "Write {\"smile\": 0.4, \"browUpL\": 0.5}.");
             for (auto c = ch.begin(); c != ch.end(); ++c) {
                 const std::optional<FaceChannel> channel = parse_face_channel(c.key());
                 const std::string cat = at + "/channels/" + escape(c.key());
                 if (!channel)
-                    return make_error(where(path, cat) + " is not a face channel", did_you_mean(c.key(), face_channel_names()));
-                if (!c.value().is_number() || !std::isfinite(c.value().get<double>()) || c.value().get<double>() < -1.0 ||
-                    c.value().get<double>() > 1.0)
+                    return make_error(where(path, cat) + " is not a face channel",
+                                      did_you_mean(c.key(), face_channel_names(), std::size_t(kFaceChannelCount)));
+                if (!c.value().is_number() || !std::isfinite(c.value().get<double>()) ||
+                    c.value().get<double>() < -1.0 || c.value().get<double>() > 1.0)
                     return make_error(where(path, cat) + " must be a number from -1 to 1",
-                                      "0 leaves the channel alone and 1 is its full shape (lookX and lookY go both ways).");
+                                      "0 leaves the channel alone, 1 is its full shape and a negative weight pulls it "
+                                      "the other way (the face keeps the result inside the channel's own range).");
                 mood.channels[std::size_t(*channel)] = float(c.value().get<double>());
             }
         }
@@ -169,7 +166,13 @@ Json write_moods(const MoodsDoc& doc) {
     Json out = Json::object();
     out["format"] = std::string(kMoodsFormat);
     Json moods = Json::object();
+    std::vector<std::string> written;  // lowercase names
     for (const Mood& m : doc.moods) {
+        // Only names parse_moods accepts: 1 to 64 characters, not the same as one written before (any case), at most kMaxMoods.
+        if (m.name.empty() || m.name.size() > kMaxMoodNameLength || written.size() >= kMaxMoods) continue;
+        const std::string low = lower(m.name);
+        if (std::find(written.begin(), written.end(), low) != written.end()) continue;
+        written.push_back(low);
         Json channels = Json::object();
         for (int i = 0; i < kFaceChannelCount; ++i) {
             const float w = m.channels[std::size_t(i)];

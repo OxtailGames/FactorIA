@@ -4,8 +4,11 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <initializer_list>
+#include <limits>
 #include <set>
 #include <string>
+#include <utility>
 
 #include "fa/core/reflect.h"
 #include "fa/scene/components.h"
@@ -88,7 +91,8 @@ TEST_CASE("viseme tables: only mouth channels are driven, sil does nothing, vowe
         CHECK(p.mouthSmile <= 1.0f);
         CHECK(p.mouthRound <= 1.0f);
     }
-    for (std::size_t c = 0; c < std::size_t(kFaceChannelCount); ++c) CHECK(viseme_channel_weights(Viseme::sil)[c] == 0.0f);
+    for (std::size_t c = 0; c < std::size_t(kFaceChannelCount); ++c)
+        CHECK(viseme_channel_weights(Viseme::sil)[c] == 0.0f);
     CHECK(viseme_channel_weights(Viseme::aa)[std::size_t(FaceChannel::jawOpen)] > 0.5f);
     CHECK(viseme_channel_weights(Viseme::U)[std::size_t(FaceChannel::mouthRound)] > 0.9f);
     CHECK(viseme_puppet_params(Viseme::aa).mouthOpen > 0.5f);
@@ -96,9 +100,10 @@ TEST_CASE("viseme tables: only mouth channels are driven, sil does nothing, vowe
 }
 
 TEST_CASE("resolve_face_morphs: an Oculus-named face") {
-    std::vector<std::string> names = {"viseme_sil", "viseme_PP", "viseme_FF", "viseme_TH", "viseme_DD", "viseme_kk",
-                                      "viseme_CH",  "viseme_SS", "viseme_nn", "viseme_RR", "viseme_aa", "viseme_E",
-                                      "viseme_I",   "viseme_O",  "viseme_U",  "eyeBlinkLeft", "eyeBlinkRight", "jawOpen"};
+    std::vector<std::string> names = {"viseme_sil",   "viseme_PP",     "viseme_FF", "viseme_TH", "viseme_DD",
+                                      "viseme_kk",    "viseme_CH",     "viseme_SS", "viseme_nn", "viseme_RR",
+                                      "viseme_aa",    "viseme_E",      "viseme_I",  "viseme_O",  "viseme_U",
+                                      "eyeBlinkLeft", "eyeBlinkRight", "jawOpen"};
     const FaceMorphMap m = resolve_face_morphs(names);
     for (int v = 0; v < kVisemeCount; ++v) {
         REQUIRE(m.viseme[std::size_t(v)].size() == 1);
@@ -112,7 +117,8 @@ TEST_CASE("resolve_face_morphs: an Oculus-named face") {
 }
 
 TEST_CASE("resolve_face_morphs: a VRM-named face") {
-    const FaceMorphMap m = resolve_face_morphs({"Blink", "aa", "ih", "ou", "ee", "oh", "lookLeft", "lookRight", "lookUp", "lookDown"});
+    const FaceMorphMap m =
+        resolve_face_morphs({"Blink", "aa", "ih", "ou", "ee", "oh", "lookLeft", "lookRight", "lookUp", "lookDown"});
     CHECK(m.viseme[std::size_t(Viseme::aa)] == std::vector<int>{1});
     CHECK(m.viseme[std::size_t(Viseme::I)] == std::vector<int>{2});
     CHECK(m.viseme[std::size_t(Viseme::U)] == std::vector<int>{3});
@@ -128,9 +134,10 @@ TEST_CASE("resolve_face_morphs: a VRM-named face") {
 }
 
 TEST_CASE("resolve_face_morphs: an ARKit-named face") {
-    const FaceMorphMap m = resolve_face_morphs({"eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthFunnel", "mouthSmileLeft",
-                                                "mouthSmileRight", "browInnerUp", "browDownLeft", "browDownRight",
-                                                "browOuterUpLeft", "browOuterUpRight", "cheekPuff", "noseSneerLeft", "tongueOut"});
+    const FaceMorphMap m =
+        resolve_face_morphs({"eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthFunnel", "mouthSmileLeft",
+                             "mouthSmileRight", "browInnerUp", "browDownLeft", "browDownRight", "browOuterUpLeft",
+                             "browOuterUpRight", "cheekPuff", "noseSneerLeft", "tongueOut"});
     CHECK(m.channel[std::size_t(FaceChannel::blinkL)] == std::vector<int>{0});
     CHECK(m.channel[std::size_t(FaceChannel::blinkR)] == std::vector<int>{1});
     CHECK(m.channel[std::size_t(FaceChannel::jawOpen)] == std::vector<int>{2});
@@ -214,8 +221,59 @@ TEST_CASE("visemes document: write drops a cue in the same millisecond as the on
     CHECK(parse_visemes(j, "x").ok());
 }
 
+TEST_CASE("visemes document: write never writes what parse refuses") {
+    // Cues past `seconds` raise it; out-of-order cues and cues past 24 h are dropped.
+    VisemeTrack t = track_of(
+        {{0.0, Viseme::sil}, {2.5, Viseme::aa}, {1.0, Viseme::E}, {3.0, Viseme::O}, {100000.0, Viseme::U}}, 1.0);
+    Json j = write_visemes(t);
+    REQUIRE(j["cues"].size() == 3);
+    CHECK(j["cues"][1]["viseme"] == "aa");
+    CHECK(j["cues"][2]["viseme"] == "O");
+    CHECK(j["seconds"] == doctest::Approx(3.0));
+    CHECK(parse_visemes(j, "x").ok());
+    // Non-finite or absurd `seconds`, and an over-long language, still give a readable file.
+    t.seconds = std::numeric_limits<double>::infinity();
+    t.language = std::string(40, 'x');
+    j = write_visemes(t);
+    CHECK(parse_visemes(j, "x").ok());
+    CHECK_FALSE(j.contains("language"));
+    // More than kMaxVisemeCues cues: the first kMaxVisemeCues are kept.
+    VisemeTrack many;
+    many.seconds = 200.0;
+    for (std::size_t i = 0; i < kMaxVisemeCues + 5; ++i) many.cues.push_back({double(i) * 0.001, Viseme::aa, 1.0f});
+    many.seconds = 1.0e9;
+    j = write_visemes(many);
+    CHECK(j["cues"].size() == kMaxVisemeCues);
+    CHECK(j["seconds"] == doctest::Approx(86400.0));
+    CHECK(parse_visemes(j, "x").ok());
+}
+
+TEST_CASE("visemes document: a first cue at t = 0 is half in at 0 and complete 40 ms later") {
+    const VisemeTrack t = track_of({{0.0, Viseme::aa}, {1.0, Viseme::sil}}, 2.0);
+    VisemeWeights w{};
+    sample_visemes(t, 0.0, w);
+    CHECK(w[std::size_t(Viseme::aa)] == doctest::Approx(0.5f).epsilon(0.01));
+    sample_visemes(t, kVisemeBlendSeconds * 0.5 + 0.001, w);
+    CHECK(w[std::size_t(Viseme::aa)] == doctest::Approx(1.0f).epsilon(0.001));
+}
+
+TEST_CASE(
+    "visemes document: an unknown key with ~ or / in it gets an escaped pointer, and the whole viseme list shows") {
+    auto e = error_text(parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[],"a/b~c":1})"));
+    CHECK(e.find("/a~1b~0c") != std::string::npos);
+    e = error_text(parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0,"x/y":1,"viseme":"sil"}]})"));
+    CHECK(e.find("/cues/0/x~1y") != std::string::npos);
+    e = error_text(parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0}]})"));
+    CHECK(e.find("sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U") != std::string::npos);
+    CHECK(e.find("Did you mean") == std::string::npos);  // nothing to compare an empty name with
+    e = error_text(parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0,"viseme":"zzz"}]})"));
+    CHECK(e.find("U") != std::string::npos);
+    CHECK(e.find("sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U") != std::string::npos);
+}
+
 TEST_CASE("visemes document: a minimal file reads, and lower-case viseme names are accepted") {
-    const auto r = parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0,"viseme":"sil"},{"t":0.2,"viseme":"pp"}]})");
+    const auto r =
+        parse(R"({"format":"factoria.visemes/1","seconds":1,"cues":[{"t":0,"viseme":"sil"},{"t":0.2,"viseme":"pp"}]})");
     REQUIRE(r.ok());
     CHECK(r->cues[1].viseme == Viseme::PP);
     CHECK(r->cues[1].weight == 1.0f);
@@ -279,7 +337,8 @@ TEST_CASE("visemes document: more than kMaxVisemeCues cues is refused before the
     j["format"] = "factoria.visemes/1";
     j["seconds"] = 1000.0;
     Json cues = Json::array();
-    for (std::size_t i = 0; i <= kMaxVisemeCues; ++i) cues.push_back(Json::object());  // not even valid cues: the count comes first
+    for (std::size_t i = 0; i <= kMaxVisemeCues; ++i)
+        cues.push_back(Json::object());  // not even valid cues: the count comes first
     j["cues"] = cues;
     const auto r = parse_visemes(j, "big.visemes.json");
     REQUIRE_FALSE(r.ok());
@@ -333,7 +392,8 @@ TEST_CASE("sample_visemes: at most three visemes, weights never negative, sum at
     // cues 10 ms apart, all different: five of them are inside one blend window
     VisemeTrack t;
     t.seconds = 5.0;
-    const Viseme cycle[] = {Viseme::PP, Viseme::FF, Viseme::TH, Viseme::DD, Viseme::kk, Viseme::CH, Viseme::SS, Viseme::nn};
+    const Viseme cycle[] = {Viseme::PP, Viseme::FF, Viseme::TH, Viseme::DD,
+                            Viseme::kk, Viseme::CH, Viseme::SS, Viseme::nn};
     for (int i = 0; i < 400; ++i) t.cues.push_back({0.01 * i, cycle[i % 8], i % 3 == 0 ? 0.6f : 1.0f});
     VisemeWeights w;
     for (int i = 0; i < 4000; ++i) {
@@ -370,7 +430,8 @@ TEST_CASE("moods: the eight built-in presets") {
     const MoodsDoc& d = builtin_moods();
     std::vector<std::string> names;
     for (const Mood& m : d.moods) names.push_back(m.name);
-    CHECK(names == std::vector<std::string>{"neutral", "happy", "sad", "angry", "surprised", "afraid", "disgusted", "thinking"});
+    CHECK(names ==
+          std::vector<std::string>{"neutral", "happy", "sad", "angry", "surprised", "afraid", "disgusted", "thinking"});
     for (const Mood& m : d.moods)
         for (float w : m.channels) {
             CHECK(w >= -1.0f);
@@ -387,7 +448,8 @@ TEST_CASE("moods: parse, write round trip, lookup order and did-you-mean") {
     auto j = parse_json(R"({"format":"factoria.moods/1","moods":{
         "smug":{"channels":{"smile":0.4,"browUpL":0.5}},
         "Happy":{"channels":{"smile":0.2}},
-        "plain":{}}})", "m.moods.json");
+        "plain":{}}})",
+                        "m.moods.json");
     REQUIRE(j.ok());
     const auto doc = parse_moods(*j, "m.moods.json");
     REQUIRE(doc.ok());
@@ -451,6 +513,67 @@ TEST_CASE("moods: errors name the pointer and teach") {
     CHECK(has(e, "/moods/a~1b/channels/x"));  // a pointer escapes the slash
 }
 
+TEST_CASE("moods document: write never writes what parse refuses, and every channel is listed in an error") {
+    MoodsDoc doc;
+    Mood a;
+    a.name = "smug";
+    a.channels[std::size_t(FaceChannel::smile)] = 0.4f;
+    Mood noName;
+    Mood longName;
+    longName.name = std::string(65, 'x');
+    Mood dup = a;
+    dup.name = "SMUG";
+    Mood neg = a;
+    neg.name = "wry";
+    neg.channels[std::size_t(FaceChannel::smile)] = -0.3f;
+    doc.moods = {a, noName, longName, dup, neg};
+    const Json j = write_moods(doc);
+    CHECK(j["moods"].size() == 2);
+    CHECK(j["moods"].contains("smug"));
+    const auto back = parse_moods(j, "m.moods.json");
+    REQUIRE(back.ok());
+    CHECK(back->moods[1].channels[std::size_t(FaceChannel::smile)] == doctest::Approx(-0.3f));  // -1..1 on any channel
+    // More than kMaxMoods names: the first kMaxMoods are written.
+    MoodsDoc many;
+    for (std::size_t i = 0; i < kMaxMoods + 3; ++i) {
+        Mood m;
+        m.name = "m" + std::to_string(i);
+        many.moods.push_back(m);
+    }
+    const Json mj = write_moods(many);
+    CHECK(mj["moods"].size() == kMaxMoods);
+    CHECK(parse_moods(mj, "m").ok());
+    // An unknown channel lists all 17.
+    const auto bad =
+        parse_moods(*parse_json(R"({"format":"factoria.moods/1","moods":{"a":{"channels":{"zzz":1}}}})", "m"), "m");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().to_string().find("blinkL, blinkR") != std::string::npos);
+    CHECK(bad.error().to_string().find("cheekPuff") != std::string::npos);
+}
+
+TEST_CASE("Face: face_blink_range puts a bad blinkInterval right") {
+    Face f;
+    CHECK(face_blink_range(f).x == doctest::Approx(2.0f));
+    CHECK(face_blink_range(f).y == doctest::Approx(6.0f));
+    f.blinkInterval = Vec2{5.0f, 1.0f};  // swapped
+    CHECK(face_blink_range(f).x == doctest::Approx(1.0f));
+    CHECK(face_blink_range(f).y == doctest::Approx(5.0f));
+    f.blinkInterval = Vec2{-3.0f, 4.0f};  // negative
+    CHECK(face_blink_range(f).x == doctest::Approx(0.0f));
+    f.blinkInterval = Vec2{std::nanf(""), 1.0e9f};  // NaN and huge
+    CHECK(face_blink_range(f).x == doctest::Approx(2.0f));
+    CHECK(face_blink_range(f).y == doctest::Approx(3600.0f));
+    // The reflection bounds each end to 0..3600.
+    ensure_builtin_components();
+    const TypeInfo* face = TypeRegistry::global().find("Face");
+    REQUIRE(face != nullptr);
+    for (const FieldInfo& fi : face->fields)
+        if (fi.name == "blinkInterval") {
+            CHECK(fi.minValue == doctest::Approx(0.0f));
+            CHECK(fi.maxValue == doctest::Approx(3600.0f));
+        }
+}
+
 TEST_CASE("LipSync and Face: registered with their defaults and docs") {
     ensure_builtin_components();
     TypeRegistry& reg = TypeRegistry::global();
@@ -465,10 +588,11 @@ TEST_CASE("LipSync and Face: registered with their defaults and docs") {
     std::set<std::string> lipFields, faceFields;
     for (const FieldInfo& f : lip->fields) lipFields.insert(f.name);
     for (const FieldInfo& f : face->fields) faceFields.insert(f.name);
-    CHECK(lipFields == std::set<std::string>{"visemes", "source", "mode", "target", "weight", "smoothing", "frames", "playing",
-                                             "time", "viseme", "activity"});
-    CHECK(faceFields == std::set<std::string>{"lookAt", "lookPoint", "lookWeight", "lookYawLimit", "lookPitchLimit", "blink",
-                                              "blinkInterval", "blinkDuration", "mood", "moodWeight", "moodBlend", "moods"});
+    CHECK(lipFields == std::set<std::string>{"visemes", "source", "mode", "target", "weight", "smoothing", "frames",
+                                             "playing", "time", "viseme", "activity"});
+    CHECK(faceFields == std::set<std::string>{"lookAt", "lookPoint", "lookAtPoint", "lookWeight", "lookYawLimit",
+                                              "lookPitchLimit", "blink", "blinkInterval", "blinkDuration", "mood",
+                                              "moodWeight", "moodBlend", "moods"});
 
     const LipSync l;
     const Json lj = object_to_json(*lip, &l, true, true);
@@ -491,6 +615,7 @@ TEST_CASE("LipSync and Face: registered with their defaults and docs") {
 
     const Face fc;
     const Json fj = object_to_json(*face, &fc, true, true);
+    CHECK(fj["lookAtPoint"] == false);  // an explicit switch: the origin is a point that can be looked at
     CHECK(fj["blink"] == true);
     CHECK(fj["blinkInterval"][0] == doctest::Approx(2.0));
     CHECK(fj["blinkInterval"][1] == doctest::Approx(6.0));
@@ -508,8 +633,8 @@ TEST_CASE("LipSync and Face: a patch sets the enums and the frames map, a bad en
     const TypeInfo* lip = TypeRegistry::global().find("LipSync");
     REQUIRE(lip != nullptr);
     LipSync l;
-    const auto ok = object_patch_from_json(*lip, &l,
-                                           *parse_json(R"({"mode":"live","target":"sprite","frames":{"aa":1,"O":2},"smoothing":0.1})"));
+    const auto ok = object_patch_from_json(
+        *lip, &l, *parse_json(R"({"mode":"live","target":"sprite","frames":{"aa":1,"O":2},"smoothing":0.1})"));
     REQUIRE(ok.ok());
     CHECK(l.mode == LipSyncMode::Live);
     CHECK(l.target == LipSyncTarget::Sprite);

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -1833,9 +1834,10 @@ struct LipSync {
 // Looks, blinks and moods of a face (M108): the eyes follow a target within limits, blink on their own, and the face holds a
 // mood. Fields only here; update_face does the work. docs/animation/ANIMATION_FACES.md.
 struct Face {
-    Entity lookAt = kNullEntity;  // the entity the eyes (and head) look at; empty = `lookPoint`
-    Vec3 lookPoint{0.0f, 0.0f,
-                   0.0f};            // a world point to look at when `lookAt` is empty; (0, 0, 0) = look straight ahead
+    Entity lookAt = kNullEntity;       // the entity the eyes (and head) look at; empty = `lookPoint` when `lookAtPoint`
+    Vec3 lookPoint{0.0f, 0.0f, 0.0f};  // a world point to look at when `lookAt` is empty and `lookAtPoint` is true
+    bool lookAtPoint =
+        false;  // true = look at `lookPoint` when `lookAt` is empty (false and no lookAt = straight ahead)
     float lookWeight = 1.0f;         // 0..1: how far the look goes (0 = straight ahead)
     float lookYawLimit = 40.0f;      // degrees the eyes may turn sideways
     float lookPitchLimit = 25.0f;    // degrees the eyes may turn up and down
@@ -1848,6 +1850,15 @@ struct Face {
     float moodBlend = 0.25f;  // seconds a change of mood takes
     std::string moods;        // asset path of a *.moods.json with moods of your own (optional)
 };
+
+// The range blinks are spaced in, as update_face uses it: [min, max] seconds with min >= 0 and max >= min (a NaN counts as the
+// default end; a swapped or negative pair is put right, never an error). Face.blinkInterval is bounded to 0..3600 by reflection.
+inline Vec2 face_blink_range(const Face& f) {
+    auto fix = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 3600.0f) : fallback; };
+    const float lo = fix(f.blinkInterval.x, 2.0f);
+    const float hi = fix(f.blinkInterval.y, 6.0f);
+    return Vec2{std::min(lo, hi), std::max(lo, hi)};
+}
 
 // What update_ik3d (ik3d.h) keeps per IK3D between steps. Never serialized; copying an IK3D copies it.
 struct IK3DRuntime {
