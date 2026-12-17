@@ -227,6 +227,8 @@ void register_model_uv_command(CommandRegistry& registry,
                                const std::string& projectDir);  // model.uv (assets_model_uv.cpp)
 void register_model_face_command(CommandRegistry& registry,
                                  const std::string& projectDir);  // model.face (assets_model_face.cpp)
+void register_model_morph_commands(CommandRegistry& registry,
+                                   const std::string& projectDir);  // model.morph.* (assets_model_morph.cpp)
 void register_model_texture_commands(
     CommandRegistry& registry,
     const std::string&
