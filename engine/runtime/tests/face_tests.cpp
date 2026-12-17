@@ -42,10 +42,11 @@ std::string skeleton_glb() {
 stdfs::path make_project(const char* name, const std::string& scene) {
     const stdfs::path dir = fs::make_temp_dir(name).value();
     stdfs::create_directories(dir / "assets");
-    REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
-                           R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+    REQUIRE(
+        fs::write_text((dir / "factoria.json").generic_string(),
+                       R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
                                "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
-                .ok());
+            .ok());
     REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(), scene).ok());
     return dir;
 }
@@ -147,8 +148,8 @@ TEST_CASE("face: a moods document of the project drives the mouth of a Puppet2D,
       {"id":"hero","components":{"Transform":{},"Puppet2D":{},
         "Face":{"blink":false,"moods":"assets/mine.moods.json","mood":"smug","moodBlend":0}}}]})");
     auto doc = [](double smile) {
-        return std::string(R"({"format":"factoria.moods/1","moods":{"smug":{"channels":{"smile":)") + std::to_string(smile) +
-               "}}}}";
+        return std::string(R"({"format":"factoria.moods/1","moods":{"smug":{"channels":{"smile":)") +
+               std::to_string(smile) + "}}}}";
     };
     const stdfs::path file = dir / "assets/mine.moods.json";
     REQUIRE(fs::write_text(file.generic_string(), doc(0.4)).ok());

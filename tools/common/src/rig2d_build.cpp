@@ -167,8 +167,9 @@ Json build_puppet_table(const Rig2DTemplate& tmpl, const std::vector<Node>& node
     rules.push_back({"mouthOpen", {"mouth"}, {{0}, {1, 0, 0, 0, 1, 1.8}}});
     rules.push_back({"mouthSmile", {"mouth"}, {{-1, 0, 0, 0, 0.9}, {0}, {1, 0, 0, 0, 1.15}}});
     rules.push_back({"mouthSmile", {"mouth_corner_l"}, {{-1, 0, -0.1 * unit}, {0}, {1, 0, 0.1 * unit}}, true});
-    // the eyes look: a pupil (else the eye) slides inside the eye; lookX -1 = the viewer's left. Rounded lips narrow and rise.
-    rules.push_back({"lookX", {"pupil_l", "eye_l"}, {{-1, -0.05 * unit, 0}, {0}, {1, 0.05 * unit, 0}}, true});
+    // the eyes look: a pupil (else the eye) slides inside the eye to the side headTurn moves the face parts (lookX is on the
+    // character's side: +1 = its right, -x of a front view, like headTurn +1). Rounded lips narrow.
+    rules.push_back({"lookX", {"pupil_l", "eye_l"}, {{-1, 0.05 * unit, 0}, {0}, {1, -0.05 * unit, 0}}, true});
     rules.push_back({"lookY", {"pupil_l", "eye_l"}, {{-1, 0, -0.03 * unit}, {0}, {1, 0, 0.03 * unit}}, true});
     rules.push_back({"mouthRound", {"mouth"}, {{0}, {1, 0, 0, 0, 0.8, 1.15}}});
     rules.push_back({"breath", {"chest", "spine"}, {{0}, {1, 0, 0, 0, 1.03, 1.03}}});

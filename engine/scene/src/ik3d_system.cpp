@@ -556,7 +556,8 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         }
         ik->rt.started = true;
         ik->status = status;
-        if (an->rt.needsSolvedPose) {
+        // the flag is set when the Animator redraws; a Face or SpringBones added since (a static model) counts too
+        if (an->rt.needsSolvedPose || world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr) {
             an->rt.solvedPose =
                 pose;  // the springs and the eyes of a Face start from the solved pose; without them nobody reads it
         } else {

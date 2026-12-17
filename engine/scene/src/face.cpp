@@ -19,11 +19,11 @@ static_assert(FaceRuntime::kChannels == kFaceChannelCount, "FaceRuntime holds on
 
 using Slot = FaceRuntime::Slot;
 constexpr int kCh = kFaceChannelCount;
-constexpr float kLookTau = 0.05f;           // seconds the morph and puppet look takes to follow (exponential)
-constexpr float kHeadShare = 0.25f;         // the share of the look that turns Puppet2D.headTurn
-constexpr float kWideShare = 0.25f;         // the share of mouthWide that widens Puppet2D.mouthSmile
-constexpr float kInnerBrowShare = 0.5f;     // the share of browInnerUp that raises Puppet2D.browRaise
-constexpr float kEyeTurnSpeed = 720.0f;     // degrees per second an eye bone may turn
+constexpr float kLookTau = 0.05f;        // seconds the morph and puppet look takes to follow (exponential)
+constexpr float kHeadShare = 0.25f;      // the share of the look that turns Puppet2D.headTurn
+constexpr float kWideShare = 0.25f;      // the share of mouthWide that widens Puppet2D.mouthSmile
+constexpr float kInnerBrowShare = 0.5f;  // the share of browInnerUp that raises Puppet2D.browRaise
+constexpr float kEyeTurnSpeed = 720.0f;  // degrees per second an eye bone may turn
 constexpr float kDefaultYaw = 40.0f, kDefaultPitch = 25.0f, kDefaultBlink = 0.15f;
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
@@ -86,19 +86,32 @@ bool morph_has_targets(const FaceRuntime& rt, bool withLook) {
 }
 
 // Finds the eye bones of the entity's skeleton (cached per skeleton).
+// The eyes are the nodes of role `eye` with side `l` and `r` (a rig.bake model), else the nodes named `eye_l` and `eye_r`.
 void find_eyes(FaceRuntime& rt, const Animator* an) {
-    const SkeletonAsset* sk = an && an->rt.skeleton ? an->rt.skeleton.get() : nullptr;
-    if (sk == rt.eyeSkeleton) return;
+    const std::shared_ptr<const SkeletonAsset> sk = an ? an->rt.skeleton : nullptr;
+    if (sk == rt.eyeSkeleton) return;  // the skeleton is held, so a reloaded one is never taken for this one
     rt.eyeSkeleton = sk;
     rt.eyeNode = {-1, -1};
     rt.eyeApplied = {Quat{}, Quat{}};
     rt.eyeTurn = {Quat{}, Quat{}};
     rt.eyeSerial = 0;
     if (!sk) return;
+    std::array<std::int32_t, 2> byName{-1, -1};
     for (std::size_t i = 0; i < sk->nodes.size(); ++i) {
-        if (sk->nodes[i].name == "eye_l") rt.eyeNode[0] = std::int32_t(i);
-        else if (sk->nodes[i].name == "eye_r") rt.eyeNode[1] = std::int32_t(i);
+        const SkelNode& n = sk->nodes[i];
+        if (n.role == "eye" && n.roleIndex <= 1) {
+            if (n.side == "l" && rt.eyeNode[0] < 0)
+                rt.eyeNode[0] = std::int32_t(i);
+            else if (n.side == "r" && rt.eyeNode[1] < 0)
+                rt.eyeNode[1] = std::int32_t(i);
+        }
+        if (n.name == "eye_l" && byName[0] < 0)
+            byName[0] = std::int32_t(i);
+        else if (n.name == "eye_r" && byName[1] < 0)
+            byName[1] = std::int32_t(i);
     }
+    for (std::size_t i = 0; i < 2; ++i)
+        if (rt.eyeNode[i] < 0) rt.eyeNode[i] = byName[i];
 }
 
 struct Limits {
@@ -122,9 +135,7 @@ bool look_target(const World& world, const Face& f, Vec3& out) {
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
 }
 
-float blink_duration(const Face& f) {
-    return std::clamp(finite_or(f.blinkDuration, kDefaultBlink), 0.02f, 2.0f);
-}
+float blink_duration(const Face& f) { return std::clamp(finite_or(f.blinkDuration, kDefaultBlink), 0.02f, 2.0f); }
 
 // The next blink time draws and the curve of the running one.
 void step_blink(World& world, const Face& f, FaceRuntime& rt) {
@@ -149,7 +160,7 @@ void step_blink(World& world, const Face& f, FaceRuntime& rt) {
         return;
     }
     const float tri = 1.0f - std::abs(2.0f * p - 1.0f);  // 0 -> 1 -> 0
-    rt.blinkCurve = tri * tri * (3.0f - 2.0f * tri);      // smoothstep
+    rt.blinkCurve = tri * tri * (3.0f - 2.0f * tri);     // smoothstep
 }
 
 // The mood blends to what the named mood asks.
@@ -157,23 +168,28 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
     std::shared_ptr<const MoodsDoc> doc;
     if (!f.moods.empty()) {
         std::string error;
-        if (hooks.moods) doc = hooks.moods(f.moods, error);
-        else error = "the engine has no way to read moods documents here";
+        if (hooks.moods)
+            doc = hooks.moods(f.moods, error);
+        else
+            error = "the engine has no way to read moods documents here";
         if (!doc && rt.moodPath != f.moods) {
             rt.moodPath = f.moods;
-            FA_WARN("scene", "entity '{}': Face cannot read the moods '{}' ({}); the built-in moods still work. Fix `Face.moods`.",
-                    world.id_of(e), f.moods, error);
+            FA_WARN(
+                "scene",
+                "entity '{}': Face cannot read the moods '{}' ({}); the built-in moods still work. Fix `Face.moods`.",
+                world.id_of(e), f.moods, error);
         }
         if (doc) rt.moodPath.clear();
     }
-    if (!rt.started || f.mood != rt.moodSeen || doc.get() != rt.docSeen) {
+    if (!rt.started || f.mood != rt.moodSeen || doc != rt.docSeen) {
         rt.moodSeen = f.mood;
-        rt.docSeen = doc.get();
+        rt.docSeen = doc;
         const Result<const Mood*> found = mood_lookup(doc.get(), f.mood);
         if (found) {
             rt.moodRaw = (*found)->channels;
         } else {
-            FA_WARN("scene", "entity '{}': Face.mood: {} {}", world.id_of(e), found.error().message, found.error().hint);
+            FA_WARN("scene", "entity '{}': Face.mood: {} {}", world.id_of(e), found.error().message,
+                    found.error().hint);
         }
     }
     const float w = clamp01(f.moodWeight, 1.0f);
@@ -200,8 +216,10 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
     rt.moodLeft -= dt;
 }
 
-// The look as -1..1 on both axes. 3D (MorphWeights or an Animator): the target in the frame of the entity (+Z ahead, +X to the
-// character's left, so lookX is negative to the left); 2D: the target in the frame of the entity (+X to the right of the picture).
+// The look as -1..1 on both axes, lookX on the character's side like Puppet2D.headTurn: -1 = the character's left, +1 its right.
+// 3D (MorphWeights or a skinned model): the target in the frame of the entity, +Z ahead and +X to the character's left.
+// 2D (Puppet2D): the same sign, the character facing the viewer: a target on the entity's +X (the viewer's right, the character's
+// left) is a negative lookX.
 void step_look(const World& world, Entity e, const Face& f, FaceRuntime& rt, float dt, bool threeD) {
     Vec3 target{};
     float tx = 0.0f, ty = 0.0f;
@@ -235,7 +253,7 @@ void step_look(const World& world, Entity e, const Face& f, FaceRuntime& rt, flo
         if (ok) {
             const float yc = std::clamp(yaw, -lim.yaw, lim.yaw), pc = std::clamp(pitch, -lim.pitch, lim.pitch);
             const float lw = clamp01(f.lookWeight, 1.0f);
-            tx = (lim.yaw > 0.0f ? yc / lim.yaw : 0.0f) * (threeD ? -1.0f : 1.0f) * lw;
+            tx = (lim.yaw > 0.0f ? yc / lim.yaw : 0.0f) * -1.0f * lw;
             ty = (lim.pitch > 0.0f ? pc / lim.pitch : 0.0f) * lw;
         }
     }
@@ -251,14 +269,15 @@ void step_look(const World& world, Entity e, const Face& f, FaceRuntime& rt, flo
 
 void describe_nothing(World& world, Entity e, FaceRuntime& rt, bool hasMorph, bool hasPuppet, bool hasAnimator) {
     rt.warned = true;
-    FA_WARN("scene",
-            "entity '{}': Face has nothing to drive: {}. Add a MorphWeights whose targets are named like the face channels "
-            "(blinkLeft, browDownLeft, lookLeft, jawOpen, smile...), a Puppet2D, or a skeleton with eye_l and eye_r bones.",
-            world.id_of(e),
-            hasMorph ? "its MorphWeights has no target the face channels know"
-            : hasAnimator ? "its skeleton has no eye_l or eye_r bone and the entity has no MorphWeights or Puppet2D"
-            : hasPuppet   ? "no Puppet2D"
-                          : "the entity has no MorphWeights, Puppet2D or skeleton");
+    FA_WARN(
+        "scene",
+        "entity '{}': Face has nothing to drive: {}. Add a MorphWeights whose targets are named like the face channels "
+        "(blinkLeft, browDownLeft, lookLeft, jawOpen, smile...), a Puppet2D, or a skeleton with eye_l and eye_r bones.",
+        world.id_of(e),
+        hasMorph      ? "its MorphWeights has no target the face channels know"
+        : hasAnimator ? "its skeleton has no eye_l or eye_r bone and the entity has no MorphWeights or Puppet2D"
+        : hasPuppet   ? "no Puppet2D"
+                      : "the entity has no MorphWeights, Puppet2D or skeleton");
 }
 
 }  // namespace
@@ -278,7 +297,8 @@ void face_begin_step(World& world) {
         }
         Puppet2D* p = world.get<Puppet2D>(e);
         float dummy = 0.0f;
-        for (int i = 0; i < kPuppetFields; ++i) give_back(rt.puppetSlots[std::size_t(i)], p ? puppet_field(*p, i) : dummy);
+        for (int i = 0; i < kPuppetFields; ++i)
+            give_back(rt.puppetSlots[std::size_t(i)], p ? puppet_field(*p, i) : dummy);
     });
 }
 
@@ -297,7 +317,8 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
 
         step_mood(world, e, f, rt, step, hooks);
         step_blink(world, f, rt);
-        step_look(world, e, f, rt, step, morph != nullptr || animator != nullptr);
+        // 3D = a morphed mesh or a skinned model; an Animator of 2D clips (no `model`, no skeleton) is on the puppet's root
+        step_look(world, e, f, rt, step, morph != nullptr || (animator != nullptr && animator->rt.skeleton != nullptr));
         rt.started = true;
 
         // ---- The channels this step asks for, each in its own range.
@@ -320,8 +341,10 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
             float& v = ch[std::size_t(idx(lid))];
             v = 1.0f - (1.0f - v) * (1.0f - rt.blinkCurve);
         }
-        const float lookX = std::clamp(rt.lookX + finite_or(rt.mood[std::size_t(idx(FaceChannel::lookX))], 0.0f), -1.0f, 1.0f);
-        const float lookY = std::clamp(rt.lookY + finite_or(rt.mood[std::size_t(idx(FaceChannel::lookY))], 0.0f), -1.0f, 1.0f);
+        const float lookX =
+            std::clamp(rt.lookX + finite_or(rt.mood[std::size_t(idx(FaceChannel::lookX))], 0.0f), -1.0f, 1.0f);
+        const float lookY =
+            std::clamp(rt.lookY + finite_or(rt.mood[std::size_t(idx(FaceChannel::lookY))], 0.0f), -1.0f, 1.0f);
         ch[std::size_t(idx(FaceChannel::lookX))] = lookX;
         ch[std::size_t(idx(FaceChannel::lookY))] = lookY;
 
@@ -378,11 +401,13 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
             auto field = [&](int i) -> float& { return puppet_field(*puppet, i); };
             auto pre = [&](int i, float fallback) { return finite_or(field(i), fallback); };
             auto write = [&](int i, float value) { put(rt.puppetSlots[std::size_t(i)], field(i), value); };
-            const float lids = 0.5f * (ch[std::size_t(idx(FaceChannel::blinkL))] + ch[std::size_t(idx(FaceChannel::blinkR))]);
+            const float lids =
+                0.5f * (ch[std::size_t(idx(FaceChannel::blinkL))] + ch[std::size_t(idx(FaceChannel::blinkR))]);
             write(0, std::clamp(pre(0, 1.0f) * (1.0f - lids), 0.0f, 1.0f));
-            const float brows = 0.5f * (ch[std::size_t(idx(FaceChannel::browUpL))] + ch[std::size_t(idx(FaceChannel::browUpR))]) +
-                                kInnerBrowShare * ch[std::size_t(idx(FaceChannel::browInnerUp))] -
-                                ch[std::size_t(idx(FaceChannel::browDown))];
+            const float brows =
+                0.5f * (ch[std::size_t(idx(FaceChannel::browUpL))] + ch[std::size_t(idx(FaceChannel::browUpR))]) +
+                kInnerBrowShare * ch[std::size_t(idx(FaceChannel::browInnerUp))] -
+                ch[std::size_t(idx(FaceChannel::browDown))];
             write(1, std::clamp(pre(1, 0.0f) + brows, -1.0f, 1.0f));
             write(2, std::clamp(pre(2, 0.0f) + ch[std::size_t(idx(FaceChannel::jawOpen))], 0.0f, 1.0f));
             const float smile = ch[std::size_t(idx(FaceChannel::smile))] - ch[std::size_t(idx(FaceChannel::frown))] +
@@ -410,7 +435,7 @@ void update_face_eyes(World& world, float dt) {
         FaceRuntime& rt = f.rt;
         Animator* an = world.get<Animator>(e);
         if (!an || !an->rt.skeleton || !rt.started) return;
-        if (rt.eyeSkeleton != an->rt.skeleton.get() || !rt.eyesDriven) return;
+        if (rt.eyeSkeleton != an->rt.skeleton || !rt.eyesDriven) return;
         const SkeletonAsset& sk = *an->rt.skeleton;
         const Pose& animated = an->rt.pose;
         const std::size_t count = sk.nodes.size();
@@ -432,8 +457,9 @@ void update_face_eyes(World& world, float dt) {
         bool changed = an->rt.poseSerial != rt.eyeSerial;  // somebody rewrote the palettes since: they lost the eyes
         for (int i = 0; i < 2; ++i) {
             const std::int32_t node = rt.eyeNode[std::size_t(i)];
-            if (node < 0) continue;
-            solved.rotation[std::size_t(node)] = animated.rotation[std::size_t(node)];  // the eye starts from its animated aim
+            if (node < 0 || std::size_t(node) >= count) continue;
+            solved.rotation[std::size_t(node)] =
+                animated.rotation[std::size_t(node)];  // the eye starts from its animated aim
             if (std::isfinite(aim.x) && std::isfinite(aim.y) && std::isfinite(aim.z))
                 solve_look_at(sk, solved, node, aim, params, rt.eyeTurn[std::size_t(i)]);
             const Quat& r = solved.rotation[std::size_t(node)];

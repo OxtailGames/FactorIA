@@ -46,7 +46,7 @@ channels reach whatever the entity has. A channel's value, as the face writes it
 | `browUpL`, `browUpR` | The outer brow rises |
 | `browDown` | Both brows are pulled down and together |
 | `browInnerUp` | The inner ends of the brows rise (worry, sadness) |
-| `lookX`, `lookY` | The eyes turn: `lookX` -1 left, 1 right; `lookY` -1 down, 1 up |
+| `lookX`, `lookY` | The eyes turn: `lookX` -1 the character's left, +1 its right (the side of `Puppet2D.headTurn`, in 3D and in 2D; in a front view of a rig the character's right is -x of the drawing); `lookY` -1 down, +1 up |
 | `jawOpen` | The jaw drops |
 | `smile`, `frown` | The corners of the mouth go up or down |
 | `mouthRound`, `mouthWide` | The lips round and push forward (o, u) or stretch sideways (ee) |
@@ -385,20 +385,23 @@ lids stay as the mood and the animation hold them. A `Puppet2D` multiplies `eyeO
 `lookAt`, a point that is not a number and a target at the very position of the face are no target: the eyes return to straight ahead.
 The direction is measured in the frame of the entity, so a face turned with its entity looks the right way.
 
-- 3D (an entity with `MorphWeights` or an `Animator`): the entity's +Z is straight ahead and +X is the character's left. The
+- 3D (an entity with `MorphWeights` or an `Animator` with a skeleton): the entity's +Z is straight ahead and +X is the character's left. The
   yaw is the angle of the target around +Y, the pitch above the horizon; each is clamped by `lookYawLimit` and `lookPitchLimit`
   (a limit of 0 means the eyes do not turn on that axis) and divided by it, so `lookX` is -1 (`lookLeft`) when the target is
   at or past the left limit, +1 (`lookRight`) at the right one, and `lookY` is +1 (`lookUp`) up and -1 (`lookDown`) down. A
   target behind the head is clamped like any other (no flip: a target exactly behind keeps the side the eyes were on).
-- 2D (an entity with a `Puppet2D` and no 3D parts): the target in the entity's own frame (x to the right of the picture, y up),
-  the same limits: `lookX` is -1 to the left of the picture and +1 to the right.
+- 2D (an entity with a `Puppet2D` and no 3D part: no `MorphWeights`, and an `Animator` with 2D clips and no skeleton counts as 2D):
+  the target in the entity's own frame (x to the right of the picture, y up), the same limits and the same rule, with the
+  character facing the viewer: a target on the entity's +x (the character's left) is a negative `lookX`, one on its -x a positive one.
+  `lookX` and `headTurn` agree, so the head turns to the side the eyes look at.
 - `lookWeight` scales it (0 = straight ahead). `lookX` and `lookY` follow with a time constant of 0.05 seconds, so the eyes do
   not jump when the target does. A mood's own `lookX` and `lookY` add to it.
 - Morph targets: `lookRight` and `lookUp` get the positive part, `lookLeft` and `lookDown` the negative one. A skeleton with
-  `eye_l` and `eye_r` bones (the rig of a model with face landmarks has them) turns the bones instead, with `solve_look_at`
+  eye bones (role `eye` with side `l` and `r`, as `rig.create` makes them; else nodes named `eye_l` and `eye_r`) turns the bones instead, with `solve_look_at`
   inside the same limits and `lookWeight`, at most 720 degrees a second, after IK3D and before the spring bones; the look
   targets of the morphs are then left alone, and the other channels (lids, brows, mouth) still go to the morphs.
-- `Puppet2D`: `lookX` and `lookY` are written, and `headTurn` takes a quarter of `lookX` (the head follows the eyes a little).
+- `Puppet2D`: `lookX` and `lookY` are written, and `headTurn` takes a quarter of `lookX` (the head follows the eyes a little, to
+  the same side: `headTurn` +1 is the character's right as well). A mood's `lookX` looks to the same side of the character in 3D and in 2D.
 
 **What goes where.**
 

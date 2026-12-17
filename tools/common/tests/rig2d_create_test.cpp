@@ -850,6 +850,20 @@ TEST_CASE(
     CHECK(puppet_bones(prefab, "lookY") == std::set<std::string>{"eye_l", "eye_r"});
     CHECK(puppet_bones(prefab, "mouthRound") == std::set<std::string>{"mouth"});
     CHECK(puppet_bones(prefab, "mouthOpen") == std::set<std::string>{"mouth"});
+    // lookX +1 slides the pupils to the side headTurn +1 slides the face parts (the character's right): one rule for both
+    auto at_one = [&](const char* param, const char* bone) {
+        for (const Json& d : prefab["entity"]["components"]["Puppet2D"]["deformations"])
+            if (d["param"] == param && d["bone"] == bone)
+                for (const Json& k : d["at"])
+                    if (k["value"].get<double>() == 1.0) return k.value("position", Json::array({0.0, 0.0}));
+        return Json::array({0.0, 0.0});
+    };
+    const Json turn = at_one("headTurn", "eye_l"), look = at_one("lookX", "eye_l");
+    auto sign = [](const Json& v) { return std::abs(v.get<double>()) < 1e-6 ? 0 : v.get<double>() > 0 ? 1 : -1; };
+    REQUIRE((sign(turn[0]) != 0 || sign(turn[1]) != 0));
+    CHECK(sign(turn[0]) ==
+          sign(look[0]));  // (the bone sits in the head's rotated frame, so a slide may be on either axis)
+    CHECK(sign(turn[1]) == sign(look[1]));
     // the engine's order: headTurn, headTilt, ..., breath, lean, mouthRound, lookX, lookY
     const Json& params = (*built)["puppet"]["params"];
     REQUIRE(params.size() >= 3);

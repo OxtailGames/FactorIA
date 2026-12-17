@@ -1871,6 +1871,8 @@ struct LipSync {
     LipSyncRuntime rt;
 };
 
+struct MoodsDoc;
+
 // What update_face (face.h) keeps per Face between steps. Never serialized; copying a Face copies it.
 struct FaceRuntime {
     // A float Face drives: `pre` is what it had before Face wrote (what the Animator or LipSync left), `written` what Face wrote.
@@ -1887,9 +1889,10 @@ struct FaceRuntime {
     float moodLeft = 0.0f;                   // seconds the blend still takes
     bool started = false;            // the first step ran (the mood and the look start at their target, not at 0)
     std::string moodSeen, moodPath;  // the mood and document `moodTo` was read for
-    const void* docSeen = nullptr;   // the document pointer `moodTo` was read from (a reloaded document is another one)
-    double time = 0.0;               // seconds on this face's own clock
-    double nextBlink = -1.0;         // `time` of the next blink (-1 = to be drawn)
+    std::shared_ptr<const MoodsDoc>
+        docSeen;              // the document `moodTo` was read from; held, so a reloaded one never shares its address
+    double time = 0.0;        // seconds on this face's own clock
+    double nextBlink = -1.0;  // `time` of the next blink (-1 = to be drawn)
     double blinkStart = 0.0;
     bool blinking = false;
     float blinkCurve = 0.0f;           // 0..1: how shut the lids are because of the blink
@@ -1907,7 +1910,7 @@ struct FaceRuntime {
     std::array<Slot, 8>
         puppetSlots{};  // Puppet2D: eyeOpen, browRaise, mouthOpen, mouthSmile, mouthRound, lookX, lookY, headTurn
     // 3D eyes: the nodes `eye_l` and `eye_r` of the skeleton at `eyeSkeleton` (-1 = none) and the turn each carries between steps.
-    const void* eyeSkeleton = nullptr;
+    std::shared_ptr<const SkeletonAsset> eyeSkeleton;  // held, so a reloaded skeleton is never taken for this one
     std::array<std::int32_t, 2> eyeNode{-1, -1};
     std::array<Quat, 2> eyeTurn{};
     std::array<Quat, 2> eyeApplied{};  // the rotation last written to each eye bone

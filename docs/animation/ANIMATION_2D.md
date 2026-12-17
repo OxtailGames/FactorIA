@@ -542,7 +542,7 @@ The prefab root also gets a `Puppet2D` (`puppet: false` leaves it out; `rig2d.sp
 `deformations` come from the template, only for the bones the built rig has. Every template with a head gets `headTurn` and
 `headTilt` (the head rotates; in the front view the head also slides sideways), `breath` (the chest grows 3%) and `lean`
 (the spine rotates); a face bone the rig has (`eye_l`, `eyelid_l`, `brow_l`, `jaw`, `mouth`, `pupil_l`) would also get `eyeOpen`,
-`browRaise`, `mouthOpen`, `mouthSmile`, `mouthRound`, `lookX` and `lookY` (a pupil, else the eye, slides inside the eye), but no
+`browRaise`, `mouthOpen`, `mouthSmile`, `mouthRound`, `lookX` and `lookY` (a pupil, else the eye, slides inside the eye to the side `headTurn` moves the face parts), but no
 template has one yet, so these parameters stay empty and a `Face` there has only the head to turn (`headTurn`). A bone that the
 prefab's `IK2D` or `SpringBones2D` moves is never deformed (the engine would skip it). Slide amounts scale with the
 head's length. The answer's `puppet` lists the `params` used and the number of `deformations`. They are ordinary
@@ -589,7 +589,7 @@ A `Face` on the same entity writes `eyeOpen` (blinks), `browRaise`, `mouthOpen`,
 | `eyeOpen` | 1 | 0 (closed) to 1 |
 | `browRaise`, `mouthSmile`, `lean` | 0 | -1 to 1 |
 | `mouthOpen`, `mouthRound`, `breath` | 0 | 0 to 1 |
-| `lookX`, `lookY` | 0 | -1 to 1 |
+| `lookX`, `lookY` | 0 | -1 to 1 (`lookX` is on the character's side like `headTurn`: +1 its right; `lookY` +1 up) |
 
 The parameters are ordinary float fields (`scene.set_component`, a clip track `{"path": "", "component": "Puppet2D", "field": "headTurn"}` when the Animator sits on the puppet's root, `entity.get("Puppet2D").headTurn = 1`);
 the range is only where the generated table has keys (a value outside the keys holds the last one). In the table

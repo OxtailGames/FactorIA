@@ -68,7 +68,7 @@ float w(const MorphWeights& m, const char* name) { return morph_weight(m, name);
 // Equal to `v` within `tol` (an absolute margin, which doctest::Approx has no member for).
 doctest::Approx within(float v, double tol) { return doctest::Approx(v).scale(1.0).epsilon(tol / (1.0 + std::abs(v))); }
 
-const std::initializer_list<const char*> kFaceNames = {"blinkLeft", "blinkRight", "browInnerUp", "smile",   "frown",
+const std::initializer_list<const char*> kFaceNames = {"blinkLeft", "blinkRight", "browInnerUp", "smile",  "frown",
                                                        "jawOpen",   "lookLeft",   "lookRight",   "lookUp", "lookDown"};
 
 }  // namespace
@@ -133,6 +133,8 @@ TEST_CASE("face: an unknown mood keeps the face as it was and a moods document r
     r.docs["my.moods.json"] = doc2;
     r.step();
     CHECK(w(m, "smile") == doctest::Approx(0.25f));
+    CHECK(f.rt.docSeen == doc2);  // the face holds the document it read: a new one can never take its address
+    doc2.reset();
     // a document that cannot be read leaves the built-ins
     f.moods = "missing.moods.json";
     r.step();
@@ -432,21 +434,72 @@ TEST_CASE("face: a Puppet2D blinks, holds the mood and looks") {
     r.step(30);
     CHECK(p.eyeOpen == doctest::Approx(1.0f));
 
-    // the look: +X of the entity is the right of the picture
+    // the look: lookX is on the character's side like headTurn, so +X of the entity (the viewer's right, the character's left in
+    // a front view) is a negative lookX, and the head follows the eyes
     Entity t = r.add_target({5.0f, 0.0f, 0.0f});
     f.lookAt = t;
     r.step(120);
-    CHECK(p.lookX == doctest::Approx(1.0f).epsilon(0.001));
+    CHECK(p.lookX == doctest::Approx(-1.0f).epsilon(0.001));
     CHECK(p.lookY == within(0.0f, 0.001));
-    CHECK(p.headTurn == doctest::Approx(0.25f).epsilon(0.001));
+    CHECK(p.headTurn == doctest::Approx(-0.25f).epsilon(0.001));
     r.world.set_world_position(t, {-5.0f, 0.0f, 0.0f});
     r.step(120);
-    CHECK(p.lookX == doctest::Approx(-1.0f).epsilon(0.001));
-    CHECK(p.headTurn == doctest::Approx(-0.25f).epsilon(0.001));
+    CHECK(p.lookX == doctest::Approx(1.0f).epsilon(0.001));
+    CHECK(p.headTurn == doctest::Approx(0.25f).epsilon(0.001));
     r.world.set_world_position(t, {0.0f, 5.0f, 0.0f});
     r.step(120);
     CHECK(p.lookY == doctest::Approx(1.0f).epsilon(0.001));
     CHECK(p.lookX == within(0.0f, 0.001));
+}
+
+TEST_CASE("face: a Puppet2D with an Animator of 2D clips looks in 2D, not with the 3D yaw") {
+    PuppetRig r;
+    Face& f = r.face();
+    Puppet2D& p = r.puppet();
+    Animator& a = r.world.add<Animator>(r.e);  // the 2D animator on the puppet's root: clips, no model, no skeleton
+    a.clips = Json::object({{"walk", "anim/walk.anim.json"}});
+    REQUIRE(!a.rt.skeleton);
+    // straight to the side of the entity (z = 0): a 3D yaw of atan2(x, z) would saturate and flip the sign for x < 0
+    Entity t = r.add_target({0.5f, 0.0f, 0.0f});
+    f.lookAt = t;
+    r.step(120);
+    CHECK(p.lookX == doctest::Approx(-1.0f).epsilon(0.001));
+    r.world.set_world_position(t, {-0.5f, 0.0f, 0.0f});
+    r.step(120);
+    CHECK(p.lookX == doctest::Approx(1.0f).epsilon(0.001));
+    // 20 degrees of a 40 degree limit is half, as in the 3D case
+    r.world.set_world_position(t, {-std::tan(radians(20.0f)), 1.0f, 0.0f});
+    r.step(120);
+    CHECK(p.lookX == doctest::Approx(0.5f).epsilon(0.02));
+}
+
+TEST_CASE("face: lookX of a mood looks at the same side of the character in 3D and in 2D") {
+    auto doc = std::make_shared<MoodsDoc>();
+    Mood glance;
+    glance.name = "glance";
+    glance.channels[std::size_t(FaceChannel::lookX)] = 1.0f;  // +1 is the character's right
+    doc->moods = {glance};
+    {
+        Rig r;
+        r.docs["m.moods.json"] = doc;
+        Face& f = r.add_face();
+        f.moods = "m.moods.json";
+        f.mood = "glance";
+        MorphWeights& m = r.add_morph(kFaceNames);
+        r.step(5);
+        CHECK(w(m, "lookRight") == doctest::Approx(1.0f));
+        CHECK(w(m, "lookLeft") == 0.0f);
+    }
+    {
+        PuppetRig r;
+        r.docs["m.moods.json"] = doc;
+        Face& f = r.face();
+        f.moods = "m.moods.json";
+        f.mood = "glance";
+        r.step(5);
+        CHECK(r.puppet().lookX == doctest::Approx(1.0f));
+        CHECK(r.puppet().headTurn == doctest::Approx(0.25f));  // the head turns to the side the eyes look at
+    }
 }
 
 TEST_CASE("face: a Puppet2D keeps what a clip wrote and the face removes its own writes") {
@@ -505,7 +558,8 @@ TEST_CASE("face: many faces step without a per-step growth of their scratch memo
     std::vector<std::size_t> caps;
     for (Entity e : faces) caps.push_back(r.world.get<Face>(e)->rt.morphValue.capacity());
     r.step(300);
-    for (std::size_t i = 0; i < faces.size(); ++i) CHECK(r.world.get<Face>(faces[i])->rt.morphValue.capacity() == caps[i]);
+    for (std::size_t i = 0; i < faces.size(); ++i)
+        CHECK(r.world.get<Face>(faces[i])->rt.morphValue.capacity() == caps[i]);
 }
 
 // ----------------------------------------------------------------------------------------------------- 3D eye bones --
@@ -646,4 +700,48 @@ TEST_CASE("face eyes: a pose another system rewrote loses the eyes and gets them
     CHECK(r.aim(2).first == within(0.0f, 0.1));
     r.step(1);
     CHECK(r.aim(2).first == within(40.0f, 1.0));
+}
+
+TEST_CASE("face eyes: the eyes are found by role and side, the names are the fallback") {
+    EyeRig r;
+    // a rig.bake skeleton: bones named as the rig wants them, with role and side from the node extras
+    auto sk = std::make_shared<SkeletonAsset>(*eye_skeleton(true));
+    sk->nodes[2].name = "Eyeball.A";
+    sk->nodes[2].role = "eye";
+    sk->nodes[2].side = "l";
+    sk->nodes[3].name = "Eyeball.B";
+    sk->nodes[3].role = "eye";
+    sk->nodes[3].side = "r";
+    r.sk = sk;
+    r.an().rt.skeleton = sk;
+    r.an().rt.pose = rest_pose(*sk);
+    r.an().rt.solvedPose = r.an().rt.pose;
+    animator_apply_pose(r.an(), r.an().rt.pose);
+    r.face().lookAt = r.add_target({5.0f, 1.65f, 5.0f});
+    r.step(60);
+    CHECK(r.face().rt.eyeNode[0] == 2);
+    CHECK(r.face().rt.eyeNode[1] == 3);
+    CHECK(r.aim(2).first == within(40.0f, 1.0));
+    CHECK(r.aim(3).first == within(40.0f, 1.0));
+}
+
+TEST_CASE("face eyes: a skeleton that is replaced, or has fewer nodes than the cached eye bones, is never indexed past "
+          "its end") {
+    EyeRig r;
+    r.face().lookAt = r.add_target({5.0f, 1.65f, 5.0f});
+    r.step(10);
+    REQUIRE(r.face().rt.eyeNode[0] == 2);
+    // another skeleton, smaller, with the same animator: the eye bones are looked for again
+    auto small = eye_skeleton(false);
+    r.an().rt.skeleton = small;
+    r.an().rt.pose = rest_pose(*small);
+    r.an().rt.solvedPose = r.an().rt.pose;
+    animator_apply_pose(r.an(), r.an().rt.pose);
+    r.step(3);
+    CHECK(r.face().rt.eyeNode[0] == -1);
+    CHECK(r.face().rt.eyeNode[1] == -1);
+    // and a stale cache that names nodes the skeleton does not have is skipped
+    r.face().rt.eyeNode = {7, 9};
+    r.step(3);
+    CHECK(r.an().rt.solvedPose.rotation.size() == small->nodes.size());
 }
