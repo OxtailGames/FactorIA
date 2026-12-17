@@ -166,6 +166,71 @@ TEST_CASE("lip sync: mode live hears the voice its source plays (a vowel opens t
     stdfs::remove_all(dir, ec);
 }
 
+TEST_CASE(
+    "lip sync: two live LipSyncs share the tap of one source, a removed one gives the mouth back at once, and a mixer "
+    "that stops sends the mouth to rest") {
+    const stdfs::path dir = fs::make_temp_dir("fa_lipsync_shared").value();
+    stdfs::create_directories(dir / "assets");
+    constexpr int kRate = 44100;
+    std::vector<float> vowel(std::size_t(2 * kRate), 0.0f);
+    viseme_test::add_vowel(vowel, 0, 2.0, 120.0, viseme_test::kA, 0.15, kRate, 0.005);
+    write_wav(dir / "assets/aa.wav", vowel, kRate);
+    REQUIRE(
+        fs::write_text((dir / "factoria.json").generic_string(),
+                       R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+                               "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
+            .ok());
+    REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(),
+                           R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Camera":{}}},
+      {"id":"talker","components":{"Transform":{},"AudioSource":{"clip":"assets/aa.wav","loop":true,"playOnStart":true}}},
+      {"id":"a","components":{"Transform":{},"Puppet2D":{"mouthSmile":0.2},"LipSync":{"mode":"live","source":"talker"}}},
+      {"id":"b","components":{"Transform":{},"Puppet2D":{},"LipSync":{"mode":"live","source":"talker"}}}]})")
+                .ok());
+    EngineConfig c;
+    c.projectDir = dir.generic_string();
+    c.headless = true;
+    c.hotReload = false;
+    c.memoryStorage = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    e.step(30);
+    World& w = e.world();
+    const Entity a = w.find("a"), b = w.find("b");
+    const VoiceId voice = e.audio().source_voice(w, w.find("talker"));
+    REQUIRE(voice != 0);
+    REQUIRE(w.get<Puppet2D>(a)->mouthOpen > 0.4f);
+    REQUIRE(w.get<Puppet2D>(b)->mouthOpen > 0.4f);
+
+    // One of the two stops listening: the other still hears (the tap is not given back under it), and the removed one's mouth
+    // goes back to what it was before the step that follows.
+    std::vector<float> buf(256);
+    int rate = 0;
+    w.remove<LipSync>(a);
+    CHECK(w.get<Puppet2D>(a)->mouthOpen == 0.0f);
+    CHECK(w.get<Puppet2D>(a)->mouthSmile == doctest::Approx(0.2f));
+    e.step(5);
+    CHECK(e.audio().read_voice_tap(voice, buf.data(), buf.size(), rate) == buf.size());
+    CHECK(w.get<Puppet2D>(b)->mouthOpen > 0.4f);
+
+    // The mixer stops (paused audio): no new samples arrive, and the mouth goes to rest instead of holding the vowel.
+    e.audio().set_paused(true);
+    e.step(30);
+    CHECK(w.get<LipSync>(b)->viseme == "sil");
+    CHECK(w.get<Puppet2D>(b)->mouthOpen < 0.05f);
+    e.audio().set_paused(false);
+    e.step(30);
+    CHECK(w.get<Puppet2D>(b)->mouthOpen > 0.4f);
+
+    w.remove<LipSync>(b);
+    e.step(1);
+    CHECK(e.audio().read_voice_tap(voice, buf.data(), buf.size(), rate) == 0);  // the last listener gave the tap back
+    e.shutdown();
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}
+
 TEST_CASE("lip sync: a track that was missing is read when it exists, with hot reload off") {
     const stdfs::path dir = fs::make_temp_dir("fa_lipsync_late").value();
     stdfs::create_directories(dir / "assets");

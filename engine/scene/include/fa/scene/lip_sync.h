@@ -38,4 +38,10 @@ struct LipSyncHooks {
 // the voice has ended. Problems (no track, no target, a bad frames map) are logged once.
 void update_lip_sync(World& world, float dt, const LipSyncHooks& hooks);
 
+// Gives back what the LipSync on `e` took from the entity's MorphWeights, Puppet2D or SpriteAnimator (the base values, the clip and
+// frame the animator had), as at the end of a voice. Called right before a LipSync is removed from an entity that stays (the
+// engine registers it with World::on_component_removed), so a mouth that was mid-word does not stay open and a sprite is not left
+// on the viseme frame. Nothing happens for an entity without a LipSync, or whose LipSync took nothing.
+void release_lip_sync(World& world, Entity e);
+
 }  // namespace fa

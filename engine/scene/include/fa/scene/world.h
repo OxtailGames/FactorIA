@@ -493,7 +493,13 @@ public:
     // Observers (physics/audio/script systems release resources, editor refreshes).
     using EntityCallback = std::function<void(Entity)>;
     int on_destroy(EntityCallback cb);  // called right before an entity is erased
-    void remove_observer(int id);
+    // Called right before World::remove(e, type) (remove<T>, the commands, undo) takes a `type` component off an entity that
+    // stays alive, while the component and the entity's other components are still intact: a system that took something from
+    // them gives it back here (LipSync and Face, see Engine). Not called when the entity is destroyed, for a component that is
+    // not there, or for the components a clear() drops. The callback must not add or remove components. Returns an id for
+    // remove_observer.
+    int on_component_removed(const TypeInfo& type, EntityCallback cb);
+    void remove_observer(int id);  // either kind of observer
 
     // The registered type of T, or null when this player's profile left it out (see the note at add<T>()).
     template <class T>

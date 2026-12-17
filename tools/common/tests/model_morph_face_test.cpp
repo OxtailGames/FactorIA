@@ -276,6 +276,47 @@ TEST_CASE("face shapes: with a jaw part a viseme is exactly the sum of its chann
         if (part_of_vertex(e, i) == "headphones") CHECK_FALSE(moved(*smile, i));
 }
 
+TEST_CASE("face shapes: eyelid, eyelash and a numbered head part (head1) count as the head") {
+    std::string text = hero_text();
+    const std::string head =
+        R"({"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head","segments":[4,4,4]},)";
+    REQUIRE(text.find(head) != std::string::npos);
+    text.replace(text.find(head), head.size(),
+                 head + R"({"op":"box","size":[0.04,0.01,0.02],"position":[0.05,1.82,0.13],"part":"eyelid_l"},
+  {"op":"box","size":[0.06,0.02,0.02],"position":[0,1.715,0.14],"part":"head2"},)");
+    Hero h;
+    write_all(h.p.file(kDoc), text);
+    h.p.ok("model.face", {{"path", kDoc}, {"detect", true}, {"replace", true}});
+    h.p.ok("model.morph.face", {{"path", kDoc}});
+    const Evaluated e = evaluate(h);
+    const MeshMorphTarget* squint =
+        e.find("squintL");  // the shapes that move the head's own vertices (blink squashes the eyeball part)
+    const MeshMorphTarget* smile = e.find("smile");
+    REQUIRE(squint);
+    REQUIRE(smile);
+    std::size_t lidMoved = 0, head2Moved = 0;
+    for (std::size_t i = 0; i < e.build.data.vertex_count(); ++i) {
+        const std::string part = part_of_vertex(e, i);
+        if (part == "eyelid_l" && moved(*squint, i)) ++lidMoved;
+        if (part == "head2" && moved(*smile, i)) ++head2Moved;
+    }
+    CHECK(lidMoved > 0);
+    CHECK(head2Moved > 0);
+}
+
+TEST_CASE("model.morph.add: the face generator refuses strength 0 like model.morph.face does") {
+    Hero h;
+    const CommandResult gen = h.p.call(
+        "model.morph.add",
+        {{"path", kDoc}, {"name", "x"}, {"from", {{"generator", "face"}, {"shape", "jawOpen"}, {"strength", 0}}}});
+    REQUIRE_FALSE(gen.ok);
+    CHECK(error_text(gen).find("/from/strength") != std::string::npos);
+    CHECK(error_text(gen).find("greater than 0") != std::string::npos);
+    const CommandResult cmd = h.p.call("model.morph.face", {{"path", kDoc}, {"strength", 0}});
+    REQUIRE_FALSE(cmd.ok);
+    CHECK(error_text(cmd).find("greater than 0") != std::string::npos);
+}
+
 TEST_CASE("model.morph.face: a second bake is the same bytes and the targets are in the .glb") {
     Hero h;
     h.p.ok("model.bake", {{"path", kDoc}});

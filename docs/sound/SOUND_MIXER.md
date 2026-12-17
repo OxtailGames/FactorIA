@@ -102,7 +102,8 @@ each memory ordering is explained where it is used:
   and says so in the log.
 - **Voice taps.** `Audio::set_voice_tap(voice, true)` makes the mixer copy that voice's samples (the mean of its two channels,
   after its own volume, fades and occlusion, before its pan, bus and master) into a ring of 8192 that keeps the newest ones;
-  `read_voice_tap` copies up to 2048 of the newest to the game thread, about one device block behind, and never waits: a copy
+  `read_voice_tap` copies up to 2048 of the newest to the game thread, the block the mixer just made (which still waits in the
+  device's buffer, so the game can see samples that are not yet heard, by the output latency), and never waits: a copy
   the mixer overwrote meanwhile is made again, and after four tries the call returns 0 samples; and a generation per owner keeps a reused slot from handing over another
   voice's samples. 16 taps at most; the rings are made on the first tap, and a voice that ends or is stopped gives its tap back.
   The live lip sync reads it (docs/animation/ANIMATION_FACES.md, "Live lip sync"); nothing deterministic may.

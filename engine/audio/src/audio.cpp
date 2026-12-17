@@ -1954,7 +1954,8 @@ bool Audio::set_voice_tap(VoiceId voice, bool on) {
     return true;
 }
 
-std::size_t Audio::read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate) const {
+std::size_t Audio::read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate,
+                                  std::uint64_t* mixedSamples) const {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     im.sync_in();
@@ -1962,7 +1963,8 @@ std::size_t Audio::read_voice_tap(VoiceId voice, float* out, std::size_t n, int&
     if (voice == 0 || !out || n == 0 || !im.taps || !im.live_voice(voice)) return 0;
     const int slot = im.tap_of(voice);
     if (slot < 0) return 0;
-    return im.taps[std::size_t(slot)].read(im.tapUse[std::size_t(slot)].gen, out, std::min(n, kMaxVoiceTapRead));
+    return im.taps[std::size_t(slot)].read(im.tapUse[std::size_t(slot)].gen, out, std::min(n, kMaxVoiceTapRead),
+                                           mixedSamples);
 }
 
 VoiceId Audio::source_voice(const World& world, Entity e) const {

@@ -1809,6 +1809,9 @@ float morph_weight(const MorphWeights& m, std::string_view name);
 void morph_set_weight(MorphWeights& m, std::string_view name, float w);
 // The index of `name` in `names`, or -1.
 int morph_index(const MorphWeights& m, std::string_view name);
+// A hash of the names (in order; an entry that is not a string counts as an empty name): what a system that maps names to targets
+// keeps to see that the list changed, one number to compare per step instead of the names.
+std::uint64_t morph_names_hash(const MorphWeights& m);
 
 // How a LipSync gets the time of its visemes (LipSync.mode): `Track` follows a `*.visemes.json` on the engine clock, `Live` reads the
 // voice that is playing on `source` while it plays.
@@ -1878,8 +1881,19 @@ struct LipSync {
 
 struct MoodsDoc;
 
-// What update_face (face.h) keeps per Face between steps. Never serialized; copying a Face copies it.
+// What update_face (face.h) keeps per Face between steps. Never serialized. Copying it gives a FRESH state (like Puppet2D's): a
+// duplicated face draws its own blink times instead of blinking in step with the original, and takes nothing it does not own;
+// moving it keeps the state.
 struct FaceRuntime {
+    FaceRuntime() = default;
+    FaceRuntime(const FaceRuntime&) {}
+    FaceRuntime& operator=(const FaceRuntime& o) {
+        if (this != &o) *this = FaceRuntime();
+        return *this;
+    }
+    FaceRuntime(FaceRuntime&&) noexcept = default;
+    FaceRuntime& operator=(FaceRuntime&&) noexcept = default;
+
     // A float Face drives: `pre` is what it had before Face wrote (what the Animator or LipSync left), `written` what Face wrote.
     // face_begin_step gives `pre` back while the field still holds `written`, so the systems that run before Face see their own
     // values; a field somebody rewrote since is left alone.
@@ -1905,8 +1919,9 @@ struct FaceRuntime {
     float yawSign = 1.0f;  // the side the look was last turned to (a target straight behind does not flip it)
     Vec3 eyeTarget{};      // the look target in world space; `hasTarget` says whether there is one
     bool hasTarget = false;
-    // Morph targets: the target indices per face channel (lookX/lookY: positive and negative halves), built from `namesSeen`.
-    Json namesSeen = Json::array();
+    // Morph targets: the target indices per face channel (lookX/lookY: positive and negative halves), built from the names whose
+    // morph_names_hash is `namesHash` (a step compares one number, never the names).
+    std::uint64_t namesHash = 0;
     bool mapped = false;
     std::array<std::vector<int>, kChannels> pos, neg;
     std::vector<Slot> morphSlots;    // per target index
@@ -1928,6 +1943,7 @@ struct FaceRuntime {
 // mood. Fields only here; update_face does the work. docs/animation/ANIMATION_FACES.md.
 struct Face {
     Entity lookAt = kNullEntity;       // the entity the eyes (and head) look at; empty = `lookPoint` when `lookAtPoint`
+    Entity lookOrigin = kNullEntity;   // the entity the look is measured from (the head); empty = this entity
     Vec3 lookPoint{0.0f, 0.0f, 0.0f};  // a world point to look at when `lookAt` is empty and `lookAtPoint` is true
     bool lookAtPoint =
         false;  // true = look at `lookPoint` when `lookAt` is empty (false and no lookAt = straight ahead)

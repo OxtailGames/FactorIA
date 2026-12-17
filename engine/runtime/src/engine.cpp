@@ -843,6 +843,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
         }
         if (ends_with(p, ".moods.json")) {  // the moods of a Face: read again the next step that asks for them
             moodDocs.clear();
+            lastMoodsEntry = nullptr;
             continue;
         }
         const bool songAsset = ends_with(p, ".song.json");
@@ -1806,6 +1807,14 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // The tracks of LipSync: read through the project's files, once per path until the file changes (poll_hot_reload). Mode live
     // hears the voice of its source through a tap of the mixer (lip_sync_live.cpp).
     install_lip_sync_live(I);
+    // A LipSync or a Face taken off an entity that stays gives back what it took (the mouth values, the sprite animator, the blink).
+    for (const int id : I.removalObservers) I.world.remove_observer(id);
+    I.removalObservers.clear();
+    if (const TypeInfo* t = World::type_of_or_null<LipSync>())
+        I.removalObservers.push_back(
+            I.world.on_component_removed(*t, [&I](Entity e) { release_lip_sync(I.world, e); }));
+    if (const TypeInfo* t = World::type_of_or_null<Face>())
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) { release_face(I.world, e); }));
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {
@@ -1832,24 +1841,28 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         return it->second.track;
     };
     // The moods documents of Face: read through the project's files, once per path until the file changes (poll_hot_reload).
-    I.faceHooks.moods = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const MoodsDoc> {
-        auto it = I.moodDocs.find(path);
-        if (it == I.moodDocs.end()) {
-            Engine::Impl::MoodsEntry entry;
-            auto text = fs::read_text(path);
-            if (!text.ok()) {
-                entry.error = text.error().to_string();
-            } else if (auto json = parse_json(text.value(), path); !json.ok()) {
-                entry.error = json.error().to_string();
-            } else if (auto parsed = parse_moods(json.value(), path); !parsed.ok()) {
-                entry.error = parsed.error().to_string();
-            } else {
-                entry.doc = std::make_shared<const MoodsDoc>(std::move(parsed.value()));
+    I.faceHooks.moods = [&I](const std::string& path, std::string* error) -> std::shared_ptr<const MoodsDoc> {
+        if (!I.lastMoodsEntry || I.lastMoodsPath != path) {
+            auto it = I.moodDocs.find(path);
+            if (it == I.moodDocs.end()) {
+                Engine::Impl::MoodsEntry entry;
+                auto text = fs::read_text(path);
+                if (!text.ok()) {
+                    entry.error = text.error().to_string();
+                } else if (auto json = parse_json(text.value(), path); !json.ok()) {
+                    entry.error = json.error().to_string();
+                } else if (auto parsed = parse_moods(json.value(), path); !parsed.ok()) {
+                    entry.error = parsed.error().to_string();
+                } else {
+                    entry.doc = std::make_shared<const MoodsDoc>(std::move(parsed.value()));
+                }
+                it = I.moodDocs.emplace(path, std::move(entry)).first;
             }
-            it = I.moodDocs.emplace(path, std::move(entry)).first;
+            I.lastMoodsPath = path;
+            I.lastMoodsEntry = &it->second;
         }
-        error = it->second.error;
-        return it->second.doc;
+        if (error) *error = I.lastMoodsEntry->error;
+        return I.lastMoodsEntry->doc;
     };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
     if (I.scoreRecording) start_recording(I, false);

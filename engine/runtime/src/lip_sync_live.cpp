@@ -3,6 +3,7 @@
 // the samples a step reads depend on when the audio device mixed its last block, so nothing deterministic may follow them.
 // docs/animation/ANIMATION_FACES.md, "Live lip sync".
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,16 +17,34 @@ namespace fa {
 
 namespace {
 
-// Samples analysed per step: always the same count, so the analyzer keeps its window (it rebuilds it when the count changes).
-// 1536 is 35 ms at 44.1 kHz and 32 ms at 48 kHz, what VisemeBandAnalyzer reads best; a tap that holds fewer (just set) is padded
-// with silence in front.
-constexpr std::size_t kLiveWindow = 1536;
-static_assert(kLiveWindow <= Audio::kMaxVoiceTapRead, "one read fills the window");
+// Samples analysed per step: 32 ms of the device's rate (1536 at 48 kHz, 1411 at 44.1 kHz), what VisemeBandAnalyzer reads best,
+// at most what one read of the tap gives. Constant while the device keeps its rate, so the analyzer keeps its window (it
+// rebuilds it when the count changes). A tap that holds fewer samples (just set) is padded with silence in front.
+constexpr double kLiveWindowSeconds = 0.032;
+constexpr std::size_t kMinLiveWindow = 256;
+// A tap whose count of mixed samples does not move for this long is a mixer that stopped (paused audio, a stuck callback, a lost
+// or changed output device): its last samples are old and the mouth goes to rest instead of freezing on a viseme.
+constexpr double kStaleSeconds = 0.1;
+
+std::size_t live_window(int rate) {
+    if (rate <= 0) return kMinLiveWindow;
+    const double n = double(rate) * kLiveWindowSeconds;
+    return std::clamp(std::size_t(n), kMinLiveWindow, Audio::kMaxVoiceTapRead);
+}
+
+// Gives the tap of `voice` back unless another live LipSync (not `self`) listens to the same voice: two mouths on one source share
+// one tap, and the one that stops listening must not shut it under the other.
+void release_tap(Engine::Impl& I, VoiceId voice, std::uint64_t self) {
+    if (!voice) return;
+    for (const auto& [key, other] : I.liveLipSync)
+        if (key != self && other.voice == voice) return;
+    I.audio.set_voice_tap(voice, false);
+}
 
 bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWeights& out) {
     auto it = I.liveLipSync.find(e.bits());
     if (it != I.liveLipSync.end() && it->second.id != world.id_of(e)) {  // the slot of an entity that is gone
-        if (it->second.voice) I.audio.set_voice_tap(it->second.voice, false);
+        release_tap(I, it->second.voice, e.bits());
         I.liveLipSync.erase(it);
         it = I.liveLipSync.end();
     }
@@ -41,16 +60,21 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
     // The voice of the source now: a new sound of the same AudioSource is a new voice, and the old one gave its tap back when it ended.
     const VoiceId voice = lip.source.is_null() ? 0 : I.audio.source_voice(world, lip.source);
     if (voice != live.voice) {
-        if (live.voice) I.audio.set_voice_tap(live.voice, false);
+        const VoiceId old = live.voice;
         live.voice = voice;
+        release_tap(I, old, e.bits());
         live.havePrev = false;
+        live.mixed = 0;
+        live.staleSteps = 0;
     }
     if (!voice) return false;
-    if (!I.audio.set_voice_tap(voice, true)) {  // asked every step: a tap that was full frees up when another voice ends
+    if (!I.audio.set_voice_tap(voice,
+                               true)) {  // asked every step: a tap that was full frees up when another voice ends
         if (!live.warnedFull) {
             live.warnedFull = true;
             FA_WARN("scene",
-                    "entity '{}': LipSync mode live cannot hear its voice: {} voices are already tapped (one per live LipSync "
+                    "entity '{}': LipSync mode live cannot hear its voice: {} voices are already tapped (one per live "
+                    "LipSync "
                     "that speaks). The mouth stays at rest until one of them ends.",
                     live.id, Audio::kMaxVoiceTaps);
         }
@@ -59,16 +83,29 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
     live.warnedFull = false;
 
     std::vector<float>& buf = I.liveLipSyncSamples;
-    buf.assign(kLiveWindow, 0.0f);  // made once: assign() keeps the capacity
+    buf.assign(Audio::kMaxVoiceTapRead, 0.0f);  // made once: assign() keeps the capacity
     int rate = 0;
-    const std::size_t got = I.audio.read_voice_tap(voice, buf.data(), kLiveWindow, rate);
+    std::uint64_t mixed = 0;
+    const std::size_t got = I.audio.read_voice_tap(voice, buf.data(), buf.size(), rate, &mixed);
     if (got == 0) return false;  // nothing mixed since the tap was set (or no audio at all)
-    if (got < kLiveWindow) {     // the newest samples at the end, silence before them
-        std::move_backward(buf.begin(), buf.begin() + std::ptrdiff_t(got), buf.end());
-        std::fill(buf.begin(), buf.end() - std::ptrdiff_t(got), 0.0f);
+    // The mixer's count of samples did not move: it is not running, and `buf` holds what it made before it stopped.
+    if (live.mixed != 0 && mixed == live.mixed) {
+        const int limit = std::max(2, int(std::ceil(kStaleSeconds / std::max(I.fixedDt, 1e-6))));
+        live.staleSteps = std::min(live.staleSteps + 1, limit);
+        if (live.staleSteps >= limit) return false;
+    } else {
+        live.staleSteps = 0;
+    }
+    live.mixed = mixed;
+    const std::size_t window = live_window(rate);
+    if (got >= window) {  // the newest `window` samples, at the front
+        std::move(buf.begin() + std::ptrdiff_t(got - window), buf.begin() + std::ptrdiff_t(got), buf.begin());
+    } else {  // the newest samples at the end of the window, silence before them
+        std::move_backward(buf.begin(), buf.begin() + std::ptrdiff_t(got), buf.begin() + std::ptrdiff_t(window));
+        std::fill(buf.begin(), buf.begin() + std::ptrdiff_t(window - got), 0.0f);
     }
     VisemeBands bands;
-    live.analyzer->compute(buf.data(), kLiveWindow, rate, bands);
+    live.analyzer->compute(buf.data(), window, rate, bands);
     if (live.havePrev) viseme_bands_set_rise(bands, live.prev);
     live.prev = bands;
     live.havePrev = true;
@@ -79,7 +116,7 @@ bool hear(Engine::Impl& I, World& world, Entity e, const LipSync& lip, VisemeWei
 }  // namespace
 
 void install_lip_sync_live(Engine::Impl& I) {
-    I.liveLipSyncSamples.reserve(kLiveWindow);
+    I.liveLipSyncSamples.reserve(Audio::kMaxVoiceTapRead);
     I.lipSyncHooks.live = [&I](World& world, Entity e, const LipSync& lip, VisemeWeights& out) {
         return hear(I, world, e, lip, out);
     };
@@ -91,7 +128,7 @@ void sweep_lip_sync_live(Engine::Impl& I) {
             ++it;
             continue;
         }
-        if (it->second.voice) I.audio.set_voice_tap(it->second.voice, false);
+        release_tap(I, it->second.voice, it->first);
         it = I.liveLipSync.erase(it);
     }
     ++I.liveLipSyncStep;

@@ -28,10 +28,10 @@ struct Rig {
     std::map<std::string, std::shared_ptr<const MoodsDoc>> docs;
     Rig() {
         ensure_builtin_components();
-        hooks.moods = [this](const std::string& path, std::string& error) -> std::shared_ptr<const MoodsDoc> {
+        hooks.moods = [this](const std::string& path, std::string* error) -> std::shared_ptr<const MoodsDoc> {
             auto it = docs.find(path);
             if (it == docs.end()) {
-                error = "no such file";
+                if (error) *error = "no such file";
                 return nullptr;
             }
             return it->second;
@@ -471,6 +471,83 @@ TEST_CASE("face: a Puppet2D with an Animator of 2D clips looks in 2D, not with t
     r.world.set_world_position(t, {-std::tan(radians(20.0f)), 1.0f, 0.0f});
     r.step(120);
     CHECK(p.lookX == doctest::Approx(0.5f).epsilon(0.02));
+}
+
+TEST_CASE("face: an Animator with a model and no skeleton yet counts as 3D, so the look does not jump when it loads") {
+    PuppetRig r;
+    Face& f = r.face();
+    Puppet2D& p = r.puppet();
+    Animator& a = r.world.add<Animator>(r.e);
+    a.model = "assets/models/hero.glb";  // the skeleton arrives a few frames later
+    REQUIRE(!a.rt.skeleton);
+    // 20 degrees to the character's left, straight ahead in z: 3D reads a yaw of 20 degrees (half of the 40 degree limit), 2D would
+    // read x against y (a yaw of 90 degrees) and saturate
+    Entity t = r.add_target({std::tan(radians(20.0f)), 0.0f, 1.0f});
+    f.lookAt = t;
+    r.step(120);
+    CHECK(p.lookX == doctest::Approx(-0.5f).epsilon(0.02));
+}
+
+TEST_CASE("face: lookOrigin measures the look from the head, not from the feet") {
+    Rig r;
+    Face& f = r.add_face();
+    MorphWeights& m = r.add_morph(kFaceNames);
+    Entity head = r.world.create("head", "head");
+    r.world.set_parent(head, r.e);
+    r.world.set_world_position(head, {0.0f, 1.7f, 0.0f});
+    Entity t = r.add_target({0.0f, 1.7f, 3.0f});  // straight ahead of the eyes
+    f.lookAt = t;
+    r.step(120);
+    CHECK(w(m, "lookUp") > 0.9f);  // from the root (the feet) the target is high above it
+    f.lookOrigin = head;
+    r.step(120);
+    CHECK(w(m, "lookUp") == within(0.0f, 1e-3));
+    CHECK(w(m, "lookLeft") == within(0.0f, 1e-3));
+    r.world.set_world_position(t, {std::tan(radians(20.0f)), 1.7f, 1.0f});
+    r.step(120);
+    CHECK(w(m, "lookLeft") == doctest::Approx(0.5f).epsilon(0.02));
+    // an origin that is gone: back to the entity of the Face
+    r.world.destroy_immediate(head);
+    r.step(120);
+    CHECK(w(m, "lookUp") > 0.9f);
+}
+
+TEST_CASE("face: a copied Face starts with a fresh runtime, so duplicates do not blink in step") {
+    Rig r;
+    Face& f = r.add_face();
+    f.blink = true;
+    r.add_morph(kFaceNames);
+    r.step(10);
+    REQUIRE(f.rt.started);
+    REQUIRE(f.rt.nextBlink >= 0.0);
+    const Face copy = f;
+    CHECK_FALSE(copy.rt.started);
+    CHECK(copy.rt.nextBlink == -1.0);
+    CHECK(copy.rt.time == 0.0);
+    CHECK(copy.blink == f.blink);  // the fields are copied
+    Face assigned;
+    assigned = f;
+    CHECK_FALSE(assigned.rt.started);
+    CHECK(assigned.rt.nextBlink == -1.0);
+}
+
+TEST_CASE("face: release_face gives back a blink and a mood in the middle of the step, and not twice") {
+    Rig r;
+    Face& f = r.add_face();
+    MorphWeights& m = r.add_morph(kFaceNames);
+    f.mood = "happy";
+    r.step(3);
+    REQUIRE(w(m, "smile") > 0.5f);
+    release_face(r.world, r.e);
+    CHECK(w(m, "smile") == 0.0f);
+    CHECK(w(m, "browInnerUp") == 0.0f);
+    release_face(r.world, r.e);  // nothing to give back the second time
+    CHECK(w(m, "smile") == 0.0f);
+    // a weight the game changed after the face wrote it stays the game's
+    r.step(3);
+    morph_set_weight(m, "smile", 0.33f);
+    release_face(r.world, r.e);
+    CHECK(w(m, "smile") == doctest::Approx(0.33f));
 }
 
 TEST_CASE("face: lookX of a mood looks at the same side of the character in 3D and in 2D") {

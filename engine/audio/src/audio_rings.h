@@ -152,8 +152,10 @@ public:
 
     // ---- reader (one thread: the game's)
     // Copies the newest min(n, written) samples of owner `gen` into `out`, oldest first; 0 when the tap belongs to another
-    // generation, has nothing yet, or the writer kept overwriting what was being copied (four tries).
-    std::size_t read(std::uint32_t gen, float* out, std::size_t n) const {
+    // generation, has nothing yet, or the writer kept overwriting what was being copied (four tries). `total` (when given and
+    // the copy succeeds) is how many samples the owner has had published since it attached: it stays the same while the writer
+    // does not run, which tells a reader that the samples it gets are old.
+    std::size_t read(std::uint32_t gen, float* out, std::size_t n, std::uint64_t* total = nullptr) const {
         const std::uint64_t g = std::uint64_t(gen & kVoiceTapGenMask) << kCountBits;
         if (n > kVoiceTapFrames) n = kVoiceTapFrames;
         for (int attempt = 0; attempt < 4; ++attempt) {
@@ -167,7 +169,10 @@ public:
                 out[i] = buf_[std::size_t((first + i) & kMask)].load(std::memory_order_acquire);
             const std::uint64_t c = claim_.load(std::memory_order_relaxed);  // after the acquires above
             if ((c & ~kCountMask) != g) return 0;                            // the tap changed owner meanwhile
-            if ((c & kCountMask) <= first + kVoiceTapFrames) return k;       // nothing copied was overwritten
+            if ((c & kCountMask) <= first + kVoiceTapFrames) {               // nothing copied was overwritten
+                if (total) *total = count;
+                return k;
+            }
         }
         return 0;
     }
@@ -179,5 +184,8 @@ private:
     std::uint64_t genBits_ = 0, count_ = 0;    // the writer's own
     std::atomic<float> buf_[kVoiceTapFrames];  // zeros (C++20 value-initializes an atomic)
 };
+// The ring is lock-free only if its atomics are: a lock behind them would make the mixer wait for the game thread.
+static_assert(std::atomic<float>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free,
+              "the voice tap needs lock-free atomics: the audio callback never waits");
 
 }  // namespace fa::audio_detail
