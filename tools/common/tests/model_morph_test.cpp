@@ -66,7 +66,8 @@ TEST_CASE("model.morph.add: a knobs source becomes a target of the baked .glb") 
     CHECK(g.targets.targets[0].name == "wide");
     CHECK(max_abs(g.targets.targets[0].positions) == doctest::Approx(0.5).epsilon(0.001));
     // a weight the model shows by itself
-    p.ok("model.morph.add", {{"path", kDoc}, {"name", "wider"}, {"from", {{"knobs", {{"width", 3}}}}}, {"defaultWeight", 0.25}});
+    p.ok("model.morph.add",
+         {{"path", kDoc}, {"name", "wider"}, {"from", {{"knobs", {{"width", 3}}}}}, {"defaultWeight", 0.25}});
     const GltfMesh g2 = read_glb(p, kGlb);
     REQUIRE(g2.targets.targets.size() == 2);
     CHECK(g2.targets.targets[1].defaultWeight == doctest::Approx(0.25f));
@@ -80,10 +81,12 @@ TEST_CASE("model.morph.add: a document copy and a glTF file are sources too") {
     put(p, kDoc, kBase);
     put(p, "assets/models/tall.model.json",
         R"({"format":"factoria.model/1","nodes":[{"op":"box","size":[1,3,1],"segments":[1,6,1],"part":"body"}]})");
-    const Json a = p.ok("model.morph.add", {{"path", kDoc}, {"name", "tall"}, {"from", {{"doc", "assets/models/tall.model.json"}}}});
+    const Json a = p.ok("model.morph.add",
+                        {{"path", kDoc}, {"name", "tall"}, {"from", {{"doc", "assets/models/tall.model.json"}}}});
     CHECK(a["morph"]["maxDisplacement"].get<double>() == doctest::Approx(0.5).epsilon(0.001));
     p.ok("model.bake", {{"path", "assets/models/tall.model.json"}});
-    const Json b = p.ok("model.morph.add", {{"path", kDoc}, {"name", "tall_glb"}, {"from", {{"mesh", "assets/models/tall.glb"}}}});
+    const Json b =
+        p.ok("model.morph.add", {{"path", kDoc}, {"name", "tall_glb"}, {"from", {{"mesh", "assets/models/tall.glb"}}}});
     CHECK(b["morph"]["maxDisplacement"].get<double>() == doctest::Approx(0.5).epsilon(0.001));
     p.ok("model.bake", {{"path", kDoc}});
     const GltfMesh g = read_glb(p, kGlb);
@@ -99,14 +102,16 @@ TEST_CASE("model.morph.add: a document copy and a glTF file are sources too") {
 TEST_CASE("model.morph.add: ops that move vertices work, ops that subdivide say which one breaks the topology") {
     AssetsProject p;
     put(p, kDoc, kBase);
-    const Json r = p.ok("model.morph.add", {{"path", kDoc}, {"name", "bent"}, {"from", {{"ops", Json::array({{{"op", "bend"}, {"angle", 40}}})}}}});
+    const Json r =
+        p.ok("model.morph.add",
+             {{"path", kDoc}, {"name", "bent"}, {"from", {{"ops", Json::array({{{"op", "bend"}, {"angle", 40}}})}}}});
     CHECK(r["morph"]["movedVertices"].get<int>() > 0);
     const std::string before = read_all(p.file(kDoc));
-    const CommandResult bad = p.call(
-        "model.morph.add",
-        {{"path", kDoc},
-         {"name", "smooth"},
-         {"from", {{"ops", Json::array({{{"op", "bend"}, {"angle", 40}}, {{"op", "subdivide"}}})}}}});
+    const CommandResult bad =
+        p.call("model.morph.add",
+               {{"path", kDoc},
+                {"name", "smooth"},
+                {"from", {{"ops", Json::array({{{"op", "bend"}, {"angle", 40}}, {{"op", "subdivide"}}})}}}});
     REQUIRE_FALSE(bad.ok);
     const std::string text = error_text(bad);
     CHECK(text.find("vertices") != std::string::npos);
@@ -136,17 +141,20 @@ TEST_CASE("model.morph.add: a model of several parts keeps one delta per evaluat
     CHECK(g.data.submeshes.size() == 2);
 }
 
-TEST_CASE("model.morph.add: a model baked with gameReady merge cannot carry morphs, and says why") {
+TEST_CASE("model.morph.add: a document with gameReady merge cannot carry morphs: rejected before writing, and why") {
     AssetsProject p;
     put(p, kDoc, kTwoParts);
     p.ok("model.edit", {{"path", kDoc}, {"op", "document"}, {"doc", "x"}});
     Json doc = parse_json(read_all(p.file(kDoc)), kDoc).value();
     doc["gameReady"] = {{"merge", true}};
     write_all(p.file(kDoc), doc.dump());
-    p.ok("model.morph.add", {{"path", kDoc}, {"name", "wide"}, {"from", {{"knobs", {{"width", 2}}}}}});
-    const CommandResult r = p.call("model.bake", {{"path", kDoc}});
-    // the two parts have two materials, so nothing welds and the bake works; the same material twice welds the shared corners
-    if (!r.ok) CHECK(error_text(r).find("merge") != std::string::npos);
+    const std::string before = read_all(p.file(kDoc));
+    const CommandResult r =
+        p.call("model.morph.add", {{"path", kDoc}, {"name", "wide"}, {"from", {{"knobs", {{"width", 2}}}}}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(error_text(r).find("merge") != std::string::npos);
+    CHECK(error_text(r).find("model.morph.remove") != std::string::npos);
+    CHECK(read_all(p.file(kDoc)) == before);  // nothing was written
 }
 
 TEST_CASE("model.morph.add: the teaching errors write nothing") {
@@ -160,34 +168,39 @@ TEST_CASE("model.morph.add: the teaching errors write nothing") {
         CHECK(read_all(p.file(kDoc)) == before);
         return error_text(r);
     };
-    CHECK(fails({{"path", kDoc}, {"name", "wide"}, {"from", {{"knobs", {{"width", 3}}}}}}, "duplicate").find("already has a morph") !=
-          std::string::npos);
-    const std::string unknownKnob = fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"widht", 3}}}}}}, "unknown knob");
+    CHECK(fails({{"path", kDoc}, {"name", "wide"}, {"from", {{"knobs", {{"width", 3}}}}}}, "duplicate")
+              .find("already has a morph") != std::string::npos);
+    const std::string unknownKnob =
+        fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"widht", 3}}}}}}, "unknown knob");
     CHECK(unknownKnob.find("width") != std::string::npos);
     CHECK(unknownKnob.find("/morphs/1/from/knobs/widht") != std::string::npos);
     const std::string topo = fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"rows", 3}}}}}}, "topology");
     CHECK(topo.find("vertices") != std::string::npos);
     CHECK(topo.find("/morphs/1/from/knobs") != std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"doc", kDoc}}}}, "cycle").find("same document") != std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"doc", "../outside.model.json"}}}}, "outside").find("project") !=
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"doc", kDoc}}}}, "cycle").find("same document") !=
           std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"mesh", "assets/models/missing.glb"}}}}, "missing file").find("missing.glb") !=
-          std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"width", 2}}}, {"doc", "a.model.json"}}}}, "two sources")
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"doc", "../outside.model.json"}}}}, "outside")
+              .find("project") != std::string::npos);
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"mesh", "assets/models/missing.glb"}}}}, "missing file")
+              .find("missing.glb") != std::string::npos);
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"width", 2}}}, {"doc", "a.model.json"}}}},
+                "two sources")
               .find("one source") != std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knob", {{"width", 2}}}}}}, "typo").find("knobs") != std::string::npos);
-    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"width", 1}}}}}}, "same shape").find("same shape") !=
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knob", {{"width", 2}}}}}}, "typo").find("knobs") !=
           std::string::npos);
+    CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"knobs", {{"width", 1}}}}}}, "same shape")
+              .find("same shape") != std::string::npos);
     CHECK(fails({{"path", kDoc}, {"name", "x"}, {"from", {{"generator", "nope"}}}}, "generator").find("no generator") !=
           std::string::npos);
 }
 
-TEST_CASE("model.morph.list and remove: sources, moved vertices, preset budgets, undone targets") {
+TEST_CASE("model.morph.list and remove: sources, moved vertices, preset budgets, removed targets") {
     AssetsProject p;
     put(p, kDoc, kBase);
     p.ok("model.bake", {{"path", kDoc}});
     for (int i = 1; i <= 5; ++i)
-        p.ok("model.morph.add", {{"path", kDoc}, {"name", "w" + std::to_string(i)}, {"from", {{"knobs", {{"width", 1 + 0.5 * i}}}}}});
+        p.ok("model.morph.add",
+             {{"path", kDoc}, {"name", "w" + std::to_string(i)}, {"from", {{"knobs", {{"width", 1 + 0.5 * i}}}}}});
     const Json l = p.ok("model.morph.list", {{"path", kDoc}});
     CHECK(l["count"] == 5);
     CHECK(l["evaluates"] == true);
@@ -220,8 +233,9 @@ TEST_CASE("model.morph.add: bake false leaves the .glb stale, and regenerate mak
     put(p, "assets/models/tall.model.json",
         R"({"format":"factoria.model/1","nodes":[{"op":"box","size":[1,3,1],"segments":[1,6,1],"part":"body"}]})");
     p.ok("model.bake", {{"path", kDoc}});
-    const Json r = p.ok("model.morph.add",
-                        {{"path", kDoc}, {"name", "tall"}, {"from", {{"doc", "assets/models/tall.model.json"}}}, {"bake", false}});
+    const Json r =
+        p.ok("model.morph.add",
+             {{"path", kDoc}, {"name", "tall"}, {"from", {{"doc", "assets/models/tall.model.json"}}}, {"bake", false}});
     CHECK(r["bake"]["state"] == "stale");
     CHECK(r["nextSteps"].dump().find("model.bake") != std::string::npos);
     CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 1);
@@ -306,11 +320,12 @@ TEST_CASE("morphs section: a model.edit keeps it, and parse errors point into /m
         CHECK_FALSE(d.ok());
         return issues;
     };
-    CHECK(issues_of(R"([{"name":"a","from":{"knobs":{"width":2}}},{"name":"a","from":{"knobs":{"width":3}}}])")[0].pointer ==
-          "/morphs/1/name");
+    CHECK(issues_of(R"([{"name":"a","from":{"knobs":{"width":2}}},{"name":"a","from":{"knobs":{"width":3}}}])")[0]
+              .pointer == "/morphs/1/name");
     CHECK(issues_of(R"([{"name":"a"}])")[0].pointer == "/morphs/0/from");
     CHECK(issues_of(R"([{"name":"a","from":{"doc":"/etc/x.model.json"}}])")[0].pointer == "/morphs/0/from/doc");
     CHECK(issues_of(R"([{"name":"a","from":{"mesh":"assets/x.png"}}])")[0].pointer == "/morphs/0/from/mesh");
-    CHECK(issues_of(R"([{"name":"a","from":{"knobs":{"width":2}},"defaultWeight":2}])")[0].pointer == "/morphs/0/defaultWeight");
+    CHECK(issues_of(R"([{"name":"a","from":{"knobs":{"width":2}},"defaultWeight":2}])")[0].pointer ==
+          "/morphs/0/defaultWeight");
     CHECK(issues_of(R"([{"name":"a","frm":{}}])")[0].message.find("frm") != std::string::npos);
 }

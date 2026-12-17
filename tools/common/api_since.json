@@ -2089,6 +2089,7 @@
     "model.import_clean": "0.16.0",
     "model.info": "0.16.0",
     "model.morph.add": "unreleased",
+    "model.morph.face": "unreleased",
     "model.morph.list": "unreleased",
     "model.morph.remove": "unreleased",
     "model.palette": "0.16.0",

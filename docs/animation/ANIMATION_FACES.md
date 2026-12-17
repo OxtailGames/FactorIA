@@ -157,6 +157,10 @@ viseme. Did you mean 'aa'? Valid: sil, PP, ...`. A cue that is not after the one
 NaN or infinity, a weight outside 0 to 1, an unknown key (with "did you mean"), a missing `seconds` and more than 100 000
 cues are errors.
 
+## Making a face that speaks
+
+A model made by the engine gets every target `LipSync` and `Face` use from `model.morph.face` (docs/MODELING.md, "Face morph targets"): run `model.face {detect: true}` and then `model.morph.face`; the names above resolve with no table.
+
 ## Making a visemes track
 
 The engine makes a track from a decoded voice clip (`analyze_visemes`, `fa/audio/visemes.h`; the command that makes a track from a
