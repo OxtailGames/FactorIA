@@ -36,6 +36,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 - [Billboard](components/3d.md#billboard): Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha shape. _Since 0.64.0._
 - [Buoyancy](components/3d.md#buoyancy): How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at the point, so the body rights itself and rolls with the waves; the water slows the body (`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). _Since 0.66.0._
+- [Crowd](components/3d.md#crowd): A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). _Since 0.70.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
@@ -44,6 +45,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [LodGroup](components/3d.md#lodgroup): The levels of detail of a model made of several meshes, and the far-away stand-in of a whole area. _Since 0.35.0._
 - [MeshRenderer](components/3d.md#meshrenderer): Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF materials are read).
 - [MorphWeights](components/3d.md#morphweights): The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. _Since 0.58.0._
+- [MotionMatcher](components/3d.md#motionmatcher): Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a cross-fade). _Since 0.70.0._
 - [Occluder](components/3d.md#occluder): A solid that hides what is behind it from the camera, for the occlusion culling of dense scenes (a wall, a hill, the body of a building): the renderer rasterises it into a small depth buffer and does not draw the objects that the depth proves hidden. _Since 0.35.0._
 - [OcclusionArea](components/3d.md#occlusionarea): A room of an interior, for portal culling (M75.2): a mesh whose world bounds touch this box belongs to the area (and also to area 0, "outside", unless its bounds lie wholly inside one box), and is drawn in the main pass only when one of its areas is reached: the camera is in it, or a chain of open OcclusionPortal entities in view leads to it. _Since 0.35.0._
 - [OcclusionPortal](components/3d.md#occlusionportal): An opening between two OcclusionArea rooms (M75.2; a door, a window, an archway): what is seen through it from the first room is drawn in the second. _Since 0.35.0._
@@ -191,6 +193,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim3d.generators`](commands/anim.md#anim3dgenerators): List the clip generators of anim3d.generate with their parameters, ranges and defaults. _Since 0.16.0._
 - [`anim3d.info`](commands/anim.md#anim3dinfo): Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with `rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project. _Since 0.16.0._
 - [`anim3d.mirror_pose`](commands/anim.md#anim3dmirror_pose-modifies-state): Key the left/right mirror of a 3D clip's pose at a time: swap both sides, or copy one side onto the other (bones are paired by canonical name: thigh_l <-> thigh_r). _Since 0.16.0._
+- [`anim3d.motion_db`](commands/anim.md#anim3dmotion_db-modifies-state): Build the motion database of a set of 3D clips (one row of 27 features per frame, mirrored copies too) and list the speeds and turns it has no clip for. _Since 0.70.0._
+- [`anim3d.motion_db_info`](commands/anim.md#anim3dmotion_db_info): List the motion databases of the project, or one's clips, holes and whether a clip changed since it was built. _Since 0.70.0._
 - [`anim3d.move_keys`](commands/anim.md#anim3dmove_keys-modifies-state): Move keys of a 3D clip in time by dt seconds (a dopesheet drag); a moved key replaces the key it lands on. _Since 0.16.0._
 - [`anim3d.pose`](commands/anim.md#anim3dpose-modifies-state): Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time. _Since 0.48.0._
 - [`anim3d.poses`](commands/anim.md#anim3dposes): List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given. _Since 0.48.0._
@@ -567,6 +571,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`compute.read_image`](commands/game.md#computeread_image): Reads pixels of a compute storage image back to the game (waits for the GPU). _Since 0.32.0._
 - [`compute.resize_image`](commands/game.md#computeresize_image-modifies-state): Gives a compute storage image another size (its pixels are lost, its texture id stays). _Since 0.32.0._
 - [`compute.write_buffer`](commands/game.md#computewrite_buffer-modifies-state): Overwrites elements of a compute storage buffer with values from the game. _Since 0.32.0._
+- [`crowd.budget`](commands/game.md#crowdbudget): What the crowds of a scene cost on each graphics preset: agents per tier, baked texels, draw calls, palette texels, with the fixes. _Since 0.70.0._
 - [`data.get`](commands/game.md#dataget): Read one row of a data table, or one cell of it. _Since 0.57.0._
 - [`data.list`](commands/game.md#datalist): List the data tables of the project, or the row ids of one. _Since 0.57.0._
 - [`data.query`](commands/game.md#dataquery): Find rows of a data table: filter by a condition, sort, limit. _Since 0.57.0._
@@ -756,8 +761,13 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [scene](commands/scene.md)
 
+- [`anim3d.motion_debug`](commands/scene.md#anim3dmotion_debug): What a MotionMatcher is doing: the wanted and matched paths, the clip and frame, the cost, the last jumps. _Since 0.70.0._
 - [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Since 0.68.0._
 - [`bones.create`](commands/scene.md#bonescreate-modifies-state): Create a chain of Bone2D entities along points, under a parent. _Since 0.7.0._
+- [`crowd.clear`](commands/scene.md#crowdclear-modifies-state): Remove every agent of a Crowd. _Since 0.70.0._
+- [`crowd.info`](commands/scene.md#crowdinfo): What a Crowd is doing: agents, how they are drawn, speed, stuck ones, the grid. _Since 0.70.0._
+- [`crowd.set_goal`](commands/scene.md#crowdset_goal-modifies-state): Send a Crowd somewhere else: one goal point or several. _Since 0.70.0._
+- [`crowd.spawn`](commands/scene.md#crowdspawn-modifies-state): Add agents to a Crowd, inside its spawn area or a box you give. _Since 0.70.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._

@@ -753,6 +753,7 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `speed` | float | `1.0` | Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen. Range 0.0..100.0. |
 | `loop` | bool | `true` | true = start over when the clip ends. false = stop on the last pose and send the `anim.finished` event. |
 | `playing` | bool | `true` | Set false to pause, true to play. |
+| `rateByDistance` | bool | `false` | true = a character far from the camera or out of its view rebuilds its pose less often: every step up to the graphics preset's animationFullRateDistance, every 2nd step up to animationBakedDistance, every 4th beyond it, and not at all while it is outside the view. The clip time, the events and the state machine always run every step, so what the game sees (events, state, time) is the same with it on or off; only the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics preset (graphics.preset); without them nothing is skipped. Caveats: the rate follows the first rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a character out of its view is not rebuilt at all). The cone also depends on the size of the game target (the window): which characters are rebuilt can change when the window is resized. Leave this off for a character those must see exact. (since 0.70.0) |
 | `fade` | float | `0.2` | Cross-fade seconds used when `clip` is changed by assignment (play() takes its own). Range 0.0..60.0. |
 | `params` | json | `{}` | State machine parameters and their start values, an object such as {"speed": 0, "grounded": true}. Numbers and booleans. Scripts change them with animator.set(name, value); transitions read them. |
 | `states` | json | `{}` | State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. |
@@ -760,8 +761,12 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `layers` | json | `[]` | 2D clips only: layers played at the same time as the main clip, an array of {name, clip \| states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask (paths such as ["body/arm_l"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. Example: [{"name": "arms", "clip": "shoot", "mask": ["body/arm_l"]}]. (since 0.7.0) |
 | `events` | json | `[]` | Clip events, an array of {clip, time, name?, feel?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. |
 | `state` | string | `""` | State machine: the state the animator is in (the start state when set in the scene; empty = the first state of `states`). Updated as transitions fire. |
+| `rootMotion` | enum: off \| planar \| full | `"off"` | What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off (default): nothing, the clip plays in place or the root moves the mesh away from the entity. planar: the root's x, z movement and its turn around Y move and turn the entity, and the visible pose keeps the root where the clip starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes to the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the Transform (docs/animation/ANIMATION_3D_MOTION.md, "Root motion"). Read the last step in rootDelta and rootYawDelta. (since 0.70.0) |
+| `rootBone` | string | `""` | Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the hips of every rig.bake rig), else a bone called hips or pelvis, else the first joint of the skin. An unknown name is logged once and no root motion happens. (since 0.70.0) |
 | `time` | float | `0.0` | Runtime state: seconds into the current clip. Assigning it seeks (no events fire). Runtime-only (not saved). |
 | `values` | json | `{}` | Runtime state: current value of every state machine parameter. Runtime-only (not saved). |
+| `rootDelta` | vec3 | `[0.0,0.0,0.0]` | Runtime state, read only, overwritten every step: the movement root motion took from the clip in the last fixed step, in the entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the entity's scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek. Runtime-only (not saved). (since 0.70.0) |
+| `rootYawDelta` | float | `0.0` | Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in the last fixed step, degrees (positive turns the forward axis towards +X). Runtime-only (not saved). (since 0.70.0) |
 
 ## Animation
 
@@ -829,6 +834,50 @@ Since 0.16.0.
 | `maxPelvisDrop` | float | `0.4` | Foot placement: the most the pelvis goes down, in model units. A leg that cannot reach stretches straight. Range 0.0..10.0. |
 | `maxPelvisRise` | float | `0.15` | Foot placement: the most the pelvis goes up, in model units. Range 0.0..10.0. |
 | `status` | json | `[]` | Runtime state: one object per solver, {name, type, active, ...}: twoBone adds reached and error (distance of the end to the target, model units), lookAt clamped, yaw and pitch (degrees turned), foot contact (0 in the air, 1 planted), lift (ground offset, model units), reached and error. A solver with problem:true did not parse. Read-only. Runtime-only (not saved). |
+
+### Crowd
+
+Since 0.70.0.
+
+A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). This is the configuration only: the agents are runtime data (not entities, not bodies, not saved with the scene: a loaded scene spawns them again from `count`). `count` agents appear inside `spawnArea` when the scene starts; `crowd.spawn`, `crowd.clear`, `crowd.set_goal` and `crowd.info` (a script calls them with fa.call) change and read them later. They walk the flow field of a navigation grid built from the static colliders inside `bounds` and steer around each other. Each agent picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance as a real skinned character, a frame of a baked clip or a card of the animated impostor.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `model` | asset (mesh) | `""` | Project-relative path of the skinned model (.glb/.gltf) every agent shows. Empty = nothing is drawn. |
+| `clips` | json | `{}` | Object {"idle": ..., "walk": ..., "run": ...}: for each, a clip name of the model or the path of a 3D clip file (*.anim3d.json). A missing key = that clip is not used (an agent that is slower than that gait plays the next one it has). |
+| `impostor` | asset (any) | `""` | Project-relative path of an animated impostor atlas (`model.bake_impostor` with a clip) that the agents beyond the animated-impostor distance of the graphics preset show. Empty = none: far agents keep the baked animation. |
+| `count` | int | `0` | How many agents appear when the scene starts, 0 to 100000 (the graphics preset's maxCrowdAgents lowers it on a weaker device). 0 = none: add them with `crowd.spawn`. Changing it while the game runs removes the agents and spawns the new number. Range 0..100000. |
+| `spawnArea` | json | `{}` | Object {"min": [x, y, z], "max": [x, y, z]} in world metres: the box the first `count` agents appear in (a random place of it for each, from the seed). The agents walk on the plane y = min y of the box. Empty = x and z within 5 m of the entity, at its height. |
+| `goal` | vec3 | `[0.0,0.0,0.0]` | World position [x, y, z] the agents walk to when `goals` is empty. |
+| `goals` | json | `[]` | Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it appeared (by its index), so a crowd can split over several exits. Empty = every agent walks to `goal`. |
+| `bounds` | json | `{}` | Object {"min": [x, y, z], "max": [x, y, z]} in world metres: the area of the navigation grid the agents steer on. Static boxes, spheres and capsules inside it (no RigidBody3D, or a Static one) that stand higher than 0.3 m above the walking plane and start lower than 2 m above it block the agents. Agents never leave it. Empty = the spawn area grown by 20 m on x and z. |
+| `cellSize` | float | `0.5` | Metres a cell of the navigation grid is wide. Smaller cells follow walls more closely and cost more memory (the grid is capped at 1048576 cells: a larger area gets wider cells and one warning). Range 0.05..100.0. |
+| `speed` | float | `1.4` | Walking speed in metres per second: the speed of the `walk` clip. Range 0.0..100.0. |
+| `maxSpeed` | float | `3.0` | The fastest an agent goes, in metres per second (the speed of the `run` clip). Not below `speed`. Range 0.0..100.0. |
+| `radius` | float | `0.3` | The space an agent takes, in metres: other agents keep this far apart. Range 0.01..10.0. |
+| `avoidance` | float | `0.5` | 0 to 1: how strongly an agent steers around the others. 0 = it walks through them, 1 = it gives way as early and as much as it can. Range 0.0..1.0. |
+| `neighbourRadius` | float | `3.0` | Metres around an agent in which it looks for others to avoid. Larger sees them earlier and costs more. Range 0.1..100.0. |
+| `maxNeighbours` | int | `8` | The most other agents an agent considers (the nearest ones, ties by index). Lower is faster. Range 1..64. |
+| `seed` | int | `0` | 0 to 2147483647 (read as an unsigned 32-bit number): mixed with world.rng() to give each agent its own animation phase and tint. The same seed in the same scene gives the same crowd. Range 0..2147483648. |
+| `tint` | float | `0.0` | 0 to 1: how much the colour of each agent differs from the model's (a different tint per agent, with no extra draw call). 0 = every agent has the model's colour. Range 0.0..1.0. |
+
+### MotionMatcher
+
+Since 0.70.0.
+
+Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a cross-fade). The matcher poses the Animator itself: the Animator's own clip does not play. The character's movement and turn go to the entity through `Animator.rootMotion` (planar or full; off = the entity is moved by something else and the matcher only poses the bones). With a CharacterController3D or a body on the entity the usual setup is `followController` on and `Animator.rootMotion` off.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `database` | asset (any) | `""` | Project-relative path of the *.motiondb.json that `anim3d.motion_db` writes next to the clips. Empty = nothing plays (said once in the log). A database whose clips do not load, or that was written again, is read again at the next search. |
+| `weights` | json | `{}` | Object {"trajectory": w, "feet": w, "hips": w} with numbers 0 or more: how much each part of the cost counts (the future path, the feet, the hip speed). A missing key = 1; a key that is not one of the three, or a value that is not a number, is said once in the log and counts 1. |
+| `searchInterval` | float | `0.1` | Seconds between two searches of the database (0.016 to 1; the matcher also searches at once when the frame playing no longer goes where the character wants, or when its clip ends). Shorter reacts faster and costs more. Range 0.016..1.0. |
+| `blendTime` | float | `0.2` | Seconds a jump to another frame takes to blend in: the difference between the old pose and the new one is kept per bone and fades out along a quintic curve, with no speed carried over. 0 = at once. Range 0.0..1.0. |
+| `footLock` | bool | `true` | true = a foot that is planted in the clip stays where it touched down, in world space, until the clip lifts it, so it does not slide when the entity moves differently from the clip. The matcher solves the leg with the IK3D two-bone solver (no IK3D component needed) and fades the pin out over 0.15 s. A foot is planted while the playing clip lists a contact for its bone (the generated gaits do); a clip with no contacts never pins. Needs a rig with the humanoid leg roles (thigh, shin, foot). |
+| `followController` | bool | `true` | true = `desiredVelocity` (metres per second, y 0) and `desiredFacing` are read every step from the CharacterController3D of the entity, else from its dynamic RigidBody3D, else from how far the entity moved, and written back to the two fields (the facing is the direction of travel when it moves faster than 0.1 m/s, else the entity's own). false = a script sets them. |
+| `desiredVelocity` | vec3 | `[0.0,0.0,0.0]` | Where the character wants to go, metres per second in world space [x, y, z] (y is ignored). Written by a script, or by the matcher when `followController` is on. |
+| `desiredFacing` | float | `0.0` | The yaw the character wants to look at, in radians about +Y (0 looks along +Z). Written by a script, or by the matcher when `followController` is on. |
+| `mirror` | bool | `true` | true = the mirrored entries of the database may be chosen (a left turn from a right turn). false = only the clips as they were made. The mirrored pose is the pose with the left and right bones swapped (names ending in _l / _r). |
 
 ### MorphWeights
 
@@ -3355,7 +3404,7 @@ Describe a 3D bone clip (duration, tracks, events, contacts, how it was generate
 
 Capabilities: read
 
-Reads the clip with the loader's own rules, so a file the game could not play comes back as an error with the JSON pointer of each problem. The result gives the length, whether it loops, the ground speed, the tracks (bone, channel, key count, first and last time), the events and the contacts (stretches where a foot is on the ground), and, for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones the rig does not have (with 'did you mean'). Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb"}
+Reads the clip with the loader's own rules, so a file the game could not play comes back as an error with the JSON pointer of each problem. The result gives the length, whether it loops, the ground speed, the tracks (bone, channel, key count, first and last time), the events and the contacts (stretches where a foot is on the ground), and, for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones the rig does not have (with 'did you mean'). `rootMotion` (when the clip moves its root bone, `root`, `hips` or `pelvis`) gives how far the root travels from the start to the end of the clip in meters (`displacement` x, y, z) and the mean speed on the ground in m/s: what an Animator with rootMotion moves its entity by. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3380,6 +3429,60 @@ Samples the clip at `time`, mirrors the pose across the character's mid plane an
 | `to` | number | no | Where to key the mirrored pose (default: `time`). |
 | `from` | string ["swap","left","right"] | no | swap (default), left or right: which side's pose is copied. |
 | `interp` | string | no | Interpolation of the new keys (default: what an existing key has, else linear). |
+
+### `anim3d.motion_db` (modifies state)
+
+Since 0.70.0.
+
+Build the motion database of a set of 3D clips (one row of 27 features per frame, mirrored copies too) and list the speeds and turns it has no clip for.
+
+Capabilities: read, writeProject
+
+Samples every clip at `fps` (30) and writes `*.motiondb.json` (format factoria.motiondb/1): for each frame the character's future path at 0.2, 0.4 and 0.6 s, the feet (position and velocity) and the hip velocity, all in the root's own space, plus `scale`, the spread of every dimension. `mirror` (default true) adds every frame mirrored left to right. Result: `rows`, `clips`, and `holes`: the standard speeds and in-place turns with no rows, each with the ready `generate` arguments for anim3d.generate. Refuses to replace a file unless `overwrite`. Deterministic. Details and example: docs/animation/ANIMATION_3D_MOTION.md, "Motion database".
+
+A clip that stays in place but names a groundSpeed (every generated walk and run) travels at that speed; a clip whose root moves keeps its own motion. Mirroring assumes a symmetric rig, as rig.bake makes. Every row is tagged with the clip's generator kind, its file name, loop or once, and `tags`. Each clip's content hash is recorded, so anim3d.motion_db_info and project.validate say when a clip changed after the database was built. Holes: speeds 0, 1.4, 3 and 5 m/s, in-place turns of +-45, +-90 and +-180 deg, plus start and stop transitions, which no generator makes (`note` says what to do). The recipe is recorded, so assets.regenerate makes it again. Example: {"clips":["anim/hero_walk.anim.json","anim/hero_run.anim.json"],"rig":"assets/models/hero.rig.glb"} The result carries `undo`: {command: "anim3d.restore", args} puts the previous database file back (or deletes a file this call created), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `clips` | array | yes | The 3D clips the database is made from, each once. |
+| `rig` | string | yes | The baked rig the clips were made for: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `out` | string | no | Where to write the database (ending in .motiondb.json; default anim/<rig name>.motiondb.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `mirror` | boolean | no | Add every frame mirrored left to right too (default true). |
+| `tags` | array | no | Tags added to every row (the matcher can filter by tag). |
+| `fps` | number | no | Rows per second of clip (default 30, the rate the format is made for). |
+| `overwrite` | boolean | no | Replace the database at `out` if it exists. |
+
+### `anim3d.motion_db_info`
+
+Since 0.70.0.
+
+List the motion databases of the project, or one's clips, holes and whether a clip changed since it was built.
+
+Capabilities: read
+
+Without `path`: the *.motiondb.json files. With it: the rig, the rate, the rows, each clip with its `state` (current, changed, missing or unreadable: the content hash recorded at build time against the clip file now; `stale` is true when any is not current), `scale` and the `holes` as anim3d.motion_db reports them. Nothing is written. Example: {"path":"anim/hero.motiondb.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | The motion database (ending in .motiondb.json), project-relative; omit it to list them. Path the command reads. |
+
+## scene
+
+### `anim3d.motion_debug`
+
+Since 0.70.0.
+
+What a MotionMatcher is doing: the wanted and matched paths, the clip and frame, the cost, the last jumps.
+
+Capabilities: read
+
+Describes the MotionMatcher of `entity` in the running world (a scene that has not stepped yet answers `ready: false` with a hint). Result: {entity, position, database, footLock, ready, steps, searches, jumps, rowsVisited, cost: {trajectory, feet, hips, total}, rows, playing: {row, clip, clipIndex, frame, time, duration, mirrored, tags}, desired: {velocity, facing, trajectory: [{t, local: [x, z], world: [x, y, z], facing}]}, matched: {trajectory: [...]}, recentJumps: [{step, from, fromClip, to, toClip, cost, stayCost}], feet: [{foot, contact, pinned, weight, target}]} (numbers rounded to 4 decimals; facing in degrees). `desired` is the path the matcher asks the database for (0.2, 0.4 and 0.6 s ahead, in metres and world space); `matched` is the path of the row now playing, in the entity's heading; `cost` is the last search's weighted cost of the row it chose; `recentJumps` lists the last eight changes of row, oldest first, with what staying on the old row would have cost. `error` or `hint` say why `ready` is false. Example: anim3d.motion_debug {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a MotionMatcher component. |
+
+## anim
 
 ### `anim3d.move_keys` (modifies state)
 
@@ -3509,12 +3612,12 @@ Put a 3D clip file back to a whole document, or delete it: the undo and redo of 
 
 Capabilities: read, writeProject
 
-Every writing anim3d.* command returns `undo` = {command: "anim3d.restore", args: {path, clip, provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, when `clip` is null, deletes the file and its record in assets.json (the undo of a command that created it). `provenance` is the record the clip had in assets.json (the recipe included): restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is ignored (the record is removed with the file); without it a restore keeps the record the usual way. The manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: {"path":"anim/hero_walk.anim.json","clip":null}
+Every writing anim3d.* command returns `undo` = {command: "anim3d.restore", args: {path, clip, provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, when `clip` is null, deletes the file and its record in assets.json (the undo of a command that created it). `provenance` is the record the clip had in assets.json (the recipe included): restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is ignored (the record is removed with the file); without it a restore keeps the record the usual way. The manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: {"path":"anim/hero_walk.anim.json","clip":null} A path ending in .motiondb.json puts back a motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `clip` | any | yes | The whole clip document to write, or null to delete the file. |
+| `path` | string | yes | The 3D clip file (ending in .anim.json) or the motion database (ending in .motiondb.json), project-relative. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `clip` | any | yes | The whole clip (or motion database) document to write, or null to delete the file. |
 | `provenance` | any | no | The assets.json provenance record to put back as it is (null removes it); the undo of a call returns it. |
 
 ### `anim3d.retarget` (modifies state)
@@ -5361,6 +5464,91 @@ At most 1048576 elements in one call. Errors: `unavailable` without compute (see
 | `first` | integer | no | Index of the first element to overwrite. Default 0. |
 | `elements` | array | yes | {field: value} objects, one per element. |
 
+### `crowd.budget`
+
+Since 0.70.0.
+
+What the crowds of a scene cost on each graphics preset: agents per tier, baked texels, draw calls, palette texels, with the fixes.
+
+Capabilities: read
+
+Reads the `scene` (a project scene file; default the open world) and, for each graphics preset (`preset`; default all four), works out how many agents of every Crowd stand in the three tiers (full: their own pose; baked: a baked clip; impostor: an animated card, or still baked when the Crowd has no `impostor`) and what that costs. The agents are taken to be spread evenly over the spawnArea and seen from `viewer` (default: the main camera). Nothing is baked, drawn or changed. Returns {ok, source, viewer, crowds, presets: [{preset, limits, agents, bakedTexels, bakedTexelsBudget, drawCalls, paletteTexelsPerFrame, paletteTexelsCap, findings, ok}], findings, notes}; a finding is {kind, preset, crowd, message, hint, fix} and `fix` is a scene.set_component call or null. Example: crowd.budget {"preset":"low"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md, "Crowds and animation rates".
+
+The tiers: full up to animationFullRateDistance metres from the viewer, baked up to animatedImpostorDistance, impostor beyond. The viewer is the position of the active primary Camera with the lowest depth; with no camera, the middle of the first crowd's area (and a note says so). `crowds` lists {id, model, count, bones, paletteTexels, clips: [{name, frames, texels}], impostor}; `limits` the five QualityLimits of the preset; `agents` {requested, drawn, full, baked, impostor}. `drawCalls` counts one instanced call per tier and clip for each crowd and per atlas (the cards of a crowd share one), and every mesh part of the model is one more call of each. `paletteTexelsPerFrame` is at most what one camera's frame uploads: 3 texels per joint for every full agent plus every distinct baked frame used (the agents of a crowd's baked clips share frames); `paletteTexelsCap` is what the palette image of a camera holds (palettes past it are drawn in bind pose). `bakedTexels` is the RGBA32F texels the baked clips of the preset keep (16 bytes each) against `bakedTexelsBudget`. `findings` are what is over a preset's budget; `fix` is non-null only when one edit of a single crowd of the open world helps (the distances and caps are the preset's: the hint says what to change). Clips are baked at 30 samples a second (a clip of 2 s has 60 frames). A model or clip that cannot be read is a finding of kind "model" or "clip" with the reason. The agents the preset's maxCrowdAgents drops are the farthest ones, and a crowd with no agent in a tier costs nothing in it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | no | Project scene file to measure, e.g. "scenes/town.scene.json". Default: the open world. Path the command reads. |
+| `preset` | string ["low","medium","high","ultra"] | no | One graphics preset. Default: all four. |
+| `viewer` | array | no | [x, y, z] metres the distances are measured from. Default: the main camera. |
+
+## scene
+
+### `crowd.clear` (modifies state)
+
+Since 0.70.0.
+
+Remove every agent of a Crowd.
+
+Capabilities: read, state
+
+Removes all the agents of the Crowd of `entity`. It does not spawn its `count` again (change `count` or call crowd.spawn for that). Result: {entity, removed}. Example: crowd.clear {"entity": "plaza"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+
+### `crowd.info`
+
+Since 0.70.0.
+
+What a Crowd is doing: agents, how they are drawn, speed, stuck ones, the grid.
+
+Capabilities: read
+
+Describes the Crowd of `entity`. Result: {agents, full, baked, impostor, culled, meanSpeed, stuck, goals, running, started, grid: {columns, rows, cellSize, blocked}}. `full`, `baked`, `impostor` and `culled` count the agents of each draw tier of the last step (docs/NAVIGATION.md, "Crowds"); `meanSpeed` is in m/s; `stuck` counts the agents that want to move and have not for two seconds; `grid` is the navigation grid built from the static colliders (zeros before the first step). Example: crowd.info {"entity": "plaza"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+
+### `crowd.set_goal` (modifies state)
+
+Since 0.70.0.
+
+Send a Crowd somewhere else: one goal point or several.
+
+Capabilities: read, state
+
+Sets where the agents of the Crowd of `entity` walk: `goal` [x, y, z] (only x and z count) or `goals`, a list of points (at most 32 count): each agent walks to the one its index picks. It writes the Crowd's `goal` and `goals` fields, so the scene saves them. Give exactly one of `goal` and `goals`. `run` true makes the agents run at the Crowd's maxSpeed (an alarm), false walks again; leave it out to keep how they move. Result: {entity, goals, run}. Example: crowd.set_goal {"entity": "plaza", "goal": [12, 0, -4], "run": true}
+
+A goal outside the Crowd's `bounds` is the nearest cell of the grid. Agents that already stand at their goal walk again when the goals change. A goal the agents cannot reach (walled in) leaves them where they are.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+| `goal` | array | no | One point [x, y, z] in world metres. |
+| `goals` | array | no | Several points [[x, y, z], ...]: each agent walks to one. |
+| `run` | boolean | no | true: run at maxSpeed; false: walk at speed. Default: unchanged. |
+
+### `crowd.spawn` (modifies state)
+
+Since 0.70.0.
+
+Add agents to a Crowd, inside its spawn area or a box you give.
+
+Capabilities: read, state
+
+Adds `count` agents (default 1) to the Crowd of `entity`, at random places of its `spawnArea` (or of `area`, a box {"min": [x, y, z], "max": [x, y, z]}; only x and z count, they walk on the plane of the spawn area). A Crowd that has not started yet spawns its own `count` first. The Crowd keeps at most 100000 agents, fewer on a graphics preset with a lower maxCrowdAgents: the rest are not spawned and the result says so. Result: {entity, spawned, total, capped, cap}. Example: crowd.spawn {"entity": "plaza", "count": 50}
+
+The agents are not entities: they do not appear in scene.list, and a saved scene keeps only the Crowd component (the agents spawn again, from its `count`, when the scene is loaded). Each new agent's place, phase, speed and tint come from the world's random generator and the Crowd's `seed`, so the same calls on the same frames give the same agents. A place that is blocked by a static collider is drawn again up to 8 times; when the eighth is blocked too, the agent stays there and walks out of it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+| `count` | integer | no | How many agents to add. Default 1. |
+| `area` | object | no | Box {"min": [x, y, z], "max": [x, y, z]} in world metres where the new agents appear; default: the Crowd's spawnArea. |
+
 ## crypto
 
 ### `crypto.keygen` (modifies state)
@@ -6943,7 +7131,7 @@ Capabilities: read
 
 Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
 
-lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
+lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
 ### `game.resume` (modifies state)
 
@@ -8953,15 +9141,18 @@ Capabilities: read, state, writeProject
 
 Draws `model` (a .glb or .gltf, or a .model.json: its baked .glb) from views x views directions with a CPU rasterizer (orthographic, no GPU) and writes, next to the model, `<name>.impostor.json` (the atlas data), `<name>.impostor.png` (colour with alpha) and `<name>.impostor.normal.png` (model-space normals, so the quad is lit like the model). `resolution` is the side of the whole atlas in pixels (default 1024, at most 4096). Then set MeshRenderer.impostor and impostorDistance: the renderer draws the card from there on (docs/BIG_WORLDS_LOD.md, "Impostors"). Example: model.bake_impostor {"model":"assets/models/tree.glb","views":8,"mode":"hemiOctahedral"}.
 
-Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). `cutBudget` (default 8, 0 or 4 to 32) writes, for every frame, the convex polygon of its visible pixels (alpha >= 0.5) with at most that many vertices; the renderer then draws every card as one polygon around the model's silhouettes instead of a whole quad, so it shades fewer transparent pixels (the picture is the same; a card seen with roll, mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws the quad). 0 writes none. Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, cutBudget, radius, triangles, applied?, warnings?}.
+Frames cover a sphere around the model, so one frame size fits every direction. `mode` octahedral (default) covers every direction; hemiOctahedral only the upper half (y >= 0), with twice the angular resolution: for trees, rocks and buildings that are seen from above. Each frame gets resolution / views pixels, at least 8. Same model and arguments give the same files on one build (the bytes can differ between platforms and compilers). `cutBudget` (default 8, 0 or 4 to 32) writes, for every frame, the convex polygon of its visible pixels (alpha >= 0.5) with at most that many vertices; the renderer then draws every card as one polygon around the model's silhouettes instead of a whole quad, so it shades fewer transparent pixels (the picture is the same; a card seen with roll, mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws the quad). 0 writes none. `clip` bakes an ANIMATED atlas of a skinned model (one whose every part follows its skeleton, as rig.bake writes): a clip name of the model, or the path of a 3D bone clip file ("anim/walk.anim.json"). `frames` (2 to 64, default 12) moments of the clip are drawn, evenly spread over its length, each as a sheet of views x views frames, the sheets laid out in a grid (the file records clip, frames, fps and loop). For an animated atlas `resolution` is the side of ONE sheet (default 512), the picture is as wide as the sheets are in a row, and it must stay within 4096 on each side and 8 million pixels: a bake that would not fit is refused before any drawing, with the resolution that fits. An animated atlas has no silhouette polygons (`cutBudget` must be 0 or left out). MeshRenderer.impostor then plays the clip: from the entity's Animator time if it has a clip, else from the engine clock. Transparent materials are cut out at alpha 0.5. A model of more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. `apply` also sets MeshRenderer.impostor of the entities of the loaded scene that draw the model, the .glb or the .model.json given (one scene.get_entity per MeshRenderer of the scene, one scene.set_component per entity; the scene file is not saved: set the field in the scene to keep it). The editor's undo reverts those scene changes but never the three files written (delete them, or bake again). A long bake reports its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, albedo, normal, mode, views, frameSize, resolution, cutBudget, radius, triangles, clip?, frames?, fps?, loop?, atlasWidth?, atlasHeight?, applied?, warnings?}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `model` | string | yes | The model to bake: a project-relative .glb or .gltf, or the .model.json whose .glb it is. Path the command reads. |
 | `views` | integer | no | Frames per side of the atlas: views x views directions. Default 8. |
-| `resolution` | integer | no | Pixels of the whole atlas side; one frame is resolution / views (at least 8). Default 1024. |
+| `resolution` | integer | no | Pixels of the whole atlas side (default 1024); one frame is resolution / views (at least 8). With `clip`: the side of one sheet (default 512). |
 | `mode` | string ["octahedral","hemiOctahedral"] | no | octahedral: every direction. hemiOctahedral: only from above (y >= 0), twice the resolution. Default "octahedral". |
-| `cutBudget` | integer | no | Vertices of the polygon each frame's silhouette is cut to (0 = none, the card is a whole quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer transparent pixels shaded, the same picture. Default 8. |
+| `cutBudget` | integer | no | Vertices of the polygon each frame's silhouette is cut to (default 8; 0 = none, the card is a whole quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer transparent pixels shaded, the same picture. |
+| `clip` | string | no | Bake an animated atlas of this clip: a clip name of the model, or the project-relative path of a 3D bone clip (.anim.json). The model must be fully skinned. Leave out for a still atlas. |
+| `frames` | integer | no | With `clip` (default 12): how many moments of the clip are baked (a sheet each); a looping clip spreads them over its whole length, one that plays once reaches its end on the last. |
+| `loop` | boolean | no | Only with `clip` (without it the call is refused): whether the animation loops (the last frame leads into the first). Default: the clip's own setting. |
 | `apply` | boolean | no | Set MeshRenderer.impostor of the loaded scene's entities that draw the model (not saved). Default false. |
 | `overwrite` | boolean | no | Replace files at the output paths that no earlier bake of this command wrote. Default false. |
 
@@ -21811,6 +22002,16 @@ declare module "factoria" {
      */
     playing: boolean;
     /**
+     * 3D clips with `rootMotion` on: what the last fixed step took from the clip's root bone, [x, y, z] in the entity's own frame (model units, before its scale); [0, 0, 0] when it took nothing (a seek, a pause, `rootMotion` off).
+     * @since 0.70.0
+     */
+    readonly rootDelta: Vec3;
+    /**
+     * 3D clips with `rootMotion` on: the turn the last fixed step took from the clip's root bone, in degrees around the vertical axis (0 when it took nothing).
+     * @since 0.70.0
+     */
+    readonly rootYawDelta: number;
+    /**
      * The Animator component view (model, params, states, transitions, events...).
      * @since 0.2.0
      */
@@ -25439,6 +25640,11 @@ declare module "factoria" {
      */
     playing: boolean;
     /**
+     * true = a character far from the camera or out of its view rebuilds its pose less often: every step up to the graphics preset's animationFullRateDistance, every 2nd step up to animationBakedDistance, every 4th beyond it, and not at all while it is outside the view. The clip time, the events and the state machine always run every step, so what the game sees (events, state, time) is the same with it on or off; only the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics preset (graphics.preset); without them nothing is skipped. Caveats: the rate follows the first rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a character out of its view is not rebuilt at all). The cone also depends on the size of the game target (the window): which characters are rebuilt can change when the window is resized. Leave this off for a character those must see exact.
+     * @since 0.70.0
+     */
+    rateByDistance: boolean;
+    /**
      * Cross-fade seconds used when `clip` is changed by assignment (play() takes its own).
      * @since 0.2.0
      */
@@ -25474,6 +25680,16 @@ declare module "factoria" {
      */
     state: string;
     /**
+     * What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off (default): nothing, the clip plays in place or the root moves the mesh away from the entity. planar: the root's x, z movement and its turn around Y move and turn the entity, and the visible pose keeps the root where the clip starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes to the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the Transform (docs/animation/ANIMATION_3D_MOTION.md, "Root motion"). Read the last step in rootDelta and rootYawDelta.
+     * @since 0.70.0
+     */
+    rootMotion: "off" | "planar" | "full";
+    /**
+     * Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the hips of every rig.bake rig), else a bone called hips or pelvis, else the first joint of the skin. An unknown name is logged once and no root motion happens.
+     * @since 0.70.0
+     */
+    rootBone: string;
+    /**
      * Runtime state: seconds into the current clip. Assigning it seeks (no events fire).
      * @since 0.2.0
      */
@@ -25483,6 +25699,17 @@ declare module "factoria" {
      * @since 0.2.0
      */
     values: any;
+    /**
+     * Runtime state, read only, overwritten every step: the movement root motion took from the clip in the last fixed step, in the entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the entity's scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek.
+     * @since 0.70.0
+     */
+    get rootDelta(): Vec3;
+    set rootDelta(value: Vec3Like);
+    /**
+     * Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in the last fixed step, degrees (positive turns the forward axis towards +X).
+     * @since 0.70.0
+     */
+    rootYawDelta: number;
   }
   /**
    * Makes a face speak: it turns the visemes (mouth shapes: sil PP FF TH DD kk CH SS nn RR aa E I O U) of a voice into the mouth of the entity. `visemes` is a *.visemes.json made by audio.visemes (or by hand); the shapes cross-fade as a person's mouth does (at most three at once) and are written every fixed step, after the Animator and before the Puppet2D, to the first target the entity has: the morph targets of its MorphWeights (viseme_aa... when the face has them, else the jawOpen, mouthRound, smile... channels), the mouth parameters of its Puppet2D (mouthOpen, mouthSmile, mouthRound), or the frame of its SpriteAnimator (`frames`). With `source` naming an entity that has an AudioSource, playing that sound starts the track; `time` then follows the engine clock since it started, so the same run always gives the same mouth. `mode` live reads the voice that is playing instead (a sound with no track; presentation only, it can differ between runs). Write `playing` to start or stop it from a script. Face on the same entity keeps the rest of the face (eyes, brows, mood) away from the mouth while a voice speaks. docs/animation/ANIMATION_FACES.md.
@@ -25692,6 +25919,154 @@ declare module "factoria" {
      * @since 0.16.0
      */
     readonly status: any;
+  }
+  /**
+   * A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). This is the configuration only: the agents are runtime data (not entities, not bodies, not saved with the scene: a loaded scene spawns them again from `count`). `count` agents appear inside `spawnArea` when the scene starts; `crowd.spawn`, `crowd.clear`, `crowd.set_goal` and `crowd.info` (a script calls them with fa.call) change and read them later. They walk the flow field of a navigation grid built from the static colliders inside `bounds` and steer around each other. Each agent picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance as a real skinned character, a frame of a baked clip or a card of the animated impostor.
+   * 
+   * Category: 3D
+   * @since 0.70.0
+   */
+  export interface CrowdComponent {
+    /**
+     * Project-relative path of the skinned model (.glb/.gltf) every agent shows. Empty = nothing is drawn. (asset path: mesh)
+     * @since 0.70.0
+     */
+    model: string;
+    /**
+     * Object {"idle": ..., "walk": ..., "run": ...}: for each, a clip name of the model or the path of a 3D clip file (*.anim3d.json). A missing key = that clip is not used (an agent that is slower than that gait plays the next one it has). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.70.0
+     */
+    clips: any;
+    /**
+     * Project-relative path of an animated impostor atlas (`model.bake_impostor` with a clip) that the agents beyond the animated-impostor distance of the graphics preset show. Empty = none: far agents keep the baked animation. (asset path: any)
+     * @since 0.70.0
+     */
+    impostor: string;
+    /**
+     * How many agents appear when the scene starts, 0 to 100000 (the graphics preset's maxCrowdAgents lowers it on a weaker device). 0 = none: add them with `crowd.spawn`. Changing it while the game runs removes the agents and spawns the new number.
+     * @since 0.70.0
+     */
+    count: number;
+    /**
+     * Object {"min": [x, y, z], "max": [x, y, z]} in world metres: the box the first `count` agents appear in (a random place of it for each, from the seed). The agents walk on the plane y = min y of the box. Empty = x and z within 5 m of the entity, at its height. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.70.0
+     */
+    spawnArea: any;
+    /**
+     * World position [x, y, z] the agents walk to when `goals` is empty.
+     * @since 0.70.0
+     */
+    get goal(): Vec3;
+    set goal(value: Vec3Like);
+    /**
+     * Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it appeared (by its index), so a crowd can split over several exits. Empty = every agent walks to `goal`. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.70.0
+     */
+    goals: any;
+    /**
+     * Object {"min": [x, y, z], "max": [x, y, z]} in world metres: the area of the navigation grid the agents steer on. Static boxes, spheres and capsules inside it (no RigidBody3D, or a Static one) that stand higher than 0.3 m above the walking plane and start lower than 2 m above it block the agents. Agents never leave it. Empty = the spawn area grown by 20 m on x and z. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.70.0
+     */
+    bounds: any;
+    /**
+     * Metres a cell of the navigation grid is wide. Smaller cells follow walls more closely and cost more memory (the grid is capped at 1048576 cells: a larger area gets wider cells and one warning).
+     * @since 0.70.0
+     */
+    cellSize: number;
+    /**
+     * Walking speed in metres per second: the speed of the `walk` clip.
+     * @since 0.70.0
+     */
+    speed: number;
+    /**
+     * The fastest an agent goes, in metres per second (the speed of the `run` clip). Not below `speed`.
+     * @since 0.70.0
+     */
+    maxSpeed: number;
+    /**
+     * The space an agent takes, in metres: other agents keep this far apart.
+     * @since 0.70.0
+     */
+    radius: number;
+    /**
+     * 0 to 1: how strongly an agent steers around the others. 0 = it walks through them, 1 = it gives way as early and as much as it can.
+     * @since 0.70.0
+     */
+    avoidance: number;
+    /**
+     * Metres around an agent in which it looks for others to avoid. Larger sees them earlier and costs more.
+     * @since 0.70.0
+     */
+    neighbourRadius: number;
+    /**
+     * The most other agents an agent considers (the nearest ones, ties by index). Lower is faster.
+     * @since 0.70.0
+     */
+    maxNeighbours: number;
+    /**
+     * 0 to 2147483647 (read as an unsigned 32-bit number): mixed with world.rng() to give each agent its own animation phase and tint. The same seed in the same scene gives the same crowd.
+     * @since 0.70.0
+     */
+    seed: number;
+    /**
+     * 0 to 1: how much the colour of each agent differs from the model's (a different tint per agent, with no extra draw call). 0 = every agent has the model's colour.
+     * @since 0.70.0
+     */
+    tint: number;
+  }
+  /**
+   * Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a cross-fade). The matcher poses the Animator itself: the Animator's own clip does not play. The character's movement and turn go to the entity through `Animator.rootMotion` (planar or full; off = the entity is moved by something else and the matcher only poses the bones). With a CharacterController3D or a body on the entity the usual setup is `followController` on and `Animator.rootMotion` off.
+   * 
+   * Category: 3D
+   * @since 0.70.0
+   */
+  export interface MotionMatcherComponent {
+    /**
+     * Project-relative path of the *.motiondb.json that `anim3d.motion_db` writes next to the clips. Empty = nothing plays (said once in the log). A database whose clips do not load, or that was written again, is read again at the next search. (asset path: any)
+     * @since 0.70.0
+     */
+    database: string;
+    /**
+     * Object {"trajectory": w, "feet": w, "hips": w} with numbers 0 or more: how much each part of the cost counts (the future path, the feet, the hip speed). A missing key = 1; a key that is not one of the three, or a value that is not a number, is said once in the log and counts 1. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.70.0
+     */
+    weights: any;
+    /**
+     * Seconds between two searches of the database (0.016 to 1; the matcher also searches at once when the frame playing no longer goes where the character wants, or when its clip ends). Shorter reacts faster and costs more.
+     * @since 0.70.0
+     */
+    searchInterval: number;
+    /**
+     * Seconds a jump to another frame takes to blend in: the difference between the old pose and the new one is kept per bone and fades out along a quintic curve, with no speed carried over. 0 = at once.
+     * @since 0.70.0
+     */
+    blendTime: number;
+    /**
+     * true = a foot that is planted in the clip stays where it touched down, in world space, until the clip lifts it, so it does not slide when the entity moves differently from the clip. The matcher solves the leg with the IK3D two-bone solver (no IK3D component needed) and fades the pin out over 0.15 s. A foot is planted while the playing clip lists a contact for its bone (the generated gaits do); a clip with no contacts never pins. Needs a rig with the humanoid leg roles (thigh, shin, foot).
+     * @since 0.70.0
+     */
+    footLock: boolean;
+    /**
+     * true = `desiredVelocity` (metres per second, y 0) and `desiredFacing` are read every step from the CharacterController3D of the entity, else from its dynamic RigidBody3D, else from how far the entity moved, and written back to the two fields (the facing is the direction of travel when it moves faster than 0.1 m/s, else the entity's own). false = a script sets them.
+     * @since 0.70.0
+     */
+    followController: boolean;
+    /**
+     * Where the character wants to go, metres per second in world space [x, y, z] (y is ignored). Written by a script, or by the matcher when `followController` is on.
+     * @since 0.70.0
+     */
+    get desiredVelocity(): Vec3;
+    set desiredVelocity(value: Vec3Like);
+    /**
+     * The yaw the character wants to look at, in radians about +Y (0 looks along +Z). Written by a script, or by the matcher when `followController` is on.
+     * @since 0.70.0
+     */
+    desiredFacing: number;
+    /**
+     * true = the mirrored entries of the database may be chosen (a left turn from a right turn). false = only the clips as they were made. The mirrored pose is the pose with the left and right bones swapped (names ending in _l / _r).
+     * @since 0.70.0
+     */
+    mirror: boolean;
   }
   /**
    * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). Empty `names` = the model's own order of targets.
@@ -31842,6 +32217,8 @@ declare module "factoria" {
     LipSync: LipSyncComponent;
     Face: FaceComponent;
     IK3D: IK3DComponent;
+    Crowd: CrowdComponent;
+    MotionMatcher: MotionMatcherComponent;
     MorphWeights: MorphWeightsComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
@@ -31933,10 +32310,12 @@ declare module "factoria" {
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
     LightProbeGroup: { size?: Vec3Like; spacing?: number; offset?: Vec3Like; grid?: boolean; points?: any; showGizmo?: boolean };
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
-    Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; time?: number; values?: any };
+    Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; rateByDistance?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; rootMotion?: "off" | "planar" | "full"; rootBone?: string; time?: number; values?: any; rootDelta?: Vec3Like; rootYawDelta?: number };
     LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
     Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
+    MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
@@ -32620,10 +32999,10 @@ declare module "factoria:test" {
      */
     setDevice(overrides: { formFactor?: "desktop" | "phone" | "tablet"; gpuBackend?: string; memoryGB?: number; tier?: "low" | "medium" | "high"; steamDeck?: boolean; handheld?: boolean }): void;
     /**
-     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
+     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0
