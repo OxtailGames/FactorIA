@@ -86,7 +86,8 @@ GenClip generate(const std::string& name, const char* kind, const char* params =
 
 struct Project {
     stdfs::path dir;
-    explicit Project(const std::string& scene) {
+    // `custom` replaces the generated idle, walk, run and turn clips (the database is made from them, in this order).
+    explicit Project(const std::string& scene, std::vector<GenClip> custom = {}) {
         dir = fs::make_temp_dir("fa_motion_match").value();
         stdfs::create_directories(dir / "assets");
         REQUIRE(fs::write_text(
@@ -97,8 +98,10 @@ struct Project {
         REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(), scene).ok());
         REQUIRE(fs::write_bytes((dir / "assets/rig.glb").generic_string(), person()->glb.data(), person()->glb.size())
                     .ok());
-        std::vector<GenClip> clips{generate("idle", "idle"), generate("walk", "walk"), generate("run", "run"),
-                                   generate("turn", "turn", R"({"angle":90,"duration":1})")};
+        std::vector<GenClip> clips = std::move(custom);
+        if (clips.empty())
+            clips = {generate("idle", "idle"), generate("walk", "walk"), generate("run", "run"),
+                     generate("turn", "turn", R"({"angle":90,"duration":1})")};
         std::vector<MotionDbSource> sources;
         for (const GenClip& c : clips) {
             const std::string path = "assets/" + c.name + ".anim.json";
@@ -273,4 +276,203 @@ TEST_CASE("motion matcher: a database that does not exist is said once and the s
         run(scene(R"("followController":false)", "assets/missing.motiondb.json"), 30, [](int, MotionMatcher&) {});
     CHECK(t.entries.back() == -1);
     CHECK(t.jumps == 0);
+}
+
+namespace {
+
+// The world position of a bone of the hero as the pose of its Animator has it this step.
+Vec3 bone_world(Engine& e, Entity h, int node) {
+    const Animator* a = e.world().get<Animator>(h);
+    const PoseFrame frame = pose_frame(*person()->sk, a->rt.pose);
+    return e.world().world_matrix(h).transform_point(frame.pos[std::size_t(node)]);
+}
+
+// The most a foot slides over a stretch of steps where it is on the ground (below `ground` metres): the distance from where the
+// stretch began, over every stretch of at least `minSteps` steps, in metres along the ground.
+struct Slide {
+    float worst = 0.0f;
+    int stretches = 0;
+    float low = 0.0f, high = 0.0f;  // the lowest and highest a foot reached
+    std::uint32_t jumps = 0;
+};
+
+Slide foot_slide(bool footLock, float drift) {
+    const std::string matcher = std::string(R"("followController":false,"footLock":)") + (footLock ? "true" : "false");
+    Project p(scene(matcher.c_str()));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    const int feet[2] = {person()->rig.find_role("foot", 0, "l"), person()->rig.find_role("foot", 0, "r")};
+    REQUIRE(feet[0] >= 0);
+    REQUIRE(feet[1] >= 0);
+    std::vector<Vec3> at[2];
+    for (int i = 0; i < 360; ++i) {
+        MotionMatcher* m = e.world().get<MotionMatcher>(h);
+        m->desiredVelocity = {0.0f, 0.0f, 1.4f};
+        m->desiredFacing = 0.0f;
+        if (drift !=
+            0.0f) {  // a controller that does not keep up with the clip: it moves the entity back a little every step
+            Transform* t = e.world().get<Transform>(h);
+            t->position.z += drift;
+        }
+        e.step(1);
+        if (i < 90) continue;  // the walk is settled
+        for (int f = 0; f < 2; ++f) at[f].push_back(bone_world(e, h, feet[f]));
+    }
+    Slide out;
+    out.jumps = e.world().get<MotionMatcher>(h)->rt.jumps;
+    e.shutdown();
+    for (int f = 0; f < 2; ++f) {
+        float low = 1.0e9f, high = -1.0e9f;
+        for (const Vec3& v : at[f]) {
+            low = std::min(low, v.y);
+            high = std::max(high, v.y);
+        }
+        out.low = low;
+        out.high = high;
+        const float ground = low + 0.2f * (high - low);  // the lowest fifth of the foot's travel is on the ground
+        std::size_t start = 0;
+        bool down = false;
+        for (std::size_t i = 0; i <= at[f].size(); ++i) {
+            const bool on = i < at[f].size() && at[f][i].y < ground;
+            if (on && !down) {
+                down = true;
+                start = i;
+            } else if (!on && down) {
+                down = false;
+                if (i - start >= 3) {
+                    ++out.stretches;
+                    for (std::size_t k = start; k < i; ++k) {
+                        const float dx = at[f][k].x - at[f][start].x, dz = at[f][k].z - at[f][start].z;
+                        out.worst = std::max(out.worst, std::sqrt(dx * dx + dz * dz));
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("motion matcher: footLock pins a planted foot, so it slides less than without the lock") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    const Slide off = foot_slide(false, -0.004f);
+    const Slide on = foot_slide(true, -0.004f);
+    MESSAGE("slide without the lock " << off.worst << " m (" << off.stretches << " stances), with " << on.worst
+                                      << " m (" << on.stretches << " stances), foot height " << on.low << " to "
+                                      << on.high);
+    CHECK(off.stretches >= 2);
+    CHECK(on.stretches >= 2);
+    CHECK(off.worst > 0.10f);
+    CHECK(on.worst < 0.06f);
+    CHECK(on.worst < off.worst * 0.6f);
+}
+
+namespace {
+
+// A copy of `base` that does not loop, whose root bone (the rig's `root` role) faces -Z (turned 180 degrees about +Y) and travels
+// along -Z, the way it faces, at `speed` metres per second: a clip that starts facing away from the entity's +Z.
+GenClip facing_away(const GenClip& base, const char* name, float speed) {
+    Anim3DClip clip = *base.clip;
+    clip.loop = false;
+    clip.groundSpeed = 0.0f;
+    clip.contacts.clear();
+    const std::string root = person()->sk->nodes[std::size_t(person()->rig.find_role("root", 0, ""))].name;
+    std::erase_if(clip.tracks, [&](const Anim3DTrack& t) {
+        return t.bone == root && (t.channel == Anim3DChannel::Rotation || t.channel == Anim3DChannel::Translation);
+    });
+    clip.quat = false;
+    Anim3DTrack turn;
+    turn.bone = root;
+    turn.channel = Anim3DChannel::Rotation;
+    Anim3DTrack travel;
+    travel.bone = root;
+    travel.channel = Anim3DChannel::Translation;
+    for (int i = 0; i < 2; ++i) {
+        ClipKey key;
+        key.t = i == 0 ? 0.0f : clip.duration;
+        key.value = {0.0f, 180.0f, 0.0f, 0.0f};
+        turn.keys.push_back(key);
+        key.value = {0.0f, 0.0f, 0.0f - speed * key.t, 0.0f};
+        travel.keys.push_back(key);
+    }
+    clip.tracks.push_back(turn);
+    clip.tracks.push_back(travel);
+    return {name, std::make_shared<const Anim3DClip>(std::move(clip))};
+}
+
+}  // namespace
+
+TEST_CASE("motion matcher: a clip that does not loop and starts facing away still moves the entity the way it faces") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    GenClip walk = facing_away(generate("walk", "walk"), "away", 1.5f);
+    Project p(scene(), {walk});
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    for (int i = 0; i < 30; ++i) e.step(1);
+    const Vec3 at = e.world().world_position(h);
+    MESSAGE("moved to " << at.x << " " << at.z << ", yaw " << yaw_degrees(e, h));
+    // The root faces -Z and travels -Z at 1.5 m/s: half a second later the entity is about 0.75 m on the -Z side, and has not turned.
+    CHECK(at.z < -0.5f);
+    CHECK(at.z > -1.0f);
+    CHECK(std::abs(at.x) < 0.05f);
+    CHECK(std::abs(yaw_degrees(e, h)) < 1.0f);
+    e.shutdown();
+}
+
+TEST_CASE("motion matcher: a database written again is read again and the matcher keeps going at the speed it had") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    Project p(scene(R"("followController":true)"));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    const std::string dbPath = (p.dir / "assets/hero.motiondb.json").generic_string();
+    // The entity is moved by hand (a controller would); the matcher follows what it sees.
+    float z = 0.0f;
+    auto step = [&] {
+        z += 1.4f / 60.0f;
+        e.world().get<Transform>(h)->position.z = z;
+        e.step(1);
+    };
+    {  // the matcher has seen the entity at rest where it starts, so the first step already sees the walk
+        MotionMatcher* first = e.world().get<MotionMatcher>(h);
+        first->rt.lastPosition = {0.0f, 0.0f, 0.0f};
+        first->rt.hasLastPosition = true;
+    }
+    for (int i = 0; i < 90; ++i) step();
+    MotionMatcher* m = e.world().get<MotionMatcher>(h);
+    const std::uint64_t before = m->rt.databaseGen;
+    REQUIRE(before != 0);
+    auto clip_of = [&](const MotionMatcher& mm) {
+        auto db = load_motion_db(dbPath);
+        REQUIRE(db.ok());
+        REQUIRE(mm.rt.entry >= 0);
+        return (*db)->clips[(*db)->entries[std::size_t(mm.rt.entry)].clip].path;
+    };
+    CHECK(clip_of(*m).find("walk") != std::string::npos);
+    // Written again with other white space (so another size): a new generation.
+    auto db = load_motion_db(dbPath);
+    REQUIRE(db.ok());
+    REQUIRE(fs::write_text(dbPath, motion_db_to_json(**db).dump(3)).ok());
+    std::uint64_t after = before;
+    for (int i = 0; i < 40 && after == before; ++i) {
+        step();
+        m = e.world().get<MotionMatcher>(h);
+        after = m->rt.databaseGen;
+    }
+    REQUIRE(after != before);
+    // The step that read it again used the real step length: the speed seen is the one the entity has, so a walk plays on.
+    CHECK(clip_of(*m).find("walk") != std::string::npos);
+    CHECK(m->rt.entry >= 0);
+    for (int i = 0; i < 30; ++i) step();
+    CHECK(clip_of(*e.world().get<MotionMatcher>(h)).find("walk") != std::string::npos);
+    e.shutdown();
 }

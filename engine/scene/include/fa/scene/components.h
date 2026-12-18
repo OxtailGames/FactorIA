@@ -2124,7 +2124,32 @@ struct MotionMatcherRuntime {
     Vec3 lastPosition{0, 0, 0};  // the entity's place at the last step (the velocity it moved at)
     bool hasLastPosition = false;
     bool started = false;
-    bool warned = false;  // a problem was already logged (once per component)
+    // Problems already logged, one bit per kind (kWarn*): each kind is said once per component.
+    std::uint8_t warned = 0;
+    static constexpr std::uint8_t kWarnNoDatabase = 1;   // `database` is empty
+    static constexpr std::uint8_t kWarnDatabase = 2;     // the database or one of its clips does not load
+    static constexpr std::uint8_t kWarnWeightPart = 4;   // `weights` names a part that does not exist
+    static constexpr std::uint8_t kWarnWeightValue = 8;  // a weight that is not a number
+    // Foot lock (MotionMatcher.footLock): per foot (the rig's left then right foot), whether it is pinned, how strongly (1 pinned, fading
+    // to 0 over the release blend) and where, in world space.
+    struct FootLock {
+        bool locked = false;
+        float weight = 0.0f;
+        Vec3 target{0, 0, 0};
+        bool contact = false;  // the foot is planted in the row now playing (before any pin)
+    };
+    std::array<FootLock, 2> foot{};
+    // The last jumps to another frame, oldest first (at most kMaxJumpLog), for the debug view (anim3d.motion_debug).
+    struct Jump {
+        std::uint32_t step = 0;  // the matcher's step count when it jumped
+        std::int32_t from = -1;  // row of the database that was playing (-1 = none: the first frame)
+        std::int32_t to = -1;    // row it jumped to
+        float cost = 0.0f;       // the weighted cost of `to`
+        float stayCost = -1.0f;  // what staying on `from` would have cost (-1 = unknown)
+    };
+    static constexpr std::size_t kMaxJumpLog = 8;
+    std::vector<Jump> recentJumps;
+    std::uint32_t steps = 0;  // steps the matcher posed its Animator
 };
 
 // Picks every `searchInterval` seconds the frame of a motion database (anim3d.motion_db, *.motiondb.json) whose pose and future path

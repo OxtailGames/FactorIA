@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "fa/core/types.h"
@@ -54,8 +55,8 @@ struct MotionSearchOptions {
 };
 
 // The row of `db` with the lowest weighted cost against `query`: a brute force over the rows that stops weighing a row as soon as it
-// cannot beat the best so far. A weight that is negative or not a number counts as 0 (the part is ignored), a dimension of `query`
-// that is not finite as 0, a `scale` that is not positive as 1. The same inputs give the same row on every machine.
+// cannot beat the best so far. A weight that is not a number counts 1 (the default), a negative one counts 0 (the part is ignored)
+// and one above 1,000,000 counts 1,000,000; a dimension of `query` that is not finite counts 0, a `scale` that is not positive as 1. The same inputs give the same row on every machine.
 MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, const MotionWeights& weights,
                                 const MotionSearchOptions& options);
 MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, const MotionWeights& weights,
@@ -66,11 +67,17 @@ MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, 
 Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view path, std::uint64_t* generation = nullptr);
 void clear_motion_db_cache();
 
+// The name of the bone on the other side of the body, which a mirrored row swaps with this one, "" when the name marks no side. A side
+// is `l`, `r`, `left` or `right` in any case: at the end after `_`, `.` or `-` (arm_l, Arm.R, Hand_Left), or at the start as a word
+// (LeftArm, left_arm, mixamorig:RightLeg). The answer keeps the case style of the name (ARM_L gives ARM_R, LeftArm gives RightArm).
+std::string motion_other_side_name(const std::string& name);
+
 // The system: every fixed step, right after the Animators (update_animators) and before the root motion is applied
 // (apply_root_motion) and the IK3D solvers, for every MotionMatcher on an entity with an Animator that has a skinned model. It
 // searches the database every `searchInterval` seconds (at once when the wanted path is far from the one the playing frame has),
 // plays the row it chose on from its frame, blends every jump as an inertial offset, writes the pose into the Animator (rt.pose and
-// the palettes) and, with Animator.rootMotion on, the movement of the playing clip into Animator.rootDelta / rootYawDelta.
+// the palettes) and, with Animator.rootMotion on, the movement of the playing clip into Animator.rootDelta / rootYawDelta. With MotionMatcher.footLock a foot the playing clip
+// rests on the ground (its `contacts`) is pinned in world space with the IK3D two-bone solver until the contact ends, then released over 0.15 s.
 void update_motion_matchers(World& world, float dt);
 
 }  // namespace fa

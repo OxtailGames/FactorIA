@@ -98,8 +98,9 @@ Animator's own `clip` does not play while a `MotionMatcher` has a database.
 (its spread) before it is compared, so metres, metres per second and sin/cos count alike.
 
 **The cost** of a row is the sum of three parts, each the mean of its squared normalised differences to the query times its weight:
-`weights.trajectory`, `weights.feet`, `weights.hips` (1 each when the key is missing, 0 to 1,000,000; a key that is not one of the three,
-or a value that is not a number, is said once in the log and counts 1; a weight that is 0 turns its part off). The search is brute force
+`weights.trajectory`, `weights.feet`, `weights.hips` (1 each when the key is missing, 0 to 1,000,000: a negative weight counts 0 and one above the range counts 1,000,000; a key that is not one
+of the three is said once in the log and ignored, a value that is not a number is said once in the log (each kind of problem once, per
+component) and counts 1; a weight that is 0 turns its part off). The search is brute force
 with an early out: of equal costs the lowest index wins, and the same inputs always give the same row. A query number that is not finite counts 0.
 
 **The query** is what the character wants (a straight path at `desiredVelocity`, the facing turning to `desiredFacing` over 0.6 s, both
@@ -113,19 +114,31 @@ the entity's own heading); with it off a script writes the two fields.
 the wanted one (a stick pushed the other way), and when a clip that does not loop has ended. The playing row has to be beaten by 5% to
 lose, the rows within three frames of it in its own clip are not candidates, a clip that does not loop is only entered where
 `searchInterval` seconds are left, and the mirrored rows are candidates only when `mirror` is on (a mirrored row plays the pose with the
-left and right bones, names ending in `_l` / `_r`, swapped, so a left turn serves for a right one).
+left and right bones swapped, so a left turn serves for a right one). Two bones are a pair when their names differ only in a side word
+or letter, in any case: at the end after `_`, `.` or `-` (`arm_l`, `Arm.R`, `Hand_Left`) or at the start (`LeftArm`, `left_arm`,
+`mixamorig:RightLeg`); a bone with no partner keeps its own pose.
 
 **The blend** is inertial, never a cross-fade: at a jump the matcher keeps, per bone, the difference between the pose that was showing
 and the new frame's pose (a position offset and a rotation offset) and fades it out over `blendTime` along a quintic curve, so the pose
 does not jump and the new clip plays at its own speed. The offsets carry no speed of their own. `blendTime` 0 jumps at once.
 
-**Movement**: the root bone of every frame stays where its clip starts (and keeps its heading and height unless the mode is `full`), and
+**Movement**: the root bone of every frame stays where its clip starts on the ground and keeps the heading the clip starts with; only its
+height follows the clip, unless the mode is `full`, which pins the height to the start too. And
 the root's travel and turn of each step go to the entity through `Animator.rootMotion` exactly as for an Animator with a clip:
 `planar` moves along the ground and turns the entity, `full` moves up and down too, `off` moves nothing (a character controller or a script
 does). A looping clip travels at the steady speed of its cycle; a clip that stays in place but names a `groundSpeed` (the generated gaits)
 moves the entity at that speed. For a `CharacterController3D` that follows its own velocity, set `rootMotion` to `off`.
 
-The matcher keeps its row, clip time, costs and counts in runtime fields that are not saved. `footLock` is not applied yet.
+**Foot lock**: with `footLock` on (the default) a foot that the playing clip rests on the ground is pinned where it touched down, in
+world space, until the clip lifts it, so it does not slide when the entity moves a little differently from the clip (a controller that
+does not keep up, a slope, a blend between two gaits). A foot is planted while the playing row's clip lists a `contacts` span for its
+bone (the generated gaits do; a mirrored row uses the span of the other foot's bone); a clip with no contacts never pins. The matcher
+solves the leg (`thigh`, `shin`, `foot` roles of the rig, left and right) with the two-bone solver of the IK3D foot code, so no `IK3D`
+component is needed, and keeps the foot's own rotation. The pin takes into account the move the root motion is about to make this
+step. It lets go when the clip lifts the foot, fading out over 0.15 s, or at once when the leg can no longer reach the spot (more than
+4 cm away). The pelvis is not lowered to fit. The state is in the runtime fields of the component and is not saved.
+
+The matcher keeps its row, clip time, costs, counts and the foot pins in runtime fields that are not saved.
 
 A database that is missing or damaged, a clip it names that does not load (build the database again) or a row that names a clip it
 does not have is said once in the log, with the file and JSON pointer; the matcher tries again at the next search.

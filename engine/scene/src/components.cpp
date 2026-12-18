@@ -3866,7 +3866,8 @@ static void register_crowd(TypeRegistry& r) {
 static void register_motion_matcher(TypeRegistry& r) {
     r.add<MotionMatcher>(
          "MotionMatcher",
-         "Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D_MOTION.md, "
+         "Motion matching for the skinned model of the Animator on the same entity "
+         "(docs/animation/ANIMATION_3D_MOTION.md, "
          "\"Motion matching\"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for "
          "the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from "
          "there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a "
@@ -3892,9 +3893,15 @@ static void register_motion_matcher(TypeRegistry& r) {
                "Seconds a jump to another frame takes to blend in: the difference between the old pose and the new one "
                "is kept per bone and fades out along a quintic curve, with no speed carried over. 0 = at once.")
         .range(0.0f, 1.0f)
-        .field("footLock", &MotionMatcher::footLock,
-               "true = a foot that is planted in the clip stays where it is (with the IK3D foot solvers), so it does "
-               "not slide. Not applied yet: the matcher poses the bones and leaves the feet as the frames have them.")
+        .field(
+            "footLock", &MotionMatcher::footLock,
+            "true = a foot that is planted in the clip stays where it touched down, in world space, until the "
+            "clip lifts it, so it does not slide when the entity moves differently from the clip. The matcher solves "
+            "the "
+            "leg with the IK3D two-bone solver (no IK3D component needed) and fades the pin out over 0.15 s. A foot is "
+            "planted while the playing clip lists a contact for its bone (the generated gaits do); a clip with no "
+            "contacts "
+            "never pins. Needs a rig with the humanoid leg roles (thigh, shin, foot).")
         .field("followController", &MotionMatcher::followController,
                "true = `desiredVelocity` (metres per second, y 0) and `desiredFacing` are read every step from the "
                "CharacterController3D of the entity, else from its dynamic RigidBody3D, else from how far the entity "

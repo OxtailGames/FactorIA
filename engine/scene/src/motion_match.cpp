@@ -22,6 +22,7 @@
 #include "fa/scene/anim3d.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
+#include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 
 namespace fa {
@@ -41,6 +42,7 @@ struct Norm {
     float wTrajectory = 0.0f, wFeet = 0.0f, wHips = 0.0f;
 };
 
+// A weight that is not a number counts 1 (the default); a negative one counts 0 (the part is ignored) and one above 1,000,000 counts that.
 float clean_weight(float w) {
     if (!std::isfinite(w)) return 1.0f;  // a number that is not one counts as the default, never as a NaN cost
     return std::clamp(w, 0.0f, 1.0e6f);
@@ -264,6 +266,19 @@ struct ClipInfo {
     bool synthetic = false;  // the root's travel is the groundSpeed along the heading
     float groundSpeed = 0.0f;
     ClipRoot root[2];  // as made, mirrored
+    // Where each foot rests on the ground (the clip's contacts): [mirrored][foot]. `known` is false when the clip lists no contact for
+    // that foot's bone, and the foot is then never pinned (nothing says when it is planted).
+    struct Stance {
+        bool known = false;
+        std::vector<std::pair<float, float>> spans;  // seconds; from > to wraps through the end of a looping clip
+    };
+    Stance stance[2][2];
+};
+
+// The bones of one leg that the foot lock solves.
+struct LegBones {
+    int thigh = -1, shin = -1, foot = -1;
+    bool ok() const { return thigh >= 0 && shin >= 0 && foot >= 0; }
 };
 
 }  // namespace
@@ -279,6 +294,7 @@ struct MotionMatcherCache {
     Pose rest;
     int rootNode = -1;
     std::vector<int> partner;  // per node: the bone on the other side of the body (itself for a bone on the mid plane)
+    std::array<LegBones, 2> legs;  // left, right
     std::vector<ClipInfo> clips;
     std::vector<std::uint32_t> order;  // the rows sorted by (clip, mirrored, frame)
 };
@@ -396,7 +412,8 @@ RootStep root_step(const MotionMatcherCache& c, const MotionDbEntry& e, float t0
         if (ci.synthetic) {
             out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, 0.0f - wrap_pi(a.yaw - root.start.yaw));
         } else {
-            out.d = rotate_yaw(b.pos - a.pos, 0.0f - a.yaw);
+            // the entity frame is the clip's start heading turned by what the clip has turned since: the same as the other branches
+            out.d = rotate_yaw(b.pos - a.pos, 0.0f - wrap_pi(a.yaw - root.start.yaw));
         }
     }
     if (mode != RootMotionMode::Full) out.d.y = 0.0f;
@@ -409,8 +426,55 @@ std::string lower_name(const std::string& s) {
     return out;
 }
 
+// The name of the bone on the other side of the body, "" when the name marks no side. The side is a word or a letter, in any case: at
+// the end after `_`, `.` or `-` (arm_l, Arm.R, Hand_Left) or at the start (LeftArm, left_arm, mixamorig:RightLeg). The other name keeps
+// the case style of the one it comes from (ARM_L gives ARM_R, LeftArm gives RightArm).
+std::string other_side_name(const std::string& name) {
+    auto styled = [](const std::string& original, const char* word) {
+        std::string out = word;
+        const bool allUpper = std::all_of(original.begin(), original.end(),
+                                          [](char ch) { return std::isupper(static_cast<unsigned char>(ch)) != 0; });
+        if (allUpper) {
+            for (char& ch : out) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        } else if (std::isupper(static_cast<unsigned char>(original[0]))) {
+            out[0] = char(std::toupper(static_cast<unsigned char>(out[0])));
+        }
+        return out;
+    };
+    const std::string lower = lower_name(name);
+    struct Side {
+        const char* word;
+        const char* other;
+    };
+    static constexpr Side kSides[] = {{"left", "right"}, {"right", "left"}, {"l", "r"}, {"r", "l"}};
+    for (const Side& side : kSides) {  // at the end, after a separator
+        const std::size_t n = std::char_traits<char>::length(side.word);
+        if (name.size() <= n + 1 || !lower.ends_with(side.word)) continue;
+        const char sep = name[name.size() - n - 1];
+        if (sep != '_' && sep != '.' && sep != '-') continue;
+        const std::string tail = name.substr(name.size() - n);
+        return name.substr(0, name.size() - n) + styled(tail, side.other);
+    }
+    const std::size_t colon = name.find_last_of(":|");  // a namespace in front of the name (mixamorig:LeftArm)
+    const std::size_t start = colon == std::string::npos ? 0 : colon + 1;
+    for (const Side& side : kSides) {  // at the start, as a word: left_arm, LeftArm
+        const std::size_t n = std::char_traits<char>::length(side.word);
+        if (n == 1 || name.size() <= start + n || lower.compare(start, n, side.word) != 0) continue;
+        const char next = name[start + n];
+        if (std::islower(static_cast<unsigned char>(next))) continue;  // "leftover", "rightarm": not a marked side
+        const std::string head = name.substr(start, n);
+        return name.substr(0, start) + styled(head, side.other) + name.substr(start + n);
+    }
+    return {};
+}
+
 // The model's root bone: the rig's `root` role, else a bone called hips or pelvis, else the first joint of the skin (the rule of the
 // Animator's root motion, which builds the database's rows the same way).
+int chain_first(const Rig3D& rig, const char* role, const char* side) {
+    const std::vector<int> bones = rig.chain(role, side);
+    return bones.empty() ? -1 : bones.front();
+}
+
 int find_root_node(const SkeletonAsset& sk) {
     const Rig3D rig = make_rig3d(sk, 0);
     int node = rig.hasRoles ? rig.find_role("root", 0, "") : -1;
@@ -455,13 +519,23 @@ std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
     c->rootNode = find_root_node(*sk);
     c->partner.resize(sk->nodes.size());
     for (std::size_t i = 0; i < sk->nodes.size(); ++i) {
-        const std::string& name = sk->nodes[i].name;
         int partner = int(i);
-        if (name.size() > 2 && (name.ends_with("_l") || name.ends_with("_r"))) {
-            const int other = sk->find_node(name.substr(0, name.size() - 1) + (name.back() == 'l' ? "r" : "l"));
-            if (other >= 0) partner = other;
+        if (const std::string other = other_side_name(sk->nodes[i].name); !other.empty()) {
+            const int found = sk->find_node(other);
+            if (found >= 0) partner = found;
         }
         c->partner[i] = partner;
+    }
+    {
+        const Rig3D rig = make_rig3d(*sk, 0);
+        for (int side = 0; side < 2 && rig.hasRoles; ++side) {
+            const char* name = side == 0 ? "l" : "r";
+            LegBones leg{chain_first(rig, "thigh", name), chain_first(rig, "shin", name),
+                         chain_first(rig, "foot", name)};
+            if (leg.ok() && sk->nodes[std::size_t(leg.shin)].parent == leg.thigh &&
+                sk->nodes[std::size_t(leg.foot)].parent == leg.shin)
+                c->legs[std::size_t(side)] = leg;
+        }
     }
     // Every clip of the database must load, so no row points at a pose that cannot be made.
     c->clips.resize(db.clips.size());
@@ -490,6 +564,19 @@ std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
             r.disp = rotate_yaw(r.end.pos - r.start.pos, 0.0f - r.start.yaw);
             r.cycleYaw = wrap_pi(r.end.yaw - r.start.yaw);
         }
+        for (int side = 0; side < 2; ++side)
+            for (int foot = 0; foot < 2; ++foot) {
+                const LegBones& leg = c->legs[std::size_t(foot)];
+                if (!leg.ok()) continue;
+                // a mirrored row shows the pose of the other foot's bone on this one
+                const int bone = side == 0 ? leg.foot : c->partner[std::size_t(leg.foot)];
+                ClipInfo::Stance& st = ci.stance[side][foot];
+                for (const Anim3DContact& contact : ci.clip->contacts)
+                    if (contact.bone == sk->nodes[std::size_t(bone)].name) {
+                        st.known = true;
+                        st.spans.emplace_back(contact.from, contact.to);
+                    }
+            }
         // Whether the clip really travels is the same for both sides; the as-made side decides.
         const Vec3 d = ci.root[0].disp;
         const bool real = std::sqrt(d.x * d.x + d.z * d.z) >= kRootTravelMinSpeed * ci.duration;
@@ -521,7 +608,8 @@ void apply_offsets(Pose& pose, const MotionMatcherRuntime& rt, float w) {
     }
 }
 
-// Reads MotionMatcher.weights: a number for each of trajectory, feet, hips; a missing key counts 1. Anything else is said once.
+// Reads MotionMatcher.weights: a number for each of trajectory, feet, hips; a missing key counts 1. Anything else is said once (each
+// kind of problem once).
 MotionWeights read_weights(const std::string& who, MotionMatcher& m) {
     MotionWeights w;
     if (!m.weights.is_object()) return w;
@@ -533,16 +621,16 @@ MotionWeights read_weights(const std::string& who, MotionMatcher& m) {
                         : key == "hips"     ? &w.hips
                                             : nullptr;
         if (!target) {
-            if (!m.rt.warned) {
-                m.rt.warned = true;
+            if (!(m.rt.warned & MotionMatcherRuntime::kWarnWeightPart)) {
+                m.rt.warned |= MotionMatcherRuntime::kWarnWeightPart;
                 FA_WARN("animation", "entity '{}' MotionMatcher.weights has no part '{}'. {}", who, key,
                         did_you_mean(key, names));
             }
             continue;
         }
         if (!it.value().is_number()) {
-            if (!m.rt.warned) {
-                m.rt.warned = true;
+            if (!(m.rt.warned & MotionMatcherRuntime::kWarnWeightValue)) {
+                m.rt.warned |= MotionMatcherRuntime::kWarnWeightValue;
                 FA_WARN("animation", "entity '{}' MotionMatcher.weights/{} must be a number, not {}: it counts 1.", who,
                         key, it.value().dump());
             }
@@ -553,9 +641,9 @@ MotionWeights read_weights(const std::string& who, MotionMatcher& m) {
     return w;
 }
 
-void warn_once(MotionMatcher& m, const std::string& who, const std::string& message) {
-    if (m.rt.warned) return;
-    m.rt.warned = true;
+void warn_once(MotionMatcher& m, const std::string& who, std::uint8_t kind, const std::string& message) {
+    if (m.rt.warned & kind) return;
+    m.rt.warned |= kind;
     FA_WARN("animation", "entity '{}' MotionMatcher: {}", who, message);
 }
 
@@ -614,6 +702,77 @@ void write_pose(World& world, Entity e, Animator& a, Pose&& pose) {
     write_morph_weights(world, e, a);
 }
 
+constexpr float kFootReleaseTime = 0.15f;  // seconds a released foot takes to go back to the clip's own pose
+constexpr float kFootMaxError = 0.04f;     // metres the pinned foot may miss its place before the pin lets go
+
+bool in_stance(const ClipInfo::Stance& st, float t) {
+    for (const auto& span : st.spans) {
+        if (span.first <= span.second ? (t >= span.first && t <= span.second) : (t >= span.first || t <= span.second))
+            return true;
+    }
+    return false;
+}
+
+// Where the entity's matrix will be when this step is over (apply_root_motion runs after the matcher): moved by the root's travel of
+// the step (the same formula) and turned about its own position by the root's turn.
+Mat4 predicted_matrix(const Mat4& wm, const RootStep& step, RootMotionMode mode) {
+    if (mode == RootMotionMode::Off || !std::isfinite(step.d.x + step.d.y + step.d.z + step.yaw)) return wm;
+    const Vec3 forward = wm.transform_dir({0.0f, 0.0f, 1.0f});
+    const float heading = yaw_of(forward);
+    const Vec3 scaled{step.d.x * length(wm.transform_dir({1.0f, 0.0f, 0.0f})),
+                      step.d.y * length(wm.transform_dir({0.0f, 1.0f, 0.0f})), step.d.z * length(forward)};
+    const float c = det::cos(heading), s = det::sin(heading);
+    const Vec3 move{c * scaled.x + s * scaled.z, scaled.y, -s * scaled.x + c * scaled.z};
+    const Vec3 at = wm.translation();
+    return Mat4::translate(move) * Mat4::translate(at) * Mat4::rotate_y_deg(degrees(step.yaw)) *
+           Mat4::translate(Vec3{0.0f - at.x, 0.0f - at.y, 0.0f - at.z}) * wm;
+}
+
+// MotionMatcher.footLock: a foot the playing clip rests on the ground (its contacts) is pinned where it touched down, in world space,
+// with the two-bone solver of the IK3D foot code, until the contact ends; then the pin fades out over kFootReleaseTime. `pose` is the
+// pose about to be written; `next` the entity's matrix once the step's root motion has been applied (the pose is drawn with it).
+void apply_foot_lock(MotionMatcher& m, const MotionMatcherCache& c, const MotionDbEntry& cur, float clipTime,
+                     Pose& pose, const Mat4& next, float dt) {
+    MotionMatcherRuntime& rt = m.rt;
+    const Mat4 inverse = next.inverse();
+    PoseFrame frame = pose_frame(*c.skeleton, pose);
+    const ClipInfo& ci = c.clips[cur.clip];
+    for (std::size_t f = 0; f < 2; ++f) {
+        MotionMatcherRuntime::FootLock& lock = rt.foot[f];
+        const LegBones& leg = c.legs[f];
+        lock.contact = false;
+        if (!leg.ok() || std::size_t(leg.foot) >= frame.pos.size()) {
+            lock = {};
+            continue;
+        }
+        const ClipInfo::Stance& st = ci.stance[cur.mirrored ? 1 : 0][f];
+        const bool contact = st.known && in_stance(st, clipTime);
+        lock.contact = contact;
+        const Vec3 animated = next.transform_point(frame.pos[std::size_t(leg.foot)]);
+        if (contact &&
+            !lock.locked) {  // touch down: pin the foot where it lands (a foot still fading keeps its old place for the blend)
+            const float w = std::clamp(lock.weight, 0.0f, 1.0f);
+            lock.target = animated + (lock.target - animated) * w;
+            lock.locked = true;
+            lock.weight = 1.0f;
+        } else if (!contact && lock.locked) {
+            lock.locked = false;  // the stance ends: the pin fades out from now on
+        }
+        if (!lock.locked && lock.weight > 0.0f) lock.weight = std::max(0.0f, lock.weight - dt / kFootReleaseTime);
+        if (!lock.locked && !(lock.weight > 0.0f)) continue;
+        const Vec3 wanted = inverse.transform_point(lock.target);
+        const float weight = lock.locked ? 1.0f : lock.weight * lock.weight * (3.0f - 2.0f * lock.weight);
+        auto solved = solve_two_bone(*c.skeleton, pose, leg.thigh, leg.shin, leg.foot, wanted,
+                                     frame.pos[std::size_t(leg.shin)], weight, frame.rot[std::size_t(leg.foot)]);
+        if (!solved) {
+            lock = {};
+        } else if (lock.locked && solved->error > kFootMaxError) {
+            lock.locked = false;  // the body has moved on: the leg cannot hold the foot there any longer
+        }
+        refresh_frame(*c.skeleton, pose, frame);
+    }
+}
+
 void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     MotionMatcherRuntime& rt = m.rt;
     const std::string& who = world.id_of(e);
@@ -622,7 +781,8 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     rt.lastPosition = position;
     rt.hasLastPosition = true;
     if (m.database.empty()) {
-        warn_once(m, who, "`database` is empty: set it to the *.motiondb.json that anim3d.motion_db writes.");
+        warn_once(m, who, MotionMatcherRuntime::kWarnNoDatabase,
+                  "`database` is empty: set it to the *.motiondb.json that anim3d.motion_db writes.");
         return;
     }
     if (!a.rt.skeleton) return;  // the Animator has no model (yet)
@@ -641,7 +801,7 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     }
     if (!rt.cache->ok) {
         rt.sinceSearch = rt.sinceSearch + dt >= interval ? 0.0f : rt.sinceSearch + dt;
-        warn_once(m, who, rt.cache->error);
+        warn_once(m, who, MotionMatcherRuntime::kWarnDatabase, rt.cache->error);
         return;
     }
     if (newCache) {
@@ -649,6 +809,7 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         rt.entry = -1;
         rt.databaseGen = rt.cache->gen;
         clear_blend(rt);
+        rt.foot = {};
     }
     const MotionMatcherCache* cache = rt.cache.get();
     const MotionDb& db = *cache->db;
@@ -728,14 +889,17 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
             if (fresh && gen != cache->gen) {
                 rt.cache = build_cache(m.database, a.rt.skeleton);
                 if (!rt.cache->ok) {
-                    warn_once(m, who, rt.cache->error);
+                    warn_once(m, who, MotionMatcherRuntime::kWarnDatabase, rt.cache->error);
                     return;
                 }
                 rt.started = false;
                 rt.entry = -1;
                 rt.databaseGen = rt.cache->gen;
                 clear_blend(rt);
-                return step_one(world, e, m, a, 0.0f);  // the new database from its first row, in the same step
+                rt.foot = {};
+                rt.lastPosition =
+                    position - movedBy;  // the repeated step sees the same movement, so the wanted velocity stays
+                return step_one(world, e, m, a, dt);  // the new database from its first row, in the same step
             }
         }
         MotionSearchOptions options;
@@ -762,6 +926,9 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
                     before = source_pose(*cache, db.entries[std::size_t(rt.entry)], rt.clipTime, mode);
                     apply_offsets(before, rt, blend_weight(rt.blendElapsed, blendTime));
                 }
+                if (rt.recentJumps.size() >= MotionMatcherRuntime::kMaxJumpLog)
+                    rt.recentJumps.erase(rt.recentJumps.begin());
+                rt.recentJumps.push_back({rt.steps, had ? rt.entry : -1, found.index, found.total, found.currentTotal});
                 rt.entry = found.index;
                 rt.clipTime = std::min(float(double(next.frame) / double(db.rate)), cache->clips[next.clip].duration);
                 Pose after = source_pose(*cache, next, rt.clipTime, mode);
@@ -786,6 +953,13 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
 
     if (!base) base = source_pose(*cache, db.entries[std::size_t(rt.entry)], rt.clipTime, mode);
     if (!rt.offsetPosition.empty()) apply_offsets(*base, rt, blend_weight(rt.blendElapsed, blendTime));
+    ++rt.steps;
+    if (m.footLock) {
+        apply_foot_lock(m, *cache, db.entries[std::size_t(rt.entry)], rt.clipTime, *base,
+                        predicted_matrix(wm, step, mode), dt);
+    } else {
+        rt.foot = {};
+    }
     write_pose(world, e, a, std::move(*base));
 
     // The movement goes to the entity as the movement of an Animator with root motion: apply_root_motion hands it over.
@@ -799,6 +973,8 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
 }
 
 }  // namespace
+
+std::string motion_other_side_name(const std::string& name) { return other_side_name(name); }
 
 void update_motion_matchers(World& world, float dt) {
     for (Entity e : world.entities_with<MotionMatcher>()) {

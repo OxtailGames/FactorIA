@@ -100,11 +100,15 @@ TEST_CASE("motion match: the weights change the pick") {
     CHECK(motion_match_search(db, query, trajectoryMatters).index == 0);  // row 1 costs 9 / 12 x 10, row 0 9 / 3
     MotionWeights hipsMatter{1.0f, 1.0f, 10.0f};
     CHECK(motion_match_search(db, query, hipsMatter).index == 1);
-    // A part with weight 0 is ignored; a weight that is not a number or negative counts for nothing or the default, never a NaN cost.
+    // A part with weight 0 is ignored; a weight that is not a number counts 1, a negative one counts 0, never a NaN cost.
     MotionWeights off{0.0f, 0.0f, 0.0f};
     const MotionMatch m = motion_match_search(db, query, off);
     CHECK(m.index == 0);  // all equal: the lowest
     CHECK(m.total == 0.0f);
+    MotionWeights negative{-1.0f, -4.0f, -0.5f};  // a negative weight counts 0: the same as `off`
+    const MotionMatch n = motion_match_search(db, query, negative);
+    CHECK(n.index == m.index);
+    CHECK(n.total == 0.0f);
     MotionWeights bad{std::numeric_limits<float>::quiet_NaN(), -4.0f, 1.0f};
     const MotionMatch b = motion_match_search(db, query, bad);
     CHECK(b.index >= 0);
@@ -211,4 +215,26 @@ TEST_CASE("motion match: the same search twice gives the same answer") {
     CHECK(a.index == b.index);
     CHECK(a.total == b.total);
     CHECK(a.rows == b.rows);
+}
+
+TEST_CASE("motion match: the bone on the other side of the body, in any case and any common naming") {
+    CHECK(motion_other_side_name("arm_l") == "arm_r");
+    CHECK(motion_other_side_name("arm_r") == "arm_l");
+    CHECK(motion_other_side_name("Arm_L") == "Arm_R");
+    CHECK(motion_other_side_name("ARM_L") == "ARM_R");
+    CHECK(motion_other_side_name("Arm.R") == "Arm.L");
+    CHECK(motion_other_side_name("hand-l") == "hand-r");
+    CHECK(motion_other_side_name("Hand_Left") == "Hand_Right");
+    CHECK(motion_other_side_name("hand_right") == "hand_left");
+    CHECK(motion_other_side_name("LeftArm") == "RightArm");
+    CHECK(motion_other_side_name("left_arm") == "right_arm");
+    CHECK(motion_other_side_name("mixamorig:RightLeg") == "mixamorig:LeftLeg");
+    // Names that only look like a side, and bones on the middle plane, have no partner.
+    CHECK(motion_other_side_name("spine").empty());
+    CHECK(motion_other_side_name("pelvis").empty());
+    CHECK(motion_other_side_name("l").empty());
+    CHECK(motion_other_side_name("_l").empty());
+    CHECK(motion_other_side_name("leftover").empty());
+    CHECK(motion_other_side_name("shell").empty());
+    CHECK(motion_other_side_name("").empty());
 }
