@@ -18,7 +18,9 @@ movement and the turn around the vertical axis, `full` also takes the vertical m
   and takes no root motion. The movement is the bone's position and heading in the model, so a bone below the hips gives the
   movement of the whole body above it.
 - **What moves.** Every fixed step, right after the animators, the movement the root made in that step is given to the entity, in its
-  own frame: forward of the clip is forward of the entity (its yaw), multiplied by the entity's scale. With a `CharacterController3D`
+  own frame: forward of the clip is forward of the entity (its yaw), multiplied by the entity's scale. The clip's own heading at its
+  start does not count (the visible pose keeps it), only the turn since: a clip whose root starts facing -Z and walks along -Z moves
+  the entity along its own -Z, whether it loops or not, and across the wrap of a loop that turns it keeps turning the same way. With a `CharacterController3D`
   it goes through `physics.moveCharacter` (walls stop it, steps and slopes work, `isGrounded` stays right; the controller's own `velocity` adds
   to it, so leave the horizontal part at 0); with a dynamic `RigidBody3D` it becomes the body's velocity for the next physics step
   (`planar` keeps the body's own vertical speed); otherwise it moves the `Transform` (through the parent's matrix). The turn adds to the
@@ -113,7 +115,10 @@ root motion moves (and an entity that only its own root motion moves) gives the 
 `followController` it never leaves idle: write `desiredVelocity` from a script for those.
 
 **When it searches**: at the first step, every `searchInterval` (0.016 to 1 s), at once when the playing frame's future path is far from
-the wanted one (a stick pushed the other way), and when a clip that does not loop has ended. The playing row has to be beaten by 5% to
+the wanted one (a stick pushed the other way), and when a clip that does not loop has ended. These two early searches wait at least a
+quarter of `searchInterval` (0.016 s at the least) after the last one, and while they keep finding the row that already plays (no row
+is nearer to what was asked) the wait doubles up to `searchInterval`, so a character asked for what no row has does not search at every
+step; a jump to another row, a search at the regular time that moves, or a new database starts it again at the short wait. The playing row has to be beaten by 5% to
 lose, unless its path cost (the mean squared normalised difference of the path, the trajectory part of the cost) is above 0.25: a row that clearly does not go where the character is asked to (the idle one when it is asked to walk at 1.4 m/s costs 0.41) is not protected by the 5% and its feet are not asked of the rows that could replace it, so the character leaves it at the next search instead of standing for good because the walk rows would pay the jump from standing feet. The rows within three frames of it in its own clip are not candidates, a clip that does not loop is only entered where
 `searchInterval` seconds are left, and the mirrored rows are candidates only when `mirror` is on (a mirrored row plays the pose with the
 left and right bones swapped, so a left turn serves for a right one). Two bones are a pair when their names differ only in a side word
@@ -128,7 +133,7 @@ does not jump and the new clip plays at its own speed. The offsets carry no spee
 height follows the clip, unless the mode is `full`, which pins the height to the start too. And
 the root's travel and turn of each step go to the entity through `Animator.rootMotion` exactly as for an Animator with a clip:
 `planar` moves along the ground and turns the entity, `full` moves up and down too, `off` moves nothing (a character controller or a script
-does). A looping clip travels at the steady speed of its cycle; a clip that stays in place but names a `groundSpeed` (the generated gaits)
+does). A looping clip travels at the steady speed of its cycle, in the direction it faces as it starts (the same rule as a clip that does not loop); a clip that stays in place but names a `groundSpeed` (the generated gaits)
 moves the entity at that speed. For a `CharacterController3D` that follows its own velocity, set `rootMotion` to `off`.
 
 **Foot lock**: with `footLock` on (the default) a foot that the playing clip rests on the ground is pinned where it touched down, in
@@ -137,10 +142,18 @@ does not keep up, a slope, a blend between two gaits). A foot is planted while t
 bone (the generated gaits do; a mirrored row uses the span of the other foot's bone); a clip with no contacts never pins. The matcher
 solves the leg (`thigh`, `shin`, `foot` roles of the rig, left and right) with the two-bone solver of the IK3D foot code, so no `IK3D`
 component is needed, and keeps the foot's own rotation. The pin takes into account the move the root motion is about to make this
-step. It lets go when the clip lifts the foot, fading out over 0.15 s, or at once when the leg can no longer reach the spot (more than
-4 cm away). The pelvis is not lowered to fit. The state is in the runtime fields of the component and is not saved.
+step. It lets go when the clip lifts the foot, fading out over 0.15 s, or at once (no fade: the leg takes the clip's pose of that step and the
+pin's `weight` is 0) when the leg can no longer reach the spot, which is more than 4 cm away measured in the world (the entity's scale
+counts), or when the place or the entity's matrix is not a number. A foot still planted in the clip is pinned again where it is on the
+next step. A new database clears the pins. The pelvis is not lowered to fit. The state is in the runtime fields of the component and is not saved.
 
 The matcher keeps its row, clip time, costs, counts and the foot pins in runtime fields that are not saved.
+
+**Files and memory**: while the game plays, the database file is looked at once a second at most per path (the engine's time, so a
+paused game does not look), and read again when its content changed (a hash decides, so a rewrite of the same size inside the file
+system's time step is not missed; the same content written again keeps the loaded copy and its generation). The loaded database and
+the model's bones bound to its clips are one copy for every entity that has the same model and the same database, whatever their count,
+and the copy is freed when the last of them lets go; what is per entity (the row, the clip time, the pins) stays in its own component.
 
 A database that is missing or damaged, a clip it names that does not load (build the database again) or a row that names a clip it
 does not have is said once in the log, with the file and JSON pointer; the matcher tries again at the next search.
@@ -160,12 +173,13 @@ or the first step has not come) it answers `ready: false` with a `hint`, and wit
 - `recentJumps`: the last eight jumps, `step`, `from` and `to` rows with their clips, the `cost` of the row chosen and the `stayCost`
   of the one it left.
 - `feet`: for `l` and `r`, whether the clip has the foot on the ground (`contact`), whether the foot lock holds it (`pinned`), the
-  `weight` of the pin (it falls from 1 to 0 while the foot is let go) and the `target` it is pinned to.
+  `weight` of the pin (1 while held, it falls to 0 over 0.15 s when the clip lifts the foot and is 0 at once when the leg cannot reach it) and the `target` it is pinned to.
 
 Numbers are rounded to four decimals, and the same inputs give the same answer.
 
 The editor shows it. Select an entity that has a MotionMatcher and the Animation panel gets a **Motion matching** section (open while
-the game plays, closed while editing in the 3D clip mode so the clip editor keeps its room): the clip and row that play, the cost
+the game plays, closed while editing in the 3D clip mode so the clip editor keeps its room: Play opens it and Stop closes it again,
+and a click on it between the two is yours): the clip and row that play, the cost
 split, the wanted velocity, the foot pins and the last jumps. While the game plays the viewport draws two paths from the entity, the
 one it asked for in green and the one of the row it plays in orange, with a tick for the facing at each sample; the checkbox of the
 section turns them off. Where the two paths part, the database has no row that goes where the character wants to: record more

@@ -32,8 +32,14 @@ bool Editor::refresh_motion_debug(Entity sel) {
 void Editor::draw_motion_debug_section(bool collapsedInEdit) {
     const Entity sel = selected();
     if (!refresh_motion_debug(sel)) return;
-    const ImGuiTreeNodeFlags flags = collapsedInEdit && play_ == PlayState::Edit ? 0 : ImGuiTreeNodeFlags_DefaultOpen;
+    // DefaultOpen only counts the first time ImGui sees the header, so a section born closed in Edit would stay closed when the game
+    // plays: Play opens it and Stop closes it again, once per change (a click in between is the user's).
+    const bool playing = play_ != PlayState::Edit;
+    const ImGuiTreeNodeFlags flags = collapsedInEdit && !playing ? 0 : ImGuiTreeNodeFlags_DefaultOpen;
+    if (collapsedInEdit && playing != motionDebugWasPlaying_) ImGui::SetNextItemOpen(playing, ImGuiCond_Always);
+    motionDebugWasPlaying_ = playing;
     const bool open = ImGui::CollapsingHeader("Motion matching##md", flags);
+    motionDebugOpen_ = open;
     at_track("md:header");
     if (!open) return;
     const std::vector<std::string> lines = motion_debug_lines(motionDebug_);

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <limits>
 #include <map>
@@ -170,10 +171,18 @@ MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, 
 
 namespace {
 
+constexpr double kDbRecheckSeconds = 1.0;  // engine time between two looks at a database file's size and time
+// A file time within this of the moment the file was read may still be the time of a later write of the same size: FAT keeps 2 s.
+constexpr std::int64_t kDbRacyNs = 3'000'000'000;
+constexpr double kNeverChecked = -1.0e30;
+
 struct DbCacheEntry {
     std::int64_t mtime = -1, size = -1;
     std::shared_ptr<const MotionDb> db;
     std::uint64_t generation = 0;
+    std::uint64_t hash = 0;  // FNV-1a of the text that was parsed: what a generation is a number for
+    bool racy = false;       // read so soon after its time that a same-sized rewrite could still have the same time
+    double checkedAt = kNeverChecked;  // engine time of the last look at the file
 };
 std::mutex g_dbMutex;
 std::map<std::string, DbCacheEntry>& db_cache() {
@@ -181,24 +190,74 @@ std::map<std::string, DbCacheEntry>& db_cache() {
     return cache;
 }
 std::atomic<std::uint64_t> g_dbGeneration{0};
+std::atomic<std::uint64_t> g_dbChecks{0};
+std::atomic<std::uint64_t> g_dbReads{0};
+
+std::uint64_t hash_text(std::string_view text) {
+    std::uint64_t h = 14695981039346656037ull;
+    for (char ch : text) h = (h ^ std::uint64_t(static_cast<unsigned char>(ch))) * 1099511628211ull;
+    return h;
+}
+// The host clock is read here only to decide whether a file must be read again to compare its content; what the matcher plays never
+// depends on it (the content hash decides).
+bool racy_file_time(std::int64_t mtime) {
+    const std::int64_t now = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
+    return mtime < 0 || now - mtime < kDbRacyNs;
+}
 
 }  // namespace
 
-Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view pathView, std::uint64_t* generation) {
+MotionDbCacheStats motion_db_cache_stats() { return {g_dbChecks.load(), g_dbReads.load()}; }
+
+Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view pathView, std::uint64_t* generation,
+                                                       double engineTime) {
     const std::string path(pathView);
-    const std::int64_t mtime = fs::modified_time(path), size = fs::file_size(path);
+    const bool timed = std::isfinite(engineTime) && engineTime >= 0.0;
+    DbCacheEntry cached;
+    bool have = false;
     {
         std::lock_guard lock(g_dbMutex);
         auto it = db_cache().find(path);
-        if (it != db_cache().end() && it->second.mtime == mtime && it->second.size == size) {
-            if (generation) *generation = it->second.generation;
-            return it->second.db;
+        if (it != db_cache().end()) {
+            have = true;
+            cached = it->second;
+            if (timed && engineTime >= cached.checkedAt && engineTime - cached.checkedAt < kDbRecheckSeconds) {
+                if (generation) *generation = cached.generation;
+                return cached.db;
+            }
         }
     }
+    g_dbChecks.fetch_add(1);
+    const std::int64_t mtime = fs::modified_time(path), size = fs::file_size(path);
+    if (have && cached.mtime == mtime && cached.size == size && !cached.racy) {
+        if (timed) {
+            std::lock_guard lock(g_dbMutex);
+            auto it = db_cache().find(path);
+            if (it != db_cache().end() && it->second.generation == cached.generation) it->second.checkedAt = engineTime;
+        }
+        if (generation) *generation = cached.generation;
+        return cached.db;
+    }
+    g_dbReads.fetch_add(1);
     auto text = fs::read_text(path);
     if (!text)
         return make_error(path + ": cannot read the motion database: " + text.error().message,
                           "A motion database is the *.motiondb.json that anim3d.motion_db writes next to the clips.");
+    const std::uint64_t hash = hash_text(*text);
+    const bool racy = racy_file_time(mtime);
+    if (have &&
+        cached.hash == hash) {  // written again with the same content: the rows are still the ones of this generation
+        std::lock_guard lock(g_dbMutex);
+        auto it = db_cache().find(path);
+        if (it != db_cache().end() && it->second.generation == cached.generation) {
+            it->second.mtime = mtime;
+            it->second.size = size;
+            it->second.racy = racy;
+            if (timed) it->second.checkedAt = engineTime;
+        }
+        if (generation) *generation = cached.generation;
+        return cached.db;
+    }
     auto json = parse_json(*text, path);
     if (!json) return json.error();
     auto db = motion_db_from_json(*json, path);
@@ -207,7 +266,7 @@ Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view pathView
     const std::uint64_t gen = ++g_dbGeneration;
     {
         std::lock_guard lock(g_dbMutex);
-        db_cache()[path] = DbCacheEntry{mtime, size, shared, gen};
+        db_cache()[path] = DbCacheEntry{mtime, size, shared, gen, hash, racy, timed ? engineTime : kNeverChecked};
     }
     if (generation) *generation = gen;
     return shared;
@@ -258,7 +317,7 @@ struct RootFrame {
 // builder: a clip whose root moves keeps its own motion, one that stays in place but names a groundSpeed travels along its heading).
 struct ClipRoot {
     RootFrame start, end;
-    Vec3 disp{0, 0, 0};     // end - start, seen from the start heading
+    Vec3 disp{0, 0, 0};     // end - start, in the model's space (the clip's own axes)
     float cycleYaw = 0.0f;  // the turn from start to end
 };
 struct ClipInfo {
@@ -331,9 +390,9 @@ int row_at(const MotionMatcherCache& c, std::uint32_t clip, bool mirrored, long 
 }
 
 // The pose as the other side of the body would have it (the rule of anim3d.mirror_pose with `from` = swap): every bone takes the
-// mirrored offset of its partner from the rest pose.
-Pose mirror_pose(const MotionMatcherCache& c, const Pose& p) {
-    Pose out = p;
+// mirrored offset of its partner from the rest pose. `out` is written whole and must not be `p`.
+void mirror_pose_into(const MotionMatcherCache& c, const Pose& p, Pose& out) {
+    out = p;
     const Pose& rest = c.rest;
     const std::size_t n = std::min(p.rotation.size(), c.partner.size());
     for (std::size_t i = 0; i < n; ++i) {
@@ -347,32 +406,55 @@ Pose mirror_pose(const MotionMatcherCache& c, const Pose& p) {
                         r.y != 0.0f ? sc.y / r.y * rest.scale[i].y : rest.scale[i].y,
                         r.z != 0.0f ? sc.z / r.z * rest.scale[i].z : rest.scale[i].z};
     }
-    return out;
 }
 
-// The clip at `time` on the model, mirrored when asked; `raw` is where its root is before the travel is taken out.
-Pose raw_pose(const MotionMatcherCache& c, const ClipInfo& ci, bool mirrored, float time, RootFrame& raw,
-              PoseFrame& frame) {
-    Pose pose = c.rest;
+// The buffers one step reuses (a step makes no allocation of its own once they have grown): the matcher runs on one thread.
+struct Scratch {
+    Pose pose, other;
+    PoseFrame frame;
+};
+Scratch& scratch() {
+    static thread_local Scratch s;
+    return s;
+}
+
+// The clip at `time` on the model, mirrored when asked, written into `pose` (its buffers are reused); `raw` is where its root is before the
+// travel is taken out and `frame` the global frames of the pose.
+void raw_pose_into(const MotionMatcherCache& c, const ClipInfo& ci, bool mirrored, float time, RootFrame& raw,
+                   PoseFrame& frame, Pose& pose, Pose& other) {
+    pose = c.rest;
     sample_anim3d(*ci.clip, ci.binding, *c.skeleton, time, pose);
-    if (mirrored) pose = mirror_pose(c, pose);
-    frame = pose_frame(*c.skeleton, pose);
+    if (mirrored) {
+        mirror_pose_into(c, pose, other);
+        std::swap(pose, other);
+    }
+    refresh_frame(*c.skeleton, pose, frame);
     raw = RootFrame{};
     if (c.rootNode >= 0) {
         raw.pos = frame.pos[std::size_t(c.rootNode)];
         raw.yaw = yaw_of(frame.rot[std::size_t(c.rootNode)].rotate({0.0f, 0.0f, 1.0f}));
     }
-    return pose;
 }
 
-// The pose the character shows for a row: the root keeps where its clip starts on the ground and its heading (and, with `full`, its
-// height), so the entity carries the travel and the turn (Animator.rootMotion), as an Animator with root motion on shows its clips.
-Pose source_pose(const MotionMatcherCache& c, const MotionDbEntry& e, float time, RootMotionMode mode) {
-    const ClipInfo& ci = c.clips[e.clip];
+// Where the clip's root is at `time` (the pose itself is not kept).
+RootFrame raw_root(const MotionMatcherCache& c, const ClipInfo& ci, bool mirrored, float time) {
+    Scratch& s = scratch();
     RootFrame raw;
-    PoseFrame frame;
-    Pose pose = raw_pose(c, ci, e.mirrored, time, raw, frame);
-    if (c.rootNode < 0) return pose;
+    raw_pose_into(c, ci, mirrored, time, raw, s.frame, s.pose, s.other);
+    return raw;
+}
+
+// The pose the character shows for a row, written into `pose`: the root keeps where its clip starts on the ground and its heading (and,
+// with `full`, its height), so the entity carries the travel and the turn (Animator.rootMotion), as an Animator with root motion on shows
+// its clips.
+void source_pose_into(const MotionMatcherCache& c, const MotionDbEntry& e, float time, RootMotionMode mode,
+                      Pose& pose) {
+    const ClipInfo& ci = c.clips[e.clip];
+    Scratch& s = scratch();
+    RootFrame raw;
+    raw_pose_into(c, ci, e.mirrored, time, raw, s.frame, pose, s.other);
+    if (c.rootNode < 0) return;
+    const PoseFrame& frame = s.frame;
     const RootFrame& start = ci.root[e.mirrored ? 1 : 0].start;
     const std::size_t root = std::size_t(c.rootNode);
     const int parent = c.skeleton->nodes[root].parent;
@@ -387,10 +469,17 @@ Pose source_pose(const MotionMatcherCache& c, const MotionDbEntry& e, float time
     const Quat yawBack{0.0f, det::sin(turn * 0.5f), 0.0f, det::cos(turn * 0.5f)};
     pose.translation[root] = parent >= 0 ? parentRot.conjugate().rotate(wanted - parentPos) : wanted;
     pose.rotation[root] = normalize(parentRot.conjugate() * (yawBack * frame.rot[root]));
+}
+Pose source_pose(const MotionMatcherCache& c, const MotionDbEntry& e, float time, RootMotionMode mode) {
+    Pose pose;
+    source_pose_into(c, e, time, mode, pose);
     return pose;
 }
 
-// The movement of the character from `t0` to `t0 + consumed` of the clip, in the frame of its heading at t0 (model units, radians).
+// The movement of the character from `t0` to `t0 + consumed` of the clip (model units, radians), in the frame of the entity at t0. The
+// visible pose keeps the root's heading at the clip's start (`start.yaw`) and the entity carries the clip's turn since, so a movement
+// seen in the clip's own axes is turned back by that turn: a clip that starts facing -Z and walks along -Z moves the entity along its
+// own -Z, the way the pose faces. Every branch follows this one rule.
 struct RootStep {
     Vec3 d{0, 0, 0};
     float yaw = 0.0f;
@@ -401,23 +490,20 @@ RootStep root_step(const MotionMatcherCache& c, const MotionDbEntry& e, float t0
     if (c.rootNode < 0 || !(consumed > 0.0f) || !(ci.duration > 0.0f)) return out;
     const ClipRoot& root = ci.root[e.mirrored ? 1 : 0];
     if (ci.loop) {
-        // A looping clip travels and turns at the steady rate of its cycle (a walking hip's sway stays in the pose).
+        // A looping clip travels and turns at the steady rate of its cycle (a walking hip's sway stays in the pose). Its heading since
+        // the start turns the entity at the same rate, so the movement of the cycle, seen from the entity, keeps its direction through
+        // the cycle and across the wrap: it is the cycle's own displacement.
         const float frac = consumed / ci.duration;
-        const Vec3 local = ci.synthetic ? Vec3{0.0f, 0.0f, ci.groundSpeed * consumed} : root.disp * frac;
-        out.d = rotate_yaw(local, 0.0f - root.cycleYaw * (t0 / ci.duration));
+        out.d = ci.synthetic ? rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw) : root.disp * frac;
         out.yaw = root.cycleYaw * frac;
     } else {
-        RootFrame a, b;
-        PoseFrame frame;
-        raw_pose(c, ci, e.mirrored, t0, a, frame);
-        raw_pose(c, ci, e.mirrored, std::min(t0 + consumed, ci.duration), b, frame);
+        const RootFrame a = raw_root(c, ci, e.mirrored, t0);
+        const RootFrame b = raw_root(c, ci, e.mirrored, std::min(t0 + consumed, ci.duration));
         out.yaw = wrap_pi(b.yaw - a.yaw);
-        if (ci.synthetic) {
-            out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, 0.0f - wrap_pi(a.yaw - root.start.yaw));
-        } else {
-            // the entity frame is the clip's start heading turned by what the clip has turned since: the same as the other branches
+        if (ci.synthetic)  // the root stays in place and its speed is the clip's: along the heading the pose faces
+            out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw);
+        else
             out.d = rotate_yaw(b.pos - a.pos, 0.0f - wrap_pi(a.yaw - root.start.yaw));
-        }
     }
     if (mode != RootMotionMode::Full) out.d.y = 0.0f;
     return out;
@@ -471,13 +557,14 @@ std::string other_side_name(const std::string& name) {
     return {};
 }
 
-// The model's root bone: the rig's `root` role, else a bone called hips or pelvis, else the first joint of the skin (the rule of the
-// Animator's root motion, which builds the database's rows the same way).
+// The first bone of the rig's chain `role` on `side`, -1 when the rig has none.
 int chain_first(const Rig3D& rig, const char* role, const char* side) {
     const std::vector<int> bones = rig.chain(role, side);
     return bones.empty() ? -1 : bones.front();
 }
 
+// The model's root bone: the rig's `root` role, else a bone called hips or pelvis, else the first joint of the skin (the rule of the
+// Animator's root motion, which builds the database's rows the same way).
 int find_root_node(const SkeletonAsset& sk) {
     const Rig3D rig = make_rig3d(sk, 0);
     int node = rig.hasRoles ? rig.find_role("root", 0, "") : -1;
@@ -498,12 +585,10 @@ failed_cache(const std::string& path, const std::shared_ptr<const SkeletonAsset>
     return c;
 }
 
-std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
-                                                      const std::shared_ptr<const SkeletonAsset>& sk) {
-    std::uint64_t gen = 0;
-    auto loaded = load_motion_db(path, &gen);
-    if (!loaded) return failed_cache(path, sk, loaded.error().to_string());
-    const MotionDb& db = **loaded;
+std::shared_ptr<const MotionMatcherCache> make_cache(const std::string& path,
+                                                     const std::shared_ptr<const SkeletonAsset>& sk, std::uint64_t gen,
+                                                     const std::shared_ptr<const MotionDb>& loaded) {
+    const MotionDb& db = *loaded;
     if (db.entries.empty() || db.features.size() != db.entries.size() || db.clips.empty())
         return failed_cache(path, sk, path + ": the motion database has no rows. Make it with anim3d.motion_db.");
     if (!(std::isfinite(db.rate) && db.rate >= 5.0f && db.rate <= 120.0f))
@@ -516,7 +601,7 @@ std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
     auto c = std::make_shared<MotionMatcherCache>();
     c->path = path;
     c->gen = gen;
-    c->db = *loaded;
+    c->db = loaded;
     c->skeleton = sk;
     c->rest = rest_pose(*sk);
     c->rootNode = find_root_node(*sk);
@@ -560,11 +645,10 @@ std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
             return failed_cache(path, sk,
                                 std::format("{} /clips/{}: the clip '{}' has no length", path, k, db.clips[k].path));
         for (int side = 0; side < 2; ++side) {
-            PoseFrame frame;
             ClipRoot& r = ci.root[side];
-            raw_pose(*c, ci, side == 1, 0.0f, r.start, frame);
-            raw_pose(*c, ci, side == 1, ci.duration, r.end, frame);
-            r.disp = rotate_yaw(r.end.pos - r.start.pos, 0.0f - r.start.yaw);
+            r.start = raw_root(*c, ci, side == 1, 0.0f);
+            r.end = raw_root(*c, ci, side == 1, ci.duration);
+            r.disp = r.end.pos - r.start.pos;
             r.cycleYaw = wrap_pi(r.end.yaw - r.start.yaw);
         }
         for (int side = 0; side < 2; ++side)
@@ -593,6 +677,37 @@ std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
     });
     c->ok = true;
     return c;
+}
+
+// The caches that are alive, by (database path, model): matchers of the same database on the same model (a crowd of one character) use
+// one. A cache that no matcher holds any more is gone; the entry stays until the next sweep.
+std::mutex g_cacheMutex;
+std::map<std::pair<std::string, const SkeletonAsset*>, std::weak_ptr<const MotionMatcherCache>>& shared_caches() {
+    static std::map<std::pair<std::string, const SkeletonAsset*>, std::weak_ptr<const MotionMatcherCache>> caches;
+    return caches;
+}
+
+std::shared_ptr<const MotionMatcherCache> build_cache(const std::string& path,
+                                                      const std::shared_ptr<const SkeletonAsset>& sk) {
+    std::uint64_t gen = 0;
+    auto loaded = load_motion_db(path, &gen);
+    if (!loaded) return failed_cache(path, sk, loaded.error().to_string());
+    const std::pair<std::string, const SkeletonAsset*> key(path, sk.get());
+    {
+        std::lock_guard lock(g_cacheMutex);
+        auto it = shared_caches().find(key);
+        if (it != shared_caches().end())
+            if (auto alive = it->second.lock(); alive && alive->gen == gen && alive->skeleton == sk) return alive;
+    }
+    std::shared_ptr<const MotionMatcherCache> made = make_cache(path, sk, gen, *loaded);
+    if (made->ok) {
+        std::lock_guard lock(g_cacheMutex);
+        auto& caches = shared_caches();
+        for (auto it = caches.begin(); it != caches.end();)
+            it = it->second.expired() ? caches.erase(it) : std::next(it);
+        caches[key] = made;
+    }
+    return made;
 }
 
 // The weight of the offsets left by a jump: 1 at the jump, 0 after `blendTime`, with no speed at either end (a quintic).
@@ -691,9 +806,9 @@ float trajectory_cost(const MotionDb& db, int row, const MotionFeature& query) {
     return s / float(kMotionTrajectoryFloats);
 }
 
-void write_pose(World& world, Entity e, Animator& a, Pose&& pose) {
+// The pose in `a.rt.pose` becomes what the Animator shows: its solved copy, the palettes and the morph weights follow it.
+void write_pose(World& world, Entity e, Animator& a) {
     AnimatorRuntime& rt = a.rt;
-    rt.pose = std::move(pose);
     if (rt.needsSolvedPose) {
         rt.solvedPose = rt.pose;
     } else {
@@ -706,7 +821,8 @@ void write_pose(World& world, Entity e, Animator& a, Pose&& pose) {
 }
 
 constexpr float kFootReleaseTime = 0.15f;  // seconds a released foot takes to go back to the clip's own pose
-constexpr float kFootMaxError = 0.04f;     // metres the pinned foot may miss its place before the pin lets go
+constexpr float kFootMaxError =
+    0.04f;  // metres (world units) the pinned foot may miss its place before the pin lets go
 
 bool in_stance(const ClipInfo::Stance& st, float t) {
     for (const auto& span : st.spans) {
@@ -731,14 +847,32 @@ Mat4 predicted_matrix(const Mat4& wm, const RootStep& step, RootMotionMode mode)
            Mat4::translate(Vec3{0.0f - at.x, 0.0f - at.y, 0.0f - at.z}) * wm;
 }
 
+bool all_finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+}  // namespace
+
+bool motion_foot_lock_holds(float modelError, const Mat4& entityMatrix) {
+    const float scale = (length(entityMatrix.transform_dir({1.0f, 0.0f, 0.0f})) +
+                         length(entityMatrix.transform_dir({0.0f, 1.0f, 0.0f})) +
+                         length(entityMatrix.transform_dir({0.0f, 0.0f, 1.0f}))) /
+                        3.0f;
+    const float worldError = modelError * scale;
+    return std::isfinite(worldError) && worldError <= kFootMaxError;
+}
+
+namespace {
+
 // MotionMatcher.footLock: a foot the playing clip rests on the ground (its contacts) is pinned where it touched down, in world space,
-// with the two-bone solver of the IK3D foot code, until the contact ends; then the pin fades out over kFootReleaseTime. `pose` is the
-// pose about to be written; `next` the entity's matrix once the step's root motion has been applied (the pose is drawn with it).
+// with the two-bone solver of the IK3D foot code, until the contact ends; then the pin fades out over kFootReleaseTime. A leg that
+// cannot reach the pin (the body moved on, or the entity's matrix is degenerate) lets go at once: the leg keeps the clip's pose of this
+// step, and a foot still planted is pinned again where it is. `pose` is the pose about to be written; `next` the entity's matrix once the
+// step's root motion has been applied (the pose is drawn with it).
 void apply_foot_lock(MotionMatcher& m, const MotionMatcherCache& c, const MotionDbEntry& cur, float clipTime,
                      Pose& pose, const Mat4& next, float dt) {
     MotionMatcherRuntime& rt = m.rt;
     const Mat4 inverse = next.inverse();
-    PoseFrame frame = pose_frame(*c.skeleton, pose);
+    PoseFrame& frame = scratch().frame;
+    refresh_frame(*c.skeleton, pose, frame);
     const ClipInfo& ci = c.clips[cur.clip];
     for (std::size_t f = 0; f < 2; ++f) {
         MotionMatcherRuntime::FootLock& lock = rt.foot[f];
@@ -750,8 +884,14 @@ void apply_foot_lock(MotionMatcher& m, const MotionMatcherCache& c, const Motion
         }
         const ClipInfo::Stance& st = ci.stance[cur.mirrored ? 1 : 0][f];
         const bool contact = st.known && in_stance(st, clipTime);
-        lock.contact = contact;
         const Vec3 animated = next.transform_point(frame.pos[std::size_t(leg.foot)]);
+        if (!all_finite(animated) ||
+            !all_finite(lock.target)) {  // a degenerate matrix: there is nowhere to pin the foot
+            lock = {};
+            lock.contact = contact;
+            continue;
+        }
+        lock.contact = contact;
         if (contact &&
             !lock.locked) {  // touch down: pin the foot where it lands (a foot still fading keeps its old place for the blend)
             const float w = std::clamp(lock.weight, 0.0f, 1.0f);
@@ -764,13 +904,23 @@ void apply_foot_lock(MotionMatcher& m, const MotionMatcherCache& c, const Motion
         if (!lock.locked && lock.weight > 0.0f) lock.weight = std::max(0.0f, lock.weight - dt / kFootReleaseTime);
         if (!lock.locked && !(lock.weight > 0.0f)) continue;
         const Vec3 wanted = inverse.transform_point(lock.target);
+        if (!all_finite(wanted)) {
+            lock = {};
+            lock.contact = contact;
+            continue;
+        }
         const float weight = lock.locked ? 1.0f : lock.weight * lock.weight * (3.0f - 2.0f * lock.weight);
+        const Quat before[3] = {pose.rotation[std::size_t(leg.thigh)], pose.rotation[std::size_t(leg.shin)],
+                                pose.rotation[std::size_t(leg.foot)]};
         auto solved = solve_two_bone(*c.skeleton, pose, leg.thigh, leg.shin, leg.foot, wanted,
                                      frame.pos[std::size_t(leg.shin)], weight, frame.rot[std::size_t(leg.foot)]);
-        if (!solved) {
+        if (!solved || (lock.locked && !motion_foot_lock_holds(solved->error, next))) {
+            // The leg cannot hold the foot there any longer: it keeps the clip's own pose from this step on.
+            pose.rotation[std::size_t(leg.thigh)] = before[0];
+            pose.rotation[std::size_t(leg.shin)] = before[1];
+            pose.rotation[std::size_t(leg.foot)] = before[2];
             lock = {};
-        } else if (lock.locked && solved->error > kFootMaxError) {
-            lock.locked = false;  // the body has moved on: the leg cannot hold the foot there any longer
+            lock.contact = contact;
         }
         refresh_frame(*c.skeleton, pose, frame);
     }
@@ -813,6 +963,7 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         rt.databaseGen = rt.cache->gen;
         clear_blend(rt);
         rt.foot = {};
+        rt.searchBackoff = 0.0f;
     }
     const MotionMatcherCache* cache = rt.cache.get();
     const MotionDb& db = *cache->db;
@@ -876,19 +1027,24 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
 
     // Search when it is time, when the frame in play no longer goes where the character wants, or when its clip has ended.
     const MotionFeature query = make_query(db, rt.started ? rt.entry : -1, localVelocity, facingChange);
+    // An early search that keeps finding the row already playing backs off (searchBackoff), so a wanted path nothing in the database
+    // reaches, or a clip that has ended with no row to go on to, does not search at every step.
     bool search = !rt.started || rt.sinceSearch >= interval;
+    bool early = false;
     if (!search && advanced) {
         const MotionDbEntry& cur = db.entries[std::size_t(rt.entry)];
         const ClipInfo& ci = cache->clips[cur.clip];
         const bool ended = !ci.loop && rt.clipTime >= ci.duration - 1.0e-4f;
-        search = ended || (rt.sinceSearch >= std::max(kMinSearchGap, interval * 0.25f) &&
-                           trajectory_cost(db, rt.entry, query) > kRetargetCost);
+        const float gap = std::max(kMinSearchGap, interval * 0.25f);
+        early = (ended && rt.sinceSearch >= rt.searchBackoff) || (rt.sinceSearch >= std::max(gap, rt.searchBackoff) &&
+                                                                  trajectory_cost(db, rt.entry, query) > kRetargetCost);
+        search = early;
     }
-    std::optional<Pose> base;  // the pose of the frame in play, once made
+    std::optional<Pose> base;  // the pose of the frame in play, when a jump made it
     if (search) {
         if (rt.started) {  // the file may have been written again since the database was read
             std::uint64_t gen = 0;
-            auto fresh = load_motion_db(m.database, &gen);
+            auto fresh = load_motion_db(m.database, &gen, world.time());
             if (fresh && gen != cache->gen) {
                 rt.cache = build_cache(m.database, a.rt.skeleton);
                 if (!rt.cache->ok) {
@@ -900,6 +1056,7 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
                 rt.databaseGen = rt.cache->gen;
                 clear_blend(rt);
                 rt.foot = {};
+                rt.searchBackoff = 0.0f;
                 rt.lastPosition =
                     position - movedBy;  // the repeated step sees the same movement, so the wanted velocity stays
                 return step_one(world, e, m, a, dt);  // the new database from its first row, in the same step
@@ -910,7 +1067,18 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         options.stayFactor = kStayFactor;
         options.playableSeconds = interval;
         options.allowMirrored = m.mirror;
-        MotionWeights weights = read_weights(who, m);
+        if (!rt.weightsRead || !(m.weights == rt.weightsSource)) {  // the Json is read again only when it changed
+            const MotionWeights read = read_weights(who, m);
+            rt.weightValues[0] = read.trajectory;
+            rt.weightValues[1] = read.feet;
+            rt.weightValues[2] = read.hips;
+            rt.weightsSource = m.weights;
+            rt.weightsRead = true;
+        }
+        MotionWeights weights;
+        weights.trajectory = rt.weightValues[0];
+        weights.feet = rt.weightValues[1];
+        weights.hips = rt.weightValues[2];
         if (!options.current) weights.feet = 0.0f;  // nothing is playing yet: there are no feet to continue
         if (options.current && trajectory_cost(db, rt.entry, query) > kLostCost) {
             // The row in play no longer goes where the character is asked to go (an idle one when it is asked to walk): it is not
@@ -922,6 +1090,15 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         const MotionMatch found = motion_match_search(db, query, weights, options);
         rt.sinceSearch = 0.0f;
         ++rt.searches;
+        const int playing = rt.started ? rt.entry : -1;
+        if (found.index < 0 ||
+            found.index == playing) {  // the answer did not change: the next early search waits longer
+            if (early)
+                rt.searchBackoff = rt.searchBackoff > 0.0f ? std::min(rt.searchBackoff * 2.0f, interval)
+                                                           : std::max(kMinSearchGap, interval * 0.25f);
+        } else {
+            rt.searchBackoff = 0.0f;
+        }
         rt.rowsVisited = std::uint32_t(std::min<std::size_t>(found.rows, 0xFFFFFFFFu));
         if (found.index >= 0) {
             rt.costTrajectory = found.trajectory;
@@ -961,16 +1138,20 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     }
     if (!rt.started || rt.entry < 0) return;  // nothing to play: the database offers no row
 
-    if (!base) base = source_pose(*cache, db.entries[std::size_t(rt.entry)], rt.clipTime, mode);
-    if (!rt.offsetPosition.empty()) apply_offsets(*base, rt, blend_weight(rt.blendElapsed, blendTime));
+    // The pose is made in the Animator's own buffers (a step allocates nothing once they have grown).
+    if (base)
+        a.rt.pose = std::move(*base);
+    else
+        source_pose_into(*cache, db.entries[std::size_t(rt.entry)], rt.clipTime, mode, a.rt.pose);
+    if (!rt.offsetPosition.empty()) apply_offsets(a.rt.pose, rt, blend_weight(rt.blendElapsed, blendTime));
     ++rt.steps;
     if (m.footLock) {
-        apply_foot_lock(m, *cache, db.entries[std::size_t(rt.entry)], rt.clipTime, *base,
+        apply_foot_lock(m, *cache, db.entries[std::size_t(rt.entry)], rt.clipTime, a.rt.pose,
                         predicted_matrix(wm, step, mode), dt);
     } else {
         rt.foot = {};
     }
-    write_pose(world, e, a, std::move(*base));
+    write_pose(world, e, a);
 
     // The movement goes to the entity as the movement of an Animator with root motion: apply_root_motion hands it over.
     if (mode != RootMotionMode::Off) {
@@ -1103,6 +1284,14 @@ Result<Json> motion_match_debug(World& world, Entity e) {
 }
 
 std::string motion_other_side_name(const std::string& name) { return other_side_name(name); }
+
+std::size_t motion_matcher_shared_caches() {
+    std::lock_guard lock(g_cacheMutex);
+    std::size_t alive = 0;
+    for (const auto& entry : shared_caches())
+        if (!entry.second.expired()) ++alive;
+    return alive;
+}
 
 void update_motion_matchers(World& world, float dt) {
     for (Entity e : world.entities_with<MotionMatcher>()) {

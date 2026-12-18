@@ -189,14 +189,19 @@ Pose blend_poses(const Pose& a, const Pose& b, float w) {
     return r;
 }
 
-std::vector<Mat4> pose_globals(const SkeletonAsset& sk, const Pose& pose) {
-    std::vector<Mat4> g(sk.nodes.size());
+void pose_globals_into(const SkeletonAsset& sk, const Pose& pose, std::vector<Mat4>& g) {
+    g.assign(sk.nodes.size(), Mat4{});
     for (int n : sk.order) {
         const Mat4 local = Mat4::translate(pose.translation[std::size_t(n)]) *
                            Mat4::from_quat(pose.rotation[std::size_t(n)]) * Mat4::scale(pose.scale[std::size_t(n)]);
         const int p = sk.nodes[std::size_t(n)].parent;
         g[std::size_t(n)] = p < 0 ? local : g[std::size_t(p)] * local;
     }
+}
+
+std::vector<Mat4> pose_globals(const SkeletonAsset& sk, const Pose& pose) {
+    std::vector<Mat4> g;
+    pose_globals_into(sk, pose, g);
     return g;
 }
 
@@ -675,11 +680,15 @@ RootFrame sample_root(const SkeletonAsset& sk, const AnimClip& clip, const std::
     return frame_of_chain(chain, t, r, s);
 }
 
-// The movement of the root from `ta` to `tb` of the clip, no wrap in between.
-RootDelta root_span(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float ta, float tb) {
+// The movement of the root from `ta` to `tb` of the clip, no wrap in between, in the frame of the entity at `ta`. The visible pose keeps
+// the root's heading at the clip's start (`startYaw`) and the entity carries the clip's turn since, so a movement seen in the clip's own
+// axes is turned back by that turn (not by the absolute heading): a clip that starts facing -Z and walks along -Z, looping or not, moves
+// the entity along its own -Z, the way the pose faces.
+RootDelta root_span(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float startYaw,
+                    float ta, float tb) {
     const RootFrame fromFrame = sample_root(sk, clip, chain, ta), toFrame = sample_root(sk, clip, chain, tb);
     RootDelta out;
-    out.d = rotate_yaw(toFrame.pos - fromFrame.pos, -fromFrame.yaw);
+    out.d = rotate_yaw(toFrame.pos - fromFrame.pos, -wrap_pi(fromFrame.yaw - startYaw));
     out.yaw = wrap_pi(toFrame.yaw - fromFrame.yaw);
     return out;
 }
@@ -691,8 +700,8 @@ void root_append(RootDelta& acc, const RootDelta& next) {
 
 // What the root does while the clip's time goes from `t0` forward by `step` seconds: a looping clip that wraps is two spans,
 // (end - t0) and (t - start), as many wraps as `advance` makes; a clip that does not loop stops at its end.
-RootDelta root_travel(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float t0,
-                      float step, bool loop) {
+RootDelta root_travel(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float startYaw,
+                      float t0, float step, bool loop) {
     RootDelta acc;
     const float dur = clip.duration;
     if (dur <= 0.0f || step <= 0.0f) return acc;
@@ -700,14 +709,14 @@ RootDelta root_travel(const SkeletonAsset& sk, const AnimClip& clip, const std::
     if (loop) {
         int guard = 0;
         while (t >= dur && ++guard < 1000) {  // the same wraps as advance()
-            root_append(acc, root_span(sk, clip, chain, from, dur));
+            root_append(acc, root_span(sk, clip, chain, startYaw, from, dur));
             from = 0.0f;
             t -= dur;
         }
     } else {
         t = std::min(t, dur);
     }
-    root_append(acc, root_span(sk, clip, chain, from, t));
+    root_append(acc, root_span(sk, clip, chain, startYaw, from, t));
     return acc;
 }
 
@@ -805,7 +814,9 @@ void write_morph_weights(World& w, Entity e, Animator& a) {
 void animator_apply_pose(Animator& a, const Pose& pose) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
-    const std::vector<Mat4> globals = pose_globals(sk, pose);
+    // One buffer per thread (the palettes are built as jobs): the globals of a pose are not kept.
+    static thread_local std::vector<Mat4> globals;
+    pose_globals_into(sk, pose, globals);
     a.skinPalettes.resize(sk.skins.size());
     for (std::size_t si = 0; si < sk.skins.size(); ++si) {
         const SkelSkin& s = sk.skins[si];
@@ -814,7 +825,10 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
         for (std::size_t j = 0; j < s.joints.size(); ++j)
             out.push_back(globals[std::size_t(s.joints[j])] * s.inverseBind[j]);
     }
-    a.palette = a.skinPalettes.empty() ? std::vector<Mat4>{} : a.skinPalettes[0];
+    if (a.skinPalettes.empty())
+        a.palette.clear();
+    else
+        a.palette = a.skinPalettes[0];
     static std::atomic<std::uint64_t> counter{
         0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -893,10 +907,11 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
         const bool fading = rt.fromIndex >= 0 && rt.fadeDuration > 0.0f;
         if (track) {
             if (!rt.finished)
-                now = root_travel(*rt.skeleton, clip_ref(rt, rt.clipIndex), rt.rootChain, a.time, step, a.loop);
+                now = root_travel(*rt.skeleton, clip_ref(rt, rt.clipIndex), rt.rootChain, rt.rootStart.yaw, a.time,
+                                  step, a.loop);
             if (fading)
-                before =
-                    root_travel(*rt.skeleton, clip_ref(rt, rt.fromIndex), rt.rootChain, rt.fromTime, step, rt.fromLoop);
+                before = root_travel(*rt.skeleton, clip_ref(rt, rt.fromIndex), rt.rootChain, rt.rootStartFrom.yaw,
+                                     rt.fromTime, step, rt.fromLoop);
         }
         advance(w, e, a, dt);
         dirty = true;

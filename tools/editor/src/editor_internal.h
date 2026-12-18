@@ -715,6 +715,9 @@ public:
     bool showMotionDebug_ = true;  // the viewport paths (the checkbox of the section)
     Json motionDebug_;
     int motionDebugFrame_ = -1;
+    bool motionDebugWasPlaying_ =
+        false;  // the game played when the section was last drawn (it opens on Play, closes on Stop)
+    bool motionDebugOpen_ = false;  // the section was open the last time it was drawn (the autotest reads it)
     Entity motionDebugEntity_;
     void
     anim3d_prepare_window();  // before Begin: the first time the 3D mode shows, the panel leaves its dock and grows
