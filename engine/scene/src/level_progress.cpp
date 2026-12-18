@@ -19,6 +19,7 @@ namespace fa::levelgen {
 namespace {
 
 constexpr double kMaxMovementValue = 1.0e9;
+constexpr double kMinGravity = 1.0e-6;
 constexpr int kMaxNeed = 1000000;
 constexpr std::size_t kMaxReportedTraps = 64;
 
@@ -38,6 +39,7 @@ Error bad_move(const std::string& field, const std::string& value, const std::st
 
 // floor of a value in cells, rounded to 1e-6 first so a value like 2.9999999 (float noise) counts as 3.
 int floor_cells(double v) {
+    if (!(v == v)) return 0;               // NaN
     double c = std::clamp(v, 0.0, 1.0e6);  // clamped before narrowing
     return int(std::floor(std::round(c * 1.0e6) / 1.0e6));
 }
@@ -87,8 +89,8 @@ Result<void> validate_movement(const MovementModel& m) {
     if (!(m.tileSize > 0.0 && m.tileSize <= kMaxMovementValue))
         return bad_move("tileSize", num(m.tileSize), "a positive number",
                         "Use the size of one level cell in the units of the game (16 for 16-pixel tiles).");
-    if (!(m.gravity > 0.0 && m.gravity <= kMaxMovementValue))
-        return bad_move("gravity", num(m.gravity), "a positive number",
+    if (!(m.gravity >= kMinGravity && m.gravity <= kMaxMovementValue))
+        return bad_move("gravity", num(m.gravity), "at least 0.000001",
                         "Use the downward acceleration your player script applies, in units per second squared (the "
                         "scene's gravity2D).");
     if (!finite_in(m.runSpeed, 0.0, kMaxMovementValue))
@@ -512,10 +514,10 @@ std::pair<std::string, std::string> explain_block(Prepared& P, int e, bool forwa
 Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementModel& model,
                                          std::span<const ProgressAbility> abilities, const ProveOptions& options) {
     if (options.maxStates < 1 || options.maxStates > kMaxProveStates)
-        return Error{
-            "prove options /maxStates: " + std::to_string(options.maxStates) + " is not in 1 to " +
-                std::to_string(kMaxProveStates),
-            "The search needs about 100 bytes per state: raise it only for a big level, or prove the level in areas."};
+        return Error{"prove options /maxStates: " + std::to_string(options.maxStates) + " is not in 1 to " +
+                         std::to_string(kMaxProveStates),
+                     "The search keeps about 300 bytes per state (the state, its index entry and its transitions): "
+                     "raise it only for a big level, or prove the level in areas."};
     auto prep = prepare(g, model, abilities);
     if (!prep.ok()) return prep.error();
     Prepared& P = prep.value();
@@ -526,6 +528,7 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
     std::vector<std::pair<int, int>> trans;
     const std::int64_t maxTrans = options.maxStates * 8;
     bool capHit = false;
+    std::string capWhat;  // which limit stopped the search
     states.reserve(std::size_t(std::min<std::int64_t>(options.maxStates, 4096)));
 
     St s0;
@@ -549,6 +552,7 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
             } else {
                 if (std::int64_t(states.size()) >= options.maxStates) {
                     capHit = true;
+                    capWhat = std::to_string(options.maxStates) + " states (limit /maxStates)";
                     break;
                 }
                 next.parent = int(i);
@@ -559,6 +563,8 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
             }
             if (std::int64_t(trans.size()) >= maxTrans) {
                 capHit = true;
+                capWhat = std::to_string(maxTrans) + " transitions (8 x /maxStates, after " +
+                          std::to_string(states.size()) + " states)";
                 break;
             }
             trans.emplace_back(int(i), ni);
@@ -603,13 +609,14 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
         rep.backtracking = int(rep.route.size()) - int(rep.criticalPath.size());
     }
 
-    // optional rooms and areas, unreachable rooms
+    // optional rooms and areas (only when the search ended and found a route), unreachable rooms (only when it ended)
+    const bool listOptional = rep.solvable && rep.exhaustive;
     for (int r = 0; r < int(g.rooms.size()); ++r) {
         if (g.rooms[std::size_t(r)].junction) continue;
-        if (visited[std::size_t(r)] && !onRoute.count(r)) rep.optionalRooms.push_back(r);
+        if (listOptional && visited[std::size_t(r)] && !onRoute.count(r)) rep.optionalRooms.push_back(r);
         if (!visited[std::size_t(r)] && rep.exhaustive) rep.unreachable.push_back(r);
     }
-    if (rep.solvable) {
+    if (listOptional) {
         std::set<int> opt(rep.optionalRooms.begin(), rep.optionalRooms.end());
         std::set<int> done;
         for (int r : rep.optionalRooms) {
@@ -636,11 +643,10 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
         ProgressProblem p;
         p.kind = "not_proven";
         p.message =
-            "the search stopped after " + std::to_string(options.maxStates) + " states (limit " + rep.notProven +
-            "): " +
-            std::string(rep.solvable
-                            ? "a route to the goal was found, but softlocks and unreachable rooms are NOT proven absent"
-                            : "no route to the goal was found yet, so the level is NOT proven solvable");
+            "the search stopped at " + capWhat + ", pointer " + rep.notProven + ": " +
+            std::string(rep.solvable ? "a route to the goal was found, but softlocks and unreachable rooms are NOT "
+                                       "proven absent, and the optional rooms are not listed"
+                                     : "no route to the goal was found yet, so the level is NOT proven solvable");
         p.hint = "Raise maxStates (at most " + std::to_string(kMaxProveStates) +
                  "), or reduce the optional items and one-way passages, or prove the level in areas.";
         rep.problems.push_back(p);
@@ -783,15 +789,48 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
         p.room = r;
         p.message = room_name(g, r) + " can never be entered";
         p.hint = "Join it to a room the player can reach with an edge that leads into it (a one-way edge only goes "
-                 "from roomA to roomB), or remove it.";
+                 "from roomA to roomB), or remove it. Reaching the goal ends the level, so a room that can only be "
+                 "entered through the goal room counts as unreachable.";
         rep.problems.push_back(p);
     }
     return rep;
 }
 
+Result<std::vector<int>> unneeded_items(const ProgressGraph& graph, const MovementModel& model,
+                                        std::span<const ProgressAbility> abilities, const ProveOptions& options) {
+    if (auto v = validate_progress_graph(graph, abilities); !v.ok()) return v.error();
+    std::vector<int> out;
+    for (std::size_t i = 0; i < graph.items.size(); ++i) {
+        ProgressGraph cut = graph;
+        cut.items.erase(cut.items.begin() + std::ptrdiff_t(i));
+        auto r = prove_progression(cut, model, abilities, options);
+        if (!r.ok()) return r.error();
+        if (r->solvable || !r->exhaustive) out.push_back(int(i));
+    }
+    return out;
+}
+
 // ==================================================================================================== the graph of a layout
 
-LayoutGraph layout_room_graph(const LevelLayout& L) {
+Result<LayoutGraph> layout_room_graph(const LevelLayout& L) {
+    if (L.width < 1 || L.height < 1 || L.cells.size() != std::size_t(L.width) * std::size_t(L.height))
+        return Error{"layout room graph: the layout has " + std::to_string(L.cells.size()) + " cells but width " +
+                         str(L.width) + " x height " + str(L.height) + " needs " +
+                         std::to_string(std::int64_t(L.width) * std::int64_t(L.height)),
+                     "Pass a layout made by generate_level (or fill `cells` with width * height cells)."};
+    for (std::size_t i = 0; i < L.rooms.size(); ++i) {
+        const LevelRoom& r = L.rooms[i];
+        if (r.id != int(i))
+            return Error{"layout room graph: /rooms/" + std::to_string(i) + "/id is " + str(r.id) +
+                             " but must equal the index",
+                         "Number the rooms 0, 1, 2... in order, as generate_level does."};
+        if (r.w < 1 || r.h < 1 || r.x < 0 || r.y < 0 || r.x + r.w > L.width || r.y + r.h > L.height)
+            return Error{"layout room graph: /rooms/" + std::to_string(i) + " (" + str(r.x) + "," + str(r.y) + " " +
+                             str(r.w) + "x" + str(r.h) + ") is not a rectangle inside the " + str(L.width) + " x " +
+                             str(L.height) + " layout",
+                         "Only layouts of the rooms method (rectangular rooms) have a room graph; caves, walk and maze "
+                         "layouts do not."};
+    }
     LayoutGraph out;
     ProgressGraph& g = out.graph;
     const std::size_t total = std::size_t(L.width) * std::size_t(L.height);
@@ -977,7 +1016,13 @@ struct AttemptStats {
     int maxSeen = 0;
     int notEnoughDoors = 0;
     int bestDoors = 0;
-    int rejected = 0;
+    int rejected = 0;  // proof: not solvable, a trap, or not exhaustive
+    int bypassed = 0;  // a gate opened without its item
+    int noRaise = 0;   // a movement ability that raised nothing in its place in the order
+    int disconnected = 0;
+    int tooManyNodes = 0;
+    int biggestGraph = 0;
+    int cellMismatch = 0;
     std::string firstRejection;
 };
 
@@ -1008,10 +1053,16 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
             continue;
         }
 
-        LayoutGraph lg = layout_room_graph(layout);
+        auto lgr = layout_room_graph(layout);
+        if (!lgr.ok()) return lgr.error();
+        LayoutGraph lg = std::move(lgr.value());
         ProgressGraph& graph = lg.graph;
-        if (graph.rooms.size() > std::size_t(kMaxProgressRooms) || graph.edges.size() > std::size_t(kMaxProgressEdges))
+        if (graph.rooms.size() > std::size_t(kMaxProgressRooms) ||
+            graph.edges.size() > std::size_t(kMaxProgressEdges)) {
+            ++st.tooManyNodes;
+            st.biggestGraph = std::max(st.biggestGraph, int(std::max(graph.rooms.size(), graph.edges.size())));
             continue;
+        }
         const int nNodes = int(graph.rooms.size());
         Adj adj(std::size_t(nNodes), std::vector<std::pair<int, int>>{});
         for (std::size_t e = 0; e < graph.edges.size(); ++e) {
@@ -1024,7 +1075,10 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
         bfs(adj, 0, none, dist);
         bool connected = true;
         for (int r = 0; r < nRooms; ++r) connected = connected && dist[std::size_t(r)] >= 0;
-        if (!connected) continue;
+        if (!connected) {
+            ++st.disconnected;
+            continue;
+        }
         auto farthest = [&](const std::vector<int>& d) {
             int best = 0;
             for (int r = 0; r < nRooms; ++r)
@@ -1100,6 +1154,24 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
                 }
             }
             if (anyRoom.empty()) anyRoom.push_back(graph.start);
+            // A movement ability out-reaches the need of every gate before it (a need is the reach of the EARLIER
+            // abilities + 1), so it must not lie before the gate i-1: it would open that gate without its own item.
+            // Prefer the rooms the player only reaches through gate i-1 (the proof below rejects what slips through).
+            const int abilityIdx = kinds[std::size_t(i)];
+            if (i > 0 && abilityIdx >= 0 && !o.abilities[std::size_t(abilityIdx)].opensLocks) {
+                std::vector<char> prevSkip = skip;
+                prevSkip[std::size_t(gateEdge[std::size_t(i - 1)])] = 1;
+                std::vector<int> dPrev;
+                bfs(adj, graph.start, prevSkip, dPrev);
+                auto behind = [&](std::vector<int>& v) {
+                    std::vector<int> kept;
+                    for (int r : v)
+                        if (dPrev[std::size_t(r)] < 0) kept.push_back(r);
+                    if (!kept.empty()) v = std::move(kept);
+                };
+                behind(offPath);
+                behind(anyRoom);
+            }
             bool side =
                 !offPath.empty() && int(rng.next_u32() % 1000u) < int(std::llround(o.sideBranchChance * 1000.0));
             const std::vector<int>& pick = side ? offPath : anyRoom;
@@ -1130,6 +1202,7 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
                     bool raisesH = after.jumpHeight > before.jumpHeight, raisesG = after.gap > before.gap;
                     if (!raisesH && !raisesG) {  // an earlier ability already gives all of it: another order will do
                         failed = true;
+                        ++st.noRaise;
                         break;
                     }
                     bool useHeight = raisesH && (!raisesG || (rng.next_u32() & 1u));
@@ -1165,7 +1238,10 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
                      seen[room_cell(layout, graph.items[std::size_t(gateList[std::size_t(i)].item)].room)];
                 for (int c : lg.edgeCells[std::size_t(gateList[std::size_t(i)].edge)]) blocked[std::size_t(c)] = 0;
             }
-            if (!ok) continue;
+            if (!ok) {
+                ++st.cellMismatch;
+                continue;
+            }
         }
 
         auto report = prove_progression(graph, o.movement, o.abilities, o.prove);
@@ -1175,6 +1251,16 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
             ++st.rejected;
             if (st.firstRejection.empty() && !rp.problems.empty()) st.firstRejection = rp.problems.front().message;
             continue;
+        }
+        // Every gate must need ITS item: a movement ability placed before an earlier gate, or one that out-reaches an
+        // earlier gate's need, would open that gate without its own item.
+        {
+            auto spare = unneeded_items(graph, o.movement, o.abilities, o.prove);
+            if (!spare.ok()) return spare.error();
+            if (!spare->empty()) {
+                ++st.bypassed;
+                continue;
+            }
         }
         GeneratedProgression out;
         out.layout = std::move(layout);
@@ -1195,6 +1281,21 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
                " to " + str(o.maxRooms);
         hint = "Change the size (" + str(o.width) + " x " + str(o.height) +
                ") or the room sizes of the layout, or change minRooms / maxRooms to what the layout gives.";
+    } else if (st.bypassed > 0 && st.rejected == 0 && st.notEnoughDoors == 0) {
+        msg += ": in " + str(st.bypassed) +
+               " attempts a gate could be passed without its item (an ability that reaches further than an earlier "
+               "gate needs opens that gate too)";
+        hint = "Use abilities whose reach grows step by step (a double jump, then a dash), fewer gates, or raise "
+               "maxAttempts.";
+    } else if (st.noRaise > 0 && st.rejected == 0 && st.notEnoughDoors == 0) {
+        msg += ": a movement ability gave no new reach in its place in the order in " + str(st.noRaise) + " attempts";
+        hint = "Give each movement ability its own reach (addAirJumps, dashDistance or jumpSpeed more than the "
+               "movement model and the other abilities already give).";
+    } else if (st.disconnected + st.tooManyNodes + st.cellMismatch > 0 && st.rejected == 0 && st.notEnoughDoors == 0) {
+        msg += ": the layouts were unusable (" + str(st.disconnected) + " not connected, " + str(st.tooManyNodes) +
+               " with more than " + str(kMaxProgressRooms) + " rooms or " + str(kMaxProgressEdges) +
+               " edges including junctions, " + str(st.cellMismatch) + " whose cells disagree with the graph)";
+        hint = "Use a smaller layout (width, height) or fewer rooms.";
     } else if (st.notEnoughDoors > 0 && st.rejected == 0) {
         msg += ": " + str(gates) + " gates need " + str(gates) +
                " doors on the main path that no other route goes around, but the layouts had at most " +

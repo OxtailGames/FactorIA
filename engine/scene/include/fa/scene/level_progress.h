@@ -25,8 +25,10 @@
 //   backtracking: the traversals of the route that enter a room the route already visited (route.size() - criticalPath.size()):
 //                0 when the level is a straight line, 2 for a side room fetched and returned from.
 //   optionalRooms / optionalAreas / optionalItems: rooms some player can visit that the route does not need (connected groups
-//                of them), and the items lying there.
-//   unreachable: rooms no player can ever enter.
+//                of them), and the items lying there. They are filled only when the search ended (exhaustive) AND found a
+//                route; otherwise they are empty (a partial list would look like a proof).
+//   unreachable: rooms no player can ever enter. Reaching the goal ends the level, so a room that can only be entered
+//                through the goal room is unreachable. Filled only when the search ended (exhaustive).
 //   traps      : the points of no return. A player who takes edge E from room P into room Q, holding items H and having spent
 //                the doors S, can never reach the goal again (a one-way drop into a dead end, or a consumable key spent on a
 //                door that was not the one the goal needs). Each trap says where it starts, which rooms it traps and how to fix it.
@@ -36,7 +38,8 @@
 //
 // CAPS. Rooms, edges, items, abilities and doors that need a consumable key are bounded (kMax* below) and checked before
 // anything is allocated. The search stops after ProveOptions::maxStates states (a work count, never a clock): the report then
-// says exhaustive = false and `notProven` carries the JSON pointer of the cap ("/maxStates"); `traps` and `unreachable` are
+// says exhaustive = false and `notProven` carries the JSON pointer of the cap ("/maxStates"; the not_proven problem says whether
+// the states or the transitions, 8 x maxStates, ran out first); `traps` and `unreachable` are
 // NOT proven then, and `solvable` is true only when a route was found before the cap. A cap hit is never reported as a proof.
 //
 // THE GENERATOR (generate_progression). Makes a rooms layout (fa::levelgen), builds the graph from the CELLS of the layout
@@ -176,8 +179,9 @@ Result<void> validate_progress_graph(const ProgressGraph& graph, std::span<const
 // ---- the proof ----
 
 struct ProveOptions {
-    // 1..kMaxProveStates: the search stops after this many states (a work count). A level with n items that are not on the main
-    // path can need up to rooms * 2^n states.
+    // 1..kMaxProveStates: the search stops after this many states (a work count), or after 8 x this many transitions. A level
+    // with n items that are not on the main path can need up to rooms * 2^n states. The search keeps about 300 bytes per state
+    // (the state, its index entry and its transitions), so the largest value needs about 150 MB.
     std::int64_t maxStates = 200000;
 };
 
@@ -232,6 +236,14 @@ struct ProgressReport {
 Result<ProgressReport> prove_progression(const ProgressGraph& graph, const MovementModel& model,
                                          std::span<const ProgressAbility> abilities, const ProveOptions& options = {});
 
+// The items the level does not need: for each item in turn, the level is proved again without it, and the item is listed (by index
+// in ProgressGraph::items, ascending) when the goal can still be reached. In a generated level every item belongs to a gate, so a
+// listed item means its gate can be passed without it: a movement ability that out-reaches an earlier gate (a need is the reach of
+// the EARLIER abilities + 1) and lies before that gate opens it too. A search that hits the cap proves nothing, so an item whose
+// search was not exhaustive is listed as well (it is not proven needed). An Error only for a bad input.
+Result<std::vector<int>> unneeded_items(const ProgressGraph& graph, const MovementModel& model,
+                                        std::span<const ProgressAbility> abilities, const ProveOptions& options = {});
+
 // ---- the graph of a layout ----
 
 // The room graph of a ROOMS layout, read from its cells (not from `links`): every connected group of corridor cells (Corridor and
@@ -244,7 +256,9 @@ struct LayoutGraph {
     ProgressGraph graph;  // start = 0, goal = last room: the caller chooses
     std::vector<std::vector<int>> edgeCells;
 };
-LayoutGraph layout_room_graph(const LevelLayout& layout);
+// Precondition (checked, an Error teaches what to change): the layout has width * height cells, rooms[i].id == i and every room
+// is a rectangle inside the layout (the rooms method; caves, walk and maze layouts have no rooms to join).
+Result<LayoutGraph> layout_room_graph(const LevelLayout& layout);
 
 // ---- the generator ----
 
