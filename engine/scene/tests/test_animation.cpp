@@ -469,7 +469,8 @@ TEST_CASE("rateByDistance: default off changes nothing, whatever the distance") 
     for (int i = 0; i < 20; ++i) {
         s.step({10.0f, 20.0f});
         REQUIRE(s.plain->palette.size() == s.rated->palette.size());
-        CHECK(std::memcmp(s.plain->palette.data(), s.rated->palette.data(), s.plain->palette.size() * sizeof(Mat4)) == 0);
+        CHECK(std::memcmp(s.plain->palette.data(), s.rated->palette.data(), s.plain->palette.size() * sizeof(Mat4)) ==
+              0);
         CHECK(s.rated->rt.rateEvery == 1);
     }
 }
@@ -485,7 +486,8 @@ TEST_CASE("rateByDistance: far animators skip poses, never time, events or state
         s.step(lim);
         CHECK(s.rated->time == doctest::Approx(s.plain->time));  // time always runs
         CHECK(s.rated->rt.activeClip == s.plain->rt.activeClip);
-        if (i > 0 && !last.empty() && std::memcmp(last.data(), s.rated->palette.data(), last.size() * sizeof(Mat4)) != 0)
+        if (i > 0 && !last.empty() &&
+            std::memcmp(last.data(), s.rated->palette.data(), last.size() * sizeof(Mat4)) != 0)
             ++posesChanged;
         last = s.rated->palette;
     }
@@ -499,7 +501,8 @@ TEST_CASE("rateByDistance: far animators skip poses, never time, events or state
         update_animation_rates(a.world, lim);
         update_animators(a.world, 1.0f / 60.0f);
         int plainEvents = 0, ratedEvents = 0;
-        for (const GameEvent& g : a.world.events().game) (g.source == a.near_ ? plainEvents : ratedEvents) += g.name == "e";
+        for (const GameEvent& g : a.world.events().game)
+            (g.source == a.near_ ? plainEvents : ratedEvents) += g.name == "e";
         CHECK(plainEvents == ratedEvents);
     }
     (void)b;
@@ -522,7 +525,7 @@ TEST_CASE("rateByDistance: near is every step, off-screen is never, and a pendin
         RateScene s(15.0f, 200.0f);  // far to the side: outside the view cone
         s.step(lim);
         CHECK(s.rated->rt.rateEvery == 0);
-        CHECK(s.plain->rt.rateEvery == 1);  // no rateByDistance: untouched
+        CHECK(s.plain->rt.rateEvery == 1);                 // no rateByDistance: untouched
         const std::vector<Mat4> first = s.rated->palette;  // the first pose is always built
         CHECK_FALSE(first.empty());
         for (int i = 0; i < 30; ++i) s.step(lim);

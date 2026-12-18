@@ -36,7 +36,7 @@ TEST_CASE("bake: frames, texel layout and the pose of a frame equal the live pal
     auto r = bake_named_clip(*sk, "Bend", 30, true);
     REQUIRE(r.ok());
     const BakedClip& b = **r;
-    CHECK(b.frames == 30);  // 1 s at 30 fps, looping: the first pose is not repeated at the end
+    CHECK(b.frames == 30);        // 1 s at 30 fps, looping: the first pose is not repeated at the end
     CHECK(b.paletteTexels == 6);  // two joints, three texels each
     CHECK(b.texels.size() == std::size_t(30) * 6 * 4);
     for (int f : {0, 7, 29}) {
@@ -46,7 +46,8 @@ TEST_CASE("bake: frames, texel layout and the pose of a frame equal the live pal
         const float* t = b.frame_data(f);
         for (std::size_t j = 0; j < live.size(); ++j)
             for (int r3 = 0; r3 < 3; ++r3)
-                for (int c = 0; c < 4; ++c) CHECK(t[(j * 3 + std::size_t(r3)) * 4 + std::size_t(c)] == doctest::Approx(live[j].at(c, r3)));
+                for (int c = 0; c < 4; ++c)
+                    CHECK(t[(j * 3 + std::size_t(r3)) * 4 + std::size_t(c)] == doctest::Approx(live[j].at(c, r3)));
     }
 }
 

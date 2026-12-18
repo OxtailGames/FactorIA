@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 
+#include "fa/core/det_math.h"
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/jobs.h"
@@ -745,7 +746,7 @@ void update_animation_rates(World& world, const AnimationRateLimits& limits) {
         forward = normalize(Vec3{-m.at(2, 0), -m.at(2, 1), -m.at(2, 2)});
         // The view cone that holds the whole picture of any aspect up to 4:1 (the viewport is not known here): the half diagonal of the frustum.
         const float fov = std::clamp(camera->fov, 1.0f, 170.0f) * 3.14159265f / 180.0f;
-        halfAngle = std::atan(std::tan(fov * 0.5f) * std::sqrt(1.0f + 16.0f));
+        halfAngle = det::atan(det::tan(fov * 0.5f) * std::sqrt(1.0f + 16.0f));
     }
     world.each<Animator>([&](Entity e, Animator& a) {
         std::uint8_t every = 1;
@@ -754,8 +755,8 @@ void update_animation_rates(World& world, const AnimationRateLimits& limits) {
             const float dist = std::sqrt(dot(d, d));
             if (std::isfinite(dist)) {
                 constexpr float kMargin = 3.0f;  // metres: the character's own size around its position
-                const float angle = dist > kMargin ? std::acos(std::clamp(dot(d, forward) / dist, -1.0f, 1.0f)) : 0.0f;
-                const float slack = dist > kMargin ? std::asin(kMargin / dist) : 0.0f;
+                const float angle = dist > kMargin ? det::acos(std::clamp(dot(d, forward) / dist, -1.0f, 1.0f)) : 0.0f;
+                const float slack = dist > kMargin ? det::asin(kMargin / dist) : 0.0f;
                 if (dist > kMargin && angle > std::min(halfAngle + slack, 3.1f))
                     every = 0;
                 else if (dist <= limits.fullRateDistance)

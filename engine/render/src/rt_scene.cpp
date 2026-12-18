@@ -437,7 +437,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     items_.clear();
     collected_ = true;
     stats_.candidates = stats_.instances = stats_.droppedOverCap = 0;
-    stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading = stats_.skippedBaked = 0;
+    stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
+        stats_.skippedBaked = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
     stats_.untracedCasters = 0;
     stats_.skinnedInstances = stats_.morphedInstances = 0;
@@ -471,11 +472,15 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (casts) ++stats_.untracedCasters;
                 if (!warnedBaked_) {
                     warnedBaked_ = true;
-                    FA_WARN("render",
-                            "Ray tracing scene: the agents of a crowd that play a baked animation (and the far ones, drawn as "
-                            "impostor cards) are left out of the acceleration structure, so they cast no ray-traced shadow and "
-                            "appear in no reflection. Hint: nothing to fix for a crowd; a character that must reflect is a "
-                            "Crowd's near agent (it has its own Animator), within QualityLimits.animationFullRateDistance.");
+                    FA_WARN(
+                        "render",
+                        "Ray tracing scene: the agents of a crowd that play a baked animation (and the far ones, drawn "
+                        "as "
+                        "impostor cards) are left out of the acceleration structure, so they cast no ray-traced shadow "
+                        "and "
+                        "appear in no reflection. Hint: nothing to fix for a crowd; a character that must reflect is a "
+                        "Crowd's near agent (it has its own Animator), within "
+                        "QualityLimits.animationFullRateDistance.");
                 }
                 continue;
             }

@@ -123,9 +123,11 @@ BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView
             const float protoScale = length(Vec3{item.model.at(0, 0), item.model.at(0, 1), item.model.at(0, 2)});
             const float scale = std::isfinite(protoScale) && protoScale > 1e-6f ? protoScale : 1.0f;
             const float yawDeg = std::isfinite(r.yaw) ? r.yaw * (180.0f / 3.14159265358979f) : 0.0f;
-            item.model = Mat4::translate(r.position) * Mat4::rotate_y_deg(yawDeg) * Mat4::scale(Vec3{scale, scale, scale});
+            item.model =
+                Mat4::translate(r.position) * Mat4::rotate_y_deg(yawDeg) * Mat4::scale(Vec3{scale, scale, scale});
             item.tint = Color::hex(r.tint & 0xFFFFFFu);
-            item.entity = kNullEntity;  // not an entity: no history of its own (fill_prev_models), the palettes of the frame before are prevAnim
+            item.entity =
+                kNullEntity;  // not an entity: no history of its own (fill_prev_models), the palettes of the frame before are prevAnim
             item.baked = true;
             item.anim = frame_proxy(f);
             item.prevAnim = frame_proxy(before);

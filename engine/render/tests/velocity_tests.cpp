@@ -1441,7 +1441,8 @@ TEST_CASE("baked animation: an agent holds the motion between the frame it shows
     }
 }
 
-TEST_CASE("baked animation: agents of one frame share its palettes, the baked frames outlive a frame and are freed unused") {
+TEST_CASE(
+    "baked animation: agents of one frame share its palettes, the baked frames outlive a frame and are freed unused") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     install_file_from_repo("engine/render/tests/data/skinned_two_bone.gltf", "assets/rig.gltf");
@@ -1455,7 +1456,8 @@ TEST_CASE("baked animation: agents of one frame share its palettes, the baked fr
     const std::vector<RendererTestAccess::BakedCrowd> crowds{{crowd, {clip}}};
     // Forty agents in two frames of the clip: two frames (and the two before them) of palettes, not forty.
     std::vector<CrowdInstance> agents;
-    for (int i = 0; i < 40; ++i) agents.push_back(agent_at_frame(crowd, *clip, i % 2 ? 20 : 3, {-8.0f + 0.4f * float(i), 0, 0}));
+    for (int i = 0; i < 40; ++i)
+        agents.push_back(agent_at_frame(crowd, *clip, i % 2 ? 20 : 3, {-8.0f + 0.4f * float(i), 0, 0}));
     RendererTestAccess::submit_baked(o.r, crowds, agents);
     o.frame(w);
     RendererTestAccess::BakedProbe p = RendererTestAccess::baked_probe(o.r);

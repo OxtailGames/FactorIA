@@ -67,16 +67,16 @@ std::uint64_t bake_texel_count(const SkeletonAsset& sk, int frames) {
 Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& sk, const AnimClip& clip, int fps, bool loop,
                                                    std::uint64_t maxTexels) {
     if (fps < kBakeMinFps || fps > kBakeMaxFps)
-        return make_error(
-            std::format("Baked animation: fps {} is outside {}..{}.", fps, kBakeMinFps, kBakeMaxFps),
-            "Use 30 for a walk or a run and 10 to 15 for a far crowd: the animation is sampled that many times a second.");
+        return make_error(std::format("Baked animation: fps {} is outside {}..{}.", fps, kBakeMinFps, kBakeMaxFps),
+                          "Use 30 for a walk or a run and 10 to 15 for a far crowd: the animation is sampled that many "
+                          "times a second.");
     if (sk.nodes.empty())
         return make_error(std::format("Baked animation: the model '{}' has no skeleton.", sk.path),
                           "Bake a clip of a skinned glTF (a rig.bake .glb or an imported character).");
     const int frames = bake_frame_count(clip.duration, fps, loop);
     if (frames == 0)
-        return make_error(std::format("Baked animation: clip '{}' lasts {} s, more than {} frames at {} fps.", clip.name,
-                                      clip.duration, kBakeMaxFrames, fps),
+        return make_error(std::format("Baked animation: clip '{}' lasts {} s, more than {} frames at {} fps.",
+                                      clip.name, clip.duration, kBakeMaxFrames, fps),
                           "Bake it at a lower fps, or cut the clip into shorter ones.");
     const std::uint64_t total = bake_texel_count(sk, frames);
     if (maxTexels != 0 && total > maxTexels)
@@ -124,8 +124,9 @@ Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& sk
     if (i < 0) {
         const std::vector<std::string> names = sk.clip_names();
         return make_error(std::format("Baked animation: the model '{}' has no clip '{}'.", sk.path, clipName),
-                          names.empty() ? std::string("The model has no animations: bake a clip of a model that has some.")
-                                        : did_you_mean(clipName, names));
+                          names.empty()
+                              ? std::string("The model has no animations: bake a clip of a model that has some.")
+                              : did_you_mean(clipName, names));
     }
     return bake_clip(sk, sk.clips[std::size_t(i)], fps, loop, maxTexels);
 }
@@ -138,9 +139,9 @@ Result<std::shared_ptr<const BakedClip>> BakedClipCache::get(const std::shared_p
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto it = entries_.find(key); it != entries_.end()) return it->second;
     if (budgetTexels != 0 && texels_ >= budgetTexels)
-        return make_error(
-            std::format("Baked animation: the cache already holds {} texels, the whole budget of {}.", texels_, budgetTexels),
-            "Raise QualityLimits.bakedAnimationTexels, or bake fewer clips and rates.");
+        return make_error(std::format("Baked animation: the cache already holds {} texels, the whole budget of {}.",
+                                      texels_, budgetTexels),
+                          "Raise QualityLimits.bakedAnimationTexels, or bake fewer clips and rates.");
     auto baked = bake_named_clip(*skeleton, clipName, fps, loop, budgetTexels == 0 ? 0 : budgetTexels - texels_);
     if (!baked) return baked.error();
     auto copy = std::make_shared<BakedClip>(**baked);

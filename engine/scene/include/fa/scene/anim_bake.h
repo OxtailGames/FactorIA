@@ -20,6 +20,8 @@ namespace fa {
 // Limits of one baked clip, so a hostile or careless request never allocates a surprise.
 inline constexpr int kBakeMinFps = 1;
 inline constexpr int kBakeMaxFps = 120;
+// The rate a crowd bakes its clips at (the renderer's baked tier and crowd.budget count with it): 30 samples a second is a walk or a run without visible steps.
+inline constexpr int kBakeDefaultFps = 30;
 inline constexpr int kBakeMaxFrames = 4096;
 // Joints of one skin that are baked (the renderer's kMaxSkinJoints: a skin with more is drawn in bind pose).
 inline constexpr int kBakeMaxJoints = 128;
@@ -37,12 +39,14 @@ struct BakedClip {
     std::string clip;   // the clip's name
     int fps = 30;       // the rate it was asked for
     float duration = 0.0f;
-    bool loop = true;  // frame times are duration * f / frames (the clip comes back to frame 0); else duration * f / (frames - 1)
+    bool loop =
+        true;  // frame times are duration * f / frames (the clip comes back to frame 0); else duration * f / (frames - 1)
     int frames = 1;
     int paletteTexels = 0;  // texels of one frame (the sum of skinTexels)
     std::vector<int> skinTexels;
-    std::vector<float> texels;     // frames * paletteTexels * 4 floats
-    std::uint64_t generation = 0;  // BakedClipCache::generation() when it was made (a re-bake of the same key has a new one)
+    std::vector<float> texels;  // frames * paletteTexels * 4 floats
+    std::uint64_t generation =
+        0;  // BakedClipCache::generation() when it was made (a re-bake of the same key has a new one)
 
     // The clip time of frame `f` (clamped to a valid frame).
     float frame_time(int f) const;
@@ -61,11 +65,11 @@ std::uint64_t bake_texel_count(const SkeletonAsset& skeleton, int frames);
 
 // Bakes `clip` of `skeleton` at `fps`. Errors (with the fix): fps outside kBakeMinFps..kBakeMaxFps, a clip with more than kBakeMaxFrames frames, a
 // bake of more than `maxTexels` texels (checked before allocating; 0 = no limit), a skeleton with no node.
-Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& skeleton, const AnimClip& clip, int fps, bool loop,
-                                                   std::uint64_t maxTexels = 0);
+Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& skeleton, const AnimClip& clip, int fps,
+                                                   bool loop, std::uint64_t maxTexels = 0);
 // The same for the clip called `clipName` of `skeleton` (an unknown name lists the skeleton's clips, with a "did you mean").
-Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& skeleton, std::string_view clipName, int fps,
-                                                         bool loop, std::uint64_t maxTexels = 0);
+Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& skeleton, std::string_view clipName,
+                                                         int fps, bool loop, std::uint64_t maxTexels = 0);
 
 // Baked clips by (model, clip, fps, loop), made once and shared. `generation()` rises every time an entry is added or dropped, so a user that keeps
 // something derived from a clip (the renderer's frames) knows when to look again. Thread safe.
@@ -73,8 +77,9 @@ class BakedClipCache {
 public:
     // The baked clip, from the cache or made now. `budgetTexels` is the most texels the cache may hold in all (0 = no limit): a clip that would pass
     // it is an error that names the number and the fix (the cache keeps what it has).
-    Result<std::shared_ptr<const BakedClip>> get(const std::shared_ptr<const SkeletonAsset>& skeleton, std::string_view clipName,
-                                                 int fps, bool loop, std::uint64_t budgetTexels = 0);
+    Result<std::shared_ptr<const BakedClip>> get(const std::shared_ptr<const SkeletonAsset>& skeleton,
+                                                 std::string_view clipName, int fps, bool loop,
+                                                 std::uint64_t budgetTexels = 0);
     // Drops every entry nobody else holds (a clip a renderer still draws stays alive in its hands); true when anything went.
     bool drop_unused();
     void clear();
@@ -84,7 +89,8 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    std::map<std::string, std::shared_ptr<const BakedClip>> entries_;  // key "model\nclip\nfps\nloop": a sorted map, so no hash order shows
+    std::map<std::string, std::shared_ptr<const BakedClip>>
+        entries_;  // key "model\nclip\nfps\nloop": a sorted map, so no hash order shows
     std::uint64_t generation_ = 0;
     std::uint64_t texels_ = 0;
 };

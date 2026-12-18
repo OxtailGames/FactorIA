@@ -210,11 +210,12 @@ struct RendererTestAccess {
         Entity crowd;
         std::vector<std::shared_ptr<const BakedClip>> clips;
     };
-    static void submit_baked(Renderer& r, const std::vector<BakedCrowd>& crowds, const std::vector<CrowdInstance>& agents);
+    static void submit_baked(Renderer& r, const std::vector<BakedCrowd>& crowds,
+                             const std::vector<CrowdInstance>& agents);
     struct BakedProbe {
-        int items = 0;            // agents the last camera job drew
-        int frames = 0;           // distinct baked frames they showed
-        int proxies = 0;          // frames the renderer keeps (alive across frames)
+        int items = 0;             // agents the last camera job drew
+        int frames = 0;            // distinct baked frames they showed
+        int proxies = 0;           // frames the renderer keeps (alive across frames)
         std::uint64_t texels = 0;  // palette texels of the proxies kept
     };
     static BakedProbe baked_probe(const Renderer& r);

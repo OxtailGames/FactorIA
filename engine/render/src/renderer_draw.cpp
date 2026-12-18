@@ -2054,11 +2054,11 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             bv.z01 = z01;
             bv.serial = frameSerial;
             std::vector<MeshItem> agents;
-            bakedLast = append_baked_instances(
-                agents, bv, bakedFrames, bakedRecords.data(), bakedRecords.size(), [&](Entity crowd) -> const BakedModel* {
-                    const auto it = models.find(std::uint64_t(crowd.bits()));
-                    return it == models.end() ? nullptr : &it->second;
-                });
+            bakedLast = append_baked_instances(agents, bv, bakedFrames, bakedRecords.data(), bakedRecords.size(),
+                                               [&](Entity crowd) -> const BakedModel* {
+                                                   const auto it = models.find(std::uint64_t(crowd.bits()));
+                                                   return it == models.end() ? nullptr : &it->second;
+                                               });
             meshes.reserve(meshes.size() + agents.size());
             meshBlended.reserve(meshBlended.size() + agents.size());
             for (MeshItem& a : agents) {
@@ -2838,7 +2838,8 @@ void Renderer::Impl::keep_prev_palette(const MeshItem& mi) {
 // skin changed size). Only the first kMaxSkinJoints joints count, as in the palette the draw uploads.
 const std::vector<Mat4>& Renderer::Impl::prev_palette(const DrawContext& ctx, const MeshItem& mi, int skin) const {
     const std::vector<Mat4>& cur = palette_of(*mi.anim, skin);
-    if (mi.baked && mi.prevAnim) return palette_of(*mi.prevAnim, skin);  // a baked frame: the frame before is a table lookup, no history
+    if (mi.baked && mi.prevAnim)
+        return palette_of(*mi.prevAnim, skin);  // a baked frame: the frame before is a table lookup, no history
     if (!ctx.prevHistory) return cur;
     const auto it = prevPalettes.find(mi.entity.bits());
     if (it == prevPalettes.end() || std::size_t(skin) >= it->second.prev.size()) return cur;

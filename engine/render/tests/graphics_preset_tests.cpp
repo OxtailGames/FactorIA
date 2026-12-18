@@ -113,6 +113,49 @@ TEST_CASE(
     CHECK(quality_limits_to_json(graphics_preset_table(GraphicsPreset::High).limits)["waterDepth"] == true);
 }
 
+TEST_CASE("graphics presets: the animation distances and crowd budgets of each preset, and the JSON names them") {
+    struct Row {
+        GraphicsPreset preset;
+        float full, baked, impostor;
+        int agents, texels;
+    };
+    // Distances in metres (the full-rate, baked and impostor tiers of a crowd and of an Animator.rateByDistance), the agents one frame draws and the
+    // baked RGBA32F texels the renderer keeps (16 bytes each: 4 MB, 16 MB and 32 MB on Low, Medium and High).
+    const Row rows[] = {{GraphicsPreset::Low, 12, 30, 60, 500, 262144},
+                        {GraphicsPreset::Medium, 25, 60, 100, 2000, 1048576},
+                        {GraphicsPreset::High, 45, 100, 180, 10000, 2097152}};
+    for (const Row& r : rows) {
+        const QualityLimits& q = graphics_preset_table(r.preset).limits;
+        CAPTURE(graphics_preset_name(r.preset));
+        CHECK(q.animationFullRateDistance == r.full);
+        CHECK(q.animationBakedDistance == r.baked);
+        CHECK(q.animatedImpostorDistance == r.impostor);
+        CHECK(q.maxCrowdAgents == r.agents);
+        CHECK(q.bakedAnimationTexels == r.texels);
+        // The tiers are nested: a character is full, then baked, then far.
+        CHECK(q.animationFullRateDistance < q.animationBakedDistance);
+        CHECK(q.animationBakedDistance < q.animatedImpostorDistance);
+        const Json j = quality_limits_to_json(q);
+        CHECK(j["animationFullRateDistance"] == doctest::Approx(double(r.full)));
+        CHECK(j["animatedImpostorDistance"] == doctest::Approx(double(r.impostor)));
+        CHECK(j["maxCrowdAgents"] == r.agents);
+        CHECK(j["bakedAnimationTexels"] == r.texels);
+    }
+    // Ultra and Custom never skip, bake or drop anything: the defaults are "never" (past every world) and the agent cap is the Crowd's own.
+    for (GraphicsPreset p : {GraphicsPreset::Ultra, GraphicsPreset::Custom}) {
+        const QualityLimits& q = graphics_preset_table(p).limits;
+        CHECK(q.animationFullRateDistance >= 100000.0f);
+        CHECK(q.animationBakedDistance >= 100000.0f);
+        CHECK(q.animatedImpostorDistance >= 100000.0f);
+        CHECK(q.maxCrowdAgents >= 100000);
+    }
+    for (const char* knob : {"animationFullRateDistance", "animationBakedDistance", "animatedImpostorDistance",
+                             "maxCrowdAgents", "bakedAnimationTexels"}) {
+        const auto& names = quality_knob_names();
+        CHECK_MESSAGE(std::find(names.begin(), names.end(), knob) != names.end(), knob);
+    }
+}
+
 TEST_CASE("graphics presets: the JSON of the limits names every knob once and round-trips the names") {
     const Json j = quality_limits_to_json(graphics_preset_table(GraphicsPreset::Medium).limits);
     REQUIRE(j.is_object());

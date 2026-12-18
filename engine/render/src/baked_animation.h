@@ -60,8 +60,10 @@ private:
 
 // The model and clips of the agents of one Crowd entity (CrowdInstance::crowd), as the caller resolved them.
 struct BakedModel {
-    MeshItem proto;  // the item of the Crowd entity's MeshRenderer, as the gatherer made it: the mesh, material and flags the agents share
-    std::vector<std::shared_ptr<const BakedClip>> clips;  // by CrowdInstance::clipIndex (an index past the list takes the last one)
+    MeshItem
+        proto;  // the item of the Crowd entity's MeshRenderer, as the gatherer made it: the mesh, material and flags the agents share
+    std::vector<std::shared_ptr<const BakedClip>>
+        clips;  // by CrowdInstance::clipIndex (an index past the list takes the last one)
 };
 // What append_instances answers.
 struct BakedCounts {
@@ -84,7 +86,7 @@ struct BakedView {
 // handled GROUPED by (crowd, clipIndex) in the order of their first appearance, so crowds of different models in one list each get their own
 // items, in a fixed order whatever the order of the records. This is the draw P2c's crowd system calls for its baked tier (the records need no
 // entities). A record with no model or no clip, or a position that is not finite, is skipped (counted in `skipped`).
-BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView& view, BakedFrames& frames, const CrowdInstance* records,
-                                   std::size_t count, const BakedResolver& resolve);
+BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView& view, BakedFrames& frames,
+                                   const CrowdInstance* records, std::size_t count, const BakedResolver& resolve);
 
 }  // namespace fa::render

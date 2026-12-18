@@ -3241,7 +3241,8 @@ TEST_CASE("3D GPU skinning: a baked clip frame draws the pixels of the live pale
         a.speed = 0.0f;
         a.time = clip.frame_time(frame);
         update_animators(live, 0.0f);
-        RendererTestAccess::submit_baked(g.renderer, {}, {});  // a submission stays until replaced: the live world has no crowd
+        RendererTestAccess::submit_baked(g.renderer, {},
+                                         {});  // a submission stays until replaced: the live world has no crowd
         const Image want = g.render(live);
         CrowdInstance agent;
         agent.crowd = model;
