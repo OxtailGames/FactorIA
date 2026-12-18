@@ -1,6 +1,5 @@
 #include "fa/scene/motion_match.h"
 
-#include <cstdio>
 #include <algorithm>
 #include <array>
 #include <atomic>
