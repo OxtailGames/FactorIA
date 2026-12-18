@@ -274,7 +274,7 @@ Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vecto
         hips = *h;
         if (root < 0) root = hips;
     }
-    auto foot = [&](const std::string& name, const char* side, const char* option) -> Result<int> {
+    auto find_foot = [&](const std::string& name, const char* side, const char* option) -> Result<int> {
         if (!name.empty()) return find_named_bone(rig, name, option);
         const int n = rig.find_role("foot", 0, side);
         if (n >= 0) return n;
@@ -283,9 +283,9 @@ Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vecto
                        "Name the foot bones with `footL` and `footR`. " +
                            did_you_mean("foot_" + std::string(side), names));
     };
-    auto footL = foot(options.footL, "l", "footL");
+    auto footL = find_foot(options.footL, "l", "footL");
     if (!footL) return footL.error();
-    auto footR = foot(options.footR, "r", "footR");
+    auto footR = find_foot(options.footR, "r", "footR");
     if (!footR) return footR.error();
     const std::array<int, kPoints> nodes{hips, *footL, *footR};
 

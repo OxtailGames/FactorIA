@@ -89,8 +89,7 @@ Json anim3d_motion_db_command(const std::string& projectDir, const Json& a) {
         const Json& c = a["clips"][i];
         const std::string at = "/clips/" + std::to_string(i);
         if (!c.is_string())
-            fail("invalid_argument",
-                 "anim3d.motion_db: " + at + " is " + describe_json_value(c) + ", not a clip path.",
+            fail("invalid_argument", "anim3d.motion_db: " + at + " is " + describe_json_value(c) + ", not a clip path.",
                  "Each is a project-relative .anim.json path.");
         Json one = obj({{"c", c}});
         const std::string rel = clip_path_arg("anim3d.motion_db", one, "c");
@@ -180,9 +179,9 @@ Json anim3d_motion_db_command(const std::string& projectDir, const Json& a) {
     if (undoable)
         r["undo"] = undo_restore(out, before, prevProv);
     else
-        r["warnings"] = Json::array({"The database this call replaced is larger than " +
-                                     std::to_string(kMaxUndoBytes >> 20) +
-                                     " MB, so `undo` is not returned: the same call with the old `clips` makes it again."});
+        r["warnings"] =
+            Json::array({"The database this call replaced is larger than " + std::to_string(kMaxUndoBytes >> 20) +
+                         " MB, so `undo` is not returned: the same call with the old `clips` makes it again."});
     Json steps = Json::array();
     hole_steps(holes, out, steps);
     steps.push_back("anim3d.motion_db_info {\"path\":\"" + out +
@@ -201,8 +200,9 @@ Json anim3d_motion_db_info_command(const std::string& projectDir, const Json& a)
             if (ends_with(to_lower(f), kMotionDbSuffix)) files.push_back(f);
         Json r = obj({{"databases", files}});
         r["nextSteps"] = Json::array(
-            {files.empty() ? "No motion databases yet: anim3d.motion_db {clips, rig} writes one."
-                           : "anim3d.motion_db_info {\"path\": <one of these>} lists its clips, holes and whether it is stale."});
+            {files.empty()
+                 ? "No motion databases yet: anim3d.motion_db {clips, rig} writes one."
+                 : "anim3d.motion_db_info {\"path\": <one of these>} lists its clips, holes and whether it is stale."});
         return r;
     }
     const std::string rel = motion_db_path_arg("anim3d.motion_db_info", a, "path");
@@ -260,8 +260,9 @@ void register_anim3d_motion_db_commands(CommandRegistry& registry, const std::st
         " The result carries `undo`: {command: \"anim3d.restore\", args} puts the previous database file back (or "
         "deletes a file this call created), which is how the editor undoes it.";
     const Json rigProp = path_property(
-        "read", "The baked rig the clips were made for: a .rig.glb written by rig.bake, or the .rig.json that bakes it. "
-                "Project-relative.");
+        "read",
+        "The baked rig the clips were made for: a .rig.glb written by rig.bake, or the .rig.json that bakes it. "
+        "Project-relative.");
     {
         CommandInfo info;
         info.name = "anim3d.motion_db";
@@ -283,15 +284,16 @@ void register_anim3d_motion_db_commands(CommandRegistry& registry, const std::st
             "Each clip's content hash is recorded, so anim3d.motion_db_info and project.validate say when a clip "
             "changed after the database was built. Holes: speeds 0, 1.4, 3 and 5 m/s, in-place turns of +-45, +-90 "
             "and +-180 deg, plus start and stop transitions, which no generator makes (`note` says what to do). The "
-            "recipe is recorded, so assets.regenerate makes it again. Example: {\"clips\":[\"anim/hero_walk.anim.json\","
+            "recipe is recorded, so assets.regenerate makes it again. Example: "
+            "{\"clips\":[\"anim/hero_walk.anim.json\","
             "\"anim/hero_run.anim.json\"],\"rig\":\"assets/models/hero.rig.glb\"}" +
             kUndoNote;
-        Json clipsProp = Json::object(
-            {{"type", "array"},
-             {"items", path_property("read", "A 3D clip (ending in .anim.json), project-relative.")},
-             {"minItems", 1},
-             {"maxItems", int(kMaxClips)},
-             {"description", "The 3D clips the database is made from, each once."}});
+        Json clipsProp =
+            Json::object({{"type", "array"},
+                          {"items", path_property("read", "A 3D clip (ending in .anim.json), project-relative.")},
+                          {"minItems", 1},
+                          {"maxItems", int(kMaxClips)},
+                          {"description", "The 3D clips the database is made from, each once."}});
         Json tagsProp = Json::object({{"type", "array"},
                                       {"items", Json::object({{"type", "string"}})},
                                       {"maxItems", int(kMaxTags)},
@@ -336,7 +338,8 @@ void register_anim3d_motion_db_commands(CommandRegistry& registry, const std::st
         });
     }
     using namespace capability_sets;
-    declare_command_capabilities(registry, {{"anim3d.motion_db", writes_project()}, {"anim3d.motion_db_info", reads()}});
+    declare_command_capabilities(registry,
+                                 {{"anim3d.motion_db", writes_project()}, {"anim3d.motion_db_info", reads()}});
 }
 
 }  // namespace fa::assets_detail

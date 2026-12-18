@@ -57,7 +57,7 @@ struct MotionDbOptions {
     float rate =
         kMotionDbRate;   // rows per second of clip (the format fixes 30; kept so the file says what it was built with)
     bool mirror = true;  // also add every frame mirrored left to right (the entry is flagged `mirrored`)
-    std::string hips;    // bone name of the hips ("" = the rig's hips role)
+    std::string hips;    // bone name of the hips ("" = the rig's root bone, the hips of every rig.bake template)
     std::string footL, footR;  // bone names of the feet ("" = the rig's foot roles)
     std::vector<std::string>
         tags;  // tags added to every entry (a clip's own tags: its file name, its `generated` kind, "loop" or "once")

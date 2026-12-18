@@ -42,7 +42,8 @@ std::shared_ptr<Baked> person() {
         REQUIRE(doc.ok());
         auto b = evaluate_model(*doc);
         REQUIRE(b.ok());
-        auto rd = parse_rig_doc(J(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid"})"), "t.rig.json");
+        auto rd = parse_rig_doc(J(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid"})"),
+                                "t.rig.json");
         REQUIRE(rd.ok());
         auto fit = fit_rig(*rd, b->data);
         REQUIRE(fit.ok());
@@ -65,7 +66,9 @@ std::shared_ptr<const Anim3DClip> generate(const char* kind, const char* params 
     return std::make_shared<const Anim3DClip>(std::move(*r));
 }
 
-MotionDbSource source(const std::string& path, std::shared_ptr<const Anim3DClip> clip) { return {path, std::move(clip)}; }
+MotionDbSource source(const std::string& path, std::shared_ptr<const Anim3DClip> clip) {
+    return {path, std::move(clip)};
+}
 
 MotionDb build(const std::vector<MotionDbSource>& sources, const MotionDbOptions& o = {}) {
     auto r = build_motion_db(*person()->sk, sources, o);
@@ -267,7 +270,8 @@ TEST_CASE("motion db: the holes of a walk-only database name the clips that fill
             // every ready call runs: the generator accepts its kind and parameters
             REQUIRE(h.generateCall.is_object());
             CHECK(h.generateCall["rig"] == "assets/models/p.rig.glb");
-            auto r = generate_anim3d(person()->rig, h.generateCall["kind"].get<std::string>(), h.generateCall["params"]);
+            auto r =
+                generate_anim3d(person()->rig, h.generateCall["kind"].get<std::string>(), h.generateCall["params"]);
             CHECK_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
         }
     }
@@ -285,7 +289,8 @@ TEST_CASE("motion db: the holes of a walk-only database name the clips that fill
         if (!h.generateCall.is_object()) continue;
         auto r = generate_anim3d(person()->rig, h.generateCall["kind"].get<std::string>(), h.generateCall["params"]);
         REQUIRE(r.ok());
-        src.push_back(source("anim/c" + std::to_string(n++) + ".anim.json", std::make_shared<const Anim3DClip>(std::move(*r))));
+        src.push_back(
+            source("anim/c" + std::to_string(n++) + ".anim.json", std::make_shared<const Anim3DClip>(std::move(*r))));
     }
     MotionDb more = build(src);
     more.rig = db.rig;
