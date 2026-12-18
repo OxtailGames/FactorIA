@@ -116,7 +116,7 @@ hundreds of full poses (`QualityLimits`, the knobs of `graphics.preset`):
 | `animationBakedDistance` | 30 m | 60 m | 100 m | 100000 m | An Animator with `rateByDistance` builds its pose every 2nd step up to here and every 4th beyond. |
 | `animatedImpostorDistance` | 60 m | 100 m | 180 m | 100000 m | A crowd agent plays a baked clip up to here and is a card of the crowd's animated impostor atlas beyond (still baked when the `Crowd` has no `impostor`). |
 | `maxCrowdAgents` | 500 | 2000 | 10000 | 100000 | The most agents a frame draws; the nearest stay. |
-| `bakedAnimationTexels` | 262144 (4 MB) | 1048576 (16 MB) | 2097152 (32 MB) | 4194304 (64 MB) | The most RGBA32F texels (16 bytes each, 3 per joint per frame) the baked clips of the crowds keep in all (a clip that would pass it is refused, the log says so once, and the agents of that `Crowd` are not drawn). |
+| `bakedAnimationTexels` | 262144 (4 MB) | 1048576 (16 MB) | 2097152 (32 MB) | 4194304 (64 MB) | The most RGBA32F texels (16 bytes each, 3 per joint per frame) the baked clips of the crowds keep in all. It counts those palettes only, not the live copy the renderer makes of each frame an agent shows (about 128 bytes per joint, kept 8 frames after the last draw; a 60-joint rig shows 30 frames of a clip with about 230 KB more). A clip that would pass it is refused: the log says so once and the agents of that `Crowd` are not drawn. |
 
 `crowd.budget {scene?, preset?, viewer?}` reads a scene (the open world without `scene`) and answers, for each preset, how many agents of every
 `Crowd` stand in each tier (the agents are taken to be spread evenly over `spawnArea` and seen from `viewer`, by default the main camera), the

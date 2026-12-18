@@ -3440,7 +3440,12 @@ static void register_animator(TypeRegistry& r) {
             "beyond it, and not at all while it is outside the view. The clip time, the events and the state machine "
             "always run every step, so what the game sees (events, state, time) is the same with it on or off; only "
             "the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics "
-            "preset (graphics.preset); without them nothing is skipped.")
+            "preset (graphics.preset); without them nothing is skipped. Caveats: the rate follows the first "
+            "rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a "
+            "second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette "
+            "see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a "
+            "character out of its view is not rebuilt at all); leave this off for a character those must see "
+            "exact.")
         .field("fade", &Animator::fade,
                "Cross-fade seconds used when `clip` is changed by assignment (play() takes its own).")
         .range(0, 60)

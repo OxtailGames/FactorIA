@@ -137,7 +137,7 @@ struct MeshItem {
     const TerrainDraw* terrain = nullptr;
     // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS twelve
     // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w) and
-    // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, 0. A terrain node and a shells layer fill the
+    // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, the tint of a crowd's agent (kInstTintWhite minus pack_instance_tint; 0 = white). A terrain node and a shells layer fill the
     // first eight / the first of them; the rest stays 0.
     const ImpostorDraw* impostor = nullptr;
     std::array<float, 12> terrainNode{};

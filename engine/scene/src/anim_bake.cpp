@@ -64,8 +64,9 @@ std::uint64_t bake_texel_count(const SkeletonAsset& sk, int frames) {
     return saturating_mul(perFrame, std::uint64_t(std::max(frames, 0)));
 }
 
-Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& sk, const AnimClip& clip, int fps, bool loop,
-                                                   std::uint64_t maxTexels) {
+// The bake itself, mutable so that the cache can stamp its generation on the one it made instead of copying it.
+static Result<std::shared_ptr<BakedClip>> bake_clip_impl(const SkeletonAsset& sk, const AnimClip& clip, int fps,
+                                                         bool loop, std::uint64_t maxTexels) {
     if (fps < kBakeMinFps || fps > kBakeMaxFps)
         return make_error(std::format("Baked animation: fps {} is outside {}..{}.", fps, kBakeMinFps, kBakeMaxFps),
                           "Use 30 for a walk or a run and 10 to 15 for a far crowd: the animation is sampled that many "
@@ -115,11 +116,18 @@ Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& sk, cons
             }
         }
     }
-    return std::shared_ptr<const BakedClip>(std::move(out));
+    return out;
 }
 
-Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& sk, std::string_view clipName, int fps,
-                                                         bool loop, std::uint64_t maxTexels) {
+Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& sk, const AnimClip& clip, int fps, bool loop,
+                                                   std::uint64_t maxTexels) {
+    auto out = bake_clip_impl(sk, clip, fps, loop, maxTexels);
+    if (!out) return out.error();
+    return std::shared_ptr<const BakedClip>(std::move(*out));
+}
+
+static Result<std::shared_ptr<BakedClip>> bake_named_clip_impl(const SkeletonAsset& sk, std::string_view clipName,
+                                                               int fps, bool loop, std::uint64_t maxTexels) {
     const int i = sk.find_clip(clipName);
     if (i < 0) {
         const std::vector<std::string> names = sk.clip_names();
@@ -128,7 +136,14 @@ Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& sk
                               ? std::string("The model has no animations: bake a clip of a model that has some.")
                               : did_you_mean(clipName, names));
     }
-    return bake_clip(sk, sk.clips[std::size_t(i)], fps, loop, maxTexels);
+    return bake_clip_impl(sk, sk.clips[std::size_t(i)], fps, loop, maxTexels);
+}
+
+Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& sk, std::string_view clipName, int fps,
+                                                         bool loop, std::uint64_t maxTexels) {
+    auto out = bake_named_clip_impl(sk, clipName, fps, loop, maxTexels);
+    if (!out) return out.error();
+    return std::shared_ptr<const BakedClip>(std::move(*out));
 }
 
 Result<std::shared_ptr<const BakedClip>> BakedClipCache::get(const std::shared_ptr<const SkeletonAsset>& skeleton,
@@ -137,26 +152,35 @@ Result<std::shared_ptr<const BakedClip>> BakedClipCache::get(const std::shared_p
     if (!skeleton) return make_error("Baked animation: no skeleton.", "Pass the skeleton of a loaded skinned model.");
     const std::string key = std::format("{}\n{}\n{}\n{}", skeleton->path, clipName, fps, loop ? 1 : 0);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto it = entries_.find(key); it != entries_.end()) return it->second;
-    if (budgetTexels != 0 && texels_ >= budgetTexels)
+    // An entry belongs to the skeleton object it was baked from: a model that was read again (the file changed, the import limits did) is
+    // another object with the same path, and its clips may differ, so the old bake is replaced instead of returned.
+    std::uint64_t replaced =
+        0;  // texels of the stale entry this one replaces (they leave the budget when the new bake is made)
+    if (auto it = entries_.find(key); it != entries_.end()) {
+        const std::weak_ptr<const SkeletonAsset>& owner = it->second.skeleton;
+        if (!owner.owner_before(skeleton) && !skeleton.owner_before(owner)) return it->second.clip;
+        replaced = std::uint64_t(it->second.clip->texels.size() / 4);
+    }
+    const std::uint64_t held = texels_ - replaced;
+    if (budgetTexels != 0 && held >= budgetTexels)
         return make_error(std::format("Baked animation: the cache already holds {} texels, the whole budget of {}.",
-                                      texels_, budgetTexels),
+                                      held, budgetTexels),
                           "Raise QualityLimits.bakedAnimationTexels, or bake fewer clips and rates.");
-    auto baked = bake_named_clip(*skeleton, clipName, fps, loop, budgetTexels == 0 ? 0 : budgetTexels - texels_);
+    auto baked = bake_named_clip_impl(*skeleton, clipName, fps, loop, budgetTexels == 0 ? 0 : budgetTexels - held);
     if (!baked) return baked.error();
-    auto copy = std::make_shared<BakedClip>(**baked);
-    copy->generation = ++generation_;
-    texels_ += std::uint64_t(copy->texels.size() / 4);
-    entries_[key] = copy;
-    return std::shared_ptr<const BakedClip>(copy);
+    std::shared_ptr<BakedClip> made = std::move(*baked);
+    made->generation = ++generation_;
+    texels_ = held + std::uint64_t(made->texels.size() / 4);
+    entries_[key] = Entry{made, skeleton};
+    return std::shared_ptr<const BakedClip>(std::move(made));
 }
 
 bool BakedClipCache::drop_unused() {
     std::lock_guard<std::mutex> lock(mutex_);
     bool any = false;
     for (auto it = entries_.begin(); it != entries_.end();) {
-        if (it->second.use_count() == 1) {
-            texels_ -= std::uint64_t(it->second->texels.size() / 4);
+        if (it->second.clip.use_count() == 1) {
+            texels_ -= std::uint64_t(it->second.clip->texels.size() / 4);
             it = entries_.erase(it);
             any = true;
         } else {

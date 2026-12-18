@@ -133,7 +133,11 @@ against 442 ms for its own distance fields before the engine had these; it now u
 A `Crowd` (NAVIGATION.md, "Crowds") costs, per fixed step, about the number of its agents times the agents near each one: the avoidance
 looks at the nine grid cells around an agent (cells `neighbourRadius` wide) and keeps the nearest `maxNeighbours`, so doubling the agents
 of a crowd on the same area doubles the work, never squares it. The flow field of a goal is searched once when the grid or the goals
-change (one pass over the grid, at most 1048576 cells), then each agent's next step is a table lookup. What to tune: `maxNeighbours` and
+change (one pass over the grid, at most 1048576 cells), then each agent's next step is a table lookup. The search runs inside the
+fixed step, when the first agent needs it: a large grid, or a script that calls `crowd.set_goal` every frame, pays a new pass each time the
+goals differ. Every step the system also walks the static colliders (a box, sphere or capsule with no body, or a Static one) to notice a
+change, and a door or platform moved only by its `Transform` counts as static: while it moves, the grid is rebuilt every step. Give a moving
+obstacle a kinematic or dynamic body, or keep it out of the crowd's `bounds`. What to tune: `maxNeighbours` and
 `neighbourRadius` (lower is faster), `cellSize` (larger cells are a smaller grid), fewer goals, and the preset's `maxCrowdAgents`, which
 caps the agents. `crowd.info` shows the agents per draw tier and the grid; `crowd.budget` the cost of the drawing on each preset. The
 engine test `crowd: the work of a step is a count of near agents` holds the count of neighbour candidates per agent.

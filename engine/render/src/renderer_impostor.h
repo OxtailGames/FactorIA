@@ -75,6 +75,12 @@ struct ImpostorCamera {
 // entity (a fixed share of the clip's length from the entity's id, so a field of cards does not step in unison). Frame blending as
 // impostor_frame_at.
 ImpostorPlayback impostor_playback(const World& world, Entity entity, const ImpostorAtlas& atlas, float clock);
+// The same for a card that is no entity (a Foliage instance): the engine clock plus a phase from `key` (impostor_position_key of where it stands),
+// so a field of cards does not step in unison. A static atlas: frame 0.
+ImpostorPlayback impostor_playback_at(const ImpostorAtlas& atlas, float clock, std::uint64_t key);
+// A key for impostor_playback_at from a world position: the bits of the three coordinates mixed, so two instances at different places start at
+// different moments and the same place always starts at the same one.
+std::uint64_t impostor_position_key(const Vec3& position);
 
 class ImpostorDraws {
 public:

@@ -71,7 +71,7 @@ Result<std::shared_ptr<const BakedClip>> bake_clip(const SkeletonAsset& skeleton
 Result<std::shared_ptr<const BakedClip>> bake_named_clip(const SkeletonAsset& skeleton, std::string_view clipName,
                                                          int fps, bool loop, std::uint64_t maxTexels = 0);
 
-// Baked clips by (model, clip, fps, loop), made once and shared. `generation()` rises every time an entry is added or dropped, so a user that keeps
+// Baked clips by (model, clip, fps, loop), made once and shared; a model read again (another SkeletonAsset object under the same path) gets its clips baked again. `generation()` rises every time an entry is added or dropped, so a user that keeps
 // something derived from a clip (the renderer's frames) knows when to look again. Thread safe.
 class BakedClipCache {
 public:
@@ -89,8 +89,13 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    std::map<std::string, std::shared_ptr<const BakedClip>>
-        entries_;  // key "model\nclip\nfps\nloop": a sorted map, so no hash order shows
+    // One clip and the skeleton object it was baked from (weak: the cache does not keep a model alive; a skeleton that was read again is another
+    // object, so its clips are baked again).
+    struct Entry {
+        std::shared_ptr<const BakedClip> clip;
+        std::weak_ptr<const SkeletonAsset> skeleton;
+    };
+    std::map<std::string, Entry> entries_;  // key "model\nclip\nfps\nloop": a sorted map, so no hash order shows
     std::uint64_t generation_ = 0;
     std::uint64_t texels_ = 0;
 };

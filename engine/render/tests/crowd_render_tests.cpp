@@ -413,6 +413,9 @@ TEST_CASE("crowd render: a Crowd that cannot be drawn says why once and draws no
         CHECK(g.renderer.stats().crowdDropped == 1);
         CHECK(log.count("'Bnd'") == 1);
         CHECK(log.count("Bend") >= 1);
+        // The message names the key the user wrote (walk), not the slot that was filled from it first (idle)
+        CHECK(log.count("Crowd.clips.walk 'Bnd'") == 1);
+        CHECK(log.count("Crowd.clips.idle") == 0);
     }
     {  // no model
         World w;
@@ -518,4 +521,139 @@ TEST_CASE("crowd render: the MeshRenderer.tint of the Crowd entity is multiplied
         CHECK(diff_images(agentOnly, both, 2.0f / 255.0f).meanError > 1e-4);
         CHECK(diff_images(tinted, both, 2.0f / 255.0f).meanError > 1e-4);
     }
+}
+
+TEST_CASE("crowd render: a camera that does not draw the Crowd entity says nothing and drops nothing, and a Crowd with "
+          "no MeshRenderer still warns") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    ProblemLog log;
+    World w;
+    add_set(w);
+    Crowd& c = add_crowd(w, "crowd", "assets/rig.gltf");
+    w.info(w.find("crowd")).tags = {"npc"};
+    add_agent(c, {0, 0, 0}, CrowdTier::Baked);
+    add_agent(c, {1, 0, 0}, CrowdTier::Baked);
+    Camera* cam = w.get<Camera>(w.find("cam"));
+    REQUIRE(cam);
+    cam->hideTags = Json::array({"npc"});
+    g.render(w);
+    g.render(w);
+    CHECK(g.renderer.stats().crowdBaked == 0);
+    CHECK(g.renderer.stats().crowdDropped == 0);
+    CHECK(log.count("has no MeshRenderer") == 0);
+    // the camera that draws it again sees the agents
+    cam->hideTags = Json::array();
+    g.render(w);
+    CHECK(g.renderer.stats().crowdBaked == 2);
+    CHECK(g.renderer.stats().crowdDropped == 0);
+    CHECK(log.count("Crowd") == 0);
+    // an entity that has no MeshRenderer at all is still reported (once), and its agents are dropped
+    World bare;
+    add_set(bare);
+    for (int i = 0; i < 4; ++i)
+        make(bare, "pad",
+             {0, 0, 0});  // the renderer says each warning once per entity: not the place of the test above
+    Entity e = make(bare, "bare", {0, 0, 0});
+    Crowd& bc = bare.add<Crowd>(e);
+    bc.model = "assets/rig.gltf";
+    bc.clips = Json::object({{"walk", "Bend"}});
+    add_agent(bc, {0, 0, 0}, CrowdTier::Baked);
+    g.render(bare);
+    CHECK(g.renderer.stats().crowdDropped == 1);
+    CHECK(log.count("has no MeshRenderer") == 1);
+}
+
+TEST_CASE("crowd render: a Crowd that is gone frees its model and its baked clips, the others keep theirs") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    install_rig("skinned_two_bone_uv.gltf", "assets/rig2.gltf");
+    World w;
+    add_set(w);
+    Crowd& a = add_crowd(w, "crowdA", "assets/rig.gltf");
+    Crowd& b = add_crowd(w, "crowdB", "assets/rig2.gltf");
+    add_agent(a, {-1, 0, 0}, CrowdTier::Baked, 0.2f);
+    add_agent(b, {1, 0, 0}, CrowdTier::Baked, 0.4f);
+    g.render(w);
+    CHECK(g.renderer.stats().crowdBaked == 2);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).models == 2);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).bakedClips == 2);
+    // crowdA goes: its model at once, its clip once the frames that showed it have expired (kBakedKeepFrames)
+    w.destroy(w.find("crowdA"));
+    w.flush();
+    for (int i = 0; i < 12; ++i) g.render(w);
+    CHECK(g.renderer.stats().crowdBaked == 1);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).models == 1);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).bakedClips == 1);
+    // the last one goes: a world with no Crowd keeps nothing
+    w.destroy(w.find("crowdB"));
+    w.flush();
+    for (int i = 0; i < 12; ++i) g.render(w);
+    CHECK(g.renderer.stats().crowdBaked == 0);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).models == 0);
+    CHECK(RendererTestAccess::baked_probe(g.renderer).bakedClips == 0);
+}
+
+TEST_CASE("crowd render: maxCrowdAgents keeps the agent that comes first in the list when distances are equal") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    // two agents at exactly the same distance from the camera (x = -1 and x = +1, the camera on x = 0)
+    auto world_with = [&](const std::vector<float>& xs) {
+        auto w = std::make_unique<World>();
+        add_set(*w);
+        Crowd& c = add_crowd(*w, "crowd", "assets/rig.gltf");
+        for (float x : xs) add_agent(c, {x, 0, 0}, CrowdTier::Baked, 0.3f);
+        return w;
+    };
+    const Image onlyLeft = g.render(*world_with({-1.0f}));
+    const Image onlyRight = g.render(*world_with({1.0f}));
+    CHECK(diff_images(onlyLeft, onlyRight, 1.0f / 255.0f).meanError > 1e-4);
+    render::QualityLimits q;
+    q.maxCrowdAgents = 1;
+    g.renderer.set_quality(q);
+    const Image leftFirst = g.render(*world_with({-1.0f, 1.0f}));
+    CHECK(g.renderer.stats().crowdBaked == 1);
+    CHECK(g.renderer.stats().crowdDropped == 1);
+    CHECK(diff_images(onlyLeft, leftFirst, 1.0f / 255.0f).meanError < 1e-5);
+    const Image rightFirst = g.render(*world_with({1.0f, -1.0f}));
+    CHECK(diff_images(onlyRight, rightFirst, 1.0f / 255.0f).meanError < 1e-5);
+}
+
+TEST_CASE("crowd render: the tint of an agent reaches its impostor card") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    const std::string atlas = write_atlas("walk4tint", 4);
+    ProblemLog log;
+    auto card_with = [&](std::uint32_t tint) {
+        World w;
+        add_camera(w, {0, 0, 8});
+        Crowd& c = add_crowd(w, "crowd", "assets/rig.gltf", true);
+        c.impostor = atlas;
+        add_agent(c, {0, 0, 0}, CrowdTier::Impostor, 0.0f, 1, 0.0f, tint);
+        const Image img = g.render(w);
+        REQUIRE(g.renderer.stats().crowdImpostors == 1);
+        return img.pixel(160, 90);
+    };
+    const Color plain = card_with(0xFFFFFFu);
+    CHECK(near_colour(plain, sheet_colour(0)));  // white = the atlas's own colour
+    const Color red = card_with(0xFF2020u);
+    // the green and blue channels are cut to an eighth, the red one stays
+    CHECK(red.g < plain.g * 0.6f);
+    CHECK(red.r > plain.r * 0.8f);
+    const Color green = card_with(0x00FF00u);
+    CHECK(green.r < plain.r * 0.3f);
+    CHECK(green.g > plain.g * 0.8f);
+    CHECK(log.count("Crowd") == 0);
 }

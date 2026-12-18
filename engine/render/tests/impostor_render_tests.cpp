@@ -1132,6 +1132,48 @@ TEST_CASE("impostor render: without an Animator the card plays from the engine c
     CHECK(render::impostor_playback(w, second, still, 9.0f).blend == 0.0f);
 }
 
+TEST_CASE("impostor render: the cards of a Foliage with an animated atlas play from the world clock, each from its own "
+          "start") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // the playback itself: the same place always starts at the same moment, two places at different ones, and the clock moves it
+    ImpostorAtlas a;
+    a.views = 3;
+    a.frameSize = 16;
+    a.frames = 8;
+    a.fps = 4.0f;
+    a.loop = true;
+    const std::uint64_t k1 = render::impostor_position_key({1.0f, 0.0f, -12.0f}),
+                        k2 = render::impostor_position_key({2.0f, 0.0f, -12.0f});
+    CHECK(k1 == render::impostor_position_key({1.0f, 0.0f, -12.0f}));
+    CHECK(k1 != k2);
+    auto at = [&](std::uint64_t key, float clock) {
+        const render::ImpostorPlayback p = render::impostor_playback_at(a, clock, key);
+        return p.frame0 + p.blend;
+    };
+    CHECK(at(k1, 0.0f) != at(k2, 0.0f));
+    CHECK(at(k1, 0.0f) != at(k1, 0.5f));
+    CHECK(at(k1, 3.0f) == doctest::Approx(at(k1, 3.0f)));
+    ImpostorAtlas still;
+    CHECK(render::impostor_playback_at(still, 5.0f, k1).frame0 == 0.0f);
+    // drawn: two world times show two pictures with the animated atlas, one with a static one
+    auto shot = [&](const std::string& name, bool animated) {
+        const std::string model = write_plant(name, !animated);
+        if (animated)
+            write_animated_atlas(name, 2, 2.0f, true);  // a loop of one second: half a second apart is the other sheet
+        FarForest f(model, name + ".foliage", {-12.0f}, 5.0f, 2.0f);
+        f.render();
+        const Image first = g.render(f.w);
+        REQUIRE(g.renderer.stats().impostors == 1);
+        f.w.advance_clock(0.5);
+        const Image second = g.render(f.w);
+        return differing(first, second, 0.0f);
+    };
+    CHECK(shot("fol_anim", true) > 0);
+    CHECK(shot("fol_still", false) == 0);
+    g.renderer.clear_asset_cache();
+}
+
 TEST_CASE("impostor render: append_cards makes one card item per record, with its frames, and skips a record that is "
           "not finite") {
     Gfx& g = gfx();

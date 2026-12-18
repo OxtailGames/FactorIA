@@ -72,6 +72,42 @@ bool read_box(const Json& j, Vec3& lo, Vec3& hi) {
     return true;
 }
 
+// Every per-agent array of the runtime as long as `position` (what an agent that appeared gets: the defaults; its previous place is its place).
+void resize_agents(CrowdRuntime& rt) {
+    const std::size_t n = rt.position.size();
+    rt.velocity.resize(n, Vec3{0, 0, 0});
+    rt.facing.resize(n, 0.0f);
+    rt.phase.resize(n, 0.0f);
+    rt.clipIndex.resize(n, 0u);
+    rt.tint.resize(n, 0xFFFFFFu);
+    rt.tier.resize(n, CrowdTier::Full);
+    rt.alive.resize(n, std::uint8_t(1));
+    rt.speedFactor.resize(n, 1.0f);
+    rt.stuckTime.resize(n, 0.0f);
+    rt.arrived.resize(n, std::uint8_t(0));
+    const std::size_t hadPos = std::min(rt.prevPosition.size(), n), hadYaw = std::min(rt.prevFacing.size(), n);
+    rt.prevPosition.resize(n);
+    rt.prevFacing.resize(n);
+    for (std::size_t i = hadPos; i < n; ++i) rt.prevPosition[i] = rt.position[i];
+    for (std::size_t i = hadYaw; i < n; ++i) rt.prevFacing[i] = rt.facing[i];
+}
+
+void remove_all_agents(CrowdRuntime& rt) {
+    rt.position.clear();
+    rt.velocity.clear();
+    rt.facing.clear();
+    rt.phase.clear();
+    rt.clipIndex.clear();
+    rt.tint.clear();
+    rt.tier.clear();
+    rt.alive.clear();
+    rt.speedFactor.clear();
+    rt.stuckTime.clear();
+    rt.arrived.clear();
+    rt.prevPosition.clear();
+    rt.prevFacing.clear();
+}
+
 std::string entity_name(const World& w, Entity e) {
     const EntityInfo* info = w.get<EntityInfo>(e);
     return info ? info->id : std::string("?");
@@ -133,15 +169,17 @@ struct CrowdSystem::Impl {
         std::uint32_t spawnCounter = 0;
         bool hurry = false;
         bool warnedCap = false, warnedGrid = false, warnedField = false, warnedClips = false, warnedRaster = false;
-        // clips
-        std::string clipSig;
+        bool warnedSpawnArea = false, warnedBounds = false, warnedGoals = false, warnedGoal = false;
+        // clips: the model and `clips` the durations below were read for
+        bool clipsKnown = false;
+        std::string clipModel;
+        Json clipNames;
         float clipDuration[3] = {1.0f, 1.0f, 1.0f};
-        // per agent (parallel to the CrowdRuntime vectors)
-        std::vector<float> speedFactor, stuckTime;
-        std::vector<std::uint8_t> arrived;
+        // per agent, parallel to the CrowdRuntime vectors (what changes an agent's motion is in CrowdRuntime itself)
         std::vector<float> dist;
         // scratch
         std::vector<std::int32_t> live;
+        std::vector<Vec2> goalScratch;
         std::vector<Vec2> pos, vel, pref, out, before;
         std::vector<float> rad;
         AvoidanceSolver solver;
@@ -151,6 +189,17 @@ struct CrowdSystem::Impl {
         double meanSpeed = 0.0;
         std::uint64_t order = 0;
     };
+
+    // update()'s lists, kept between steps so a step allocates nothing once they are big enough.
+    struct Cand {
+        float d;
+        std::uint64_t crowd;
+        std::uint32_t idx;
+    };
+    std::vector<Entity> owners;
+    std::vector<std::pair<Crowd*, State*>> drawn;
+    std::vector<Cand> cands;
+    std::vector<Crowd*> byOrder;
 
     std::map<std::uint64_t, std::unique_ptr<State>> states;
     std::vector<Footprint> blockers;
@@ -191,6 +240,10 @@ void CrowdSystem::clear() {
     impl_->blockerSig = 0;
     impl_->collected = false;
     impl_->warnedMesh = false;
+    impl_->owners.clear();
+    impl_->drawn.clear();
+    impl_->cands.clear();
+    impl_->byOrder.clear();
     impl_->gridBuilds = 0;
     impl_->lastCandidates = impl_->lastAgents = 0;
 }
@@ -296,13 +349,30 @@ void CrowdSystem::Impl::prepare(World& world, Entity e, Crowd& c, State& st) {
     const Vec3 at = world.world_position(e);
     const bool atFinite = std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z);
     const Vec3 origin = atFinite ? at : Vec3{0, 0, 0};
+    // An empty box is the documented default; a box that is there and cannot be read is a mistake: one warning says which field, what is
+    // wrong and what the field looks like (the default is used meanwhile).
+    auto warn_box = [&](bool& warned, const char* field, const Json& j, const char* fallback) {
+        if (warned) return;
+        warned = true;
+        const std::string text = j.dump();
+        FA_WARN("crowd",
+                "Crowd '{}': `{}` is {} but must be {{\"min\": [x, y, z], \"max\": [x, y, z]}} (finite numbers of at "
+                "most 1000000, "
+                "metres); {} is used instead.",
+                entity_name(world, e), field, text.size() > 80 ? text.substr(0, 80) + "..." : text, fallback);
+    };
+    auto box_is_empty = [](const Json& j) { return j.is_null() || (j.is_object() && j.empty()); };
     Vec3 lo{}, hi{};
     if (!read_box(c.spawnArea, lo, hi)) {
+        if (!box_is_empty(c.spawnArea))
+            warn_box(st.warnedSpawnArea, "spawnArea", c.spawnArea, "a box of 10 m around the entity");
         lo = {origin.x - 5.0f, origin.y, origin.z - 5.0f};
         hi = {origin.x + 5.0f, origin.y, origin.z + 5.0f};
     }
     Vec3 blo{}, bhi{};
     if (!read_box(c.bounds, blo, bhi)) {
+        if (!box_is_empty(c.bounds))
+            warn_box(st.warnedBounds, "bounds", c.bounds, "the spawn area grown by 20 m on x and z");
         blo = {lo.x - 20.0f, lo.y, lo.z - 20.0f};
         bhi = {hi.x + 20.0f, hi.y, hi.z + 20.0f};
     }
@@ -400,18 +470,41 @@ void CrowdSystem::Impl::prepare(World& world, Entity e, Crowd& c, State& st) {
     }
 
     // The goals: `goals` (valid points, at most kCrowdMaxGoals) or `goal`.
-    std::vector<Vec2> goals;
+    std::vector<Vec2>& goals = st.goalScratch;
+    goals.clear();
     if (c.goals.is_array()) {
         for (std::size_t i = 0; i < c.goals.size() && goals.size() < std::size_t(kCrowdMaxGoals); ++i) {
             Vec3 g;
-            if (read_point(c.goals[i], g)) goals.push_back({g.x, g.z});
+            if (read_point(c.goals[i], g)) {
+                goals.push_back({g.x, g.z});
+            } else if (!st.warnedGoals) {
+                st.warnedGoals = true;
+                const std::string text = c.goals[i].dump();
+                FA_WARN("crowd",
+                        "Crowd '{}': `goals`/{} is {} but must be [x, y, z] (finite numbers of at most 1000000, "
+                        "metres); that goal is "
+                        "left out.",
+                        entity_name(world, e), i, text.size() > 80 ? text.substr(0, 80) + "..." : text);
+            }
         }
+    } else if (!c.goals.is_null() && !st.warnedGoals) {
+        st.warnedGoals = true;
+        FA_WARN("crowd", "Crowd '{}': `goals` must be a list of [x, y, z] points, not {}; `goal` is used instead.",
+                entity_name(world, e), c.goals.dump().substr(0, 80));
     }
     if (goals.empty()) {
         const Vec3 g = c.goal;
-        goals.push_back(std::isfinite(g.x) && std::isfinite(g.z) && std::fabs(g.x) <= 1.0e6f && std::fabs(g.z) <= 1.0e6f
-                            ? Vec2{g.x, g.z}
-                            : Vec2{0, 0});
+        const bool ok =
+            std::isfinite(g.x) && std::isfinite(g.z) && std::fabs(g.x) <= 1.0e6f && std::fabs(g.z) <= 1.0e6f;
+        if (!ok && !st.warnedGoal) {
+            st.warnedGoal = true;
+            FA_WARN("crowd",
+                    "Crowd '{}': `goal` [{}, {}, {}] is not a finite point of at most 1000000 metres; the agents walk "
+                    "to [0, 0, 0] "
+                    "instead. Set `goal` to a point [x, y, z].",
+                    entity_name(world, e), g.x, g.y, g.z);
+        }
+        goals.push_back(ok ? Vec2{g.x, g.z} : Vec2{0, 0});
     }
     const std::int64_t cellsTotal = std::int64_t(cols) * rows;
     const std::size_t maxGoals =
@@ -434,7 +527,7 @@ void CrowdSystem::Impl::prepare(World& world, Entity e, Crowd& c, State& st) {
     }
     if (gsig.h != st.goalSig || st.fields.size() != goals.size()) {
         st.goalSig = gsig.h;
-        st.goals = goals;
+        st.goals = goals;  // (a copy only when the goals changed)
         st.fields.clear();
         for (const Vec2 g : goals) {
             const int col = int(std::clamp(std::floor(double(g.x - st.minX) / double(cs)), 0.0, double(cols - 1)));
@@ -442,7 +535,7 @@ void CrowdSystem::Impl::prepare(World& world, Entity e, Crowd& c, State& st) {
             st.fields.push_back(
                 std::make_unique<NavFlowField>(st.grid, std::vector<std::pair<int, int>>{{col, row}}, true));
         }
-        std::fill(st.arrived.begin(), st.arrived.end(), std::uint8_t(0));
+        std::fill(c.rt.arrived.begin(), c.rt.arrived.end(), std::uint8_t(0));
     }
 }
 
@@ -454,27 +547,18 @@ bool CrowdSystem::Impl::solid_at(const State& st, Vec2 p) const {
 
 // Every per-agent array as long as the agents (a copied Crowd brings its agents, not this state).
 void CrowdSystem::Impl::sync_arrays(Crowd& c, State& st) {
-    CrowdRuntime& rt = c.rt;
-    const std::size_t n = rt.position.size();
-    rt.velocity.resize(n, Vec3{0, 0, 0});
-    rt.facing.resize(n, 0.0f);
-    rt.phase.resize(n, 0.0f);
-    rt.clipIndex.resize(n, 0u);
-    rt.tint.resize(n, 0xFFFFFFu);
-    rt.tier.resize(n, CrowdTier::Full);
-    rt.alive.resize(n, std::uint8_t(1));
-    st.speedFactor.resize(n, 1.0f);
-    st.stuckTime.resize(n, 0.0f);
-    st.arrived.resize(n, std::uint8_t(0));
-    st.dist.resize(n, 0.0f);
+    resize_agents(c.rt);
+    st.dist.resize(c.rt.position.size(), 0.0f);
 }
 
 // The clip lengths the phase needs: read from the model's clips once (the skeleton is cached by the loader). 1 s when the model or a clip is
 // not there: the agents still move, their phase advances at that rate.
 void CrowdSystem::Impl::refresh_clips(Crowd& c, State& st, const World& world, Entity e) {
-    const std::string sig = c.model + "|" + c.clips.dump();
-    if (sig == st.clipSig) return;
-    st.clipSig = sig;
+    if (st.clipsKnown && c.model == st.clipModel && c.clips == st.clipNames)
+        return;  // nothing to build, nothing to allocate
+    st.clipsKnown = true;
+    st.clipModel = c.model;
+    st.clipNames = c.clips;
     st.clipDuration[0] = st.clipDuration[1] = st.clipDuration[2] = 1.0f;
     if (c.model.empty() || !c.clips.is_object()) return;
     auto sk = load_skeleton(c.model, world.import_limits());
@@ -521,16 +605,7 @@ int CrowdSystem::Impl::spawn_agents(World& world, Entity e, Crowd& c, State& st,
     if (n <= 0) return 0;
     const std::size_t first = std::size_t(have), total = first + std::size_t(n);
     rt.position.resize(total);
-    rt.velocity.resize(total, Vec3{0, 0, 0});
-    rt.facing.resize(total, 0.0f);
-    rt.phase.resize(total, 0.0f);
-    rt.clipIndex.resize(total, 0u);
-    rt.tint.resize(total, 0xFFFFFFu);
-    rt.tier.resize(total, CrowdTier::Full);
-    rt.alive.resize(total, std::uint8_t(1));
-    st.speedFactor.resize(total, 1.0f);
-    st.stuckTime.resize(total, 0.0f);
-    st.arrived.resize(total, std::uint8_t(0));
+    resize_agents(rt);
     st.dist.resize(total, 0.0f);
     // One draw of the world's generator per spawn call, mixed with the Crowd's seed and its spawn counter: the agents of a scene started
     // twice from the same state are the same, and two crowds (or two calls) do not repeat each other.
@@ -550,8 +625,10 @@ int CrowdSystem::Impl::spawn_agents(World& world, Entity e, Crowd& c, State& st,
         }
         rt.position[i] = {p.x, st.floorY, p.y};
         rt.phase[i] = r.next_float();
-        st.speedFactor[i] = r.range(0.9f, 1.1f);
+        rt.speedFactor[i] = r.range(0.9f, 1.1f);
         rt.facing[i] = r.range(-kPi, kPi);
+        rt.prevPosition[i] = rt.position[i];  // a new agent has no motion of its own yet
+        rt.prevFacing[i] = rt.facing[i];
         std::uint32_t rgb = 0;
         for (int k = 0; k < 3; ++k) {
             const float u = r.next_float();
@@ -583,17 +660,7 @@ void CrowdSystem::Impl::start(World& world, Entity e, Crowd& c, State& st, const
     }
     if (st.lastCount != c.count) {  // `count` was edited: the crowd starts again with the new number
         st.lastCount = c.count;
-        rt.position.clear();
-        rt.velocity.clear();
-        rt.facing.clear();
-        rt.phase.clear();
-        rt.clipIndex.clear();
-        rt.tint.clear();
-        rt.tier.clear();
-        rt.alive.clear();
-        st.speedFactor.clear();
-        st.stuckTime.clear();
-        st.arrived.clear();
+        remove_all_agents(rt);
         st.dist.clear();
         ++rt.version;
         if (want > 0) {
@@ -609,8 +676,14 @@ void CrowdSystem::Impl::start(World& world, Entity e, Crowd& c, State& st, const
 void CrowdSystem::Impl::simulate(Crowd& c, State& st, float dt) {
     CrowdRuntime& rt = c.rt;
     st.live.clear();
-    for (std::size_t i = 0; i < rt.position.size(); ++i)
-        if (rt.alive[i]) st.live.push_back(std::int32_t(i));
+    for (std::size_t i = 0; i < rt.position.size(); ++i) {
+        if (!rt.alive[i]) continue;
+        st.live.push_back(std::int32_t(i));
+        // Where the agent was one step ago, for the renderer's motion vectors: the place this step starts from (a position written from
+        // outside since the last step is a teleport, and so has no motion).
+        rt.prevPosition[i] = rt.position[i];
+        rt.prevFacing[i] = rt.facing[i];
+    }
     const std::size_t K = st.live.size();
     st.stuckCount = 0;
     st.meanSpeed = 0.0;
@@ -657,13 +730,13 @@ void CrowdSystem::Impl::simulate(Crowd& c, State& st, float dt) {
         const Vec2 goal = st.goals[g];
         NavFlowField& field = *st.fields[g];
         const float dist = len2(goal - p);
-        std::uint8_t& arrived = st.arrived[i];
+        std::uint8_t& arrived = rt.arrived[i];
         if (arrived) {
             if (dist > 3.0f * arrive)
                 arrived = 0;
             else
                 continue;
-        } else if (dist < 0.5f * arrive || (st.stuckTime[i] >= kCrowdStuckSeconds && dist < 4.0f * arrive)) {
+        } else if (dist < 0.5f * arrive || (rt.stuckTime[i] >= kCrowdStuckSeconds && dist < 4.0f * arrive)) {
             arrived = 1;
             continue;
         }
@@ -703,7 +776,7 @@ void CrowdSystem::Impl::simulate(Crowd& c, State& st, float dt) {
         const Vec2 to = target - p;
         const float l = len2(to);
         if (!(l > 1.0e-4f)) continue;
-        float speed = st.hurry ? run : walk * st.speedFactor[i];
+        float speed = st.hurry ? run : walk * rt.speedFactor[i];
         if (dist < 2.0f * arrive) speed *= std::max(dist / (2.0f * arrive), 0.25f);
         st.pref[k] = to * (speed / l);
     }
@@ -801,10 +874,10 @@ void CrowdSystem::Impl::simulate(Crowd& c, State& st, float dt) {
         // stuck: it wants to go and does not
         const float want = len2(st.pref[k]);
         if (want > idleBelow && speed < idleBelow)
-            st.stuckTime[i] += dt;
+            rt.stuckTime[i] += dt;
         else
-            st.stuckTime[i] = 0.0f;
-        if (st.stuckTime[i] >= kCrowdStuckSeconds && !st.arrived[i]) ++st.stuckCount;
+            rt.stuckTime[i] = 0.0f;
+        if (rt.stuckTime[i] >= kCrowdStuckSeconds && !rt.arrived[i]) ++st.stuckCount;
     }
     st.meanSpeed = speedSum / double(K);
 }
@@ -879,7 +952,8 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
     I.lastCandidates = I.lastAgents = 0;
     I.collected = false;
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    std::vector<Entity> owners;
+    std::vector<Entity>& owners = I.owners;
+    owners.clear();
     world.each<Crowd>([&](Entity e, Crowd&) { owners.push_back(e); });
     // States of Crowds that are gone.
     for (auto it = I.states.begin(); it != I.states.end();) {
@@ -894,7 +968,8 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
               [](Entity a, Entity b) { return a.index != b.index ? a.index < b.index : a.generation < b.generation; });
     const float fdt = std::min(float(dt), kCrowdMaxStep);
     const Impl::CameraView cam = I.camera_view(world);
-    std::vector<std::pair<Crowd*, Impl::State*>> drawn;
+    auto& drawn = I.drawn;
+    drawn.clear();
     std::uint64_t order = 0;
     for (const Entity e : owners) {
         if (!world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e)) continue;
@@ -918,12 +993,9 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
     std::int64_t visible = 0;
     for (const auto& d : drawn) visible += d.second->visible;
     if (visible > cap) {  // cap < visible: the nth_element below has cap < size
-        struct Cand {
-            float d;
-            std::uint64_t crowd;
-            std::uint32_t idx;
-        };
-        std::vector<Cand> cands;
+        using Cand = Impl::Cand;
+        std::vector<Cand>& cands = I.cands;
+        cands.clear();
         cands.reserve(std::size_t(visible));
         for (const auto& d : drawn)
             for (std::size_t i = 0; i < d.first->rt.position.size(); ++i)
@@ -935,7 +1007,8 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
             return a.idx < b.idx;
         };
         std::nth_element(cands.begin(), cands.begin() + cap, cands.end(), less);
-        std::vector<Crowd*> byOrder(drawn.size());
+        std::vector<Crowd*>& byOrder = I.byOrder;
+        byOrder.assign(drawn.size(), nullptr);
         for (std::size_t k = 0; k < drawn.size(); ++k) byOrder[std::size_t(drawn[k].second->order)] = drawn[k].first;
         for (auto it = cands.begin() + cap; it != cands.end(); ++it)
             byOrder[std::size_t(it->crowd)]->rt.tier[it->idx] = CrowdTier::Culled;
@@ -999,17 +1072,7 @@ Result<int> CrowdSystem::clear_agents(World& world, Entity crowd, const CrowdLim
     CrowdRuntime& rt = c.rt;
     int had = 0;
     for (const std::uint8_t a : rt.alive) had += a ? 1 : 0;
-    rt.position.clear();
-    rt.velocity.clear();
-    rt.facing.clear();
-    rt.phase.clear();
-    rt.clipIndex.clear();
-    rt.tint.clear();
-    rt.tier.clear();
-    rt.alive.clear();
-    st.speedFactor.clear();
-    st.stuckTime.clear();
-    st.arrived.clear();
+    remove_all_agents(rt);
     st.dist.clear();
     rt.started = true;  // it does not spawn `count` again
     st.lastCount = c.count;

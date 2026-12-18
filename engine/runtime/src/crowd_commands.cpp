@@ -84,13 +84,14 @@ void register_crowd_commands(Engine& /*engine*/, Engine::Impl& I) {
          "from the world's "
          "random generator and the Crowd's `seed`, so the same calls on the same frames give the same agents. A place "
          "that is blocked "
-         "by a static collider is drawn again up to 8 times."},
+         "by a static collider is drawn again up to 8 times; when the eighth is blocked too, the agent stays there and "
+         "walks out of it."},
         [&I](const Json& a) {
             const Entity e = crowd_entity(I, a, "crowd.spawn");
             int count = 1;
             if (const auto it = a.find("count"); it != a.end() && !it->is_null()) {
                 if (!it->is_number() || !std::isfinite(it->get<double>()) || it->get<double>() < 0.0 ||
-                    it->get<double>() > 100000.0)
+                    it->get<double>() > 100000.0 || it->get<double>() != std::floor(it->get<double>()))
                     throw CommandError(
                         "invalid_argument",
                         std::format("crowd.spawn: `count` must be a whole number from 0 to 100000, got {}.",

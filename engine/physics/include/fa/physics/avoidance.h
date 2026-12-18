@@ -7,7 +7,7 @@
 //   * separation: when the two discs already overlap the agent is pushed straight away from the other, in proportion to the overlap;
 //   * prediction: from the two current velocities the moment of the closest approach within `timeHorizon` seconds is found; when the discs
 //     (grown by a small margin) would touch then, the agent steers away from where the other will be, the more the sooner and the deeper.
-//     Two agents that meet head on (nothing says which side) both step to their own right, so they pass each other;
+//     Two agents that meet head on (nothing says which side) both step to their own left (seen from above, with +y up), so they pass each other;
 //   * the pushes are added in the order of the neighbours (nearest first, then lowest index), scaled by `strength` and added to the
 //     preferred velocity, and the result is capped at `maxSpeed`.
 // A velocity-obstacle / ORCA solver gives smoother lanes in a dense stream but needs a linear program per agent whose branches depend on
@@ -17,7 +17,7 @@
 //
 // Plane: positions and velocities are Vec2 in the horizontal plane (x, z of the world). Neighbours are found with a uniform grid (counting sort
 // into cells of `neighbourRadius`), so a step costs O(agents * agents near each one), not O(agents^2). The scratch arrays are kept between
-// calls: after the first call with a size, a call allocates nothing.
+// calls: after the first call with a size, a call allocates nothing (scratch_capacity() stays the same).
 //
 // Hostile input: spans of different sizes are processed up to the shortest; an agent with a non-finite position is left out (its output is
 // its preferred velocity, or zero when that is not finite either) and is nobody's neighbour; the grid never has more than kAvoidanceMaxCells
@@ -64,6 +64,11 @@ public:
     std::uint64_t candidates() const { return candidates_; }
     std::uint64_t agents() const { return agents_; }
     void reset_counters() { candidates_ = agents_ = 0; }
+    // The elements the scratch arrays can hold without allocating: unchanged between calls with the same agents and params (a test of it).
+    std::size_t scratch_capacity() const {
+        return cellStart_.capacity() + cellItems_.capacity() + cellOf_.capacity() + cursor_.capacity() +
+               delta_.capacity();
+    }
 
 private:
     // Fills cellStart_ / cellItems_: the agents of cell c are cellItems_[cellStart_[c] .. cellStart_[c + 1]) in ascending index.

@@ -117,8 +117,8 @@ TEST_CASE("avoidance: the same input gives the same output, and agents on one po
     CHECK((c1.out[last].x != c1.out[last - 1].x || c1.out[last].y != c1.out[last - 1].y));
 }
 
-TEST_CASE("avoidance: the work is a count of candidates near each agent, not of all agents, and a call allocates "
-          "nothing once warm") {
+TEST_CASE("avoidance: the work is a count of candidates near each agent, not of all agents, and a warm call grows "
+          "no scratch array") {
     AvoidanceSolver solver;
     Crowd2 c;
     // 2000 agents on a 45 x 45 lattice of 1 m (about one per square metre).
@@ -131,8 +131,18 @@ TEST_CASE("avoidance: the work is a count of candidates near each agent, not of 
     CHECK(solver.candidates() < 2000ull * 60ull);
     solver.reset_counters();
     CHECK(solver.candidates() == 0);
+    const std::size_t warm = solver.scratch_capacity();
+    CHECK(warm > 0);
     c.solve(solver, p);
     CHECK(solver.candidates() < 2000ull * 60ull);
+    // The same agents again: no scratch array grew (a vector that reallocates changes its capacity), for solve and for separate.
+    CHECK(solver.scratch_capacity() == warm);
+    solver.separate(c.pos, c.rad, p);
+    const std::size_t warmSeparate = solver.scratch_capacity();
+    solver.separate(c.pos, c.rad, p);
+    CHECK(solver.scratch_capacity() == warmSeparate);
+    c.solve(solver, p);
+    CHECK(solver.scratch_capacity() == warmSeparate);
 }
 
 TEST_CASE("avoidance: hostile input never reads out of bounds and never returns NaN for a finite preferred velocity") {

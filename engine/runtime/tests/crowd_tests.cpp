@@ -164,6 +164,99 @@ TEST_CASE("crowd: the same scene gives the same agents on a second run, a differ
     CHECK(a != c);
 }
 
+TEST_CASE("crowd: every agent's position, speed and arrival are in the state hash") {
+    TempProject p(scene(kBox + R"(, "count": 12)"));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(30);
+    CrowdRuntime& rt = crowd_of(e).rt;
+    REQUIRE(rt.position.size() == 12);
+    REQUIRE(rt.speedFactor.size() == 12);
+    REQUIRE(rt.arrived.size() == 12);
+    const std::uint64_t base = world_state_hash(e.world()).hash;
+    CHECK(world_state_hash(e.world()).hash == base);  // hashing changes nothing
+    rt.position[3].x += 0.25f;
+    const std::uint64_t moved = world_state_hash(e.world()).hash;
+    CHECK(moved != base);
+    rt.position[3].x -= 0.25f;
+    CHECK(world_state_hash(e.world()).hash == base);
+    rt.speedFactor[5] += 0.05f;
+    CHECK(world_state_hash(e.world()).hash != base);
+    rt.speedFactor[5] -= 0.05f;
+    rt.arrived[7] = rt.arrived[7] ? 0 : 1;
+    CHECK(world_state_hash(e.world()).hash != base);
+    e.shutdown();
+}
+
+TEST_CASE("crowd: prevPosition and prevFacing are where the agent was one step ago, and the same at spawn and after a "
+          "teleport") {
+    TempProject p(scene(kBox + R"(, "count": 10)"));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(1);
+    CrowdRuntime& rt = crowd_of(e).rt;
+    REQUIRE(rt.position.size() == 10);
+    REQUIRE(rt.prevPosition.size() == 10);
+    REQUIRE(rt.prevFacing.size() == 10);
+    e.step(29);
+    const std::vector<Vec3> before = rt.position;
+    const std::vector<float> facingBefore = rt.facing;
+    e.step(1);
+    int moved = 0;
+    for (std::size_t i = 0; i < 10; ++i) {
+        CHECK(rt.prevPosition[i].x == before[i].x);
+        CHECK(rt.prevPosition[i].z == before[i].z);
+        CHECK(rt.prevFacing[i] == facingBefore[i]);
+        if (rt.position[i].x != before[i].x || rt.position[i].z != before[i].z) ++moved;
+    }
+    CHECK(moved > 0);
+    // A new agent has no motion of its own: its previous place is its place.
+    auto r = e.commands().call("crowd.spawn", Json{{"entity", "crowd"}, {"count", 4}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(rt.position.size() == 14);
+    REQUIRE(rt.prevPosition.size() == 14);
+    REQUIRE(rt.prevFacing.size() == 14);
+    for (std::size_t i = 10; i < 14; ++i) {
+        CHECK(rt.prevPosition[i].x == rt.position[i].x);
+        CHECK(rt.prevPosition[i].z == rt.position[i].z);
+        CHECK(rt.prevFacing[i] == rt.facing[i]);
+    }
+    // A position written from outside (a teleport) is not a step of motion: the next step starts from it.
+    rt.position[2] = {-7.0f, 0.0f, 0.5f};
+    e.step(1);
+    CHECK(std::fabs(rt.prevPosition[2].x + 7.0f) < 1.0e-4f);
+    CHECK(std::fabs(rt.position[2].x - rt.prevPosition[2].x) < 0.1f);  // one step at most 3 m/s is 0.05 m
+    e.shutdown();
+}
+
+TEST_CASE("crowd: a spawn area, bounds or goal that cannot be read is named in one warning, an empty one is not") {
+    TempProject p(scene(R"("count": 4, "spawnArea": {"min": [0, 0, 0]}, "bounds": 5, "goals": [[1, 0], [3, 0, 3]],
+        "goal": [0, 0, 0], "seed": 2)"));
+    Engine e;
+    std::string err;
+    const std::uint64_t seq = log_last_seq();
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(30);
+    CHECK(warnings_about(seq, "`spawnArea`") == 1);
+    CHECK(warnings_about(seq, "`bounds`") == 1);
+    CHECK(warnings_about(seq, "`goals`/0") == 1);
+    CHECK(warnings_about(seq, "`goals`/1") == 0);  // the good goal is not blamed
+    CHECK(crowd_of(e).rt.position.size() == 4);
+    e.shutdown();
+
+    TempProject q(scene(R"("count": 4, "seed": 2)"));  // every box left empty: the documented defaults, no warning
+    Engine f;
+    const std::uint64_t seq2 = log_last_seq();
+    REQUIRE_MESSAGE(f.init(q.config(), nullptr, &err), err);
+    f.step(30);
+    CHECK(warnings_about(seq2, "`spawnArea`") == 0);
+    CHECK(warnings_about(seq2, "`bounds`") == 0);
+    CHECK(warnings_about(seq2, "`goal") == 0);
+    f.shutdown();
+}
+
 TEST_CASE("crowd: the agents are not saved, a scene that loads again spawns them again from count") {
     TempProject p(scene(kBox + R"(, "count": 25)"));
     Engine e;
@@ -333,6 +426,11 @@ TEST_CASE("crowd: crowd.spawn, crowd.clear, crowd.set_goal and crowd.info") {
     CHECK(r.error["message"].get<std::string>().find("crowd") != std::string::npos);
     r = call("crowd.spawn", Json{{"entity", "crowd"}, {"count", -3}});
     CHECK_FALSE(r.ok);
+    r = call("crowd.spawn", Json{{"entity", "crowd"}, {"count", 1.7}});
+    CHECK_FALSE(r.ok);
+    // The schema says "expected integer" first; the handler's own "whole number" check holds for a caller that skips the schema.
+    CHECK(r.error["message"].get<std::string>().find("/count") != std::string::npos);
+    CHECK(crowd_of(e).rt.position.empty());  // nothing was added
     e.shutdown();
 }
 

@@ -1478,3 +1478,64 @@ TEST_CASE(
     o.frame(w);
     CHECK(o.r.stats().drawCalls == drawCalls);
 }
+
+TEST_CASE("crowd: an agent holds the motion from where it stood one step ago, in the baked and the live tier, and one "
+          "with no previous place holds none") {
+    ensure_builtin_components();
+    if (!TypeRegistry::global().find("Crowd")) return;  // a playable tree leaves the Crowd component out
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone.gltf", "assets/rig.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    const Entity cam = add_camera(w, {0, 1, 5});
+    // A crowd entity with the model (an unlit white column) and the agents of the three cases: pose still (phase 0.2 of "Slide" is
+    // before its step at 0.5 s), so the only motion is the agent's own.
+    const auto add_crowd_of = [&](bool withPrev, const std::vector<std::pair<CrowdTier, float>>& agents) {
+        const Entity e = add_crowd_model(w);
+        Crowd& c = w.add<Crowd>(e);
+        c.model = "assets/rig.gltf";
+        c.clips = Json::object({{"idle", "Slide"}, {"walk", "Slide"}, {"run", "Slide"}});
+        CrowdRuntime& rt = c.rt;
+        for (const auto& [tier, x] : agents) {
+            rt.position.push_back({x, 0, 0});
+            rt.velocity.push_back({0, 0, 0});
+            rt.facing.push_back(0.0f);
+            rt.phase.push_back(0.2f);
+            rt.clipIndex.push_back(0);
+            rt.tint.push_back(0xFFFFFFu);
+            rt.tier.push_back(tier);
+            rt.alive.push_back(1);
+            if (withPrev) {
+                rt.prevPosition.push_back({x - 0.5f, 0, 0});  // the agent was half a metre to the left one step ago
+                rt.prevFacing.push_back(0.0f);
+            }
+        }
+        return e;
+    };
+    add_crowd_of(true, {{CrowdTier::Baked, -2.0f}, {CrowdTier::Full, 2.0f}});
+    add_crowd_of(false, {{CrowdTier::Baked, 0.0f}});
+    o.frame(w);
+    o.frame(w);
+    const Mat4 vp = matrix_of(o, cam);
+    const Vel v = read_vel(o);
+    CHECK(o.r.stats().crowdBaked == 2);
+    CHECK(o.r.stats().crowdFull == 1);
+    for (const float x : {-2.0f, 2.0f}) {
+        CAPTURE(x);
+        const Vec3 at{x, 1.0f, -0.25f};
+        const Vec2 want = front_face_motion(vp, {0.5f, 0, 0}, at);
+        int px, py;
+        pixel_of(vp, at, px, py);
+        REQUIRE_FALSE(v.none(px, py));
+        CHECK(std::fabs(want.x) > 0.02f);
+        CHECK(v.at(px, py).x == doctest::Approx(want.x).epsilon(0.003));
+        CHECK(v.at(px, py).y == doctest::Approx(want.y).epsilon(0.003));
+    }
+    int sx, sy;
+    pixel_of(vp, {0.0f, 1.0f, -0.25f}, sx, sy);
+    REQUIRE_FALSE(v.none(sx, sy));
+    CHECK(std::fabs(v.at(sx, sy).x) < 5.0e-4f);
+    CHECK(std::fabs(v.at(sx, sy).y) < 5.0e-4f);
+}
