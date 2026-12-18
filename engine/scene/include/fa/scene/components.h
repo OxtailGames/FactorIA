@@ -1723,7 +1723,7 @@ private:
     std::unique_ptr<ClipRuntime> p_;
 };
 
-// What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D.md, "Root motion").
+// What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D_MOTION.md, "Root motion").
 enum class RootMotionMode : std::int32_t { Off, Planar, Full };
 
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.

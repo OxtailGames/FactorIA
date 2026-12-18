@@ -1,4 +1,4 @@
-// Root motion (M115.3, docs/animation/ANIMATION_3D.md, "Root motion"): hands the movement the Animator took from the root bone of its clip
+// Root motion (M115.3, docs/animation/ANIMATION_3D_MOTION.md, "Root motion"): hands the movement the Animator took from the root bone of its clip
 // (Animator.rootDelta, rootYawDelta, set by update_animators) to the entity. The engine calls apply_root_motion() once per fixed step, right
 // after update_animators(), so the body moves in the same step its pose was built and everything that follows (IK3D foot rays, the camera)
 // sees the new place.

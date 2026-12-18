@@ -1,4 +1,4 @@
-// Motion matching (M115.5, docs/animation/ANIMATION_3D.md, "Motion matching"): the search that picks, in a motion database
+// Motion matching (M115.5, docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): the search that picks, in a motion database
 // (anim3d_motion_db.h), the row whose features are closest to a query, and the system that runs it for every MotionMatcher
 // component. The search is a pure function (no clock, no random numbers) so a test and the system give the same answer: ties go
 // to the lower index (the row now playing keeps a tie).

@@ -3494,7 +3494,7 @@ static void register_animator(TypeRegistry& r) {
             "starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes "
             "to "
             "the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the "
-            "Transform (docs/animation/ANIMATION_3D.md, \"Root motion\"). Read the last step in rootDelta and "
+            "Transform (docs/animation/ANIMATION_3D_MOTION.md, \"Root motion\"). Read the last step in rootDelta and "
             "rootYawDelta.")
         .field("rootBone", &Animator::rootBone,
                "Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the "
@@ -3866,7 +3866,7 @@ static void register_crowd(TypeRegistry& r) {
 static void register_motion_matcher(TypeRegistry& r) {
     r.add<MotionMatcher>(
          "MotionMatcher",
-         "Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md, "
+         "Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D_MOTION.md, "
          "\"Motion matching\"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for "
          "the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from "
          "there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a "

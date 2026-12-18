@@ -1,4 +1,4 @@
-// The motion matcher through the running engine (docs/animation/ANIMATION_3D.md, "Motion matching"): a database made from generated idle,
+// The motion matcher through the running engine (docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): a database made from generated idle,
 // walk, run and turn clips drives a humanoid; a wanted turn to the left turns the entity to the left, a jump between clips never throws
 // the pose, and two runs give the same rows and the same pose.
 #include <algorithm>

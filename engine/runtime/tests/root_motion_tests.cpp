@@ -1,4 +1,4 @@
-// Root motion through the running engine (docs/animation/ANIMATION_3D.md, "Root motion"): a CharacterController3D walks the distance of
+// Root motion through the running engine (docs/animation/ANIMATION_3D_MOTION.md, "Root motion"): a CharacterController3D walks the distance of
 // the clip on flat ground and stops at a wall, a plain entity moves along its own heading and turns, a dynamic body gets the clip's speed.
 #include <cmath>
 #include <filesystem>

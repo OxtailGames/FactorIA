@@ -1,4 +1,4 @@
-// The motion database of motion matching (M115.4, docs/animation/ANIMATION_3D.md, "Motion matching"): from a set of 3D clips
+// The motion database of motion matching (M115.4, docs/animation/ANIMATION_3D_MOTION.md, "Motion matching"): from a set of 3D clips
 // (anim3d.h) the builder makes one row of features for every frame at kMotionDbRate Hz, so the matcher (motion_match.h) can find the
 // frame whose pose and future path best fit what a character wants to do. It is a pure function of its input: the same clips
 // and options give the same bytes. The `anim3d.motion_db` command writes the result next to the clips as `*.motiondb.json`
