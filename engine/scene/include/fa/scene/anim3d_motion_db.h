@@ -38,16 +38,19 @@ inline constexpr std::array<float, 3> kMotionTrajectoryTimes{0.2f, 0.4f, 0.6f};
 inline constexpr std::size_t kMotionTrajectoryFloats = 12;
 inline constexpr std::size_t kMotionFeetFloats = 12;
 inline constexpr std::size_t kMotionHipsFloats = 3;
-inline constexpr std::size_t kMotionFeatureFloats = kMotionTrajectoryFloats + kMotionFeetFloats + kMotionHipsFloats;  // 27
+inline constexpr std::size_t kMotionFeatureFloats =
+    kMotionTrajectoryFloats + kMotionFeetFloats + kMotionHipsFloats;  // 27
 // One database holds at most this many rows (a hostile or huge input is refused before anything is allocated).
 inline constexpr std::size_t kMaxMotionDbEntries = 1000000;
 
 struct MotionDbOptions {
-    float rate = kMotionDbRate;    // rows per second of clip (the format fixes 30; kept so the file says what it was built with)
-    bool mirror = true;            // also add every frame mirrored left to right (the entry is flagged `mirrored`)
-    std::string hips;              // bone name of the hips ("" = the rig's hips role)
-    std::string footL, footR;      // bone names of the feet ("" = the rig's foot roles)
-    std::vector<std::string> tags; // tags added to every entry (a clip's own tags come from its name and its `generated` kind)
+    float rate =
+        kMotionDbRate;   // rows per second of clip (the format fixes 30; kept so the file says what it was built with)
+    bool mirror = true;  // also add every frame mirrored left to right (the entry is flagged `mirrored`)
+    std::string hips;    // bone name of the hips ("" = the rig's hips role)
+    std::string footL, footR;  // bone names of the feet ("" = the rig's foot roles)
+    std::vector<std::string>
+        tags;  // tags added to every entry (a clip's own tags come from its name and its `generated` kind)
 };
 
 // The 27 floats of one row, split by part. flat() / from_flat() give the layout above as one array (trajectory, then feet, then hips).
@@ -76,8 +79,9 @@ struct MotionFeature {
 
 // The clip a row came from.
 struct MotionDbClip {
-    std::string path;     // project-relative path of the *.anim3d.json
-    std::string hash;     // content hash of the clip when the database was built: a different one means the database is stale
+    std::string path;  // project-relative path of the *.anim3d.json
+    std::string
+        hash;  // content hash of the clip when the database was built: a different one means the database is stale
     float duration = 0.0f;
     bool loop = true;
 };
@@ -92,11 +96,18 @@ struct MotionDbEntry {
 
 struct MotionDb {
     std::string format = kMotionDbFormat;
-    std::string rig;                      // the rig or model the clips were made for
+    std::string rig;  // the rig or model the clips were made for
     float rate = kMotionDbRate;
     std::vector<MotionDbClip> clips;
     std::vector<MotionDbEntry> entries;   // in the order clips, then frames, then mirrored after unmirrored
     std::vector<MotionFeature> features;  // features[i] belongs to entries[i]
+    // Per-dimension spread of `features` (the standard deviation, at least a small floor so no dimension divides by 0): the
+    // matcher divides each dimension by it before the weighted distance, so metres, m/s and sin/cos count alike. 1 = raw.
+    std::array<float, kMotionFeatureFloats> scale = [] {
+        std::array<float, kMotionFeatureFloats> ones{};
+        ones.fill(1.0f);
+        return ones;
+    }();
 };
 
 // A speed and turn the database has no row for.

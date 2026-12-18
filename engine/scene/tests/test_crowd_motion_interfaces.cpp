@@ -147,6 +147,8 @@ TEST_CASE("collect_crowd_instances: live agents that are drawn, by entity then b
     REQUIRE(out.size() == 4);  // 2 per crowd: the culled agent and the free slot are left out
     CHECK(out[0].position.x == doctest::Approx(0.0f));
     CHECK(out[0].tier == 0);
+    CHECK(out[0].crowd == first);  // each instance names its Crowd: crowds of different models share the list
+    CHECK(out[2].crowd == second);
     CHECK(out[1].position.x == doctest::Approx(3.0f));
     CHECK(out[1].tier == 2);
     CHECK(out[1].tint == 0x405060u);
@@ -173,6 +175,8 @@ TEST_CASE("collect_crowd_instances: vectors of different sizes never read past t
 
 TEST_CASE("motion feature: 27 floats, trajectory then feet then hips") {
     static_assert(kMotionFeatureFloats == 27);
+    const MotionDb db;
+    for (float s : db.scale) CHECK(s == 1.0f);  // an empty database compares raw distances
     static_assert(sizeof(MotionFeature) == 27 * sizeof(float));
     MotionFeature f;
     for (std::size_t i = 0; i < f.trajectory.size(); ++i) f.trajectory[i] = static_cast<float>(i);

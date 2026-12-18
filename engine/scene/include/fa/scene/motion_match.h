@@ -19,11 +19,11 @@ struct MotionWeights {
 };
 
 struct MotionMatch {
-    int index = -1;  // the row of MotionDb::entries, -1 = nothing found (an empty database)
+    int index = -1;           // the row of MotionDb::entries, -1 = nothing found (an empty database)
     float trajectory = 0.0f;  // the weighted cost of each part for that row
     float feet = 0.0f;
     float hips = 0.0f;
-    float total = 0.0f;       // their sum
+    float total = 0.0f;  // their sum
 };
 
 // The row of `db` with the lowest weighted cost against `query`. `current` is the row now playing (the search may keep it when
