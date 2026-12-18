@@ -516,7 +516,14 @@ void register_world_commands(
 void register_tilemap_rules_commands(
     Engine& engine,
     Engine::Impl& impl);  // tilemap_rules_commands.cpp: tilemap.apply_rules, tilemap.check_rules
-void register_wfc_commands(Engine& engine, Engine::Impl& impl);  // wfc_commands.cpp: tilemap.generate
+void register_wfc_commands(Engine& engine, Engine::Impl& impl);      // wfc_commands.cpp: tilemap.generate
+void register_rewrite_commands(Engine& engine, Engine::Impl& impl);  // rewrite_commands.cpp: tilemap.rewrite (M103.2b)
+void register_sight_commands(Engine& engine,
+                             Engine::Impl& impl);  // sight_commands.cpp: tilemap.fov, tilemap.line_of_sight (M103.4)
+void register_progression_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // progression_commands.cpp: level.generate_progression, level.check_progression (M103.3b)
+void register_assemble_commands(Engine& engine, Engine::Impl& impl);  // assemble_commands.cpp: level.assemble (M103.5b)
 void register_play_session_commands(Engine& engine,
                                     Engine::Impl& impl);  // play_sessions.cpp: play.sessions, play.report
 void register_background_load_commands(
