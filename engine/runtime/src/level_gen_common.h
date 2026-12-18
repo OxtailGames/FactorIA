@@ -827,14 +827,14 @@ private:
     }
 };
 
-
 // What judge_filled_grid found out.
 struct GridJudgement {
     bool accepted = false;
-    std::string why;           // set when refused: what the rule said (the text tilemap.generate would report)
-    Json placeReport = Json::array();  // constraints.place: one entry per rule (see PlaceFinish::report); empty without `place`
-    Json reachReport;                  // the reachability report (ReachCheck::report); null without `reachability`
-    std::int64_t work = 0;             // units of work spent (the same unit as wfc::GenStats::work)
+    std::string why;  // set when refused: what the rule said (the text tilemap.generate would report)
+    Json placeReport =
+        Json::array();      // constraints.place: one entry per rule (see PlaceFinish::report); empty without `place`
+    Json reachReport;       // the reachability report (ReachCheck::report); null without `reachability`
+    std::int64_t work = 0;  // units of work spent (the same unit as wfc::GenStats::work)
 };
 
 // Runs, on a grid of symbols that something other than the WFC solver has filled, what the solver runs on its own grids: first
@@ -842,8 +842,8 @@ struct GridJudgement {
 // reachability check. `seed` is the seed of the attempt (wfc::derive_attempt_seed(seed, attempt)), `tileOf` turns a symbol into its
 // tile value and `retile` (may be empty) is the whole-grid re-tiling of a terrain level. Runs to the end in one call: the caller
 // decides how often to call it. Deterministic; it reads no clock.
-GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons, const ReachSpec& reach,
-                                int width, int height, std::function<int(int)> tileOf,
+GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
+                                const ReachSpec& reach, int width, int height, std::function<int(int)> tileOf,
                                 std::function<void(std::vector<int>&)> retile = {});
 
 }  // namespace fa::level_gen_detail
