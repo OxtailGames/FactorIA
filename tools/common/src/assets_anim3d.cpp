@@ -142,6 +142,14 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
     r["eventList"] = events;
     r["contactList"] = contact_list(*clip);
     if (clip->generated.is_object()) r["generated"] = clip->generated;
+    // What Animator.rootMotion would move the entity by: the root bone's translation from the start to the end of the clip.
+    const Anim3DRootMotion rm = anim3d_root_motion(*clip);
+    if (rm.found)
+        r["rootMotion"] =
+            obj({{"bone", rm.bone},
+                 {"displacement", Json::array({round_to(rm.displacement.x, 3), round_to(rm.displacement.y, 3),
+                                               round_to(rm.displacement.z, 3)})},
+                 {"groundSpeed", round_to(rm.groundSpeed, 3)}});
     Json steps = Json::array();
     if (a.contains("rig") && !a["rig"].is_null()) {
         const RigHold rig = rig_from_args("anim3d.info", projectDir, a);
@@ -1335,13 +1343,17 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = true;
         info.summary = "Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with "
                        "`rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project.";
-        info.description = "Reads the clip with the loader's own rules, so a file the game could not play comes back "
-                           "as an error with the JSON pointer of each problem. The result gives the length, whether it "
-                           "loops, the ground speed, the tracks (bone, channel, key count, first and "
-                           "last time), the events and the contacts (stretches where a foot is on the ground), and, "
-                           "for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones "
-                           "the rig does not have (with 'did you mean'). "
-                           "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\"}";
+        info.description =
+            "Reads the clip with the loader's own rules, so a file the game could not play comes back "
+            "as an error with the JSON pointer of each problem. The result gives the length, whether it "
+            "loops, the ground speed, the tracks (bone, channel, key count, first and "
+            "last time), the events and the contacts (stretches where a foot is on the ground), and, "
+            "for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones "
+            "the rig does not have (with 'did you mean'). "
+            "`rootMotion` (when the clip moves its root bone, `root`, `hips` or `pelvis`) gives how far the "
+            "root travels from the start to the end of the clip in meters (`displacement` x, y, z) and the "
+            "mean speed on the ground in m/s: what an Animator with rootMotion moves its entity by. "
+            "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\"}";
         info.inputSchema = Json::object({{"type", "object"},
                                          {"additionalProperties", false},
                                          {"properties", obj({{"path", pathReadProp}, {"rig", rigProp}})}});

@@ -148,8 +148,8 @@ onFixedUpdate(dt) {
 
 - More than 128 joints in one skin: that part is drawn in its bind pose (not animated) and a warning names the limit;
   re-export it with fewer joints (rigid parts are split over several skins of 64 joints, so they have no such limit).
-- Morph targets are imported with the model (names, default weights, sparse accessors, up to 64 targets) and blended when it is drawn. Root motion is not supported for glTF models (a 3D clip's `root` translation moves the model inside its
-  entity; the entity moves at the clip's `groundSpeed` only if a script does it). Animation layers and masks exist for 2D clips only
+- Morph targets are imported with the model (names, default weights, sparse accessors, up to 64 targets) and blended when it is drawn. Root motion (the clip moves the entity) is opt-in with `Animator.rootMotion`
+  ([ANIMATION_3D.md](ANIMATION_3D.md), "Root motion"). Animation layers and masks exist for 2D clips only
   (see "2D clips").
 - The editor's Animation panel edits 3D bone clips of a rigged model (keys, gizmo, IK handles, events), but one clip at a time and
   without `IK3D`: `anim3d.preview` and `ik3d.solve` show a clip or a solver without a scene, and the preview poses the clip only. Foot placement needs 3D colliders to hit and a flat, mostly-horizontal ground

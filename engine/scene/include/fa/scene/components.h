@@ -1723,6 +1723,9 @@ private:
     std::unique_ptr<ClipRuntime> p_;
 };
 
+// What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D.md, "Root motion").
+enum class RootMotionMode : std::int32_t { Off, Planar, Full };
+
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
 struct AnimatorRuntime {
     std::shared_ptr<const SkeletonAsset> skeleton;
@@ -1765,6 +1768,26 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // ---- Root motion (Animator.rootMotion, animation.h). The extraction runs in the sequential part of the step, the pose jobs only read.
+    // The root bone: -2 = not resolved, -1 = the model has none, else the node; `rootChain` runs from the top-most ancestor to it.
+    // `rootNodeKey` (the rootBone text) and `rootNodeFor` (the skeleton) are what it was resolved for: a change resolves it again.
+    int rootNode = -2;
+    std::string rootNodeKey;
+    const SkeletonAsset* rootNodeFor = nullptr;
+    std::vector<int> rootChain;
+    RootMotionMode rootModeSeen =
+        RootMotionMode::Off;  // the mode the last pose was built with (a change rebuilds the pose)
+    // Where the root is at time 0 of the clip that plays (`rootStart`) and of the one fading out (`rootStartFrom`): what the visible pose
+    // keeps of the extracted axes. `clip` is the clip index they belong to (-1 = none).
+    struct RootStart {
+        int clip = -1;
+        Vec3 pos{0, 0, 0};
+        float yaw = 0.0f;  // radians
+    };
+    RootStart rootStart, rootStartFrom;
+    // True from the step that made a movement (Animator.rootDelta, rootYawDelta) until apply_root_motion (runtime/root_motion.h) used it.
+    bool rootWarned = false;  // the controller warning of apply_root_motion was given
+    bool rootPending = false;
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).
@@ -1788,6 +1811,11 @@ struct Animator {
     std::string state;             // state machine: current state ("" = the first state of `states`)
     float time = 0.0f;             // runtime: seconds into the current clip (assignable: seek)
     Json values = Json::object();  // runtime: current value of every parameter
+    RootMotionMode rootMotion = RootMotionMode::Off;  // what the root bone's movement does to the entity
+    std::string rootBone;                             // the bone it is taken from; "" = the rig's root, else the hips
+    Vec3 rootDelta{
+        0, 0, 0};  // runtime: the movement of the last step in the entity's own frame, model units (before its scale)
+    float rootYawDelta = 0.0f;  // runtime: the turn of the last step, degrees around Y
     // Runtime, not reflected. The renderer reads `palette`: one skinning matrix per joint of skin 0 (jointGlobal *
     // inverseBind, in the glTF's model space); empty while there is no skin. Written by update_animators (animation.h).
     std::vector<Mat4> palette;
