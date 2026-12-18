@@ -50,34 +50,37 @@ namespace fa::levelgen {
 
 constexpr int kMaxPieceKinds = 128;
 constexpr int kMaxKindConnectors = 32;
-constexpr int kMaxAssemblePieces = kMaxProgressRooms;  // pieces of a level, caps included (they become the rooms of the graph)
+constexpr int kMaxAssemblePieces =
+    kMaxProgressRooms;  // pieces of a level, caps included (they become the rooms of the graph)
 constexpr int kMaxAssembleAttempts = 256;
 constexpr std::int64_t kMaxAssembleWork = 200000000;
 
 // One kind of piece: a prefab.
 struct PieceKind {
-    std::string name;  // unique; what the placements and messages call it
-    fa::PieceBounds bounds;                     // root space (piece_bounds_local)
-    std::vector<fa::PieceConnector> connectors; // root space (collect_connectors_local); at most kMaxKindConnectors
-    std::vector<std::string> tags;              // LevelPiece.tags, for messages and the result
-    int weight = 1;                             // 0..1000: chance among the kinds that fit; 0 = placed only to meet a minimum
-    int minCount = 0;                           // 0..kMaxAssemblePieces
-    int maxCount = 0;                           // 0 = no limit, else minCount..kMaxAssemblePieces
-    bool unique = false;                        // at most one (maxCount 1)
-    bool required = false;                      // at least one (minCount 1)
-    bool start = false;                         // can be the start piece (options.startKind empty: the first such kind)
-    bool goal = false;                          // can be the goal piece: when any kind is, the level has at least one of them
-    bool passage = false;                       // a corridor or junction: a node of the graph that never holds the goal or an item
+    std::string name;                            // unique; what the placements and messages call it
+    fa::PieceBounds bounds;                      // root space (piece_bounds_local)
+    std::vector<fa::PieceConnector> connectors;  // root space (collect_connectors_local); at most kMaxKindConnectors
+    std::vector<std::string> tags;               // LevelPiece.tags, for messages and the result
+    int weight = 1;         // 0..1000: chance among the kinds that fit; 0 = placed only to meet a minimum
+    int minCount = 0;       // 0..kMaxAssemblePieces
+    int maxCount = 0;       // 0 = no limit, else minCount..kMaxAssemblePieces
+    bool unique = false;    // at most one (maxCount 1)
+    bool required = false;  // at least one (minCount 1)
+    bool start = false;     // can be the start piece (options.startKind empty: the first such kind)
+    bool goal = false;      // can be the goal piece: when any kind is, the level has at least one of them
+    bool passage = false;   // a corridor or junction: a node of the graph that never holds the goal or an item
 };
 
 struct AssembleOptions {
-    int minPieces = 6;   // 1..maxPieces: pieces grown from the start (the start included, caps not counted)
-    int maxPieces = 12;  // minPieces..kMaxAssemblePieces
+    int minPieces = 6;      // 1..maxPieces: pieces grown from the start (the start included, caps not counted)
+    int maxPieces = 12;     // minPieces..kMaxAssemblePieces
     std::string startKind;  // a kind name, or empty for the first kind with `start`
-    int dimensions = 0;  // 0 = 3 when any kind's bounds is3D, else 2; or 2 / 3 (2: turns about Z, ignores z; 3: turns about Y)
+    int dimensions =
+        0;  // 0 = 3 when any kind's bounds is3D, else 2; or 2 / 3 (2: turns about Z, ignores z; 3: turns about Y)
     std::vector<int> rotations;  // allowed turns in whole degrees; empty = 0, 90, 180, 270
     bool anyAngle = false;       // ignore `rotations`: turn each piece by whatever aligns the two connectors' facings
-    float overlapMargin = 0.01f;  // pieces may overlap by up to this much on every axis (see bounds_overlap); -1000..1000
+    float overlapMargin =
+        0.01f;  // pieces may overlap by up to this much on every axis (see bounds_overlap); -1000..1000
     ConnectorMatchOptions match;  // how two connectors join
     double loopChance = 0.5;      // 0..1: chance to join each pair of coincident open connectors
     int maxLoops = 4;             // 0..256: at most this many loops are closed
@@ -87,8 +90,9 @@ struct AssembleOptions {
     int maxOpenConnectors = -1;   // -1 = any; else the level is thrown away when more connectors stay open (after caps)
     float positionSnap = 0.001f;  // 0.00001..1: positions are rounded to a multiple of it
     int maxAttempts = 16;         // 1..kMaxAssembleAttempts: levels tried (derived seeds) before giving up
-    std::int64_t maxWork = 4000000;  // 1..kMaxAssembleWork: candidates tested over all attempts, a safety net far above normal use
-    GateOptions gates;            // keys + abilities > 0: place keys, locks and abilities on the graph (place_gates)
+    std::int64_t maxWork =
+        4000000;        // 1..kMaxAssembleWork: candidates tested over all attempts, a safety net far above normal use
+    GateOptions gates;  // keys + abilities > 0: place keys, locks and abilities on the graph (place_gates)
 };
 
 // Checks the options and the kinds with a JSON pointer in every message ("level assembly /kinds/2/connectors/0/size: ...").
@@ -96,7 +100,7 @@ struct AssembleOptions {
 Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const AssembleOptions& options);
 
 struct AssembledPiece {
-    int kind = 0;                // index in the kinds given
+    int kind = 0;  // index in the kinds given
     std::string kindName;
     fa::Vec3 position{0, 0, 0};  // the translation of `matrix`
     float rotationDegrees = 0;   // about Z (2D) or Y (3D), in [0, 360)
@@ -111,7 +115,7 @@ struct AssembledConnection {
     int connectorA = 0;  // index in the kind's `connectors`
     int pieceB = 0;
     int connectorB = 0;
-    bool loop = false;   // closed by the loop step, not grown
+    bool loop = false;  // closed by the loop step, not grown
 };
 
 struct OpenConnector {
@@ -121,18 +125,18 @@ struct OpenConnector {
 };
 
 struct AssembleStats {
-    int attempts = 0;            // levels tried, the accepted one included
-    std::int64_t work = 0;       // candidates tested + placements, over all attempts
-    int pieces = 0;              // of the accepted level
+    int attempts = 0;       // levels tried, the accepted one included
+    std::int64_t work = 0;  // candidates tested + placements, over all attempts
+    int pieces = 0;         // of the accepted level
     int caps = 0;
     int loops = 0;
-    int uncapped = 0;            // open connectors no cap fitted (capOpen only)
-    std::int64_t matched = 0;    // candidates whose connectors matched (all attempts)
+    int uncapped = 0;                  // open connectors no cap fitted (capOpen only)
+    std::int64_t matched = 0;          // candidates whose connectors matched (all attempts)
     std::int64_t overlapRejected = 0;  // matched candidates rejected for overlapping a piece (all attempts)
-    int tooFewPieces = 0;        // attempts that ran out of room before minPieces
-    int missingRequired = 0;     // attempts that ended without a required kind or the goal piece
-    int tooManyOpen = 0;         // attempts thrown away by maxOpenConnectors
-    int gatesFailed = 0;         // attempts thrown away by place_gates
+    int tooFewPieces = 0;              // attempts that ran out of room before minPieces
+    int missingRequired = 0;           // attempts that ended without a required kind or the goal piece
+    int tooManyOpen = 0;               // attempts thrown away by maxOpenConnectors
+    int gatesFailed = 0;               // attempts thrown away by place_gates
 };
 
 struct AssembledLevel {

@@ -97,7 +97,8 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
     if (kinds.empty())
         return bad("/kinds", "no piece kinds", "Give at least one prefab with a LevelPiece and Connectors.");
     if (kinds.size() > std::size_t(kMaxPieceKinds))
-        return bad("/kinds", std::to_string(kinds.size()) + " kinds but at most " + str(kMaxPieceKinds) + " are allowed",
+        return bad("/kinds",
+                   std::to_string(kinds.size()) + " kinds but at most " + str(kMaxPieceKinds) + " are allowed",
                    "Use fewer kinds: variants of one shape can share a kind.");
     std::vector<std::string> names;
     bool any3D = false;
@@ -147,7 +148,8 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
             return bad(p + "/maxCount", str(k.maxCount) + " is not in 0 to " + str(kMaxAssemblePieces),
                        "0 means no limit.");
         const int effMin = std::max(k.minCount, k.required ? 1 : 0);
-        const int effMax = k.unique ? (k.maxCount > 0 ? std::min(k.maxCount, 1) : 1) : (k.maxCount > 0 ? k.maxCount : INT_MAX);
+        const int effMax =
+            k.unique ? (k.maxCount > 0 ? std::min(k.maxCount, 1) : 1) : (k.maxCount > 0 ? k.maxCount : INT_MAX);
         if (effMin > effMax)
             return bad(p + (k.unique ? "/unique" : "/maxCount"),
                        "'" + k.name + "' needs at least " + str(effMin) + " but allows at most " + str(effMax),
@@ -158,51 +160,62 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
     }
 
     auto range_f = [&](const char* name, double v, double lo, double hi, const char* hint) -> Result<void> {
-        if (!(v >= lo && v <= hi)) return bad(std::string("/") + name, num(v) + " is not in " + num(lo) + " to " + num(hi), hint);
+        if (!(v >= lo && v <= hi))
+            return bad(std::string("/") + name, num(v) + " is not in " + num(lo) + " to " + num(hi), hint);
         return {};
     };
     if (o.minPieces < 1 || o.minPieces > kMaxAssemblePieces)
         return bad("/minPieces", str(o.minPieces) + " is not in 1 to " + str(kMaxAssemblePieces),
                    "Count the start piece too.");
     if (o.maxPieces < o.minPieces || o.maxPieces > kMaxAssemblePieces)
-        return bad("/maxPieces", str(o.maxPieces) + " is not in minPieces (" + str(o.minPieces) + ") to " + str(kMaxAssemblePieces),
+        return bad("/maxPieces",
+                   str(o.maxPieces) + " is not in minPieces (" + str(o.minPieces) + ") to " + str(kMaxAssemblePieces),
                    "Use the same number as minPieces for an exact count.");
     if (o.dimensions != 0 && o.dimensions != 2 && o.dimensions != 3)
-        return bad("/dimensions", str(o.dimensions) + " is not 0, 2 or 3", "0 picks 3 when a piece has a height, else 2.");
+        return bad("/dimensions", str(o.dimensions) + " is not 0, 2 or 3",
+                   "0 picks 3 when a piece has a height, else 2.");
     const bool is3 = o.dimensions == 3 || (o.dimensions == 0 && any3D);
     if (is3)
         for (std::size_t i = 0; i < kinds.size(); ++i)
             if (!kinds[i].bounds.is3D)
-                return bad("/kinds/" + std::to_string(i) + "/bounds/is3D",
-                           "'" + kinds[i].name + "' has no height but the level is 3D (its pieces turn about Y)",
-                           "Give the piece a MeshRenderer, or set LevelPiece.boundsMin / boundsMax with a z extent, or set "
-                           "dimensions to 2.");
+                return bad(
+                    "/kinds/" + std::to_string(i) + "/bounds/is3D",
+                    "'" + kinds[i].name + "' has no height but the level is 3D (its pieces turn about Y)",
+                    "Give the piece a MeshRenderer, or set LevelPiece.boundsMin / boundsMax with a z extent, or set "
+                    "dimensions to 2.");
     if (o.rotations.size() > 360)
-        return bad("/rotations", std::to_string(o.rotations.size()) + " turns but at most 360 are allowed", "Use fewer.");
+        return bad("/rotations", std::to_string(o.rotations.size()) + " turns but at most 360 are allowed",
+                   "Use fewer.");
     for (std::size_t i = 0; i < o.rotations.size(); ++i)
         if (o.rotations[i] < -100000 || o.rotations[i] > 100000)
             return bad("/rotations/" + std::to_string(i), str(o.rotations[i]) + " is not a sensible angle",
                        "Use whole degrees such as 0, 90, 180, 270.");
     if (auto r = range_f("overlapMargin", double(o.overlapMargin), -1000.0, 1000.0,
-                         "Use 0 for pieces that may only touch; a negative value demands a gap."); !r.ok())
+                         "Use 0 for pieces that may only touch; a negative value demands a gap.");
+        !r.ok())
         return r;
     if (auto r = range_f("match/sizeTolerance", double(o.match.sizeTolerance), 0.0, 1000.0,
-                         "The sizes of two connectors may differ by this much."); !r.ok())
+                         "The sizes of two connectors may differ by this much.");
+        !r.ok())
         return r;
     if (auto r = range_f("match/facingTolerance", double(o.match.facingTolerance), 0.0, 2.0,
-                         "dot(facingA, facingB) must be at most -(1 - tolerance); 0.01 is about 8 degrees."); !r.ok())
+                         "dot(facingA, facingB) must be at most -(1 - tolerance); 0.01 is about 8 degrees.");
+        !r.ok())
         return r;
-    if (auto r = range_f("loopChance", o.loopChance, 0.0, 1.0, "0 closes no loop, 1 closes every coincident pair."); !r.ok())
+    if (auto r = range_f("loopChance", o.loopChance, 0.0, 1.0, "0 closes no loop, 1 closes every coincident pair.");
+        !r.ok())
         return r;
     if (o.maxLoops < 0 || o.maxLoops > 256)
         return bad("/maxLoops", str(o.maxLoops) + " is not in 0 to 256", "0 closes no loop.");
     if (auto r = range_f("loopTolerance", double(o.loopTolerance), 0.0, 1000.0,
-                         "Two open connectors coincide when they are closer than this."); !r.ok())
+                         "Two open connectors coincide when they are closer than this.");
+        !r.ok())
         return r;
     if (o.maxOpenConnectors < -1)
         return bad("/maxOpenConnectors", str(o.maxOpenConnectors) + " is below -1", "-1 allows any number, 0 none.");
     if (auto r = range_f("positionSnap", double(o.positionSnap), 0.00001, 1.0,
-                         "Positions are rounded to a multiple of it: use the grid of your pieces or the default."); !r.ok())
+                         "Positions are rounded to a multiple of it: use the grid of your pieces or the default.");
+        !r.ok())
         return r;
     if (o.maxAttempts < 1 || o.maxAttempts > kMaxAssembleAttempts)
         return bad("/maxAttempts", str(o.maxAttempts) + " is not in 1 to " + str(kMaxAssembleAttempts),
@@ -214,7 +227,8 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
         return Error{"level assembly /gates: " + r.error().message, r.error().hint};
     const bool gated = o.gates.keys + int(o.gates.abilities.size()) > 0;
     if (gated && o.minPieces < 2)
-        return bad("/minPieces", "1 but keys and abilities need a start and a goal piece", "Use minPieces of 2 or more.");
+        return bad("/minPieces", "1 but keys and abilities need a start and a goal piece",
+                   "Use minPieces of 2 or more.");
 
     // the start kind
     int startIdx = -1;
@@ -233,11 +247,12 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
     }
     if (kinds[std::size_t(startIdx)].connectors.empty() && o.maxPieces > 1)
         return bad("/kinds/" + str(startIdx) + "/connectors",
-                   "the start kind '" + kinds[std::size_t(startIdx)].name + "' has no connector, so nothing can join it",
+                   "the start kind '" + kinds[std::size_t(startIdx)].name +
+                       "' has no connector, so nothing can join it",
                    "Add a Connector to the start prefab, or use maxPieces 1.");
     if (kinds[std::size_t(startIdx)].passage && gated)
-        return bad("/kinds/" + str(startIdx) + "/passage", "the start kind is a passage but keys need a room to start in",
-                   "Start in a room kind.");
+        return bad("/kinds/" + str(startIdx) + "/passage",
+                   "the start kind is a passage but keys need a room to start in", "Start in a room kind.");
 
     // caps
     int mins = 0;
@@ -248,7 +263,8 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
         if (isCap) {
             anyCap = true;
             if (int(i) == startIdx)
-                return bad("/kinds/" + std::to_string(i) + "/tags", "the start kind carries the cap tag '" + o.capTag + "'",
+                return bad("/kinds/" + std::to_string(i) + "/tags",
+                           "the start kind carries the cap tag '" + o.capTag + "'",
                            "Start with a piece that is not a cap.");
             if (k.connectors.empty())
                 return bad("/kinds/" + std::to_string(i) + "/connectors", "the cap '" + k.name + "' has no connector",
@@ -263,7 +279,8 @@ Result<void> validate_assemble_input(const std::vector<PieceKind>& kinds, const 
         return bad("/capTag", "capOpen is on but no kind has the tag '" + o.capTag + "'",
                    "Tag the dead-end prefab with it (LevelPiece.tags), or change capTag.");
     if (mins + 1 > o.maxPieces)
-        return bad("/maxPieces", "the required counts need " + str(mins + 1) + " pieces but maxPieces is " + str(o.maxPieces),
+        return bad("/maxPieces",
+                   "the required counts need " + str(mins + 1) + " pieces but maxPieces is " + str(o.maxPieces),
                    "Raise maxPieces or lower the minCount of a kind.");
     return {};
 }
@@ -617,10 +634,13 @@ struct PieceAssembler::Impl {
             case Failure::TooFew:
                 msg += ": the level could not grow to " + str(opt.minPieces) + " pieces (" + firstFailure[worst] + ")";
                 if (matched == 0)
-                    hint = "No connector ever matched: check Connector.type (and compatibleTypes), that the sizes are within "
-                           "sizeTolerance and that the facings can be opposite with the allowed rotations (rotations, anyAngle).";
+                    hint = "No connector ever matched: check Connector.type (and compatibleTypes), that the sizes are "
+                           "within "
+                           "sizeTolerance and that the facings can be opposite with the allowed rotations (rotations, "
+                           "anyAngle).";
                 else if (overlapRejected * 2 > matched)
-                    hint = "Most matching candidates overlapped a piece: lower overlapMargin, lower minPieces, or add pieces "
+                    hint = "Most matching candidates overlapped a piece: lower overlapMargin, lower minPieces, or add "
+                           "pieces "
                            "that branch (T junctions, rooms with several connectors) and caps to close the ends.";
                 else
                     hint = "Add kinds with more connectors (T pieces, rooms), lower minPieces, allow more rotations or "
@@ -628,8 +648,9 @@ struct PieceAssembler::Impl {
                 break;
             case Failure::Missing:
                 msg += ": " + firstFailure[worst];
-                hint = "Raise maxPieces (required kinds need free connectors to join), give the kind a weight above 0 and "
-                       "connectors that match the others, or raise maxAttempts.";
+                hint =
+                    "Raise maxPieces (required kinds need free connectors to join), give the kind a weight above 0 and "
+                    "connectors that match the others, or raise maxAttempts.";
                 break;
             case Failure::TooManyOpen:
                 msg += ": " + firstFailure[worst];
@@ -638,8 +659,9 @@ struct PieceAssembler::Impl {
                 break;
             case Failure::Gates:
                 msg += ": " + firstFailure[worst];
-                hint = "Use fewer keys or abilities, more pieces, or no loops (a loop gives a route around a door); raise "
-                       "maxAttempts.";
+                hint =
+                    "Use fewer keys or abilities, more pieces, or no loops (a loop gives a route around a door); raise "
+                    "maxAttempts.";
                 break;
             default: break;
         }
@@ -648,29 +670,33 @@ struct PieceAssembler::Impl {
 
     void finish_work_cap() {
         isDone = true;
-        error = Error{"level assembly /maxWork: the work cap of " + std::to_string(opt.maxWork) +
-                          " candidates was reached in attempt " + str(attempt + 1) + " of " + str(opt.maxAttempts) + " (" +
-                          str(int(cur.pieces.size())) + " pieces placed in it)",
-                      "Raise maxWork, or use fewer pieces, fewer rotations or fewer kinds so each step tests fewer candidates."};
+        error = Error{
+            "level assembly /maxWork: the work cap of " + std::to_string(opt.maxWork) +
+                " candidates was reached in attempt " + str(attempt + 1) + " of " + str(opt.maxAttempts) + " (" +
+                str(int(cur.pieces.size())) + " pieces placed in it)",
+            "Raise maxWork, or use fewer pieces, fewer rotations or fewer kinds so each step tests fewer candidates."};
     }
 
     // ---- units ----
     // Growth ends: the counts must hold before loops and caps.
     void end_growth() {
         if (grown < opt.minPieces) {
-            fail_attempt(Failure::TooFew, "growth stopped at " + str(grown) + " pieces with " +
-                                              str(open_count()) + " connectors open but none fits without overlapping, or none matches (placed: " +
-                                              kind_counts_text() + ")");
+            fail_attempt(Failure::TooFew,
+                         "growth stopped at " + str(grown) + " pieces with " + str(open_count()) +
+                             " connectors open but none fits without overlapping, or none matches (placed: " +
+                             kind_counts_text() + ")");
             return;
         }
         for (std::size_t i = 0; i < kinds.size(); ++i)
             if (!kinds[i].isCap && counts[i] < kinds[i].minC) {
                 fail_attempt(Failure::Missing, "kind '" + kinds[i].k.name + "' needs " + str(kinds[i].minC) + " but " +
-                                                   str(counts[i]) + " were placed (placed: " + kind_counts_text() + ")");
+                                                   str(counts[i]) + " were placed (placed: " + kind_counts_text() +
+                                                   ")");
                 return;
             }
         if (anyGoal && goalCount == 0) {
-            fail_attempt(Failure::Missing, "no goal piece: no kind with goal was placed (placed: " + kind_counts_text() + ")");
+            fail_attempt(Failure::Missing,
+                         "no goal piece: no kind with goal was placed (placed: " + kind_counts_text() + ")");
             return;
         }
         phase = (opt.maxLoops > 0 && opt.loopChance > 0.0) ? Phase::Loops : (opt.capOpen ? Phase::Caps : Phase::Finish);
@@ -797,7 +823,7 @@ struct PieceAssembler::Impl {
             adj[std::size_t(c.pieceA)].push_back(c.pieceB);
             adj[std::size_t(c.pieceB)].push_back(c.pieceA);
         }
-        std::vector<int> dist(std::size_t(n), -1), q{0};
+        std::vector<int> dist(std::size_t(n), -1), q { 0 };
         dist[0] = 0;
         for (std::size_t i = 0; i < q.size(); ++i)
             for (int to : adj[std::size_t(q[i])])
@@ -809,7 +835,8 @@ struct PieceAssembler::Impl {
             int best = -1;
             for (int i = 1; i < n; ++i) {
                 const KindInfo& K = kinds[std::size_t(cur.pieces[std::size_t(i)].kind)];
-                if (dist[std::size_t(i)] < 0 || (needGoal && !K.k.goal) || (needRoom && K.k.passage) || cur.pieces[std::size_t(i)].cap)
+                if (dist[std::size_t(i)] < 0 || (needGoal && !K.k.goal) || (needRoom && K.k.passage) ||
+                    cur.pieces[std::size_t(i)].cap)
                     continue;
                 if (best < 0 || dist[std::size_t(i)] > dist[std::size_t(best)]) best = i;
             }
@@ -832,7 +859,8 @@ struct PieceAssembler::Impl {
         const int open = open_count();
         if (opt.maxOpenConnectors >= 0 && open > opt.maxOpenConnectors) {
             fail_attempt(Failure::TooManyOpen, str(open) + " connectors stay open but maxOpenConnectors is " +
-                                                   str(opt.maxOpenConnectors) + " (" + str(uncapped) + " caps did not fit)");
+                                                   str(opt.maxOpenConnectors) + " (" + str(uncapped) +
+                                                   " caps did not fit)");
             return;
         }
         // the graph
@@ -878,13 +906,17 @@ struct PieceAssembler::Impl {
                     case GateOutcome::NotConnected: why = "the goal cannot be reached from the start"; break;
                     case GateOutcome::NotEnoughDoors:
                         why = str(opt.gates.keys + int(opt.gates.abilities.size())) +
-                              " gates need that many doors on the main path that no other route goes around, but the level has " +
+                              " gates need that many doors on the main path that no other route goes around, but the "
+                              "level has " +
                               str(gp.doorsAvailable);
                         break;
-                    case GateOutcome::NoRaise: why = "a movement ability gave no new reach in its place in the order"; break;
+                    case GateOutcome::NoRaise:
+                        why = "a movement ability gave no new reach in its place in the order";
+                        break;
                     case GateOutcome::Rejected:
-                        why = "the level was not solvable and trap free" +
-                              (gp.firstRejection.empty() ? std::string() : " (first reason: " + gp.firstRejection + ")");
+                        why =
+                            "the level was not solvable and trap free" +
+                            (gp.firstRejection.empty() ? std::string() : " (first reason: " + gp.firstRejection + ")");
                         break;
                     case GateOutcome::Bypassed: why = "a gate could be passed without its item"; break;
                     default: why = "the gates were declined"; break;
@@ -957,8 +989,8 @@ struct PieceAssembler::Impl {
 PieceAssembler::PieceAssembler(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 PieceAssembler::~PieceAssembler() = default;
 
-Result<std::unique_ptr<PieceAssembler>> PieceAssembler::create(std::vector<PieceKind> kinds, const AssembleOptions& options,
-                                                               std::uint64_t seed) {
+Result<std::unique_ptr<PieceAssembler>> PieceAssembler::create(std::vector<PieceKind> kinds,
+                                                               const AssembleOptions& options, std::uint64_t seed) {
     auto impl = std::make_unique<Impl>();
     if (auto r = impl->init(std::move(kinds), options, seed); !r.ok()) return r.error();
     return std::unique_ptr<PieceAssembler>(new PieceAssembler(std::move(impl)));

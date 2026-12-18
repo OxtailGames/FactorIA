@@ -40,8 +40,8 @@ std::vector<PieceKind> kit2d() {
     std::vector<PieceKind> k;
     k.push_back(make_kind("corridor", {0, -1, 0}, {4, 1, 0}, {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE)}));
     k.push_back(make_kind("corner", {0, -1, 0}, {2, 3, 0}, {conn({0, 0, 0}, kW), conn({1, 3, 0}, kN)}));
-    k.push_back(make_kind("tee", {0, -1, 0}, {4, 3, 0},
-                          {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE), conn({2, 3, 0}, kN)}));
+    k.push_back(
+        make_kind("tee", {0, -1, 0}, {4, 3, 0}, {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE), conn({2, 3, 0}, kN)}));
     k.push_back(make_kind("room", {0, -4, 0}, {8, 4, 0},
                           {conn({0, 0, 0}, kW), conn({8, 0, 0}, kE), conn({4, 4, 0}, kN), conn({4, -4, 0}, kS)}));
     k.push_back(make_kind("cap", {0, -1, 0}, {1, 1, 0}, {conn({0, 0, 0}, kW)}));
@@ -69,7 +69,8 @@ std::vector<PieceKind> kit3d() {
     std::vector<PieceKind> k;
     const Vec3 fwd{0, 0, -1}, back{0, 0, 1};
     k.push_back(make_kind("room", {0, 0, -4}, {8, 4, 4},
-                          {conn({0, 0, 0}, kW), conn({8, 0, 0}, kE), conn({4, 0, -4}, fwd), conn({4, 0, 4}, back)}, true));
+                          {conn({0, 0, 0}, kW), conn({8, 0, 0}, kE), conn({4, 0, -4}, fwd), conn({4, 0, 4}, back)},
+                          true));
     k.push_back(make_kind("corridor", {0, 0, -1}, {4, 3, 1}, {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE)}, true));
     k.push_back(make_kind("cap", {0, 0, -1}, {1, 3, 1}, {conn({0, 0, 0}, kW)}, true));
     k[0].start = true;
@@ -612,7 +613,8 @@ TEST_CASE("assemble: anyAngle turns a piece by whatever aligns the connectors") 
             CHECK(connectors_match(wa, wb, o.match));
         }
         for (const AssembledPiece& p : r->pieces)
-            if (std::fabs(p.rotationDegrees - 45.0f) < 0.02f || std::fabs(p.rotationDegrees - 225.0f) < 0.02f) turned = true;
+            if (std::fabs(p.rotationDegrees - 45.0f) < 0.02f || std::fabs(p.rotationDegrees - 225.0f) < 0.02f)
+                turned = true;
     }
     CHECK(turned);
     // the same result twice
