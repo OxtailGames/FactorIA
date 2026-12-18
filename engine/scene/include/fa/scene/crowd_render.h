@@ -15,12 +15,15 @@ namespace fa {
 
 // One agent as it is drawn this frame.
 struct CrowdInstance {
+    Entity
+        crowd{};  // the entity whose Crowd owns the agent: its model, clips and impostor (several crowds share one list)
     Vec3 position{0, 0, 0};       // world metres
     float yaw = 0.0f;             // radians about +Y (0 looks along +Z)
     std::uint32_t clipIndex = 0;  // 0 idle, 1 walk, 2 run (the order of Crowd.clips)
-    float clipTime = 0.0f;        // 0..1 of the clip's length (a looping clip: the agent's phase), the renderer scales it to a frame
+    float clipTime =
+        0.0f;  // 0..1 of the clip's length (a looping clip: the agent's phase), the renderer scales it to a frame
     std::uint32_t tint = 0xFFFFFF;  // 0xRRGGBB multiplied into the colour (0xFFFFFF = unchanged)
-    std::uint8_t tier = 0;          // a CrowdTier (components.h): 0 full, 1 baked, 2 impostor (3 culled is never in the list)
+    std::uint8_t tier = 0;  // a CrowdTier (components.h): 0 full, 1 baked, 2 impostor (3 culled is never in the list)
 };
 
 // Appends the live agents of every active Crowd of `world` that are drawn (tier below Culled) to `out`, in a fixed order: the
