@@ -195,7 +195,7 @@ TEST_CASE("motion match: hostile input gives an answer, never a read outside the
     CHECK(std::isfinite(m.total));
     db.features.resize(5);  // fewer rows of features than entries: the search stays inside both
     CHECK(motion_match_search(db, db.features[2], {}).index == 2);
-    CHECK(motion_match_search(db, db.features[2], {}, std::optional<int>(7)).index == 2);   // `current` outside: ignored
+    CHECK(motion_match_search(db, db.features[2], {}, std::optional<int>(7)).index == 2);  // `current` outside: ignored
     CHECK(motion_match_search(db, db.features[2], {}, std::optional<int>(-4)).index == 2);
     db.scale[5] = 0.0f;
     db.scale[6] = -1.0f;

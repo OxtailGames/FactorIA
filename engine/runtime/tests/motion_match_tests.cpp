@@ -89,8 +89,9 @@ struct Project {
     explicit Project(const std::string& scene) {
         dir = fs::make_temp_dir("fa_motion_match").value();
         stdfs::create_directories(dir / "assets");
-        REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
-                               R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+        REQUIRE(fs::write_text(
+                    (dir / "factoria.json").generic_string(),
+                    R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
                                "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
                     .ok());
         REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(), scene).ok());
@@ -106,8 +107,8 @@ struct Project {
         }
         auto db = build_motion_db(*person()->sk, sources, {});
         REQUIRE_MESSAGE(db.ok(), (db.ok() ? std::string() : db.error().to_string()));
-        REQUIRE(fs::write_text((dir / "assets/hero.motiondb.json").generic_string(), motion_db_to_json(*db).dump(1))
-                    .ok());
+        REQUIRE(
+            fs::write_text((dir / "assets/hero.motiondb.json").generic_string(), motion_db_to_json(*db).dump(1)).ok());
     }
     ~Project() {
         std::error_code ec;
@@ -123,7 +124,8 @@ struct Project {
     }
 };
 
-std::string scene(const char* matcher = R"("followController":false)", const char* database = "assets/hero.motiondb.json") {
+std::string scene(const char* matcher = R"("followController":false)",
+                  const char* database = "assets/hero.motiondb.json") {
     return std::string(R"({"format":"factoria.scene/1","settings":{"gravity3D":[0,0,0]},"entities":[
       {"id":"cam","components":{"Camera":{}}},
       {"id":"hero","components":{"Transform":{},"Animator":{"model":"assets/rig.glb","rootMotion":"planar"},
@@ -267,7 +269,8 @@ TEST_CASE("motion matcher: two runs give the same rows and the same pose") {
 
 TEST_CASE("motion matcher: a database that does not exist is said once and the scene runs on") {
     if (!player_features().has(Feature::Mesh3D)) return;
-    const Trace t = run(scene(R"("followController":false)", "assets/missing.motiondb.json"), 30, [](int, MotionMatcher&) {});
+    const Trace t =
+        run(scene(R"("followController":false)", "assets/missing.motiondb.json"), 30, [](int, MotionMatcher&) {});
     CHECK(t.entries.back() == -1);
     CHECK(t.jumps == 0);
 }
