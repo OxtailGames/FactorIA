@@ -142,12 +142,38 @@ times a second (`kBakeDefaultFps`; a looping clip does not repeat its first pose
 use, and the agents that play it index a frame. The result depends only on the model, the clip and the rate (no clock, no random), is cached by
 (model, clip, rate, loop) and refuses what is too large before it allocates: more than 4096 frames, or more texels than
 `QualityLimits.bakedAnimationTexels` (4 MB of texels on Low, 16 MB on Medium, 32 MB on High and 64 MB on Ultra and Custom, 16 bytes a texel).
-The agents of a `Crowd` in the baked tier (`CrowdInstance::tier` 1) are drawn from those frames: the renderer groups them by crowd and clip and
-makes one instanced draw of each group, with the palette of the frame each agent shows and the one before it (the motion vectors follow the
-clip). A frame is uploaded once per camera however many agents show it, so a thousand agents on a 60-frame clip upload 60 palettes, not a
-thousand. The baked frames stay in memory between frames and are freed after 8 frames in which no agent used them. A baked agent is not an
-entity: it has no `Animator`, no previous model matrix of its own (only the animation moves in its motion vectors) and it is not traced by
-hardware ray tracing (the RT scene leaves it out and warns once; `RtSceneStats::skippedBaked` counts them). `crowd.budget` says what a
+The agents of a `Crowd` are drawn by the renderer from the list `collect_crowd_instances` makes of the crowd's runtime state (position, yaw, clip, phase, tint, tier),
+in the tier the simulation gave each one:
+
+- **Baked** (`CrowdInstance::tier` 1): drawn from those frames. The renderer groups the agents by crowd and clip and makes one instanced draw of each
+  group, with the palette of the frame each agent shows and the one before it (the motion vectors follow the clip). A frame is uploaded once per
+  camera however many agents show it, so a thousand agents on a 60-frame clip upload 60 palettes, not a thousand. The baked frames stay in
+  memory between frames and are freed after 8 frames in which no agent used them.
+- **Full** (tier 0): skinned live, by the clip's own keys at the agent's time (no 30 samples a second step), in the same instanced draw as the
+  baked ones. A pose is built once for every agent that stands at the same time of the same clip. At most 256 Full agents in view of a camera are
+  built each frame (the nearest ones); an agent past that, or outside the view, is drawn baked. A model with no skeleton clip to play (a `Crowd.clips`
+  entry that is a `.anim.json` file is played live too) is drawn baked.
+- **Impostor** (tier 2): a card of the animated impostor atlas `Crowd.impostor` (`model.bake_impostor` with a `clip`), showing the frame
+  `floor(phase * frames)` of the atlas (a card never blends two frames, so the agents of a crowd do not shimmer). The atlas holds one clip: every
+  far agent shows that clip's frames, whichever clip it plays near. With no `Crowd.impostor`, or one that cannot be read (the log says why, once), the
+  far agents are drawn baked.
+- **Culled** (tier 3) never reaches the renderer.
+
+The `MeshRenderer` of the `Crowd` entity says how the agents look (mesh, material, `color`, flags): put the same model in `MeshRenderer.mesh` as in
+`Crowd.model`; the entity itself is not drawn, nor are its shadows. A `Crowd` without a `MeshRenderer`, one whose model cannot be read or has no skin,
+or whose `Crowd.clips` name a clip the model does not have, draws no agents and the log says why once (with the clips the model has); the agents
+count as dropped. The `MeshRenderer.tint` of the Crowd entity is multiplied by each agent's `tint` for the Full and Baked agents. A card of the far tier shows the atlas's own colours: the impostor shader reads no tint, so neither tint reaches it.
+
+Two caps keep a frame bounded: `QualityLimits.maxCrowdAgents` is the most agents a camera frame draws, the nearest to the camera stay and the
+rest are `crowdDropped` (the same agents every frame for the same positions), and `QualityLimits.bakedAnimationTexels` is the total of texels of the
+baked clips of all the crowds, checked before a clip is baked (one that would pass it is refused, and its `Crowd` draws no agents). `renderStats` counts `crowdFull`, `crowdBaked`, `crowdImpostors` and `crowdDropped` (agents of the main camera before frustum
+culling) and `crowdDrawCalls` (draw calls of the batches whose first agent is a crowd's; a batch that mixes crowd and other characters counts
+whole or not at all). Card agents are also in `impostors`, the others in `meshes`.
+
+A drawn agent is not an entity: it has no `Animator`, it is not traced by hardware ray tracing (the RT scene leaves every Crowd agent out and warns
+once; `RtSceneStats::skippedBaked` counts them), and its motion vectors follow its animation and, when the simulation fills the runtime lists `prevPosition` and
+`prevFacing` (the position and facing of the step before), its movement as well; without them an agent's motion vector holds only its animation.
+The cards of the far tier have no motion vectors. `crowd.budget` says what a
 scene's crowds cost on each preset (agents per tier, baked texels, draw calls and palette texels a frame) and what to change.
 
 #### Animators far from the camera

@@ -827,7 +827,8 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     // The FFT tile of the frame that ended: freed after a while with no ocean in view, and at once when the quality tier asks for none.
     oceanFft.end_frame(gpu, oceanFftFrame == frameSerial,
                        render::ocean_fft_size(qualityOn ? quality.waterDetail : 1.0f) > 0);
-    bakedFrames.end_frame(frameSerial);  // the proxies of baked frames that no recent frame drew
+    bakedFrames.end_frame(frameSerial);    // the proxies of baked frames that no recent frame drew
+    crowdRenderer.end_frame(frameSerial);  // and the live poses of agents
     ++frameSerial;
     framePost = countPost;
     if (countPost) ++postSerial;
@@ -2031,42 +2032,40 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         shells.gather(sv, meshes, meshBlended);
     }
-    // The agents of crowds that play a baked clip (baked_animation.h): items that need no entity, after the culling (they cull themselves).
-    // The model of each is the item of its Crowd entity's MeshRenderer, which is then not drawn itself.
-    bakedLast = {};
-    if (!bakedBindings.empty()) {
-        std::unordered_map<std::uint64_t, BakedModel> models;
-        for (const BakedBinding& b : bakedBindings) {
-            for (MeshItem& mi : meshes) {
-                if (mi.entity != b.crowd || !mi.mesh) continue;
-                BakedModel& bm = models[std::uint64_t(b.crowd.bits())];
-                bm.proto = mi;
-                bm.clips = b.clips;
-                mi.visible = false;  // the Crowd entity's own mesh is not an agent
-                mi.castMask = 0;
-                break;
-            }
+    // The agents of the Crowd components (renderer_crowd.h): items that need no entity, after the culling (they cull themselves). The model of
+    // each Crowd is the item of its entity's MeshRenderer, which leaves the frame. Counted once per frame, by the main camera's job.
+    crowdLast = {};
+    if (world.any<Crowd>() || !bakedBindings.empty()) {
+        CrowdRenderer::View cv;
+        cv.world = &world;
+        cv.assets = assets.get();
+        cv.device = &gpu.device();
+        cv.impostors = &impostors;
+        cv.impostorDraws = &ctx.impostorDraws;
+        cv.frames = &bakedFrames;
+        cv.camera = fr.cam.position;
+        cv.right = fr.cam.right;
+        cv.up = fr.cam.up;
+        cv.viewProj = fr.cam.viewProj;
+        cv.z01 = z01;
+        cv.linear = fr.linear;
+        cv.dt = fr.dt;
+        cv.serial = frameSerial;
+        if (qualityOn) {
+            cv.maxAgents = quality.maxCrowdAgents;
+            cv.bakeTexels = std::uint64_t(std::max(quality.bakedAnimationTexels, 0));
         }
-        if (!models.empty() && !bakedRecords.empty()) {
-            BakedView bv;
-            bv.camera = fr.cam.position;
-            bv.viewProj = fr.cam.viewProj;
-            bv.z01 = z01;
-            bv.serial = frameSerial;
-            std::vector<MeshItem> agents;
-            bakedLast = append_baked_instances(agents, bv, bakedFrames, bakedRecords.data(), bakedRecords.size(),
-                                               [&](Entity crowd) -> const BakedModel* {
-                                                   const auto it = models.find(std::uint64_t(crowd.bits()));
-                                                   return it == models.end() ? nullptr : &it->second;
-                                               });
-            meshes.reserve(meshes.size() + agents.size());
-            meshBlended.reserve(meshBlended.size() + agents.size());
-            for (MeshItem& a : agents) {
-                const bool isBlended = a.mr && a.mesh && mesh_is_blended(*a.mr, *a.mesh, a.material);
-                meshes.push_back(std::move(a));
-                meshBlended.push_back(isBlended ? 1 : 0);
-            }
+        cv.injected = &bakedBindings;
+        cv.injectedRecords = &bakedRecords;
+        crowdLast = crowdRenderer.gather(cv, meshes, meshBlended);
+        if (lodMainJob) {
+            stats.crowdFull += crowdLast.full;
+            stats.crowdBaked += crowdLast.baked;
+            stats.crowdImpostors += crowdLast.impostors;
+            stats.crowdDropped += crowdLast.dropped;
         }
+    } else if (crowdRenderer.live_proxies() != 0) {
+        crowdRenderer.clear();
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
@@ -2703,6 +2702,7 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
     ctx.prevRows.reserve(ctx.opaque.size());
     for (MeshItem& mi : ctx.opaque) {
         Mat4 prev = mi.model;
+        if (useHistory && mi.hasPrevModel) prev = mi.prevModel;  // a crowd agent: where it was a simulation step ago
         if (kept && mi.visible && !mi.foliage && !mi.terrain && !mi.impostor && !mi.entity.is_null()) {
             auto [it, fresh] = prevModels.try_emplace(mi.entity.bits());
             PrevModel& e = it->second;
@@ -6576,6 +6576,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (prog) apply_material_params(cl, *prog, inputs);
                         cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
                         ++stats.drawCalls;
+                        if (mi.crowd) ++stats.crowdDrawCalls;  // the batch's first item is an agent of a Crowd
                         // Per pass drawn, like drawCalls: a part a full shader draws in 3 passes is 3 times its
                         // triangles.
                         stats.triangles += part.indexCount / 3 * (mbu.active ? mbu.instances : int(batch.mainCount));

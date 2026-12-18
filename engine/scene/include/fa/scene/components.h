@@ -2057,9 +2057,14 @@ struct CrowdRuntime {
     std::vector<std::uint32_t> tint;       // 0xRRGGBB multiplied into the agent's colour (0xFFFFFF = unchanged)
     std::vector<CrowdTier> tier;           // how the agent is drawn now
     std::vector<std::uint8_t> alive;       // 1 = a live agent, 0 = a free slot
-    std::uint64_t version = 0;             // raised every time the set of agents changes (spawn, clear, compaction)
-    bool started = false;                  // the initial `count` agents were spawned
-    bool warned = false;                   // a problem was already logged (once per component)
+    // Optional, for the motion vectors of the renderer: where the agent was and which way it faced one simulation step ago. The renderer
+    // reads them only when they have as many entries as `position`; a system that does not keep them leaves them empty (no motion of
+    // its own is drawn for the agents, only the animation moves in the velocity image).
+    std::vector<Vec3> prevPosition;
+    std::vector<float> prevFacing;
+    std::uint64_t version = 0;  // raised every time the set of agents changes (spawn, clear, compaction)
+    bool started = false;       // the initial `count` agents were spawned
+    bool warned = false;        // a problem was already logged (once per component)
 };
 
 // The most agents one Crowd keeps (Crowd.count and crowd.spawn stop here); the graphics presets lower it further (maxCrowdAgents).

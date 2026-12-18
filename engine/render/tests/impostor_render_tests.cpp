@@ -1156,13 +1156,13 @@ TEST_CASE("impostor render: append_cards makes one card item per record, with it
     std::vector<render::MeshItem> items;
     const float nan = std::nanf("");
     const render::ImpostorInstance records[] = {
-        {{1, 0, 0}, 0.0f, 1.0f, {0, 0, 0}},
-        {{-2, 0, 3}, 90.0f, 2.0f, {2, 3, 0.5f}},
-        {{nan, 0, 0}, 0.0f, 1.0f, {1, 1, 0}},  // skipped
-        {{4, 1, 0}, 0.0f, 1.0f, {99, -5, 3}},  // frames and blend clamped to the atlas
+        {{1, 0, 0}, 0.0f, 1.0f, {0, 0, 0}},          {{-2, 0, 3}, 90.0f, 2.0f, {2, 3, 0.5f}},
+        {{nan, 0, 0}, 0.0f, 1.0f, {1, 1, 0}},         // skipped
+        {{4, 1, 0}, 0.0f, 1.0f, {99, -5, 3}},         // frames and blend clamped to the atlas
+        {{5, 0, 0}, 0.0f, 1.0f, {1.9f, 2.9f, 0.5f}},  // a fractional frame is floored: a card shows one sheet
     };
-    renderer.append_cards(items, proto, draws, use, cam, records, 4);
-    REQUIRE(items.size() == 3);
+    renderer.append_cards(items, proto, draws, use, cam, records, 5);
+    REQUIRE(items.size() == 4);
     CHECK(draws.size() == 1);  // one atlas, one camera: the cards share a draw
     for (const render::MeshItem& it : items) {
         CHECK(it.impostor == items[0].impostor);
@@ -1183,12 +1183,15 @@ TEST_CASE("impostor render: append_cards makes one card item per record, with it
     CHECK(items[2].terrainNode[8] == 3.0f);
     CHECK(items[2].terrainNode[9] == 0.0f);
     CHECK(items[2].terrainNode[10] == 1.0f);
+    CHECK(items[3].terrainNode[8] == 1.0f);
+    CHECK(items[3].terrainNode[9] == 2.0f);
+    CHECK(items[3].terrainNode[10] == doctest::Approx(0.5f));
     // the one the turn of 90 degrees about y is the model's frame: the rotation world -> model is not the identity
     CHECK(std::fabs(items[1].terrainNode[5]) > 0.5f);
     CHECK(std::fabs(items[0].terrainNode[5]) < 1e-4f);
     // no records, nothing appended
     renderer.append_cards(items, proto, draws, use, cam, nullptr, 0);
-    CHECK(items.size() == 3);
+    CHECK(items.size() == 4);
     renderer.destroy();
     g.renderer.clear_asset_cache();
 }

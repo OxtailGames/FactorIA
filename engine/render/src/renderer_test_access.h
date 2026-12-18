@@ -213,7 +213,10 @@ struct RendererTestAccess {
     static void submit_baked(Renderer& r, const std::vector<BakedCrowd>& crowds,
                              const std::vector<CrowdInstance>& agents);
     struct BakedProbe {
-        int items = 0;             // agents the last camera job drew
+        int items = 0;             // agents the last camera job drew from baked frames
+        int full = 0;              // agents with a live pose
+        int impostors = 0;         // agents drawn as cards
+        int dropped = 0;           // agents left out
         int frames = 0;            // distinct baked frames they showed
         int proxies = 0;           // frames the renderer keeps (alive across frames)
         std::uint64_t texels = 0;  // palette texels of the proxies kept
