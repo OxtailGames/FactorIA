@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "engine_impl.h"
+#include "level_gen_classic.h"
 #include "level_gen_common.h"
 #include "fa/core/fs.h"
 #include "fa/core/math.h"
@@ -116,7 +117,11 @@ struct GenRun {
         reachCheck;  // the reachability check the generator runs on every finished grid (its report is the result's)
     std::shared_ptr<PlaceFinish>
         placeFinish;  // constraints.place: runs on every solved grid before the counts and the check (its report is the result's)
-    std::unique_ptr<wfc::Generator> gen;
+    std::unique_ptr<wfc::Generator> gen;  // the wfc method's solver (null for a classic method)
+    std::string method = "wfc";
+    bool preview = false;  // classic methods: every step result carries the rows as they are now
+    std::unique_ptr<ClassicRun>
+        classic;  // a classic method's run (declared after sample, cons and reach, which it points at)
     std::uint64_t memoryBytes =
         0;                    // what the solver may hold (wfc::estimate_generator_memory + the reachability check)
     double cpuSeconds = 0.0;  // CPU the process spent inside step_generation() calls of this generation
@@ -167,32 +172,6 @@ std::uint64_t held_bytes(Engine::Impl& I) {
     return sum;
 }
 
-// The glyphs `constraints.place` names that the legend defines but the sample rows do not draw join the sample's glyphs (as symbols no pattern
-// holds), so the generated level can hold them. Only the ones named in a place entry: nothing else of the legend becomes a symbol.
-void adopt_place_glyphs(SampleData& sample, const Json& a) {
-    if (!sample.ascii || !a.contains("constraints") || !a["constraints"].is_object() ||
-        !a["constraints"].contains("place") || !a["constraints"]["place"].is_array())
-        return;
-    std::set<std::string> named;
-    auto take = [&](const Json& v) {
-        if (v.is_string())
-            named.insert(v.get<std::string>());
-        else if (v.is_array())
-            for (const Json& item : v)
-                if (item.is_string()) named.insert(item.get<std::string>());
-    };
-    for (const Json& e : a["constraints"]["place"])
-        if (e.is_object())
-            for (const char* key : {"tile", "from", "on"})
-                if (e.contains(key)) take(e[key]);
-    for (const AsciiSampleGlyph& g : sample.glyphs.legendOnly) {
-        if (!named.count(g.glyph)) continue;
-        bool drawn = false;
-        for (const AsciiSampleGlyph& d : sample.glyphs.glyphs) drawn = drawn || d.glyph == g.glyph;
-        if (!drawn) sample.glyphs.glyphs.push_back(g);
-    }
-}
-
 // Checks the arguments of tilemap.generate, reads the sample, builds the model and the rules, and creates the generator, which
 // has not taken a step yet. Throws CommandError for every mistake, before anything big is allocated.
 std::shared_ptr<GenRun> prepare_generation(Engine::Impl& I, const Json& a) {
@@ -208,6 +187,9 @@ std::shared_ptr<GenRun> prepare_generation(Engine::Impl& I, const Json& a) {
     Constraints& cons = r.cons;
     ReachSpec& reach = r.reach;
     // ---- arguments
+    const std::string method = method_arg(a);
+    check_method_arguments(a, method);
+    const bool classic = is_classic_method(method);
     if (a.contains("model") && !a["model"].is_string())
         bad_arg(
             "'model' must be the text \"overlapping\" or \"tiled\", got " + describe_json_value(a["model"]),
@@ -290,6 +272,21 @@ std::shared_ptr<GenRun> prepare_generation(Engine::Impl& I, const Json& a) {
     r.intoEntity = intoEntity;
     r.sceneGeneration = I.world.scene_generation();
 
+    if (classic) {
+        r.method = method;
+        r.preview = bool_arg(a, "preview", false);
+        ClassicCommon common;
+        common.width = width;
+        common.height = height;
+        common.seed = seed;
+        common.maxAttempts = maxAttempts;
+        common.maxWork = maxWork;
+        common.into = into;
+        common.heldBytes = heldBytes;
+        r.classic = ClassicRun::create(I, a, method, common, r.sample, r.view, r.cons, r.reach);
+        r.memoryBytes = r.classic->memory_bytes();
+        return run;
+    }
     sample = read_sample(I, a);
     adopt_place_glyphs(sample, a);
     if (!tiled && !sample.present)
@@ -479,6 +476,23 @@ std::shared_ptr<GenRun> prepare_generation(Engine::Impl& I, const Json& a) {
 }
 
 CommandError budget_error(GenRun& r, bool overWork) {
+    if (r.classic) {
+        const ClassicRun& c = *r.classic;
+        return CommandError(
+            "budget_exceeded",
+            "tilemap.generate (method " + c.method() + ") stopped after " + std::to_string(c.attempts()) +
+                " attempt(s) (" + std::to_string(c.rejected()) + " refused): it used " +
+                std::to_string(c.work_total()) + " units of work (`maxWork` " + std::to_string(r.maxWork) + ") and " +
+                one_decimal(r.cpuSeconds) + " CPU seconds (`maxSeconds` " + one_decimal(r.maxSeconds) +
+                ", counting every thread of the process) for a " + std::to_string(r.width) + " x " +
+                std::to_string(r.height) + " level.",
+            std::string(overWork ? "The work cap was hit. "
+                                 : "The CPU time safety cap was hit (the machine is very slow or busy). ") +
+                "Make the level smaller (`size`) or the constraints easier to meet; or raise `" +
+                (overWork ? "maxWork" : "maxSeconds") + "` (up to " +
+                (overWork ? std::to_string(kMaxWorkLimit) : std::to_string(int(kMaxSecondsLimit))) +
+                ") if you accept the wait.");
+    }
     const wfc::GenStats& so = r.gen->stats();
     const std::string size = std::to_string(r.width) + " x " + std::to_string(r.height) + " output, " +
                              std::to_string(so.cells) + " solver cells, " + std::to_string(so.patterns) + " patterns" +
@@ -500,11 +514,44 @@ CommandError budget_error(GenRun& r, bool overWork) {
                             ") if you accept the wait.");
 }
 
+// The classic methods' step_generation: the same pacing and caps, over ClassicRun.
+bool step_classic(GenRun& r, std::int64_t workBudget, double budgetMs) {
+    ClassicRun& c = *r.classic;
+    const double cpuStart = process_cpu_seconds();
+    const auto wallStart = std::chrono::steady_clock::now();
+    bool done = false, overTime = false;
+    try {
+        while (true) {
+            const std::int64_t piece = budgetMs > 0.0 ? std::min(workBudget, kStepWork) : workBudget;
+            // At most one unit past the cap: the level a cap stops does not depend on how the calls are cut.
+            const std::int64_t left = std::max<std::int64_t>(std::int64_t(r.maxWork) - c.work_total() + 1, 1);
+            done = c.step(std::min(piece, left));
+            if (done || c.over_work()) break;
+            if (r.cpuSeconds + (process_cpu_seconds() - cpuStart) > r.maxSeconds) {
+                overTime = true;
+                break;
+            }
+            if (budgetMs <= 0.0) break;
+            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wallStart).count() >=
+                budgetMs)
+                break;
+        }
+    } catch (...) {
+        r.cpuSeconds += process_cpu_seconds() - cpuStart;
+        throw;
+    }
+    r.cpuSeconds += process_cpu_seconds() - cpuStart;
+    if (c.over_work()) throw budget_error(r, true);
+    if (overTime) throw budget_error(r, false);
+    return done;
+}
+
 // Advances the generator: one step() of at most `workBudget` units, or, when `budgetMs` > 0, steps of at most kStepWork units until that
 // many milliseconds have passed (at least one step). The level never depends on how it is cut: the cap a result depends on is `maxWork` (inside the
 // generator, deterministic units), while the CPU safety net and `budgetMs` only pace the call. True when the level is done; throws
 // CommandError when it failed or hit a cap.
 bool step_generation(GenRun& r, std::int64_t workBudget, double budgetMs) {
+    if (r.classic) return step_classic(r, workBudget, budgetMs);
     wfc::Generator& g = *r.gen;
     const double cpuStart = process_cpu_seconds();
     const auto wallStart = std::chrono::steady_clock::now();
@@ -532,7 +579,7 @@ bool step_generation(GenRun& r, std::int64_t workBudget, double budgetMs) {
 
 // The result of a finished generation (and `into` written). The grid is the same whichever way the steps were cut.
 Json finish_generation(Engine::Impl& I, GenRun& r) {
-    wfc::Generator& g = *r.gen;
+    wfc::Generator* g = r.gen.get();  // null for a classic method
     const int width = r.width, height = r.height;
     const bool tiled = r.tiled, hasInto = r.hasInto, wantRows = r.wantRows;
     const std::string& model = r.model;
@@ -551,7 +598,7 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
                 "yourself.");
     }
     if (hasInto) I.world.bump_revision(r.intoEntity);  // the level is written into the Tilemap in place
-    const std::vector<int>& cellsOut = g.output();
+    const std::vector<int>& cellsOut = r.classic ? r.classic->cells() : g->output();
     std::vector<int> tiles = r.tiles_of(cellsOut);
     std::vector<std::string> glyphOfCell(cellsOut.size());
     GlyphBook book(sample);
@@ -576,7 +623,10 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
                            "call scene.place_ascii with the returned rows and legend to place the objects.");
 
     Json out = Json::object();
-    out["model"] = model;
+    if (r.classic)
+        out["method"] = r.method;
+    else
+        out["model"] = model;
     out["width"] = width;
     out["height"] = height;
     out["seed"] = seedValue;
@@ -601,20 +651,31 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
     }
     if (sample.present)
         out["sample"] = Json::object({{"source", sample.source}, {"width", sample.width}, {"height", sample.height}});
-    const wfc::GenStats& st = g.stats();
-    out["stats"] = Json::object({{"attempts", st.attempts},
-                                 {"contradictions", st.contradictions},
-                                 {"rejected", st.rejected},
-                                 {"cutOff", st.cutOff},
-                                 {"patterns", st.patterns},
-                                 {"cells", st.cells},
-                                 {"observations", st.observations},
-                                 {"propagations", st.propagations},
-                                 {"work", st.work},
-                                 {"pinned", st.pinned},
-                                 {"ms", std::round(st.ms * 10.0) / 10.0},
-                                 {"memoryBytes", st.memoryBytes},
-                                 {"peakBytes", st.peakBytes}});
+    wfc::GenStats st;
+    if (g) st = g->stats();
+    if (r.classic) {
+        // The deterministic counters of a classic run (no solver: no dead ends, patterns or propagations).
+        out["stats"] = Json::object({{"attempts", r.classic->attempts()},
+                                     {"rejected", r.classic->rejected()},
+                                     {"cells", r.classic->cell_count()},
+                                     {"work", r.classic->work_total()},
+                                     {"memoryBytes", r.classic->memory_bytes()}});
+        Json extra = r.classic->layout_json();
+        for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();
+    } else
+        out["stats"] = Json::object({{"attempts", st.attempts},
+                                     {"contradictions", st.contradictions},
+                                     {"rejected", st.rejected},
+                                     {"cutOff", st.cutOff},
+                                     {"patterns", st.patterns},
+                                     {"cells", st.cells},
+                                     {"observations", st.observations},
+                                     {"propagations", st.propagations},
+                                     {"work", st.work},
+                                     {"pinned", st.pinned},
+                                     {"ms", std::round(st.ms * 10.0) / 10.0},
+                                     {"memoryBytes", st.memoryBytes},
+                                     {"peakBytes", st.peakBytes}});
     if (cons.any()) {
         Json counted = Json::array();
         for (std::size_t k = 0; k < cons.counts.size(); ++k) {
@@ -631,9 +692,15 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
                                            {"forbiddenTiles", cons.forbidden.size()},
                                            {"counts", counted},
                                            {"pinnedCells", st.pinned}});
-        if (!cons.place.empty() && r.placeFinish) out["constraints"]["placed"] = r.placeFinish->report;
+        if (!cons.place.empty() && r.classic)
+            out["constraints"]["placed"] = r.classic->judgement().placeReport;
+        else if (!cons.place.empty() && r.placeFinish)
+            out["constraints"]["placed"] = r.placeFinish->report;
     }
-    if (reach.enabled && r.reachCheck) out["reachability"] = r.reachCheck->report;
+    if (reach.enabled && r.classic)
+        out["reachability"] = r.classic->judgement().reachReport;
+    else if (reach.enabled && r.reachCheck)
+        out["reachability"] = r.reachCheck->report;
     if (!warnings.empty()) out["warnings"] = warnings;
     return out;
 }
@@ -641,6 +708,20 @@ Json finish_generation(Engine::Impl& I, GenRun& r) {
 // ---- tilemap.generate_start / generate_step / generate_cancel: the same generation, advanced by the caller
 
 Json step_result(GenRun& r, bool done) {
+    if (r.classic) {
+        const ClassicRun& c = *r.classic;
+        Json out = Json::object({{"done", done},
+                                 {"progress", done ? 1.0 : std::round(c.progress() * 1000.0) / 1000.0},
+                                 {"attempts", c.attempts()},
+                                 {"work", c.work_total()},
+                                 {"contradictions", 0},
+                                 {"rejected", c.rejected()}});
+        if (r.preview && !done) {
+            Json rows = c.preview_rows();
+            if (!rows.is_null()) out["rows"] = rows;
+        }
+        return out;
+    }
     const wfc::GenStats& st = r.gen->stats();
     Json out = Json::object({{"done", done},
                              {"progress", done ? 1.0 : std::round(r.gen->progress() * 1000.0) / 1000.0},
@@ -665,17 +746,23 @@ int job_id_arg(const Json& a) {
 
 void register_wfc_commands(Engine&, Engine::Impl& I) {
     const Json generateSchema = parse_schema(R"json({"type":"object","required":["size"],"properties":{
-               "sample":{"type":["string","array","object"],"description":"The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies.","items":{"type":"string"}},
-               "legend":{"type":"object","description":"Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here."},
+               "sample":{"type":["string","array","object"],"description":"The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies. With a classic `method` it is optional and must be ASCII rows: only its glyphs are used (a kind in `legend` or a `constraints` tile may name one).","items":{"type":"string"}},
+               "legend":{"type":"object","description":"Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here. With a classic `method` it also holds the four kinds of cell: wall (required), floor (required), corridor and door (default floor), each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; the other keys are glyphs `constraints` may name (a marker '@' for `place`)."},
                "legendFrom":{"type":"string","description":"Project-relative JSON file with a shared legend (see scene.place_ascii), merged under `legend`."},
-               "size":{"type":["array","object","integer"],"description":"Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping).","items":{"type":"integer"}},
+               "size":{"type":["array","object","integer"],"description":"Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping; 5..2048 for a classic method, at most 4194304 cells, in practice about 1600 x 1600 before the memory limit).","items":{"type":"integer"}},
                "seed":{"type":"integer","default":0,"description":"Picks the level. The same sample, seed and arguments always give the same level. Each restart after a dead end uses the next derived seed."},
+               "method":{"type":"string","enum":["wfc","rooms","caves","walk","maze"],"default":"wfc","description":"How the level is made. wfc (default): Wave Function Collapse from `sample` (model, n, symmetry, periodic, terrains). The classic generators need no sample, only a `legend` that says which tile a wall, floor, corridor and door cell is: rooms (binary space partition: rooms joined by corridors, optional doors and loops), caves (cellular automaton), walk (drunkard's walk with several walkers) and maze. Each has its options in the object named like it and returns rooms, doors, links and deadEnds. `constraints` and `reachability` work with every method; a level that breaks one is refused and the next derived seed is tried."},
+               "rooms":{"type":"object","description":"method rooms only. Options: minRoomSize (2..64, default 4) and maxRoomSize (minRoomSize..128, default 10) are the sides of a room in cells; padding (1..8, default 1) is the wall kept around a room inside its partition; corridorWidth (1..3, default 1); loops (0..1, default 0) is the chance per partition of an extra link beyond the tree of rooms (up to 4 tries, so it is not an exact fraction of the rooms); doors (boolean, default false) makes the corridor cell where a corridor enters a room a `door` cell.","properties":{"minRoomSize":{"type":"integer","minimum":2,"maximum":64,"default":4},"maxRoomSize":{"type":"integer","minimum":2,"maximum":128,"description":"Default 10 (or minRoomSize when that is larger)."},"padding":{"type":"integer","minimum":1,"maximum":8,"default":1},"corridorWidth":{"type":"integer","minimum":1,"maximum":3,"default":1},"loops":{"type":"number","minimum":0,"maximum":1,"default":0},"doors":{"type":"boolean","default":false}}},
+               "caves":{"type":"object","description":"method caves only. Options: fill (0..1, default 0.45) the fraction of the inside that starts as wall; steps (0..20, default 4) smoothing passes; birth (0..8, default 5) and survive (0..8, default 4) the wall-neighbour counts (of 8) at which a floor cell becomes wall and a wall cell stays wall; minRegion (default 16) fills smaller regions with wall; connect \"join\" (default: tunnels join every region) or \"largest\" (only the largest region stays).","properties":{"fill":{"type":"number","minimum":0,"maximum":1,"default":0.45},"steps":{"type":"integer","minimum":0,"maximum":20,"default":4},"birth":{"type":"integer","minimum":0,"maximum":8,"default":5},"survive":{"type":"integer","minimum":0,"maximum":8,"default":4},"minRegion":{"type":"integer","minimum":0,"default":16},"connect":{"type":"string","enum":["join","largest"],"default":"join"}}},
+               "walk":{"type":"object","description":"method walk only. Options: walkers (1..64, default 3) take turns, one step each; coverage (0.01..0.9, default 0.4) the fraction of the inside that ends as floor; turnChance (0..1, default 0.25) per step; maxSteps (0 = 20 times the cells inside, default) ends the walk early; roomChance (0..1, default 0) per step to drop a room of roomMin..roomMax (2..15, defaults 3 and 5) cells per side.","properties":{"walkers":{"type":"integer","minimum":1,"maximum":64,"default":3},"coverage":{"type":"number","minimum":0.01,"maximum":0.9,"default":0.4},"turnChance":{"type":"number","minimum":0,"maximum":1,"default":0.25},"maxSteps":{"type":"integer","minimum":0,"default":0},"roomChance":{"type":"number","minimum":0,"maximum":1,"default":0},"roomMin":{"type":"integer","minimum":2,"maximum":15,"default":3},"roomMax":{"type":"integer","minimum":2,"maximum":15,"description":"Default 5 (or roomMin when that is larger)."}}},
+               "maze":{"type":"object","description":"method maze only. Options: algorithm \"backtracker\" (default, long winding corridors) or \"growingTree\" (shorter, branchier); corridorWidth (1..3, default 1) and wallWidth (1..3, default 1) in cells (when the size is not a multiple of their sum the right and bottom walls are thicker); braid (0..1, default 0) the chance that a dead end is opened into a loop.","properties":{"algorithm":{"type":"string","enum":["backtracker","growingTree"],"default":"backtracker"},"corridorWidth":{"type":"integer","minimum":1,"maximum":3,"default":1},"wallWidth":{"type":"integer","minimum":1,"maximum":3,"default":1},"braid":{"type":"number","minimum":0,"maximum":1,"default":0}}},
+               "preview":{"type":"boolean","default":false,"description":"Classic methods, tilemap.generate_start: every tilemap.generate_step result that is not done also carries `rows`, the level as the generator has it now (the same glyphs as the final rows; a step that ends between two attempts has none), so a loading screen or an editor can draw it growing. Costs one pass over the cells per step. Refused with the wfc method."},
                "model":{"type":"string","enum":["overlapping","tiled"],"default":"overlapping","description":"overlapping: learn the n x n patterns of the sample. tiled: tile adjacency from the autotile rules (Tilemap.terrains)."},
                "n":{"type":"integer","default":3,"description":"Overlapping model: side of the learned windows, 2..5 (checked only for the overlapping model). Bigger copies larger pieces of the sample; smaller mixes more. Ignored by tiled (not even checked)."},
                "symmetry":{"type":"integer","default":1,"description":"One of 1, 2, 4, 8 (checked only for the overlapping model). 1 = the sample as drawn, 2 = also mirrored left-right, 4 = also turned 90/180/270 degrees, 8 = turned and mirrored. Only for tiles that look the same turned (floor, wall); overlapping model; ignored by tiled."},
                "periodic":{"type":"boolean","default":false,"description":"The output wraps around its edges (a tileable level). Also lets the sample wrap unless periodicInput is given."},
                "periodicInput":{"type":"boolean","description":"The sample wraps around its edges (patterns cross them). Default: the value of `periodic`."},
-               "maxAttempts":{"type":"integer","default":10,"minimum":1,"maximum":1000,"description":"Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. When `constraints` or `reachability` is given and this is left out, 50 attempts are made instead of the default, because those refuse many grids."},
+               "maxAttempts":{"type":"integer","minimum":1,"maximum":1000,"description":"Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. Default 10, or 50 when `constraints` or `reachability` is given and this is left out, because those refuse many grids."},
                "maxWork":{"type":"integer","default":600000000,"minimum":1,"maximum":100000000000,"description":"Cap on the work (stats.work of an earlier run shows what a level needs: pattern removals and the adjacency they touch, cells observed, the fixed cells and the reachability check) over all attempts. It counts the same on every machine, so a level either always fits or never does. Hit it and the call fails with how to shrink the level or raise the cap."},
                "maxSeconds":{"type":"number","default":1800,"exclusiveMinimum":0,"maximum":86400,"description":"Pure safety net on the CPU seconds the process may spend on this call (all threads count; the web build counts wall-clock seconds), about a hundred times what the default maxWork takes. The cap a result depends on is maxWork: this one only stops a machine that is stuck or far slower than any expected."},
                "constraints":{"type":"object","description":"Rules the level must follow. A tile is a glyph of an ASCII sample, a tile number (-1 = empty) or a terrain name (tiled); a list = any of them. Contradictions are reported before generating, with the JSON pointer.","properties":{"fixed":{"type":"array","items":{"type":"object","properties":{"at":{"type":"array","items":{"type":"integer"},"description":"One cell [x, y] to pin (x the column, y the row, from 0 at the top-left). Give `at` or `rect`."},"rect":{"type":"array","items":{"type":"integer"},"description":"A block of cells [x, y, width, height] to pin, all to the same tile. Give `rect` or `at`."},"tile":{"description":"The tile (or list of tiles, any of them) the pinned cells hold."}}},"description":"Cells that are pinned before generating (an entrance, an exit, a room), each an object {at | rect, tile}."},"border":{"type":"object","properties":{"tile":{"description":"The tile the edge of the level is made of."},"thickness":{"type":"integer","minimum":1,"description":"Cells deep from each edge (1 when left out)."}},"description":"Walls in the edge of the level: {tile, thickness?}. An explicit `fixed` cell on the edge replaces it."},"forbidden":{"type":"array","description":"Tiles that never appear (a list of tiles; each entry may itself be a list of alternatives): the patterns that hold one are removed before the solve."},"required":{"type":"array","description":"Tiles that appear at least once each (a list of tiles; each entry may itself be a list of alternatives). Shorthand for a count with min 1."},"counts":{"type":"array","items":{"type":"object","properties":{"tile":{"description":"The tile (or list of tiles, counted together)."},"min":{"type":"integer","minimum":0,"description":"At least this many cells hold it. A grid that misses it is refused, and unless `repair` is false the next attempt pins the missing cells."},"max":{"type":"integer","minimum":0,"description":"At most this many cells hold it. The solver keeps to it: once that many cells are decided to hold the tile it is taken out of every cell still open (a tile the sample draws once does not turn up four times). A grid that is over it anyway is refused, and the attempt ends early when the decided cells already pass it."}}},"description":"How many cells of some tiles the finished level holds: [{tile, min?, max?}]."},"place":{"type":"array","maxItems":16,"items":{"type":"object","required":["tile"],"properties":{"tile":{"description":"The tile to write: a glyph, a tile number (one tile, not a list). A glyph the `legend` defines but the sample rows never draw is fine here (and only here): the level gets it only through this entry."},"count":{"type":"integer","minimum":1,"maximum":1000,"default":1,"description":"How many cells to write."},"where":{"type":"string","enum":["farthest","nearest","random"],"default":"random","description":"farthest / nearest: the cells with the longest / shortest walking distance from `from` (or from reachability.from), the walk being the one `reachability` describes (its solidTiles, costs, diagonals); a tie is broken by the seed. random: any qualifying cell, drawn from the seed. Needs `reachability` for farthest / nearest."},"from":{"description":"farthest / nearest: the tile the distance starts at (every cell holding it, e.g. the entrance); when left out the start is reachability.from. With random it limits the cells to those that can be walked to from it. A glyph that only the legend defines is accepted when an EARLIER entry places it."},"on":{"description":"The tile (or list) this marker may replace, e.g. [\".\"] for floor. Left out: any walkable cell of the level (needs `reachability`) that is not the start, not a fixed cell and not a marker placed before. Fixed cells and the cells of earlier entries are never replaced."}}},"description":"Markers put in the FINISHED level, after the solver and before the counts and the reachability check judge it: [{tile, count?, where?, from?, on?}], in order (an entry may use the tile an earlier one placed as `from`, so \"entrance anywhere, exit farthest from it\" is two entries). Every choice comes from the seed. An entry that finds fewer qualifying cells than `count` refuses the attempt (another seed is tried), and the error names the entry. The result's constraints.placed lists what was written."},"repair":{"type":"boolean","default":true,"description":"A minimum the finished grid missed is repaired on the next attempt by pinning the missing cells at positions drawn from the seed. false: the grid is only refused and the next attempt starts from scratch (a rare tile then turns up only by chance). A maximum is never repaired."}}},
@@ -766,7 +853,31 @@ void register_wfc_commands(Engine&, Engine::Impl& I) {
          "constraints; the error says what to shrink), 65536 fixed cells. An argument name that is not "
          "listed is refused with the valid ones (`place` belongs to the script API's tilemap.generate, which "
          "places the objects of the sample; with this command call scene.place_ascii on the returned rows "
-         "and legend).",
+         "and legend). CLASSIC METHODS: `method` \"rooms\", \"caves\", \"walk\" or \"maze\" (default \"wfc\", all of "
+         "the above) makes the level with a classic generator instead of a sample: no `sample`, `model`, `n`, "
+         "`symmetry`, `periodic` or `terrains` (refused with the pointer unless equal to their default), but a "
+         "`legend` {wall, floor, corridor?, "
+         "door?} that says which tile each kind of cell becomes (a tile number, an entry like {tile, prefab} or the "
+         "name of another glyph of the legend; corridor and door default to floor). The options of the method are in "
+         "the object named like it (`rooms`: minRoomSize, maxRoomSize, padding, corridorWidth, loops, doors; `caves`: "
+         "fill, steps, birth, survive, minRegion, connect; `walk`: walkers, coverage, turnChance, maxSteps, "
+         "roomChance, roomMin, roomMax; `maze`: algorithm, corridorWidth, wallWidth, braid; defaults and ranges in the "
+         "schema, a wrong one is refused with its JSON pointer). Size 5..2048 per side, but memory limits it first "
+         "(about 1600 x 1600 without checks, less with `reachability` or `constraints.place`). The same seed gives "
+         "the same level on every machine; each attempt uses a seed derived from `seed` and its number. `constraints` "
+         "and "
+         "`reachability` are the ones above, judged on the finished level: a level that breaks one is refused and the "
+         "next derived seed is tried, up to `maxAttempts` (10, or 50 with either), and the final error says why the "
+         "last "
+         "level was refused (`constraints.fixed` and `border` are checked, not pinned: the outer ring of every classic "
+         "level is wall; rooms, caves and walk keep no particular floor cell, so a fixed `from` of `reachability` that "
+         "lands on a wall refuses every attempt: use maze, whose cell (1, 1) is floor, or `constraints.place`). "
+         "Besides everything above the result has method (instead of model), options (as applied), "
+         "attempt (1-based: the attempt that made the level), rooms [{id, x, y, w, h, cells}], doors [{x, y, roomA, "
+         "roomB}], links [{roomA, roomB, loop}] and deadEnds [{x, y}], in the cell coordinates of the level (column x, "
+         "row y from the top-left: use tilemap.cell_to_world for world positions), and stats {attempts, rejected, "
+         "cells, work, memoryBytes}. Example: tilemap.generate {\"method\":\"rooms\",\"size\":[48,32],\"seed\":5,"
+         "\"legend\":{\"wall\":0,\"floor\":1,\"door\":2},\"rooms\":{\"doors\":true,\"loops\":0.3}}.",
          generateSchema, false, "scene"},
         [&I](const Json& a) {
             drop_stale_jobs(I);
@@ -785,8 +896,7 @@ void register_wfc_commands(Engine&, Engine::Impl& I) {
                     "anything is generated) and returns "
                     "{job, width, height, seed, cells, patterns, memoryBytes} without generating. The sample is read "
                     "and its pattern model is BUILT in this call (the "
-                    "cost of the sample, not of the level: milliseconds for a small one, longer for a 512 x 512 sample "
-                    "with n 5 and symmetry 8), so call it at a loading point "
+                    "cost of the sample, not of the level), so call it at a loading point "
                     "or from a tool, not in the middle of a busy frame; everything after it, the solve included, is "
                     "paced by tilemap.generate_step. Then call tilemap.generate_step {job} until it answers "
                     "done: its `result` is what tilemap.generate returns, and `into` is written at that moment, not "
@@ -799,7 +909,9 @@ void register_wfc_commands(Engine&, Engine::Impl& I) {
                     "`tilemap.generate(...)` in a Behaviour "
                     "starts the job, advances it every frame within a budget and places the objects of the sample. "
                     "Example: tilemap.generate_start "
-                    "{\"sample\":[\"#####\",\"#...#\",\"#####\"],\"legend\":{\"#\":0},\"size\":[16,12],\"seed\":3}",
+                    "{\"sample\":[\"#####\",\"#...#\",\"#####\"],\"legend\":{\"#\":0},\"size\":[16,12],\"seed\":3}. A "
+                    "classic `method` reads no sample; `preview` "
+                    "adds `rows` to each step.",
                     generateSchema, false, "scene"},
                    [&I](const Json& a) {
                        drop_stale_jobs(I);
@@ -810,6 +922,15 @@ void register_wfc_commands(Engine&, Engine::Impl& I) {
                        std::shared_ptr<GenRun> run = prepare_generation(I, a);
                        const int id = I.nextWfcJob++;
                        I.wfcJobs[id] = run;
+                       if (run->classic)
+                           return Json::object({{"job", id},
+                                                {"method", run->method},
+                                                {"width", run->width},
+                                                {"height", run->height},
+                                                {"seed", run->seedValue},
+                                                {"cells", run->classic->cell_count()},
+                                                {"patterns", 0},
+                                                {"memoryBytes", run->memoryBytes}});
                        const wfc::GenStats& st = run->gen->stats();
                        return Json::object({{"job", id},
                                             {"width", run->width},
@@ -828,7 +949,9 @@ void register_wfc_commands(Engine&, Engine::Impl& I) {
          "(progress 0..1 follows the solver: inside an attempt it is the share of cells decided, scaled into "
          "that attempt's part of the bar (the first attempt covers 0 to 0.8, each retry a quarter of what is "
          "left), so it moves while the solver works and never goes down when an attempt restarts; it is 1 "
-         "only when done) and {done:true, progress:1, result} when the level is finished, `result` being "
+         "only when done; a classic method follows its generator the same way, `contradictions` is 0 and, "
+         "when the job was started with `preview`, a step that is not done also returns `rows`) and {done:true, "
+         "progress:1, result} when the level is finished, `result` being "
          "what tilemap.generate returns. A step can overshoot its budget by one unit of the algorithm: an "
          "attempt (its reset, the solve, the output, the counts and the reachability check) advances in "
          "chunks of about 16384 units, so a step stays near its budget. Example: tilemap.generate_step "

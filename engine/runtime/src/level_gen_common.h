@@ -171,6 +171,10 @@ inline ModelView glyph_model_view(const SampleData& sample) {
     return v;
 }
 
+// The glyphs `constraints.place` of `a` names that the legend defines but the sample rows do not draw join the sample's glyphs (as symbols no
+// pattern holds), so the generated level can hold them. Only the ones named in a place entry: nothing else of the legend becomes a symbol.
+void adopt_place_glyphs(SampleData& sample, const Json& a);
+
 // ------------------------------------------------------------------------------------------------------------ constraints
 constexpr std::size_t kMaxPlaceRules = 16;  // entries of constraints.place
 constexpr int kMaxPlaceCount = 1000;        // cells one entry places
@@ -830,7 +834,9 @@ private:
 // What judge_filled_grid found out.
 struct GridJudgement {
     bool accepted = false;
-    std::string why;  // set when refused: what the rule said (the text tilemap.generate would report)
+    std::string
+        why;  // set when refused: what the rule said. Count rules use the solver's words (wfc.cpp counts_chunk); the cell-rule,
+    // forbidden-symbol and size texts are this function's own (the solver never judges a finished grid with them)
     Json placeReport =
         Json::array();      // constraints.place: one entry per rule (see PlaceFinish::report); empty without `place`
     Json reachReport;       // the reachability report (ReachCheck::report); null without `reachability`
@@ -841,9 +847,12 @@ struct GridJudgement {
 // constraints.place (it writes into `cells`), then the cell rules, the forbidden symbols and the count rules of `cons`, then the
 // reachability check. `seed` is the seed of the attempt (wfc::derive_attempt_seed(seed, attempt)), `tileOf` turns a symbol into its
 // tile value and `retile` (may be empty) is the whole-grid re-tiling of a terrain level. Runs to the end in one call: the caller
-// decides how often to call it. Deterministic; it reads no clock.
+// decides how often to call it. `nameOf` (may be empty) names a symbol in the messages (a glyph and its tile); without it they say
+// "symbol 3". Every symbol of `cells` must be in 0..symbolCount-1 (asserted: the caller maps its cell kinds to symbols);
+// a cell rule outside the grid is reported as a refusal, with its label. Deterministic; it reads no clock.
 GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
-                                const ReachSpec& reach, int width, int height, std::function<int(int)> tileOf,
-                                std::function<void(std::vector<int>&)> retile = {});
+                                const ReachSpec& reach, int width, int height, int symbolCount,
+                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile = {},
+                                std::function<std::string(int)> nameOf = {});
 
 }  // namespace fa::level_gen_detail
