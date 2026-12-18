@@ -3746,6 +3746,116 @@ static void register_ik3d(TypeRegistry& r) {
         .read_only();
 }
 
+// Feature::Mesh3D
+static void register_crowd(TypeRegistry& r) {
+    r.add<Crowd>(
+         "Crowd",
+         "A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one "
+         "skinned model (docs/NAVIGATION.md, \"Crowds\"). This is the configuration only: the agents are runtime data "
+         "(not entities, not bodies, not saved with the scene). `count` agents appear inside `spawnArea` when the "
+         "scene starts; `crowd.spawn`, `crowd.clear` and `crowd.set_goal` and the script API change them later. Each "
+         "agent picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance "
+         "as a real skinned character, a frame of a baked clip or a card of the animated impostor. The system that "
+         "moves and draws the agents arrives with M115.2; until then the component is only saved and shown.",
+         "3D")
+        .asset_field("model", &Crowd::model, "mesh",
+                     "Project-relative path of the skinned model (.glb/.gltf) every agent shows. Empty = nothing is "
+                     "drawn.")
+        .field("clips", &Crowd::clips,
+               "Object {\"idle\": ..., \"walk\": ..., \"run\": ...}: for each, a clip name of the model or the path of "
+               "a 3D clip file (*.anim3d.json). A missing key = that clip is not used (an agent that is slower than "
+               "that gait plays the next one it has).")
+        .asset_field("impostor", &Crowd::impostor, "any",
+                     "Project-relative path of an animated impostor atlas (`model.bake_impostor` with a clip) that the "
+                     "agents beyond the animated-impostor distance of the graphics preset show. Empty = none: far "
+                     "agents keep the baked animation.")
+        .field("count", &Crowd::count,
+               "How many agents appear when the scene starts, 0 to 100000 (the graphics preset's maxCrowdAgents "
+               "lowers it on a weaker device). 0 = none: add them with `crowd.spawn`.")
+        .range(0, static_cast<float>(kMaxCrowdAgents))
+        .field("spawnArea", &Crowd::spawnArea,
+               "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the box the first `count` agents "
+               "appear in, spread evenly with the seed. Empty = a 10 m box around the entity.")
+        .field("goal", &Crowd::goal, "World position [x, y, z] the agents walk to when `goals` is empty.")
+        .field("goals", &Crowd::goals,
+               "Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it "
+               "appeared (by its index), so a crowd can split over several exits. Empty = every agent walks to "
+               "`goal`.")
+        .field("bounds", &Crowd::bounds,
+               "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the area of the navigation grid the "
+               "agents steer on. Static colliders inside it block the agents. Agents never leave it. Empty = the "
+               "spawn area grown by 20 m.")
+        .field("cellSize", &Crowd::cellSize,
+               "Metres a cell of the navigation grid is wide. Smaller cells follow walls more closely and cost more "
+               "memory (the grid is capped, and the command says so when `bounds` / `cellSize` need more).")
+        .range(0.05f, 100.0f)
+        .field("speed", &Crowd::speed, "Walking speed in metres per second: the speed of the `walk` clip.")
+        .range(0.0f, 100.0f)
+        .field("maxSpeed", &Crowd::maxSpeed,
+               "The fastest an agent goes, in metres per second (the speed of the `run` clip). Not below `speed`.")
+        .range(0.0f, 100.0f)
+        .field("radius", &Crowd::radius, "The space an agent takes, in metres: other agents keep this far apart.")
+        .range(0.01f, 10.0f)
+        .field("avoidance", &Crowd::avoidance,
+               "0 to 1: how strongly an agent steers around the others. 0 = it walks through them, 1 = it gives way "
+               "as early and as much as it can.")
+        .range(0.0f, 1.0f)
+        .field("neighbourRadius", &Crowd::neighbourRadius,
+               "Metres around an agent in which it looks for others to avoid. Larger sees them earlier and costs more.")
+        .range(0.1f, 100.0f)
+        .field("maxNeighbours", &Crowd::maxNeighbours,
+               "The most other agents an agent considers (the nearest ones, ties by index). Lower is faster.")
+        .range(1.0f, 64.0f)
+        .field("seed", &Crowd::seed,
+               "0 to 2147483647 (read as an unsigned 32-bit number): mixed with world.rng() to give each agent its "
+               "own animation phase and tint. The same seed in the same scene gives the same crowd.")
+        .range(0.0f, 2147483647.0f)
+        .field("tint", &Crowd::tint,
+               "0 to 1: how much the colour of each agent differs from the model's (a different tint per agent, with "
+               "no extra draw call). 0 = every agent has the model's colour.")
+        .range(0.0f, 1.0f);
+}
+
+// Feature::Mesh3D
+static void register_motion_matcher(TypeRegistry& r) {
+    r.add<MotionMatcher>(
+         "MotionMatcher",
+         "Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md, "
+         "\"Motion matching\"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for "
+         "the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from "
+         "there, blending the jump over `blendTime`. The system arrives with M115.5; until then the component is "
+         "only saved and shown.",
+         "3D")
+        .asset_field("database", &MotionMatcher::database, "any",
+                     "Project-relative path of the *.motiondb.json that `anim3d.motion_db` writes next to the clips. "
+                     "Empty = nothing plays.")
+        .field("weights", &MotionMatcher::weights,
+               "Object {\"trajectory\": w, \"feet\": w, \"hips\": w} with numbers 0 or more: how much each part of "
+               "the cost counts (the future path, the feet, the hip speed). A missing key = 1.")
+        .field("searchInterval", &MotionMatcher::searchInterval,
+               "Seconds between two searches of the database. Shorter reacts faster and costs more.")
+        .range(0.016f, 1.0f)
+        .field("blendTime", &MotionMatcher::blendTime,
+               "Seconds a jump to another frame takes to blend in (an offset that fades out, in model space). 0 = at "
+               "once.")
+        .range(0.0f, 1.0f)
+        .field("footLock", &MotionMatcher::footLock,
+               "true = a foot that is planted in the clip stays where it is (with the IK3D foot solvers), so it does "
+               "not slide.")
+        .field("followController", &MotionMatcher::followController,
+               "true = `desiredVelocity` and `desiredFacing` come from the CharacterController3D on the same "
+               "entity every step. false = a script sets them.")
+        .field("desiredVelocity", &MotionMatcher::desiredVelocity,
+               "Where the character wants to go, metres per second in world space [x, y, z]. Written by a script, or "
+               "by the matcher when `followController` is on.")
+        .field("desiredFacing", &MotionMatcher::desiredFacing,
+               "The yaw the character wants to look at, in radians about +Y (0 looks along +Z). Written by a script, "
+               "or by the matcher when `followController` is on.")
+        .field("mirror", &MotionMatcher::mirror,
+               "true = the mirrored entries of the database may be chosen (a left turn from a right turn). false = "
+               "only the clips as they were made.");
+}
+
 static void register_physics2d(TypeRegistry& r) {
     // ---------------------------------------------------------- Physics ---
     r.add<RigidBody2D>(
@@ -5371,6 +5481,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_face_components(r);
     if (feature_on(fs, Feature::Mesh3D)) {
         register_ik3d(r);
+        register_crowd(r);
+        register_motion_matcher(r);
         register_morph_weights(r);
     }
     register_physics2d(r);

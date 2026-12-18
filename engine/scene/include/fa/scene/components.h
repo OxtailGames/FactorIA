@@ -2001,6 +2001,98 @@ struct IK3D {
     IK3DRuntime rt;
 };
 
+// -------------------------------------------------------------------------------------------------------- crowds ---
+// How a crowd agent is drawn this frame, from the nearest to the cheapest (M115.2): `Full` = its own skinning (a real animated pose),
+// `Baked` = a frame of a baked clip (one palette frame shared by every agent of the same clip and phase), `Impostor` = a frame of
+// the animated impostor atlas (a card), `Culled` = not drawn (outside the view or past the budget). The numbers are the `tier` of
+// CrowdInstance (crowd_render.h) and are stable: a renderer and a test may compare them.
+enum class CrowdTier : std::uint8_t { Full = 0, Baked = 1, Impostor = 2, Culled = 3 };
+
+// What the crowd system keeps per Crowd between steps, struct of arrays: index i of every vector is the same agent. Never serialized;
+// copying a Crowd copies it. Every vector has the same size (an agent that left keeps its slot with `alive` 0 until the system
+// compacts the arrays and raises `version`).
+struct CrowdRuntime {
+    std::vector<Vec3> position;  // world metres
+    std::vector<Vec3> velocity;  // world metres per second
+    std::vector<float> facing;   // yaw in radians about +Y (0 looks along +Z)
+    std::vector<float>
+        phase;  // 0..1 of the clip's length: the agent's own offset, drawn once from `seed` and world.rng()
+    std::vector<std::uint32_t> clipIndex;  // 0 idle, 1 walk, 2 run (the order of Crowd.clips)
+    std::vector<std::uint32_t> tint;       // 0xRRGGBB multiplied into the agent's colour (0xFFFFFF = unchanged)
+    std::vector<CrowdTier> tier;           // how the agent is drawn now
+    std::vector<std::uint8_t> alive;       // 1 = a live agent, 0 = a free slot
+    std::uint64_t version = 0;             // raised every time the set of agents changes (spawn, clear, compaction)
+    bool started = false;                  // the initial `count` agents were spawned
+    bool warned = false;                   // a problem was already logged (once per component)
+};
+
+// The most agents one Crowd keeps (Crowd.count and crowd.spawn stop here); the graphics presets lower it further (maxCrowdAgents).
+inline constexpr std::int32_t kMaxCrowdAgents = 100000;
+
+// A crowd of agents that walk to a goal and avoid each other, drawn as instances of one skinned model (M115.2, docs/NAVIGATION.md,
+// "Crowds"). This is only the configuration: the agents are runtime data (CrowdRuntime), not entities, and they are not saved with
+// the scene. `count` agents are spawned inside `spawnArea` when the scene starts; scripts and commands add, remove and redirect agents.
+// The box fields (`spawnArea`, `bounds`) are objects {"min": [x, y, z], "max": [x, y, z]} in world space.
+struct Crowd {
+    std::string model;  // asset path of the skinned model (.glb/.gltf) every agent shows
+    Json clips =
+        Json::object();  // {"idle": name, "walk": name, "run": name}: clip names of the model or paths of 3D clip files
+    std::string impostor;             // asset path of an animated impostor atlas for the far tier (optional)
+    std::int32_t count = 0;           // agents spawned at the start, 0..kMaxCrowdAgents
+    Json spawnArea = Json::object();  // {"min": [x, y, z], "max": [x, y, z]}: where the first agents appear
+    Vec3 goal{0, 0, 0};               // where the agents walk to
+    Json goals = Json::array();    // optional list of [x, y, z]: each agent walks to one of them (the goal when empty)
+    Json bounds = Json::object();  // {"min": [x, y, z], "max": [x, y, z]}: the area of the navigation grid
+    float cellSize = 0.5f;         // metres a cell of the navigation grid is wide
+    float speed = 1.4f;            // walking speed, metres per second
+    float maxSpeed = 3.0f;         // the fastest an agent runs, metres per second
+    float radius = 0.3f;           // the space an agent takes, metres
+    float avoidance = 0.5f;        // 0..1: how strongly agents steer around each other
+    float neighbourRadius = 3.0f;  // metres an agent looks around for others to avoid
+    std::int32_t maxNeighbours = 8;  // the most others an agent considers
+    std::int32_t seed = 0;  // 0..2147483647 (read as a u32): mixed with world.rng() for each agent's own phase and tint
+    float tint = 0.0f;      // 0..1: how much each agent's colour differs from the model's
+    CrowdRuntime rt;
+};
+
+// ------------------------------------------------------------------------------------------------ motion matching ---
+// What the motion matcher (motion_match.h) keeps per MotionMatcher between steps. Never serialized; copying a MotionMatcher copies it.
+struct MotionMatcherRuntime {
+    std::int32_t entry = -1;      // the index in the database of the frame being played (-1 = none yet)
+    float sinceSearch = 0.0f;     // seconds since the last search
+    float costTrajectory = 0.0f;  // the cost parts of the chosen frame at the last search
+    float costFeet = 0.0f;
+    float costHips = 0.0f;
+    float costTotal = 0.0f;
+    // Inertial blend (M115.5): what the pose the last jump left behind still differs by, fading to 0 in `blendTime`. Placeholders
+    // until the matcher system fills them.
+    std::vector<Vec3> offsetPosition;
+    std::vector<Quat> offsetRotation;
+    float blendElapsed = 0.0f;
+    std::uint64_t databaseGen =
+        0;  // the generation of the database `entry` indexes (a different one resets the search)
+    bool started = false;
+    bool warned = false;  // a problem was already logged (once per component)
+};
+
+// Picks every `searchInterval` seconds the frame of a motion database (anim3d.motion_db, *.motiondb.json) whose pose and future path
+// best fit where the character wants to go, and plays on from there (M115.5). It drives the pose of the Animator on the same entity.
+// Only the configuration is saved: `desiredVelocity` and `desiredFacing` are set by a script every step (or taken from the
+// CharacterController3D when `followController` is on).
+struct MotionMatcher {
+    std::string database;  // asset path of the *.motiondb.json
+    Json weights = Json::
+        object();  // {"trajectory": w, "feet": w, "hips": w}: how much each part of the cost counts (1 each when missing)
+    float searchInterval = 0.1f;    // seconds between two searches (0.016..1)
+    float blendTime = 0.2f;         // seconds a jump to another frame takes to blend in (0..1)
+    bool footLock = true;           // keep a planted foot where it is (the IK3D foot solvers)
+    bool followController = true;   // take desiredVelocity and desiredFacing from the CharacterController3D
+    Vec3 desiredVelocity{0, 0, 0};  // where the character wants to go, metres per second in world space
+    float desiredFacing = 0.0f;     // the yaw it wants to look at, radians about +Y
+    bool mirror = true;             // allow the mirrored entries of the database
+    MotionMatcherRuntime rt;
+};
+
 // ------------------------------------------------------------- physics ---
 enum class BodyType : std::int32_t { Static, Dynamic, Kinematic };
 enum class ColliderShape : std::int32_t { Box, Circle, Capsule };
