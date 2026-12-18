@@ -19,6 +19,7 @@ namespace fa::assets_detail {
 
 inline constexpr double kTimeEps = 1e-4;
 inline constexpr const char* kClipSuffix = ".anim.json";
+inline constexpr const char* kMotionDbSuffix = ".motiondb.json";
 inline constexpr const char* kClipHint =
     "Clip files end in .anim.json and live in the project, e.g. \"anim/hero_walk.anim.json\".";
 
@@ -40,6 +41,10 @@ std::string stem_of(const std::string& path);
 // ---- clip files ----------------------------------------------------------------------------------------------------------------------------
 Json issues_json(const std::vector<ClipIssue>& issues);
 std::string clip_path_arg(const char* command, const Json& a, const char* key);
+// `a[key]` as the project-relative path of a motion database (ending in .motiondb.json); a CommandError otherwise.
+std::string motion_db_path_arg(const char* command, const Json& a, const char* key);
+// How a motion database is written: the rows of features 27 numbers to a line, so the file stays readable and diffs by row.
+const JsonFormat& motion_db_format();
 std::vector<std::string> clip3d_files(const std::string& projectDir);
 // The clip file as JSON; a CommandError names the 3D clips that exist when it is missing.
 Json read_clip_json(const std::string& projectDir, const std::string& rel);
@@ -47,9 +52,9 @@ std::shared_ptr<const Anim3DClip> parse_clip_or_fail(const Json& json, const std
 std::shared_ptr<const Anim3DClip> read_clip(const std::string& projectDir, const std::string& rel);
 void check_can_write(const char* command, const std::string& projectDir, const std::string& rel, bool overwrite);
 // Writes the clip and its record in assets.json; returns the provenance the clip had before (null = none). `made` is the provenance
-// of a clip a command made again from a recipe; `exact` (anim3d.restore) sets it as it is.
+// of a clip a command made again from a recipe; `exact` (anim3d.restore) sets it as it is. `format` (null = one element per line) lays out the file.
 Json write_clip_json(const std::string& projectDir, const std::string& rel, const Json& json,
-                     const Json& made = nullptr, bool exact = false);
+                     const Json& made = nullptr, bool exact = false, const JsonFormat* format = nullptr);
 Json made_clip_provenance(const std::string& projectDir, const char* command, Json recipeArgs,
                           const std::vector<std::string>& inputs, const std::string& notes);
 Json clip_before(const std::string& projectDir, const std::string& rel);

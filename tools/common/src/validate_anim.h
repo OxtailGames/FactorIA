@@ -38,4 +38,9 @@ void check_puppet2d(const std::string& file, const World& world, const Json& sou
 // `named`: valid JSON and a valid clip (parse_anim_clip's own messages, with the JSON pointer inside the file).
 void check_clip_files(const std::set<std::string>& named, ValidationReport& report);
 
+// Every *.motiondb.json under the project (the same folders as the clips): a file that does not read is an error, a clip that is gone,
+// unreadable or whose content differs from the hash recorded when the database was built (a stale database) is a warning that names
+// the command that builds it again.
+void check_motion_db_files(ValidationReport& report);
+
 }  // namespace fa::validate_detail

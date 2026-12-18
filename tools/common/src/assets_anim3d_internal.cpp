@@ -6,10 +6,12 @@
 #include <cmath>
 #include <format>
 #include <set>
+#include <span>
 
 #include "assets_shots.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
@@ -76,6 +78,33 @@ std::string clip_path_arg(const char* command, const Json& a, const char* key) {
     return *norm;
 }
 
+std::string motion_db_path_arg(const char* command, const Json& a, const char* key) {
+    const char* hint = "Motion databases end in .motiondb.json, e.g. \"anim/hero.motiondb.json\".";
+    if (!a.contains(key) || !a[key].is_string() || a[key].get<std::string>().empty())
+        fail("invalid_argument", std::string(command) + ": give `" + key + "`, the motion database file.", hint);
+    auto norm = fs::normalize_checked(a[key].get<std::string>());
+    if (!norm.ok() || norm->empty())
+        fail("invalid_argument",
+             std::string(command) + ": `" + key + "` '" + a[key].get<std::string>() +
+                 "' is not a path inside the project.",
+             hint);
+    if (!ends_with(to_lower(*norm), kMotionDbSuffix))
+        fail("invalid_argument",
+             std::string(command) + ": `" + key + "` '" + *norm + "' does not end in .motiondb.json.", hint);
+    return *norm;
+}
+
+const JsonFormat& motion_db_format() {
+    static const JsonFormat format = [] {
+        JsonFormat f;
+        f.rowLength = [](std::span<const std::string> path, const Json&, const Json&) {
+            return !path.empty() && path.back() == "features" ? int(kMotionFeatureFloats) : 0;
+        };
+        return f;
+    }();
+    return format;
+}
+
 std::vector<std::string> clip3d_files(const std::string& projectDir) {
     ProjectRootGuard root(projectDir);
     std::vector<std::string> out;
@@ -140,11 +169,12 @@ void check_can_write(const char* command, const std::string& projectDir, const s
 // Returns the provenance the clip had before (null when it had none): the undo puts it back. `exact` (anim3d.restore) sets the provenance to `made`
 // as it is, null removing it, instead of the rules above.
 Json write_clip_json(const std::string& projectDir, const std::string& rel, const Json& json, const Json& made,
-                     bool exact) {
+                     bool exact, const JsonFormat* format) {
     require_usable_manifest(
         projectDir);  // before any file changes: a broken assets.json must not leave a written clip and an error
     std::string err;
-    if (!tooling_detail::write_file(project_write_file(projectDir, rel), dump_json(json), &err))
+    if (!tooling_detail::write_file(project_write_file(projectDir, rel),
+                                    format ? dump_json(json, *format) : dump_json(json), &err))
         fail("failed", "Cannot write '" + rel + "': " + err, "Check that the folder is writable.");
     clear_anim3d_cache();  // the next load reads the file again, whatever its modification time says
     ProjectRootGuard root(projectDir);

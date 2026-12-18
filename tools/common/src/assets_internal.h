@@ -224,6 +224,9 @@ void register_sprite_commands(
     const std::string& projectDir);  // sprite.generators, sprite.generate, sprite.restore (assets_sprite_generate.cpp)
 void register_anim3d_clean_command(CommandRegistry& registry,
                                    const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
+void register_anim3d_motion_db_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // anim3d.motion_db, anim3d.motion_db_info (assets_anim3d_motion_db.cpp)
 void register_model_uv_command(CommandRegistry& registry,
                                const std::string& projectDir);  // model.uv (assets_model_uv.cpp)
 void register_model_face_command(CommandRegistry& registry,

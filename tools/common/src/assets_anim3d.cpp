@@ -17,6 +17,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_gen.h"
+#include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/anim3d_retarget.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/feel.h"
@@ -422,7 +423,11 @@ std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRe
 
 Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.restore", a, "", {"path", "clip", "provenance"});
-    const std::string rel = clip_path_arg("anim3d.restore", a, "path");
+    // A motion database (anim3d.motion_db's undo) is put back the same way as a clip.
+    const bool isDb = a.contains("path") && a["path"].is_string() &&
+                      ends_with(to_lower(a["path"].get<std::string>()), kMotionDbSuffix);
+    const std::string rel =
+        isDb ? motion_db_path_arg("anim3d.restore", a, "path") : clip_path_arg("anim3d.restore", a, "path");
     if (!a.contains("clip"))
         fail("invalid_argument",
              "anim3d.restore: give `clip`, the whole document to write, or null to delete the file.",
@@ -479,6 +484,13 @@ Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
         if (hasProv && !a["provenance"].is_null())
             deleted["warnings"] = Json::array({"`provenance` was ignored: deleting a clip removes its record too."});
         return deleted;
+    }
+    if (isDb) {
+        auto db = motion_db_from_json(a["clip"], rel);
+        if (!db.ok()) fail("invalid_argument", "anim3d.restore: " + db.error().message, db.error().hint);
+        const Json prevProv = write_clip_json(projectDir, rel, motion_db_to_json(*db),
+                                              hasProv ? a["provenance"] : Json(nullptr), hasProv, &motion_db_format());
+        return obj({{"path", rel}, {"restored", true}, {"undo", undo_restore(rel, before, prevProv)}});
     }
     if (!a["clip"].is_object() || !is_anim3d_json(a["clip"]))
         fail("invalid_argument",
@@ -1634,16 +1646,20 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is "
             "ignored (the record is removed with the file); without it a restore keeps the record the usual way. The "
             "manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: "
-            "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null}";
+            "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null} A path ending in .motiondb.json puts back a "
+            "motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
              {"required", Json::array({"path", "clip"})},
              {"properties",
-              obj({{"path", pathProp},
+              obj({{"path", path_property("write", "The 3D clip file (ending in .anim.json) or the motion database "
+                                                   "(ending in .motiondb.json), project-relative.")},
                    {"clip",
-                    Json::object({{"type", Json::array({"object", "null"})},
-                                  {"description", "The whole clip document to write, or null to delete the file."}})},
+                    Json::object(
+                        {{"type", Json::array({"object", "null"})},
+                         {"description",
+                          "The whole clip (or motion database) document to write, or null to delete the file."}})},
                    {"provenance",
                     Json::object({{"type", Json::array({"object", "null"})},
                                   {"description", "The assets.json provenance record to put back as it is (null "

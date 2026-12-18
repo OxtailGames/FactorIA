@@ -10,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/components.h"
@@ -34,10 +35,10 @@ void collect_pointers(const Json& entity, const std::string& pointer, std::map<s
     }
 }
 
-std::vector<std::string> project_clip_files() {
+std::vector<std::string> project_files_ending(std::string_view suffix) {
     std::vector<std::string> out;
     for (const std::string& f : fs::list(".", true, ".json")) {
-        if (!ends_with(to_lower(f), ".anim.json")) continue;
+        if (!ends_with(to_lower(f), suffix)) continue;
         const std::vector<std::string> parts = split(f, '/');
         bool skip = false;
         for (std::size_t i = 0; i + 1 < parts.size(); ++i)
@@ -48,6 +49,8 @@ std::vector<std::string> project_clip_files() {
     }
     return out;
 }
+
+std::vector<std::string> project_clip_files() { return project_files_ending(".anim.json"); }
 
 // True when a prefab ends itself without a `lifetime`: it carries a Script (which can destroy it), a ParticleEmitter with `autoDestroy`
 // or a Vfx with `autoDestroy`, in the prefab itself, in a child, or in a prefab it instances (`{"prefab": "prefabs/x.prefab.json"}`, followed
@@ -519,6 +522,47 @@ void check_clip_files(const std::set<std::string>& named, ValidationReport& repo
         }
         if (issues.empty()) report.errors.push_back({f, "", message, hint});
         for (const ClipIssue& i : issues) report.errors.push_back({f, i.pointer, i.message, i.hint});
+    }
+}
+
+void check_motion_db_files(ValidationReport& report) {
+    for (const std::string& f : project_files_ending(".motiondb.json")) {
+        auto text = fs::read_text(f);
+        if (!text.ok()) {
+            report.errors.push_back({f, "", text.error().message, text.error().hint});
+            continue;
+        }
+        auto json = parse_json(*text, f);
+        if (!json.ok()) {
+            report.errors.push_back(
+                {f, "", json.error().message, "Fix the JSON syntax, or build the file again with anim3d.motion_db."});
+            continue;
+        }
+        auto db = motion_db_from_json(*json, f);
+        if (!db.ok()) {
+            report.errors.push_back({f, "", db.error().message, db.error().hint});
+            continue;
+        }
+        for (std::size_t i = 0; i < db->clips.size(); ++i) {
+            const MotionDbClip& c = db->clips[i];
+            const std::string pointer = "/clips/" + std::to_string(i) + "/hash";
+            const std::string rebuild =
+                "Build the database again: anim3d.motion_db with the same clips and overwrite true "
+                "(assets.regenerate does it from the recipe).";
+            std::string why;
+            if (!fs::exists(c.path)) {
+                why = "the clip '" + c.path + "' it was built from does not exist any more";
+            } else if (auto clipText = fs::read_text(c.path); !clipText.ok()) {
+                why = "the clip '" + c.path + "' cannot be read";
+            } else if (auto clipJson = parse_json(*clipText, c.path); !clipJson.ok() || !is_anim3d_json(*clipJson)) {
+                why = "the clip '" + c.path + "' is not a valid 3D clip any more";
+            } else if (auto clip = parse_anim3d(*clipJson, c.path); !clip.ok()) {
+                why = "the clip '" + c.path + "' is not a valid 3D clip any more";
+            } else if (anim3d_content_hash(**clip) != c.hash) {
+                why = "the clip '" + c.path + "' changed after the database was built";
+            }
+            if (!why.empty()) report.warnings.push_back({f, pointer, "Stale motion database: " + why + ".", rebuild});
+        }
     }
 }
 

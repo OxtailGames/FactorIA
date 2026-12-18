@@ -156,7 +156,8 @@ log warns once, each character whole, never half of its skins.
 | `anim3d.mirror_pose {path, rig, time?, from?, to?, interp?}` | Keys the pose at `time` mirrored left/right at `to` (default the same time): `from` is `swap` (the default: both sides trade places), `left` (the left pose is copied onto the right) or `right` (the other way). Bones are paired by their `_l` / `_r` names; bones on the mid plane are mirrored in place. |
 | `anim3d.pose {path, rig?, pose, at, side?, amount?}` / `anim3d.poses {rig}` | Keys a named pose at `at` (see "Named poses"); `anim3d.poses` lists the poses and which of them the rig can be given. |
 | `ik3d.key {path, rig, time?, solver, interp?, groundHeight?}` | Runs one IK solver (a `two_bone` with a pole, or a `look_at`, the objects of `ik3d.solve`) on the clip's pose at `time` and keys the bones it moved. |
-| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.motion_db {clips, rig, out?, mirror?, tags?, fps?, overwrite?}` / `anim3d.motion_db_info {path?}` | Builds the motion database of a set of clips and lists its holes with the `anim3d.generate` call that fills each; the info command lists the databases, or one's clips and whether any changed since. See "Motion database". |
 | `ik3d.check {rig, solvers}` | Checks `IK3D.solvers` against a rig: every problem with its JSON pointer, what is wrong and how to fix it. |
 | `ik3d.solve {rig, solver, clip?, time?, groundHeight?}` | Runs one solver offline on the rig's rest pose or a clip's pose at `time` and tells where the bones end up. |
 
@@ -301,6 +302,50 @@ swung pose until its Animator writes the palettes again (a clip that plays does 
 `enabled` to false before you remove it). Limits: a branch of the chain (a bone with two children
 that are both of the chain) starts a strand of its own, which follows the animated pose of its parent bone, not the swinging one. Give every strand of a cape or skirt its own root bone on the body.
 
+## Motion database
+
+`anim3d.motion_db {clips, rig, out?, mirror?, tags?, fps?, overwrite?}` turns a set of 3D clips into the table motion matching searches:
+`anim/<rig name>.motiondb.json` (format `factoria.motiondb/1`, schemas/motiondb.schema.json), one row for every frame of every clip
+at `fps` rows per second (30, the rate the format is made for). Each row is the 27 numbers of "Motion matching" in the character's root
+space (origin at the root bone's ground position, +Z along its facing, +Y up):
+
+- the root's place at 0.2, 0.4 and 0.6 s seen from where it is now: x and z in metres, then the sine and cosine of the change of facing
+  (positive turns to the character's left, as in `anim3d.generate`'s `turn`);
+- the left then the right foot (the rig's `foot` roles, or `footL` / `footR` of the build): position x y z, and velocity x y z over the
+  ground, so a planted foot is 0 and a swinging one moves with the body;
+- the hip velocity over the ground, which for a walk is the walk's speed.
+
+Where the root travels: a clip whose root bone moves (an imported or retargeted clip with a root translation) keeps its own motion. A
+clip that stays in place but names a `groundSpeed` (every clip `anim3d.generate` makes: walk, run, trot, gallop...) travels straight
+along its starting heading at that speed, as a game plays it, so a generated walk has a trajectory and a speed. A clip that does neither
+(an idle) stands still. A looping clip repeats its path and its facing turns at the steady rate of its cycle (the sway of a walking
+hip stays in the pose and does not turn the trajectory); a clip that does not loop stops at its end. A clip that lasts under 0.05 s or
+over an hour, or names a bone the rig does not have, is refused with the clip's path and the bone; so is a set that would make more than
+1 000 000 rows, before any row is made (`mirror: false` halves the rows).
+
+`mirror` (default true) adds every frame mirrored left to right after the clip's own frames, flagged `mirrored`: x goes to -x, the two feet
+change places. It assumes a symmetric rig, as `rig.bake` makes; a rig that is not symmetric gets mirrored rows that are not exactly its
+own mirror image. Every row carries tags: the clip's `generated.kind` (walk, run...), its file name, `loop` or `once`, then `tags`.
+
+`scale` in the file is the standard deviation of each of the 27 dimensions over all rows (at least 0.0001): the matcher divides every
+dimension by it before it weighs the distance, so metres, speeds and angles count alike. Numbers are rounded (0.1 mm and 1e-4 of a
+unit, `scale` to 6 decimals) and the same clips give the same bytes. Each clip's content hash is recorded: `anim3d.motion_db_info {path?}`
+says per clip whether it is `current`, `changed`, `missing` or `unreadable`, and `project.validate` warns "Stale motion database" for any
+that is not (and reports a file that does not read as an error with the JSON pointer). The result of the command carries `undo` (a call of
+`anim3d.restore` with the database's path, which puts the previous file back or deletes the one the call made; a previous file over 4 MB is
+not carried and the result says so). The recipe is recorded, so `assets.regenerate` builds the file again after its clips or rig change.
+
+**Holes.** The result lists `holes`: the cells of the standard grid the database has no (or fewer than 3) rows for. The grid is speed
+0, 1.4, 3 and 5 m/s by facing change per second 0, +-45, +-90 and +-180 deg/s, restricted to what the generators can make: standing still
+(`idle`), straight walking and running at each speed (`walk` for 1.4, `run` for 3 and 5, with a stride length that gives that speed) and
+turning in place at each angle (`turn`); moving and turning at once is not asked for. A row belongs to the speed and turn nearest to its
+hip speed and to its facing change over 0.6 s. Each hole of these carries `generate`, the arguments of the `anim3d.generate` call that
+makes a clip for it, ready to send. Holes `start` (standing, then moving off) and `stop` (moving, then standing) have no generator: their
+`note` says to import a clip that does it (`anim3d.clean` turns a glTF animation into a clip) or to key one with a root translation.
+Add the new clips to `clips` and call `anim3d.motion_db` again with `overwrite: true`.
+
+Example: `{"clips":["anim/hero_walk.anim.json","anim/hero_run.anim.json"],"rig":"assets/models/hero.rig.glb","tags":["locomotion"]}`.
+
 ## Motion matching
 
 A `MotionMatcher` component on the entity of a skinned `Animator` will choose, every `searchInterval` seconds, the frame of a motion
@@ -308,8 +353,8 @@ database (`database`, a `*.motiondb.json` made by `anim3d.motion_db`) whose pose
 `desiredFacing` best, and blend into it over `blendTime`. A database row is 27 numbers in the character's root space: the root's
 position and facing at 0.2, 0.4 and 0.6 s (12), both feet's position and velocity (12) and the hip velocity (3); `weights`
 (`trajectory`, `feet`, `hips`, 1 each when missing) says how much each part counts. The component exists in this version (it is saved,
-shown in the inspector and listed by `components`); the database command and the system that runs the search are not part of the
-engine yet and land in the same version, with this page completed. Until then `MotionMatcher` has no effect on a scene.
+shown in the inspector and listed by `components`); `anim3d.motion_db` makes the database (next section), but the system that runs the
+search is not part of the engine yet and lands in the same version, with this page completed. Until then `MotionMatcher` has no effect on a scene.
 
 ## Generators
 
