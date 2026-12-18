@@ -426,6 +426,70 @@ TEST_CASE("motion matcher: a clip that does not loop and starts facing away stil
     e.shutdown();
 }
 
+namespace {
+
+// The clip file name of the row the matcher of `h` plays now ("" when none).
+std::string playing_clip(Engine& e, Entity h) {
+    const MotionMatcher* m = e.world().get<MotionMatcher>(h);
+    if (!m || m->rt.entry < 0) return {};
+    auto db = load_motion_db((e.config().projectDir + "/" + m->database));
+    if (!db.ok()) return {};
+    return (*db)->clips[(*db)->entries[std::size_t(m->rt.entry)].clip].path;
+}
+
+}  // namespace
+
+TEST_CASE("motion matcher: a character that stands and is then moved at walking speed leaves idle") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    Project p(scene(R"("followController":true)"));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    for (int i = 0; i < 30; ++i) e.step(1);  // standing: idle, and no position seen before the first step
+    CHECK(playing_clip(e, h).find("idle") != std::string::npos);
+    float z = 0.0f;
+    int walkAt = -1;
+    for (int i = 0; i < 90 && walkAt < 0; ++i) {  // moved by hand, as a script or a mover would: 1.4 m/s
+        z += 1.4f / 60.0f;
+        e.world().get<Transform>(h)->position.z = z;
+        e.step(1);
+        if (playing_clip(e, h).find("walk") != std::string::npos) walkAt = i;
+    }
+    MESSAGE("walk after " << walkAt + 1 << " steps");
+    CHECK(walkAt >= 0);
+    CHECK(walkAt < 40);
+    e.shutdown();
+}
+
+TEST_CASE("motion matcher: a CharacterController3D that stands and then walks leaves idle") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    if (!player_features().has(Feature::Physics3D)) return;
+    Project p(R"({"format":"factoria.scene/1","settings":{"gravity3D":[0,0,0]},"entities":[
+      {"id":"cam","components":{"Camera":{}}},
+      {"id":"hero","components":{"Transform":{},"CharacterController3D":{"applyWeight":false},
+        "Animator":{"model":"assets/rig.glb","rootMotion":"planar"},
+        "MotionMatcher":{"database":"assets/hero.motiondb.json","followController":true}}}]})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    for (int i = 0; i < 30; ++i) e.step(1);
+    CHECK(playing_clip(e, h).find("idle") != std::string::npos);
+    e.world().get<CharacterController3D>(h)->velocity = {0.0f, 0.0f, 1.4f};
+    int walkAt = -1;
+    for (int i = 0; i < 90 && walkAt < 0; ++i) {
+        e.step(1);
+        if (playing_clip(e, h).find("walk") != std::string::npos) walkAt = i;
+    }
+    MESSAGE("walk after " << walkAt + 1 << " steps");
+    CHECK(walkAt >= 0);
+    CHECK(walkAt < 40);
+    e.shutdown();
+}
+
 TEST_CASE("motion matcher: a database written again is read again and the matcher keeps going at the speed it had") {
     if (!player_features().has(Feature::Mesh3D)) return;
     Project p(scene(R"("followController":true)"));
@@ -442,11 +506,6 @@ TEST_CASE("motion matcher: a database written again is read again and the matche
         e.world().get<Transform>(h)->position.z = z;
         e.step(1);
     };
-    {  // the matcher has seen the entity at rest where it starts, so the first step already sees the walk
-        MotionMatcher* first = e.world().get<MotionMatcher>(h);
-        first->rt.lastPosition = {0.0f, 0.0f, 0.0f};
-        first->rt.hasLastPosition = true;
-    }
     for (int i = 0; i < 90; ++i) step();
     MotionMatcher* m = e.world().get<MotionMatcher>(h);
     const std::uint64_t before = m->rt.databaseGen;

@@ -108,11 +108,13 @@ seen from the entity's heading) plus the feet of the frame that is playing, so t
 velocity (their vertical speed is the playing frame's). Before the first frame there are no feet to continue. `followController` on reads the wanted velocity every step from the
 `CharacterController3D` of the entity, else from its dynamic `RigidBody3D`, else from how far the entity moved, writes it back to
 `desiredVelocity` (y is 0) and sets `desiredFacing` to the direction of travel when the entity moves faster than 0.1 m/s (else it keeps
-the entity's own heading); with it off a script writes the two fields.
+the entity's own heading); with it off a script writes the two fields. A dynamic `RigidBody3D` that only
+root motion moves (and an entity that only its own root motion moves) gives the matcher the speed of the clip it plays, so with
+`followController` it never leaves idle: write `desiredVelocity` from a script for those.
 
 **When it searches**: at the first step, every `searchInterval` (0.016 to 1 s), at once when the playing frame's future path is far from
 the wanted one (a stick pushed the other way), and when a clip that does not loop has ended. The playing row has to be beaten by 5% to
-lose, the rows within three frames of it in its own clip are not candidates, a clip that does not loop is only entered where
+lose, unless its path cost (the mean squared normalised difference of the path, the trajectory part of the cost) is above 0.25: a row that clearly does not go where the character is asked to (the idle one when it is asked to walk at 1.4 m/s costs 0.41) is not protected by the 5% and its feet are not asked of the rows that could replace it, so the character leaves it at the next search instead of standing for good because the walk rows would pay the jump from standing feet. The rows within three frames of it in its own clip are not candidates, a clip that does not loop is only entered where
 `searchInterval` seconds are left, and the mirrored rows are candidates only when `mirror` is on (a mirrored row plays the pose with the
 left and right bones swapped, so a left turn serves for a right one). Two bones are a pair when their names differ only in a side word
 or letter, in any case: at the end after `_`, `.` or `-` (`arm_l`, `Arm.R`, `Hand_Left`) or at the start (`LeftArm`, `left_arm`,

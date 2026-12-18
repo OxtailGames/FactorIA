@@ -1,5 +1,6 @@
 #include "fa/scene/motion_match.h"
 
+#include <cstdio>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -225,7 +226,10 @@ namespace {
 constexpr float kRootTravelMinSpeed = 0.05f;  // the rule of the builder: below this a clip's root stays in place
 constexpr float kTurnHorizon =
     0.6f;  // seconds the wanted facing is assumed to take to be reached (the last trajectory sample)
-constexpr float kStayFactor = 0.95f;     // the playing row wins unless another is 5% cheaper
+constexpr float kStayFactor = 0.95f;  // the playing row wins unless another is 5% cheaper
+// A trajectory cost of the playing row above this: it no longer goes where the character is asked to, so the stay factor and the feet
+// term do not protect it (the generated idle against a wanted 1.4 m/s costs 0.41, a row that goes where it is asked about 0).
+constexpr float kLostCost = 0.25f;
 constexpr float kRetargetCost = 2.0f;    // a trajectory cost of the playing row above this searches at once
 constexpr float kMinSearchGap = 0.016f;  // the soonest an early search may follow the last
 constexpr float kMinSpeed = 0.1f;  // metres per second under which the wanted velocity does not turn the character
@@ -909,6 +913,13 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         options.allowMirrored = m.mirror;
         MotionWeights weights = read_weights(who, m);
         if (!options.current) weights.feet = 0.0f;  // nothing is playing yet: there are no feet to continue
+        if (options.current && trajectory_cost(db, rt.entry, query) > kLostCost) {
+            // The row in play no longer goes where the character is asked to go (an idle one when it is asked to walk): it is not
+            // protected by the stay factor, and its feet are not asked of the rows that could replace it. Else every walk row
+            // would pay the jump from standing feet to walking ones and the idle row would keep the character standing, stably.
+            options.stayFactor = 1.0f;
+            weights.feet = 0.0f;
+        }
         const MotionMatch found = motion_match_search(db, query, weights, options);
         rt.sinceSearch = 0.0f;
         ++rt.searches;
