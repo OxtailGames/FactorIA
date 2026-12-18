@@ -373,13 +373,47 @@ Example: `{"clips":["anim/hero_walk.anim.json","anim/hero_run.anim.json"],"rig":
 
 ## Motion matching
 
-A `MotionMatcher` component on the entity of a skinned `Animator` will choose, every `searchInterval` seconds, the frame of a motion
+A `MotionMatcher` component on the entity of a skinned `Animator` chooses, every `searchInterval` seconds, the frame of a motion
 database (`database`, a `*.motiondb.json` made by `anim3d.motion_db`) whose pose and future path fit `desiredVelocity` and
-`desiredFacing` best, and blend into it over `blendTime`. A database row is 27 numbers in the character's root space: the root's
-position and facing at 0.2, 0.4 and 0.6 s (12), both feet's position and velocity (12) and the hip velocity (3); `weights`
-(`trajectory`, `feet`, `hips`, 1 each when missing) says how much each part counts. The component exists in this version (it is saved,
-shown in the inspector and listed by `components`); `anim3d.motion_db` makes the database (next section), but the system that runs the
-search is not part of the engine yet and lands in the same version, with this page completed. Until then `MotionMatcher` has no effect on a scene.
+`desiredFacing` best, plays on from there and blends every jump over `blendTime`. The matcher poses the Animator's bones itself: the
+Animator's own `clip` does not play while a `MotionMatcher` has a database.
+
+**The database row** is 27 numbers in the character's root space (+Z ahead, +Y up): the root's position and facing at 0.2, 0.4 and 0.6 s
+(12), both feet's position and velocity (12) and the hip velocity (3). Each dimension is divided by its entry of the database's `scale`
+(its spread) before it is compared, so metres, metres per second and sin/cos count alike.
+
+**The cost** of a row is the sum of three parts, each the mean of its squared normalised differences to the query times its weight:
+`weights.trajectory`, `weights.feet`, `weights.hips` (1 each when the key is missing, 0 to 1,000,000; a key that is not one of the three,
+or a value that is not a number, is said once in the log and counts 1; a weight that is 0 turns its part off). The search is brute force
+with an early out: of equal costs the lowest index wins, and the same inputs always give the same row. A query number that is not finite counts 0.
+
+**The query** is what the character wants (a straight path at `desiredVelocity`, the facing turning to `desiredFacing` over 0.6 s, both
+seen from the entity's heading) plus the feet of the frame that is playing, so the next frame continues them, and the hips moving at the wanted
+velocity (their vertical speed is the playing frame's). Before the first frame there are no feet to continue. `followController` on reads the wanted velocity every step from the
+`CharacterController3D` of the entity, else from its dynamic `RigidBody3D`, else from how far the entity moved, writes it back to
+`desiredVelocity` (y is 0) and sets `desiredFacing` to the direction of travel when the entity moves faster than 0.1 m/s (else it keeps
+the entity's own heading); with it off a script writes the two fields.
+
+**When it searches**: at the first step, every `searchInterval` (0.016 to 1 s), at once when the playing frame's future path is far from
+the wanted one (a stick pushed the other way), and when a clip that does not loop has ended. The playing row has to be beaten by 5% to
+lose, the rows within three frames of it in its own clip are not candidates, a clip that does not loop is only entered where
+`searchInterval` seconds are left, and the mirrored rows are candidates only when `mirror` is on (a mirrored row plays the pose with the
+left and right bones, names ending in `_l` / `_r`, swapped, so a left turn serves for a right one).
+
+**The blend** is inertial, never a cross-fade: at a jump the matcher keeps, per bone, the difference between the pose that was showing
+and the new frame's pose (a position offset and a rotation offset) and fades it out over `blendTime` along a quintic curve, so the pose
+does not jump and the new clip plays at its own speed. The offsets carry no speed of their own. `blendTime` 0 jumps at once.
+
+**Movement**: the root bone of every frame stays where its clip starts (and keeps its heading and height unless the mode is `full`), and
+the root's travel and turn of each step go to the entity through `Animator.rootMotion` exactly as for an Animator with a clip:
+`planar` moves along the ground and turns the entity, `full` moves up and down too, `off` moves nothing (a character controller or a script
+does). A looping clip travels at the steady speed of its cycle; a clip that stays in place but names a `groundSpeed` (the generated gaits)
+moves the entity at that speed. For a `CharacterController3D` that follows its own velocity, set `rootMotion` to `off`.
+
+The matcher keeps its row, clip time, costs and counts in runtime fields that are not saved. `footLock` is not applied yet.
+
+A database that is missing or damaged, a clip it names that does not load (build the database again) or a row that names a clip it
+does not have is said once in the log, with the file and JSON pointer; the matcher tries again at the next search.
 
 ## Generators
 

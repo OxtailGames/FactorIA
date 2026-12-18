@@ -36,6 +36,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/ik3d.h"
+#include "fa/scene/motion_match.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
 #include "fa/runtime/character_appearance.h"
@@ -1002,6 +1003,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                                               graphicsLimits.animationBakedDistance});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            // The motion matchers pick the frame of their database and pose their Animators (and hand their movement to Animator.rootDelta)
+            // on top of what update_animators wrote; the root motion below then moves the entities by it.
+            if (feature_on(player_features(), Feature::Mesh3D)) update_motion_matchers(world, float(fixedDt * scale));
             // The movement the Animators took from their root bones (Animator.rootMotion) goes to the entities now, in the same step
             // (a character controller stops at walls), before IK and the rest read where the bodies are. A 3D clip needs the 3D player.
             if (feature_on(player_features(), Feature::Mesh3D))

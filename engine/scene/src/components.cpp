@@ -3862,37 +3862,47 @@ static void register_motion_matcher(TypeRegistry& r) {
          "Motion matching for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md, "
          "\"Motion matching\"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for "
          "the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from "
-         "there, blending the jump over `blendTime`. The system arrives with M115.5; until then the component is "
-         "only saved and shown.",
+         "there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a "
+         "cross-fade). The matcher poses the Animator itself: the Animator's own clip does not play. The "
+         "character's movement and turn go to the entity through `Animator.rootMotion` (planar or full; off = the "
+         "entity is moved by something else and the matcher only poses the bones). With a CharacterController3D "
+         "or a body on the entity the usual setup is `followController` on and `Animator.rootMotion` off.",
          "3D")
         .asset_field("database", &MotionMatcher::database, "any",
                      "Project-relative path of the *.motiondb.json that `anim3d.motion_db` writes next to the clips. "
-                     "Empty = nothing plays.")
+                     "Empty = nothing plays (said once in the log). A database whose clips do not load, or that "
+                     "was written again, is read again at the next search.")
         .field("weights", &MotionMatcher::weights,
                "Object {\"trajectory\": w, \"feet\": w, \"hips\": w} with numbers 0 or more: how much each part of "
-               "the cost counts (the future path, the feet, the hip speed). A missing key = 1.")
+               "the cost counts (the future path, the feet, the hip speed). A missing key = 1; a key that is not one "
+               "of the three, or a value that is not a number, is said once in the log and counts 1.")
         .field("searchInterval", &MotionMatcher::searchInterval,
-               "Seconds between two searches of the database. Shorter reacts faster and costs more.")
+               "Seconds between two searches of the database (0.016 to 1; the matcher also searches at once when the "
+               "frame playing no longer goes where the character wants, or when its clip ends). Shorter reacts faster "
+               "and costs more.")
         .range(0.016f, 1.0f)
         .field("blendTime", &MotionMatcher::blendTime,
-               "Seconds a jump to another frame takes to blend in (an offset that fades out, in model space). 0 = at "
-               "once.")
+               "Seconds a jump to another frame takes to blend in: the difference between the old pose and the new one "
+               "is kept per bone and fades out along a quintic curve, with no speed carried over. 0 = at once.")
         .range(0.0f, 1.0f)
         .field("footLock", &MotionMatcher::footLock,
                "true = a foot that is planted in the clip stays where it is (with the IK3D foot solvers), so it does "
-               "not slide.")
+               "not slide. Not applied yet: the matcher poses the bones and leaves the feet as the frames have them.")
         .field("followController", &MotionMatcher::followController,
-               "true = `desiredVelocity` and `desiredFacing` come from the CharacterController3D on the same "
-               "entity every step. false = a script sets them.")
+               "true = `desiredVelocity` (metres per second, y 0) and `desiredFacing` are read every step from the "
+               "CharacterController3D of the entity, else from its dynamic RigidBody3D, else from how far the entity "
+               "moved, and written back to the two fields (the facing is the direction of travel when it moves faster "
+               "than 0.1 m/s, else the entity's own). false = a script sets them.")
         .field("desiredVelocity", &MotionMatcher::desiredVelocity,
-               "Where the character wants to go, metres per second in world space [x, y, z]. Written by a script, or "
-               "by the matcher when `followController` is on.")
+               "Where the character wants to go, metres per second in world space [x, y, z] (y is ignored). Written by "
+               "a script, or by the matcher when `followController` is on.")
         .field("desiredFacing", &MotionMatcher::desiredFacing,
                "The yaw the character wants to look at, in radians about +Y (0 looks along +Z). Written by a script, "
                "or by the matcher when `followController` is on.")
         .field("mirror", &MotionMatcher::mirror,
                "true = the mirrored entries of the database may be chosen (a left turn from a right turn). false = "
-               "only the clips as they were made.");
+               "only the clips as they were made. The mirrored pose is the pose with the left and right bones "
+               "swapped (names ending in _l / _r).");
 }
 
 static void register_physics2d(TypeRegistry& r) {
