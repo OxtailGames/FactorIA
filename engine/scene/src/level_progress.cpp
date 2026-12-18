@@ -1,0 +1,1211 @@
+// Keys, locks and abilities: movement reach, the proof of a progression graph and the generator (fa/scene/level_progress.h).
+#include "fa/scene/level_progress.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <utility>
+
+#include "fa/core/math.h"
+#include "fa/core/strings.h"
+#include "fa/scene/wfc.h"
+
+namespace fa::levelgen {
+
+namespace {
+
+constexpr double kMaxMovementValue = 1.0e9;
+constexpr int kMaxNeed = 1000000;
+constexpr std::size_t kMaxReportedTraps = 64;
+
+std::string num(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%g", v);
+    return buf;
+}
+
+std::string str(int v) { return std::to_string(v); }
+
+bool finite_in(double v, double lo, double hi) { return v >= lo && v <= hi; }  // false for NaN and infinities
+
+Error bad_move(const std::string& field, const std::string& value, const std::string& rule, const std::string& hint) {
+    return Error{"movement model: " + field + " is " + value + " but must be " + rule, hint};
+}
+
+// floor of a value in cells, rounded to 1e-6 first so a value like 2.9999999 (float noise) counts as 3.
+int floor_cells(double v) {
+    double c = std::clamp(v, 0.0, 1.0e6);  // clamped before narrowing
+    return int(std::floor(std::round(c * 1.0e6) / 1.0e6));
+}
+
+Error bad_graph(const std::string& pointer, const std::string& what, const std::string& hint) {
+    return Error{"progression graph " + pointer + ": " + what, hint};
+}
+
+std::string room_name(const ProgressGraph& g, int r) {
+    if (r < 0 || r >= int(g.rooms.size())) return "room " + str(r);
+    const ProgressRoom& room = g.rooms[std::size_t(r)];
+    if (room.junction) return "corridor junction " + str(r);
+    return room.tag.empty() ? "room " + str(r) : "room " + str(r) + " ('" + room.tag + "')";
+}
+
+std::string item_name(const ProgressItem& it) {
+    return it.kind == ItemKind::Key ? "key " + str(it.key) : "ability '" + it.ability + "'";
+}
+
+std::string door_name(const ProgressGraph& g, int e) {
+    const ProgressEdge& ed = g.edges[std::size_t(e)];
+    std::string what = ed.tag.empty() ? "the passage" : "'" + ed.tag + "'";
+    return what + " between " + room_name(g, ed.roomA) + " and " + room_name(g, ed.roomB);
+}
+
+std::string join_rooms(const ProgressGraph& g, const std::vector<int>& rooms) {
+    std::string s;
+    for (std::size_t i = 0; i < rooms.size(); ++i) {
+        if (i) s += " -> ";
+        s += room_name(g, rooms[i]);
+    }
+    return s;
+}
+
+std::vector<int> bits_of(std::uint64_t mask) {
+    std::vector<int> out;
+    for (int i = 0; i < 64; ++i)
+        if ((mask >> i) & 1u) out.push_back(i);
+    return out;
+}
+
+}  // namespace
+
+// ==================================================================================================== movement
+
+Result<void> validate_movement(const MovementModel& m) {
+    if (!(m.tileSize > 0.0 && m.tileSize <= kMaxMovementValue))
+        return bad_move("tileSize", num(m.tileSize), "a positive number",
+                        "Use the size of one level cell in the units of the game (16 for 16-pixel tiles).");
+    if (!(m.gravity > 0.0 && m.gravity <= kMaxMovementValue))
+        return bad_move("gravity", num(m.gravity), "a positive number",
+                        "Use the downward acceleration your player script applies, in units per second squared (the "
+                        "scene's gravity2D).");
+    if (!finite_in(m.runSpeed, 0.0, kMaxMovementValue))
+        return bad_move("runSpeed", num(m.runSpeed), "0 or more",
+                        "Use the horizontal speed of the player while it jumps, in units per second.");
+    if (!finite_in(m.jumpSpeed, 0.0, kMaxMovementValue))
+        return bad_move("jumpSpeed", num(m.jumpSpeed), "0 or more",
+                        "Use the upward speed at the start of a jump, in units per second.");
+    if (m.airJumps < 0 || m.airJumps > kMaxAirJumps)
+        return bad_move("airJumps", str(m.airJumps), "0 to " + str(kMaxAirJumps), "1 is a double jump.");
+    if (!finite_in(m.dashDistance, 0.0, kMaxMovementValue))
+        return bad_move("dashDistance", num(m.dashDistance), "0 or more",
+                        "Use the distance one dash covers, in the units of the game; 0 means no dash.");
+    return {};
+}
+
+Result<void> validate_abilities(std::span<const ProgressAbility> abilities) {
+    if (abilities.size() > std::size_t(kMaxProgressAbilities))
+        return Error{"progression abilities: " + std::to_string(abilities.size()) + " abilities but at most " +
+                         str(kMaxProgressAbilities) + " are allowed",
+                     "Merge abilities that open the same things."};
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < abilities.size(); ++i) {
+        const ProgressAbility& a = abilities[i];
+        std::string p = "/abilities/" + std::to_string(i);
+        if (a.name.empty())
+            return Error{"progression ability " + p + "/name: the name is empty",
+                         "Name the ability ('doubleJump', 'dash', 'bombs')."};
+        if (!seen.insert(a.name).second)
+            return Error{"progression ability " + p + "/name: '" + a.name + "' is used twice",
+                         "Ability names are unique."};
+        if (a.addAirJumps && (*a.addAirJumps < 0 || *a.addAirJumps > kMaxAirJumps))
+            return Error{"progression ability " + p + "/addAirJumps: " + str(*a.addAirJumps) + " is not in 0 to " +
+                             str(kMaxAirJumps),
+                         "1 turns a jump into a double jump."};
+        if (a.dashDistance && !finite_in(*a.dashDistance, 0.0, kMaxMovementValue))
+            return Error{"progression ability " + p + "/dashDistance: " + num(*a.dashDistance) +
+                             " is not a number of 0 or more",
+                         "Use the distance of one dash in the units of the game."};
+        if (a.jumpSpeed && !finite_in(*a.jumpSpeed, 0.0, kMaxMovementValue))
+            return Error{"progression ability " + p + "/jumpSpeed: " + num(*a.jumpSpeed) +
+                             " is not a number of 0 or more",
+                         "Use the upward speed of the stronger jump."};
+    }
+    return {};
+}
+
+Result<MovementModel> apply_abilities(const MovementModel& model, std::span<const ProgressAbility> held) {
+    if (auto r = validate_movement(model); !r.ok()) return r.error();
+    if (auto r = validate_abilities(held); !r.ok()) return r.error();
+    MovementModel m = model;
+    for (const ProgressAbility& a : held) {
+        if (a.addAirJumps) m.airJumps = std::min(kMaxAirJumps, m.airJumps + *a.addAirJumps);
+        if (a.dashDistance) m.dashDistance = std::max(m.dashDistance, *a.dashDistance);
+        if (a.jumpSpeed) m.jumpSpeed = std::max(m.jumpSpeed, *a.jumpSpeed);
+    }
+    return m;
+}
+
+Result<MovementReach> movement_reach(const MovementModel& m) {
+    if (auto r = validate_movement(m); !r.ok()) return r.error();
+    double jumps = double(m.airJumps) + 1.0;
+    double height = m.jumpSpeed * m.jumpSpeed / (2.0 * m.gravity) * jumps;
+    double airtime = 2.0 * m.jumpSpeed / m.gravity * jumps;
+    MovementReach r;
+    r.jumpHeight = floor_cells(height / m.tileSize);
+    r.gap = floor_cells((m.runSpeed * airtime + m.dashDistance) / m.tileSize);
+    return r;
+}
+
+// ==================================================================================================== the graph
+
+Result<void> validate_progress_graph(const ProgressGraph& g, std::span<const ProgressAbility> abilities) {
+    if (auto r = validate_abilities(abilities); !r.ok()) return r;
+    std::vector<std::string> names;
+    for (const ProgressAbility& a : abilities) names.push_back(a.name);
+    auto find_ability = [&](const std::string& n) -> const ProgressAbility* {
+        for (const ProgressAbility& a : abilities)
+            if (a.name == n) return &a;
+        return nullptr;
+    };
+    if (g.rooms.size() < 2 || g.rooms.size() > std::size_t(kMaxProgressRooms))
+        return bad_graph("/rooms",
+                         std::to_string(g.rooms.size()) + " rooms but a graph has 2 to " + str(kMaxProgressRooms),
+                         "Split a bigger level into areas and prove each one.");
+    if (g.edges.size() > std::size_t(kMaxProgressEdges))
+        return bad_graph(
+            "/edges", std::to_string(g.edges.size()) + " edges but at most " + str(kMaxProgressEdges) + " are allowed",
+            "Merge doors that join the same rooms.");
+    if (g.items.size() > std::size_t(kMaxProgressItems))
+        return bad_graph(
+            "/items", std::to_string(g.items.size()) + " items but at most " + str(kMaxProgressItems) + " are allowed",
+            "Prove the level in areas.");
+    int n = int(g.rooms.size());
+    for (int i = 0; i < n; ++i)
+        if (g.rooms[std::size_t(i)].id != i)
+            return bad_graph("/rooms/" + str(i) + "/id",
+                             "is " + str(g.rooms[std::size_t(i)].id) + " but must equal the index " + str(i),
+                             "Number the rooms 0, 1, 2... in order.");
+    if (g.start < 0 || g.start >= n)
+        return bad_graph("/start", str(g.start) + " is not a room (0 to " + str(n - 1) + ")",
+                         "Name the room where the player starts.");
+    if (g.goal < 0 || g.goal >= n)
+        return bad_graph("/goal", str(g.goal) + " is not a room (0 to " + str(n - 1) + ")",
+                         "Name the room the player must reach.");
+    if (g.start == g.goal)
+        return bad_graph("/goal", "is the start room " + str(g.start), "Start and goal must be different rooms.");
+
+    std::map<int, bool> keyConsumable;
+    for (std::size_t i = 0; i < g.items.size(); ++i) {
+        const ProgressItem& it = g.items[i];
+        std::string p = "/items/" + std::to_string(i);
+        if (it.room < 0 || it.room >= n)
+            return bad_graph(p + "/room", str(it.room) + " is not a room (0 to " + str(n - 1) + ")",
+                             "Put the item in a room of the graph.");
+        if (it.kind == ItemKind::Ability) {
+            if (!find_ability(it.ability))
+                return bad_graph(p + "/ability",
+                                 "'" + it.ability + "' is not one of the abilities" + did_you_mean(it.ability, names),
+                                 "Pass the ability in the abilities list of the proof.");
+            if (it.consumable)
+                return bad_graph(p + "/consumable", "an ability cannot be consumable", "Only keys are used up.");
+        } else {
+            auto f = keyConsumable.find(it.key);
+            if (f == keyConsumable.end())
+                keyConsumable[it.key] = it.consumable;
+            else if (f->second != it.consumable)
+                return bad_graph(
+                    p + "/consumable", "key " + str(it.key) + " is consumable in one item and not in another",
+                    "All items of one key id must agree: a key opens every door of its id or is used up by one.");
+        }
+    }
+    int spendable = 0;
+    for (std::size_t i = 0; i < g.edges.size(); ++i) {
+        const ProgressEdge& e = g.edges[std::size_t(i)];
+        std::string p = "/edges/" + std::to_string(i);
+        if (e.roomA < 0 || e.roomA >= n)
+            return bad_graph(p + "/roomA", str(e.roomA) + " is not a room (0 to " + str(n - 1) + ")",
+                             "Join two rooms of the graph.");
+        if (e.roomB < 0 || e.roomB >= n)
+            return bad_graph(p + "/roomB", str(e.roomB) + " is not a room (0 to " + str(n - 1) + ")",
+                             "Join two rooms of the graph.");
+        if (e.roomA == e.roomB)
+            return bad_graph(p, "joins room " + str(e.roomA) + " to itself", "An edge joins two different rooms.");
+        const std::pair<const char*, int> needs[3] = {
+            {"needJumpHeight", e.needJumpHeight}, {"needJumpHeightBack", e.needJumpHeightBack}, {"needGap", e.needGap}};
+        for (const auto& [field, v] : needs)
+            if (v < 0 || v > kMaxNeed)
+                return bad_graph(p + "/" + field, str(v) + " is not in 0 to " + str(kMaxNeed),
+                                 "Use whole cells; 0 means no need.");
+        if (e.lock.kind == LockKind::Ability) {
+            const ProgressAbility* a = find_ability(e.lock.ability);
+            if (!a)
+                return bad_graph(p + "/lock/ability",
+                                 "'" + e.lock.ability + "' is not one of the abilities" +
+                                     did_you_mean(e.lock.ability, names),
+                                 "Pass the ability in the abilities list of the proof.");
+            if (!a->opensLocks)
+                return bad_graph(p + "/lock/ability",
+                                 "ability '" + e.lock.ability + "' only changes the movement and cannot open a lock",
+                                 "Set opensLocks on the ability (bombs, a key card), or use needJumpHeight / needGap "
+                                 "on the edge for a movement ability.");
+        } else if (e.lock.kind == LockKind::Key) {
+            auto f = keyConsumable.find(e.lock.key);
+            if (f != keyConsumable.end() && f->second) ++spendable;
+        }
+    }
+    if (spendable > kMaxSpendableDoors)
+        return bad_graph("/edges",
+                         str(spendable) + " doors need a consumable key but at most " + str(kMaxSpendableDoors) +
+                             " are allowed",
+                         "Prove the level in areas.");
+    return {};
+}
+
+// ==================================================================================================== the proof
+
+namespace {
+
+struct Arc {
+    int edge = 0;
+    int to = 0;
+    bool forward = true;
+};
+
+struct KeyInfo {
+    int id = 0;
+    bool consumable = false;
+    std::uint64_t itemMask = 0;
+    std::uint64_t spendMask = 0;
+    int doors = 0;  // edges locked with this key
+};
+
+struct St {
+    int pos = 0;
+    std::uint64_t items = 0;
+    std::uint64_t opened = 0;
+    std::uint32_t abil = 0;
+    int parent = -1;
+    int via = -1;  // edge * 2 + (forward ? 0 : 1)
+};
+
+struct StKey {
+    int pos;
+    std::uint64_t items;
+    std::uint64_t opened;
+    bool operator==(const StKey& o) const { return pos == o.pos && items == o.items && opened == o.opened; }
+};
+struct StKeyHash {
+    std::size_t operator()(const StKey& k) const {
+        std::uint64_t h = std::uint64_t(k.pos) * 0x9E3779B97F4A7C15ULL;
+        h ^= k.items + 0x7F4A7C159E3779B9ULL + (h << 6) + (h >> 2);
+        h ^= k.opened * 0xC2B2AE3D27D4EB4FULL + (h << 6) + (h >> 2);
+        return std::size_t(h);
+    }
+};
+
+struct Prepared {
+    const ProgressGraph* g = nullptr;
+    MovementModel base;
+    std::vector<ProgressAbility> abilities;
+    std::vector<int> itemAbility;             // per item: ability index or -1
+    std::vector<std::uint64_t> roomItems;     // per room: mask of the items lying there
+    std::vector<std::uint64_t> abilityItems;  // per ability: mask of the items that give it
+    std::vector<KeyInfo> keys;
+    std::vector<int> edgeKey;      // per edge: index in keys or -1
+    std::vector<int> edgeAbility;  // per edge: ability index or -1
+    std::vector<int> edgeSpend;    // per edge: bit in `opened` or -1
+    std::vector<std::vector<Arc>> adj;
+    std::map<std::uint32_t, MovementReach> reachCache;
+
+    MovementReach reach_for(std::uint32_t abil) {
+        auto f = reachCache.find(abil);
+        if (f != reachCache.end()) return f->second;
+        std::vector<ProgressAbility> held;
+        for (std::size_t i = 0; i < abilities.size(); ++i)
+            if ((abil >> i) & 1u) held.push_back(abilities[i]);
+        MovementReach r;
+        auto m = apply_abilities(base, held);
+        if (m.ok()) {
+            auto rr = movement_reach(m.value());
+            if (rr.ok()) r = rr.value();
+        }
+        reachCache[abil] = r;
+        return r;
+    }
+
+    std::uint32_t abil_of(std::uint64_t items) const {
+        std::uint32_t a = 0;
+        for (std::size_t i = 0; i < abilityItems.size(); ++i)
+            if (items & abilityItems[i]) a |= 1u << i;
+        return a;
+    }
+};
+
+Result<Prepared> prepare(const ProgressGraph& g, const MovementModel& model,
+                         std::span<const ProgressAbility> abilities) {
+    if (auto r = validate_movement(model); !r.ok()) return r.error();
+    if (auto r = validate_progress_graph(g, abilities); !r.ok()) return r.error();
+    Prepared P;
+    P.g = &g;
+    P.base = model;
+    P.abilities.assign(abilities.begin(), abilities.end());
+    auto ability_index = [&](const std::string& n) {
+        for (std::size_t i = 0; i < P.abilities.size(); ++i)
+            if (P.abilities[i].name == n) return int(i);
+        return -1;
+    };
+    std::map<int, int> keyIndex;
+    for (const ProgressItem& it : g.items)
+        if (it.kind == ItemKind::Key && !keyIndex.count(it.key)) {
+            keyIndex[it.key] = int(P.keys.size());
+            KeyInfo k;
+            k.id = it.key;
+            k.consumable = it.consumable;
+            P.keys.push_back(k);
+        }
+    // keys locked on edges but with no item: still need an entry (they can never be opened)
+    for (const ProgressEdge& e : g.edges)
+        if (e.lock.kind == LockKind::Key && !keyIndex.count(e.lock.key)) {
+            keyIndex[e.lock.key] = int(P.keys.size());
+            KeyInfo k;
+            k.id = e.lock.key;
+            P.keys.push_back(k);
+        }
+    P.roomItems.assign(g.rooms.size(), 0);
+    P.abilityItems.assign(P.abilities.size(), 0);
+    P.itemAbility.assign(g.items.size(), -1);
+    for (std::size_t i = 0; i < g.items.size(); ++i) {
+        const ProgressItem& it = g.items[i];
+        std::uint64_t bit = std::uint64_t(1) << i;
+        P.roomItems[std::size_t(it.room)] |= bit;
+        if (it.kind == ItemKind::Ability) {
+            int a = ability_index(it.ability);
+            P.itemAbility[i] = a;
+            P.abilityItems[std::size_t(a)] |= bit;
+        } else {
+            P.keys[std::size_t(keyIndex[it.key])].itemMask |= bit;
+        }
+    }
+    P.edgeKey.assign(g.edges.size(), -1);
+    P.edgeAbility.assign(g.edges.size(), -1);
+    P.edgeSpend.assign(g.edges.size(), -1);
+    P.adj.assign(g.rooms.size(), {});
+    int spendBit = 0;
+    for (std::size_t i = 0; i < g.edges.size(); ++i) {
+        const ProgressEdge& e = g.edges[i];
+        if (e.lock.kind == LockKind::Key) {
+            int ki = keyIndex[e.lock.key];
+            P.edgeKey[i] = ki;
+            ++P.keys[std::size_t(ki)].doors;
+            if (P.keys[std::size_t(ki)].consumable) {
+                P.edgeSpend[i] = spendBit;
+                P.keys[std::size_t(ki)].spendMask |= std::uint64_t(1) << spendBit;
+                ++spendBit;
+            }
+        } else if (e.lock.kind == LockKind::Ability) {
+            P.edgeAbility[i] = ability_index(e.lock.ability);
+        }
+        P.adj[std::size_t(e.roomA)].push_back({int(i), e.roomB, true});
+        if (!e.oneWay) P.adj[std::size_t(e.roomB)].push_back({int(i), e.roomA, false});
+    }
+    return P;
+}
+
+// The state after taking `a` from `s`, or false when the movement or the lock stops the player.
+bool take_arc(Prepared& P, const St& s, const Arc& a, St& out) {
+    const ProgressEdge& e = P.g->edges[std::size_t(a.edge)];
+    MovementReach r = P.reach_for(s.abil);
+    int needH = a.forward ? e.needJumpHeight : e.needJumpHeightBack;
+    if (needH > r.jumpHeight || e.needGap > r.gap) return false;
+    out = s;
+    out.pos = a.to;
+    out.parent = -1;
+    out.via = a.edge * 2 + (a.forward ? 0 : 1);
+    if (e.lock.kind == LockKind::Ability) {
+        if (!((s.abil >> P.edgeAbility[std::size_t(a.edge)]) & 1u)) return false;
+    } else if (e.lock.kind == LockKind::Key) {
+        const KeyInfo& k = P.keys[std::size_t(P.edgeKey[std::size_t(a.edge)])];
+        if (!k.consumable) {
+            if (!(s.items & k.itemMask)) return false;
+        } else {
+            int bit = P.edgeSpend[std::size_t(a.edge)];
+            if (!((s.opened >> bit) & 1u)) {
+                int avail = std::popcount(s.items & k.itemMask) - std::popcount(s.opened & k.spendMask);
+                if (avail <= 0) return false;
+                out.opened |= std::uint64_t(1) << bit;
+            }
+        }
+    }
+    std::uint64_t add = P.roomItems[std::size_t(a.to)] & ~out.items;
+    if (add) {
+        out.items |= add;
+        out.abil = P.abil_of(out.items);
+    }
+    return true;
+}
+
+// Why can't a player in `from` take edge `e` towards `to` with everything lying in the rooms the search visited?
+// Returns the text and a hint, or an empty text when no single requirement explains it.
+std::pair<std::string, std::string> explain_block(Prepared& P, int e, bool forward, const std::vector<char>& visited,
+                                                  std::uint64_t anyItems, std::uint32_t anyAbil) {
+    const ProgressGraph& g = *P.g;
+    const ProgressEdge& ed = g.edges[std::size_t(e)];
+    MovementReach r = P.reach_for(anyAbil);
+    int needH = forward ? ed.needJumpHeight : ed.needJumpHeightBack;
+    int from = forward ? ed.roomA : ed.roomB;
+    if (needH > r.jumpHeight)
+        return {"it climbs " + str(needH) + " cells but the best jump reachable before it is " + str(r.jumpHeight) +
+                    " cells",
+                "Put an ability that raises the jump (a double jump) in a room the player reaches before " +
+                    room_name(g, from) + ", or lower the ledge to " + str(r.jumpHeight) + " cells or less."};
+    if (ed.needGap > r.gap)
+        return {"it crosses a gap of " + str(ed.needGap) + " cells but the widest gap reachable before it is " +
+                    str(r.gap) + " cells",
+                "Put an ability that lengthens the jump (a dash) in a room the player reaches before it, or narrow the "
+                "gap to " +
+                    str(r.gap) + " cells or less."};
+    auto where = [&](const std::vector<int>& items) {
+        std::string s;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i) s += ", ";
+            s += room_name(g, g.items[std::size_t(items[i])].room);
+        }
+        return s;
+    };
+    if (ed.lock.kind == LockKind::Key) {
+        const KeyInfo& k = P.keys[std::size_t(P.edgeKey[std::size_t(e)])];
+        std::vector<int> items = bits_of(k.itemMask);
+        if (items.empty())
+            return {"it needs key " + str(k.id) + " and no room holds that key",
+                    "Add an item of key " + str(k.id) + " in a room the player reaches before this door."};
+        bool inVisited = false;
+        for (int i : items) inVisited = inVisited || visited[std::size_t(g.items[std::size_t(i)].room)];
+        if (inVisited && k.consumable)
+            return {"it needs key " + str(k.id) + ", which is used up: " + str(k.doors) + " doors need it and " +
+                        str(int(items.size())) + " key(s) exist",
+                    "Add keys of id " + str(k.id) +
+                        ", give the doors different key ids, or make the key not consumable."};
+        return {"it needs key " + str(k.id) + ", which lies in " + where(items) +
+                    ", a place the player cannot reach without passing a locked door first",
+                "Move key " + str(k.id) +
+                    " to a room the player reaches before this door (a key behind its own door cannot be fetched)."};
+    }
+    if (ed.lock.kind == LockKind::Ability) {
+        int ai = P.edgeAbility[std::size_t(e)];
+        std::vector<int> items = bits_of(P.abilityItems[std::size_t(ai)]);
+        if (items.empty())
+            return {"it needs the ability '" + ed.lock.ability + "' and no room holds it",
+                    "Put the ability '" + ed.lock.ability + "' in a room the player reaches before this door."};
+        (void)anyItems;
+        return {"it needs the ability '" + ed.lock.ability + "', which lies in " + where(items) +
+                    ", a place the player cannot reach without passing this or another blocked door",
+                "Move the ability '" + ed.lock.ability + "' to a room the player reaches before this door."};
+    }
+    return {};
+}
+
+}  // namespace
+
+Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementModel& model,
+                                         std::span<const ProgressAbility> abilities, const ProveOptions& options) {
+    if (options.maxStates < 1 || options.maxStates > kMaxProveStates)
+        return Error{
+            "prove options /maxStates: " + std::to_string(options.maxStates) + " is not in 1 to " +
+                std::to_string(kMaxProveStates),
+            "The search needs about 100 bytes per state: raise it only for a big level, or prove the level in areas."};
+    auto prep = prepare(g, model, abilities);
+    if (!prep.ok()) return prep.error();
+    Prepared& P = prep.value();
+
+    ProgressReport rep;
+    std::vector<St> states;
+    std::unordered_map<StKey, int, StKeyHash> index;
+    std::vector<std::pair<int, int>> trans;
+    const std::int64_t maxTrans = options.maxStates * 8;
+    bool capHit = false;
+    states.reserve(std::size_t(std::min<std::int64_t>(options.maxStates, 4096)));
+
+    St s0;
+    s0.pos = g.start;
+    s0.items = P.roomItems[std::size_t(g.start)];
+    s0.abil = P.abil_of(s0.items);
+    states.push_back(s0);
+    index[{s0.pos, s0.items, s0.opened}] = 0;
+    int firstGoal = g.start == g.goal ? 0 : -1;
+
+    for (std::size_t i = 0; i < states.size() && !capHit; ++i) {
+        if (states[i].pos == g.goal) continue;  // reaching the goal ends the level
+        for (const Arc& a : P.adj[std::size_t(states[i].pos)]) {
+            St next;
+            if (!take_arc(P, states[i], a, next)) continue;
+            StKey key{next.pos, next.items, next.opened};
+            auto f = index.find(key);
+            int ni;
+            if (f != index.end()) {
+                ni = f->second;
+            } else {
+                if (std::int64_t(states.size()) >= options.maxStates) {
+                    capHit = true;
+                    break;
+                }
+                next.parent = int(i);
+                ni = int(states.size());
+                states.push_back(next);
+                index.emplace(key, ni);
+                if (next.pos == g.goal && firstGoal < 0) firstGoal = ni;
+            }
+            if (std::int64_t(trans.size()) >= maxTrans) {
+                capHit = true;
+                break;
+            }
+            trans.emplace_back(int(i), ni);
+        }
+    }
+    rep.statesExplored = std::int64_t(states.size());
+    rep.exhaustive = !capHit;
+    if (capHit) rep.notProven = "/maxStates";
+
+    const int nStates = int(states.size());
+    std::vector<char> visited(g.rooms.size(), 0);
+    std::uint64_t anyItems = 0;
+    std::uint32_t anyAbil = 0;
+    for (const St& s : states) {
+        visited[std::size_t(s.pos)] = 1;
+        anyItems |= s.items;
+        anyAbil |= s.abil;
+    }
+
+    auto chain = [&](int si) {
+        std::vector<int> out;
+        for (int c = si; c >= 0; c = states[std::size_t(c)].parent) out.push_back(c);
+        std::reverse(out.begin(), out.end());
+        return out;
+    };
+
+    // the route
+    std::set<int> onRoute;
+    if (firstGoal >= 0) {
+        rep.solvable = true;
+        std::vector<int> ch = chain(firstGoal);
+        std::uint64_t prevItems = 0;
+        std::set<int> seen;
+        for (std::size_t k = 0; k < ch.size(); ++k) {
+            const St& s = states[std::size_t(ch[k])];
+            rep.route.push_back(s.pos);
+            if (seen.insert(s.pos).second) rep.criticalPath.push_back(s.pos);
+            for (int item : bits_of(s.items & ~prevItems)) rep.pickups.push_back({item, s.pos, int(k)});
+            prevItems = s.items;
+        }
+        onRoute = seen;
+        rep.backtracking = int(rep.route.size()) - int(rep.criticalPath.size());
+    }
+
+    // optional rooms and areas, unreachable rooms
+    for (int r = 0; r < int(g.rooms.size()); ++r) {
+        if (g.rooms[std::size_t(r)].junction) continue;
+        if (visited[std::size_t(r)] && !onRoute.count(r)) rep.optionalRooms.push_back(r);
+        if (!visited[std::size_t(r)] && rep.exhaustive) rep.unreachable.push_back(r);
+    }
+    if (rep.solvable) {
+        std::set<int> opt(rep.optionalRooms.begin(), rep.optionalRooms.end());
+        std::set<int> done;
+        for (int r : rep.optionalRooms) {
+            if (done.count(r)) continue;
+            std::vector<int> area, stack{r};
+            done.insert(r);
+            while (!stack.empty()) {
+                int c = stack.back();
+                stack.pop_back();
+                area.push_back(c);
+                for (const ProgressEdge& e : g.edges) {
+                    int o = e.roomA == c ? e.roomB : (e.roomB == c ? e.roomA : -1);
+                    if (o >= 0 && opt.count(o) && done.insert(o).second) stack.push_back(o);
+                }
+            }
+            std::sort(area.begin(), area.end());
+            rep.optionalAreas.push_back(area);
+        }
+        for (std::size_t i = 0; i < g.items.size(); ++i)
+            if (opt.count(g.items[i].room)) rep.optionalItems.push_back(int(i));
+    }
+
+    if (capHit) {
+        ProgressProblem p;
+        p.kind = "not_proven";
+        p.message =
+            "the search stopped after " + std::to_string(options.maxStates) + " states (limit " + rep.notProven +
+            "): " +
+            std::string(rep.solvable
+                            ? "a route to the goal was found, but softlocks and unreachable rooms are NOT proven absent"
+                            : "no route to the goal was found yet, so the level is NOT proven solvable");
+        p.hint = "Raise maxStates (at most " + std::to_string(kMaxProveStates) +
+                 "), or reduce the optional items and one-way passages, or prove the level in areas.";
+        rep.problems.push_back(p);
+    }
+
+    // the goal cannot be reached: say what blocks it
+    if (!rep.solvable && rep.exhaustive) {
+        for (int e = 0; e < int(g.edges.size()); ++e) {
+            const ProgressEdge& ed = g.edges[std::size_t(e)];
+            for (int dir = 0; dir < 2; ++dir) {
+                bool forward = dir == 0;
+                if (!forward && ed.oneWay) continue;
+                int from = forward ? ed.roomA : ed.roomB, to = forward ? ed.roomB : ed.roomA;
+                if (!visited[std::size_t(from)] || visited[std::size_t(to)]) continue;
+                auto why = explain_block(P, e, forward, visited, anyItems, anyAbil);
+                if (why.first.empty()) continue;
+                ProgressProblem p;
+                p.kind = "blocked_door";
+                p.room = to;
+                p.edge = e;
+                p.message = "the goal cannot be reached: " + door_name(g, e) + " is the way from " +
+                            room_name(g, from) + " to " + room_name(g, to) + " and " + why.first;
+                p.hint = why.second;
+                rep.problems.push_back(p);
+            }
+        }
+        if (rep.problems.empty()) {
+            ProgressProblem p;
+            p.kind = "blocked_door";
+            p.room = g.goal;
+            p.message = "the goal " + room_name(g, g.goal) + " cannot be reached from " + room_name(g, g.start);
+            p.hint = "Join the goal to the rest of the level with an edge that leads towards it (check the direction "
+                     "of one-way edges).";
+            rep.problems.push_back(p);
+        }
+    }
+
+    // traps: states from which the goal cannot be reached
+    if (rep.solvable && rep.exhaustive) {
+        std::vector<std::vector<int>> fwd(std::size_t(nStates), std::vector<int>{}),
+            rev(std::size_t(nStates), std::vector<int>{});
+        for (auto [a, b] : trans) {
+            fwd[std::size_t(a)].push_back(b);
+            rev[std::size_t(b)].push_back(a);
+        }
+        std::vector<char> good(std::size_t(nStates), 0);
+        std::vector<int> queue;
+        for (int i = 0; i < nStates; ++i)
+            if (states[std::size_t(i)].pos == g.goal) {
+                good[std::size_t(i)] = 1;
+                queue.push_back(i);
+            }
+        for (std::size_t q = 0; q < queue.size(); ++q)
+            for (int p : rev[std::size_t(queue[q])])
+                if (!good[std::size_t(p)]) {
+                    good[std::size_t(p)] = 1;
+                    queue.push_back(p);
+                }
+        std::size_t trapCount = 0;
+        for (int i = 1; i < nStates; ++i) {
+            const St& b = states[std::size_t(i)];
+            if (good[std::size_t(i)] || !good[std::size_t(b.parent)]) continue;  // only the first bad state of a route
+            ++trapCount;
+            if (rep.traps.size() >= kMaxReportedTraps) continue;
+            const St& pa = states[std::size_t(b.parent)];
+            ProgressTrap t;
+            t.room = b.pos;
+            t.fromRoom = pa.pos;
+            t.edge = b.via / 2;
+            t.heldItems = bits_of(b.items);
+            for (std::size_t e = 0; e < g.edges.size(); ++e)
+                if (P.edgeSpend[e] >= 0 && ((b.opened >> P.edgeSpend[e]) & 1u)) t.spentDoors.push_back(int(e));
+            std::set<int> bad{i};
+            std::vector<int> stack{i};
+            std::set<int> trapped;
+            while (!stack.empty()) {
+                int c = stack.back();
+                stack.pop_back();
+                trapped.insert(states[std::size_t(c)].pos);
+                for (int nx : fwd[std::size_t(c)])
+                    if (bad.insert(nx).second) stack.push_back(nx);
+            }
+            t.trappedRooms.assign(trapped.begin(), trapped.end());
+            for (int c : chain(i)) t.routeToTrap.push_back(states[std::size_t(c)].pos);
+            const ProgressEdge& ed = g.edges[std::size_t(t.edge)];
+            bool forward = (b.via % 2) == 0;
+            std::string held = t.heldItems.empty() ? "nothing" : "";
+            for (std::size_t k = 0; k < t.heldItems.size(); ++k)
+                held += (k ? ", " : "") + item_name(g.items[std::size_t(t.heldItems[k])]);
+            std::string where = "after " + join_rooms(g, t.routeToTrap) + " holding " + held + ", ";
+            if (b.opened != pa.opened) {
+                int key = g.edges[std::size_t(t.edge)].lock.key;
+                const KeyInfo& k = P.keys[std::size_t(P.edgeKey[std::size_t(t.edge)])];
+                t.message = "softlock: " + where + "opening " + door_name(g, t.edge) + " uses up key " + str(key) +
+                            " and the goal can never be reached again";
+                t.hint = "Key " + str(key) + " opens one door and is used up, but " + str(k.doors) +
+                         " doors need it and " + str(std::popcount(k.itemMask)) + " key(s) exist. Add keys of id " +
+                         str(key) + ", give each door its own key id, or make the key not consumable.";
+            } else if (ed.oneWay) {
+                t.message = "softlock: " + where + "the one-way passage " + door_name(g, t.edge) + " drops into " +
+                            room_name(g, t.room) + " and nothing there leads back to the goal";
+                t.hint = "Make the passage two-way, or add an edge from " + room_name(g, t.room) +
+                         " (or the rooms it leads to) back to a room that reaches the goal.";
+            } else if ((forward ? ed.needJumpHeightBack : ed.needJumpHeight) > 0) {
+                t.message = "softlock: " + where + "going down " + door_name(g, t.edge) + " into " +
+                            room_name(g, t.room) + " cannot be undone: climbing back needs a jump of " +
+                            str(forward ? ed.needJumpHeightBack : ed.needJumpHeight) +
+                            " cells and the goal is out of reach from there";
+                t.hint = "Put the ability that raises the jump in a room the player reaches before the drop, or give " +
+                         room_name(g, t.room) + " another way out.";
+            } else {
+                t.message = "softlock: " + where + "entering " + room_name(g, t.room) + " through " +
+                            door_name(g, t.edge) + " leaves no way to the goal with what the player holds there";
+                t.hint = "Add a way out of " + room_name(g, t.room) +
+                         " or put what it needs in a room reachable from there.";
+            }
+            ProgressProblem p;
+            p.kind = "trap";
+            p.room = t.room;
+            p.edge = t.edge;
+            p.message = t.message;
+            p.hint = t.hint;
+            rep.problems.push_back(p);
+            rep.traps.push_back(std::move(t));
+        }
+        if (trapCount > rep.traps.size()) {
+            ProgressProblem p;
+            p.kind = "trap";
+            p.message = std::to_string(trapCount - rep.traps.size()) +
+                        " more points of no return are not listed (the first " + std::to_string(kMaxReportedTraps) +
+                        " are)";
+            p.hint = "Fix the ones listed and prove again.";
+            rep.problems.push_back(p);
+        }
+    }
+
+    for (int r : rep.unreachable) {
+        ProgressProblem p;
+        p.kind = "unreachable_room";
+        p.room = r;
+        p.message = room_name(g, r) + " can never be entered";
+        p.hint = "Join it to a room the player can reach with an edge that leads into it (a one-way edge only goes "
+                 "from roomA to roomB), or remove it.";
+        rep.problems.push_back(p);
+    }
+    return rep;
+}
+
+// ==================================================================================================== the graph of a layout
+
+LayoutGraph layout_room_graph(const LevelLayout& L) {
+    LayoutGraph out;
+    ProgressGraph& g = out.graph;
+    const std::size_t total = std::size_t(L.width) * std::size_t(L.height);
+    std::vector<int> roomOf(total, -1);
+    for (const LevelRoom& r : L.rooms) {
+        g.rooms.push_back({r.id, "", r.x, r.y, r.w, r.h, false});
+        for (int y = std::max(0, r.y); y < std::min(L.height, r.y + r.h); ++y)
+            for (int x = std::max(0, r.x); x < std::min(L.width, r.x + r.w); ++x)
+                roomOf[std::size_t(y) * std::size_t(L.width) + std::size_t(x)] = r.id;
+    }
+    std::vector<int> comp(total, -1);
+    auto idx = [&](int x, int y) { return std::size_t(y) * std::size_t(L.width) + std::size_t(x); };
+    for (int y = 0; y < L.height; ++y)
+        for (int x = 0; x < L.width; ++x) {
+            std::size_t start = idx(x, y);
+            if (!is_walkable(L.cells[start]) || roomOf[start] >= 0 || comp[start] >= 0) continue;
+            std::map<int, std::vector<int>> touching;  // room -> cells of this corridor next to it
+            std::vector<std::size_t> stack{start};
+            std::vector<std::size_t> cells;
+            comp[start] = 1;
+            while (!stack.empty()) {
+                std::size_t c = stack.back();
+                stack.pop_back();
+                cells.push_back(c);
+                int cx = int(c % std::size_t(L.width)), cy = int(c / std::size_t(L.width));
+                static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+                for (int d = 0; d < 4; ++d) {
+                    int nx = cx + dx[d], ny = cy + dy[d];
+                    if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+                    std::size_t n = idx(nx, ny);
+                    if (!is_walkable(L.cells[n])) continue;
+                    if (roomOf[n] >= 0) {
+                        auto& v = touching[roomOf[n]];
+                        if (v.empty() || v.back() != int(c)) v.push_back(int(c));
+                    } else if (comp[n] < 0) {
+                        comp[n] = 1;
+                        stack.push_back(n);
+                    }
+                }
+            }
+            if (touching.size() < 2) continue;  // a stub: it joins nothing
+            if (touching.size() == 2) {
+                auto it = touching.begin();
+                ProgressEdge e;
+                e.roomA = it->first;
+                e.roomB = std::next(it)->first;
+                g.edges.push_back(e);
+                std::vector<int> cut;
+                std::sort(cells.begin(), cells.end());
+                for (std::size_t c : cells) cut.push_back(int(c));
+                out.edgeCells.push_back(std::move(cut));
+            } else {
+                int jn = int(g.rooms.size());
+                ProgressRoom j;
+                j.id = jn;
+                j.junction = true;
+                j.x = int(cells.front() % std::size_t(L.width));
+                j.y = int(cells.front() / std::size_t(L.width));
+                g.rooms.push_back(j);
+                for (auto& [room, cutCells] : touching) {
+                    ProgressEdge e;
+                    e.roomA = room;
+                    e.roomB = jn;
+                    g.edges.push_back(e);
+                    std::sort(cutCells.begin(), cutCells.end());
+                    cutCells.erase(std::unique(cutCells.begin(), cutCells.end()), cutCells.end());
+                    out.edgeCells.push_back(cutCells);
+                }
+            }
+        }
+    g.start = 0;
+    g.goal = g.rooms.empty() ? 0 : int(g.rooms.size()) - 1;
+    return out;
+}
+
+// ==================================================================================================== the generator
+
+Result<void> validate_progression_options(const ProgressionOptions& o) {
+    auto bad = [](const std::string& ptr, const std::string& what, const std::string& hint) -> Result<void> {
+        return Error{"progression options " + ptr + ": " + what, hint};
+    };
+    if (o.minRooms < 2 || o.minRooms > kMaxProgressRooms)
+        return bad("/minRooms", str(o.minRooms) + " is not in 2 to " + str(kMaxProgressRooms),
+                   "A level needs at least a start room and a goal room.");
+    if (o.maxRooms < o.minRooms || o.maxRooms > kMaxProgressRooms)
+        return bad("/maxRooms",
+                   str(o.maxRooms) + " is not in minRooms (" + str(o.minRooms) + ") to " + str(kMaxProgressRooms),
+                   "Use the same number as minRooms for an exact count.");
+    if (o.keys < 0 || o.keys > kMaxProgressionGates)
+        return bad("/keys", str(o.keys) + " is not in 0 to " + str(kMaxProgressionGates),
+                   "Each key locks one door of the main path.");
+    if (std::size_t(o.keys) + o.abilities.size() > std::size_t(kMaxProgressionGates))
+        return bad("/abilities",
+                   "keys + abilities is " + std::to_string(std::size_t(o.keys) + o.abilities.size()) + " but at most " +
+                       str(kMaxProgressionGates) + " gates are allowed",
+                   "Use fewer gates.");
+    if (!(o.sideBranchChance >= 0.0 && o.sideBranchChance <= 1.0))
+        return bad("/sideBranchChance", num(o.sideBranchChance) + " is not in 0 to 1",
+                   "0 puts every item on the main path, 1 puts it in a side room whenever there is one.");
+    if (o.maxAttempts < 1 || o.maxAttempts > 256)
+        return bad("/maxAttempts", str(o.maxAttempts) + " is not in 1 to 256",
+                   "Each attempt generates a layout and proves it.");
+    if (auto r = validate_movement(o.movement); !r.ok())
+        return Error{"progression options /movement: " + r.error().message, r.error().hint};
+    if (auto r = validate_abilities(o.abilities); !r.ok()) return r;
+    if (o.prove.maxStates < 1 || o.prove.maxStates > kMaxProveStates)
+        return bad("/prove/maxStates",
+                   std::to_string(o.prove.maxStates) + " is not in 1 to " + std::to_string(kMaxProveStates),
+                   "Use the default unless a proof reports it hit the cap.");
+    // an ability that changes nothing alone cannot gate anything
+    MovementReach base = movement_reach(o.movement).value();
+    for (std::size_t i = 0; i < o.abilities.size(); ++i) {
+        const ProgressAbility& a = o.abilities[i];
+        if (a.opensLocks) continue;
+        auto m = apply_abilities(o.movement, std::span<const ProgressAbility>(&a, 1));
+        MovementReach r = movement_reach(m.value()).value();
+        if (r.jumpHeight <= base.jumpHeight && r.gap <= base.gap)
+            return bad("/abilities/" + std::to_string(i),
+                       "'" + a.name + "' does not raise the reach: with it the player still jumps " +
+                           str(r.jumpHeight) + " cells high and " + str(r.gap) + " cells far (without it " +
+                           str(base.jumpHeight) + " and " + str(base.gap) + ")",
+                       "Give it addAirJumps, a dashDistance of at least one tile or a stronger jumpSpeed, or set "
+                       "opensLocks to use it as a lock like bombs.");
+    }
+    return validate_level_options(LevelOptions{LevelMethod::Rooms, o.layout, {}, {}, {}}, o.width, o.height);
+}
+
+namespace {
+
+using Adj = std::vector<std::vector<std::pair<int, int>>>;  // per room: (other room, edge)
+
+// BFS from `from`, never crossing the edges marked in `skip`; dist -1 = not reached, parent edge per room.
+void bfs(const Adj& adj, int from, const std::vector<char>& skip, std::vector<int>& dist,
+         std::vector<int>* parentEdge = nullptr) {
+    dist.assign(adj.size(), -1);
+    if (parentEdge) parentEdge->assign(adj.size(), -1);
+    std::vector<int> q{from};
+    dist[std::size_t(from)] = 0;
+    for (std::size_t i = 0; i < q.size(); ++i)
+        for (auto [to, e] : adj[std::size_t(q[i])]) {
+            if (skip[std::size_t(e)] || dist[std::size_t(to)] >= 0) continue;
+            dist[std::size_t(to)] = dist[std::size_t(q[i])] + 1;
+            if (parentEdge) (*parentEdge)[std::size_t(to)] = e;
+            q.push_back(to);
+        }
+}
+
+void shuffle(std::vector<int>& v, Rng& rng) {
+    for (int i = int(v.size()) - 1; i > 0; --i) std::swap(v[std::size_t(i)], v[std::size_t(rng.range_int(0, i))]);
+}
+
+// Flood fill of the layout's walkable cells from `from`, never entering the cells in `blocked`.
+std::vector<char> flood_cells(const LevelLayout& L, std::size_t from, const std::vector<char>& blocked) {
+    std::vector<char> seen(L.cells.size(), 0);
+    std::vector<std::size_t> stack{from};
+    seen[from] = 1;
+    while (!stack.empty()) {
+        std::size_t c = stack.back();
+        stack.pop_back();
+        int cx = int(c % std::size_t(L.width)), cy = int(c / std::size_t(L.width));
+        static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; ++d) {
+            int nx = cx + dx[d], ny = cy + dy[d];
+            if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+            std::size_t n = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
+            if (seen[n] || blocked[n] || !is_walkable(L.cells[n])) continue;
+            seen[n] = 1;
+            stack.push_back(n);
+        }
+    }
+    return seen;
+}
+
+std::size_t room_cell(const LevelLayout& L, int room) {
+    const LevelRoom& r = L.rooms[std::size_t(room)];
+    return std::size_t(r.y) * std::size_t(L.width) + std::size_t(r.x);
+}
+
+struct AttemptStats {
+    int layoutsTooFew = 0;
+    int layoutsTooMany = 0;
+    int minSeen = 1 << 30;
+    int maxSeen = 0;
+    int notEnoughDoors = 0;
+    int bestDoors = 0;
+    int rejected = 0;
+    std::string firstRejection;
+};
+
+}  // namespace
+
+Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, std::uint64_t seed) {
+    if (auto r = validate_progression_options(o); !r.ok()) return r.error();
+    const int gates = o.keys + int(o.abilities.size());
+    AttemptStats st;
+    LevelOptions lo;
+    lo.method = LevelMethod::Rooms;
+    lo.rooms = o.layout;
+
+    for (int attempt = 0; attempt < o.maxAttempts; ++attempt) {
+        std::uint64_t aseed = wfc::derive_attempt_seed(seed, attempt);
+        auto lay = generate_level(lo, o.width, o.height, aseed);
+        if (!lay.ok()) return lay.error();
+        LevelLayout layout = std::move(lay.value());
+        int nRooms = int(layout.rooms.size());
+        st.minSeen = std::min(st.minSeen, nRooms);
+        st.maxSeen = std::max(st.maxSeen, nRooms);
+        if (nRooms < o.minRooms) {
+            ++st.layoutsTooFew;
+            continue;
+        }
+        if (nRooms > o.maxRooms) {
+            ++st.layoutsTooMany;
+            continue;
+        }
+
+        LayoutGraph lg = layout_room_graph(layout);
+        ProgressGraph& graph = lg.graph;
+        if (graph.rooms.size() > std::size_t(kMaxProgressRooms) || graph.edges.size() > std::size_t(kMaxProgressEdges))
+            continue;
+        const int nNodes = int(graph.rooms.size());
+        Adj adj(std::size_t(nNodes), std::vector<std::pair<int, int>>{});
+        for (std::size_t e = 0; e < graph.edges.size(); ++e) {
+            adj[std::size_t(graph.edges[e].roomA)].push_back({graph.edges[e].roomB, int(e)});
+            adj[std::size_t(graph.edges[e].roomB)].push_back({graph.edges[e].roomA, int(e)});
+        }
+        Rng rng(wfc::derive_attempt_seed(aseed, 0x6B31));
+        std::vector<char> none(graph.edges.size(), 0);
+        std::vector<int> dist;
+        bfs(adj, 0, none, dist);
+        bool connected = true;
+        for (int r = 0; r < nRooms; ++r) connected = connected && dist[std::size_t(r)] >= 0;
+        if (!connected) continue;
+        auto farthest = [&](const std::vector<int>& d) {
+            int best = 0;
+            for (int r = 0; r < nRooms; ++r)
+                if (d[std::size_t(r)] > d[std::size_t(best)]) best = r;
+            return best;
+        };
+        int u = farthest(dist);
+        bfs(adj, u, none, dist);
+        int v = farthest(dist);
+        if (rng.next_u32() & 1u) std::swap(u, v);
+        graph.start = u;
+        graph.goal = v;
+
+        // the main path
+        std::vector<int> parentEdge;
+        bfs(adj, graph.start, none, dist, &parentEdge);
+        std::vector<int> pathEdges, mainPath{graph.goal};
+        for (int c = graph.goal; c != graph.start;) {
+            int e = parentEdge[std::size_t(c)];
+            pathEdges.push_back(e);
+            c = graph.edges[std::size_t(e)].roomA == c ? graph.edges[std::size_t(e)].roomB
+                                                       : graph.edges[std::size_t(e)].roomA;
+            mainPath.push_back(c);
+        }
+        std::reverse(pathEdges.begin(), pathEdges.end());
+        std::reverse(mainPath.begin(), mainPath.end());
+        std::vector<char> onPath(std::size_t(nNodes), 0);
+        for (int r : mainPath) onPath[std::size_t(r)] = 1;
+
+        // the edges of the path that no other route goes around (a lock on them really separates the start from the goal)
+        std::vector<int> candidates;
+        for (std::size_t k = 0; k < pathEdges.size(); ++k) {
+            std::vector<char> skip(graph.edges.size(), 0);
+            skip[std::size_t(pathEdges[k])] = 1;
+            std::vector<int> d2;
+            bfs(adj, graph.start, skip, d2);
+            if (d2[std::size_t(graph.goal)] < 0) candidates.push_back(int(k));
+        }
+        if (int(candidates.size()) < gates) {
+            ++st.notEnoughDoors;
+            st.bestDoors = std::max(st.bestDoors, int(candidates.size()));
+            continue;
+        }
+        shuffle(candidates, rng);
+        candidates.resize(std::size_t(gates));
+        std::sort(candidates.begin(), candidates.end());
+
+        // what each gate is: a key or an ability, in random order
+        std::vector<int> kinds;  // -1 = key, else the ability index
+        for (int k = 0; k < o.keys; ++k) kinds.push_back(-1);
+        for (std::size_t a = 0; a < o.abilities.size(); ++a) kinds.push_back(int(a));
+        shuffle(kinds, rng);
+
+        std::vector<char> skip(graph.edges.size(), 0);
+        std::vector<int> gateEdge;
+        for (int k : candidates) {
+            gateEdge.push_back(pathEdges[std::size_t(k)]);
+            skip[std::size_t(pathEdges[std::size_t(k)])] = 1;
+        }
+        std::vector<ProgressAbility> earlier;
+        std::vector<ProgressGate> gateList;
+        int nextKey = 1;
+        bool failed = false;
+        for (int i = 0; i < gates && !failed; ++i) {
+            std::vector<int> d;
+            bfs(adj, graph.start, skip, d);
+            std::vector<int> offPath, anyRoom;
+            for (int r = 0; r < nRooms; ++r) {
+                if (d[std::size_t(r)] < 0 || graph.rooms[std::size_t(r)].junction) continue;
+                if (r != graph.start) {
+                    anyRoom.push_back(r);
+                    if (!onPath[std::size_t(r)]) offPath.push_back(r);
+                }
+            }
+            if (anyRoom.empty()) anyRoom.push_back(graph.start);
+            bool side =
+                !offPath.empty() && int(rng.next_u32() % 1000u) < int(std::llround(o.sideBranchChance * 1000.0));
+            const std::vector<int>& pick = side ? offPath : anyRoom;
+            int room = pick[std::size_t(rng.range_int(0, int(pick.size()) - 1))];
+            ProgressEdge& edge = graph.edges[std::size_t(gateEdge[std::size_t(i)])];
+            ProgressItem item;
+            item.room = room;
+            if (kinds[std::size_t(i)] < 0) {
+                item.kind = ItemKind::Key;
+                item.key = nextKey++;
+                item.consumable = o.consumableKeys;
+                edge.lock.kind = LockKind::Key;
+                edge.lock.key = item.key;
+                edge.tag = "door of key " + str(item.key);
+            } else {
+                const ProgressAbility& ab = o.abilities[std::size_t(kinds[std::size_t(i)])];
+                item.kind = ItemKind::Ability;
+                item.ability = ab.name;
+                if (ab.opensLocks) {
+                    edge.lock.kind = LockKind::Ability;
+                    edge.lock.ability = ab.name;
+                    edge.tag = "lock of '" + ab.name + "'";
+                } else {
+                    MovementReach before = movement_reach(apply_abilities(o.movement, earlier).value()).value();
+                    std::vector<ProgressAbility> with = earlier;
+                    with.push_back(ab);
+                    MovementReach after = movement_reach(apply_abilities(o.movement, with).value()).value();
+                    bool raisesH = after.jumpHeight > before.jumpHeight, raisesG = after.gap > before.gap;
+                    if (!raisesH && !raisesG) {  // an earlier ability already gives all of it: another order will do
+                        failed = true;
+                        break;
+                    }
+                    bool useHeight = raisesH && (!raisesG || (rng.next_u32() & 1u));
+                    if (useHeight) {
+                        edge.needJumpHeight = edge.needJumpHeightBack = before.jumpHeight + 1;
+                        edge.tag = "ledge of " + str(before.jumpHeight + 1) + " cells";
+                    } else {
+                        edge.needGap = before.gap + 1;
+                        edge.tag = "gap of " + str(before.gap + 1) + " cells";
+                    }
+                }
+                earlier.push_back(ab);
+            }
+            ProgressGate gate;
+            gate.edge = gateEdge[std::size_t(i)];
+            gate.item = int(graph.items.size());
+            gate.order = i;
+            graph.items.push_back(item);
+            gateList.push_back(gate);
+            skip[std::size_t(gateEdge[std::size_t(i)])] = 0;
+        }
+        if (failed) continue;
+
+        // the cells say the same: with the cells of the gates i.. blocked the start room cannot reach the goal room, and the item's room is reachable
+        {
+            bool ok = true;
+            std::vector<char> blocked(layout.cells.size(), 0);
+            for (const ProgressGate& gt : gateList)
+                for (int c : lg.edgeCells[std::size_t(gt.edge)]) blocked[std::size_t(c)] = 1;
+            for (int i = 0; i < gates && ok; ++i) {
+                std::vector<char> seen = flood_cells(layout, room_cell(layout, graph.start), blocked);
+                ok = !seen[room_cell(layout, graph.goal)] &&
+                     seen[room_cell(layout, graph.items[std::size_t(gateList[std::size_t(i)].item)].room)];
+                for (int c : lg.edgeCells[std::size_t(gateList[std::size_t(i)].edge)]) blocked[std::size_t(c)] = 0;
+            }
+            if (!ok) continue;
+        }
+
+        auto report = prove_progression(graph, o.movement, o.abilities, o.prove);
+        if (!report.ok()) return report.error();
+        const ProgressReport& rp = report.value();
+        if (!rp.solvable || !rp.traps.empty() || !rp.exhaustive) {
+            ++st.rejected;
+            if (st.firstRejection.empty() && !rp.problems.empty()) st.firstRejection = rp.problems.front().message;
+            continue;
+        }
+        GeneratedProgression out;
+        out.layout = std::move(layout);
+        out.graph = std::move(graph);
+        out.edgeCells = std::move(lg.edgeCells);
+        out.gates = std::move(gateList);
+        out.mainPath = std::move(mainPath);
+        out.report = rp;
+        out.attempts = attempt + 1;
+        out.attemptSeed = aseed;
+        return out;
+    }
+
+    std::string msg = "progression generator: no level in " + str(o.maxAttempts) + " attempts";
+    std::string hint;
+    if (st.layoutsTooFew + st.layoutsTooMany == o.maxAttempts) {
+        msg += ": the layouts had " + str(st.minSeen) + " to " + str(st.maxSeen) + " rooms, never " + str(o.minRooms) +
+               " to " + str(o.maxRooms);
+        hint = "Change the size (" + str(o.width) + " x " + str(o.height) +
+               ") or the room sizes of the layout, or change minRooms / maxRooms to what the layout gives.";
+    } else if (st.notEnoughDoors > 0 && st.rejected == 0) {
+        msg += ": " + str(gates) + " gates need " + str(gates) +
+               " doors on the main path that no other route goes around, but the layouts had at most " +
+               str(st.bestDoors);
+        hint = "Use fewer keys or abilities, more rooms, or loops = 0 in the layout (loops give routes around a door).";
+    } else {
+        msg += ": the levels were not solvable and trap free" +
+               (st.firstRejection.empty() ? std::string() : " (first reason: " + st.firstRejection + ")");
+        hint = "Raise maxAttempts, use fewer gates or check the movement numbers.";
+    }
+    return Error{msg, hint};
+}
+
+}  // namespace fa::levelgen

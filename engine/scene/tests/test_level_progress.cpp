@@ -1,0 +1,625 @@
+// Keys, locks and abilities (fa/scene/level_progress.h): movement reach, the proof on hand-built graphs and the generator.
+#include <doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "fa/scene/level_progress.h"
+
+using namespace fa;
+using namespace fa::levelgen;
+
+namespace {
+
+ProgressGraph make_graph(int rooms, int start, int goal) {
+    ProgressGraph g;
+    for (int i = 0; i < rooms; ++i) {
+        ProgressRoom r;
+        r.id = i;
+        g.rooms.push_back(r);
+    }
+    g.start = start;
+    g.goal = goal;
+    return g;
+}
+
+int add_edge(ProgressGraph& g, int a, int b) {
+    ProgressEdge e;
+    e.roomA = a;
+    e.roomB = b;
+    g.edges.push_back(e);
+    return int(g.edges.size()) - 1;
+}
+
+void lock_key(ProgressGraph& g, int edge, int key) {
+    g.edges[std::size_t(edge)].lock.kind = LockKind::Key;
+    g.edges[std::size_t(edge)].lock.key = key;
+}
+
+void add_key(ProgressGraph& g, int room, int key, bool consumable = false) {
+    ProgressItem it;
+    it.room = room;
+    it.kind = ItemKind::Key;
+    it.key = key;
+    it.consumable = consumable;
+    g.items.push_back(it);
+}
+
+void add_ability_item(ProgressGraph& g, int room, const std::string& name) {
+    ProgressItem it;
+    it.room = room;
+    it.kind = ItemKind::Ability;
+    it.ability = name;
+    g.items.push_back(it);
+}
+
+// The numbers of the tests: one jump is 5 cells high and 10 cells far.
+MovementModel known_model() {
+    MovementModel m;
+    m.tileSize = 16;
+    m.gravity = 1000;
+    m.runSpeed = 200;
+    m.jumpSpeed = 400;
+    return m;
+}
+
+ProgressReport prove(const ProgressGraph& g, const std::vector<ProgressAbility>& abilities = {},
+                     std::int64_t maxStates = 200000) {
+    ProveOptions po;
+    po.maxStates = maxStates;
+    auto r = prove_progression(g, known_model(), abilities, po);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    return r.value();
+}
+
+bool any_problem(const ProgressReport& r, const std::string& kind, const std::string& text) {
+    for (const ProgressProblem& p : r.problems)
+        if (p.kind == kind && (p.message + " " + p.hint).find(text) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("level_progress: movement reach in whole cells from the game's own numbers") {
+    MovementModel m = known_model();
+    auto r = movement_reach(m);
+    REQUIRE(r.ok());
+    CHECK(r->jumpHeight == 5);  // 400^2 / 2000 = 80 units = 5 cells
+    CHECK(r->gap == 10);        // 200 * 0.8 s = 160 units = 10 cells
+
+    m.dashDistance = 48;
+    CHECK(movement_reach(m)->gap == 13);
+    m.airJumps = 1;
+    CHECK(movement_reach(m)->jumpHeight == 10);
+    CHECK(movement_reach(m)->gap == 23);  // 200 * 1.6 s + 48 = 368 units
+
+    // float noise: 47.99999999999999 units is 3 cells
+    MovementModel n = known_model();
+    n.jumpSpeed = std::sqrt(2.0 * n.gravity * 48.0);
+    CHECK(movement_reach(n)->jumpHeight == 3);
+}
+
+TEST_CASE("level_progress: abilities change the reach, in any order") {
+    ProgressAbility dbl;
+    dbl.name = "doubleJump";
+    dbl.addAirJumps = 1;
+    ProgressAbility dash;
+    dash.name = "dash";
+    dash.dashDistance = 48;
+    ProgressAbility strong;
+    strong.name = "boots";
+    strong.jumpSpeed = 600;
+    std::vector<ProgressAbility> ab1{dbl, dash, strong}, ab2{strong, dash, dbl};
+    auto a = apply_abilities(known_model(), ab1);
+    auto b = apply_abilities(known_model(), ab2);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a->airJumps == 1);
+    CHECK(a->dashDistance == 48);
+    CHECK(a->jumpSpeed == 600);
+    CHECK(movement_reach(a.value())->jumpHeight == movement_reach(b.value())->jumpHeight);
+    CHECK(movement_reach(a.value())->jumpHeight == 22);  // 600^2 / 2000 = 180 units, twice, 360 / 16
+    CHECK(movement_reach(a.value())->gap == 33);         // 200 * 2.4 s + 48 = 528 units
+}
+
+TEST_CASE("level_progress: movement and ability errors name the field") {
+    MovementModel m = known_model();
+    m.gravity = 0;
+    auto r = movement_reach(m);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("gravity") != std::string::npos);
+    CHECK_FALSE(r.error().hint.empty());
+    m = known_model();
+    m.jumpSpeed = std::nan("");
+    CHECK_FALSE(movement_reach(m).ok());
+    m = known_model();
+    m.airJumps = 99;
+    CHECK_FALSE(movement_reach(m).ok());
+
+    ProgressAbility a;
+    a.name = "x";
+    a.addAirJumps = -1;
+    std::vector<ProgressAbility> list{a};
+    auto v = validate_abilities(list);
+    REQUIRE_FALSE(v.ok());
+    CHECK(v.error().message.find("/abilities/0/addAirJumps") != std::string::npos);
+    list = {ProgressAbility{"y"}, ProgressAbility{"y"}};
+    CHECK_FALSE(validate_abilities(list).ok());
+}
+
+TEST_CASE("level_progress: a key chain is solvable, with its critical path, pickups, backtracking and optional rooms") {
+    // 0 start - 1 -(key 1)- 2 - 3 goal;  4 hangs off 1 and holds the key;  5 hangs off 0 and holds nothing
+    ProgressGraph g = make_graph(6, 0, 3);
+    add_edge(g, 0, 1);
+    int door = add_edge(g, 1, 2);
+    add_edge(g, 2, 3);
+    add_edge(g, 1, 4);
+    add_edge(g, 0, 5);
+    lock_key(g, door, 1);
+    add_key(g, 4, 1);
+    ProgressReport r = prove(g);
+    CHECK(r.solvable);
+    CHECK(r.exhaustive);
+    CHECK(r.notProven.empty());
+    CHECK(r.route == std::vector<int>{0, 1, 4, 1, 2, 3});
+    CHECK(r.criticalPath == std::vector<int>{0, 1, 4, 2, 3});
+    CHECK(r.backtracking == 1);  // back into room 1
+    REQUIRE(r.pickups.size() == 1);
+    CHECK(r.pickups[0].room == 4);
+    CHECK(r.pickups[0].step == 2);
+    CHECK(r.optionalRooms == std::vector<int>{5});
+    CHECK(r.optionalAreas == std::vector<std::vector<int>>{{5}});
+    CHECK(r.unreachable.empty());
+    CHECK(r.traps.empty());
+    CHECK(r.problems.empty());
+
+    // a straight line has no backtracking and no optional rooms
+    ProgressGraph line = make_graph(4, 0, 3);
+    add_edge(line, 0, 1);
+    add_edge(line, 1, 2);
+    add_edge(line, 2, 3);
+    ProgressReport l = prove(line);
+    CHECK(l.solvable);
+    CHECK(l.backtracking == 0);
+    CHECK(l.criticalPath == std::vector<int>{0, 1, 2, 3});
+    CHECK(l.optionalRooms.empty());
+}
+
+TEST_CASE("level_progress: a key behind its own door, or no key at all, is unsolvable and says why") {
+    ProgressGraph g = make_graph(3, 0, 2);
+    add_edge(g, 0, 1);
+    int door = add_edge(g, 1, 2);
+    lock_key(g, door, 1);
+    add_key(g, 2, 1);  // in the goal room, beyond the door
+    ProgressReport r = prove(g);
+    CHECK_FALSE(r.solvable);
+    CHECK(r.exhaustive);
+    REQUIRE_FALSE(r.problems.empty());
+    CHECK(any_problem(r, "blocked_door", "key 1"));
+    CHECK(any_problem(r, "blocked_door", "cannot be fetched"));
+    CHECK(r.unreachable == std::vector<int>{2});
+
+    g.items.clear();
+    ProgressReport none = prove(g);
+    CHECK_FALSE(none.solvable);
+    CHECK(any_problem(none, "blocked_door", "no room holds that key"));
+}
+
+TEST_CASE("level_progress: a one-way drop into a dead room is a trap") {
+    // 0 - 1 - 2 goal;  1 -> 3 one way (3 is a dead end)
+    ProgressGraph g = make_graph(4, 0, 2);
+    add_edge(g, 0, 1);
+    add_edge(g, 1, 2);
+    int drop = add_edge(g, 1, 3);
+    g.edges[std::size_t(drop)].oneWay = true;
+    ProgressReport r = prove(g);
+    CHECK(r.solvable);
+    REQUIRE(r.traps.size() == 1);
+    CHECK(r.traps[0].room == 3);
+    CHECK(r.traps[0].fromRoom == 1);
+    CHECK(r.traps[0].edge == drop);
+    CHECK(r.traps[0].trappedRooms == std::vector<int>{3});
+    CHECK(r.traps[0].routeToTrap == std::vector<int>{0, 1, 3});
+    CHECK(r.traps[0].message.find("one-way") != std::string::npos);
+    CHECK_FALSE(r.traps[0].hint.empty());
+    CHECK(r.optionalRooms == std::vector<int>{3});
+
+    // a way back makes it safe
+    add_edge(g, 3, 1);
+    CHECK(prove(g).traps.empty());
+}
+
+TEST_CASE("level_progress: a consumable key spent on the wrong door is a softlock") {
+    // 0 holds ONE consumable key 1; doors 0-1 (a dead end) and 0-2 (the goal) both need key 1
+    ProgressGraph g = make_graph(3, 0, 2);
+    int wrong = add_edge(g, 0, 1);
+    int right = add_edge(g, 0, 2);
+    lock_key(g, wrong, 1);
+    lock_key(g, right, 1);
+    add_key(g, 0, 1, true);
+    ProgressReport r = prove(g);
+    CHECK(r.solvable);
+    REQUIRE(r.traps.size() >= 1);
+    CHECK(r.traps[0].edge == wrong);
+    CHECK(r.traps[0].spentDoors == std::vector<int>{wrong});
+    CHECK(r.traps[0].message.find("uses up key 1") != std::string::npos);
+    CHECK(r.traps[0].hint.find("2 doors") != std::string::npos);
+    CHECK(std::find(r.traps[0].trappedRooms.begin(), r.traps[0].trappedRooms.end(), 1) !=
+          r.traps[0].trappedRooms.end());
+
+    // a second key makes both doors safe; a key that is not consumable too
+    ProgressGraph two = g;
+    add_key(two, 0, 1, true);
+    CHECK(prove(two).traps.empty());
+    ProgressGraph free = g;
+    free.items[0].consumable = false;
+    CHECK(prove(free).traps.empty());
+
+    // two keys for three doors: unsolvable paths are not hidden
+    ProgressGraph chain = make_graph(4, 0, 3);
+    for (int i = 0; i < 3; ++i) lock_key(chain, add_edge(chain, i, i + 1), 1);
+    add_key(chain, 0, 1, true);
+    add_key(chain, 0, 1, true);
+    ProgressReport c = prove(chain);
+    CHECK_FALSE(c.solvable);
+    CHECK(any_problem(c, "blocked_door", "used up"));
+}
+
+TEST_CASE("level_progress: a cap hit says not proven and never claims a proof") {
+    ProgressGraph g = make_graph(6, 0, 3);
+    add_edge(g, 0, 1);
+    int door = add_edge(g, 1, 2);
+    add_edge(g, 2, 3);
+    add_edge(g, 1, 4);
+    add_edge(g, 0, 5);
+    lock_key(g, door, 1);
+    add_key(g, 4, 1);
+    add_key(g, 5, 2);
+    ProgressReport capped = prove(g, {}, 3);
+    CHECK_FALSE(capped.exhaustive);
+    CHECK(capped.notProven == "/maxStates");
+    CHECK_FALSE(capped.solvable);  // not found within the cap
+    CHECK(capped.traps.empty());
+    CHECK(capped.unreachable.empty());
+    CHECK(any_problem(capped, "not_proven", "NOT proven"));
+    CHECK(prove(g).exhaustive);
+
+    ProveOptions bad;
+    bad.maxStates = 0;
+    auto r = prove_progression(g, known_model(), {}, bad);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/maxStates") != std::string::npos);
+}
+
+TEST_CASE("level_progress: abilities open ledges, gaps and named locks") {
+    ProgressAbility dbl;
+    dbl.name = "doubleJump";
+    dbl.addAirJumps = 1;
+    ProgressAbility bombs;
+    bombs.name = "bombs";
+    bombs.opensLocks = true;
+    // 0 - 1 (a ledge of 8 cells; one jump gives 5, two give 10) - 2 goal;  3 hangs off 0 and holds the double jump
+    ProgressGraph g = make_graph(4, 0, 2);
+    add_edge(g, 0, 1);
+    int ledge = add_edge(g, 1, 2);
+    add_edge(g, 0, 3);
+    g.edges[std::size_t(ledge)].needJumpHeight = 8;
+    g.edges[std::size_t(ledge)].needJumpHeightBack = 8;
+    add_ability_item(g, 3, "doubleJump");
+    ProgressReport r = prove(g, {dbl});
+    CHECK(r.solvable);
+    CHECK(r.criticalPath == std::vector<int>{0, 3, 1, 2});
+    CHECK(r.pickups.size() == 1);
+
+    g.items.clear();  // nobody gives it
+    ProgressReport blocked = prove(g, {dbl});
+    CHECK_FALSE(blocked.solvable);
+    CHECK(any_problem(blocked, "blocked_door", "climbs 8 cells"));
+
+    // a gap of 12 cells: more than one jump (10), less than a double jump (23)
+    ProgressGraph gap = make_graph(3, 0, 2);
+    add_edge(gap, 0, 1);
+    int hole = add_edge(gap, 1, 2);
+    gap.edges[std::size_t(hole)].needGap = 12;
+    add_ability_item(gap, 0, "doubleJump");
+    CHECK(prove(gap, {dbl}).solvable);
+
+    // a lock named after an ability needs it held, and only an opensLocks ability can be named
+    ProgressGraph lk = make_graph(3, 0, 2);
+    add_edge(lk, 0, 1);
+    int wall = add_edge(lk, 1, 2);
+    lk.edges[std::size_t(wall)].lock.kind = LockKind::Ability;
+    lk.edges[std::size_t(wall)].lock.ability = "bombs";
+    CHECK_FALSE(prove(lk, {bombs}).solvable);
+    add_ability_item(lk, 0, "bombs");
+    CHECK(prove(lk, {bombs}).solvable);
+    auto bad = prove_progression(lk, known_model(), std::vector<ProgressAbility>{dbl, ProgressAbility{"bombs"}});
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("/edges/1/lock/ability") != std::string::npos);
+    CHECK(bad.error().hint.find("opensLocks") != std::string::npos);
+}
+
+TEST_CASE("level_progress: a ledge you can drop from but not climb is a trap") {
+    // 0 - 1 goal side;  2 is a pit 6 cells below 1: going 1 -> 2 is a drop, 2 -> 1 climbs 6 cells (one jump gives 5)
+    ProgressGraph g = make_graph(3, 0, 1);
+    add_edge(g, 0, 1);
+    int pit = add_edge(g, 2, 1);  // roomA = 2 is the lower side
+    g.edges[std::size_t(pit)].needJumpHeight = 6;
+    add_edge(g, 0, 2);             // a plain way into the pit from the start: the player can also drop...
+    g.edges.back().oneWay = true;  // ...but never climb back out
+    ProgressReport r = prove(g);
+    CHECK(r.solvable);
+    REQUIRE_FALSE(r.traps.empty());
+    CHECK(r.traps[0].room == 2);
+}
+
+TEST_CASE("level_progress: graph errors carry a JSON pointer and a hint") {
+    ProgressGraph g = make_graph(3, 0, 2);
+    add_edge(g, 0, 1);
+    g.edges[0].roomB = 9;
+    auto r = validate_progress_graph(g, {});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/edges/0/roomB") != std::string::npos);
+    CHECK_FALSE(r.error().hint.empty());
+
+    g = make_graph(3, 0, 0);
+    r = validate_progress_graph(g, {});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/goal") != std::string::npos);
+
+    g = make_graph(3, 0, 2);
+    add_key(g, 0, 1, true);
+    add_key(g, 1, 1, false);
+    r = validate_progress_graph(g, {});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/items/1/consumable") != std::string::npos);
+
+    g = make_graph(3, 0, 2);
+    add_ability_item(g, 0, "dahs");
+    ProgressAbility dash;
+    dash.name = "dash";
+    r = validate_progress_graph(g, std::vector<ProgressAbility>{dash});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("Did you mean") != std::string::npos);
+}
+
+namespace {
+
+ProgressionOptions standard_options() {
+    ProgressionOptions o;
+    o.minRooms = 6;
+    o.maxRooms = 20;
+    o.keys = 2;
+    return o;
+}
+
+ProgressAbility ability(const char* name, int air, double dash, bool locks) {
+    ProgressAbility a;
+    a.name = name;
+    if (air) a.addAirJumps = air;
+    if (dash > 0) a.dashDistance = dash;
+    a.opensLocks = locks;
+    return a;
+}
+
+// Every lock separates what the graph says, in the CELLS: with the cells of the gate blocked (and every later gate) the start
+// room cannot reach the goal room, and the item that opens it can still be reached.
+void check_gates_in_cells(const GeneratedProgression& gp) {
+    const LevelLayout& L = gp.layout;
+    auto cell_of = [&](int room) {
+        return std::size_t(L.rooms[std::size_t(room)].y) * std::size_t(L.width) +
+               std::size_t(L.rooms[std::size_t(room)].x);
+    };
+    auto flood = [&](const std::vector<char>& blocked, int from) {
+        std::vector<char> seen(L.cells.size(), 0);
+        std::vector<std::size_t> stack{cell_of(from)};
+        seen[stack[0]] = 1;
+        while (!stack.empty()) {
+            std::size_t c = stack.back();
+            stack.pop_back();
+            int x = int(c % std::size_t(L.width)), y = int(c / std::size_t(L.width));
+            const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+            for (int d = 0; d < 4; ++d) {
+                int nx = x + dx[d], ny = y + dy[d];
+                if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+                std::size_t n = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
+                if (!seen[n] && !blocked[n] && is_walkable(L.cells[n])) {
+                    seen[n] = 1;
+                    stack.push_back(n);
+                }
+            }
+        }
+        return seen;
+    };
+    // blocking ONE gate alone separates the start from the goal
+    for (const ProgressGate& gate : gp.gates) {
+        std::vector<char> blocked(L.cells.size(), 0);
+        for (int c : gp.edgeCells[std::size_t(gate.edge)]) blocked[std::size_t(c)] = 1;
+        CHECK_FALSE(flood(blocked, gp.graph.start)[cell_of(gp.graph.goal)]);
+    }
+    // the item of gate i lies on the side of the start when gates i.. are closed
+    for (std::size_t i = 0; i < gp.gates.size(); ++i) {
+        std::vector<char> blocked(L.cells.size(), 0);
+        for (std::size_t j = i; j < gp.gates.size(); ++j)
+            for (int c : gp.edgeCells[std::size_t(gp.gates[j].edge)]) blocked[std::size_t(c)] = 1;
+        int room = gp.graph.items[std::size_t(gp.gates[i].item)].room;
+        CHECK(flood(blocked, gp.graph.start)[cell_of(room)]);
+    }
+}
+
+}  // namespace
+
+TEST_CASE(
+    "level_progress: generate_progression is deterministic, solvable and trap free for several seeds and option sets") {
+    std::vector<ProgressionOptions> sets;
+    sets.push_back(standard_options());
+    {
+        ProgressionOptions o = standard_options();
+        o.keys = 1;
+        o.abilities = {ability("doubleJump", 1, 0, false), ability("dash", 0, 80, false), ability("bombs", 0, 0, true)};
+        sets.push_back(o);
+    }
+    {
+        ProgressionOptions o = standard_options();
+        o.keys = 3;
+        o.consumableKeys = true;
+        o.sideBranchChance = 1.0;
+        sets.push_back(o);
+    }
+    {
+        ProgressionOptions o = standard_options();
+        o.keys = 2;
+        o.layout.loops = 0.3;
+        o.abilities = {ability("doubleJump", 1, 0, false)};
+        o.width = 80;
+        o.height = 48;
+        o.minRooms = 20;
+        o.maxRooms = 80;
+        sets.push_back(o);
+    }
+    for (std::size_t si = 0; si < sets.size(); ++si) {
+        for (std::uint64_t seed : {1ull, 2ull, 3ull, 77ull, 12345ull}) {
+            INFO("option set " << si << " seed " << seed);
+            auto a = generate_progression(sets[si], seed);
+            REQUIRE_MESSAGE(a.ok(), (a.ok() ? "" : a.error().to_string()));
+            auto b = generate_progression(sets[si], seed);
+            REQUIRE(b.ok());
+            const GeneratedProgression& gp = a.value();
+            CHECK(level_hash(gp.layout) == level_hash(b->layout));
+            CHECK(gp.report.route == b->report.route);
+            CHECK(gp.graph.items.size() == b->graph.items.size());
+            CHECK(gp.attemptSeed == b->attemptSeed);
+
+            CHECK(gp.report.solvable);
+            CHECK(gp.report.exhaustive);
+            CHECK(gp.report.traps.empty());
+            CHECK(gp.report.unreachable.empty());
+            CHECK(int(gp.layout.rooms.size()) >= sets[si].minRooms);
+            CHECK(int(gp.layout.rooms.size()) <= sets[si].maxRooms);
+            CHECK(gp.gates.size() == std::size_t(sets[si].keys) + sets[si].abilities.size());
+            CHECK(gp.graph.items.size() == gp.gates.size());
+            CHECK(gp.mainPath.front() == gp.graph.start);
+            CHECK(gp.mainPath.back() == gp.graph.goal);
+            CHECK_FALSE(gp.graph.rooms[std::size_t(gp.graph.start)].junction);
+            CHECK_FALSE(gp.graph.rooms[std::size_t(gp.graph.goal)].junction);
+            check_gates_in_cells(gp);
+
+            // an independent proof of the same graph agrees
+            auto again = prove_progression(gp.graph, sets[si].movement, sets[si].abilities);
+            REQUIRE(again.ok());
+            CHECK(again->solvable);
+            CHECK(again->traps.empty());
+            // every gate really closes something: without its item the level is unsolvable
+            for (const ProgressGate& gate : gp.gates) {
+                ProgressGraph cut = gp.graph;
+                cut.items.erase(cut.items.begin() + gate.item);
+                auto without = prove_progression(cut, sets[si].movement, sets[si].abilities);
+                REQUIRE(without.ok());
+                CHECK_FALSE(without->solvable);
+            }
+        }
+    }
+    // other seeds give other levels
+    auto x = generate_progression(sets[0], 1);
+    auto y = generate_progression(sets[0], 2);
+    REQUIRE(x.ok());
+    REQUIRE(y.ok());
+    CHECK(level_hash(x->layout) != level_hash(y->layout));
+}
+
+TEST_CASE(
+    "level_progress: the graph is read from the cells, because a corridor can cross a third room or another corridor") {
+    RoomsOptions ro;
+    ro.loops = 0.0;
+    int differing = 0, junctions = 0;
+    for (std::uint64_t seed = 1; seed <= 60; ++seed) {
+        LevelOptions lo;
+        lo.rooms = ro;
+        auto lay = generate_level(lo, 64, 40, seed);
+        REQUIRE(lay.ok());
+        LayoutGraph lg = layout_room_graph(lay.value());
+        CHECK(lg.graph.edges.size() == lg.edgeCells.size());
+        // the cells are connected, so the graph is connected too
+        std::vector<int> seen(lg.graph.rooms.size(), 0);
+        std::vector<int> stack{0};
+        seen[0] = 1;
+        while (!stack.empty()) {
+            int c = stack.back();
+            stack.pop_back();
+            for (const ProgressEdge& e : lg.graph.edges) {
+                int o = e.roomA == c ? e.roomB : (e.roomB == c ? e.roomA : -1);
+                if (o >= 0 && !seen[std::size_t(o)]) {
+                    seen[std::size_t(o)] = 1;
+                    stack.push_back(o);
+                }
+            }
+        }
+        CHECK(std::count(seen.begin(), seen.end(), 1) == std::ptrdiff_t(seen.size()));
+        std::set<std::pair<int, int>> fromLinks, fromCells;
+        for (const LevelLink& l : lay->links)
+            fromLinks.insert({std::min(l.roomA, l.roomB), std::max(l.roomA, l.roomB)});
+        bool junction = false;
+        for (const ProgressRoom& r : lg.graph.rooms) junction = junction || r.junction;
+        for (const ProgressEdge& e : lg.graph.edges)
+            if (!lg.graph.rooms[std::size_t(e.roomA)].junction && !lg.graph.rooms[std::size_t(e.roomB)].junction)
+                fromCells.insert({std::min(e.roomA, e.roomB), std::max(e.roomA, e.roomB)});
+        if (junction) ++junctions;
+        if (junction || fromLinks != fromCells) ++differing;
+    }
+    // the layouts of the rooms method do have corridors that touch a third room or another corridor
+    CHECK(differing > 0);
+    CHECK(junctions > 0);  // crossings of corridors become junction nodes
+}
+
+TEST_CASE("level_progress: generate_progression teaches when the options cannot work") {
+    ProgressionOptions o = standard_options();
+    o.minRooms = 10;
+    o.maxRooms = 5;
+    auto r = generate_progression(o, 1);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/maxRooms") != std::string::npos);
+
+    o = standard_options();
+    o.keys = -1;
+    r = generate_progression(o, 1);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/keys") != std::string::npos);
+
+    // an ability that raises nothing
+    o = standard_options();
+    o.abilities = {ability("dash", 0, 2, false)};  // 2 units is less than a tile
+    r = generate_progression(o, 1);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/abilities/0") != std::string::npos);
+    CHECK(r.error().hint.find("opensLocks") != std::string::npos);
+
+    // sizes the layout cannot satisfy
+    o = standard_options();
+    o.minRooms = 100;
+    o.maxRooms = 120;
+    o.maxAttempts = 4;
+    r = generate_progression(o, 1);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("rooms") != std::string::npos);
+    CHECK_FALSE(r.error().hint.empty());
+
+    // more gates than doors
+    o = standard_options();
+    o.minRooms = 2;
+    o.maxRooms = 4;
+    o.width = 24;
+    o.height = 16;
+    o.keys = 20;
+    o.maxAttempts = 4;
+    r = generate_progression(o, 1);
+    REQUIRE_FALSE(r.ok());
+    CHECK_FALSE(r.error().hint.empty());
+
+    o = standard_options();
+    o.width = 3;
+    CHECK_FALSE(generate_progression(o, 1).ok());
+}
