@@ -13,8 +13,10 @@
 //      never into a blocked cell (it slides along the wall) or out of `bounds`; overlapping agents are pushed apart.
 //   4. Presentation: the facing turns toward the velocity, the clip (idle, walk or run) follows the speed, the clip phase advances, and the tier
 //      (full, baked, impostor, culled) follows the distance to the rendering camera and the graphics preset. Tiers never change a position or
-//      a velocity, so they are not in the state hash and a replay on a different preset moves the same agents.
-// The agents (position, velocity, facing, phase, clip, tint) are in world_state_hash (fa/scene/state_hash.h). Nothing here reads the wall clock.
+//      a velocity, so they are not in the state hash and a replay on a different preset moves the same agents, as long as Crowd.count
+//      fits the caps (maxCrowdAgents) of both presets: with a lower cap fewer agents spawn and the crowd moves differently.
+// The agents (position, velocity, facing, phase, clip, tint, walking speed, stuck time, arrival) are in world_state_hash
+// (fa/scene/state_hash.h). Nothing here reads the wall clock.
 #pragma once
 
 #include <cstdint>

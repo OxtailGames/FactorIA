@@ -208,7 +208,8 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
             }
         }
         // The crowd agents are simulation state too (Crowd.rt is not reflected, so not in the loop above): position, velocity, facing,
-        // phase, clip and tint of each live agent, in slot order. The tier is how it is drawn, not what it does: left out.
+        // phase, clip, tint, walking speed, stuck time and arrival of each live agent, in slot order. The tier is how it is drawn, not what
+        // it does, and prevPosition / prevFacing follow from the rest: left out.
         for (Entity e : world.entities()) {
             const Crowd* crowd = world.get<Crowd>(e);
             if (!crowd || crowd->rt.position.empty()) continue;
@@ -229,6 +230,9 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
                 all.f32(rt.phase[i]);
                 all.u32(rt.clipIndex[i]);
                 all.u32(rt.tint[i]);
+                all.f32(i < rt.speedFactor.size() ? rt.speedFactor[i] : 1.0f);
+                all.f32(i < rt.stuckTime.size() ? rt.stuckTime[i] : 0.0f);
+                all.u8(i < rt.arrived.size() ? rt.arrived[i] : std::uint8_t(0));
             }
         }
     }

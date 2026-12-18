@@ -303,7 +303,8 @@ does not move crowds), the renderer draws them (docs/animation/ANIMATION_3D.md, 
 ### What a step does
 
 1. **Spawn.** The first step starts the crowd: `count` agents (at most the preset's `maxCrowdAgents`, one warning when fewer fit), each at a
-   random place of `spawnArea` that no static collider covers, with its own animation phase, its own walking speed (0.9 to 1.1 times
+   random place of `spawnArea` (one that a static collider covers is drawn again, up to 8 times; the last try is kept, so a
+   `spawnArea` that is all wall spawns agents inside it, and they walk out), with its own animation phase, its own walking speed (0.9 to 1.1 times
    `speed`), its own facing and, with `tint` above 0, its own colour. The random numbers come from `world.rng()` (one draw per spawn)
    mixed with `seed` and the agent's index, so the same scene run twice gives the same agents. An empty `spawnArea` is x and z within 5 m of
    the entity; an empty `bounds` is the spawn area grown by 20 m on x and z. The agents walk on one plane, y = the lowest y of
@@ -348,7 +349,8 @@ animation rates"):
 
 When all the crowds together have more drawn agents than `maxCrowdAgents`, the farthest are culled. `Crowd.count`, `crowd.spawn` and the number
 of agents of one crowd stop at `maxCrowdAgents` too. The tier is presentation: it is not in the state hash, so a replay on another preset
-moves the same agents. `crowd.budget` says what a scene's crowds cost on each preset.
+moves the same agents as long as `Crowd.count` fits the caps of both presets; with a lower `maxCrowdAgents` fewer agents spawn and the
+crowd moves differently. `crowd.budget` says what a scene's crowds cost on each preset.
 
 ### Commands and scripts
 
@@ -374,7 +376,9 @@ new number.
 
 ### Determinism, saving and limits
 
-- Agents are in `game.state_hash` (position, velocity, facing, phase, clip and tint of each, in slot order). The same scene, steps and inputs
+- Agents are in `game.state_hash` (position, velocity, facing, phase, clip, tint, walking speed, stuck time and arrival of each, in slot
+  order). A copy of a Crowd component keeps its agents with those; what it loses is the grid and flow fields (rebuilt from the scene), the
+  `run` of `crowd.set_goal` (the copy walks) and the count of spawn calls. The same scene, steps and inputs
   give the same hash on every platform: the work order is fixed (crowds by entity, agents by index, neighbours by distance then index), the
   trigonometry is `fa::det`, and the build does not fuse multiply-adds.
 - The agents are not saved. A scene that loads (also `scene.reload`) starts its crowds again from `count`,

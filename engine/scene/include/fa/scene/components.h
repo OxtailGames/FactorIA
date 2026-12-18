@@ -2057,9 +2057,18 @@ struct CrowdRuntime {
     std::vector<std::uint32_t> tint;       // 0xRRGGBB multiplied into the agent's colour (0xFFFFFF = unchanged)
     std::vector<CrowdTier> tier;           // how the agent is drawn now
     std::vector<std::uint8_t> alive;       // 1 = a live agent, 0 = a free slot
-    // Optional, for the motion vectors of the renderer: where the agent was and which way it faced one simulation step ago. The renderer
-    // reads them only when they have as many entries as `position`; a system that does not keep them leaves them empty (no motion of
-    // its own is drawn for the agents, only the animation moves in the velocity image).
+    // What changes how the agent moves from now on, so it travels with the agent when a Crowd is copied and is part of the state hash:
+    // its own walking speed (0.9 to 1.1 times Crowd.speed), how long it has wanted to move without moving, and whether it stands at
+    // its goal. What the system keeps outside the component (and a copy of a Crowd therefore loses): the grid and flow fields (rebuilt
+    // from the scene), whether `crowd.set_goal` asked to run (back to walking), and the count of spawn calls (only mixes the next
+    // spawn's draws, which come from world.rng() as well).
+    std::vector<float> speedFactor;
+    std::vector<float> stuckTime;  // seconds
+    std::vector<std::uint8_t> arrived;
+    // For the motion vectors of the renderer: where the agent was and which way it faced one simulation step ago (the same as the
+    // current ones when it was just spawned, and for the step after a position written from outside, a teleport). The renderer reads
+    // them only when they have as many entries as `position`; a system that does not keep them leaves them empty (no motion of its own
+    // is drawn for the agents, only the animation moves in the velocity image). Not in the state hash: they follow from the others.
     std::vector<Vec3> prevPosition;
     std::vector<float> prevFacing;
     std::uint64_t version = 0;  // raised every time the set of agents changes (spawn, clear, compaction)

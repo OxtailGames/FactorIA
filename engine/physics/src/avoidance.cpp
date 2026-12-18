@@ -148,11 +148,11 @@ void AvoidanceSolver::solve(std::span<const Vec2> position, std::span<const Vec2
             params.strength > 0.0f ? neighbours_of(position, i, params.neighbourRadius, params.maxNeighbours) : 0;
         const float ri = radius_of(radius, i);
         const Vec2 vi = finite2(velocity[i]) ? velocity[i] : Vec2{0, 0};
-        // The side an agent steps to when the meeting is dead ahead: its own right.
+        // The side an agent steps to when the meeting is dead ahead: its own left (seen from above with +y up; {fwd.y, -fwd.x} in x, z).
         Vec2 fwd = len2(pref) > 1.0e-4f ? pref : vi;
         const float fl = len2(fwd);
         fwd = fl > 1.0e-4f ? fwd / fl : Vec2{0, 0};
-        const Vec2 right{fwd.y, -fwd.x};
+        const Vec2 side{fwd.y, -fwd.x};
         Vec2 push{0, 0};
         for (int n2 = 0; n2 < found; ++n2) {
             const std::size_t j = std::size_t(near_[n2].index);
@@ -173,7 +173,7 @@ void AvoidanceSolver::solve(std::span<const Vec2> position, std::span<const Vec2
             const float qd = len2(q);
             const float safe = sum + kMargin;
             if (qd < safe) {
-                const Vec2 away = qd > 1.0e-3f ? q * (-1.0f / qd) : (fl > 1.0e-4f ? right : index_direction(i, j));
+                const Vec2 away = qd > 1.0e-3f ? q * (-1.0f / qd) : (fl > 1.0e-4f ? side : index_direction(i, j));
                 const float w = (1.0f - t / params.timeHorizon) * ((safe - qd) / safe);
                 push = push + away * (w * 2.0f * params.maxSpeed);
             }
