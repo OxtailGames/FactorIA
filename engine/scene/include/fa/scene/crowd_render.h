@@ -24,6 +24,11 @@ struct CrowdInstance {
         0.0f;  // 0..1 of the clip's length (a looping clip: the agent's phase), the renderer scales it to a frame
     std::uint32_t tint = 0xFFFFFF;  // 0xRRGGBB multiplied into the colour (0xFFFFFF = unchanged)
     std::uint8_t tier = 0;  // a CrowdTier (components.h): 0 full, 1 baked, 2 impostor (3 culled is never in the list)
+    // Where the agent was one simulation step ago (CrowdRuntime::prevPosition / prevFacing; `hasPrev` false = the system keeps none): the
+    // renderer draws the motion vectors of the agent from the move between the two.
+    Vec3 prevPosition{0, 0, 0};
+    float prevYaw = 0.0f;
+    bool hasPrev = false;
 };
 
 // Appends the live agents of every active Crowd of `world` that are drawn (tier below Culled) to `out`, in a fixed order: the

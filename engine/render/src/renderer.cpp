@@ -72,6 +72,11 @@ Json RenderStats::to_json() const {
                 {"terrainTriangles", terrainTriangles},
                 {"foliageInstances", foliageInstances},
                 {"foliageInstancesCulled", foliageInstancesCulled},
+                {"crowdFull", crowdFull},
+                {"crowdBaked", crowdBaked},
+                {"crowdImpostors", crowdImpostors},
+                {"crowdDropped", crowdDropped},
+                {"crowdDrawCalls", crowdDrawCalls},
                 {"materials", materials},
                 {"materialFallbacks", materialFallbacks},
                 {"materialResolves", materialResolves},
@@ -1747,8 +1752,11 @@ void RendererTestAccess::submit_baked(Renderer& r, const std::vector<BakedCrowd>
 RendererTestAccess::BakedProbe RendererTestAccess::baked_probe(const Renderer& r) {
     BakedProbe p;
     if (!r.impl_) return p;
-    p.items = r.impl_->bakedLast.drawn;
-    p.frames = r.impl_->bakedLast.frames;
+    p.items = r.impl_->crowdLast.baked;
+    p.full = r.impl_->crowdLast.full;
+    p.impostors = r.impl_->crowdLast.impostors;
+    p.dropped = r.impl_->crowdLast.dropped;
+    p.frames = r.impl_->crowdLast.bakedFrames;
     p.proxies = int(r.impl_->bakedFrames.size());
     p.texels = r.impl_->bakedFrames.texels();
     return p;

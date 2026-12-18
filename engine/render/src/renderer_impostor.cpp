@@ -493,8 +493,13 @@ void ImpostorRenderer::append_cards(std::vector<MeshItem>& items, const MeshItem
         item.model = Mat4::translate(r.position) * Mat4::rotate_y_deg(yaw) * Mat4::scale(Vec3{scale, scale, scale});
         ImpostorPlayback pb = r.frame;
         const int last = std::max(use.atlas->frames - 1, 0);
-        pb.frame0 = std::clamp(pb.frame0, 0.0f, float(last));
-        pb.frame1 = std::clamp(pb.frame1, 0.0f, float(last));
+        // The moments of a crowd's agents are whole frames of the atlas (an agent shows the frame its phase falls in): a fraction is floored, so a
+        // value such as 7.9999 never reads like the next frame once the GPU interpolates; a NaN is frame 0.
+        const auto frame_of = [&](float f) {
+            return std::isfinite(f) ? std::clamp(std::floor(f), 0.0f, float(last)) : 0.0f;
+        };
+        pb.frame0 = frame_of(pb.frame0);
+        pb.frame1 = frame_of(pb.frame1);
         pb.blend = std::clamp(pb.blend, 0.0f, 1.0f);
         make_item(item, draws, use, cam, pb);
         items.push_back(std::move(item));

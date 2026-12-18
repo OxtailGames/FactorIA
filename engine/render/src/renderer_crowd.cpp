@@ -1,0 +1,488 @@
+#include "renderer_crowd.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <numeric>
+#include <utility>
+#include <unordered_set>
+
+#include "color_space.h"
+#include "fa/core/log.h"
+#include "fa/core/strings.h"
+#include "fa/scene/animation.h"
+#include "fa/scene/components.h"
+#include "fa/scene/world.h"
+#include "render_scene.h"
+
+namespace fa::render {
+
+namespace {
+
+constexpr const char* kSlotName[3] = {"idle", "walk", "run"};
+// The clip a slot plays when Crowd.clips does not name one: the nearest in speed first.
+constexpr int kFallback[3][2] = {{1, 2}, {2, 0}, {1, 0}};
+// Frames a Crowd whose model or clips failed waits before it reads them again (the file may have been fixed).
+constexpr std::uint64_t kRetryFrames = 64;
+
+float finite_or(float v, float fallback) {
+    return std::isfinite(v) ? v : fallback;
+}
+
+float wrap01(float phase) {
+    if (!std::isfinite(phase)) return 0.0f;
+    return phase - std::floor(phase);
+}
+
+bool looks_like_path(const std::string& s) {
+    return s.find('/') != std::string::npos || s.find('.') != std::string::npos;
+}
+
+}  // namespace
+
+void CrowdRenderer::warn_once(const std::string& key, const std::string& message) {
+    if (warned_.insert(key).second) FA_WARN("render", "{}", message);
+}
+
+void CrowdRenderer::clear() {
+    models_.clear();
+    live_.clear();
+    warned_.clear();
+    clips_.clear();
+}
+
+void CrowdRenderer::end_frame(std::uint64_t serial) {
+    for (auto it = live_.begin(); it != live_.end();) {
+        if (it->second.used + kCrowdLiveKeepFrames < serial)
+            it = live_.erase(it);
+        else
+            ++it;
+    }
+}
+
+// Reads the model and the clips of one Crowd: the skeleton, the three clips (baked at kBakeDefaultFps under the texel budget, and as live clips
+// for the Full tier). Runs again when Crowd.model, Crowd.clips or the budget change, when an asset was reloaded or the import limits changed; a
+// failure is said once and tried again after kRetryFrames frames.
+CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, const Crowd& comp, const std::string& id) {
+    Model& m = models_[std::uint64_t(crowd.bits())];
+    const std::string key = std::format("{}\n{}\n{}", comp.model, comp.clips.dump(), view.bakeTexels);
+    const std::uint64_t assetsGen = view.assets ? view.assets->reload_generation() : 0;
+    const std::uint64_t limitsGen = view.world->import_limits_generation();
+    if (m.id != 0 && m.key == key && m.assetsGeneration == assetsGen && m.limitsGeneration == limitsGen &&
+        (m.ok || view.serial < m.retryAt))
+        return m;
+    m = Model{};
+    m.id = nextModelId_++;
+    m.key = key;
+    m.assetsGeneration = assetsGen;
+    m.limitsGeneration = limitsGen;
+    m.retryAt = view.serial + kRetryFrames;
+    clips_.drop_unused();
+    const std::string where = std::format("Crowd on '{}'", id);
+    const auto fail = [&](const std::string& what, const std::string& hint) {
+        m.ok = false;
+        m.baked.clear();
+        m.live = {};
+        warn_once(std::format("{}|{}", crowd.bits(), key),
+                  std::format("{}: {} Its agents are not drawn until it is fixed. Hint: {}", where, what, hint));
+    };
+    if (comp.model.empty()) {
+        fail("Crowd.model is empty.", "set it to the project path of a skinned glTF (a character with a skeleton).");
+        return m;
+    }
+    auto skeleton = load_skeleton(comp.model, view.world->import_limits());
+    if (!skeleton) {
+        fail(std::format("Crowd.model '{}' cannot be read: {}", comp.model, skeleton.error().message),
+             skeleton.error().hint.empty() ? "check the path and that the file is a skinned .glb or .gltf."
+                                           : skeleton.error().hint);
+        return m;
+    }
+    m.skeleton = *skeleton;
+    if (m.skeleton->nodes.empty() || m.skeleton->skins.empty()) {
+        fail(std::format("Crowd.model '{}' has no skin, so there is nothing to animate.", comp.model),
+             "use a skinned character, or a model with a Mesh that has a skeleton.");
+        return m;
+    }
+    std::string names[3];
+    if (comp.clips.is_object()) {
+        for (int s = 0; s < 3; ++s) {
+            const auto it = comp.clips.find(kSlotName[s]);
+            if (it != comp.clips.end() && it->is_string()) names[s] = it->get<std::string>();
+        }
+    }
+    for (int s = 0; s < 3; ++s) {
+        for (int k = 0; names[s].empty() && k < 2; ++k) names[s] = names[kFallback[s][k]];
+    }
+    if (names[0].empty()) {
+        const std::vector<std::string> have = m.skeleton->clip_names();
+        std::string list;
+        for (std::size_t i = 0; i < have.size() && i < 8; ++i) list += (i ? ", " : "") + have[i];
+        fail("Crowd.clips names no clip.",
+             std::format("set {{\"idle\": \"<clip>\", \"walk\": \"<clip>\", \"run\": \"<clip>\"}} (at least one) to clip names of the model{}.",
+                         list.empty() ? "" : std::format(" ({})", list)));
+        return m;
+    }
+    m.baked.resize(3);
+    for (int s = 0; s < 3; ++s) {
+        // A slot that names what an earlier slot named shares its clips.
+        bool shared = false;
+        for (int p = 0; p < s && !shared; ++p) {
+            if (names[p] == names[s]) {
+                m.baked[std::size_t(s)] = m.baked[std::size_t(p)];
+                m.live[std::size_t(s)] = m.live[std::size_t(p)];
+                shared = true;
+            }
+        }
+        if (shared) continue;
+        const int index = m.skeleton->find_clip(names[s]);
+        if (index >= 0 || !looks_like_path(names[s])) {
+            auto baked = clips_.get(m.skeleton, names[s], kBakeDefaultFps, true, view.bakeTexels);
+            if (!baked) {
+                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], baked.error().message),
+                     baked.error().hint);
+                return m;
+            }
+            const std::uint64_t texels = std::uint64_t((*baked)->texels.size() / 4);
+            if (view.bakeTexels != 0 && texels > view.bakeTexels) {  // made earlier under a larger budget: the cache does not check it again
+                fail(std::format("Crowd.clips.{} '{}': the baked clip needs {} texels, over the budget of {} texels "
+                                 "(QualityLimits.bakedAnimationTexels, 16 bytes each).",
+                                 kSlotName[s], names[s], texels, view.bakeTexels),
+                     "Bake at a lower fps, use a model with fewer joints, or raise the budget.");
+                return m;
+            }
+            m.baked[std::size_t(s)] = *baked;
+            if (index >= 0)  // the clip lives in the skeleton, which the model keeps alive
+                m.live[std::size_t(s)] = std::shared_ptr<const AnimClip>(m.skeleton, &m.skeleton->clips[std::size_t(index)]);
+        } else {  // the path of a 3D clip file (.anim.json)
+            auto loaded = load_anim3d(names[s]);
+            if (!loaded) {
+                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], loaded.error().message),
+                     loaded.error().hint.empty() ? "name a clip of the model or a .anim.json file." : loaded.error().hint);
+                return m;
+            }
+            const Anim3DBinding binding = bind_anim3d(**loaded, *m.skeleton);
+            auto clip = std::make_shared<AnimClip>(anim3d_to_anim_clip(**loaded, binding, *m.skeleton, names[s]));
+            auto baked = bake_clip(*m.skeleton, *clip, kBakeDefaultFps, true, view.bakeTexels);
+            if (!baked) {
+                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], baked.error().message),
+                     baked.error().hint);
+                return m;
+            }
+            m.baked[std::size_t(s)] = *baked;
+            m.live[std::size_t(s)] = std::move(clip);
+        }
+    }
+    m.ok = true;
+    return m;
+}
+
+// The proxy Animator that holds the pose of clip `slot` of `model` at `time` seconds (made now, or found: the agents of every camera of the frame
+// that stand at the same time share it).
+const Animator* CrowdRenderer::live_proxy(const View& view, Model& model, int slot, float time) {
+    const LiveKey key{model.id, slot, std::bit_cast<std::uint32_t>(time)};
+    auto [it, fresh] = live_.try_emplace(key);
+    LiveEntry& e = it->second;
+    if (fresh) {
+        e.animator = std::make_unique<Animator>();
+        e.animator->rt.skeleton = model.skeleton;
+        Pose pose = rest_pose(*model.skeleton);
+        sample_clip(*model.skeleton, *model.live[std::size_t(slot)], time, pose);
+        animator_apply_pose(*e.animator, pose);
+    }
+    e.used = view.serial;
+    return e.animator.get();
+}
+
+struct CrowdRenderer::Slot {
+    Entity crowd;
+    const Crowd* comp = nullptr;
+    Model* model = nullptr;
+    bool usable = false;
+    bool hasProto = false;
+    MeshItem proto;
+    float scale = 1.0f;
+    BakedModel bm;
+    int impostor = 0;  // 0 not asked yet, 1 the atlas is ready, 2 none
+    ImpostorUse use;
+    std::vector<CrowdInstance> cards;
+};
+
+CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, std::vector<char>& meshBlended) {
+    CrowdCounts counts;
+    if (!v.world) return counts;
+    World& world = *v.world;
+    std::vector<Entity> crowds = world.entities_with<Crowd>();
+    const bool anyInjected = v.injected && !v.injected->empty();
+    if (crowds.empty() && !anyInjected) {
+        if (!models_.empty()) models_.clear();
+        return counts;
+    }
+    std::unordered_map<std::uint64_t, Slot> slots;
+    slots.reserve(crowds.size() + (anyInjected ? v.injected->size() : 0));
+    for (Entity e : crowds) {
+        Slot& s = slots[std::uint64_t(e.bits())];
+        s.crowd = e;
+        s.comp = world.get<Crowd>(e);
+    }
+    if (anyInjected) {
+        for (const InjectedCrowd& c : *v.injected) {
+            Slot& s = slots[std::uint64_t(c.crowd.bits())];
+            s.crowd = c.crowd;
+            s.comp = nullptr;
+            Model& m = models_[std::uint64_t(c.crowd.bits())];
+            m = Model{};
+            m.id = ~std::uint64_t(0) - c.crowd.bits();  // never a live-proxy key of a resolved model
+            m.ok = true;
+            m.baked = c.clips;
+        }
+    }
+    // The model of each Crowd is the item of its entity's MeshRenderer; every item of those entities leaves the frame (the entity is a place to
+    // stand, not a character), in one pass over the items.
+    {
+        std::size_t out = 0;
+        for (std::size_t i = 0; i < meshes.size(); ++i) {
+            const auto it = slots.find(std::uint64_t(meshes[i].entity.bits()));
+            if (it != slots.end() && !meshes[i].entity.is_null()) {
+                Slot& s = it->second;
+                if (!s.hasProto && meshes[i].mesh && meshes[i].mr) {
+                    s.proto = meshes[i];
+                    s.hasProto = true;
+                }
+                continue;
+            }
+            if (out != i) {
+                meshes[out] = std::move(meshes[i]);
+                meshBlended[out] = meshBlended[i];
+            }
+            ++out;
+        }
+        meshes.resize(out);
+        meshBlended.resize(out);
+    }
+    records_.clear();
+    if (!crowds.empty()) collect_crowd_instances(world, records_);
+    if (v.injectedRecords) records_.insert(records_.end(), v.injectedRecords->begin(), v.injectedRecords->end());
+    if (records_.empty()) return counts;
+
+    // QualityLimits::maxCrowdAgents: the agents nearest the camera stay (ties by their place in the list, so the cut never depends on a hash or a
+    // thread), the others are not drawn.
+    if (v.maxAgents > 0 && std::int64_t(records_.size()) > v.maxAgents) {
+        std::vector<std::pair<float, std::uint32_t>> order(records_.size());
+        for (std::size_t i = 0; i < records_.size(); ++i) {
+            const Vec3 d = records_[i].position - v.camera;
+            const float d2 = dot(d, d);
+            order[i] = {std::isfinite(d2) ? d2 : std::numeric_limits<float>::max(), std::uint32_t(i)};
+        }
+        const std::size_t keep = std::size_t(v.maxAgents);
+        std::nth_element(order.begin(), order.begin() + std::ptrdiff_t(keep), order.end());
+        order.resize(keep);
+        std::vector<std::uint32_t> kept;
+        kept.reserve(keep);
+        for (const auto& o : order) kept.push_back(o.second);
+        std::sort(kept.begin(), kept.end());
+        std::vector<CrowdInstance> next;
+        next.reserve(keep);
+        for (std::uint32_t i : kept) next.push_back(records_[i]);
+        counts.dropped += int(records_.size() - keep);
+        records_.swap(next);
+    }
+
+    const auto slot_of = [&](Entity crowd) -> Slot* {
+        const auto it = slots.find(std::uint64_t(crowd.bits()));
+        if (it == slots.end()) return nullptr;
+        Slot& s = it->second;
+        if (s.model) return s.usable ? &s : nullptr;
+        const std::string id = world.id_of(crowd);
+        if (s.comp) {
+            s.model = &resolve(v, crowd, *s.comp, id);
+        } else {
+            const auto m = models_.find(std::uint64_t(crowd.bits()));
+            s.model = m == models_.end() ? nullptr : &m->second;
+        }
+        if (!s.model || !s.model->ok) return nullptr;
+        if (!s.hasProto) {
+            warn_once(std::format("proto|{}", crowd.bits()),
+                      std::format("Crowd on '{}' has no MeshRenderer to draw its agents with. Its agents are not drawn. Hint: add a MeshRenderer "
+                                  "to the entity with mesh = Crowd.model (its mesh, material and flags are the agents'; the entity itself is "
+                                  "not drawn).",
+                                  id));
+            return nullptr;
+        }
+        if (s.comp && s.proto.mr->mesh != s.comp->model)
+            warn_once(std::format("mesh|{}", crowd.bits()),
+                      std::format("Crowd on '{}': its MeshRenderer.mesh is '{}' but Crowd.model is '{}'. The agents are drawn with the "
+                                  "MeshRenderer's mesh and skinned by the skeleton of Crowd.model. Hint: set both to the same model.",
+                                  id, s.proto.mr->mesh, s.comp->model));
+        s.scale = finite_or(crowd_proto_scale(s.proto.model), 1.0f);
+        s.bm.proto = s.proto;
+        s.bm.clips = s.model->baked;
+        s.usable = true;
+        return &s;
+    };
+    const auto impostor_ready = [&](Slot& s) {
+        if (s.impostor == 0) {
+            s.impostor = 2;
+            if (s.comp && !s.comp->impostor.empty() && v.impostors && v.impostorDraws && v.device && v.assets &&
+                v.impostors->resolve(*v.device, *v.assets, v.serial, s.comp->impostor, s.crowd, "Crowd.impostor",
+                                     "The far agents are drawn as baked agents instead.", "or clear Crowd.impostor.",
+                                     s.use))
+                s.impostor = 1;
+        }
+        return s.impostor == 1;
+    };
+
+    // The tier of every agent, after what this frame can do: no atlas for a far agent -> baked; no live clip, outside the view or past the nearest
+    // kCrowdMaxFull -> baked.
+    std::vector<CrowdInstance> bakedRecs;
+    struct FullAgent {
+        float d2;
+        std::uint32_t at;
+    };
+    std::vector<FullAgent> full;
+    bakedRecs.reserve(records_.size());
+    for (std::uint32_t i = 0; i < records_.size(); ++i) {
+        CrowdInstance r = records_[i];
+        if (r.tier >= std::uint8_t(CrowdTier::Culled)) continue;
+        Slot* s = slot_of(r.crowd);
+        if (!s) {
+            ++counts.dropped;
+            continue;
+        }
+        if (!std::isfinite(r.position.x) || !std::isfinite(r.position.y) || !std::isfinite(r.position.z)) {
+            ++counts.dropped;
+            continue;
+        }
+        if (r.tier == std::uint8_t(CrowdTier::Impostor)) {
+            if (impostor_ready(*s)) {
+                s->cards.push_back(r);
+                continue;
+            }
+            r.tier = std::uint8_t(CrowdTier::Baked);
+        }
+        if (r.tier == std::uint8_t(CrowdTier::Full)) {
+            const std::size_t slotIndex = std::min<std::size_t>(r.clipIndex, 2);
+            if (s->model->skeleton && s->model->live[slotIndex] &&
+                box_in_frustum(v.viewProj, v.z01, s->proto.bmin, s->proto.bmax,
+                               crowd_agent_matrix(r.position, r.yaw, s->scale))) {
+                const Vec3 d = r.position - v.camera;
+                full.push_back({dot(d, d), i});
+                continue;
+            }
+            r.tier = std::uint8_t(CrowdTier::Baked);
+        }
+        bakedRecs.push_back(r);
+    }
+    // Past kCrowdMaxFull the farther ones of the Full tier are drawn baked.
+    if (full.size() > std::size_t(kCrowdMaxFull)) {
+        const auto nearer = [](const FullAgent& a, const FullAgent& b) { return a.d2 != b.d2 ? a.d2 < b.d2 : a.at < b.at; };
+        std::nth_element(full.begin(), full.begin() + kCrowdMaxFull, full.end(), nearer);
+        for (std::size_t k = std::size_t(kCrowdMaxFull); k < full.size(); ++k) {
+            CrowdInstance r = records_[full[k].at];
+            r.tier = std::uint8_t(CrowdTier::Baked);
+            bakedRecs.push_back(r);
+        }
+        full.resize(std::size_t(kCrowdMaxFull));
+    }
+    std::sort(full.begin(), full.end(), [](const FullAgent& a, const FullAgent& b) { return a.at < b.at; });
+
+    std::vector<MeshItem> agents;
+    // Baked: one palette per (clip, frame), shared.
+    if (!bakedRecs.empty() && v.frames) {
+        BakedView bv;
+        bv.camera = v.camera;
+        bv.viewProj = v.viewProj;
+        bv.z01 = v.z01;
+        bv.linear = v.linear;
+        bv.serial = v.serial;
+        const BakedCounts bc = append_baked_instances(agents, bv, *v.frames, bakedRecs.data(), bakedRecs.size(),
+                                                      [&](Entity crowd) -> const BakedModel* {
+                                                          const auto it = slots.find(std::uint64_t(crowd.bits()));
+                                                          return it == slots.end() || !it->second.usable ? nullptr : &it->second.bm;
+                                                      });
+        counts.baked += bc.drawn;
+        counts.dropped += bc.skipped;
+        counts.bakedFrames = bc.frames;
+    }
+    // Full: a pose of its own, sampled at the agent's phase, and the pose a step before for the motion vectors.
+    for (const FullAgent& f : full) {
+        const CrowdInstance& r = records_[f.at];
+        Slot& s = *slot_of(r.crowd);
+        const int slotIndex = int(std::min<std::size_t>(r.clipIndex, 2));
+        const AnimClip& clip = *s.model->live[std::size_t(slotIndex)];
+        const float duration = std::max(clip.duration, 0.0f);
+        const float time = wrap01(r.clipTime) * duration;
+        float before = time;
+        if (std::isfinite(v.dt) && v.dt > 0.0f && duration > 0.0f) {
+            before = time - v.dt;
+            if (before < 0.0f) before += duration * std::ceil(-before / duration);
+            before = std::min(before, duration);
+        }
+        MeshItem item = s.proto;
+        item.model = crowd_agent_matrix(r.position, r.yaw, s.scale);
+        item.tint = to_scene(Color::hex(r.tint & 0xFFFFFFu), v.linear);
+        item.entity = kNullEntity;
+        item.baked = true;  // no entity of its own: the history of its palette is `prevAnim`, not the renderer's per-entity one
+        item.anim = live_proxy(v, *s.model, slotIndex, time);
+        item.prevAnim = before == time ? item.anim : live_proxy(v, *s.model, slotIndex, before);
+        item.skinLayout = skin_layout_key(item.anim);
+        item.dist = length(r.position - v.camera);
+        item.visible = true;
+        if (r.hasPrev) {
+            item.prevModel = crowd_agent_matrix(r.prevPosition, r.prevYaw, s.scale);
+            item.hasPrevModel = true;
+        }
+        agents.push_back(std::move(item));
+        ++counts.full;
+    }
+    // Impostors: a card per agent, the frame floor(phase * frames) of the atlas.
+    std::vector<ImpostorInstance> instances;
+    std::vector<MeshItem> cards;
+    const ImpostorCamera cam{v.camera, v.right, v.up, v.linear};
+    // The slots in the order of their entities, so the cards are in a fixed order whatever the hash table does.
+    std::vector<Slot*> withCards;
+    for (auto& [bits, s] : slots)
+        if (!s.cards.empty()) withCards.push_back(&s);
+    std::sort(withCards.begin(), withCards.end(), [](const Slot* a, const Slot* b) { return a->crowd.bits() < b->crowd.bits(); });
+    for (Slot* s : withCards) {
+        instances.clear();
+        const int frames = std::max(s->use.atlas->frames, 1);
+        for (const CrowdInstance& r : s->cards) {
+            ImpostorInstance ii;
+            ii.position = r.position;
+            ii.yawDeg = finite_or(r.yaw, 0.0f) * (180.0f / 3.14159265358979f);
+            ii.scale = s->scale;
+            const float f = std::min(std::floor(wrap01(r.clipTime) * float(frames)), float(frames - 1));
+            ii.frame = {f, f, 0.0f};
+            instances.push_back(ii);
+        }
+        const std::size_t first = cards.size();
+        v.impostors->append_cards(cards, s->proto, *v.impostorDraws, s->use, cam, instances.data(), instances.size());
+        for (std::size_t k = 0; first + k < cards.size() && k < s->cards.size(); ++k) {
+            MeshItem& c = cards[first + k];
+            const CrowdInstance& r = s->cards[k];
+            c.tint = to_scene(Color::hex(r.tint & 0xFFFFFFu), v.linear);
+            c.entity = kNullEntity;
+            c.dist = length(r.position - v.camera);
+            c.visible = box_in_frustum(v.viewProj, v.z01, c.bmin, c.bmax, Mat4::identity());
+            ++counts.impostors;
+        }
+    }
+    const std::size_t cardsFrom = agents.size();
+    for (MeshItem& c : cards) agents.push_back(std::move(c));
+
+    meshes.reserve(meshes.size() + agents.size());
+    meshBlended.reserve(meshBlended.size() + agents.size());
+    for (std::size_t i = 0; i < agents.size(); ++i) {
+        MeshItem& a = agents[i];
+        const bool isCard = i >= cardsFrom;
+        const bool isBlended = !isCard && a.mr && a.mesh && mesh_is_blended(*a.mr, *a.mesh, a.material);
+        a.crowd = true;
+        meshes.push_back(std::move(a));
+        meshBlended.push_back(isBlended ? 1 : 0);
+    }
+    return counts;
+}
+
+}  // namespace fa::render

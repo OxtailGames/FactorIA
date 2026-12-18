@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <unordered_map>
 
+#include "color_space.h"
 #include "fa/scene/crowd_render.h"
 #include "mesh_batch.h"
 
@@ -31,6 +33,18 @@ std::unique_ptr<Animator> make_proxy(const BakedClip& clip, int frame) {
 }
 
 }  // namespace
+
+Mat4 crowd_agent_matrix(const Vec3& position, float yaw, float scale) {
+    const bool finite = std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+    const float yawDeg = std::isfinite(yaw) ? yaw * (180.0f / 3.14159265358979f) : 0.0f;
+    return Mat4::translate(finite ? position : Vec3{0, 0, 0}) * Mat4::rotate_y_deg(yawDeg) *
+           Mat4::scale(Vec3{scale, scale, scale});
+}
+
+float crowd_proto_scale(const Mat4& model) {
+    const float s = length(Vec3{model.at(0, 0), model.at(0, 1), model.at(0, 2)});
+    return std::isfinite(s) && s > 1e-6f ? s : 1.0f;
+}
 
 const Animator* BakedFrames::proxy(const std::shared_ptr<const BakedClip>& clip, int frame, std::uint64_t serial) {
     const int f = std::clamp(frame, 0, std::max(clip->frames - 1, 0));
@@ -70,7 +84,7 @@ BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView
         std::vector<std::uint32_t> at;
     };
     std::vector<Group> groups;
-    std::unordered_map<std::uint64_t, std::size_t> groupOf;  // (crowd bits, clip index) -> groups
+    std::map<std::pair<std::uint64_t, std::size_t>, std::size_t> groupOf;  // (crowd bits, clip index) -> groups
     std::unordered_map<std::uint64_t, const BakedModel*> models;
     for (std::size_t i = 0; i < count; ++i) {
         const CrowdInstance& r = records[i];
@@ -92,7 +106,7 @@ BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView
             ++counts.skipped;
             continue;
         }
-        const std::uint64_t key = (crowdKey << 8) ^ std::uint64_t(clipIndex);
+        const auto key = std::make_pair(crowdKey, clipIndex);
         auto g = groupOf.find(key);
         if (g == groupOf.end()) {
             g = groupOf.emplace(key, groups.size()).first;
@@ -120,12 +134,13 @@ BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView
             const int before = f > 0 ? f - 1 : (clip.loop ? clip.frames - 1 : 0);
             MeshItem item = g.model->proto;
             // The scale of the Crowd entity (its world matrix is the proto's model): one number, as a crowd's agents are uniform.
-            const float protoScale = length(Vec3{item.model.at(0, 0), item.model.at(0, 1), item.model.at(0, 2)});
-            const float scale = std::isfinite(protoScale) && protoScale > 1e-6f ? protoScale : 1.0f;
-            const float yawDeg = std::isfinite(r.yaw) ? r.yaw * (180.0f / 3.14159265358979f) : 0.0f;
-            item.model =
-                Mat4::translate(r.position) * Mat4::rotate_y_deg(yawDeg) * Mat4::scale(Vec3{scale, scale, scale});
-            item.tint = Color::hex(r.tint & 0xFFFFFFu);
+            const float scale = crowd_proto_scale(item.model);
+            item.model = crowd_agent_matrix(r.position, r.yaw, scale);
+            if (r.hasPrev) {
+                item.prevModel = crowd_agent_matrix(r.prevPosition, r.prevYaw, scale);
+                item.hasPrevModel = true;
+            }
+            item.tint = to_scene(Color::hex(r.tint & 0xFFFFFFu), view.linear);
             item.entity =
                 kNullEntity;  // not an entity: no history of its own (fill_prev_models), the palettes of the frame before are prevAnim
             item.baked = true;

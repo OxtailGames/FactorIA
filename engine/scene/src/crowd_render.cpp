@@ -15,6 +15,7 @@ void collect_crowd_instances(const World& world, std::vector<CrowdInstance>& out
         const CrowdRuntime& rt = crowd->rt;
         const std::size_t n = std::min({rt.position.size(), rt.facing.size(), rt.phase.size(), rt.clipIndex.size(),
                                         rt.tint.size(), rt.tier.size(), rt.alive.size()});
+        const bool prev = rt.prevPosition.size() == rt.position.size() && rt.prevFacing.size() == rt.facing.size();
         for (std::size_t i = 0; i < n; ++i) {
             if (!rt.alive[i] || rt.tier[i] == CrowdTier::Culled) continue;
             CrowdInstance inst;
@@ -25,6 +26,11 @@ void collect_crowd_instances(const World& world, std::vector<CrowdInstance>& out
             inst.clipTime = rt.phase[i];
             inst.tint = rt.tint[i];
             inst.tier = static_cast<std::uint8_t>(rt.tier[i]);
+            if (prev) {
+                inst.prevPosition = rt.prevPosition[i];
+                inst.prevYaw = rt.prevFacing[i];
+                inst.hasPrev = true;
+            }
             out.push_back(inst);
         }
     }

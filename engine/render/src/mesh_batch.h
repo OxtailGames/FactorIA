@@ -103,6 +103,11 @@ struct MeshItem {
     // Never in the ray tracing scene.
     bool baked = false;
     const Animator* prevAnim = nullptr;
+    // A crowd agent (renderer_crowd.h): counted in RenderStats::crowdDrawCalls. An item with `hasPrevModel` was at `prevModel` one simulation step
+    // before (CrowdInstance::prevPosition), which the motion vectors read instead of the renderer's history (agents have no entity).
+    bool crowd = false;
+    bool hasPrevModel = false;
+    Mat4 prevModel;
     std::uint64_t skinLayout =
         0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)

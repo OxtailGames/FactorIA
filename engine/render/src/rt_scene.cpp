@@ -467,20 +467,18 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (casts) ++stats_.untracedCasters;
                 continue;  // a layer of a Shells: the ray tracing scene holds the mesh itself, not its strands (docs/OUTDOORS.md)
             }
-            if (mi.baked) {  // a crowd agent that plays a baked clip (baked_animation.h): thousands of them, drawn in the raster only
+            if (mi.baked) {  // a crowd agent with a baked or a live pose (renderer_crowd.h): thousands of them, drawn in the raster only
                 ++stats_.skippedBaked;
                 if (casts) ++stats_.untracedCasters;
                 if (!warnedBaked_) {
                     warnedBaked_ = true;
-                    FA_WARN(
-                        "render",
-                        "Ray tracing scene: the agents of a crowd that play a baked animation (and the far ones, drawn "
-                        "as "
-                        "impostor cards) are left out of the acceleration structure, so they cast no ray-traced shadow "
-                        "and "
-                        "appear in no reflection. Hint: nothing to fix for a crowd; a character that must reflect is a "
-                        "Crowd's near agent (it has its own Animator), within "
-                        "QualityLimits.animationFullRateDistance.");
+                    FA_WARN("render", "Ray tracing scene: the agents of a Crowd (the ones with a pose of their own, "
+                                      "the ones that play a baked "
+                                      "animation and the far ones, drawn as impostor cards) are left out of the "
+                                      "acceleration structure, so they "
+                                      "cast no ray-traced shadow and appear in no reflection. Hint: nothing to fix for "
+                                      "a crowd; a character that "
+                                      "must appear in ray-traced reflections is an entity with its own Animator.");
                 }
                 continue;
             }
