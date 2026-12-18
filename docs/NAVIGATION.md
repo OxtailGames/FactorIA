@@ -321,7 +321,7 @@ does not move crowds), the renderer draws them (docs/animation/ANIMATION_3D.md, 
 3. **Steering.** Each agent aims at the middle of the next two cells of its flow field (the exact goal at the end), at its own walking
    speed, slowing down near the goal. `AvoidanceSolver` (`fa/physics/avoidance.h`) changes that velocity by the others near it: every agent
    within `neighbourRadius`, the nearest `maxNeighbours` of them (ties by index), pushes it away while they overlap, and pushes it aside
-   when the two would pass closer than their radii within two seconds (it steps to its own right when they meet head on). `avoidance`
+   when the two would pass closer than their radii within two seconds (it steps to its own left when they meet head on). `avoidance`
    (0 to 1) is how much of that push is added to the preferred velocity: 0 makes the agents ignore each other. The velocity then changes by at
    most 8 m/s per second, the agent moves, slides along a wall (never into a blocked cell) and stays inside `bounds`, and overlapping agents
    are pushed apart once more. The method is a deterministic separation plus closest-approach prediction, not ORCA: it has no linear
@@ -377,8 +377,9 @@ new number.
 ### Determinism, saving and limits
 
 - Agents are in `game.state_hash` (position, velocity, facing, phase, clip, tint, walking speed, stuck time and arrival of each, in slot
-  order). A copy of a Crowd component keeps its agents with those; what it loses is the grid and flow fields (rebuilt from the scene), the
-  `run` of `crowd.set_goal` (the copy walks) and the count of spawn calls. The same scene, steps and inputs
+  order). A copy of the Crowd struct made in C++ keeps its agents with those; what it loses is the grid and flow fields (rebuilt from the scene), the
+  `run` of `crowd.set_goal` (the copy walks) and the count of spawn calls. An entity duplicated in the editor or a prefab instanced goes
+  through JSON, which holds the configuration only (the agents are not serialized), so that copy starts its own crowd from `count`. The same scene, steps and inputs
   give the same hash on every platform: the work order is fixed (crowds by entity, agents by index, neighbours by distance then index), the
   trigonometry is `fa::det`, and the build does not fuse multiply-adds.
 - The agents are not saved. A scene that loads (also `scene.reload`) starts its crowds again from `count`,

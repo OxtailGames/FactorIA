@@ -1153,7 +1153,12 @@ TEST_CASE("impostor render: the cards of a Foliage with an animated atlas play f
     };
     CHECK(at(k1, 0.0f) != at(k2, 0.0f));
     CHECK(at(k1, 0.0f) != at(k1, 0.5f));
-    CHECK(at(k1, 3.0f) == doctest::Approx(at(k1, 3.0f)));
+    {  // the same key and clock are the same playback
+        const render::ImpostorPlayback p1 = render::impostor_playback_at(a, 3.0f, k1);
+        const render::ImpostorPlayback p2 = render::impostor_playback_at(a, 3.0f, k1);
+        CHECK(p1.frame0 == p2.frame0);
+        CHECK(p1.blend == doctest::Approx(p2.blend));
+    }
     ImpostorAtlas still;
     CHECK(render::impostor_playback_at(still, 5.0f, k1).frame0 == 0.0f);
     // drawn: two world times show two pictures with the animated atlas, one with a static one

@@ -51,7 +51,7 @@ void CrowdRenderer::clear() {
     clips_.clear();
     // The scratch of gather() goes too: a world with no Crowd keeps none of its memory.
     std::vector<CrowdInstance>().swap(records_);
-    std::unordered_map<std::uint64_t, Slot>().swap(slots_);
+    std::vector<Slot>().swap(slots_);
     std::vector<std::pair<float, std::uint32_t>>().swap(order_);
     std::vector<std::uint32_t>().swap(kept_);
     std::vector<CrowdInstance>().swap(next_);
@@ -234,7 +234,7 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         }
         return counts;
     }
-    std::unordered_map<std::uint64_t, Slot>& slots = slots_;
+    std::vector<Slot>& slots = slots_;
     // The slots hold shared clips and copies of items: they go when the gather ends, so a removed Crowd's baked clips can be freed.
     struct Done {
         CrowdRenderer& self;
@@ -247,14 +247,22 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     } done{*this};
     slots.clear();
     slots.reserve(crowds.size() + (anyInjected ? v.injected->size() : 0));
+    // Sorted by the entity's bits, one slot per entity (an injected Crowd replaces the component of the same entity); the pointers into the
+    // vector stay valid because nothing is added after this block.
+    const auto slot_find = [&slots](std::uint64_t bits) -> Slot* {
+        const auto it = std::lower_bound(slots.begin(), slots.end(), bits, [](const Slot& s, std::uint64_t b) {
+            return std::uint64_t(s.crowd.bits()) < b;
+        });
+        return it != slots.end() && std::uint64_t(it->crowd.bits()) == bits ? &*it : nullptr;
+    };
     for (Entity e : crowds) {
-        Slot& s = slots[std::uint64_t(e.bits())];
+        Slot& s = slots.emplace_back();
         s.crowd = e;
         s.comp = world.get<Crowd>(e);
     }
     if (anyInjected) {
         for (const InjectedCrowd& c : *v.injected) {
-            Slot& s = slots[std::uint64_t(c.crowd.bits())];
+            Slot& s = slots.emplace_back();
             s.crowd = c.crowd;
             s.comp = nullptr;
             Model& m = models_[std::uint64_t(c.crowd.bits())];
@@ -264,11 +272,23 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
             m.baked = c.clips;
         }
     }
+    // One slot per entity: of equal entities the last stays (an injected Crowd replaces the component of the same entity).
+    std::stable_sort(slots.begin(), slots.end(),
+                     [](const Slot& a, const Slot& b) { return a.crowd.bits() < b.crowd.bits(); });
+    {
+        std::size_t out = 0;
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            if (i + 1 < slots.size() && slots[i + 1].crowd.bits() == slots[i].crowd.bits()) continue;
+            if (out != i) slots[out] = std::move(slots[i]);
+            ++out;
+        }
+        slots.resize(out);
+    }
     // A Crowd that is gone (the entity was destroyed, or the component removed) keeps neither its skeleton nor its baked clips.
     {
         bool pruned = false;
         for (auto it = models_.begin(); it != models_.end();) {
-            if (slots.find(it->first) == slots.end()) {
+            if (!slot_find(it->first)) {
                 it = models_.erase(it);
                 pruned = true;
             } else {
@@ -282,9 +302,9 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     {
         std::size_t out = 0;
         for (std::size_t i = 0; i < meshes.size(); ++i) {
-            const auto it = slots.find(std::uint64_t(meshes[i].entity.bits()));
-            if (it != slots.end() && !meshes[i].entity.is_null()) {
-                Slot& s = it->second;
+            Slot* owner = slot_find(std::uint64_t(meshes[i].entity.bits()));
+            if (owner && !meshes[i].entity.is_null()) {
+                Slot& s = *owner;
                 if (!s.hasProto && meshes[i].mesh && meshes[i].mr) {
                     s.proto = meshes[i];
                     s.hasProto = true;
@@ -332,9 +352,9 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     }
 
     const auto slot_of = [&](Entity crowd) -> Slot* {
-        const auto it = slots.find(std::uint64_t(crowd.bits()));
-        if (it == slots.end()) return nullptr;
-        Slot& s = it->second;
+        Slot* found = slot_find(std::uint64_t(crowd.bits()));
+        if (!found) return nullptr;
+        Slot& s = *found;
         if (s.model) return s.usable ? &s : nullptr;
         const std::string id = world.id_of(crowd);
         if (s.comp) {
@@ -348,6 +368,15 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
             // The entity has a MeshRenderer, but its item is not in this camera's list (Camera.hideTags / showTags, the scope, a mesh that is still
             // loading): this camera does not draw the Crowd, which is nothing to warn about, and its agents are not "dropped".
             if (world.get<MeshRenderer>(crowd)) {
+                if (!v.cameraDraws || v.cameraDraws(crowd)) {
+                    // This camera would draw the entity, yet its MeshRenderer gave no item: not the camera's filter, so no camera draws the agents.
+                    warn_once(std::format("noitem|{}", crowd.bits()),
+                              std::format("Crowd on '{}': its MeshRenderer gives nothing to draw the agents with, so "
+                                          "they are not drawn. Hint: check MeshRenderer.mesh (the same model as "
+                                          "Crowd.model) and that the entity is enabled.",
+                                          id));
+                    return nullptr;
+                }
                 s.hidden = true;
                 return nullptr;
             }
@@ -398,8 +427,8 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         if (r.tier >= std::uint8_t(CrowdTier::Culled)) continue;
         Slot* s = slot_of(r.crowd);
         if (!s) {
-            const auto owner = slots.find(std::uint64_t(r.crowd.bits()));
-            if (owner == slots.end() || !owner->second.hidden) ++counts.dropped;
+            const Slot* owner = slot_find(std::uint64_t(r.crowd.bits()));
+            if (!owner || !owner->hidden) ++counts.dropped;
             continue;
         }
         if (!std::isfinite(r.position.x) || !std::isfinite(r.position.y) || !std::isfinite(r.position.z)) {
@@ -451,11 +480,11 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         bv.z01 = v.z01;
         bv.linear = v.linear;
         bv.serial = v.serial;
-        const BakedCounts bc = append_baked_instances(
-            agents, bv, *v.frames, bakedRecs.data(), bakedRecs.size(), [&](Entity crowd) -> const BakedModel* {
-                const auto it = slots.find(std::uint64_t(crowd.bits()));
-                return it == slots.end() || !it->second.usable ? nullptr : &it->second.bm;
-            });
+        const BakedCounts bc = append_baked_instances(agents, bv, *v.frames, bakedRecs.data(), bakedRecs.size(),
+                                                      [&](Entity crowd) -> const BakedModel* {
+                                                          Slot* found = slot_find(std::uint64_t(crowd.bits()));
+                                                          return !found || !found->usable ? nullptr : &found->bm;
+                                                      });
         counts.baked += bc.drawn;
         counts.dropped += bc.skipped;
         counts.bakedFrames = bc.frames;
@@ -500,10 +529,8 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     // The slots in the order of their entities, so the cards are in a fixed order whatever the hash table does.
     std::vector<Slot*>& withCards = withCards_;
     withCards.clear();
-    for (auto& [bits, s] : slots)
-        if (!s.cards.empty()) withCards.push_back(&s);
-    std::sort(withCards.begin(), withCards.end(),
-              [](const Slot* a, const Slot* b) { return a->crowd.bits() < b->crowd.bits(); });
+    for (Slot& s : slots)
+        if (!s.cards.empty()) withCards.push_back(&s);  // the slots are already in the order of their entities
     for (Slot* s : withCards) {
         instances.clear();
         const int frames = std::max(s->use.atlas->frames, 1);

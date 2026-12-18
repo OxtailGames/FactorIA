@@ -2081,7 +2081,8 @@ inline constexpr std::int32_t kMaxCrowdAgents = 100000;
 
 // A crowd of agents that walk to a goal and avoid each other, drawn as instances of one skinned model (M115.2, docs/NAVIGATION.md,
 // "Crowds"). This is only the configuration: the agents are runtime data (CrowdRuntime), not entities, and they are not saved with
-// the scene. `count` agents are spawned inside `spawnArea` when the scene starts; scripts and commands add, remove and redirect agents.
+// the scene: a copy of the struct in C++ keeps its agents, but an entity duplicated or a prefab instanced goes through JSON, which has only this
+// configuration, so that copy starts its own crowd. `count` agents are spawned inside `spawnArea` when the scene starts; scripts and commands add, remove and redirect agents.
 // The box fields (`spawnArea`, `bounds`) are objects {"min": [x, y, z], "max": [x, y, z]} in world space.
 struct Crowd {
     std::string model;  // asset path of the skinned model (.glb/.gltf) every agent shows

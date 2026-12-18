@@ -13,7 +13,7 @@
 // matrix mirrors, a negative determinant: the model is then its x axis flipped and turned by a proper rotation), fa_id1 = that rotation world
 // -> model as a quaternion (x, y, z, w), fa_id2 = the moments of an animated atlas (M115.2, docs/BIG_WORLDS_LOD.md "Animated impostors"): x = the
 // sheet drawn, y = the next one, z = how much of the next (0 = only the first, and the second set of reads is skipped), w = the card's
-// tint (a crowd agent's; the complement of 0xRRGGBB as an exact float like the 4th row of a mesh instance, mesh_common.glsl fa_decode_tint, so 0 = white); all zero for a static atlas.
+// tint (a crowd agent's; the complement of 0xRRGGBB as an exact float like the 4th row of a mesh instance, mesh_common.glsl fa_decode_tint, so 0 = white); x, y and z are zero for a static atlas (w still carries the tint).
 // Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage; the same four vec4):
 //   fa_i_cam   xyz the camera's world position, w = frames per side of the atlas
 //   fa_i_right xyz the camera's right axis, w = 1 for hemiOctahedral, 0 for octahedral

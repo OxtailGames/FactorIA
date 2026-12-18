@@ -147,7 +147,7 @@ std::string anim3d_content_hash(const Anim3DClip& clip);
 Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vector<MotionDbSource>& sources,
                                  const MotionDbOptions& options = {});
 
-// The database as the JSON of the file (numbers rounded so the bytes are the same on every machine): clips, `scale`, the entries as
+// The database as the JSON of the file (numbers rounded, so the same input gives the same bytes on one build and the last-digit differences between CPUs are hidden, except for a value on a rounding edge): clips, `scale`, the entries as
 // parallel arrays and the features as one flat array of 27 numbers per entry.
 Json motion_db_to_json(const MotionDb& db);
 // Reads a database; every error names `file` and the JSON pointer of the problem, and nothing is read out of bounds.

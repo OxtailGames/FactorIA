@@ -613,7 +613,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             }
             // Past impostorDistance the instance is its mesh's card (when its atlas can be drawn): within a band of a tenth of the distance
             // the two cross-fade with the dither of a MeshRenderer's LOD cross-fade, in the same eight steps as the distance fade, and past
-            // fadeStart the card fades out like the mesh does. The fade is a function of the distance alone, so a still camera shows a still image.
+            // fadeStart the card fades out like the mesh does. The fade is a function of the distance alone, so a still camera shows a still fade (the cards of an animated atlas keep playing).
             float meshFade = step > 0 ? foliage_fade_amount(step) : 0.0f, cardFade = 0.0f;
             bool wantMesh = true, wantCard = false;
             if (job.impostorDistance > 0.0f && dist >= job.impostorDistance && card_ready(p.mesh)) {

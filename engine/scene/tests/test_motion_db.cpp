@@ -220,6 +220,35 @@ TEST_CASE("motion db: a damaged file is an error that names the file and the poi
     j["features"][3] = "x";
     expect_error(j, "/features/3");
     CHECK_FALSE(motion_db_from_json(Json::array(), "bad.motiondb.json").ok());
+    // every error of the file says how to fix it
+    for (const char* key : {"/entries", "/features", "/scale"}) {
+        Json broken = good;
+        broken.erase(std::string(key).substr(1));
+        auto r = motion_db_from_json(broken, "bad.motiondb.json");
+        REQUIRE_FALSE(r.ok());
+        CHECK_FALSE(r.error().hint.empty());
+    }
+    Json badFrame = good;
+    badFrame["entries"]["frame"][0] = 0.5;
+    auto rf = motion_db_from_json(badFrame, "bad.motiondb.json");
+    REQUIRE_FALSE(rf.ok());
+    CHECK_FALSE(rf.error().hint.empty());
+}
+
+TEST_CASE("motion db: tag sets are written once, in the order they first appear, and read back to the same rows") {
+    auto walk = generate("walk");
+    MotionDbOptions o;
+    o.tags = {"a"};
+    MotionDb db = build({source("anim/p_walk.anim.json", walk)}, o);
+    REQUIRE(db.entries.size() > 10);
+    for (std::size_t i = 0; i < db.entries.size(); ++i)
+        if (i % 3 == 0) db.entries[i].tags = {"other"};  // alternating sets: the index of an earlier set is found again
+    const Json j = motion_db_to_json(db);
+    CHECK(j["tagSets"].size() >= 2);
+    auto back = motion_db_from_json(j, "x.motiondb.json");
+    REQUIRE(back.ok());
+    for (std::size_t i = 0; i < db.entries.size(); ++i) CHECK(back->entries[i].tags == db.entries[i].tags);
+    CHECK(motion_db_to_json(*back).dump() == j.dump());
 }
 
 TEST_CASE("motion db: inputs the builder refuses say what to change") {
@@ -231,6 +260,19 @@ TEST_CASE("motion db: inputs the builder refuses say what to change") {
     };
     CHECK(err({}).find("no clips") != std::string::npos);
     CHECK(err({source("a", walk), source("a", walk)}).find("twice") != std::string::npos);
+    {  // two spellings of one file (Windows and macOS) are one clip, and the error names both
+        const std::string both = err({source("anim/a.anim.json", walk), source("anim/A.anim.json", walk)});
+        CHECK(both.find("anim/a.anim.json") != std::string::npos);
+        CHECK(both.find("anim/A.anim.json") != std::string::npos);
+        CHECK(both.find("case") != std::string::npos);
+    }
+    {  // a clip that was not loaded says how to fix it
+        MotionDbSource none;
+        none.path = "anim/gone.anim.json";
+        auto r = build_motion_db(*person()->sk, {none}, {});
+        REQUIRE_FALSE(r.ok());
+        CHECK_FALSE(r.error().hint.empty());
+    }
     MotionDbOptions o;
     o.footL = "foot_lef";
     const std::string e = err({source("a", walk)}, o);

@@ -1789,3 +1789,41 @@ TEST_CASE("anim3d.motion_db: undo puts the previous file back, and bad arguments
     p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
     CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}}), "overwrite"));
 }
+
+TEST_CASE("anim3d.motion_db: assets.regenerate builds the database again after a clip changed") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    const std::string before = read_all(p.file(db));
+    CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 0);  // nothing changed: nothing to do
+    p.ok("anim3d.set_clip", {{"path", walk}, {"loop", false}});
+    CHECK(p.ok("anim3d.motion_db_info", {{"path", db}})["stale"] == true);
+    const Json re = p.ok("assets.regenerate", {{"stale", true}});
+    CHECK(re["count"].get<int>() >= 1);
+    CHECK(read_all(p.file(db)) != before);
+    CHECK(p.clip(db)["clips"][0]["loop"] == false);
+    CHECK(p.ok("anim3d.motion_db_info", {{"path", db}})["stale"] == false);
+}
+
+TEST_CASE(
+    "anim3d.motion_db: clip paths that differ only by case are one clip, and the info skips hidden and build folders") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    const std::string err =
+        p.error_text("anim3d.motion_db", {{"clips", {walk, "anim/Hero_Walk.anim.json"}}, {"rig", kHero}});
+    CHECK(contains(err, "/clips/1"));
+    CHECK(contains(err, "Hero_Walk"));
+    CHECK(contains(err, "hero_walk"));
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    const std::string bytes = read_all(p.file(db));
+    for (const char* extra :
+         {"build/x.motiondb.json", ".hidden/y.motiondb.json", "anim/node_modules/z.motiondb.json"}) {
+        std::filesystem::create_directories(std::filesystem::path(p.file(extra)).parent_path());
+        write_all(p.file(extra), bytes);
+    }
+    const Json list = p.ok("anim3d.motion_db_info", Json::object());
+    REQUIRE(list["databases"].size() == 1);
+    CHECK(list["databases"][0] == db);
+}

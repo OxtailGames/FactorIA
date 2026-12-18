@@ -69,7 +69,9 @@ own mirror image. Every row carries tags: the clip's `generated.kind` (walk, run
 
 `scale` in the file is the standard deviation of each of the 27 dimensions over all rows (at least 0.0001): the matcher divides every
 dimension by it before it weighs the distance, so metres, speeds and angles count alike. Numbers are rounded (0.1 mm and 1e-4 of a
-unit, `scale` to 6 decimals) and the same clips give the same bytes. Each clip's content hash is recorded: `anim3d.motion_db_info {path?}`
+unit, `scale` to 6 decimals, then written with 7 significant digits), so the same clips, rig and options give the same bytes on one build. Across
+machines the rounding hides the last-digit differences of floating-point arithmetic (arm64 against x86), but a value that lands right on a rounding
+edge can still differ in its last digit: compare databases by `rows` and `anim3d.motion_db_info`, not by hash. Each clip's content hash is recorded: `anim3d.motion_db_info {path?}`
 says per clip whether it is `current`, `changed`, `missing` or `unreadable`, and `project.validate` warns "Stale motion database" for any
 that is not (and reports a file that does not read as an error with the JSON pointer). The result of the command carries `undo` (a call of
 `anim3d.restore` with the database's path, which puts the previous file back or deletes the one the call made; a previous file over 4 MB is

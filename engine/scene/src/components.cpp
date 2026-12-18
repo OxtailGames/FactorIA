@@ -3444,8 +3444,9 @@ static void register_animator(TypeRegistry& r) {
             "rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a "
             "second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette "
             "see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a "
-            "character out of its view is not rebuilt at all); leave this off for a character those must see "
-            "exact.")
+            "character out of its view is not rebuilt at all). The cone also depends on the size of the game "
+            "target (the window): which characters are rebuilt can change when the window is resized. Leave this "
+            "off for a character those must see exact.")
         .field("fade", &Animator::fade,
                "Cross-fade seconds used when `clip` is changed by assignment (play() takes its own).")
         .range(0, 60)

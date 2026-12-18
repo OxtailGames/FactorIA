@@ -176,3 +176,38 @@ TEST_CASE("bake cache: threads asking for the same clips share one bake each") {
     }
     CHECK(cache.texels() == 180 + (*got[1]).texels.size() / 4);
 }
+
+TEST_CASE("bake cache: threads asking for clips while another drops the unused ones, as end_frame does every frame") {
+    Fixture fx;
+    auto sk = model();
+    BakedClipCache cache;
+    constexpr int kThreads = 3;
+    std::atomic<int> failed{0};
+    std::atomic<bool> stop{false};
+    std::thread dropper([&] {
+        while (!stop.load()) {
+            cache.drop_unused();
+            std::this_thread::yield();
+        }
+    });
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t)
+        threads.emplace_back([&] {
+            for (int round = 0; round < 30; ++round) {
+                auto x = cache.get(sk, "Bend", 30, true);
+                auto y = cache.get(sk, "Bend", 15, false);
+                // a clip a thread holds stays valid while the cache drops its entry
+                if (!x || !y || !*x || !*y || (*x)->texels.empty() || (*y)->texels.empty()) {
+                    ++failed;
+                    return;
+                }
+            }
+        });
+    for (std::thread& th : threads) th.join();
+    stop = true;
+    dropper.join();
+    CHECK(failed.load() == 0);
+    cache.drop_unused();
+    CHECK(cache.size() == 0);
+    CHECK(cache.texels() == 0);
+}

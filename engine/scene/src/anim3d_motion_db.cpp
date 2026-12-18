@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -290,14 +291,27 @@ Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vecto
     const std::array<int, kPoints> nodes{hips, *footL, *footR};
 
     // Every clip: a valid input, bones the rig has, and the size of the result, all before any row is allocated.
-    std::set<std::string> seen;
+    std::map<std::string, std::string>
+        seen;  // lower-case path -> the spelling given first: on Windows these are one file
     double total = 0.0;
     for (std::size_t i = 0; i < sources.size(); ++i) {
         const MotionDbSource& src = sources[i];
-        if (!src.clip) return problem(std::format("build_motion_db: clips[{}] ('{}') was not loaded", i, src.path), "");
-        if (!seen.insert(src.path).second)
-            return problem(std::format("build_motion_db: the clip '{}' is given twice (clips[{}])", src.path, i),
-                           "Name every clip once.");
+        if (!src.clip)
+            return problem(std::format("build_motion_db: clips[{}] ('{}') was not loaded", i, src.path),
+                           "Check that the clip file exists and reads (anim3d.info on it), then build the database "
+                           "again with anim3d.motion_db.");
+        std::string lower = src.path;
+        for (char& ch : lower)
+            if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+        const auto dup = seen.emplace(lower, src.path);
+        if (!dup.second)
+            return problem(
+                dup.first->second == src.path
+                    ? std::format("build_motion_db: the clip '{}' is given twice (clips[{}])", src.path, i)
+                    : std::format("build_motion_db: the clips '{}' and '{}' differ only by case, which is one "
+                                  "file on Windows and macOS (clips[{}])",
+                                  dup.first->second, src.path, i),
+                "Name every clip once, with one spelling.");
         const Anim3DClip& clip = *src.clip;
         if (!(clip.duration >= kMinClipSeconds && clip.duration <= kMaxClipSeconds))
             return problem(std::format("build_motion_db: '{}' lasts {} s; a database clip lasts 0.05 s to 3600 s",
@@ -456,11 +470,23 @@ Json motion_db_to_json(const MotionDb& db) {
     j["scale"] = scale;
     // Tag sets in the order they first appear; every entry points at one.
     std::vector<std::vector<std::string>> sets;
+    std::map<std::vector<std::string>, std::size_t>
+        setIndex;  // a set by its tags: no scan, no copy of a set that is known
     Json clip = Json::array(), frame = Json::array(), mirror = Json::array(), tagSet = Json::array();
+    std::size_t at = 0;
+    bool haveAt = false;
     for (const MotionDbEntry& e : db.entries) {
-        std::size_t at = 0;
-        while (at < sets.size() && sets[at] != e.tags) ++at;
-        if (at == sets.size()) sets.push_back(e.tags);
+        if (!haveAt || sets[at] != e.tags) {  // rows of one clip mostly share their set: the previous row's index first
+            const auto found = setIndex.find(e.tags);
+            if (found != setIndex.end()) {
+                at = found->second;
+            } else {
+                at = sets.size();
+                setIndex.emplace(e.tags, at);
+                sets.push_back(e.tags);
+            }
+            haveAt = true;
+        }
         clip.push_back(e.clip);
         frame.push_back(e.frame);
         mirror.push_back(e.mirrored ? 1 : 0);
@@ -530,22 +556,27 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
     for (std::size_t d = 0; d < kMotionFeatureFloats; ++d) {
         double v = 0.0;
         if (!read_number(json["scale"][d], 1e-9, 1e9, v))
-            return bad(file, "/scale/" + std::to_string(d), "a scale is a positive number", "");
+            return bad(file, "/scale/" + std::to_string(d), "a scale is a positive number",
+                       "Build the database again with anim3d.motion_db.");
         db.scale[d] = float(v);
     }
 
     std::vector<std::vector<std::string>> sets;
     if (json.contains("tagSets")) {
         if (!json["tagSets"].is_array())
-            return bad(file, "/tagSets", "`tagSets` must be a list of lists of strings", "");
+            return bad(file, "/tagSets", "`tagSets` must be a list of lists of strings",
+                       "Example: [[], [\"walk\"]]. The file is damaged or was edited by hand: build it again with "
+                       "anim3d.motion_db.");
         for (std::size_t i = 0; i < json["tagSets"].size(); ++i) {
             const Json& s = json["tagSets"][i];
-            if (!s.is_array()) return bad(file, "/tagSets/" + std::to_string(i), "a tag set is a list of strings", "");
+            if (!s.is_array())
+                return bad(file, "/tagSets/" + std::to_string(i), "a tag set is a list of strings",
+                           "Build the database again with anim3d.motion_db.");
             std::vector<std::string> one;
             for (std::size_t k = 0; k < s.size(); ++k) {
                 if (!s[k].is_string())
                     return bad(file, "/tagSets/" + std::to_string(i) + "/" + std::to_string(k), "a tag is a string",
-                               "");
+                               "Build the database again with anim3d.motion_db.");
                 one.push_back(s[k].get<std::string>());
             }
             sets.push_back(std::move(one));
@@ -554,11 +585,12 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
 
     if (!json.contains("entries") || !json["entries"].is_object())
         return bad(file, "/entries", "`entries` must be an object of parallel lists {clip, frame, mirrored, tagSet}",
-                   "");
+                   "Build the database again with anim3d.motion_db.");
     const Json& ent = json["entries"];
     for (const char* key : {"clip", "frame", "mirrored", "tagSet"})
         if (!ent.contains(key) || !ent[key].is_array())
-            return bad(file, std::string("/entries/") + key, std::string("`") + key + "` must be a list", "");
+            return bad(file, std::string("/entries/") + key, std::string("`") + key + "` must be a list",
+                       "Build the database again with anim3d.motion_db.");
     const std::size_t rows = ent["clip"].size();
     if (rows > kMaxMotionDbEntries)
         return bad(file, "/entries/clip",
@@ -570,7 +602,8 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
                        std::format("{} items, but `clip` has {}", ent[key].size(), rows),
                        "The four lists have one item per entry.");
     if (!json.contains("features") || !json["features"].is_array())
-        return bad(file, "/features", "`features` must be a flat list of numbers", "");
+        return bad(file, "/features", "`features` must be a flat list of numbers",
+                   "Build the database again with anim3d.motion_db.");
     const std::uint64_t wanted = std::uint64_t(rows) * kMotionFeatureFloats;
     if (std::uint64_t(json["features"].size()) != wanted)
         return bad(file, "/features",
@@ -584,15 +617,19 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
         double clip = 0.0, frame = 0.0, tagSet = 0.0;
         if (!read_number(ent["clip"][i], 0.0, double(db.clips.size() - 1), clip) || clip != std::floor(clip))
             return bad(file, at + "clip/" + std::to_string(i),
-                       std::format("not the index of one of the {} clips", db.clips.size()), "");
+                       std::format("not the index of one of the {} clips", db.clips.size()),
+                       "The file is damaged or was edited by hand: build it again with anim3d.motion_db.");
         if (!read_number(ent["frame"][i], 0.0, 1e9, frame) || frame != std::floor(frame))
-            return bad(file, at + "frame/" + std::to_string(i), "a frame is a whole number", "");
+            return bad(file, at + "frame/" + std::to_string(i), "a frame is a whole number",
+                       "Build the database again with anim3d.motion_db.");
         if (!ent["mirrored"][i].is_number() && !ent["mirrored"][i].is_boolean())
-            return bad(file, at + "mirrored/" + std::to_string(i), "`mirrored` is 0 or 1", "");
+            return bad(file, at + "mirrored/" + std::to_string(i), "`mirrored` is 0 or 1",
+                       "Build the database again with anim3d.motion_db.");
         if (!sets.empty()) {
             if (!read_number(ent["tagSet"][i], 0.0, double(sets.size() - 1), tagSet) || tagSet != std::floor(tagSet))
                 return bad(file, at + "tagSet/" + std::to_string(i),
-                           std::format("not the index of one of the {} tag sets", sets.size()), "");
+                           std::format("not the index of one of the {} tag sets", sets.size()),
+                           "The file is damaged or was edited by hand: build it again with anim3d.motion_db.");
         }
         MotionDbEntry e;
         e.clip = std::uint32_t(clip);
@@ -606,7 +643,7 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
             double v = 0.0;
             if (!read_number(json["features"][i * kMotionFeatureFloats + d], -1e9, 1e9, v))
                 return bad(file, "/features/" + std::to_string(i * kMotionFeatureFloats + d),
-                           "a feature is a finite number", "");
+                           "a feature is a finite number", "Build the database again with anim3d.motion_db.");
             flat[d] = float(v);
         }
         db.features.push_back(MotionFeature::from_flat(flat));

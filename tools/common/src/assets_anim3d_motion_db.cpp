@@ -93,9 +93,15 @@ Json anim3d_motion_db_command(const std::string& projectDir, const Json& a) {
                  "Each is a project-relative .anim.json path.");
         Json one = obj({{"c", c}});
         const std::string rel = clip_path_arg("anim3d.motion_db", one, "c");
-        if (std::find(clipPaths.begin(), clipPaths.end(), rel) != clipPaths.end())
-            fail("invalid_argument", "anim3d.motion_db: " + at + " repeats the clip '" + rel + "'.",
-                 "Name every clip once.");
+        // case-insensitively: two spellings are one file on Windows and macOS
+        const auto same = std::find_if(clipPaths.begin(), clipPaths.end(),
+                                       [&](const std::string& o) { return to_lower(o) == to_lower(rel); });
+        if (same != clipPaths.end())
+            fail("invalid_argument",
+                 *same == rel ? "anim3d.motion_db: " + at + " repeats the clip '" + rel + "'."
+                              : "anim3d.motion_db: " + at + " is '" + rel + "', the same file as '" + *same +
+                                    "' (the spelling differs only by case).",
+                 "Name every clip once, with one spelling.");
         clipPaths.push_back(rel);
     }
     if (!hasOut) {
@@ -196,8 +202,17 @@ Json anim3d_motion_db_info_command(const std::string& projectDir, const Json& a)
     if (!a.contains("path") || a["path"].is_null()) {
         Json files = Json::array();
         ProjectRootGuard root(projectDir);
-        for (const std::string& f : fs::list(".", true, ".json"))
-            if (ends_with(to_lower(f), kMotionDbSuffix)) files.push_back(f);
+        for (const std::string& f : fs::list(".", true, ".json")) {
+            if (!ends_with(to_lower(f), kMotionDbSuffix)) continue;
+            // not what the other listings of project files skip: hidden folders, node_modules and the top-level build/
+            const std::vector<std::string> parts = split(f, '/');
+            bool skip = false;
+            for (std::size_t i = 0; i + 1 < parts.size(); ++i)
+                if ((!parts[i].empty() && parts[i][0] == '.') || parts[i] == "node_modules" ||
+                    (i == 0 && parts[i] == "build"))
+                    skip = true;
+            if (!skip) files.push_back(f);
+        }
         Json r = obj({{"databases", files}});
         r["nextSteps"] = Json::array(
             {files.empty()

@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -82,6 +83,9 @@ public:
         std::uint64_t serial = 0;      // Renderer::Impl::frameSerial
         std::int64_t maxAgents = 0;    // QualityLimits::maxCrowdAgents: the nearest ones stay (0 or less = no limit)
         std::uint64_t bakeTexels = 0;  // QualityLimits::bakedAnimationTexels (0 = no limit)
+        // True when this camera would draw the entity (its tag filter and scope): a Crowd entity it does not draw is quiet, one it draws whose
+        // MeshRenderer gives no item warns once. Null = every entity (tests).
+        std::function<bool(Entity)> cameraDraws;
         const std::vector<InjectedCrowd>* injected = nullptr;         // tests: crowds made by hand ...
         const std::vector<CrowdInstance>* injectedRecords = nullptr;  // ... and their agents
     };
@@ -158,7 +162,8 @@ private:
     std::uint64_t nextModelId_ = 1;
     // Scratch of gather(), reused from camera to camera and frame to frame (clear() gives the memory back).
     std::vector<CrowdInstance> records_;
-    std::unordered_map<std::uint64_t, Slot> slots_;
+    std::vector<Slot>
+        slots_;  // sorted by the Crowd entity's bits: one vector whose capacity stays from gather to gather
     std::vector<std::pair<float, std::uint32_t>> order_;
     std::vector<std::uint32_t> kept_;
     std::vector<CrowdInstance> next_, bakedRecs_;
