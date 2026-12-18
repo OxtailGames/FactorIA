@@ -1,6 +1,6 @@
 // The GPU side of the impostors (M75-P1c, docs/BIG_WORLDS_LOD.md "Impostors"): the atlas files a MeshRenderer.impostor names, the one card every
 // impostor is drawn as, the program (shaders/impostor.glsl) and the MeshItem a card becomes. A card is an instance of the quad in the ordinary
-// mesh pipeline (an in-memory material with two vec4 of instance data), so the shadows, the prepass, the fog, the clustered lights and the dithered
+// mesh pipeline (an in-memory material with three vec4 of instance data), so the shadows, the prepass, the fog, the clustered lights and the dithered
 // LOD cross-fade draw it as they draw any MeshRenderer.
 #pragma once
 
@@ -13,7 +13,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fa/scene/components.h"
 #include "fa/scene/impostor.h"
+#include "fa/scene/world.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
 
@@ -36,6 +38,20 @@ struct ImpostorDraw {
     std::uint32_t ordinal = 0;    // the number of the draw in its camera (the low bits of the sort key)
 };
 
+// The moments of an animated atlas a card shows (impostor_frame_at in fa/scene/impostor.h): the default, frame 0 alone, is the static atlas.
+struct ImpostorPlayback {
+    float frame0 = 0.0f, frame1 = 0.0f, blend = 0.0f;
+};
+
+// One card of a crowd, a swarm or any other set of instances that are no entities (M115.2): where it stands, which way it faces (degrees about
+// y, as Transform.rotation.y) and what the atlas shows of it. The atlas is the one of the `use` handed to ImpostorRenderer::append_cards.
+struct ImpostorInstance {
+    Vec3 position{};
+    float yawDeg = 0.0f;
+    float scale = 1.0f;
+    ImpostorPlayback frame{};
+};
+
 // A usable atlas (ImpostorRenderer::resolve): valid for the frame that asked.
 struct ImpostorUse {
     const ImpostorAtlas* atlas = nullptr;
@@ -53,6 +69,12 @@ struct ImpostorCamera {
     Vec3 position, right, up;
     bool linear = false;  // the scene is linear (the colour space of the textures)
 };
+
+// What the card of `entity`'s MeshRenderer shows of an animated `atlas` (a static one: frame 0): the entity's Animator clip time when it has an
+// Animator that is playing a clip (bake the atlas from the clip the Animator plays), else the engine clock `clock` plus a phase of the
+// entity (a fixed share of the clip's length from the entity's id, so a field of cards does not step in unison). Frame blending as
+// impostor_frame_at.
+ImpostorPlayback impostor_playback(const World& world, Entity entity, const ImpostorAtlas& atlas, float clock);
 
 class ImpostorDraws {
 public:
@@ -88,7 +110,14 @@ public:
     // about another axis than y and a hemiOctahedral atlas seen from below its horizon keep the quad), the impostor material, the world box
     // of the card and its instance data (the centre and radius in the world, the rotation world -> model). `use` came from resolve() this
     // frame.
-    void make_item(MeshItem& item, ImpostorDraws& draws, const ImpostorUse& use, const ImpostorCamera& cam);
+    void make_item(MeshItem& item, ImpostorDraws& draws, const ImpostorUse& use, const ImpostorCamera& cam,
+                   const ImpostorPlayback& playback = {});
+    // Appends one card to `items` for each of the `count` records: a copy of `proto` (an item of the entity whose MeshRenderer, flags and
+    // visibility the cards share; its model and bounds are replaced) placed at the record's position and yaw, scaled, showing its frame. The
+    // function a crowd calls for its far agents (M115.2): the records need no entities. `use` came from resolve() this frame. A record
+    // with a position that is not finite is skipped.
+    void append_cards(std::vector<MeshItem>& items, const MeshItem& proto, ImpostorDraws& draws, const ImpostorUse& use,
+                      const ImpostorCamera& cam, const ImpostorInstance* records, std::size_t count);
 
     // Frees every GPU resource (the context is going away or the world was replaced).
     void destroy();

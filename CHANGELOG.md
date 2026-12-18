@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.68](chang
 
 ## Unreleased
 
+- **Animated impostors (M115).** `model.bake_impostor` takes `clip` (a clip of the model or a `*.anim.json` bone clip) and `frames` (2 to 64, default 12) and bakes one sheet of `views` x `views` pictures for each moment of the clip into the same two pictures of an impostor atlas, laid out in a grid (`resolution` is then the side of one sheet; no silhouette polygons; at most 4096 on a side and 8 Mi texels, with the resolution that fits in the error). The `.impostor.json` records `frames`, `fps`, `clip` and `loop` (a still atlas writes none of them and draws the same pixels as before). A `MeshRenderer` card plays it from its Animator's clip time, else from the engine clock with a start of its own per entity, blending the two nearest frames; `ImpostorRenderer::append_cards` draws many cards from (position, yaw, frame) records for crowds. `model.bake_impostor` no longer has a schema `default` for `resolution`, `cutBudget` and `frames` (the defaults, 1024 / 512 with a clip, 8 and 12, are in the descriptions), so a call that names a clip can tell what you gave from what it filled in.
+
 ## 0.69.0
 
 Faces (M108): a model gets face morph targets from its own head mesh (`model.morph.face`, with the names `LipSync` and `Face` find), a `LipSync` moves the mouth from a `*.visemes.json` track made from a voice clip (`audio.visemes`) or live from the voice its `source` plays, and the new `Face` component adds moods (eight built in, or your own `*.moods.json`), automatic blinks and eyes that look at a target within limits, with the skeleton's `eye_l` and `eye_r` bones turned when the rig has them.

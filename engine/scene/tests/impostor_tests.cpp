@@ -351,3 +351,154 @@ TEST_CASE("impostor cut: the card polygon covers the frames' silhouettes, grows 
     const ImpostorAtlas full = cut_atlas(ImpostorMode::HemiOctahedral, 9, 128, 0.9f, 8);
     CHECK(impostor_card_cut(full).polygon.empty());
 }
+
+// ---- Animated atlases (M115.2) ----
+
+namespace {
+
+ImpostorAtlas animated_atlas(int frames, float fps, bool loop) {
+    ImpostorAtlas a;
+    a.views = 4;
+    a.frameSize = 16;
+    a.albedo = "a.png";
+    a.normal = "n.png";
+    a.frames = frames;
+    a.fps = fps;
+    a.loop = loop;
+    a.clip = "walk";
+    return a;
+}
+
+}  // namespace
+
+TEST_CASE("impostor animation: the layout puts the sheets in a near-square grid and a still atlas is one sheet") {
+    const ImpostorLayout still = impostor_layout(8, 128, 1);
+    CHECK(still.cols == 1);
+    CHECK(still.rows == 1);
+    CHECK(still.width == 1024);
+    CHECK(still.height == 1024);
+    const ImpostorLayout twelve = impostor_layout(4, 32, 12);  // 4 x 3 sheets of 128 pixels
+    CHECK(twelve.cols == 4);
+    CHECK(twelve.rows == 3);
+    CHECK(twelve.width == 512);
+    CHECK(twelve.height == 384);
+    const ImpostorLayout most = impostor_layout(4, 16, kImpostorMaxFrames);
+    CHECK(most.cols == 8);
+    CHECK(most.rows == 8);
+    // every frame has its own cell, in order
+    int col = -1, row = -1;
+    impostor_sheet_of(twelve, 0, col, row);
+    CHECK((col == 0 && row == 0));
+    impostor_sheet_of(twelve, 5, col, row);
+    CHECK((col == 1 && row == 1));
+    impostor_sheet_of(twelve, 11, col, row);
+    CHECK((col == 3 && row == 2));
+}
+
+TEST_CASE("impostor animation: an atlas bigger than the cap says the numbers and the resolution that fits") {
+    CHECK(impostor_layout_problem(8, 64, 12).empty());  // 4 x 3 sheets of 512
+    CHECK(impostor_layout_problem(8, 128, 1).empty());  // a still atlas of 1024
+    // 64 frames of 8 x 8 views of 128 pixels: 8 x 8 sheets of 1024 pixels = 8192 on a side
+    const std::string why = impostor_layout_problem(8, 128, 64);
+    CHECK(why.find("8192") != std::string::npos);
+    CHECK(why.find("4096") != std::string::npos);
+    CHECK(why.find("resolution of 362") != std::string::npos);
+    // within 4096 on each side but over the texel cap
+    CHECK(impostor_layout_problem(8, 64, 16).empty());             // 4 x 4 sheets of 512 = 2048 x 2048: fits
+    const std::string many = impostor_layout_problem(8, 125, 36);  // 6 x 6 sheets of 1000 = 6000: too wide
+    CHECK_FALSE(many.empty());
+    // a still atlas keeps its own limit
+    CHECK_FALSE(impostor_layout_problem(8, 1000, 1).empty());
+}
+
+TEST_CASE("impostor animation: the frame for a time loops, clamps, blends and never leaves 0..frames-1") {
+    // 8 frames at 4 fps: a loop of 2 seconds
+    const ImpostorAtlas loop = animated_atlas(8, 4.0f, true);
+    CHECK(impostor_duration(loop) == doctest::Approx(2.0f));
+    ImpostorFrameAt f = impostor_frame_at(loop, 0.0);
+    CHECK(f.frame0 == 0);
+    CHECK(f.blend == 0.0f);
+    f = impostor_frame_at(loop, 0.25);  // exactly frame 1
+    CHECK(f.frame0 == 1);
+    CHECK(f.blend == 0.0f);
+    f = impostor_frame_at(loop, 0.375);  // half way between 1 and 2
+    CHECK(f.frame0 == 1);
+    CHECK(f.frame1 == 2);
+    CHECK(f.blend == doctest::Approx(0.5f));
+    f = impostor_frame_at(loop, 1.875);  // between the last frame and the first again
+    CHECK(f.frame0 == 7);
+    CHECK(f.frame1 == 0);
+    f = impostor_frame_at(loop, 2.25);  // wrapped
+    CHECK(f.frame0 == 1);
+    f = impostor_frame_at(loop, -0.25);  // before the start: the end of the loop
+    CHECK(f.frame0 == 7);
+    CHECK(f.frame1 == 0);
+    // a clip that plays once: 8 frames reach the end at 7 / 4 seconds, then hold
+    const ImpostorAtlas once = animated_atlas(8, 4.0f, false);
+    f = impostor_frame_at(once, 1.75);
+    CHECK(f.frame0 == 7);
+    f = impostor_frame_at(once, 50.0);
+    CHECK(f.frame0 == 7);
+    CHECK(f.frame1 == 7);
+    CHECK(f.blend == 0.0f);
+    f = impostor_frame_at(once, -3.0);
+    CHECK(f.frame0 == 0);
+    CHECK(f.blend == 0.0f);
+    // a bad time or a still atlas is frame 0
+    CHECK(impostor_frame_at(loop, std::nan("")).frame0 == 0);
+    CHECK(impostor_frame_at(ImpostorAtlas{}, 3.0).frame0 == 0);
+    // any time stays inside the atlas
+    for (int k = -40; k < 400; ++k) {
+        f = impostor_frame_at(loop, double(k) * 0.0173);
+        CHECK((f.frame0 >= 0 && f.frame0 < 8 && f.frame1 >= 0 && f.frame1 < 8));
+        CHECK((f.blend >= 0.0f && f.blend < 1.0f));
+    }
+}
+
+TEST_CASE("impostor animation: the file keeps frames, fps, clip and loop, a still file has none of them, and a bad one "
+          "says where") {
+    ImpostorAtlas still;
+    still.views = 4;
+    still.frameSize = 16;
+    still.albedo = "a.png";
+    still.normal = "n.png";
+    const Json stillJson = impostor_to_json(still);
+    for (const char* key : {"frames", "fps", "clip", "loop"}) CHECK_FALSE(stillJson.contains(key));
+    auto stillBack = impostor_from_json(stillJson, "still.impostor.json");
+    REQUIRE(stillBack.ok());
+    CHECK(stillBack->frames == 1);
+    CHECK_FALSE(stillBack->animated());
+
+    ImpostorAtlas a = animated_atlas(12, 6.0f, false);
+    const Json j = impostor_to_json(a);
+    CHECK(j["frames"] == 12);
+    CHECK(j["clip"] == "walk");
+    CHECK(j["loop"] == false);
+    auto back = impostor_from_json(j, "walk.impostor.json");
+    REQUIRE(back.ok());
+    CHECK(back->frames == 12);
+    CHECK(back->fps == doctest::Approx(6.0f));
+    CHECK(back->clip == "walk");
+    CHECK_FALSE(back->loop);
+    CHECK(impostor_to_json(*back) == j);
+
+    auto expectBad = [&](const std::function<void(Json&)>& edit, const char* pointer) {
+        Json bad = j;
+        edit(bad);
+        auto r = impostor_from_json(bad, "t.impostor.json");
+        REQUIRE_FALSE(r.ok());
+        CHECK_MESSAGE(r.error().message.find(pointer) != std::string::npos, r.error().message);
+    };
+    expectBad([](Json& b) { b["frames"] = 65; }, "/frames");
+    expectBad([](Json& b) { b["frames"] = 0; }, "/frames");
+    expectBad([](Json& b) { b.erase("fps"); }, "/fps");
+    expectBad([](Json& b) { b["fps"] = -1; }, "/fps");
+    expectBad([](Json& b) { b["loop"] = "yes"; }, "/loop");
+    expectBad(
+        [](Json& b) {
+            b["frameSize"] = 700;
+            b["frames"] = 64;
+        },
+        "/frames");  // over the cap
+    expectBad([](Json& b) { b["cutBudget"] = 8; }, "/cutBudget");
+}

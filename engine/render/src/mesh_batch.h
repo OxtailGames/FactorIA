@@ -125,10 +125,12 @@ struct MeshItem {
     // A node of a Terrain (renderer_terrain.h): the draw it belongs to (its material block and textures) and the eight floats of
     // instance data the terrain program reads (first column, first row, step, level, morph start and end).
     const TerrainDraw* terrain = nullptr;
-    // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS eight
-    // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w).
+    // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS twelve
+    // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w) and
+    // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, 0. A terrain node and a shells layer fill the
+    // first eight / the first of them; the rest stays 0.
     const ImpostorDraw* impostor = nullptr;
-    std::array<float, 8> terrainNode{};
+    std::array<float, 12> terrainNode{};
     // A chunk, a ribbon or a model of a Water (renderer_water.h): the draw it belongs to (its material block). Always a blended item.
     const WaterDraw* water = nullptr;
     // An instance of a Foliage (renderer_foliage.h): its `lodFade` is the distance fade (a share of the screen pattern that stays, not a

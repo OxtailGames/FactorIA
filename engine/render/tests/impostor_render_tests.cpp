@@ -13,6 +13,8 @@
 #include "fa/core/log.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/impostor.h"
+#include "renderer_impostor.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -931,5 +933,262 @@ TEST_CASE(
     st = f.render();
     CHECK(st.impostors == 1);
     CHECK(st.shadowCasters >= 1);
+    g.renderer.clear_asset_cache();
+}
+
+// ---- Animated atlases (M115.2) ----
+
+namespace {
+
+// The colour of frame (i, j) in sheet `sheet` of the test animation: the static atlas's colours with the channels turned, so the pixel says
+// which sheet the card drew as well as which frame.
+Color sheet_colour(int sheet, int i, int j) {
+    const Color c = frame_colour(i, j);
+    switch (sheet % 3) {
+        case 1: return Color{c.b, c.r, c.g, 1.0f};
+        case 2: return Color{c.g, c.b, c.r, 1.0f};
+        default: return c;
+    }
+}
+
+// Writes assets/imp/<name>.impostor.json: `frames` sheets of 3 x 3 frames of 16 pixels (the layout of impostor_layout), one clip of
+// `fps` frames a second; every frame is a disc of its sheet_colour. Returns the project path of the json.
+std::string write_animated_atlas(const std::string& name, int frames, float fps, bool loop) {
+    Gfx& g = gfx();
+    std::filesystem::create_directories(g.projectDir / "assets" / "imp");
+    const int views = 3, frame = 16;
+    ImpostorAtlas a;
+    a.views = views;
+    a.frameSize = frame;
+    a.albedo = "assets/imp/" + name + ".impostor.png";
+    a.normal = "assets/imp/" + name + ".impostor.normal.png";
+    a.radius = 1.0f;
+    a.frames = frames;
+    a.fps = fps;
+    a.clip = "walk";
+    a.loop = loop;
+    const ImpostorLayout layout = impostor_layout(views, frame, frames);
+    Image albedo, normal;
+    albedo.width = normal.width = layout.width;
+    albedo.height = normal.height = layout.height;
+    albedo.rgba.assign(std::size_t(layout.width) * std::size_t(layout.height) * 4, 0);
+    normal.rgba.assign(albedo.rgba.size(), 0);
+    for (int y = 0; y < layout.height; ++y)
+        for (int x = 0; x < layout.width; ++x) {
+            const std::size_t at = (std::size_t(y) * std::size_t(layout.width) + std::size_t(x)) * 4;
+            const int sheet = (y / (views * frame)) * layout.cols + x / (views * frame);
+            const int px = x % (views * frame), py = y % (views * frame);
+            const float fx = float(px % frame) + 0.5f - float(frame) * 0.5f,
+                        fy = float(py % frame) + 0.5f - float(frame) * 0.5f;
+            const Color c = sheet_colour(sheet, (px / frame) % 3, (py / frame) % 3);
+            const bool inside = std::sqrt(fx * fx + fy * fy) < float(frame) * 0.25f;
+            albedo.rgba[at] = std::uint8_t(std::lround(c.r * 255.0f));
+            albedo.rgba[at + 1] = std::uint8_t(std::lround(c.g * 255.0f));
+            albedo.rgba[at + 2] = std::uint8_t(std::lround(c.b * 255.0f));
+            albedo.rgba[at + 3] = inside ? 255 : 0;
+            normal.rgba[at] = 128;
+            normal.rgba[at + 1] = 255;
+            normal.rgba[at + 2] = 128;
+            normal.rgba[at + 3] = 255;
+        }
+    for (auto [img, path] : {std::pair<const Image*, std::string>{&albedo, a.albedo}, {&normal, a.normal}}) {
+        const auto png = encode_png(*img);
+        REQUIRE(
+            fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path)), png.data(), png.size()).ok());
+    }
+    const std::string file = "assets/imp/" + name + ".impostor.json";
+    const std::string text = impostor_to_json(a).dump(2);
+    REQUIRE(fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(file)), text.data(), text.size()).ok());
+    return file;
+}
+
+// The colour the card of the front camera (0, 0, 12) should show of `sheet`: the frame the CPU pick says.
+Color pick_colour(int sheet) {
+    const ImpostorPick pick = impostor_pick(ImpostorMode::Octahedral, 3, Vec3{0, 0, 1});
+    int best = 0;
+    for (int k = 1; k < 3; ++k)
+        if (pick.weight[k] > pick.weight[best]) best = k;
+    return sheet_colour(sheet, pick.frame[best] % 3, pick.frame[best] / 3);
+}
+
+bool near_colour(const Color& a, const Color& b, float tol = 0.06f) {
+    return std::fabs(a.r - b.r) < tol && std::fabs(a.g - b.g) < tol && std::fabs(a.b - b.b) < tol;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "impostor render: an animated card shows the sheet of its Animator's clip time, and a blend between two sheets") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string atlas =
+        write_animated_atlas("walk2", 2, 2.0f, true);  // 2 frames, 2 a second: a loop of one second
+    const Color c0 = pick_colour(0), c1 = pick_colour(1);
+    REQUIRE_FALSE(near_colour(c0, c1, 0.1f));  // the two sheets are told apart by the pixel
+    World w;
+    add_camera(w, {0, 0, 12});
+    Entity e = add_tree(w, {0, 0, 0}, atlas, 10.0f);
+    auto& an = w.add<Animator>(e);
+    an.clip = "walk";
+    an.playing = false;  // the test sets the time; nothing moves it
+    struct Moment {
+        float time;
+        int sheet;  // -1: a blend of the two
+    };
+    for (const Moment m : {Moment{0.0f, 0}, Moment{0.5f, 1}, Moment{1.0f, 0}, Moment{1.5f, 1}, Moment{-0.5f, 1},
+                           Moment{0.25f, -1}, Moment{0.75f, -1}}) {
+        w.get<Animator>(e)->time = m.time;
+        const Image img = g.render(w);
+        REQUIRE(g.renderer.stats().impostors == 1);
+        const Color got = img.pixel(160, 90);
+        INFO("time " << m.time);
+        if (m.sheet >= 0) {
+            CHECK(near_colour(got, m.sheet == 0 ? c0 : c1));
+        } else {
+            // between the sheets, in the channel where they differ most: not either of them
+            float far = 0.0f, a0 = 0.0f, a1 = 0.0f, gv = 0.0f;
+            for (int ch = 0; ch < 3; ++ch) {
+                const float x0 = ch == 0   ? c0.r
+                                 : ch == 1 ? c0.g
+                                           : c0.b,
+                            x1 = ch == 0   ? c1.r
+                                 : ch == 1 ? c1.g
+                                           : c1.b,
+                            v = ch == 0   ? got.r
+                                : ch == 1 ? got.g
+                                          : got.b;
+                if (std::fabs(x0 - x1) > far) {
+                    far = std::fabs(x0 - x1);
+                    a0 = x0;
+                    a1 = x1;
+                    gv = v;
+                }
+            }
+            CHECK(gv > std::min(a0, a1) + 0.04f);
+            CHECK(gv < std::max(a0, a1) - 0.04f);
+        }
+    }
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: a static atlas draws the same picture whatever its entity's Animator time is") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string atlas = write_atlas("still_anim");
+    World w;
+    add_camera(w, {0, 0, 12});
+    Entity e = add_tree(w, {0, 0, 0}, atlas, 10.0f);
+    const Image plain = g.render(w);
+    REQUIRE(g.renderer.stats().impostors == 1);
+    auto& an = w.add<Animator>(e);
+    an.clip = "walk";
+    an.playing = false;
+    for (float t : {0.0f, 0.3f, 7.0f}) {
+        w.get<Animator>(e)->time = t;
+        CHECK(differing(g.render(w), plain, 0.0f) == 0);
+    }
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("impostor render: without an Animator the card plays from the engine clock, from a start of its own") {
+    ImpostorAtlas a;
+    a.views = 3;
+    a.frameSize = 16;
+    a.frames = 8;
+    a.fps = 4.0f;
+    a.loop = true;
+    World w;
+    const Entity first = make(w, "a"), second = make(w, "b");
+    // the same clock: the frame follows the clock for each entity, and the two do not start at the same moment
+    int moved = 0;
+    float firstStart = -1.0f, secondStart = -1.0f;
+    for (float clock : {0.0f, 0.25f, 0.5f, 1.0f}) {
+        const render::ImpostorPlayback p1 = render::impostor_playback(w, first, a, clock);
+        const render::ImpostorPlayback p2 = render::impostor_playback(w, second, a, clock);
+        CHECK((p1.frame0 >= 0.0f && p1.frame0 < 8.0f));
+        CHECK((p2.frame0 >= 0.0f && p2.frame0 < 8.0f));
+        if (clock == 0.0f) {
+            firstStart = p1.frame0 + p1.blend;
+            secondStart = p2.frame0 + p2.blend;
+        } else {
+            const float now = p1.frame0 + p1.blend;
+            // a quarter of a second is one frame at 4 a second, and it wraps at 8
+            const float want = std::fmod(firstStart + clock * 4.0f, 8.0f);
+            if (std::fabs(now - want) < 0.05f || std::fabs(std::fabs(now - want) - 8.0f) < 0.05f) ++moved;
+        }
+    }
+    CHECK(moved == 3);
+    CHECK(firstStart != secondStart);
+    // an Animator without a clip does not drive it, one with a clip does
+    w.add<Animator>(first);
+    CHECK(render::impostor_playback(w, first, a, 0.0f).frame0 + render::impostor_playback(w, first, a, 0.0f).blend ==
+          doctest::Approx(firstStart));
+    w.get<Animator>(first)->clip = "walk";
+    w.get<Animator>(first)->time = 0.5f;
+    CHECK(render::impostor_playback(w, first, a, 123.0f).frame0 == 2.0f);
+    // a static atlas is frame 0 whatever happens
+    ImpostorAtlas still;
+    CHECK(render::impostor_playback(w, second, still, 9.0f).frame0 == 0.0f);
+    CHECK(render::impostor_playback(w, second, still, 9.0f).blend == 0.0f);
+}
+
+TEST_CASE("impostor render: append_cards makes one card item per record, with its frames, and skips a record that is "
+          "not finite") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string atlas = write_animated_atlas("crowd", 4, 4.0f, true);
+    World w;
+    const Entity owner = make(w, "owner");
+    render::ImpostorRenderer renderer;
+    render::Assets assets(*render::renderer_gpu(g.renderer));
+    gpu::Device& device = render::renderer_gpu(g.renderer)->device();
+    render::ImpostorUse use;
+    REQUIRE(renderer.resolve(device, assets, 1, atlas, owner, "test", "The test goes on.", "clear it.", use));
+    REQUIRE(use.atlas);
+    CHECK(use.atlas->frames == 4);
+    render::ImpostorDraws draws;
+    render::ImpostorCamera cam;
+    cam.position = {0, 0, 20};
+    cam.right = {1, 0, 0};
+    cam.up = {0, 1, 0};
+    render::MeshItem proto;
+    proto.entity = owner;
+    std::vector<render::MeshItem> items;
+    const float nan = std::nanf("");
+    const render::ImpostorInstance records[] = {
+        {{1, 0, 0}, 0.0f, 1.0f, {0, 0, 0}},
+        {{-2, 0, 3}, 90.0f, 2.0f, {2, 3, 0.5f}},
+        {{nan, 0, 0}, 0.0f, 1.0f, {1, 1, 0}},  // skipped
+        {{4, 1, 0}, 0.0f, 1.0f, {99, -5, 3}},  // frames and blend clamped to the atlas
+    };
+    renderer.append_cards(items, proto, draws, use, cam, records, 4);
+    REQUIRE(items.size() == 3);
+    CHECK(draws.size() == 1);  // one atlas, one camera: the cards share a draw
+    for (const render::MeshItem& it : items) {
+        CHECK(it.impostor == items[0].impostor);
+        CHECK(it.sortKey == items[0].sortKey);
+        CHECK(it.entity == owner);
+    }
+    // the centre and the radius of the card (the atlas's radius is 1)
+    CHECK(items[0].terrainNode[0] == doctest::Approx(1.0f));
+    CHECK(items[0].terrainNode[3] == doctest::Approx(1.0f));
+    CHECK(items[1].terrainNode[0] == doctest::Approx(-2.0f));
+    CHECK(items[1].terrainNode[2] == doctest::Approx(3.0f));
+    CHECK(items[1].terrainNode[3] == doctest::Approx(2.0f));  // scaled
+    // what each shows
+    CHECK(items[0].terrainNode[8] == 0.0f);
+    CHECK(items[1].terrainNode[8] == 2.0f);
+    CHECK(items[1].terrainNode[9] == 3.0f);
+    CHECK(items[1].terrainNode[10] == doctest::Approx(0.5f));
+    CHECK(items[2].terrainNode[8] == 3.0f);
+    CHECK(items[2].terrainNode[9] == 0.0f);
+    CHECK(items[2].terrainNode[10] == 1.0f);
+    // the one the turn of 90 degrees about y is the model's frame: the rotation world -> model is not the identity
+    CHECK(std::fabs(items[1].terrainNode[5]) > 0.5f);
+    CHECK(std::fabs(items[0].terrainNode[5]) < 1e-4f);
+    // no records, nothing appended
+    renderer.append_cards(items, proto, draws, use, cam, nullptr, 0);
+    CHECK(items.size() == 3);
+    renderer.destroy();
     g.renderer.clear_asset_cache();
 }

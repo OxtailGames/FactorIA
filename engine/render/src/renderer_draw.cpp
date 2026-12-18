@@ -1815,7 +1815,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
                 if (!impostorReady)
                     impostorReady = impostors.resolve(gpu.device(), *assets, frameSerial, mr, item.entity, impostorUse);
                 if (impostorReady) {
-                    impostors.make_item(item, ctx.impostorDraws, impostorUse, impostorCam);
+                    impostors.make_item(item, ctx.impostorDraws, impostorUse, impostorCam,
+                                        impostor_playback(world, item.entity, *impostorUse.atlas, fr.time));
                     isBlended = 0;  // a card is alpha-cut, never blended
                     return;
                 }
