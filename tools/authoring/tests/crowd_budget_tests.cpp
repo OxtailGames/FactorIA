@@ -37,7 +37,8 @@ const char* kScene = R"({
   ]
 })";
 
-const char* kEmptyScene = R"({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } } ] })";
+const char* kEmptyScene =
+    R"({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } } ] })";
 
 struct TempProject {
     stdfs::path dir;
@@ -46,7 +47,8 @@ struct TempProject {
         put("factoria.json", kProject);
         put("scenes/main.scene.json", kEmptyScene);
         put("scenes/crowd.scene.json", kScene);
-        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf",
+                         std::ios::binary);
         put("assets/rig.gltf", std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
     }
     ~TempProject() {
@@ -96,12 +98,14 @@ TEST_CASE("crowd.budget: agents per tier, baked texels and the findings of each 
     REQUIRE(sk.ok());
     std::uint64_t bakedAll = 0;
     for (const char* clip : {"Bend", "Slide"})
-        bakedAll += bake_texel_count(**sk, bake_frame_count((*sk)->clips[std::size_t((*sk)->find_clip(clip))].duration, kBakeDefaultFps, true));
+        bakedAll += bake_texel_count(
+            **sk, bake_frame_count((*sk)->clips[std::size_t((*sk)->find_clip(clip))].duration, kBakeDefaultFps, true));
 
     for (const Json& pr : out["presets"]) {
         CAPTURE(pr["preset"]);
         const Json& agents = pr["agents"];
-        CHECK(agents["full"].get<std::int64_t>() + agents["baked"].get<std::int64_t>() + agents["impostor"].get<std::int64_t>() ==
+        CHECK(agents["full"].get<std::int64_t>() + agents["baked"].get<std::int64_t>() +
+                  agents["impostor"].get<std::int64_t>() ==
               agents["drawn"].get<std::int64_t>());
         CHECK(agents["requested"] == 2000);
         CHECK(agents["impostor"] == 0);  // the crowd has no atlas: its far agents stay baked
@@ -131,7 +135,8 @@ TEST_CASE("crowd.budget: agents per tier, baked texels and the findings of each 
     auto again = c.call("crowd.budget", Json::parse(R"({"scene":"scenes/crowd.scene.json"})"));
     CHECK(again.result == out);
     // One preset, and a viewer in the middle of the field: the near agents are skinned by their own pose (medium: 25 m).
-    auto mid = c.call("crowd.budget", Json::parse(R"({"scene":"scenes/crowd.scene.json","preset":"medium","viewer":[0,1.7,0]})"));
+    auto mid = c.call("crowd.budget",
+                      Json::parse(R"({"scene":"scenes/crowd.scene.json","preset":"medium","viewer":[0,1.7,0]})"));
     REQUIRE_MESSAGE(mid.ok, mid.error.dump());
     REQUIRE(mid.result["presets"].size() == 1);
     CHECK(mid.result["viewer"]["source"] == "given");

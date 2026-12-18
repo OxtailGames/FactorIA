@@ -39,7 +39,8 @@ constexpr int kAreaGrid = 16;
 
 constexpr std::array<const char*, 4> kPresetNames = {"low", "medium", "high", "ultra"};
 constexpr std::array<render::GraphicsPreset, 4> kPresets = {render::GraphicsPreset::Low, render::GraphicsPreset::Medium,
-                                                            render::GraphicsPreset::High, render::GraphicsPreset::Ultra};
+                                                            render::GraphicsPreset::High,
+                                                            render::GraphicsPreset::Ultra};
 
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 
@@ -54,8 +55,8 @@ struct CrowdInfo {
     std::string id;
     std::string model;
     std::string impostor;
-    std::int64_t count = 0;  // Crowd.count clamped to 0..kMaxCrowdAgents
-    int bones = 0;           // joints of all skins (what a pose costs), 0 when the model could not be read
+    std::int64_t count = 0;           // Crowd.count clamped to 0..kMaxCrowdAgents
+    int bones = 0;                    // joints of all skins (what a pose costs), 0 when the model could not be read
     std::uint64_t paletteTexels = 0;  // texels of one palette of the model (all skins)
     std::vector<ClipCost> clips;      // the clips Crowd.clips names that the model has
     bool modelOk = false;
@@ -138,26 +139,46 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
         {"crowd.budget",
-         "What the crowds of a scene cost on each graphics preset: agents per tier, baked texels, draw calls, palette texels, with the fixes.",
-         "Reads the `scene` (a project scene file; default the open world) and, for each graphics preset (`preset`; default all four), works "
-         "out how many agents of every Crowd stand in the three tiers (full: their own pose; baked: a baked clip; impostor: an animated card, "
-         "or still baked when the Crowd has no `impostor`) and what that costs. The agents are taken to be spread evenly over the spawnArea "
-         "and seen from `viewer` (default: the main camera). Nothing is baked, drawn or changed. Returns {ok, source, viewer, crowds, "
-         "presets: [{preset, limits, agents, bakedTexels, bakedTexelsBudget, drawCalls, paletteTexelsPerFrame, paletteTexelsCap, findings, "
-         "ok}], findings, notes}; a finding is {kind, preset, crowd, message, hint, fix} and `fix` is a scene.set_component call or null. "
-         "Example: crowd.budget {\"preset\":\"low\"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md, \"Crowds and animation rates\"." FA_COMMAND_DETAILS
-         "The tiers: full up to animationFullRateDistance metres from the viewer, baked up to animatedImpostorDistance, impostor beyond. "
-         "The viewer is the position of the active primary Camera with the lowest depth; with no camera, the middle of the first crowd's "
-         "area (and a note says so). `crowds` lists {id, model, count, bones, paletteTexels, clips: [{name, frames, texels}], impostor}; "
-         "`limits` the five QualityLimits of the preset; `agents` {requested, drawn, full, baked, impostor}. `drawCalls` counts one instanced "
-         "call per tier and clip for each crowd and per atlas (the cards of a crowd share one), and every mesh part of the model is one more "
-         "call of each. `paletteTexelsPerFrame` is at most what one camera's frame uploads: 3 texels per joint for every full agent plus "
-         "every distinct baked frame used (the agents of a crowd's baked clips share frames); `paletteTexelsCap` is what the palette image "
-         "of a camera holds (palettes past it are drawn in bind pose). `bakedTexels` is the RGBA32F texels the baked clips of the preset keep "
-         "(16 bytes each) against `bakedTexelsBudget`. `findings` are what is over a preset's budget; `fix` is non-null only when one edit "
-         "of a single crowd of the open world helps (the distances and caps are the preset's: the hint says what to change). Clips are baked "
-         "at 30 samples a second (a clip of 2 s has 60 frames). A model or clip that cannot be read is a finding of kind \"model\" or "
-         "\"clip\" with the reason. The agents the preset's maxCrowdAgents drops are the farthest ones, and a crowd with no agent in a tier "
+         "What the crowds of a scene cost on each graphics preset: agents per tier, baked texels, draw calls, palette "
+         "texels, with the fixes.",
+         "Reads the `scene` (a project scene file; default the open world) and, for each graphics preset (`preset`; "
+         "default all four), works "
+         "out how many agents of every Crowd stand in the three tiers (full: their own pose; baked: a baked clip; "
+         "impostor: an animated card, "
+         "or still baked when the Crowd has no `impostor`) and what that costs. The agents are taken to be spread "
+         "evenly over the spawnArea "
+         "and seen from `viewer` (default: the main camera). Nothing is baked, drawn or changed. Returns {ok, source, "
+         "viewer, crowds, "
+         "presets: [{preset, limits, agents, bakedTexels, bakedTexelsBudget, drawCalls, paletteTexelsPerFrame, "
+         "paletteTexelsCap, findings, "
+         "ok}], findings, notes}; a finding is {kind, preset, crowd, message, hint, fix} and `fix` is a "
+         "scene.set_component call or null. "
+         "Example: crowd.budget {\"preset\":\"low\"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md, \"Crowds and "
+         "animation rates\"." FA_COMMAND_DETAILS
+         "The tiers: full up to animationFullRateDistance metres from the viewer, baked up to "
+         "animatedImpostorDistance, impostor beyond. "
+         "The viewer is the position of the active primary Camera with the lowest depth; with no camera, the middle of "
+         "the first crowd's "
+         "area (and a note says so). `crowds` lists {id, model, count, bones, paletteTexels, clips: [{name, frames, "
+         "texels}], impostor}; "
+         "`limits` the five QualityLimits of the preset; `agents` {requested, drawn, full, baked, impostor}. "
+         "`drawCalls` counts one instanced "
+         "call per tier and clip for each crowd and per atlas (the cards of a crowd share one), and every mesh part of "
+         "the model is one more "
+         "call of each. `paletteTexelsPerFrame` is at most what one camera's frame uploads: 3 texels per joint for "
+         "every full agent plus "
+         "every distinct baked frame used (the agents of a crowd's baked clips share frames); `paletteTexelsCap` is "
+         "what the palette image "
+         "of a camera holds (palettes past it are drawn in bind pose). `bakedTexels` is the RGBA32F texels the baked "
+         "clips of the preset keep "
+         "(16 bytes each) against `bakedTexelsBudget`. `findings` are what is over a preset's budget; `fix` is "
+         "non-null only when one edit "
+         "of a single crowd of the open world helps (the distances and caps are the preset's: the hint says what to "
+         "change). Clips are baked "
+         "at 30 samples a second (a clip of 2 s has 60 frames). A model or clip that cannot be read is a finding of "
+         "kind \"model\" or "
+         "\"clip\" with the reason. The agents the preset's maxCrowdAgents drops are the farthest ones, and a crowd "
+         "with no agent in a tier "
          "costs nothing in it.",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "scene":{"type":"string","x-fa-path":"read","description":"Project scene file to measure, e.g. \"scenes/town.scene.json\". Default: the open world."},
@@ -168,8 +189,8 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
             std::vector<std::size_t> which;
             if (a.contains("preset") && !a["preset"].is_null()) {
                 const std::string name = a["preset"].is_string() ? a["preset"].get<std::string>() : std::string();
-                const auto it = std::find_if(kPresetNames.begin(), kPresetNames.end(),
-                                             [&](const char* n) { return name == n; });
+                const auto it =
+                    std::find_if(kPresetNames.begin(), kPresetNames.end(), [&](const char* n) { return name == n; });
                 if (it == kPresetNames.end())
                     throw CommandError("invalid_argument", std::format("`preset` '{}' is not a graphics preset.", name),
                                        "Use \"low\", \"medium\", \"high\" or \"ultra\", or leave it out for all four.");
@@ -198,7 +219,8 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                 auto scenePath = fs::normalize_checked(a["scene"].get<std::string>());
                 if (!scenePath.ok() || fs::is_absolute(scenePath.value()))
                     throw CommandError("invalid_argument",
-                                       "`scene` '" + a["scene"].get<std::string>() + "' is not a project-relative path.",
+                                       "`scene` '" + a["scene"].get<std::string>() +
+                                           "' is not a project-relative path.",
                                        "Use a path such as scenes/town.scene.json.");
                 auto text = fs::read_text(scenePath.value());
                 if (!text.ok())
@@ -212,11 +234,13 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                     std::string detail;
                     std::size_t shown = 0;
                     for (const LoadMessage& m : report.messages)
-                        if (m.severity == LoadMessage::Severity::Error && ++shown <= 5) detail += "\n  " + m.to_string();
-                    throw CommandError("invalid_argument",
-                                       "Cannot measure '" + scenePath.value() + "': it has " +
-                                           std::to_string(report.error_count()) + " load error(s):" + detail,
-                                       "Fix the file first (project.validate lists every problem with its JSON pointer).");
+                        if (m.severity == LoadMessage::Severity::Error && ++shown <= 5)
+                            detail += "\n  " + m.to_string();
+                    throw CommandError(
+                        "invalid_argument",
+                        "Cannot measure '" + scenePath.value() + "': it has " + std::to_string(report.error_count()) +
+                            " load error(s):" + detail,
+                        "Fix the file first (project.validate lists every problem with its JSON pointer).");
                 }
                 world = &scratch;
                 source = scenePath.value();
@@ -240,12 +264,14 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                     if (sk == skeletons.end()) {
                         auto loaded = load_skeleton(c.model);
                         if (!loaded.ok()) {
-                            findings.push_back(finding("model", "", info.id,
-                                                       "Crowd '" + info.id + "' model '" + c.model +
-                                                           "' cannot be read: " + loaded.error().message,
-                                                       loaded.error().hint.empty() ? "Check Crowd.model (a skinned .glb or .gltf of the project)."
-                                                                                   : loaded.error().hint,
-                                                       Json()));
+                            findings.push_back(
+                                finding("model", "", info.id,
+                                        "Crowd '" + info.id + "' model '" + c.model +
+                                            "' cannot be read: " + loaded.error().message,
+                                        loaded.error().hint.empty()
+                                            ? "Check Crowd.model (a skinned .glb or .gltf of the project)."
+                                            : loaded.error().hint,
+                                        Json()));
                         }
                         sk = skeletons.emplace(c.model, loaded.ok() ? loaded.value() : nullptr).first;
                     }
@@ -263,23 +289,28 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                                 const int index = s.find_clip(clip);
                                 if (index < 0) {
                                     const std::vector<std::string> names = s.clip_names();
-                                    findings.push_back(finding(
-                                        "clip", "", info.id,
-                                        "Crowd '" + info.id + "' clip '" + clip + "' (" + it.key() + ") is not a clip of '" + c.model + "'.",
-                                        "Use one of its clips." + did_you_mean(clip, names), Json()));
+                                    findings.push_back(finding("clip", "", info.id,
+                                                               "Crowd '" + info.id + "' clip '" + clip + "' (" +
+                                                                   it.key() + ") is not a clip of '" + c.model + "'.",
+                                                               "Use one of its clips." + did_you_mean(clip, names),
+                                                               Json()));
                                     continue;
                                 }
                                 ClipCost cost;
                                 cost.name = clip;
-                                cost.frames = bake_frame_count(s.clips[std::size_t(index)].duration, kBakeDefaultFps, true);
+                                cost.frames =
+                                    bake_frame_count(s.clips[std::size_t(index)].duration, kBakeDefaultFps, true);
                                 cost.texels = cost.frames > 0 ? bake_texel_count(s, cost.frames) : 0;
                                 if (cost.frames == 0)
-                                    findings.push_back(finding(
-                                        "clip", "", info.id,
-                                        std::format("Crowd '{}' clip '{}' is {} s long: more than {} frames at {} samples a second, so it cannot be baked.",
-                                                    info.id, clip, round3(s.clips[std::size_t(index)].duration), kBakeMaxFrames,
-                                                    kBakeDefaultFps),
-                                        "Cut the clip shorter (anim.create_clip, or a shorter take) before the crowd plays it.", Json()));
+                                    findings.push_back(
+                                        finding("clip", "", info.id,
+                                                std::format("Crowd '{}' clip '{}' is {} s long: more than {} frames at "
+                                                            "{} samples a second, so it cannot be baked.",
+                                                            info.id, clip, round3(s.clips[std::size_t(index)].duration),
+                                                            kBakeMaxFrames, kBakeDefaultFps),
+                                                "Cut the clip shorter (anim.create_clip, or a shorter take) before the "
+                                                "crowd plays it.",
+                                                Json()));
                                 else
                                     info.clips.push_back(std::move(cost));
                             }
@@ -312,10 +343,13 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
             }
 
             Json notes = Json::array();
-            if (crowds.empty()) notes.push_back("The scene has no active Crowd component: there is nothing to measure.");
+            if (crowds.empty())
+                notes.push_back("The scene has no active Crowd component: there is nothing to measure.");
             if (viewerSource.rfind("none", 0) == 0 && !crowds.empty())
-                notes.push_back("The scene has no camera and no `viewer` was given: the viewer stands in the middle of the first crowd, so most of its agents count as near. Pass `viewer`.");
-            notes.push_back("Draw calls count one call per tier and clip of each crowd; every mesh part of the model draws once more in each.");
+                notes.push_back("The scene has no camera and no `viewer` was given: the viewer stands in the middle of "
+                                "the first crowd, so most of its agents count as near. Pass `viewer`.");
+            notes.push_back("Draw calls count one call per tier and clip of each crowd; every mesh part of the model "
+                            "draws once more in each.");
 
             Json crowdsOut = Json::array();
             for (const CrowdInfo& c : crowds) {
@@ -370,7 +404,8 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                         paletteTexels += std::uint64_t(c.tier[0]) * c.paletteTexels;
                     }
                     if (c.tier[1] > 0) {
-                        const std::int64_t groups = std::max<std::int64_t>(1, std::min<std::int64_t>(std::int64_t(c.clips.size()), c.tier[1]));
+                        const std::int64_t groups =
+                            std::max<std::int64_t>(1, std::min<std::int64_t>(std::int64_t(c.clips.size()), c.tier[1]));
                         calls[1] += groups;
                         for (const ClipCost& k : c.clips) {
                             auto& entry = bakedClips[{c.model, k.name}];
@@ -385,8 +420,9 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                 for (const auto& [key, entry] : bakedClips) {
                     bakedTexels += entry.first->texels;
                     // Every agent of the clip may be at another frame: at most one frame per agent is in use.
-                    paletteTexels += std::uint64_t(std::min<std::int64_t>(entry.second, entry.first->frames)) *
-                                     (entry.first->frames > 0 ? entry.first->texels / std::uint64_t(entry.first->frames) : 0);
+                    paletteTexels +=
+                        std::uint64_t(std::min<std::int64_t>(entry.second, entry.first->frames)) *
+                        (entry.first->frames > 0 ? entry.first->texels / std::uint64_t(entry.first->frames) : 0);
                 }
                 const std::uint64_t bakedBudget = std::uint64_t(std::max(q.bakedAnimationTexels, 0));
 
@@ -399,27 +435,33 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                                             {"args", Json::object({{"id", crowds[0].id},
                                                                    {"component", "Crowd"},
                                                                    {"fields", Json::object({{"count", keep}})}})}});
-                    pf.push_back(finding(
-                        "agents", presetName, "",
-                        std::format("{} asks for {} agents and draws {}: {} are dropped (the farthest first).", presetName, requested,
-                                    requested - dropped, dropped),
-                        std::format("Make the crowds of the scene add up to at most {} agents (Crowd.count), or lower the density on this preset.", keep),
-                        fix));
+                    pf.push_back(
+                        finding("agents", presetName, "",
+                                std::format("{} asks for {} agents and draws {}: {} are dropped (the farthest first).",
+                                            presetName, requested, requested - dropped, dropped),
+                                std::format("Make the crowds of the scene add up to at most {} agents (Crowd.count), "
+                                            "or lower the density on this preset.",
+                                            keep),
+                                fix));
                 }
                 if (bakedTexels > bakedBudget)
-                    pf.push_back(finding(
-                        "bakedTexels", presetName, "",
-                        std::format("{} keeps {} baked texels ({} MB) and its budget is {} ({} MB): the clips that do not fit are not baked and their agents are drawn skinned.",
-                                    presetName, bakedTexels, round3(double(bakedTexels) * 16.0 / 1048576.0), bakedBudget,
-                                    round3(double(bakedBudget) * 16.0 / 1048576.0)),
-                        "Name fewer clips in Crowd.clips, use a model with fewer joints, or shorten the clips (a texel is a quarter of a joint's row of the pose, 30 frames a second).",
-                        Json()));
+                    pf.push_back(
+                        finding("bakedTexels", presetName, "",
+                                std::format("{} keeps {} baked texels ({} MB) and its budget is {} ({} MB): the clips "
+                                            "that do not fit are not baked and their agents are drawn skinned.",
+                                            presetName, bakedTexels, round3(double(bakedTexels) * 16.0 / 1048576.0),
+                                            bakedBudget, round3(double(bakedBudget) * 16.0 / 1048576.0)),
+                                "Name fewer clips in Crowd.clips, use a model with fewer joints, or shorten the clips "
+                                "(a texel is a quarter of a joint's row of the pose, 30 frames a second).",
+                                Json()));
                 if (paletteTexels > kPaletteImageTexels)
                     pf.push_back(finding(
                         "paletteTexels", presetName, "",
-                        std::format("{} uploads up to {} palette texels a frame and a camera's palette image holds {}: the agents past it are drawn in bind pose.",
+                        std::format("{} uploads up to {} palette texels a frame and a camera's palette image holds {}: "
+                                    "the agents past it are drawn in bind pose.",
                                     presetName, paletteTexels, kPaletteImageTexels),
-                        std::format("Fewer agents must be skinned by their own pose: lower animationFullRateDistance (now {} m) in the preset's limits, or have fewer agents near the camera.",
+                        std::format("Fewer agents must be skinned by their own pose: lower animationFullRateDistance "
+                                    "(now {} m) in the preset's limits, or have fewer agents near the camera.",
                                     round3(q.animationFullRateDistance)),
                         Json()));
                 if (pf.size() > 0) allOk = false;
@@ -447,13 +489,14 @@ void register_crowd_budget_commands(Engine& engine, Engine::Impl& I) {
                      {"ok", pf.empty()}}));
             }
 
-            Json out = Json::object({{"ok", allOk},
-                                     {"source", source},
-                                     {"viewer", Json::object({{"position", vec_json(viewer)}, {"source", viewerSource}})},
-                                     {"crowds", crowdsOut},
-                                     {"presets", presetsOut},
-                                     {"findings", findings},
-                                     {"notes", notes}});
+            Json out =
+                Json::object({{"ok", allOk},
+                              {"source", source},
+                              {"viewer", Json::object({{"position", vec_json(viewer)}, {"source", viewerSource}})},
+                              {"crowds", crowdsOut},
+                              {"presets", presetsOut},
+                              {"findings", findings},
+                              {"notes", notes}});
             return out;
         });
     // Capabilities (capability.h): it reads project files (the scene, the models) and changes nothing.
