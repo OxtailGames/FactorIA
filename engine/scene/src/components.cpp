@@ -6530,6 +6530,40 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("retro3dColorDither", &SceneSettings::retro3dColorDither,
                "Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth "
                "quantises. false (default) = none. Only matters where the colour depth is above 0.");
+
+    // M103.4: fog-of-war memory of one viewer.
+    r.add<TileMemory>(
+         "TileMemory",
+         "The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes "
+         "and "
+         "tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to "
+         "this "
+         "entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the "
+         "entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, \"9.18.1 Fog of war\"). It saves with the "
+         "scene "
+         "as run lengths, so a "
+         "mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the "
+         "Tilemap's "
+         "width or height no longer match `width` and `height`, the memory counts as empty and the next write starts "
+         "over.",
+         "2D")
+        .field(
+            "width", &TileMemory::width,
+            "Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When "
+            "it differs from the Tilemap's width the memory is stale: it reads as nothing explored.")
+        .range(0, 65536)
+        .field(
+            "height", &TileMemory::height,
+            "Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it "
+            "differs from the Tilemap's height the memory is stale: it reads as nothing explored.")
+        .range(0, 65536)
+        .field(
+            "runs", &TileMemory::runs,
+            "The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the "
+            "number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. "
+            "The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing "
+            "explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom "
+            "row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand.");
 }
 
 void ensure_builtin_components() {

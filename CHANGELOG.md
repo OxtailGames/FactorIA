@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.69](chang
 
 ## Unreleased
 
+- **Sight on a tile grid (M103).** `tilemap.fov` and `tilemap.line_of_sight` (script: `tilemap.fov(options)`, `tilemap.lineOfSight(options)`) answer what a viewer sees on a Tilemap: symmetric shadowcasting with exact integer slopes (two open cells within the radius see each other or neither does), a radius measured as a disc, a square or a diamond (`metric`), walls from `blocking` or the Tilemap's `solidTiles`. The new `TileMemory` component keeps the explored cells of one viewer as run lengths, and `tilemap.fov` with `memory` marks them, for fog of war (recipe 9.18.1 in the AI guide). The algorithms are in `fa/physics/grid_sight.h`.
+
 ## 0.70.0
 
 Crowds and motion matching (M115.2-M115.5): a `Crowd` spawns thousands of agents that walk to their goals along flow fields and steer around each other deterministically, drawn in three tiers by distance (skinned live, instanced from baked clip frames, animated impostor cards) within the graphics preset's budgets (`crowd.budget`); far Animators can rebuild their pose at a lower rate; `Animator.rootMotion` lets a 3D clip move its entity through the character controller, a dynamic body or the Transform; `anim3d.motion_db` builds a motion database from clips and reports the holes, and `MotionMatcher` picks and blends the clip frames that fit the wanted velocity and facing, with foot lock and a debug view in the editor.

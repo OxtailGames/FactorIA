@@ -2570,6 +2570,17 @@ struct SceneSettings {
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
 };
 
+// M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with
+// a script that draws the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). The helpers that
+// decode and update it are in fa/scene/tile_memory.h.
+struct TileMemory {
+    std::int32_t width = 0;   // columns of the map this memory was written for (0 = nothing remembered yet)
+    std::int32_t height = 0;  // rows of that map
+    // Run lengths over the cells in row-major order (row 0 = TOP), starting with a run of UNSEEN cells (it may be 0), then
+    // alternating seen, unseen, seen...; the runs add up to width * height. Empty = nothing seen.
+    ArrayI32 runs;
+};
+
 // Registers every component above (plus SceneSettings as a reflected type)
 // in the registry. Called once by World construction via ensure_builtin_components().
 // `fs` is the profile to register for (core/features.h): the blocks of a feature it lacks are not registered, their names go to

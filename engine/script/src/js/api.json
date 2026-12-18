@@ -2672,6 +2672,166 @@
       {
        "sig": "generate(options: TilemapGenerateOptions): TilemapGeneration",
        "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate."
+      },
+      {
+       "sig": "fov(options: TilemapFovOptions): TilemapFov",
+       "doc": "The cells a viewer sees on a Tilemap (the entity or its id), by symmetric shadowcasting: walls (`blocking`, default the Tilemap's solidTiles) stop sight, two open cells within the radius see each other or neither does, and the walls that are reached are seen too. With `memory` (an entity with a TileMemory component) the cells in sight are also marked explored, for fog of war. It is the command tilemap.fov: the same arguments and result. Throws, with the JSON pointer and a hint, when an argument is wrong (a viewer outside the map, an unknown metric, an entity without a Tilemap or TileMemory). Example: const r = tilemap.fov({ tilemap: \"ground\", from: [player.col, player.row], radius: 8, memory: \"fog\" }); for (const row of r.rows) console.log(row);"
+      },
+      {
+       "sig": "lineOfSight(options: TilemapLineOfSightOptions): TilemapLineOfSight",
+       "doc": "Whether one cell of a Tilemap sees another: `visible` is exactly whether `to` is in tilemap.fov of `from` (same radius, metric and blocking), `cells` is the straight line between them and `blocker` the first blocking cell on it. Throws on a bad argument, like tilemap.fov. It is the command tilemap.line_of_sight. Example: if (tilemap.lineOfSight({ tilemap: \"ground\", from: [guard.col, guard.row], to: [hero.col, hero.row], radius: 10 }).visible) this.alert();"
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapFovOptions",
+     "doc": "Arguments of tilemap.fov (the command of the same name). Cells are [col, row] or { col, row }, 0-based, row 0 = the TOP row.",
+     "members": [
+      {
+       "sig": "tilemap: Entity | string",
+       "doc": "The entity with the Tilemap, or its id."
+      },
+      {
+       "sig": "from: readonly [number, number] | { col: number; row: number }",
+       "doc": "The viewer's cell; it must be inside the map. The viewer always sees its own cell."
+      },
+      {
+       "sig": "radius?: number",
+       "doc": "How far it sees, in cells measured by `metric` (0 = only its own cell). Default: no limit."
+      },
+      {
+       "sig": "metric?: \"euclidean\" | \"chebyshev\" | \"manhattan\"",
+       "doc": "How the radius measures distance: euclidean (default) is a disc, chebyshev a square, manhattan a diamond."
+      },
+      {
+       "sig": "blocking?: number[]",
+       "doc": "Tile numbers that block sight (-1 = the empty cells). Default: the Tilemap's solidTiles, which are also the tiles that stop Light2D shadows with occludesLight."
+      },
+      {
+       "sig": "memory?: Entity | string",
+       "doc": "An entity with a TileMemory component: the cells in sight are marked explored there; it starts over when the map's size changed."
+      },
+      {
+       "sig": "cells?: boolean",
+       "doc": "Also list the cells in sight as [col, row] pairs in row-major order, at most 4096 (default false)."
+      },
+      {
+       "sig": "rows?: boolean",
+       "doc": "Return `rows` (default true; left out automatically for a window over 16384 cells)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapFov",
+     "doc": "Result of tilemap.fov.",
+     "members": [
+      {
+       "sig": "from: [number, number]",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "radius: number",
+       "doc": "The radius used (-1 = no limit)."
+      },
+      {
+       "sig": "metric: string",
+       "doc": "The metric used."
+      },
+      {
+       "sig": "window: { col: number; row: number; width: number; height: number }",
+       "doc": "The box of cells that was looked at: the radius clipped to the map. `rows` covers exactly this box."
+      },
+      {
+       "sig": "count: number",
+       "doc": "Cells in sight, the viewer's own included."
+      },
+      {
+       "sig": "rows?: string[]",
+       "doc": "One string per row of `window`: '#' = in sight, '.' = not. Absent with rowsOmitted."
+      },
+      {
+       "sig": "rowsOmitted?: boolean",
+       "doc": "True when the window was too big (over 16384 cells) for `rows`."
+      },
+      {
+       "sig": "cells?: [number, number][]",
+       "doc": "The cells in sight, when asked (at most 4096)."
+      },
+      {
+       "sig": "cellsTruncated?: boolean",
+       "doc": "True when more cells were in sight than `cells` lists."
+      },
+      {
+       "sig": "memory?: { entity: string; newlyExplored: number; explored: number; total: number; reset: boolean }",
+       "doc": "With `memory`: the cells explored for the first time by this call, the explored cells in all, the cells of the map, and whether the memory started over because the map's size changed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapLineOfSightOptions",
+     "doc": "Arguments of tilemap.lineOfSight (the command tilemap.line_of_sight).",
+     "members": [
+      {
+       "sig": "tilemap: Entity | string",
+       "doc": "The entity with the Tilemap, or its id."
+      },
+      {
+       "sig": "from: readonly [number, number] | { col: number; row: number }",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "to: readonly [number, number] | { col: number; row: number }",
+       "doc": "The cell looked at."
+      },
+      {
+       "sig": "radius?: number",
+       "doc": "A target farther than this (by `metric`) is not visible. Default: no limit."
+      },
+      {
+       "sig": "metric?: \"euclidean\" | \"chebyshev\" | \"manhattan\"",
+       "doc": "How the radius measures distance."
+      },
+      {
+       "sig": "blocking?: number[]",
+       "doc": "Tile numbers that block sight. Default: the Tilemap's solidTiles."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapLineOfSight",
+     "doc": "Result of tilemap.lineOfSight.",
+     "members": [
+      {
+       "sig": "from: [number, number]",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "to: [number, number]",
+       "doc": "The cell looked at."
+      },
+      {
+       "sig": "visible: boolean",
+       "doc": "Whether `to` is in the field of view of `from`: the answer."
+      },
+      {
+       "sig": "distance: number",
+       "doc": "The Chebyshev distance in cells."
+      },
+      {
+       "sig": "cells: [number, number][]",
+       "doc": "The straight line (Bresenham) from `from` to `to`, both included, at most 4096 cells; the same cells in both directions."
+      },
+      {
+       "sig": "cellsTruncated?: boolean",
+       "doc": "True when the line was longer than `cells`."
+      },
+      {
+       "sig": "blocker: [number, number] | null",
+       "doc": "The first blocking cell of that line after `from` (a seen wall is its own blocker), or null. The line is not the shadowcasting that decides `visible`: at a corner they can disagree."
       }
      ]
     },

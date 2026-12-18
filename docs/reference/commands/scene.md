@@ -851,6 +851,29 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 | `rect` | object | no | The rectangle to fill, clipped to the map. |
 | `flood` | object | no | Flood fill from this cell. |
 
+## `tilemap.fov` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Field of view on a Tilemap: which cells a viewer sees, with walls that block, and optional fog-of-war memory.
+
+Capabilities: read, state
+
+Symmetric shadowcasting from the cell `from`, up to `radius` cells (measured by `metric`), walls = `blocking` (default the Tilemap's solidTiles). With `memory` (an entity with TileMemory) the cells in sight are also marked explored. Example: {"tilemap":"ground","from":[12,7],"radius":8,"memory":"player"}. Returns {from, radius, metric, window:{col,row,width,height}, count, rows, memory?}.
+
+Read-only unless `memory` is given. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `window` is the box of cells that was looked at (the radius clipped to the map); `rows` is that box as strings ('#' in sight), left out with `rowsOmitted: true` when it is over 16384 cells (use `cells` or a smaller radius); `count` is the number of cells in sight, also when `rows` is left out; `cells` (when asked) lists them, at most 4096. With `memory`: `memory: {entity, newlyExplored, explored, total, reset}`, where `reset` is true when the memory belonged to another map size and started over. Writing the memory decodes and encodes the whole map (width * height cells), so on a big map call it once per move, not per frame.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. It must be inside the map. |
+| `radius` | integer | no | How far the viewer sees, in cells, measured by `metric` (0 = only its own cell). Default: no limit (the whole map). |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance: euclidean = a disc (dx*dx + dy*dy <= radius*radius), chebyshev = a square, manhattan = a diamond. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
+| `memory` | string | no | Id or name of an entity with a TileMemory component: the cells in sight are marked as explored there (the memory starts over when the map's size changed). Without it nothing is written. |
+| `cells` | boolean | no | Also list the cells in sight as [[col,row],...] in row-major order (at most 4096; `cellsTruncated` says when more were left out). Default false. |
+| `rows` | boolean | no | Return the window of cells as `rows`: one string per row, '#' = in sight, '.' = not. Left out automatically (rowsOmitted) when the window is over 16384 cells. Default true. |
+
 ## `tilemap.from_map` (modifies state)
 
 Since 0.68.0.
@@ -971,6 +994,27 @@ Three pieces are not cut and run to their end inside one step: the rebuild of th
 | `job` | integer | yes | The job tilemap.generate_start returned. |
 | `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 500000. |
 | `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+
+## `tilemap.line_of_sight`
+
+Not released yet (on main after 0.70.0).
+
+Can one cell of a Tilemap see another? Returns visible, the cells on the line and the first cell in the way.
+
+Capabilities: read
+
+The same test as tilemap.fov asked about one cell, so `visible` is true exactly when `to` is in the field of view of `from` (same radius, metric and blocking). Example: {"tilemap":"ground","from":[2,3],"to":[9,3]}. Returns {from, to, visible, distance, cells, blocker}.
+
+Read-only. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `visible` is the answer. `cells` are the cells of the straight line from `from` to `to` (Bresenham, both ends included, at most 4096; `cellsTruncated` when longer), the same line in both directions; `blocker` is the first blocking cell of that line after `from`, or null. The line is a different test from the shadowcasting that decides `visible`: at a corner they can disagree (a seen cell with a blocker on the line, or a hidden cell with none), so use `visible` to decide and `cells`/`blocker` to show what is in the way. `distance` is the Chebyshev distance in cells (steps of a king).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. |
+| `to` | array | yes | The cell looked at [col, row]. |
+| `radius` | integer | no | Optional limit, in cells measured by `metric`: a target farther away is not visible. Default: no limit. |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
 
 ## `tilemap.paint_terrain` (modifies state)
 
