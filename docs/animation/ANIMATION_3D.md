@@ -260,6 +260,16 @@ swung pose until its Animator writes the palettes again (a clip that plays does 
 `enabled` to false before you remove it). Limits: a branch of the chain (a bone with two children
 that are both of the chain) starts a strand of its own, which follows the animated pose of its parent bone, not the swinging one. Give every strand of a cape or skirt its own root bone on the body.
 
+## Motion matching
+
+A `MotionMatcher` component on the entity of a skinned `Animator` will choose, every `searchInterval` seconds, the frame of a motion
+database (`database`, a `*.motiondb.json` made by `anim3d.motion_db`) whose pose and future path fit `desiredVelocity` and
+`desiredFacing` best, and blend into it over `blendTime`. A database row is 27 numbers in the character's root space: the root's
+position and facing at 0.2, 0.4 and 0.6 s (12), both feet's position and velocity (12) and the hip velocity (3); `weights`
+(`trajectory`, `feet`, `hips`, 1 each when missing) says how much each part counts. The component exists in this version (it is saved,
+shown in the inspector and listed by `components`); the database command and the system that runs the search are not part of the
+engine yet and land in the same version, with this page completed. Until then `MotionMatcher` has no effect on a scene.
+
 ## Generators
 
 `anim3d.generate {rig, kind, params}` makes a clip from the rig's proportions and a few numbers instead of keys typed by hand.

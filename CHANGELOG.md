@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.68](chang
 
 ## Unreleased
 
+- **Crowd and MotionMatcher components (M115).** Two new components for the next packages of M115, saved and shown but without a system yet: `Crowd` (the model, the idle, walk and run clips, an animated impostor, `count` agents up to 100000 inside `spawnArea`, `goal` and `goals`, the navigation grid `bounds` and `cellSize`, speeds, `radius`, `avoidance`, neighbours, `seed` and `tint`) keeps its agents as runtime arrays that are never saved, and `collect_crowd_instances` (`fa/scene/crowd_render.h`) hands the drawn agents to the renderer in a fixed order; `MotionMatcher` (`database`, `weights`, `searchInterval`, `blendTime`, `footLock`, `followController`, `desiredVelocity`, `desiredFacing`, `mirror`) also keeps its search state out of the file. The headers `anim3d_motion_db.h` and `motion_match.h` fix the 27-number feature of a motion database row (the root's future path, the feet and the hips) so the database builder and the matcher agree; their functions answer "not implemented yet" until M115.4 and M115.5. docs/NAVIGATION.md "Crowds", docs/animation/ANIMATION_3D.md "Motion matching".
+
 ## 0.69.0
 
 Faces (M108): a model gets face morph targets from its own head mesh (`model.morph.face`, with the names `LipSync` and `Face` find), a `LipSync` moves the mouth from a `*.visemes.json` track made from a voice clip (`audio.visemes`) or live from the voice its `source` plays, and the new `Face` component adds moods (eight built in, or your own `*.moods.json`), automatic blinks and eyes that look at a target within limits, with the skeleton's `eye_l` and `eye_r` bones turned when the rig has them.

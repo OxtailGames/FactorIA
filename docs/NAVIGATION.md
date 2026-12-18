@@ -281,3 +281,13 @@ or `{"grid":{"width":3,"height":2,"cost":[1,1,null,1,1,1]},"from":[0,0],"to":[2,
   blocked only after the obstacle itself moves.
 - Characters are not steered around each other; `nav.findPath` is a route, avoiding other agents is up to the game.
 - The API is independent of the grid: a polygon mesh can replace it later without changing scripts.
+
+## 9. Crowds
+
+A `Crowd` component describes thousands of walkers that share one skinned model: the `model`, the `clips` they play (`idle`, `walk`,
+`run`), how many to start with (`count`, at most 100000, inside `spawnArea`), where they walk (`goal` or the list `goals`), the area
+of their grid (`bounds`, `cellSize`), their speed, size and avoidance (`speed`, `maxSpeed`, `radius`, `avoidance`, `neighbourRadius`,
+`maxNeighbours`) and a `seed` and `tint` for variety. The agents are not entities and are not saved with the scene: only this
+configuration is. The component exists in this version (it is saved, shown in the inspector and listed by `components`); the system
+that steers and draws the agents is not part of the engine yet and lands in the same version with its commands and a full recipe on
+this page. Until then `Crowd` has no effect on a scene.
