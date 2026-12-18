@@ -9,7 +9,7 @@
 // the entity itself draws nothing. The agents are never in the ray tracing scene (rt_scene.cpp leaves `baked` items and cards out).
 //
 // What it keeps between frames: per Crowd entity the skeleton, the clips of Crowd.clips (live and baked) and the atlas; the baked clips in one
-// BakedClipCache that holds at most QualityLimits::bakedAnimationTexels texels; the live proxies of the last frames.
+// BakedClipCache whose total is at most QualityLimits::bakedAnimationTexels texels (the budget is shared by every baked clip); the live proxies of the last frames.
 #pragma once
 
 #include <array>
@@ -47,7 +47,8 @@ struct CrowdCounts {
     int full = 0;       // agents with a live pose
     int baked = 0;      // agents drawn from a baked frame
     int impostors = 0;  // agents drawn as a card
-    int dropped = 0;    // agents left out: past QualityLimits::maxCrowdAgents, or a Crowd whose model or clips cannot be drawn
+    int dropped =
+        0;  // agents left out: past QualityLimits::maxCrowdAgents, or a Crowd whose model or clips cannot be drawn
     int bakedFrames = 0;  // distinct baked palettes the baked agents point at
 };
 
@@ -74,11 +75,12 @@ public:
         Mat4 viewProj;
         bool z01 = false;
         bool linear = false;
-        float dt = 0.0f;                 // the seconds since the frame before (the previous pose of a live agent is sampled that long ago)
-        std::uint64_t serial = 0;        // Renderer::Impl::frameSerial
-        std::int64_t maxAgents = 0;      // QualityLimits::maxCrowdAgents: the nearest ones stay (0 or less = no limit)
-        std::uint64_t bakeTexels = 0;    // QualityLimits::bakedAnimationTexels (0 = no limit)
-        const std::vector<InjectedCrowd>* injected = nullptr;       // tests: crowds made by hand ...
+        float dt =
+            0.0f;  // the seconds since the frame before (the previous pose of a live agent is sampled that long ago)
+        std::uint64_t serial = 0;      // Renderer::Impl::frameSerial
+        std::int64_t maxAgents = 0;    // QualityLimits::maxCrowdAgents: the nearest ones stay (0 or less = no limit)
+        std::uint64_t bakeTexels = 0;  // QualityLimits::bakedAnimationTexels (0 = no limit)
+        const std::vector<InjectedCrowd>* injected = nullptr;         // tests: crowds made by hand ...
         const std::vector<CrowdInstance>* injectedRecords = nullptr;  // ... and their agents
     };
 
@@ -98,8 +100,9 @@ private:
         std::uint64_t retryAt = 0;
         bool ok = false;
         std::shared_ptr<const SkeletonAsset> skeleton;
-        std::vector<std::shared_ptr<const BakedClip>> baked;      // by CrowdInstance::clipIndex (idle, walk, run)
-        std::array<std::shared_ptr<const AnimClip>, 3> live;  // the same clips for the Full tier (empty: Full agents are drawn baked)
+        std::vector<std::shared_ptr<const BakedClip>> baked;  // by CrowdInstance::clipIndex (idle, walk, run)
+        std::array<std::shared_ptr<const AnimClip>, 3>
+            live;  // the same clips for the Full tier (empty: Full agents are drawn baked)
     };
     struct LiveKey {
         std::uint64_t model;

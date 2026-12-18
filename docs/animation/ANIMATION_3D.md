@@ -162,11 +162,11 @@ in the tier the simulation gave each one:
 The `MeshRenderer` of the `Crowd` entity says how the agents look (mesh, material, `color`, flags): put the same model in `MeshRenderer.mesh` as in
 `Crowd.model`; the entity itself is not drawn, nor are its shadows. A `Crowd` without a `MeshRenderer`, one whose model cannot be read or has no skin,
 or whose `Crowd.clips` name a clip the model does not have, draws no agents and the log says why once (with the clips the model has); the agents
-count as dropped. `MeshRenderer.tint` is multiplied by each agent's `tint`.
+count as dropped. The `MeshRenderer.tint` of the Crowd entity is multiplied by each agent's `tint` for the Full and Baked agents. A card of the far tier shows the atlas's own colours: the impostor shader reads no tint, so neither tint reaches it.
 
 Two caps keep a frame bounded: `QualityLimits.maxCrowdAgents` is the most agents a camera frame draws, the nearest to the camera stay and the
-rest are `crowdDropped` (the same agents every frame for the same positions), and `QualityLimits.bakedAnimationTexels` is checked before a clip is
-baked for a crowd. `renderStats` counts `crowdFull`, `crowdBaked`, `crowdImpostors` and `crowdDropped` (agents of the main camera before frustum
+rest are `crowdDropped` (the same agents every frame for the same positions), and `QualityLimits.bakedAnimationTexels` is the total of texels of the
+baked clips of all the crowds, checked before a clip is baked (one that would pass it is refused, and its `Crowd` draws no agents). `renderStats` counts `crowdFull`, `crowdBaked`, `crowdImpostors` and `crowdDropped` (agents of the main camera before frustum
 culling) and `crowdDrawCalls` (draw calls of the batches whose first agent is a crowd's; a batch that mixes crowd and other characters counts
 whole or not at all). Card agents are also in `impostors`, the others in `meshes`.
 

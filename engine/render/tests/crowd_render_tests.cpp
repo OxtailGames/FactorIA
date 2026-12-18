@@ -111,7 +111,8 @@ void add_agent(Crowd& c, Vec3 pos, CrowdTier tier, float phase = 0.0f, std::uint
 
 // The colour of sheet `sheet` of the test atlas: one colour for the whole sheet, so the pixel says which sheet the card drew.
 Color sheet_colour(int sheet) {
-    return Color{(40.0f + 60.0f * float(sheet)) / 255.0f, (220.0f - 50.0f * float(sheet)) / 255.0f, 90.0f / 255.0f, 1.0f};
+    return Color{(40.0f + 60.0f * float(sheet)) / 255.0f, (220.0f - 50.0f * float(sheet)) / 255.0f, 90.0f / 255.0f,
+                 1.0f};
 }
 
 // assets/imp/<name>.impostor.json: `frames` sheets of 3 x 3 frames of 16 pixels (the layout of impostor_layout), a disc of the sheet's colour.
@@ -154,7 +155,8 @@ std::string write_atlas(const std::string& name, int frames) {
         }
     for (auto [img, path] : {std::pair<const Image*, std::string>{&albedo, a.albedo}, {&normal, a.normal}}) {
         const auto png = encode_png(*img);
-        REQUIRE(fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path)), png.data(), png.size()).ok());
+        REQUIRE(
+            fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path)), png.data(), png.size()).ok());
     }
     const std::string file = "assets/imp/" + name + ".impostor.json";
     const std::string text = impostor_to_json(a).dump(2);
@@ -229,7 +231,8 @@ TEST_CASE("crowd render: two crowds of two models draw both, and a Crowd entity 
     CHECK(diff_images(both, g.render(*build(true, true)), 1.0f / 255.0f).meanError < 1e-5);
 }
 
-TEST_CASE("crowd render: the tiers count in RenderStats, a Full agent has the pose of a baked frame, and a card is not a mesh") {
+TEST_CASE("crowd render: the tiers count in RenderStats, a Full agent has the pose of a baked frame, and a card is not "
+          "a mesh") {
     if (!crowd_available()) return;
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -486,4 +489,33 @@ TEST_CASE("crowd render: the tint of an agent is multiplied into its colour") {
     const Image fullWhite = g.render(*full_with(0xFFFFFFu));
     const Image fullRed = g.render(*full_with(0xFF2020u));
     CHECK(diff_images(fullWhite, fullRed, 2.0f / 255.0f).meanError > 1e-4);
+}
+
+TEST_CASE("crowd render: the MeshRenderer.tint of the Crowd entity is multiplied by the tint of each agent, in the "
+          "baked and the live tier") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    auto world_with = [&](CrowdTier tier, Color meshTint, std::uint32_t agentTint) {
+        auto w = std::make_unique<World>();
+        add_set(*w);
+        Crowd& c = add_crowd(*w, "crowd", "assets/rig.gltf");
+        w->get<MeshRenderer>(w->find("crowd"))->tint = meshTint;
+        add_agent(c, {0, 0, 0}, tier, 0.2f, 1, 0.0f, agentTint);
+        return w;
+    };
+    const Color red{1, 0, 0, 1};
+    for (const CrowdTier tier : {CrowdTier::Baked, CrowdTier::Full}) {
+        CAPTURE(int(tier));
+        const Image plain = g.render(*world_with(tier, Color{1, 1, 1, 1}, 0xFFFFFFu));
+        const Image tinted = g.render(*world_with(tier, red, 0xFFFFFFu));
+        CHECK(diff_images(plain, tinted, 2.0f / 255.0f).meanError > 1e-4);
+        // red times an agent tint with no red leaves nothing of the agent's colour: it is not the same picture as the agent's tint alone
+        const Image agentOnly = g.render(*world_with(tier, Color{1, 1, 1, 1}, 0x00FF00u));
+        const Image both = g.render(*world_with(tier, red, 0x00FF00u));
+        CHECK(diff_images(agentOnly, both, 2.0f / 255.0f).meanError > 1e-4);
+        CHECK(diff_images(tinted, both, 2.0f / 255.0f).meanError > 1e-4);
+    }
 }

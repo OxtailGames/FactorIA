@@ -86,6 +86,9 @@ struct BakedView {
 // The world matrix of an agent: at `position`, turned `yaw` radians about +Y (0 looks along +Z), scaled uniformly by `scale`. A position or yaw
 // that is not finite counts as 0.
 Mat4 crowd_agent_matrix(const Vec3& position, float yaw, float scale);
+// The tint of an agent: its record's 0xRRGGBB (sRGB, converted to the scene's space when `linear`) times `proto`, the MeshRenderer.tint of the Crowd
+// entity (already in the scene's space).
+Color crowd_agent_tint(const Color& proto, std::uint32_t tint, bool linear);
 // The uniform scale of a Crowd entity's world matrix (the length of its first column; 1 when that is not a positive finite number).
 float crowd_proto_scale(const Mat4& model);
 

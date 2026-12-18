@@ -34,6 +34,11 @@ std::unique_ptr<Animator> make_proxy(const BakedClip& clip, int frame) {
 
 }  // namespace
 
+Color crowd_agent_tint(const Color& proto, std::uint32_t tint, bool linear) {
+    const Color c = to_scene(Color::hex(tint & 0xFFFFFFu), linear);
+    return Color{proto.r * c.r, proto.g * c.g, proto.b * c.b, 1.0f};
+}
+
 Mat4 crowd_agent_matrix(const Vec3& position, float yaw, float scale) {
     const bool finite = std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
     const float yawDeg = std::isfinite(yaw) ? yaw * (180.0f / 3.14159265358979f) : 0.0f;
@@ -140,7 +145,7 @@ BakedCounts append_baked_instances(std::vector<MeshItem>& items, const BakedView
                 item.prevModel = crowd_agent_matrix(r.prevPosition, r.prevYaw, scale);
                 item.hasPrevModel = true;
             }
-            item.tint = to_scene(Color::hex(r.tint & 0xFFFFFFu), view.linear);
+            item.tint = crowd_agent_tint(g.model->proto.tint, r.tint, view.linear);
             item.entity =
                 kNullEntity;  // not an entity: no history of its own (fill_prev_models), the palettes of the frame before are prevAnim
             item.baked = true;
