@@ -3,7 +3,6 @@
 
 namespace fa::level_gen_detail {
 
-
 void bad_arg(const std::string& message, const std::string& hint) {
     throw CommandError("invalid_argument", message, hint);
 }
@@ -157,7 +156,6 @@ SampleData read_sample(Engine::Impl& I, const Json& a) {
     return out;
 }
 
-
 std::string options_list(const ModelView& mv) {
     std::string out;
     int shown = 0;
@@ -276,11 +274,9 @@ TileRefs resolve_refs(const ModelView& mv, const Json& v, const std::string& poi
     return out;
 }
 
-
 const char* where_name(PlaceRule::Where w) {
     return w == PlaceRule::Where::Farthest ? "farthest" : w == PlaceRule::Where::Nearest ? "nearest" : "random";
 }
-
 
 void unknown_keys(const Json& obj, const std::set<std::string>& known, const std::string& pointer) {
     std::vector<std::string> list(known.begin(), known.end());
@@ -625,7 +621,6 @@ Constraints parse_constraints(const Json& a, const ModelView& mv, int width, int
     return out;
 }
 
-
 ReachSpec parse_reachability(const Json& a, const ModelView& mv, const SampleData& sample, const Tilemap* into,
                              const Constraints& cons, int width, int height) {
     ReachSpec spec;
@@ -762,9 +757,8 @@ ReachSpec parse_reachability(const Json& a, const ModelView& mv, const SampleDat
 
 std::string cell_text(int x, int y) { return "(" + std::to_string(x) + ", " + std::to_string(y) + ")"; }
 
-
-GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons, const ReachSpec& reach,
-                                int width, int height, std::function<int(int)> tileOf,
+GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
+                                const ReachSpec& reach, int width, int height, std::function<int(int)> tileOf,
                                 std::function<void(std::vector<int>&)> retile) {
     GridJudgement out;
     const std::int64_t chunk = std::int64_t(1) << 16;
@@ -786,8 +780,8 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
         if (rule.x < 0 || rule.y < 0 || rule.x >= width || rule.y >= height) continue;
         const int s = cells[std::size_t(rule.y) * std::size_t(width) + std::size_t(rule.x)];
         if (std::find(rule.allowed.begin(), rule.allowed.end(), s) == rule.allowed.end()) {
-            out.why = (rule.label.empty() ? std::string("a cell rule") : rule.label) + ": cell " + cell_text(rule.x, rule.y) +
-                      " holds symbol " + std::to_string(s) + ", which it does not allow";
+            out.why = (rule.label.empty() ? std::string("a cell rule") : rule.label) + ": cell " +
+                      cell_text(rule.x, rule.y) + " holds symbol " + std::to_string(s) + ", which it does not allow";
             return out;
         }
     }
@@ -805,7 +799,8 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
         out.work += std::int64_t(cellCount);
         const std::string name = rule.name.empty() ? std::string("a count rule") : rule.name;
         if (n < rule.min) {
-            out.why = name + ": " + std::to_string(n) + " cells, at least " + std::to_string(rule.min) + " are required";
+            out.why =
+                name + ": " + std::to_string(n) + " cells, at least " + std::to_string(rule.min) + " are required";
             return out;
         }
         if (rule.max >= 0 && n > rule.max) {
