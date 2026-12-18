@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.69](chang
 
 ## Unreleased
 
+- `tilemap.generate`: an omitted `maxAttempts` is now really absent, so the documented 50 attempts with `constraints` or `reachability` apply (the schema default of 10 was filled in and always won).
 - `tilemap.generate` has classic methods besides Wave Function Collapse: `method` `"rooms"`, `"caves"`, `"walk"` or `"maze"` makes a level from rules with no sample, from a `legend` of `wall`, `floor`, `corridor` and `door` tiles and the options in the object named like the method. The same `constraints`, `reachability`, seed, `into`, step-by-step form (`tilemap.generate_start` / `generate_step`, with `preview: true` for the rows as they grow) and the script call `tilemap.generate` work with them, and the result adds `method`, `attempt`, `rooms`, `doors`, `links` and `deadEnds` (also on the script handle). A level that breaks a constraint or the reachability check is refused and the next derived seed is tried.
 
 ## 0.70.0

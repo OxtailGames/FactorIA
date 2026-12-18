@@ -185,12 +185,7 @@ job.promise.then((r) => { if (scene.generation === gen) console.log("ready", r.p
   `reachability` check, and each path search of that check (at most 16 per attempt, one per step).
 - A generation belongs to the scene that started it: a scene load (a reload too) ends it with an error, places nothing
   and frees its memory. A script that awaits `promise` checks `scene.generation` before it uses the result.
-- **Classic methods**: `method: "rooms" | "caves" | "walk" | "maze"` makes the level from rules, with no `sample`: give `legend: { wall: 0, floor: 1 }`
-  (`corridor` and `door` default to floor), the options in the object named like the method (`rooms: { loops: 0.3, doors: true }`) and the
-  same `constraints`, `reachability`, `size` and `seed`. Once `done` the handle has `rooms` `[{id,x,y,w,h,cells}]`, `doors`, `links` and
-  `deadEnds` `[{x,y}]` in cell coordinates (`entity.tilemap.cellToWorld(x, y)` gives the world position), so a script can put the player in
-  `rooms[0]` and a treasure in a dead end; the same seed gives the same level. With `preview: true` the handle's `preview` holds the rows
-  of the level as the generator has it now. Options, ranges and the result: docs/AI_GUIDE.md section 9.8, "Classic methods".
+- **Classic methods** (`method: "rooms" | "caves" | "walk" | "maze"`, no `sample`): the handle gets `rooms`, `doors`, `links`, `deadEnds`, `preview`; see docs/AI_GUIDE.md section 9.8, "Classic methods".
 
 ### Background loading: `scene.load(path, props, { async: true })`, `scene.preload(path)`, `assets.preload(paths)`
 `scene.load` reads the scene and everything it uses before the frame goes on, so a big level freezes the game for a

@@ -428,6 +428,20 @@ std::unique_ptr<ClassicRun> ClassicRun::create(Engine::Impl& I, const Json& a, c
     build_glyphs(I, a, sample, r.symbolOf_);
     view = glyph_model_view(sample);
     cons = parse_constraints(a, view, common.width, common.height);
+    // The outer ring of every classic level is wall: a rule that asks for anything else there (a `border` of floor, a `fixed` floor cell
+    // in row 0) can never hold, so it is refused now and not after every attempt.
+    const int wallSymbol = r.symbolOf_[int(levelgen::LevelCell::Wall)];
+    for (const wfc::CellRule& rule : cons.cellRules) {
+        const bool ring = rule.x == 0 || rule.y == 0 || rule.x == common.width - 1 || rule.y == common.height - 1;
+        if (ring && std::find(rule.allowed.begin(), rule.allowed.end(), wallSymbol) == rule.allowed.end())
+            bad_arg(rule.label + ": cell " + cell_text(rule.x, rule.y) +
+                        " is on the outer ring of the level, which a classic method always makes wall, so it can never "
+                        "hold what "
+                        "this rule asks for",
+                    "Ask for the wall tile on the outer ring (or drop this rule), or put the cell inside the level. A "
+                    "`border` of "
+                    "floor cannot be met: every classic level has a wall ring.");
+    }
     reach = parse_reachability(a, view, sample, common.into, cons, common.width, common.height);
     r.sample_ = &sample;
     r.cons_ = &cons;
@@ -464,10 +478,14 @@ bool ClassicRun::step(std::int64_t work) {
         std::vector<int> grid(layout.cells.size());
         for (std::size_t i = 0; i < grid.size(); ++i) grid[i] = symbolOf_[int(layout.cells[i])];
         const SampleData& sample = *sample_;
-        GridJudgement j = judge_filled_grid(grid, wfc::derive_attempt_seed(seed_, attempt_), *cons_, *reach_, width_,
-                                            height_, int(sample.glyphs.glyphs.size()), [&sample](int symbol) {
-                                                return sample.glyphs.glyphs[std::size_t(symbol)].tile;
-                                            });
+        GridJudgement j = judge_filled_grid(
+            grid, wfc::derive_attempt_seed(seed_, attempt_), *cons_, *reach_, width_, height_,
+            int(sample.glyphs.glyphs.size()),
+            [&sample](int symbol) { return sample.glyphs.glyphs[std::size_t(symbol)].tile; }, {},
+            [&sample](int symbol) {
+                const AsciiSampleGlyph& g = sample.glyphs.glyphs[std::size_t(symbol)];
+                return "'" + g.glyph + "'" + (g.tile >= 0 ? " (tile " + std::to_string(g.tile) + ")" : "");
+            });
         banked_ += gen_->work() + j.work + std::int64_t(grid.size());
         if (j.accepted) {
             layout_ = layout;

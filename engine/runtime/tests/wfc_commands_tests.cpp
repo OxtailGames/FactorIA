@@ -1551,10 +1551,15 @@ TEST_CASE("tilemap.generate_start with a classic method: cancel ends the job, a 
     CHECK_FALSE(s.call("tilemap.generate_step", Json::object({{"job", start.result["job"]}, {"work", 50}})).ok);
 
     // retries are counted in the steps
+    auto first = s.call("tilemap.generate", classic_call("rooms"));
+    REQUIRE_MESSAGE(first.ok, error_text(first));
+    const int firstFloors = count_glyph(first.result["rows"], glyph_of_tile(first.result["legend"], 1));
     Json retry = classic_call("rooms", "\"maxAttempts\":50");
-    retry["constraints"] = Json::parse(R"({"counts":[{"tile":1,"min":600}]})");
+    retry["constraints"] = Json::parse("{\"counts\":[{\"tile\":1,\"min\":" + std::to_string(firstFloors + 1) + "}]}");
     auto ref = s.call("tilemap.generate", retry);
-    if (ref.ok) {
+    REQUIRE_MESSAGE(ref.ok, error_text(ref));
+    CHECK(ref.result["attempt"].get<int>() > 1);
+    {
         auto st = s.call("tilemap.generate_start", retry);
         REQUIRE_MESSAGE(st.ok, error_text(st));
         double last = 0;
@@ -1589,4 +1594,90 @@ TEST_CASE("tilemap.generate_start with a classic method: cancel ends the job, a 
         }
     }
     CHECK(failed);
+}
+
+namespace {
+
+// The examples the guide (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Classic methods") and the command description print: they must
+// run as written, so a change to either the arguments or the generators that breaks them fails here.
+const char* const kDocRoomsExample =
+    R"({"method":"rooms","size":[48,32],"seed":5,"legend":{"wall":0,"floor":1,"door":2},"rooms":{"doors":true,"loops":0.3}})";
+const char* const kDocMazeExample =
+    R"({"method":"maze","size":[41,31],"seed":5,"legend":{"wall":0,"floor":1,"@":{"tile":3},"$":{"tile":4}},"maze":{"braid":0.1},)"
+    R"("constraints":{"place":[{"tile":"@","count":1,"where":"random","on":[1]},)"
+    R"({"tile":"$","count":1,"where":"farthest","from":"@","on":[1]}]},)"
+    R"("reachability":{"from":[1,1],"allConnected":true,"solidTiles":[0]}})";
+
+}  // namespace
+
+TEST_CASE("tilemap.generate method: the examples of the guide and of the command description run as written") {
+    Session s;
+    auto rooms = s.call("tilemap.generate", Json::parse(kDocRoomsExample));
+    REQUIRE_MESSAGE(rooms.ok, error_text(rooms));
+    CHECK(rooms.result["method"] == "rooms");
+    CHECK(rooms.result["rooms"].size() > 1);
+    CHECK(rooms.result["doors"].size() > 0);
+
+    auto maze = s.call("tilemap.generate", Json::parse(kDocMazeExample));
+    REQUIRE_MESSAGE(maze.ok, error_text(maze));
+    CHECK(maze.result["method"] == "maze");
+    const char start = glyph_of_tile(maze.result["legend"], 3);
+    const char goal = glyph_of_tile(maze.result["legend"], 4);
+    CHECK(count_glyph(maze.result["rows"], start) == 1);
+    CHECK(count_glyph(maze.result["rows"], goal) == 1);
+    CHECK(glyph_at(maze.result["rows"], 1, 1) != glyph_of_tile(maze.result["legend"], 0));
+}
+
+TEST_CASE("tilemap.generate: an omitted maxAttempts is 10, or 50 when constraints or reachability are given") {
+    Session s;
+    auto attempts_in = [](const std::string& text, const std::string& n) { return contains(text, n + " attempt"); };
+    // wfc: a sample no level can come from
+    const std::string sample =
+        R"("sample":["#####","#...#","#.#.#","#...#","#####"],"legend":{"#":0},"size":[24,10],"seed":7)";
+    auto plain = s.call("tilemap.generate", Json::parse("{" + sample + "}"));
+    REQUIRE_FALSE(plain.ok);
+    CHECK_MESSAGE(attempts_in(error_text(plain), "10"), error_text(plain));
+    auto strict =
+        s.call("tilemap.generate", Json::parse("{" + sample + R"(,"constraints":{"counts":[{"tile":0,"min":1}]}})"));
+    REQUIRE_FALSE(strict.ok);
+    CHECK_MESSAGE(attempts_in(error_text(strict), "50"), error_text(strict));
+    // classic: a minimum no level meets
+    Json bad = classic_call("rooms");
+    bad["constraints"] = Json::parse(R"({"counts":[{"tile":1,"min":1000}]})");
+    auto c = s.call("tilemap.generate", bad);
+    REQUIRE_FALSE(c.ok);
+    CHECK_MESSAGE(attempts_in(error_text(c), "50"), error_text(c));
+    // an explicit value still wins
+    bad["maxAttempts"] = 4;
+    c = s.call("tilemap.generate", bad);
+    REQUIRE_FALSE(c.ok);
+    CHECK_MESSAGE(attempts_in(error_text(c), "4"), error_text(c));
+}
+
+TEST_CASE("tilemap.generate method: a rule the outer ring of walls can never meet is refused before any attempt") {
+    Session s;
+    Json border = classic_call("rooms");
+    border["constraints"] = Json::parse(R"({"border":{"tile":1,"thickness":1}})");
+    auto r = s.call("tilemap.generate", border);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "invalid_argument");
+    CHECK_MESSAGE(contains(error_text(r), "/constraints/border"), error_text(r));
+    CHECK_MESSAGE(contains(error_text(r), "outer ring"), error_text(r));
+    Json fixed = classic_call("caves");
+    fixed["constraints"] = Json::parse(R"({"fixed":[{"at":[5,0],"tile":1}]})");
+    r = s.call("tilemap.generate", fixed);
+    REQUIRE_FALSE(r.ok);
+    CHECK_MESSAGE(contains(error_text(r), "/constraints/fixed/0"), error_text(r));
+    // a wall on the ring is fine
+    Json wall = classic_call("caves");
+    wall["constraints"] = Json::parse(R"({"fixed":[{"at":[5,0],"tile":0}]})");
+    CHECK_MESSAGE(s.call("tilemap.generate", wall).ok, "a wall cell on the ring");
+    // a rule refused by the level, not the ring, names the glyph and the tile (not "symbol N")
+    Json forb = classic_call("rooms", "\"maxAttempts\":2,\"rooms\":{\"doors\":true}");
+    forb["legend"] = Json::parse(R"({"wall":0,"floor":1,"door":2})");
+    forb["constraints"] = Json::parse(R"({"forbidden":[2]})");
+    r = s.call("tilemap.generate", forb);
+    REQUIRE_FALSE(r.ok);
+    CHECK_MESSAGE(contains(error_text(r), "(tile 2)"), error_text(r));
+    CHECK_MESSAGE(!contains(error_text(r), "symbol"), error_text(r));
 }

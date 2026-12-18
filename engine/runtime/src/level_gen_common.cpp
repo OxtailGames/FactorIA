@@ -785,8 +785,10 @@ std::string cell_text(int x, int y) { return "(" + std::to_string(x) + ", " + st
 
 GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
                                 const ReachSpec& reach, int width, int height, int symbolCount,
-                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile) {
+                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile,
+                                std::function<std::string(int)> nameOf) {
     GridJudgement out;
+    auto symbol_text = [&](int s) { return nameOf ? nameOf(s) : "symbol " + std::to_string(s); };
     const std::int64_t chunk = std::int64_t(1) << 16;
     const std::size_t cellCount = std::size_t(std::max(width, 0)) * std::size_t(std::max(height, 0));
     if (cells.size() != cellCount) {
@@ -814,14 +816,14 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
         const int s = cells[std::size_t(rule.y) * std::size_t(width) + std::size_t(rule.x)];
         if (std::find(rule.allowed.begin(), rule.allowed.end(), s) == rule.allowed.end()) {
             out.why = (rule.label.empty() ? std::string("a cell rule") : rule.label) + ": cell " +
-                      cell_text(rule.x, rule.y) + " holds symbol " + std::to_string(s) + ", which it does not allow";
+                      cell_text(rule.x, rule.y) + " holds " + symbol_text(s) + ", which it does not allow";
             return out;
         }
     }
     out.work += std::int64_t(cellCount);
     for (int s : cells) {
         if (std::find(cons.forbidden.begin(), cons.forbidden.end(), s) != cons.forbidden.end()) {
-            out.why = "the grid holds symbol " + std::to_string(s) + ", which is forbidden";
+            out.why = "the grid holds " + symbol_text(s) + ", which is forbidden";
             return out;
         }
     }

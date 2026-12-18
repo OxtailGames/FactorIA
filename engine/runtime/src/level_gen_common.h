@@ -847,10 +847,12 @@ struct GridJudgement {
 // constraints.place (it writes into `cells`), then the cell rules, the forbidden symbols and the count rules of `cons`, then the
 // reachability check. `seed` is the seed of the attempt (wfc::derive_attempt_seed(seed, attempt)), `tileOf` turns a symbol into its
 // tile value and `retile` (may be empty) is the whole-grid re-tiling of a terrain level. Runs to the end in one call: the caller
-// decides how often to call it. Every symbol of `cells` must be in 0..symbolCount-1 (asserted: the caller maps its cell kinds to symbols);
+// decides how often to call it. `nameOf` (may be empty) names a symbol in the messages (a glyph and its tile); without it they say
+// "symbol 3". Every symbol of `cells` must be in 0..symbolCount-1 (asserted: the caller maps its cell kinds to symbols);
 // a cell rule outside the grid is reported as a refusal, with its label. Deterministic; it reads no clock.
 GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
                                 const ReachSpec& reach, int width, int height, int symbolCount,
-                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile = {});
+                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile = {},
+                                std::function<std::string(int)> nameOf = {});
 
 }  // namespace fa::level_gen_detail

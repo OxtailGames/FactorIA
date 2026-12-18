@@ -2545,7 +2545,7 @@
      "members": [
       {
        "sig": "method?: \"wfc\" | \"rooms\" | \"caves\" | \"walk\" | \"maze\"",
-       "doc": "How the level is made. \"wfc\" (default) learns `sample`. The classic generators need no sample, only `legend: { wall, floor, corridor?, door? }` (each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor): \"rooms\" (rooms joined by corridors), \"caves\", \"walk\" (drunkard's walk) and \"maze\". The same `constraints` and `reachability` are judged on the finished level; a level that breaks one is refused and the next derived seed is tried (up to maxAttempts). The result adds method, options, attempt, rooms, doors, links and deadEnds. Not together with model, n, symmetry, periodic, periodicInput or terrains."
+       "doc": "How the level is made. \"wfc\" (default) learns `sample`. The classic generators need no sample, only `legend: { wall, floor, corridor?, door? }` (each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor): \"rooms\" (rooms joined by corridors), \"caves\", \"walk\" (drunkard's walk) and \"maze\". The same `constraints` and `reachability` are judged on the finished level; a level that breaks one is refused and the next derived seed is tried (up to maxAttempts). The result adds method, options, attempt, rooms, doors, links and deadEnds. Refused with model, n, symmetry, periodic, periodicInput or terrains unless equal to their default."
       },
       {
        "sig": "rooms?: { minRoomSize?: number; maxRoomSize?: number; padding?: number; corridorWidth?: number; loops?: number; doors?: boolean }",

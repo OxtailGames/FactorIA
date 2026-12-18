@@ -30,7 +30,6 @@ struct ClassicCommon {
     std::uint64_t seed = 0;
     int maxAttempts = 10;
     long long maxWork = 0;
-    bool preview = false;
     const Tilemap* into = nullptr;
     std::uint64_t heldBytes = 0;  // memory the other running generations hold
 };
@@ -78,7 +77,6 @@ public:
 private:
     ClassicRun() = default;
     void start_attempt();
-    std::string glyph_of(levelgen::LevelCell c) const;
 
     levelgen::LevelOptions options_;
     Json optionsJson_ = Json::object();  // the options as they apply (defaults filled in), echoed in the result
