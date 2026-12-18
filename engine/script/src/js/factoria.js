@@ -5132,6 +5132,27 @@
     cancel(target) { N.feelCancel(target === undefined || target === null ? null : entityHandle(target, "feel.cancel(target)")); },
   };
 
+  // tilemap.rewrite(options): the rewrite rules of the command of the same name, run now (one call, no frames to wait for).
+  // Returns the command's result ({ rows, legend, counts, rewrites, ruleRewrites, work, notes, warnings?, frames?, ... }); a problem throws
+  // an Error with the command's message (it names the JSON pointer) and hint.
+  tilemapApi.rewrite = function rewrite(options) {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error(`tilemap.rewrite(options) expects an object such as { rules: { rules: { grow: { from: ["water ."], to: ["water water"], rotate: true } }, program: [{ apply: "grow", times: 10 }] }, grid: ["......", "..~..."], legend: { "~": 1 }, seed: rng.int(0, 2147483647) } (or file: "rules/cave.rewrite.json" instead of rules), got ${inspect(options)}`);
+    }
+    const args = Object.assign({}, options);
+    for (const key of ["from", "into"]) {
+      if (args[key] instanceof Entity) args[key] = args[key].id;
+    }
+    const r = N.callCommand("tilemap.rewrite", plain(args));
+    if (!r.ok) {
+      const err = r.error || {};
+      const e = new Error(`tilemap.rewrite failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+      e.code = err.code; e.hint = err.hint;
+      throw e;
+    }
+    return r.result;
+  };
+
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,

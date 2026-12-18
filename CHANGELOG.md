@@ -6,6 +6,9 @@ Older versions, one file per minor version with its patch releases: [0.69](chang
 
 ## Unreleased
 
+- Rewrite rules: the command `tilemap.rewrite` (and `tilemap.rewrite(options)` in scripts) runs a `*.rewrite.json` document (rules "find this block, put that block", a program of apply / applyAll / sequence / loop / choice) over ASCII rows or a Tilemap's logic layer, with the game's seed, an optional filmstrip (`frames`), a deterministic work cap (`maxWork`) and errors that name the JSON pointer; `project.validate` checks every `*.rewrite.json` and `project.graph` lists them as unused candidates (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules").
+- Rewrite engine fixes: `run_all` refuses a filmstrip that would hold more than 16 million cells before it runs, the work cap counts the cells a scan tests (so it bounds the time) and names the step and rule, a document-level error no longer starts with ": ", a step takes `times` OR `until` with `max` (schema and parser agree), the pattern tokens are read by the same parser as tile rules, and a caller value outside 1..65535 is an error with its pointer.
+
 ## 0.70.0
 
 Crowds and motion matching (M115.2-M115.5): a `Crowd` spawns thousands of agents that walk to their goals along flow fields and steer around each other deterministically, drawn in three tiers by distance (skinned live, instanced from baked clip frames, animated impostor cards) within the graphics preset's budgets (`crowd.budget`); far Animators can rebuild their pose at a lower rate; `Animator.rootMotion` lets a 3D clip move its entity through the character controller, a dynamic body or the Transform; `anim3d.motion_db` builds a motion database from clips and reports the holes, and `MotionMatcher` picks and blends the clip frames that fit the wanted velocity and facing, with foot lock and a debug view in the editor.

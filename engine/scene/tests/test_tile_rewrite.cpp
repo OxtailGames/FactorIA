@@ -482,3 +482,136 @@ TEST_CASE("rewrite: schemas/rewrite.schema.json is valid JSON and the documents 
         ruleKeys.insert(it.key());
     CHECK(ruleKeys == std::set<std::string>{"from", "to", "weight", "rotate", "mirror", "doc"});
 }
+
+TEST_CASE("rewrite: the schema and the parser agree that a step has times OR until with max") {
+    std::ifstream f(std::string(FA_REPO_ROOT) + "/schemas/rewrite.schema.json", std::ios::binary);
+    REQUIRE(f.good());
+    std::stringstream text;
+    text << f.rdbuf();
+    auto schema = parse_json(text.str(), "rewrite.schema.json");
+    REQUIRE(schema.ok());
+    const Json& apply = (*schema)["$defs"]["step"]["oneOf"][0];
+    REQUIRE(apply["required"][0] == "apply");
+    const Json& forms = apply["oneOf"];
+    REQUIRE(forms.size() == 2);
+    // times: neither until nor max may go with it.
+    CHECK(forms[0]["required"] == Json::parse(R"(["times"])"));
+    CHECK(forms[0]["not"]["anyOf"] == Json::parse(R"([{"required": ["until"]}, {"required": ["max"]}])"));
+    // until needs max and refuses times.
+    CHECK(forms[1]["required"] == Json::parse(R"(["until", "max"])"));
+    CHECK(forms[1]["not"] == Json::parse(R"({"required": ["times"]})"));
+    CHECK(apply["properties"]["times"]["description"].get<std::string>().find("never `times` with") !=
+          std::string::npos);
+    // The parser says the same: times with max (or with until) is an error, each form alone is fine.
+    const std::string r = R"({"rules": {"r": {"from": ["."], "to": ["road"]}}, "program": )";
+    auto doc = [&](const char* step) { return parse_err(r + step + "}"); };
+    CHECK(doc(R"([{"apply": "r", "times": 2, "max": 3}])").message.starts_with("/program/0/max:"));
+    CHECK(doc(R"([{"apply": "r", "times": 2, "until": "noMatch"}])").message.starts_with("/program/0/until:"));
+    parse_ok(r + R"([{"apply": "r", "times": 2}]})");
+    parse_ok(r + R"([{"apply": "r", "until": "noMatch", "max": 3}]})");
+}
+
+TEST_CASE("rewrite: the work of a scan is what it costs, a bigger pattern costs more") {
+    // The same grid and the same cap: a 1-cell pattern fits the cap, a 4x4 pattern over the same grid does not.
+    RewriteProgram small = parse_ok(R"({"rules": {"s": {"from": ["*"], "to": ["*"]}},
+        "program": [{"apply": "s", "times": 1}]})");
+    RewriteProgram big = parse_ok(R"({"rules": {"b": {"from": ["* * * *", "* * * *", "* * * *", "* * * *"],
+        "to": ["* * * *", "* * * *", "* * * *", "* * * *"]}}, "program": [{"apply": "b", "times": 1}]})");
+    RewriteRun a(small, empty_grid(32, 32), 1, 5000);
+    CHECK(a.run_all(1).ok());
+    RewriteRun b(big, empty_grid(32, 32), 1, 5000);
+    auto res = b.run_all(1);
+    REQUIRE_FALSE(res.ok());
+    CHECK(res.error().message.starts_with("/program/0/apply:"));
+    CHECK(res.error().message.find("rule 'b'") != std::string::npos);
+    // The same program with the cap of a default run finishes, and its work is at least the cells tested.
+    RewriteRun c(big, empty_grid(32, 32), 1);
+    REQUIRE(c.run_all(1).ok());
+    CHECK(c.work() >= 29 * 29 * 16);
+}
+
+TEST_CASE("rewrite: the pointer of a work error is the step being run, whichever check stops the run") {
+    RewriteProgram p = parse_ok(R"({"rules": {"x": {"from": ["."], "to": ["."]}, "y": {"from": ["."], "to": ["."]}},
+        "program": [{"applyAll": "x"}, {"apply": ["x", "y"], "times": 2}, {"loop": {"times": 3, "steps": [{"apply": "y", "times": 1}]}}]})");
+    std::set<std::string> pointers;
+    for (std::uint64_t cap = 1; cap < 60; ++cap) {
+        RewriteRun r(p, empty_grid(3, 3), 1, cap);
+        auto res = r.run_all(1);
+        if (res.ok()) continue;
+        const std::string& m = res.error().message;
+        const std::string pointer = m.substr(0, m.find(':'));
+        pointers.insert(pointer);
+        // Never the bare "/program/0" or "/program/1" of an applyAll / apply step.
+        CHECK(pointer != "/program/0");
+        CHECK(pointer != "/program/1");
+    }
+    CHECK(pointers.count("/program/0/applyAll") == 1);
+    CHECK(pointers.count("/program/1/apply") == 1);
+}
+
+TEST_CASE("rewrite: an error about the whole document has no empty pointer in front") {
+    std::map<std::string, int> none;
+    auto p = parse_rewrite(Json(7), none);  // not an object: the pointer is the root
+    REQUIRE_FALSE(p.ok());
+    CHECK_FALSE(p.error().message.starts_with(":"));
+    CHECK_FALSE(p.error().message.starts_with(" "));
+    CHECK(p.error().message.find("object") != std::string::npos);
+}
+
+TEST_CASE("rewrite: caller values are checked with a pointer") {
+    auto doc = parse_json(
+        R"({"rules": {"r": {"from": ["."], "to": ["wall"]}}, "program": [{"apply": "r", "times": 1}]})", "test");
+    REQUIRE(doc.ok());
+    for (int bad : {0, -3, 65536, 1000000}) {
+        INFO("value " << bad);
+        auto p = parse_rewrite(*doc, std::map<std::string, int>{{"wall", 2}, {"bad name", bad}});
+        REQUIRE_FALSE(p.ok());
+        CHECK(p.error().message.starts_with("/values/bad name:"));
+        CHECK(p.error().message.find("1 to 65535") == std::string::npos);
+        CHECK(p.error().hint.find("1 to 65535") != std::string::npos);
+    }
+    CHECK(parse_rewrite(*doc, std::map<std::string, int>{{"wall", 2}, {"edge", 65535}}).ok());
+}
+
+TEST_CASE("rewrite: run_all refuses to keep more frame cells than the limit, before running") {
+    RewriteProgram p = parse_ok(kRiver);
+    RewriteGrid g = empty_grid(1024, 512);  // 524288 cells: 33 snapshots are over 1 << 24 cells
+    g.cells[0] = 1;
+    RewriteRun r(p, g, 1);
+    auto res = r.run_all(64);
+    REQUIRE_FALSE(res.ok());
+    CHECK(res.error().message.find("64 frames") != std::string::npos);
+    CHECK(res.error().message.find(std::to_string(kMaxRewriteFrameCells)) != std::string::npos);
+    CHECK(res.error().hint.find("at most 31 frames") != std::string::npos);
+    CHECK(r.rewrites() == 0);  // nothing ran
+    RewriteRun ok(p, g, 1);
+    auto fine = ok.run_all(8);  // 9 x 524288 cells: well inside
+    REQUIRE(fine.ok());
+    RewriteRun final_only(p, g, 1);
+    CHECK(final_only.run_all(1).ok());  // the final grid alone is never refused
+}
+
+TEST_CASE("rewrite: a pattern token means the same here as in tile rules") {
+    const std::map<std::string, int> values{{"wall", 2}, {"floor", 1}};
+    const std::vector<std::string> tokens{"*", "wall", "!wall", ".", "!.", "3",  "!3",     "65535", "65536",
+                                          "!", "wal",  "-1",    "0", "!0", "..", "999999", "Wall"};
+    for (const std::string& t : tokens) {
+        INFO("token '" << t << "'");
+        PatternToken viaRules;
+        std::string hintRules;
+        const std::string problem = parse_pattern_token(t, values, viaRules, hintRules);
+        // The rewrite document with that token as its `from`.
+        Json doc =
+            Json::parse(R"({"rules": {"r": {"from": [""], "to": ["."]}}, "program": [{"apply": "r", "times": 1}]})");
+        doc["rules"]["r"]["from"][0] = t;
+        auto p = parse_rewrite(doc, values);
+        CHECK(p.ok() == problem.empty());
+        if (p.ok()) {
+            const PatternToken& got = p->rules[0].variants[0].from[0];
+            CHECK(int(got.kind) == int(viaRules.kind));
+            CHECK(got.value == viaRules.value);
+        } else {
+            CHECK(p.error().message.find(problem) != std::string::npos);
+        }
+    }
+}

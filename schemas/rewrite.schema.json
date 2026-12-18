@@ -68,11 +68,14 @@
           "additionalProperties": false,
           "properties": {
             "apply": { "$ref": "#/$defs/ruleRef" },
-            "times": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Do this many rewrites (fewer if no match is left; the run notes it)." },
+            "times": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Do this many rewrites (fewer if no match is left; the run notes it). The other form is `until` + `max`: a step has `times` OR `until` with `max`, never `times` with `until` or `max`." },
             "until": { "const": "noMatch", "description": "Repeat until no rule of the step has a match. Needs `max`." },
-            "max": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "With `until`: the most rewrites it may do." }
+            "max": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "With `until`: the most rewrites it may do. Not allowed with `times`." }
           },
-          "oneOf": [ { "required": ["times"] }, { "required": ["until", "max"] } ]
+          "oneOf": [
+            { "required": ["times"], "not": { "anyOf": [ { "required": ["until"] }, { "required": ["max"] } ] } },
+            { "required": ["until", "max"], "not": { "required": ["times"] } }
+          ]
         },
         {
           "required": ["applyAll"],

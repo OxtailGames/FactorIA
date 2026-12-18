@@ -117,33 +117,10 @@ std::string resolve_value(const std::string& body, const std::map<std::string, i
     return "unknown value '" + body + "'";
 }
 
+// `from`: the tokens of a tile rule pattern, read by the same parser (tile_rules.h, parse_pattern_token).
 std::string parse_from_token(const std::string& text, const std::map<std::string, int>& values, PatternToken& out,
                              std::string& hint) {
-    if (text == "*") {
-        out = {PatternTokenKind::Any, 0};
-        return {};
-    }
-    bool negate = false;
-    std::string body = text;
-    if (!body.empty() && body[0] == '!') {
-        negate = true;
-        body.erase(0, 1);
-    }
-    if (body.empty()) {
-        hint = "\"!\" needs something after it: \"!wall\" (not wall), \"!.\" (not empty) or \"!3\".";
-        return "the token \"!\" has nothing after the !";
-    }
-    if (body == ".") {
-        out = {negate ? PatternTokenKind::NotEmpty : PatternTokenKind::Empty, 0};
-        return {};
-    }
-    int value = 0;
-    if (std::string problem = resolve_value(body, values, value, hint); !problem.empty()) return problem;
-    if (value == 0)
-        out = {negate ? PatternTokenKind::NotEmpty : PatternTokenKind::Empty, 0};
-    else
-        out = {negate ? PatternTokenKind::IsNot : PatternTokenKind::Is, value};
-    return {};
+    return parse_pattern_token(text, values, out, hint, "the document's \"values\"");
 }
 
 // `to`: a value, "." (empty) or "*" (keep: -1).
@@ -319,7 +296,16 @@ struct Parser {
     bool stepsReported = false;
 
     void parse_values(const std::map<std::string, int>& callerValues) {
-        out.values = callerValues;
+        for (const auto& kv : callerValues) {
+            if (kv.second >= 1 && kv.second <= kMaxCellValue) {
+                out.values.insert(kv);
+                continue;
+            }
+            sink.err("/values/" + escape_pointer(kv.first),
+                     "the caller's value '" + kv.first + "' (the Tilemap's rules.values) is " +
+                         std::to_string(kv.second) + ", which is not a cell value",
+                     "Named values are whole numbers from 1 to 65535 (0 is the empty cell).");
+        }
         if (!doc.contains("values")) return;
         const Json& v = doc["values"];
         if (!v.is_object()) {
@@ -761,7 +747,7 @@ Result<RewriteProgram> parse_rewrite(const Json& doc, const std::map<std::string
     const std::vector<TilemapIssue> issues = sink.finish();
     const auto it = std::find_if(issues.begin(), issues.end(), [](const TilemapIssue& i) { return i.error; });
     const TilemapIssue& first = it != issues.end() ? *it : issues.front();
-    std::string message = first.pointer + ": " + first.message;
+    std::string message = first.pointer.empty() ? first.message : first.pointer + ": " + first.message;
     if (sink.errors > 1)
         message += " (and " + std::to_string(sink.errors - 1) + " more problem" + (sink.errors > 2 ? "s" : "") +
                    " in the rewrite document)";
@@ -974,9 +960,16 @@ RewriteRun::RewriteRun(const RewriteProgram& program, RewriteGrid grid, std::uin
     stack_.push_back(std::move(f));
 }
 
-bool RewriteRun::fail_work(const std::string& pointer) {
-    error_ = Error{pointer + ": the work limit of " + std::to_string(maxWork_) + " match tests was reached after " +
-                       std::to_string(rewrites_) + " rewrites",
+std::string RewriteRun::step_pointer(const RewriteNode& node) {
+    if (node.kind == RewriteNodeKind::Apply) return node.pointer + "/apply";
+    if (node.kind == RewriteNodeKind::ApplyAll) return node.pointer + "/applyAll";
+    return node.pointer;
+}
+
+bool RewriteRun::fail_work(const RewriteNode& node, int rule) {
+    const std::string where = rule >= 0 ? " while it ran rule '" + program_->rules[std::size_t(rule)].name + "'" : "";
+    error_ = Error{step_pointer(node) + ": the work limit of " + std::to_string(maxWork_) +
+                       " cell tests was reached after " + std::to_string(rewrites_) + " rewrites" + where,
                    "The grid is large for this program, or a step repeats too much: lower `times` / `max` / the loops, "
                    "use a smaller grid, or raise the limit."};
     stack_.clear();
@@ -1024,9 +1017,12 @@ bool RewriteRun::scan(int rule, F&& visit) {
     const RewriteRule& r = program_->rules[std::size_t(rule)];
     for (std::size_t vi = 0; vi < r.variants.size(); ++vi) {
         const RewriteVariant& v = r.variants[vi];
+        // A row of positions costs what testing every cell of the pattern at each of them costs (an upper bound: a test stops at
+        // its first cell that does not fit), so `maxWork` bounds the time of a full scan, whatever the size of the pattern.
+        const std::uint64_t perPosition = std::uint64_t(v.w) * std::uint64_t(v.h);
         for (int y = 0; y + v.h <= grid_.height; ++y) {
             if (v.w > grid_.width) break;
-            work_ += std::uint64_t(grid_.width - v.w + 1);
+            work_ += std::uint64_t(grid_.width - v.w + 1) * perPosition;
             if (work_ > maxWork_) return false;
             for (int x = 0; x + v.w <= grid_.width; ++x)
                 if (matches_at(v, x, y) && visit(int(vi), x, y)) return true;
@@ -1049,7 +1045,7 @@ void RewriteRun::apply_at(int rule, int variant, int x, int y) {
 
 RewriteRun::Outcome RewriteRun::step_apply(const RewriteNode& node) {
     Frame& f = stack_.back();
-    const std::string at = node.pointer + "/apply";
+    const std::string at = step_pointer(node);
     if (f.count >= std::uint64_t(node.times)) {
         if (node.untilNoMatch) {
             bool any = false;
@@ -1059,7 +1055,7 @@ RewriteRun::Outcome RewriteRun::step_apply(const RewriteNode& node) {
                         found = true;
                         return true;
                     })) {
-                    fail_work(at);
+                    fail_work(node, r);
                     return Outcome::Failed;
                 }
                 if (found) any = true;
@@ -1076,7 +1072,7 @@ RewriteRun::Outcome RewriteRun::step_apply(const RewriteNode& node) {
                 ++n;
                 return false;
             })) {
-            fail_work(at);
+            fail_work(node, node.rules[i]);
             return Outcome::Failed;
         }
         counts_[i] = n;
@@ -1114,7 +1110,7 @@ RewriteRun::Outcome RewriteRun::step_apply(const RewriteNode& node) {
             fy = y;
             return true;
         })) {
-        fail_work(at);
+        fail_work(node, rule);
         return Outcome::Failed;
     }
     apply_at(rule, fv, fx, fy);
@@ -1125,7 +1121,7 @@ RewriteRun::Outcome RewriteRun::step_apply(const RewriteNode& node) {
 
 RewriteRun::Outcome RewriteRun::step_apply_all(const RewriteNode& node) {
     Frame& f = stack_.back();
-    const std::string at = node.pointer + "/applyAll";
+    const std::string at = step_pointer(node);
     if (!f.started) {
         f.started = true;
         const std::size_t cells = grid_.cells.size();
@@ -1136,12 +1132,14 @@ RewriteRun::Outcome RewriteRun::step_apply_all(const RewriteNode& node) {
     }
     const int rule = node.rules[0];
     const RewriteRule& r = program_->rules[std::size_t(rule)];
+    std::uint64_t variantCost = 0;  // the cell tests of trying every variant at one cell (an upper bound)
+    for (const RewriteVariant& v : r.variants) variantCost += std::uint64_t(v.w) * std::uint64_t(v.h);
     while (f.count < f.order.size()) {
         const std::uint32_t cell = f.order[std::size_t(f.count++)];
         const int x = int(cell % std::uint32_t(grid_.width)), y = int(cell / std::uint32_t(grid_.width));
-        work_ += r.variants.size();
+        work_ += variantCost;
         if (work_ > maxWork_) {
-            fail_work(at);
+            fail_work(node, rule);
             return Outcome::Failed;
         }
         for (std::size_t vi = 0; vi < r.variants.size(); ++vi) {
@@ -1175,8 +1173,8 @@ bool RewriteRun::step() {
             finished_ = true;
             return false;
         }
-        if (++work_ > maxWork_) return fail_work(program_->nodes[std::size_t(stack_.back().node)].pointer);
         const RewriteNode& n = program_->nodes[std::size_t(stack_.back().node)];
+        if (++work_ > maxWork_) return fail_work(n, -1);
         switch (n.kind) {
             case RewriteNodeKind::Sequence: {
                 Frame& f = stack_.back();
@@ -1241,6 +1239,18 @@ Result<RewriteResult> RewriteRun::run_all(int maxFrames) {
         maxFrames >= 2 ? std::size_t(maxFrames) : 0;  // frames kept while running (0: only the final)
     std::uint64_t stride = 1;
     if (error_) return *error_;
+    // The snapshots are kept in memory, so their cells are capped (one more than `cap` exists for a moment).
+    const std::uint64_t cells = std::uint64_t(grid_.cells.size());
+    if (cap > 0 && (std::uint64_t(cap) + 1) * cells > std::uint64_t(kMaxRewriteFrameCells)) {
+        const std::uint64_t fits = std::uint64_t(kMaxRewriteFrameCells) / cells;
+        return Error{
+            "keeping " + std::to_string(maxFrames) + " frames of a " + std::to_string(grid_.width) + " x " +
+                std::to_string(grid_.height) + " grid would hold " + std::to_string((std::uint64_t(cap) + 1) * cells) +
+                " cells; the limit is " + std::to_string(kMaxRewriteFrameCells),
+            fits >= 3
+                ? "Ask for at most " + std::to_string(fits - 1) + " frames, or use maxFrames 1 for the final grid only."
+                : "Use maxFrames 1 (the final grid only) or a smaller grid."};
+    }
     const std::uint64_t base = rewrites_;
     if (cap > 0) {
         res.frames.push_back(grid_);

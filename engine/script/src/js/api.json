@@ -2666,12 +2666,134 @@
     },
     {
      "kind": "interface",
+     "name": "TilemapRewriteOptions",
+     "doc": "The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite rules\"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.",
+     "members": [
+      {
+       "sig": "rules?: Json",
+       "doc": "The rewrite document itself (format factoria.rewrite/1): { values?, rules: { name: { from, to, weight?, rotate?, mirror? } }, program: [steps] }. Give `rules` or `file`, never both."
+      },
+      {
+       "sig": "file?: string",
+       "doc": "Project path of a *.rewrite.json file holding the document. Give `file` or `rules`."
+      },
+      {
+       "sig": "seed: number",
+       "doc": "Picks every random choice: the same rules, grid and seed give the same result on every machine. Pass the game's generator, e.g. rng.int(0, 2147483647), so a run can be replayed."
+      },
+      {
+       "sig": "grid?: string[] | string",
+       "doc": "The grid to rewrite as ASCII rows (an array of strings, or one string with line breaks), every row the same length; glyphs are named by `legend` ('.' and ' ' are 0). Give `grid` or `from`."
+      },
+      {
+       "sig": "legend?: { [glyph: string]: number | string }",
+       "doc": "Glyph (one character) -> a value 0..65535 or the name of a value of the document. With `from` it only chooses the glyphs of the answer."
+      },
+      {
+       "sig": "from?: string | Entity",
+       "doc": "An entity with a Tilemap: its logic layer is the grid to rewrite, and its rules.values name values for the document. Give `from` or `grid`."
+      },
+      {
+       "sig": "into?: string | Entity",
+       "doc": "An entity with a Tilemap (the same size as the grid) whose logic layer receives the result; the tiles are re-dressed by its rules (tilemap.apply_rules, or `auto`). The rows are then not returned unless `rows` is true."
+      },
+      {
+       "sig": "rows?: boolean",
+       "doc": "Return the result as ASCII rows. Default: true without `into`, false with it."
+      },
+      {
+       "sig": "frames?: number",
+       "doc": "2 to 64: also return `frames`, that many snapshots of the run (the first is the start, the last the result, evenly spaced in rewrites): a filmstrip. 0 (default): none."
+      },
+      {
+       "sig": "maxWork?: number",
+       "doc": "Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. A program that needs more throws a budget_exceeded error naming the step and the rule. Default 536870912."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapRewriteResult",
+     "doc": "What tilemap.rewrite returns: the rewritten grid and what the run did.",
+     "members": [
+      {
+       "sig": "rows?: string[]",
+       "doc": "The result as ASCII rows, row 0 on top; the glyphs are those of `legend`."
+      },
+      {
+       "sig": "legend: { [glyph: string]: number }",
+       "doc": "Every glyph of the rows and its value (the ones you gave in `legend` first, then the first letter of a value's name, then a palette)."
+      },
+      {
+       "sig": "counts: { [glyph: string]: number }",
+       "doc": "How many cells of the result hold each glyph."
+      },
+      {
+       "sig": "values: { [name: string]: number }",
+       "doc": "The value names of the document (merged with the Tilemap's rules.values)."
+      },
+      {
+       "sig": "width: number",
+       "doc": ""
+      },
+      {
+       "sig": "height: number",
+       "doc": ""
+      },
+      {
+       "sig": "seed: number",
+       "doc": ""
+      },
+      {
+       "sig": "rewrites: number",
+       "doc": "How many rewrites the program did."
+      },
+      {
+       "sig": "ruleRewrites: { [rule: string]: number }",
+       "doc": "Rewrites per rule."
+      },
+      {
+       "sig": "work: number",
+       "doc": "Work units spent (counted the same on every machine)."
+      },
+      {
+       "sig": "finished: boolean",
+       "doc": "Always true: a program that does not finish throws."
+      },
+      {
+       "sig": "notes: { pointer: string; message: string; times: number }[]",
+       "doc": "Things the run noticed that are not errors: a step that found no match, an `until` that stopped at its max with matches left."
+      },
+      {
+       "sig": "warnings?: { pointer: string; file: Json; message: string; hint: string }[]",
+       "doc": "Rules that can never match the start grid, with the value they need, and the document's other warnings."
+      },
+      {
+       "sig": "frames?: { rewrite: number; rows: string[] }[]",
+       "doc": "With `frames`: the snapshots as rows, with how many rewrites had been done at each."
+      },
+      {
+       "sig": "into?: string",
+       "doc": "The id of the entity that was written."
+      },
+      {
+       "sig": "cellsChanged?: number",
+       "doc": "With `into`: how many logic cells changed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "TilemapGeneratorAPI",
      "doc": "Level generation from an example while the game runs (the global `tilemap`).",
      "members": [
       {
        "sig": "generate(options: TilemapGenerateOptions): TilemapGeneration",
        "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate."
+      },
+      {
+       "sig": "rewrite(options: TilemapRewriteOptions): TilemapRewriteResult",
+       "doc": "Rewrites a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed), now, in one call: the command tilemap.rewrite. A rule is a pattern `from` and what it becomes `to`; the `program` says in which order. Every choice comes from `seed`, so pass the game's generator (rng.int(0, 2147483647)) to replay a level. Arguments and the document are checked at once: a mistake throws an Error whose message names the JSON pointer and whose hint says how to fix it. The grid is ASCII rows (`grid` + `legend`) or the logic layer of an entity (`from`), and the result is returned as rows and/or written with `into`."
       }
      ]
     },
@@ -5520,7 +5642,7 @@
      "kind": "const",
      "name": "tilemap",
      "type": "TilemapGeneratorAPI",
-     "doc": "Level generation (tilemap.generate). Not the tilemap of an entity: that is entity.tilemap."
+     "doc": "Level generation (tilemap.generate) and rewrite rules (tilemap.rewrite). Not the tilemap of an entity: that is entity.tilemap."
     },
     {
      "kind": "const",

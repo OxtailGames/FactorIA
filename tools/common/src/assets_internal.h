@@ -540,6 +540,11 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.rewrite.json anywhere in the project (same folders as the timelines): a document that does not parse is an error
+// (file, JSON pointer, fix); the parser's warnings and the rules that can never match are warnings (the start grid is not known, so a
+// value named in "values" counts as present at the start).
+void check_rewrite_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                             std::vector<ValidationIssue>& warnings);
 // project.validate: every *.daycycle.json (docs/OUTDOORS.md): a curve name that does not exist, a key outside the hours 0..24, a value a
 // field cannot take and anything the game's parser refuses are errors (file, JSON pointer, fix); keys out of order and a day that does not
 // join up at midnight are warnings.
