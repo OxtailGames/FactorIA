@@ -728,7 +728,10 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 Group& gr = prepare(g);
                 MeshItem mi = gr.item;
                 mi.model = local;
-                view.impostors->make_item(mi, *view.impostorDraws, job.imp[p.mesh], view.impostorCamera);
+                // An animated atlas plays from the world clock, from a start of its own for each instance (a static one stays on frame 0).
+                view.impostors->make_item(
+                    mi, *view.impostorDraws, job.imp[p.mesh], view.impostorCamera,
+                    impostor_playback_at(*job.imp[p.mesh].atlas, view.time, impostor_position_key(wp)));
                 bool visible = !c.shadowOnly;
                 if (visible && !c.inside)
                     visible = box_in_frustum(view.viewProj, view.z01, mi.bmin, mi.bmax, Mat4::identity());

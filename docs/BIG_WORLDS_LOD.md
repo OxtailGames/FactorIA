@@ -223,8 +223,10 @@ card shows the one the clock says.
   - `frames`: 2 to 64 (default 12), only with `clip`. A looping clip spreads them over its whole length (frame `frames` would be frame 0
     again); a clip that plays once (`loop` false) puts the last frame on its end. The file records `fps` = frames / length (or
     (frames - 1) / length), so frame f shows the clip at f / fps seconds.
-  - `loop`: overrides the clip's own setting. The sphere that holds the model is the one over every frame of the clip, so the card
-    never clips a raised arm.
+  - `loop`: overrides the clip's own setting, and only with `clip` (without it the call is refused, like `frames`). The sphere that holds
+    the model is the one over every frame of the clip, so the card never clips a raised arm; a clip that moves the root (a walk that
+    travels) makes that sphere as long as the walk, which lowers the useful resolution of every frame: bake the clip in place (a
+    walk cycle without root displacement) and let the entity or the crowd carry the movement.
   - `resolution` is then the side of ONE sheet of `views` x `views` frames (default 512, not 1024).
   - `cutBudget` has to be 0 or left out: an animated atlas has no silhouette polygons, its cards are whole quads.
 - Layout: one picture holds `frames` sheets in a grid of `cols` x `rows`, `cols` the smallest number with `cols * cols >= frames`

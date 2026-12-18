@@ -413,6 +413,10 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
         arg_error(
             kCommand, "/frames", "is given but /clip is not: there is no animation to take frames of.",
             "Add \"clip\" (a clip of the model, or the path of a .anim.json), or leave frames out for a static atlas.");
+    if (!animated && a.contains("loop") && !a["loop"].is_null())
+        arg_error(
+            kCommand, "/loop", "is given but /clip is not: there is no animation to loop.",
+            "Add \"clip\" (a clip of the model, or the path of a .anim.json), or leave loop out for a static atlas.");
     if (a.contains("loop") && !a["loop"].is_null() && !a["loop"].is_boolean())
         arg_error(kCommand, "/loop", "must be true or false.",
                   "Leave it out to take the clip's own setting, true makes the last frame lead back into the first.");
@@ -904,11 +908,10 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
                      {"description",
                       "With `clip` (default 12): how many moments of the clip are baked (a sheet each); a looping clip "
                       "spreads them over its whole length, one that plays once reaches its end on the last."}})},
-               {"loop",
-                Json::object(
-                    {{"type", "boolean"},
-                     {"description", "With `clip`: whether the animation loops (the last frame leads into the first). "
-                                     "Default: the clip's own setting."}})},
+               {"loop", Json::object({{"type", "boolean"},
+                                      {"description",
+                                       "Only with `clip` (without it the call is refused): whether the animation loops "
+                                       "(the last frame leads into the first). Default: the clip's own setting."}})},
                {"apply",
                 Json::object(
                     {{"type", "boolean"},

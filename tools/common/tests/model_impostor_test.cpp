@@ -364,6 +364,11 @@ TEST_CASE(
     CHECK(has(noClip, "/frames"));
     CHECK(has(noClip, "clip"));
     a = base;
+    a["loop"] = true;  // a loop of what? the same teaching error as frames without clip
+    const std::string loopNoClip = error_of(a);
+    CHECK(has(loopNoClip, "/loop"));
+    CHECK(has(loopNoClip, "clip"));
+    a = base;
     a["clip"] = "anim/missing.anim.json";
     CHECK(has(error_of(a), "does not exist"));
     a["clip"] = "anim/hero_walk.anim.json";

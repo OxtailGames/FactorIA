@@ -74,17 +74,30 @@ Quat quat_of_axes(Vec3 c0, Vec3 c1, Vec3 c2) {
 
 ImpostorPlayback impostor_playback(const World& world, Entity entity, const ImpostorAtlas& atlas, float clock) {
     if (!atlas.animated()) return {};
-    double seconds;
     const Animator* an = world.get<Animator>(entity);
-    if (an && !an->clip.empty()) {
-        seconds = double(an->time);
-    } else {
-        // A phase from the entity's id (a multiplicative hash: the same entity always starts at the same moment), as a share of the clip.
-        const std::uint64_t h = (entity.bits() * 0x9e3779b97f4a7c15ull) >> 48;  // 16 bits
-        seconds = double(clock) + double(h) / 65536.0 * double(impostor_duration(atlas));
-    }
+    if (!an || an->clip.empty()) return impostor_playback_at(atlas, clock, entity.bits());
+    const ImpostorFrameAt at = impostor_frame_at(atlas, double(an->time));
+    return {float(at.frame0), float(at.frame1), at.blend};
+}
+
+ImpostorPlayback impostor_playback_at(const ImpostorAtlas& atlas, float clock, std::uint64_t key) {
+    if (!atlas.animated()) return {};
+    // A phase from the key (a multiplicative hash: the same key always starts at the same moment), as a share of the clip.
+    const std::uint64_t h = (key * 0x9e3779b97f4a7c15ull) >> 48;  // 16 bits
+    const double seconds = double(clock) + double(h) / 65536.0 * double(impostor_duration(atlas));
     const ImpostorFrameAt at = impostor_frame_at(atlas, seconds);
     return {float(at.frame0), float(at.frame1), at.blend};
+}
+
+std::uint64_t impostor_position_key(const Vec3& position) {
+    std::uint64_t h = 0x243f6a8885a308d3ull;
+    for (const float v : {position.x, position.y, position.z}) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &v, sizeof bits);
+        h = (h ^ bits) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    return h;
 }
 
 const ImpostorDraw* ImpostorDraws::draw(const ImpostorUse& use, const ImpostorCamera& cam) {
