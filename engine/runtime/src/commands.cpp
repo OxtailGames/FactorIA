@@ -816,7 +816,11 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_scene_diff_commands(engine, I);  // scene.diff
     register_level_commands(engine, I);  // scene.place_ascii, tilemap.set_tile, tilemap.cell_at, tilemap.cell_to_world
     // Procedural level generation is game functionality (a dungeon made when the game starts), so every profile has it.
-    register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
+    register_wfc_commands(engine, I);          // tilemap.generate, .generate_start, ...
+    register_rewrite_commands(engine, I);      // tilemap.rewrite
+    register_sight_commands(engine, I);        // tilemap.fov, tilemap.line_of_sight
+    register_progression_commands(engine, I);  // level.generate_progression, level.check_progression
+    register_assemble_commands(engine, I);     // level.assemble
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
     register_spline_commands(engine, I);         // spline.info, spline.sample, spline.nearest

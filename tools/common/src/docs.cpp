@@ -161,6 +161,9 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"ai-guide-tilemaps", "AI guide pages: recipe 9.8, tilemap levels, objects and tile collision.",
          aud({kGameAi})},
+        {"ai-guide-tilemaps-generate",
+         "AI guide pages: recipe 9.8, generating tile levels with tilemap.generate (Wave Function Collapse).",
+         aud({kGameAi})},
         {"ai-guide-recipes-world",
          "AI guide pages: recipes 9.9 to 9.18 (3D scene, saves, levels, particles, patrol AI, chase camera, rolling "
          "ball).",
