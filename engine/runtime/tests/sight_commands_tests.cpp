@@ -80,7 +80,8 @@ TEST_CASE("tilemap.fov: the cells in sight, walls included, a closed room stays 
     auto r = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1]})"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
     REQUIRE(r.result["rows"].size() == 5);
-    CHECK(r.result["rows"][1].get<std::string>() == "#######..");  // the wall at col 6 is seen, the room behind it is not
+    CHECK(r.result["rows"][1].get<std::string>() ==
+          "#######..");                                       // the wall at col 6 is seen, the room behind it is not
     CHECK(r.result["rows"][2].get<std::string>()[3] == '#');  // the pillar itself is seen
     CHECK(r.result["window"]["width"] == 9);
     CHECK(r.result["metric"] == "euclidean");
@@ -89,7 +90,8 @@ TEST_CASE("tilemap.fov: the cells in sight, walls included, a closed room stays 
 
 TEST_CASE("tilemap.fov: radius and metric, cells list, option errors") {
     Session s;
-    auto r = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[2,2],"radius":1,"metric":"manhattan","cells":true})"));
+    auto r = s.call("tilemap.fov",
+                    Json::parse(R"({"tilemap":"ground","from":[2,2],"radius":1,"metric":"manhattan","cells":true})"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["count"] == 5);  // the viewer, three open neighbours and the pillar at (3,2), which is seen too
     CHECK(r.result["cells"].size() == r.result["count"].get<std::size_t>());
@@ -179,7 +181,8 @@ TEST_CASE("tilemap.line_of_sight: visible, the cells and the first blocker") {
     // symmetric between open cells, and a radius cuts it
     auto back = s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"ground","from":[5,1],"to":[1,1]})"));
     CHECK(back.result["visible"] == true);
-    auto far = s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"ground","from":[1,1],"to":[5,1],"radius":3})"));
+    auto far =
+        s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"ground","from":[1,1],"to":[5,1],"radius":3})"));
     CHECK(far.result["visible"] == false);
     auto bad = s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"ground","from":[1,1]})"));
     REQUIRE_FALSE(bad.ok);

@@ -3,6 +3,7 @@
 // that teach, and writes the "explored" memory (TileMemory, fa/scene/tile_memory.h).
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 

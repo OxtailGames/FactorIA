@@ -1,6 +1,5 @@
-// Symmetric shadowcasting on a tile grid: see fa/physics/grid_sight.h. The algorithm is the one of "Symmetric Shadowcasting"
-// (Albert Ford): the grid is scanned in four quadrants, row by row away from the viewer; a row is a range of columns between two
-// slopes, a wall splits it, a floor cell is seen only when its CENTRE lies between the slopes (which is what makes A sees B
+// Symmetric shadowcasting on a tile grid: see fa/physics/grid_sight.h. The grid is scanned in four quadrants, row by
+// row away from the viewer; a row is a range of columns between two slopes, a wall splits it, a floor cell is seen only when its CENTRE lies between the slopes (which is what makes A sees B
 // equal B sees A), a wall is seen when any part of it does. The slopes are fractions of 64-bit integers.
 #include "fa/physics/grid_sight.h"
 
@@ -19,10 +18,14 @@ const char* sight_metric_name(SightMetric metric) {
 }
 
 bool sight_metric_from_name(std::string_view name, SightMetric& out) {
-    if (name == "euclidean") out = SightMetric::Euclidean;
-    else if (name == "chebyshev") out = SightMetric::Chebyshev;
-    else if (name == "manhattan") out = SightMetric::Manhattan;
-    else return false;
+    if (name == "euclidean")
+        out = SightMetric::Euclidean;
+    else if (name == "chebyshev")
+        out = SightMetric::Chebyshev;
+    else if (name == "manhattan")
+        out = SightMetric::Manhattan;
+    else
+        return false;
     return true;
 }
 
@@ -57,7 +60,8 @@ bool within(const SightOptions& o, i64 dx, i64 dy) {
 struct Quadrant {
     int dx, dy, cx, cy;
 };
-constexpr Quadrant kQuadrants[4] = {{0, -1, 1, 0}, {1, 0, 0, 1}, {0, 1, 1, 0}, {-1, 0, 0, 1}};  // north, east, south, west
+constexpr Quadrant kQuadrants[4] = {
+    {0, -1, 1, 0}, {1, 0, 0, 1}, {0, 1, 1, 0}, {-1, 0, 0, 1}};  // north, east, south, west
 
 struct Row {
     int depth;
@@ -135,9 +139,11 @@ SightField sight_fov(int gridWidth, int gridHeight, const SightBlocks& blocks, i
     return out;
 }
 
-bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pair<int, int> from, std::pair<int, int> to,
-               const SightOptions& options) {
-    auto inside = [&](std::pair<int, int> c) { return c.first >= 0 && c.second >= 0 && c.first < gridWidth && c.second < gridHeight; };
+bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pair<int, int> from,
+               std::pair<int, int> to, const SightOptions& options) {
+    auto inside = [&](std::pair<int, int> c) {
+        return c.first >= 0 && c.second >= 0 && c.first < gridWidth && c.second < gridHeight;
+    };
     if (!inside(from) || !inside(to)) return false;
     const i64 dx = i64(to.first) - from.first, dy = i64(to.second) - from.second;
     if (!within(options, dx, dy)) return false;

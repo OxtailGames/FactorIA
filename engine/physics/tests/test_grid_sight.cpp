@@ -61,17 +61,8 @@ TEST_CASE("sight_fov: an open room is seen whole, per metric the radius cuts a d
 }
 
 TEST_CASE("sight_fov: a pillar casts a clean shadow, walls are seen, no gaps on the diagonals") {
-    Map m({"...........",
-           "...........",
-           "...........",
-           "...........",
-           "...........",
-           ".....#.....",
-           "...........",
-           "...........",
-           "...........",
-           "...........",
-           "..........."});
+    Map m({"...........", "...........", "...........", "...........", "...........", ".....#.....", "...........",
+           "...........", "...........", "...........", "..........."});
     SightField f = m.fov(5, 8);
     CHECK(f.visible(5, 5));        // the pillar itself
     CHECK_FALSE(f.visible(5, 4));  // straight behind it
@@ -80,8 +71,8 @@ TEST_CASE("sight_fov: a pillar casts a clean shadow, walls are seen, no gaps on 
     CHECK(f.visible(7, 4));
     CHECK(f.visible(5, 6));
     // a diagonal pillar: the shadow reaches along the diagonal, nothing leaks through the corner
-    Map d({"...........", "...........", "...........", "...........", "...........", ".....@.....",
-           "......#....", "...........", "...........", "...........", "..........."});
+    Map d({"...........", "...........", "...........", "...........", "...........", ".....@.....", "......#....",
+           "...........", "...........", "...........", "..........."});
     d.rows[5][5] = '.';
     SightField g = d.fov(5, 5);
     CHECK(g.visible(6, 6));
@@ -96,16 +87,11 @@ TEST_CASE("sight_fov: a pillar casts a clean shadow, walls are seen, no gaps on 
 }
 
 TEST_CASE("sight_fov: corridors, rooms behind walls and doors") {
-    Map m({"###########",
-           "#.........#",
-           "#####.#####",
-           "    #.#    ",
-           "    #.#    ",
-           "    #.#    "});
+    Map m({"###########", "#.........#", "#####.#####", "    #.#    ", "    #.#    ", "    #.#    "});
     SightField f = m.fov(1, 1);
     CHECK(f.visible(9, 1));
-    CHECK_FALSE(f.visible(5, 2));  // the opening below is hidden by the wall in front of it (a shallow angle)
-    CHECK(f.visible(4, 2));        // the wall itself is seen
+    CHECK_FALSE(f.visible(5, 2));      // the opening below is hidden by the wall in front of it (a shallow angle)
+    CHECK(f.visible(4, 2));            // the wall itself is seen
     CHECK(m.fov(4, 1).visible(5, 2));  // from beside it, the opening is seen
     CHECK_FALSE(f.visible(5, 4));
     SightField g = m.fov(5, 5);
@@ -200,7 +186,8 @@ TEST_CASE("sight_line: Bresenham, symmetric, both ends included") {
     CHECK(sight_line({0, 0}, {100, 3}, 10).size() == 10);
     Rng rng(5);
     for (int i = 0; i < 200; ++i) {
-        std::pair<int, int> a{rng.range_int(-20, 20), rng.range_int(-20, 20)}, b{rng.range_int(-20, 20), rng.range_int(-20, 20)};
+        std::pair<int, int> a{rng.range_int(-20, 20), rng.range_int(-20, 20)},
+            b{rng.range_int(-20, 20), rng.range_int(-20, 20)};
         auto f = sight_line(a, b), g = sight_line(b, a);
         std::reverse(g.begin(), g.end());
         CHECK(f == g);
@@ -212,7 +199,8 @@ TEST_CASE("sight_line: Bresenham, symmetric, both ends included") {
 TEST_CASE("sight_fov: a big grid and a long line of sight finish") {
     Map m(1024, 1024);
     Rng rng(9);
-    for (int i = 0; i < 20000; ++i) m.rows[std::size_t(rng.range_int(0, 1023))][std::size_t(rng.range_int(0, 1023))] = '#';
+    for (int i = 0; i < 20000; ++i)
+        m.rows[std::size_t(rng.range_int(0, 1023))][std::size_t(rng.range_int(0, 1023))] = '#';
     SightOptions o;
     o.radius = 60;
     SightField f = m.fov(512, 512, o);

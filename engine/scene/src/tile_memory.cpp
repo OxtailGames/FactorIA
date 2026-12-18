@@ -26,7 +26,8 @@ std::vector<std::uint8_t> tile_memory_decode(const TileMemory& memory, int width
     std::size_t at = 0;
     for (std::size_t i = 0; i < memory.runs.size(); ++i) {
         const std::size_t run = std::size_t(std::as_const(memory.runs)[i]);
-        if (i % 2 == 1) std::fill(mask.begin() + std::ptrdiff_t(at), mask.begin() + std::ptrdiff_t(at + run), std::uint8_t(1));
+        if (i % 2 == 1)
+            std::fill(mask.begin() + std::ptrdiff_t(at), mask.begin() + std::ptrdiff_t(at + run), std::uint8_t(1));
         at += run;
     }
     return mask;
@@ -47,8 +48,10 @@ void tile_memory_encode(TileMemory& memory, int width, int height, const std::ve
         }
         ++length;
     }
-    if (any) runs.push_back(length);
-    else runs.clear();
+    if (any)
+        runs.push_back(length);
+    else
+        runs.clear();
     if (memory.width != width) memory.width = width;
     if (memory.height != height) memory.height = height;
     memory.runs.assign(runs.data(), runs.size());

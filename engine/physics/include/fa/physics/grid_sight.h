@@ -50,7 +50,8 @@ struct SightField {
     std::uint64_t count = 0;  // cells seen, the viewer's own included
     bool visible(int col, int row) const {
         const int c = col - col0, r = row - row0;
-        return c >= 0 && r >= 0 && c < width && r < height && mask[std::size_t(r) * std::size_t(width) + std::size_t(c)] != 0;
+        return c >= 0 && r >= 0 && c < width && r < height &&
+               mask[std::size_t(r) * std::size_t(width) + std::size_t(c)] != 0;
     }
 };
 
@@ -61,8 +62,8 @@ SightField sight_fov(int gridWidth, int gridHeight, const SightBlocks& blocks, i
 
 // Whether `to` is in the field of view of `from` (same answer as sight_fov(...).visible(to)), without computing the whole
 // field: the scan stops at the target and never goes deeper than it. False when either cell is outside the grid.
-bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pair<int, int> from, std::pair<int, int> to,
-               const SightOptions& options = {});
+bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pair<int, int> from,
+               std::pair<int, int> to, const SightOptions& options = {});
 
 // The cells of the line from `from` to `to`, both included, from `from` on: Bresenham, with the line drawn from the smaller
 // endpoint (by col, then row) so that sight_line(a, b) is sight_line(b, a) reversed. Cells may lie outside any grid: the

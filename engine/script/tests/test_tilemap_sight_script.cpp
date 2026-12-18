@@ -25,8 +25,9 @@ TEST_CASE("tilemap.fov and tilemap.lineOfSight: arguments reach the commands, an
     });
     REQUIRE(h.cmds.declare_capabilities("tilemap.fov", capability_sets::changes_state()));
     REQUIRE(h.cmds.declare_capabilities("tilemap.line_of_sight", capability_sets::reads()));
-    h.file("scenes/main.scene.json",
-           R"({"format":"factoria.scene/1","entities":[{"id":"ground","components":{"Transform":{}}},{"id":"fog","components":{"Transform":{}}}]})");
+    h.file(
+        "scenes/main.scene.json",
+        R"({"format":"factoria.scene/1","entities":[{"id":"ground","components":{"Transform":{}}},{"id":"fog","components":{"Transform":{}}}]})");
     h.file("tests/s.test.js", R"JS(
 import { test, expect } from "factoria:test";
 import { world, tilemap } from "factoria";
