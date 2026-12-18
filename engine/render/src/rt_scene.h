@@ -43,6 +43,7 @@ struct RtSceneStats {
     std::uint32_t skippedSkinned =
         0;  // skinned instances left out: over the skinned budget (kMaxSkinnedVertices, kRtSkinMaxPartVertices) or no skinning program
     std::uint32_t skippedImpostor = 0;  // cards of an impostor: the entity is not traced while it is one
+    std::uint32_t skippedBaked = 0;     // agents of a crowd drawn with a baked clip (M115.2): not traced, one warning
     std::uint32_t skippedTerrain = 0;   // nodes of a Terrain
     std::uint32_t skippedFading = 0;    // the level fading out of a LOD cross-fade (the level fading in is traced)
     std::uint32_t skippedGpuDriven =
@@ -391,7 +392,7 @@ private:
     std::uint32_t untracedCollected_ = 0;  // RtSceneStats::untracedCasters as collect() left it
     bool warnedCap_ = false, warnedSkinned_ = false, warnedBlasMake_ = false, warnedBlasBuild_ = false,
          warnedTlasMake_ = false, warnedTlasBuild_ = false, warnedBuffers_ = false, warnedRead_ = false,
-         warnedSkinKernel_ = false, warnedMorph_ = false, warnedMorphRange_ = false;
+         warnedSkinKernel_ = false, warnedMorph_ = false, warnedMorphRange_ = false, warnedBaked_ = false;
 };
 
 }  // namespace fa::render

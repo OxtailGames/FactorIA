@@ -25,7 +25,9 @@
 
 #include "fa/core/engine_version.h"
 #include "fa/core/log.h"
+#include "fa/scene/anim_bake.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/crowd_render.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/impostor.h"
 #include "fa/scene/jitter.h"
@@ -1357,4 +1359,120 @@ TEST_CASE("velocity: the layers of a skinned Shells coat hold the motion of the 
     CHECK(stillMoving[1] <= 2);     // the layers of a still pose have no motion either
     CHECK(moving[1] >= moving[0]);  // and the layers' do not hide the column's
     CHECK(drawn[1] >= drawn[0]);
+}
+
+// ------------------------------------------------------------------------------- baked crowd animation (M115.2) --
+
+namespace {
+
+// A Crowd entity: the model of its agents (a MeshRenderer, no Animator), which is not drawn itself while it has agents.
+Entity add_crowd_model(World& w) {
+    Entity e = make(w, "crowd", {0, 0, 0});
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = "assets/rig.gltf";
+    m.unlit = true;
+    m.color = Color::white();
+    return e;
+}
+std::shared_ptr<const BakedClip> bake_slide() {
+    auto sk = load_skeleton("assets/rig.gltf");
+    REQUIRE(sk.ok());
+    auto baked = bake_named_clip(**sk, "Slide", 30, true);
+    REQUIRE(baked.ok());
+    return *baked;
+}
+CrowdInstance agent_at_frame(Entity crowd, const BakedClip& clip, int frame, Vec3 at = {0, 0, 0}) {
+    CrowdInstance a;
+    a.crowd = crowd;
+    a.position = at;
+    a.clipTime = (float(frame) + 0.5f) / float(clip.frames);
+    a.tier = std::uint8_t(CrowdTier::Baked);
+    return a;
+}
+struct BakedScope {
+    Renderer& r;
+    explicit BakedScope(Renderer& rr) : r(rr) {}
+    ~BakedScope() { RendererTestAccess::submit_baked(r, {}, {}); }
+};
+
+}  // namespace
+
+TEST_CASE("baked animation: an agent holds the motion between the frame it shows and the one before it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone.gltf", "assets/rig.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    BakedScope scope(o.r);
+    World w;
+    const Entity cam = add_camera(w, {0, 1, 5});
+    const Entity crowd = add_crowd_model(w);
+    const auto clip = bake_slide();
+    REQUIRE(clip->frames == 30);  // "Slide" is 0 m up to t = 0.5 (frame 15), 1 m from there (STEP)
+    const std::vector<RendererTestAccess::BakedCrowd> crowds{{crowd, {clip}}};
+    // A still frame (14, whose frame before is 13: the same pose): a vector, and no motion.
+    RendererTestAccess::submit_baked(o.r, crowds, {agent_at_frame(crowd, *clip, 14)});
+    o.frame(w);
+    o.frame(w);
+    {
+        const RendererTestAccess::BakedProbe p = RendererTestAccess::baked_probe(o.r);
+        CHECK(p.items == 1);
+        const Mat4 vp = matrix_of(o, cam);
+        const Vel v = read_vel(o);
+        int x, y;
+        pixel_of(vp, {0, 1, -0.25f}, x, y);
+        REQUIRE_FALSE(v.none(x, y));
+        CHECK(std::fabs(v.at(x, y).x) < 5.0e-4f);
+    }
+    // Frame 15: the column is 1 m to the right of frame 14's, and that is its motion.
+    RendererTestAccess::submit_baked(o.r, crowds, {agent_at_frame(crowd, *clip, 15)});
+    o.frame(w);
+    {
+        const Mat4 vp = matrix_of(o, cam);
+        const Vel v = read_vel(o);
+        const Vec3 at{1.0f, 1.0f, -0.25f};
+        const Vec2 want = front_face_motion(vp, {1, 0, 0}, at);
+        int x, y;
+        pixel_of(vp, at, x, y);
+        REQUIRE_FALSE(v.none(x, y));
+        CHECK(std::fabs(want.x) > 0.05f);
+        CHECK(v.at(x, y).x == doctest::Approx(want.x).epsilon(0.003));
+        CHECK(v.at(x, y).y == doctest::Approx(want.y).epsilon(0.003));
+    }
+}
+
+TEST_CASE("baked animation: agents of one frame share its palettes, the baked frames outlive a frame and are freed unused") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone.gltf", "assets/rig.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    BakedScope scope(o.r);
+    World w;
+    add_camera(w, {0, 1, 12});
+    const Entity crowd = add_crowd_model(w);
+    const auto clip = bake_slide();
+    const std::vector<RendererTestAccess::BakedCrowd> crowds{{crowd, {clip}}};
+    // Forty agents in two frames of the clip: two frames (and the two before them) of palettes, not forty.
+    std::vector<CrowdInstance> agents;
+    for (int i = 0; i < 40; ++i) agents.push_back(agent_at_frame(crowd, *clip, i % 2 ? 20 : 3, {-8.0f + 0.4f * float(i), 0, 0}));
+    RendererTestAccess::submit_baked(o.r, crowds, agents);
+    o.frame(w);
+    RendererTestAccess::BakedProbe p = RendererTestAccess::baked_probe(o.r);
+    CHECK(p.items == 40);
+    CHECK(p.frames == 2);
+    CHECK(p.proxies == 4);  // frames 3 and 20, and the 2 and 19 before them
+    CHECK(p.texels == std::uint64_t(4) * 6);
+    CHECK(o.r.stats().meshBatches == 1);  // one batch, one instanced draw
+    const int drawCalls = o.r.stats().drawCalls;
+    // The agents go: the frames stay for a few frames (a crowd that comes back finds them), then they are freed.
+    RendererTestAccess::submit_baked(o.r, crowds, {});
+    for (int i = 0; i < 3; ++i) o.frame(w);
+    CHECK(RendererTestAccess::baked_probe(o.r).proxies == 4);
+    for (int i = 0; i < 12; ++i) o.frame(w);
+    CHECK(RendererTestAccess::baked_probe(o.r).proxies == 0);
+    // 40 agents were one draw, as one agent is.
+    RendererTestAccess::submit_baked(o.r, crowds, {agents[0]});
+    o.frame(w);
+    CHECK(o.r.stats().drawCalls == drawCalls);
 }

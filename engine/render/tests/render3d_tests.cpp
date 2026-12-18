@@ -15,7 +15,9 @@
 #include <string>
 #include <vector>
 
+#include "fa/scene/anim_bake.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/crowd_render.h"
 
 #include "gpu/sokol_device.h"  // the sokol calls this test makes to check the GPU directly
 #include "mesh_batch.h"
@@ -3206,4 +3208,59 @@ TEST_CASE("rt sun: the shadow-casting sun, else the brightest directional light,
     CHECK(fa::render::pick_rt_sun(lights) == &lights[2]);
     lights[2].color = Vec4{std::nanf(""), 0.0f, 0.0f, 0.0f};  // a NaN colour counts as dark
     CHECK(fa::render::pick_rt_sun(lights) == &lights[3]);
+}
+
+TEST_CASE("3D GPU skinning: a baked clip frame draws the pixels of the live palette at that time") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_two_bone.gltf", "assets/rig.gltf");
+    struct Scope {
+        Renderer& r;
+        ~Scope() { RendererTestAccess::submit_baked(r, {}, {}); }
+    } scope{g.renderer};
+    auto sk = load_skeleton("assets/rig.gltf");
+    REQUIRE(sk.ok());
+    auto baked = bake_named_clip(**sk, "Bend", 30, true);
+    REQUIRE(baked.ok());
+    const BakedClip& clip = **baked;
+    // The live character (an Animator that is seeked to the time of each frame, a fresh world each time) and the baked one (the same model as a
+    // Crowd entity with no Animator, one agent).
+    World crowd;
+    setup_rig_scene(crowd);
+    const Entity model = make(crowd, "rig", {0, 0, 0});
+    crowd.add<MeshRenderer>(model).mesh = "assets/rig.gltf";
+    Image lastBaked;
+    for (const float phase : {0.2f, 0.55f, 0.9f, 0.55f}) {
+        CAPTURE(phase);
+        const int frame = clip.frame_at_phase(phase);
+        World live;  // a fresh world per frame: the renderer keeps what it gathered of a world while its entities stay
+        setup_rig_scene(live);
+        const Entity rig = add_rig(live, {0, 0, 0}, "Bend");
+        update_animators(live, 0.0f);  // the first step starts the clip (at 0)
+        Animator& a = *live.get<Animator>(rig);
+        a.speed = 0.0f;
+        a.time = clip.frame_time(frame);
+        update_animators(live, 0.0f);
+        RendererTestAccess::submit_baked(g.renderer, {}, {});  // a submission stays until replaced: the live world has no crowd
+        const Image want = g.render(live);
+        CrowdInstance agent;
+        agent.crowd = model;
+        agent.clipTime = phase;
+        agent.tier = std::uint8_t(CrowdTier::Baked);
+        RendererTestAccess::submit_baked(g.renderer, {{model, {*baked}}}, {agent});
+        clear_recent_logs();
+        const Image got = g.render(crowd);
+        CHECK(error_count() == 0);
+        CHECK(RendererTestAccess::baked_probe(g.renderer).items == 1);
+        CHECK(diff_images(want, got, 2.0f / 255.0f).meanError < 1e-4);
+        if (phase < 0.5f) lastBaked = got;
+    }
+    // The baked frames are poses, not the bind pose: the same model with no baked binding is drawn straight, and it differs.
+    RendererTestAccess::submit_baked(g.renderer, {}, {});
+    World bind;
+    setup_rig_scene(bind);
+    const Entity bm = make(bind, "rig", {0, 0, 0});
+    bind.add<MeshRenderer>(bm).mesh = "assets/rig.gltf";
+    const Image rest = g.render(bind);
+    CHECK(diff_images(rest, lastBaked, 4.0f / 255.0f).meanError > 0.0005);
 }
