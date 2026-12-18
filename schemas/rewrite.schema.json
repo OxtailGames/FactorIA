@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/rewrite.schema.json",
+  "title": "FactorIA rewrite rules (*.rewrite.json, format factoria.rewrite/1)",
+  "description": "Rewrite rules over a grid of symbols: named rules (find a block of cells, put another block instead) and a program that applies them (a number of times, until nothing matches, to every match once, in sequences, loops and weighted choices). Tokens of `from`: a value name or number, \"*\" any cell, \"!x\" any cell but x, \".\" an empty cell, \"!.\" a non-empty cell. Tokens of `to`: a value name or number, \".\" empty, \"*\" keep the cell. Errors name the JSON pointer and the fix; engine/scene/include/fa/scene/tile_rewrite.h explains the format.",
+  "type": "object",
+  "required": ["rules", "program"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Optional schema reference for editors." },
+    "format": { "const": "factoria.rewrite/1", "description": "Optional format identifier. Always \"factoria.rewrite/1\"." },
+    "doc": { "type": "string", "description": "A comment for the people who read the file." },
+    "values": {
+      "type": "object",
+      "maxProperties": 4096,
+      "description": "Names for the cell values (1..65535), joined with the names of the Tilemap's rules.values. A name has no spaces, is not only digits and is not \"*\", \".\" or starting with \"!\".",
+      "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 65535 }
+    },
+    "rules": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 256,
+      "description": "The rules by name.",
+      "additionalProperties": { "$ref": "#/$defs/rule" }
+    },
+    "program": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "description": "The steps, run one after the other.",
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "type": "string", "minLength": 1, "maxLength": 1024 },
+      "description": "Rows of space-separated tokens, 1 to 16 rows of 1 to 16 tokens; every row has the same number of tokens."
+    },
+    "rule": {
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "$ref": "#/$defs/rows", "description": "The block to find. The pattern must lie entirely inside the grid." },
+        "to": { "$ref": "#/$defs/rows", "description": "What the block becomes: the same rows and tokens per row as `from`." },
+        "weight": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 1, "description": "The chance of this rule among the rules of one `apply` list that have a match." },
+        "rotate": { "type": "boolean", "default": false, "description": "Also match the pattern turned 90, 180 and 270 degrees." },
+        "mirror": { "type": "boolean", "default": false, "description": "Also match the pattern flipped left-right and top-bottom." },
+        "doc": { "type": "string", "description": "A comment." }
+      }
+    },
+    "ruleRef": {
+      "oneOf": [
+        { "type": "string", "description": "The name of a rule of `rules`." },
+        { "type": "array", "minItems": 1, "maxItems": 64, "items": { "type": "string" }, "description": "A list of rule names: each rewrite picks, by weight, one of the rules that have a match." }
+      ]
+    },
+    "stepList": { "type": "array", "minItems": 1, "maxItems": 4096, "items": { "$ref": "#/$defs/step" } },
+    "step": {
+      "type": "object",
+      "description": "ONE of apply, applyAll, sequence, loop, choice.",
+      "oneOf": [
+        {
+          "required": ["apply"],
+          "additionalProperties": false,
+          "properties": {
+            "apply": { "$ref": "#/$defs/ruleRef" },
+            "times": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "Do this many rewrites (fewer if no match is left; the run notes it)." },
+            "until": { "const": "noMatch", "description": "Repeat until no rule of the step has a match. Needs `max`." },
+            "max": { "type": "integer", "minimum": 1, "maximum": 1000000, "description": "With `until`: the most rewrites it may do." }
+          },
+          "oneOf": [ { "required": ["times"] }, { "required": ["until", "max"] } ]
+        },
+        {
+          "required": ["applyAll"],
+          "additionalProperties": false,
+          "properties": { "applyAll": { "type": "string", "description": "Rewrites every non-overlapping match of the rule once, in a seeded order." } }
+        },
+        {
+          "required": ["sequence"],
+          "additionalProperties": false,
+          "properties": { "sequence": { "$ref": "#/$defs/stepList" } }
+        },
+        {
+          "required": ["loop"],
+          "additionalProperties": false,
+          "properties": {
+            "loop": {
+              "type": "object",
+              "required": ["steps", "times"],
+              "additionalProperties": false,
+              "properties": {
+                "steps": { "$ref": "#/$defs/stepList" },
+                "times": { "type": "integer", "minimum": 1, "maximum": 1000000 }
+              }
+            }
+          }
+        },
+        {
+          "required": ["choice"],
+          "additionalProperties": false,
+          "properties": {
+            "choice": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "description": "One of the steps, picked by weight each time the choice is reached.",
+              "items": {
+                "type": "object",
+                "required": ["step"],
+                "additionalProperties": false,
+                "properties": {
+                  "weight": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 1 },
+                  "step": { "$ref": "#/$defs/step" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
