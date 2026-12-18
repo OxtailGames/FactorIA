@@ -1012,6 +1012,7 @@ struct RootRun {
 }  // namespace
 
 TEST_CASE("root motion: a planar clip hands over its x, z movement step by step and the pose stays in place") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     RootRun r(RootMotionMode::Planar, "run");
     const Vec3 rest = r.p.rig.rest_head(r.p.node("root"));
     Vec3 sum{0, 0, 0};
@@ -1033,6 +1034,7 @@ TEST_CASE("root motion: a planar clip hands over its x, z movement step by step 
 }
 
 TEST_CASE("root motion: full also takes the vertical part, off takes nothing") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     {
         RootRun r(RootMotionMode::Full, "run");
         const Vec3 rest = r.p.rig.rest_head(r.p.node("root"));
@@ -1053,6 +1055,7 @@ TEST_CASE("root motion: full also takes the vertical part, off takes nothing") {
 }
 
 TEST_CASE("root motion: a turn of the root is the yaw delta, in degrees") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     RootRun r(RootMotionMode::Planar, "turn");
     float total = 0.0f;
     for (int i = 0; i < 4; ++i) {
@@ -1064,6 +1067,7 @@ TEST_CASE("root motion: a turn of the root is the yaw delta, in degrees") {
 }
 
 TEST_CASE("root motion: a loop wrap adds the end of the clip and its start, and the sum over a long run is exact") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     RootRun r(RootMotionMode::Planar, "run");
     r.step(0.75f);
     CHECK(r.a->rootDelta.z == doctest::Approx(1.5f).epsilon(1e-3));
@@ -1078,6 +1082,7 @@ TEST_CASE("root motion: a loop wrap adds the end of the clip and its start, and 
 }
 
 TEST_CASE("root motion: a cross-fade blends the two clips' movement with the fade weight") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     RootRun r(RootMotionMode::Planar, "run", 0.5f);
     r.step(0.25f);
     r.a->clip = "side";
@@ -1104,6 +1109,7 @@ TEST_CASE("root motion: a cross-fade blends the two clips' movement with the fad
 }
 
 TEST_CASE("root motion: a seek gives no jump, the step after it moves on from the new time") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     RootRun r(RootMotionMode::Planar, "run");
     r.step(0.25f);
     r.a->time = 0.8f;
@@ -1121,6 +1127,7 @@ TEST_CASE("root motion: a seek gives no jump, the step after it moves on from th
 }
 
 TEST_CASE("root motion: a clip with no root track moves nothing, the root bone can be named, two runs agree") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree loads no glTF skeleton
     {
         RootRun r(RootMotionMode::Full, "still");
         r.step(0.25f);

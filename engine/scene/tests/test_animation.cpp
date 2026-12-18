@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/jobs.h"
 #include "fa/scene/animation.h"
@@ -462,6 +463,7 @@ struct RateScene {
 }  // namespace
 
 TEST_CASE("rateByDistance: default off changes nothing, whatever the distance") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     Fixture fx;
     CHECK_FALSE(Animator{}.rateByDistance);
     RateScene s(5000.0f);
@@ -476,6 +478,7 @@ TEST_CASE("rateByDistance: default off changes nothing, whatever the distance") 
 }
 
 TEST_CASE("rateByDistance: far animators skip poses, never time, events or state") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     Fixture fx;
     RateScene s(50.0f);  // beyond bakedDistance 20: every 4th step
     const AnimationRateLimits lim{10.0f, 20.0f};
@@ -509,6 +512,7 @@ TEST_CASE("rateByDistance: far animators skip poses, never time, events or state
 }
 
 TEST_CASE("rateByDistance: near is every step, off-screen is never, and a pending pose is built once it is allowed") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     Fixture fx;
     const AnimationRateLimits lim{10.0f, 20.0f};
     {
@@ -546,6 +550,7 @@ TEST_CASE("rateByDistance: near is every step, off-screen is never, and a pendin
 }
 
 TEST_CASE("rateByDistance: the view cone has the camera's own aspect when the target is known") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     Fixture fx;
     // 15 m ahead and 18 m to the side: 50 degrees off the axis. A square picture of 60 degrees (half diagonal about 39 degrees plus the 3 m
     // margin, 7 degrees) does not show it; a 4:1 picture (67 degrees) does.

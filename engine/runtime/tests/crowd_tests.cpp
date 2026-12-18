@@ -102,6 +102,7 @@ const std::string kBox =
 }  // namespace
 
 TEST_CASE("crowd: agents walk around a wall to their goal and never stand inside it") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 20)", wall("wall", "[0, 1.5, 0]", "[1, 3, 12]")));
     Engine e;
     std::string err;
@@ -125,6 +126,7 @@ TEST_CASE("crowd: agents walk around a wall to their goal and never stand inside
 }
 
 TEST_CASE("crowd: agents in a narrow corridor do not pile into each other") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     const std::string walls = wall("n", "[0, 1.5, 2]", "[10, 3, 2]") + wall("s", "[0, 1.5, -2]", "[10, 3, 2]");
     TempProject p(scene(
         R"("spawnArea": {"min": [-9, 0, -2.5], "max": [-6, 0, 2.5]}, "bounds": {"min": [-12, 0, -8], "max": [12, 0, 8]},
@@ -145,6 +147,7 @@ TEST_CASE("crowd: agents in a narrow corridor do not pile into each other") {
 }
 
 TEST_CASE("crowd: the same scene gives the same agents on a second run, a different seed gives others") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     auto run = [](int seed) {
         std::string text = scene(kBox + R"(, "count": 30)", wall("wall", "[0, 1.5, 0]", "[1, 3, 12]"));
         const std::size_t at = text.find("\"seed\": 7");
@@ -165,6 +168,7 @@ TEST_CASE("crowd: the same scene gives the same agents on a second run, a differ
 }
 
 TEST_CASE("crowd: every agent's position, speed and arrival are in the state hash") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 12)"));
     Engine e;
     std::string err;
@@ -191,6 +195,7 @@ TEST_CASE("crowd: every agent's position, speed and arrival are in the state has
 
 TEST_CASE("crowd: prevPosition and prevFacing are where the agent was one step ago, and the same at spawn and after a "
           "teleport") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 10)"));
     Engine e;
     std::string err;
@@ -232,6 +237,7 @@ TEST_CASE("crowd: prevPosition and prevFacing are where the agent was one step a
 }
 
 TEST_CASE("crowd: a spawn area, bounds or goal that cannot be read is named in one warning, an empty one is not") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(R"("count": 4, "spawnArea": {"min": [0, 0, 0]}, "bounds": 5, "goals": [[1, 0], [3, 0, 3]],
         "goal": [0, 0, 0], "seed": 2)"));
     Engine e;
@@ -258,6 +264,7 @@ TEST_CASE("crowd: a spawn area, bounds or goal that cannot be read is named in o
 }
 
 TEST_CASE("crowd: the agents are not saved, a scene that loads again spawns them again from count") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 25)"));
     Engine e;
     std::string err;
@@ -278,6 +285,7 @@ TEST_CASE("crowd: the agents are not saved, a scene that loads again spawns them
 }
 
 TEST_CASE("crowd: the work of a step is a count of near agents, not all pairs") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(
         R"("spawnArea": {"min": [-45, 0, -45], "max": [45, 0, 45]}, "bounds": {"min": [-50, 0, -50], "max": [50, 0, 50]},
         "goal": [0, 0, 0], "cellSize": 1, "seed": 1, "count": 2000)"));
@@ -294,6 +302,7 @@ TEST_CASE("crowd: the work of a step is a count of near agents, not all pairs") 
 }
 
 TEST_CASE("crowd: maxCrowdAgents of the graphics preset caps the agents, with one warning") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 500)"));
     Engine e;
     std::string err;
@@ -313,6 +322,7 @@ TEST_CASE("crowd: maxCrowdAgents of the graphics preset caps the agents, with on
 }
 
 TEST_CASE("crowd: the tier of an agent follows its distance to the camera and the preset") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     const std::string camera = R"(, { "id": "cam", "components": { "Transform": { "position": [-7, 1.7, 30] },
         "Camera": { "projection": "perspective", "fov": 60 } } })";
     TempProject p(scene(kBox + R"(, "count": 40, "impostor": "far.atlas.json")", camera));
@@ -350,6 +360,7 @@ TEST_CASE("crowd: the tier of an agent follows its distance to the camera and th
 }
 
 TEST_CASE("crowd: without a camera every agent is a full one") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 10)"));
     Engine e;
     std::string err;
@@ -363,6 +374,7 @@ TEST_CASE("crowd: without a camera every agent is a full one") {
 }
 
 TEST_CASE("crowd: crowd.spawn, crowd.clear, crowd.set_goal and crowd.info") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     TempProject p(scene(kBox + R"(, "count": 5)"));
     Engine e;
     std::string err;
@@ -436,6 +448,7 @@ TEST_CASE("crowd: crowd.spawn, crowd.clear, crowd.set_goal and crowd.info") {
 
 TEST_CASE(
     "crowd: a crowd with an unreachable goal waits and nothing breaks; a goal outside the bounds is the nearest cell") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree does not register Crowd
     // The goal sits inside a closed box of walls.
     std::string walls = wall("a", "[8, 1.5, 3]", "[6, 3, 1]") + wall("b", "[8, 1.5, -3]", "[6, 3, 1]") +
                         wall("c", "[5, 1.5, 0]", "[1, 3, 6]") + wall("d", "[11, 1.5, 0]", "[1, 3, 6]");
@@ -458,14 +471,16 @@ TEST_CASE(
 }
 
 TEST_CASE("crowd: the small player profile has no Mesh3D: the crowd does not move") {
+    // A playable tree does not register Crowd at all: the scene loads without it and nothing is built.
+    const bool registered = player_features().has(Feature::Mesh3D);
     ProfileScope scope(FeatureSet::playable());
-    REQUIRE(scope.set);
+    REQUIRE((scope.set || !registered));  // a playable tree's profile is fixed, and already this one
     TempProject p(scene(kBox + R"(, "count": 10)"));
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
     e.step(30);
-    CHECK(crowd_of(e).rt.position.empty());
+    if (registered) CHECK(crowd_of(e).rt.position.empty());
     CHECK(e.runtime_impl().crowds.grid_builds() == 0);
     e.shutdown();
 }
