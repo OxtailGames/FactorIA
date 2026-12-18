@@ -582,6 +582,7 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
     buoyancy.clear();          // the water sets and model bounds of the old scene
+    crowds.clear();            // the grids and flow fields of the old scene's crowds (the agents are in the components)
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
@@ -991,6 +992,12 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 ProfSystemScope prof(ProfSystem::Physics);
                 // A Buoyancy is a Physics3D component: the small player has none, and not the code that floats it.
                 if (feature_on(player_features(), Feature::Physics3D)) buoyancy.update(world, physics, fixedDt * scale);
+            }
+            {
+                // The agents of the Crowds walk (fa/runtime/crowd.h); the graphics preset decides which are drawn how.
+                ProfSystemScope prof(ProfSystem::Physics);
+                if (feature_on(player_features(), Feature::Mesh3D))
+                    crowds.update(world, fixedDt * scale, CrowdLimits::from(graphicsLimits));
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);

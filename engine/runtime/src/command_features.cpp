@@ -34,6 +34,11 @@ constexpr std::array kTable = {
     CommandFeature{"water.sample", Feature::Mesh3D},
     // water.ripple queues a ripple of the 3D water renderer.
     CommandFeature{"water.ripple", Feature::Mesh3D},
+    // The Crowd commands move agents drawn as 3D models. (crowd.budget is not here: it only reads the project.)
+    CommandFeature{"crowd.spawn", Feature::Mesh3D},
+    CommandFeature{"crowd.clear", Feature::Mesh3D},
+    CommandFeature{"crowd.set_goal", Feature::Mesh3D},
+    CommandFeature{"crowd.info", Feature::Mesh3D},
     // The fake platform's controls and the services behind them.
     CommandFeature{"platform.", Feature::PlatformServices},
 };

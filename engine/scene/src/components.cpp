@@ -3791,11 +3791,12 @@ static void register_crowd(TypeRegistry& r) {
          "Crowd",
          "A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one "
          "skinned model (docs/NAVIGATION.md, \"Crowds\"). This is the configuration only: the agents are runtime data "
-         "(not entities, not bodies, not saved with the scene). `count` agents appear inside `spawnArea` when the "
-         "scene starts; `crowd.spawn`, `crowd.clear` and `crowd.set_goal` and the script API change them later. Each "
-         "agent picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance "
-         "as a real skinned character, a frame of a baked clip or a card of the animated impostor. The system that "
-         "moves and draws the agents arrives with M115.2; until then the component is only saved and shown.",
+         "(not entities, not bodies, not saved with the scene: a loaded scene spawns them again from `count`). `count` "
+         "agents appear inside `spawnArea` when the scene starts; `crowd.spawn`, `crowd.clear`, `crowd.set_goal` and "
+         "`crowd.info` (a script calls them with fa.call) change and read them later. They walk the flow field of a "
+         "navigation grid built from the static colliders inside `bounds` and steer around each other. Each agent "
+         "picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance "
+         "as a real skinned character, a frame of a baked clip or a card of the animated impostor.",
          "3D")
         .asset_field("model", &Crowd::model, "mesh",
                      "Project-relative path of the skinned model (.glb/.gltf) every agent shows. Empty = nothing is "
@@ -3810,11 +3811,14 @@ static void register_crowd(TypeRegistry& r) {
                      "agents keep the baked animation.")
         .field("count", &Crowd::count,
                "How many agents appear when the scene starts, 0 to 100000 (the graphics preset's maxCrowdAgents "
-               "lowers it on a weaker device). 0 = none: add them with `crowd.spawn`.")
+               "lowers it on a weaker device). 0 = none: add them with `crowd.spawn`. Changing it while the game runs "
+               "removes the agents and spawns the new number.")
         .range(0, static_cast<float>(kMaxCrowdAgents))
         .field("spawnArea", &Crowd::spawnArea,
                "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the box the first `count` agents "
-               "appear in, spread evenly with the seed. Empty = a 10 m box around the entity.")
+               "appear in (a random place of it for each, from the seed). The agents walk on the plane y = min y of "
+               "the box. "
+               "Empty = x and z within 5 m of the entity, at its height.")
         .field("goal", &Crowd::goal, "World position [x, y, z] the agents walk to when `goals` is empty.")
         .field("goals", &Crowd::goals,
                "Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it "
@@ -3822,11 +3826,14 @@ static void register_crowd(TypeRegistry& r) {
                "`goal`.")
         .field("bounds", &Crowd::bounds,
                "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the area of the navigation grid the "
-               "agents steer on. Static colliders inside it block the agents. Agents never leave it. Empty = the "
-               "spawn area grown by 20 m.")
+               "agents steer on. Static boxes, spheres and capsules inside it (no RigidBody3D, or a Static one) that "
+               "stand "
+               "higher than 0.3 m above the walking plane and start lower than 2 m above it block the agents. Agents "
+               "never "
+               "leave it. Empty = the spawn area grown by 20 m on x and z.")
         .field("cellSize", &Crowd::cellSize,
                "Metres a cell of the navigation grid is wide. Smaller cells follow walls more closely and cost more "
-               "memory (the grid is capped, and the command says so when `bounds` / `cellSize` need more).")
+               "memory (the grid is capped at 1048576 cells: a larger area gets wider cells and one warning).")
         .range(0.05f, 100.0f)
         .field("speed", &Crowd::speed, "Walking speed in metres per second: the speed of the `walk` clip.")
         .range(0.0f, 100.0f)
