@@ -190,6 +190,31 @@ Shifts the drawing of this entity's world-space visuals (Sprite, Shape2D, Text, 
 | `repeatSize` | vec2 | `[0.0,0.0]` | Distance between repeated copies in world units [x, y]. 0 = the sprite's own width / height. Use a smaller value to overlap soft edges, a larger one for gaps. |
 | `offset` | vec2 | `[0.0,0.0]` | Runtime: the shift [x, y] for the first camera's real pose (written every frame, by the renderer or by the simulation when there is no renderer). With render interpolation a frame is drawn up to one fixed step away from it. Read-only. Runtime-only (not saved). |
 
+### Connector
+
+Not released yet (on main after 0.70.0).
+
+An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening of another piece. Put it on a child entity of the piece prefab's root: the entity's Transform is the opening's position and its rotation turns `facing`. Two connectors join when their `type` is equal, their `size` is equal within a small tolerance and their world facings are opposite; the placer turns the new piece so its connector faces the open one. Works in 2D (x right, y up; `facing` uses x and y) and in 3D. A connector with a zero facing or a size that is not above 0 is reported and ignored.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `type` | string | `"door"` | The kind of opening, a free word ("door", "corridor", "gate"). Two connectors join only when their types are equal. |
+| `size` | float | `1.0` | Opening width in world units, above 0. Two connectors join only when their sizes are equal within a small tolerance, so a 2 m door never meets a 1 m corridor. |
+| `facing` | vec3 | `[1.0,0.0,0.0]` | The outward direction of the opening, in the entity's local space: [1, 0, 0] (default) is +X. 2D pieces use x and y (+Y is up); in 3D a piece's forward is -Z. The entity's rotation and its parents' turn it into the world facing. It must not be zero. |
+
+### LevelPiece
+
+Not released yet (on main after 0.70.0).
+
+Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble rejects overlaps with. By default the box is measured from the sprites, shapes, tilemaps and meshes of the piece and its active children (piece_bounds, fa/scene/level_piece.h); a piece that mixes 2D visuals and meshes gets its z extent from the meshes only. Set autoBounds to false to give the box by hand, for doors that stick out or open sides that should not count.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `boundsMin` | vec3 | `[0.0,0.0,0.0]` | Local corner [x, y, z] of the box with the smallest coordinates, in the root's space (scaled and turned with the root). Used only when autoBounds is false. |
+| `boundsMax` | vec3 | `[0.0,0.0,0.0]` | Local corner [x, y, z] of the box with the largest coordinates. Used only when autoBounds is false. 2D pieces use x and y. |
+| `autoBounds` | bool | `true` | true (default): the box is measured from the piece's visuals and meshes. false: it is boundsMin and boundsMax. |
+| `tags` | json | `[]` | An array of strings, free labels of the piece ("start", "boss", "dead-end"). Entries that are not strings are ignored. |
+
 ## Core
 
 ### Interpolation
@@ -23642,6 +23667,60 @@ declare module "factoria" {
     readonly offset: Vec2;
   }
   /**
+   * An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening of another piece. Put it on a child entity of the piece prefab's root: the entity's Transform is the opening's position and its rotation turns `facing`. Two connectors join when their `type` is equal, their `size` is equal within a small tolerance and their world facings are opposite; the placer turns the new piece so its connector faces the open one. Works in 2D (x right, y up; `facing` uses x and y) and in 3D. A connector with a zero facing or a size that is not above 0 is reported and ignored.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface ConnectorComponent {
+    /**
+     * The kind of opening, a free word ("door", "corridor", "gate"). Two connectors join only when their types are equal.
+     * @since unreleased
+     */
+    type: string;
+    /**
+     * Opening width in world units, above 0. Two connectors join only when their sizes are equal within a small tolerance, so a 2 m door never meets a 1 m corridor.
+     * @since unreleased
+     */
+    size: number;
+    /**
+     * The outward direction of the opening, in the entity's local space: [1, 0, 0] (default) is +X. 2D pieces use x and y (+Y is up); in 3D a piece's forward is -Z. The entity's rotation and its parents' turn it into the world facing. It must not be zero.
+     * @since unreleased
+     */
+    get facing(): Vec3;
+    set facing(value: Vec3Like);
+  }
+  /**
+   * Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble rejects overlaps with. By default the box is measured from the sprites, shapes, tilemaps and meshes of the piece and its active children (piece_bounds, fa/scene/level_piece.h); a piece that mixes 2D visuals and meshes gets its z extent from the meshes only. Set autoBounds to false to give the box by hand, for doors that stick out or open sides that should not count.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface LevelPieceComponent {
+    /**
+     * Local corner [x, y, z] of the box with the smallest coordinates, in the root's space (scaled and turned with the root). Used only when autoBounds is false.
+     * @since unreleased
+     */
+    get boundsMin(): Vec3;
+    set boundsMin(value: Vec3Like);
+    /**
+     * Local corner [x, y, z] of the box with the largest coordinates. Used only when autoBounds is false. 2D pieces use x and y.
+     * @since unreleased
+     */
+    get boundsMax(): Vec3;
+    set boundsMax(value: Vec3Like);
+    /**
+     * true (default): the box is measured from the piece's visuals and meshes. false: it is boundsMin and boundsMax.
+     * @since unreleased
+     */
+    autoBounds: boolean;
+    /**
+     * An array of strings, free labels of the piece ("start", "boss", "dead-end"). Entries that are not strings are ignored. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    tags: any;
+  }
+  /**
    * Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz simulation moves smoothly on a 120-144 Hz display (docs/RENDERING.md, "Render interpolation"). Only the drawing changes: Transform, physics, scripts, bounds and commands always see the real, latest pose; the blend is never written to the Transform. Children follow an interpolated parent and a Camera is viewed from its blended pose. A pose set outside the fixed step (a script's update, a command) or after entity.teleport() is not smeared: it is drawn where it is. The project default is factoria.json render.interpolation (false); add this component to opt one entity in ("on") or out ("off"). Nothing is blended while the game is paused or stepped.
    * 
    * Category: Core
@@ -32192,6 +32271,8 @@ declare module "factoria" {
     SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
+    Connector: ConnectorComponent;
+    LevelPiece: LevelPieceComponent;
     Interpolation: InterpolationComponent;
     Light2D: Light2DComponent;
     ShadowCaster2D: ShadowCaster2DComponent;
@@ -32289,6 +32370,8 @@ declare module "factoria" {
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
+    Connector: { type?: string; size?: number; facing?: Vec3Like };
+    LevelPiece: { boundsMin?: Vec3Like; boundsMax?: Vec3Like; autoBounds?: boolean; tags?: any };
     Interpolation: { mode?: "inherit" | "on" | "off" };
     Light2D: { type?: "point" | "directional"; color?: ColorLike; intensity?: number; radius?: number; falloff?: number; height?: number; direction?: number; elevation?: number; castShadows?: boolean; size?: number; lightLayers?: number; cookie?: string; cookieRotationDeg?: number; cookieScale?: number };
     ShadowCaster2D: { shape?: "spriteAlpha" | "polygon" | "box"; points?: Float32Array; size?: Vec2Like; alphaThreshold?: number; selfShadow?: boolean; lightLayers?: number; enabled?: boolean };
