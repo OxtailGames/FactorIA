@@ -2097,21 +2097,32 @@ struct Crowd {
 };
 
 // ------------------------------------------------------------------------------------------------ motion matching ---
+struct MotionMatcherCache;  // the loaded database, its clips bound to the model's bones (src/motion_match.cpp)
+
 // What the motion matcher (motion_match.h) keeps per MotionMatcher between steps. Never serialized; copying a MotionMatcher copies it.
 struct MotionMatcherRuntime {
-    std::int32_t entry = -1;      // the index in the database of the frame being played (-1 = none yet)
+    std::int32_t entry = -1;  // the index in the database of the frame being played (-1 = none yet)
+    float clipTime = 0.0f;  // seconds into the clip of `entry` (the row's own time when it was chosen, then advancing)
     float sinceSearch = 0.0f;     // seconds since the last search
     float costTrajectory = 0.0f;  // the cost parts of the chosen frame at the last search
     float costFeet = 0.0f;
     float costHips = 0.0f;
     float costTotal = 0.0f;
-    // Inertial blend (M115.5): what the pose the last jump left behind still differs by, fading to 0 in `blendTime`. Placeholders
-    // until the matcher system fills them.
+    std::uint32_t searches = 0;     // searches made so far
+    std::uint32_t jumps = 0;        // searches that moved to another frame
+    std::uint32_t rowsVisited = 0;  // rows the last search weighed
+    // Inertial blend (M115.5): per node of the model, what the pose the last jump left behind still differs by (the local
+    // translation to add, the local rotation to put in front), fading to 0 over `blendTime` as `blendElapsed` grows. Empty while no
+    // blend runs.
     std::vector<Vec3> offsetPosition;
     std::vector<Quat> offsetRotation;
     float blendElapsed = 0.0f;
     std::uint64_t databaseGen =
         0;  // the generation of the database `entry` indexes (a different one resets the search)
+    std::shared_ptr<const MotionMatcherCache>
+        cache;                   // never changed in place: a matcher that needs another one makes a new one
+    Vec3 lastPosition{0, 0, 0};  // the entity's place at the last step (the velocity it moved at)
+    bool hasLastPosition = false;
     bool started = false;
     bool warned = false;  // a problem was already logged (once per component)
 };
