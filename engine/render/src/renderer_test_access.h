@@ -220,6 +220,8 @@ struct RendererTestAccess {
         int frames = 0;            // distinct baked frames they showed
         int proxies = 0;           // frames the renderer keeps (alive across frames)
         std::uint64_t texels = 0;  // palette texels of the proxies kept
+        int models = 0;            // Crowd entities whose skeleton and clips the renderer keeps
+        int bakedClips = 0;        // baked clips its cache holds
     };
     static BakedProbe baked_probe(const Renderer& r);
     // M105: the renderer says once that a camera's SpriteFx rows passed the table's cap (the cap is the palette image's, so

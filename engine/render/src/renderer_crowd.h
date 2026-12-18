@@ -19,9 +19,11 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "baked_animation.h"
+#include "fa/core/json.h"
 #include "fa/scene/anim_bake.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/crowd_render.h"
@@ -90,10 +92,16 @@ public:
     void end_frame(std::uint64_t serial);
     void clear();
     std::size_t live_proxies() const { return live_.size(); }
+    // The Crowd entities whose model is kept, and the baked clips the cache holds (tests: a removed Crowd frees both).
+    std::size_t models() const { return models_.size(); }
+    std::size_t baked_clips() const { return clips_.size(); }
 
 private:
     struct Model {
-        std::string key;  // what it was resolved from: model, clips, budget
+        // What it was resolved from (compared without building a string every frame): Crowd.model, Crowd.clips and the texel budget.
+        std::string modelPath;
+        Json clipsJson;
+        std::uint64_t bakeTexels = 0;
         std::uint64_t assetsGeneration = 0;
         std::uint64_t limitsGeneration = 0;
         std::uint64_t id = 0;  // unique per resolution (a live proxy of an older one is never reused)
@@ -118,7 +126,26 @@ private:
         std::unique_ptr<Animator> animator;
         std::uint64_t used = 0;
     };
-    struct Slot;
+    // One Crowd of one gather: its component, its model, the item of its entity's MeshRenderer and the cards of its far agents.
+    struct Slot {
+        Entity crowd;
+        const Crowd* comp = nullptr;
+        Model* model = nullptr;
+        bool usable = false;
+        bool hasProto = false;
+        bool hidden =
+            false;  // its entity has a MeshRenderer, but this camera does not draw it (tags, scope, a mesh still loading)
+        MeshItem proto;
+        float scale = 1.0f;
+        BakedModel bm;
+        int impostor = 0;  // 0 not asked yet, 1 the atlas is ready, 2 none
+        ImpostorUse use;
+        std::vector<CrowdInstance> cards;
+    };
+    struct FullAgent {
+        float d2;
+        std::uint32_t at;
+    };
 
     Model& resolve(const View& view, Entity crowd, const Crowd& comp, const std::string& id);
     const Animator* live_proxy(const View& view, Model& model, int slot, float time);
@@ -129,8 +156,16 @@ private:
     std::map<LiveKey, LiveEntry> live_;
     std::set<std::string> warned_;
     std::uint64_t nextModelId_ = 1;
-    // Scratch, reused from camera to camera.
+    // Scratch of gather(), reused from camera to camera and frame to frame (clear() gives the memory back).
     std::vector<CrowdInstance> records_;
+    std::unordered_map<std::uint64_t, Slot> slots_;
+    std::vector<std::pair<float, std::uint32_t>> order_;
+    std::vector<std::uint32_t> kept_;
+    std::vector<CrowdInstance> next_, bakedRecs_;
+    std::vector<FullAgent> full_;
+    std::vector<MeshItem> agents_, cards_;
+    std::vector<ImpostorInstance> instances_;
+    std::vector<Slot*> withCards_;
 };
 
 }  // namespace fa::render

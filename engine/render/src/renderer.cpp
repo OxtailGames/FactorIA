@@ -1759,6 +1759,8 @@ RendererTestAccess::BakedProbe RendererTestAccess::baked_probe(const Renderer& r
     p.frames = r.impl_->crowdLast.bakedFrames;
     p.proxies = int(r.impl_->bakedFrames.size());
     p.texels = r.impl_->bakedFrames.texels();
+    p.models = int(r.impl_->crowdRenderer.models());
+    p.bakedClips = int(r.impl_->crowdRenderer.baked_clips());
     return p;
 }
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {

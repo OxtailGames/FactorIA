@@ -12,7 +12,8 @@
 // Per card (instance data, three vec4): fa_id0 = (the world centre of the atlas, the world radius of its square; NEGATIVE for an entity whose
 // matrix mirrors, a negative determinant: the model is then its x axis flipped and turned by a proper rotation), fa_id1 = that rotation world
 // -> model as a quaternion (x, y, z, w), fa_id2 = the moments of an animated atlas (M115.2, docs/BIG_WORLDS_LOD.md "Animated impostors"): x = the
-// sheet drawn, y = the next one, z = how much of the next (0 = only the first, and the second set of reads is skipped); all zero for a static atlas.
+// sheet drawn, y = the next one, z = how much of the next (0 = only the first, and the second set of reads is skipped), w = the card's
+// tint (a crowd agent's; the complement of 0xRRGGBB as an exact float like the 4th row of a mesh instance, mesh_common.glsl fa_decode_tint, so 0 = white); all zero for a static atlas.
 // Per draw (the material block, binding 4 in the vertex stage and 5 in the fragment stage; the same four vec4):
 //   fa_i_cam   xyz the camera's world position, w = frames per side of the atlas
 //   fa_i_right xyz the camera's right axis, w = 1 for hemiOctahedral, 0 for octahedral
@@ -67,6 +68,13 @@ float fa_i_sign(float x) { return x < 0.0 ? -1.0 : 1.0; }
 vec3 fa_i_qrot(vec4 q, vec3 v) {
     vec3 t = 2.0 * cross(q.xyz, v);
     return v + q.w * t + cross(q.xyz, t);
+}
+
+// As fa_decode_tint of mesh_common.glsl, which is declared after this block: the colour of an instance's tint (white for 0).
+vec3 fa_i_tint(float enc) {
+    if (enc < 0.5) return vec3(1.0);
+    int c = 16777215 - clamp(int(enc), 0, 16777215);
+    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
 }
 
 // As fa_tex_fix of mesh_common.glsl, which is declared after this block.
@@ -183,7 +191,7 @@ void surface(in SurfaceInput i, inout Surface s) {
         fa_i_add(c1, fa_id2.y, w.y * fa_id2.z, xl, qc, mirror, radius, n, hemi, lod, acc, nrm);
         fa_i_add(c2, fa_id2.y, w.z * fa_id2.z, xl, qc, mirror, radius, n, hemi, lod, acc, nrm);
     }
-    s.albedo = acc.rgb / max(acc.a, 1e-4);
+    s.albedo = acc.rgb / max(acc.a, 1e-4) * fa_i_tint(fa_id2.w);
     s.alpha = acc.a;
     float nl = length(nrm);
     s.normal = nl > 1e-4 ? nrm / nl : i.world_normal;

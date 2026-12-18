@@ -2064,7 +2064,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             stats.crowdImpostors += crowdLast.impostors;
             stats.crowdDropped += crowdLast.dropped;
         }
-    } else if (crowdRenderer.live_proxies() != 0) {
+    } else if (crowdRenderer.live_proxies() != 0 || crowdRenderer.models() != 0) {
         crowdRenderer.clear();
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)

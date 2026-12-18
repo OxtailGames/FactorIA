@@ -246,6 +246,9 @@ card shows the one the clock says.
   frames and the blend of a time. A far crowd agent is one record: a `Crowd` with `Crowd.impostor` draws its Impostor-tier agents this way
   (docs/animation/ANIMATION_3D.md, "Baked clips for a crowd"), with the frame floored (`floor(phase * frames)`, no blend) so a card is one sheet,
   and `renderStats.crowdImpostors` counts them (they are in `impostors` too).
+  The card of a crowd agent is tinted: the shader multiplies the atlas colour by the agent's tint (`Crowd.tint` variety times the
+  `MeshRenderer.tint` of the Crowd entity), carried in the last float of the card's instance data, so the far agents vary like the near ones. The
+  cards of other impostors (a far tree, `append_cards` of your own) have no tint: they show the atlas's colours.
 - What it costs: an atlas of 12 frames of 8 x 8 views at 512 pixels a sheet is 2048 x 1536 pixels (a still one of 1024 pixels is a
   quarter of that): memory grows with the frames, the drawing does not (three views, twice while blending). Lower `views` or `resolution`
   before `frames` when the cap says no: an impostor is seen from afar, where 64-pixel frames are enough.

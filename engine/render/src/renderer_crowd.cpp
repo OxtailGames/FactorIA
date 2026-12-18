@@ -49,6 +49,18 @@ void CrowdRenderer::clear() {
     live_.clear();
     warned_.clear();
     clips_.clear();
+    // The scratch of gather() goes too: a world with no Crowd keeps none of its memory.
+    std::vector<CrowdInstance>().swap(records_);
+    std::unordered_map<std::uint64_t, Slot>().swap(slots_);
+    std::vector<std::pair<float, std::uint32_t>>().swap(order_);
+    std::vector<std::uint32_t>().swap(kept_);
+    std::vector<CrowdInstance>().swap(next_);
+    std::vector<CrowdInstance>().swap(bakedRecs_);
+    std::vector<FullAgent>().swap(full_);
+    std::vector<MeshItem>().swap(agents_);
+    std::vector<MeshItem>().swap(cards_);
+    std::vector<ImpostorInstance>().swap(instances_);
+    std::vector<Slot*>().swap(withCards_);
 }
 
 void CrowdRenderer::end_frame(std::uint64_t serial) {
@@ -58,6 +70,8 @@ void CrowdRenderer::end_frame(std::uint64_t serial) {
         else
             ++it;
     }
+    // A baked clip that only the cache holds (its Crowd is gone, and the frames that showed it have expired) goes now, not at the next resolve.
+    clips_.drop_unused();
 }
 
 // Reads the model and the clips of one Crowd: the skeleton, the three clips (baked at kBakeDefaultFps under the texel budget, and as live clips
@@ -65,15 +79,16 @@ void CrowdRenderer::end_frame(std::uint64_t serial) {
 // failure is said once and tried again after kRetryFrames frames.
 CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, const Crowd& comp, const std::string& id) {
     Model& m = models_[std::uint64_t(crowd.bits())];
-    const std::string key = std::format("{}\n{}\n{}", comp.model, comp.clips.dump(), view.bakeTexels);
     const std::uint64_t assetsGen = view.assets ? view.assets->reload_generation() : 0;
     const std::uint64_t limitsGen = view.world->import_limits_generation();
-    if (m.id != 0 && m.key == key && m.assetsGeneration == assetsGen && m.limitsGeneration == limitsGen &&
-        (m.ok || view.serial < m.retryAt))
+    if (m.id != 0 && m.modelPath == comp.model && m.clipsJson == comp.clips && m.bakeTexels == view.bakeTexels &&
+        m.assetsGeneration == assetsGen && m.limitsGeneration == limitsGen && (m.ok || view.serial < m.retryAt))
         return m;
     m = Model{};
     m.id = nextModelId_++;
-    m.key = key;
+    m.modelPath = comp.model;
+    m.clipsJson = comp.clips;
+    m.bakeTexels = view.bakeTexels;
     m.assetsGeneration = assetsGen;
     m.limitsGeneration = limitsGen;
     m.retryAt = view.serial + kRetryFrames;
@@ -83,7 +98,8 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
         m.ok = false;
         m.baked.clear();
         m.live = {};
-        warn_once(std::format("{}|{}", crowd.bits(), key),
+        // Built only when something failed (once per Crowd and set of inputs), never on the frames that find the model resolved.
+        warn_once(std::format("{}|{}\n{}\n{}", crowd.bits(), comp.model, comp.clips.dump(), view.bakeTexels),
                   std::format("{}: {} Its agents are not drawn until it is fixed. Hint: {}", where, what, hint));
     };
     if (comp.model.empty()) {
@@ -104,14 +120,23 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
         return m;
     }
     std::string names[3];
+    const char* from[3] = {kSlotName[0], kSlotName[1],
+                           kSlotName[2]};  // the Crowd.clips key each name was written under
     if (comp.clips.is_object()) {
         for (int s = 0; s < 3; ++s) {
             const auto it = comp.clips.find(kSlotName[s]);
             if (it != comp.clips.end() && it->is_string()) names[s] = it->get<std::string>();
         }
     }
-    for (int s = 0; s < 3; ++s) {
-        for (int k = 0; names[s].empty() && k < 2; ++k) names[s] = names[kFallback[s][k]];
+    {
+        std::string filled[3] = {names[0], names[1],
+                                 names[2]};  // a slot is filled from what the user wrote, never from another fill
+        for (int s = 0; s < 3; ++s) {
+            for (int k = 0; names[s].empty() && k < 2; ++k) {
+                names[s] = filled[kFallback[s][k]];
+                if (!names[s].empty()) from[s] = kSlotName[kFallback[s][k]];
+            }
+        }
     }
     if (names[0].empty()) {
         const std::vector<std::string> have = m.skeleton->clip_names();
@@ -138,7 +163,7 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
         if (index >= 0 || !looks_like_path(names[s])) {
             auto baked = clips_.get(m.skeleton, names[s], kBakeDefaultFps, true, view.bakeTexels);
             if (!baked) {
-                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], baked.error().message),
+                fail(std::format("Crowd.clips.{} '{}': {}", from[s], names[s], baked.error().message),
                      baked.error().hint);
                 return m;
             }
@@ -147,7 +172,7 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
                 fail(std::format("Crowd.clips.{} '{}': the baked clips of the crowds hold {} texels, over the budget "
                                  "of {} texels "
                                  "(QualityLimits.bakedAnimationTexels, 16 bytes each, shared by every baked clip).",
-                                 kSlotName[s], names[s], clips_.texels(), view.bakeTexels),
+                                 from[s], names[s], clips_.texels(), view.bakeTexels),
                      "Bake at a lower fps, use models with fewer joints or fewer clips, or raise the budget.");
                 return m;
             }
@@ -158,7 +183,7 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
         } else {  // the path of a 3D clip file (.anim.json)
             auto loaded = load_anim3d(names[s]);
             if (!loaded) {
-                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], loaded.error().message),
+                fail(std::format("Crowd.clips.{} '{}': {}", from[s], names[s], loaded.error().message),
                      loaded.error().hint.empty() ? "name a clip of the model or a .anim.json file."
                                                  : loaded.error().hint);
                 return m;
@@ -167,7 +192,7 @@ CrowdRenderer::Model& CrowdRenderer::resolve(const View& view, Entity crowd, con
             auto clip = std::make_shared<AnimClip>(anim3d_to_anim_clip(**loaded, binding, *m.skeleton, names[s]));
             auto baked = bake_clip(*m.skeleton, *clip, kBakeDefaultFps, true, view.bakeTexels);
             if (!baked) {
-                fail(std::format("Crowd.clips.{} '{}': {}", kSlotName[s], names[s], baked.error().message),
+                fail(std::format("Crowd.clips.{} '{}': {}", from[s], names[s], baked.error().message),
                      baked.error().hint);
                 return m;
             }
@@ -196,20 +221,6 @@ const Animator* CrowdRenderer::live_proxy(const View& view, Model& model, int sl
     return e.animator.get();
 }
 
-struct CrowdRenderer::Slot {
-    Entity crowd;
-    const Crowd* comp = nullptr;
-    Model* model = nullptr;
-    bool usable = false;
-    bool hasProto = false;
-    MeshItem proto;
-    float scale = 1.0f;
-    BakedModel bm;
-    int impostor = 0;  // 0 not asked yet, 1 the atlas is ready, 2 none
-    ImpostorUse use;
-    std::vector<CrowdInstance> cards;
-};
-
 CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, std::vector<char>& meshBlended) {
     CrowdCounts counts;
     if (!v.world) return counts;
@@ -217,10 +228,24 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     std::vector<Entity> crowds = world.entities_with<Crowd>();
     const bool anyInjected = v.injected && !v.injected->empty();
     if (crowds.empty() && !anyInjected) {
-        if (!models_.empty()) models_.clear();
+        if (!models_.empty()) {
+            models_.clear();
+            clips_.drop_unused();  // the baked clips nobody holds any more
+        }
         return counts;
     }
-    std::unordered_map<std::uint64_t, Slot> slots;
+    std::unordered_map<std::uint64_t, Slot>& slots = slots_;
+    // The slots hold shared clips and copies of items: they go when the gather ends, so a removed Crowd's baked clips can be freed.
+    struct Done {
+        CrowdRenderer& self;
+        ~Done() {
+            self.slots_.clear();
+            self.withCards_.clear();
+            self.agents_.clear();
+            self.cards_.clear();
+        }
+    } done{*this};
+    slots.clear();
     slots.reserve(crowds.size() + (anyInjected ? v.injected->size() : 0));
     for (Entity e : crowds) {
         Slot& s = slots[std::uint64_t(e.bits())];
@@ -238,6 +263,19 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
             m.ok = true;
             m.baked = c.clips;
         }
+    }
+    // A Crowd that is gone (the entity was destroyed, or the component removed) keeps neither its skeleton nor its baked clips.
+    {
+        bool pruned = false;
+        for (auto it = models_.begin(); it != models_.end();) {
+            if (slots.find(it->first) == slots.end()) {
+                it = models_.erase(it);
+                pruned = true;
+            } else {
+                ++it;
+            }
+        }
+        if (pruned) clips_.drop_unused();
     }
     // The model of each Crowd is the item of its entity's MeshRenderer; every item of those entities leaves the frame (the entity is a place to
     // stand, not a character), in one pass over the items.
@@ -270,7 +308,8 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     // QualityLimits::maxCrowdAgents: the agents nearest the camera stay (ties by their place in the list, so the cut never depends on a hash or a
     // thread), the others are not drawn.
     if (v.maxAgents > 0 && std::int64_t(records_.size()) > v.maxAgents) {
-        std::vector<std::pair<float, std::uint32_t>> order(records_.size());
+        std::vector<std::pair<float, std::uint32_t>>& order = order_;
+        order.resize(records_.size());
         for (std::size_t i = 0; i < records_.size(); ++i) {
             const Vec3 d = records_[i].position - v.camera;
             const float d2 = dot(d, d);
@@ -279,11 +318,13 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         const std::size_t keep = std::size_t(v.maxAgents);
         std::nth_element(order.begin(), order.begin() + std::ptrdiff_t(keep), order.end());
         order.resize(keep);
-        std::vector<std::uint32_t> kept;
+        std::vector<std::uint32_t>& kept = kept_;
+        kept.clear();
         kept.reserve(keep);
         for (const auto& o : order) kept.push_back(o.second);
         std::sort(kept.begin(), kept.end());
-        std::vector<CrowdInstance> next;
+        std::vector<CrowdInstance>& next = next_;
+        next.clear();
         next.reserve(keep);
         for (std::uint32_t i : kept) next.push_back(records_[i]);
         counts.dropped += int(records_.size() - keep);
@@ -304,6 +345,12 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         }
         if (!s.model || !s.model->ok) return nullptr;
         if (!s.hasProto) {
+            // The entity has a MeshRenderer, but its item is not in this camera's list (Camera.hideTags / showTags, the scope, a mesh that is still
+            // loading): this camera does not draw the Crowd, which is nothing to warn about, and its agents are not "dropped".
+            if (world.get<MeshRenderer>(crowd)) {
+                s.hidden = true;
+                return nullptr;
+            }
             warn_once(std::format("proto|{}", crowd.bits()),
                       std::format("Crowd on '{}' has no MeshRenderer to draw its agents with. Its agents are not "
                                   "drawn. Hint: add a MeshRenderer "
@@ -341,19 +388,18 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
 
     // The tier of every agent, after what this frame can do: no atlas for a far agent -> baked; no live clip, outside the view or past the nearest
     // kCrowdMaxFull -> baked.
-    std::vector<CrowdInstance> bakedRecs;
-    struct FullAgent {
-        float d2;
-        std::uint32_t at;
-    };
-    std::vector<FullAgent> full;
+    std::vector<CrowdInstance>& bakedRecs = bakedRecs_;
+    bakedRecs.clear();
+    std::vector<FullAgent>& full = full_;
+    full.clear();
     bakedRecs.reserve(records_.size());
     for (std::uint32_t i = 0; i < records_.size(); ++i) {
         CrowdInstance r = records_[i];
         if (r.tier >= std::uint8_t(CrowdTier::Culled)) continue;
         Slot* s = slot_of(r.crowd);
         if (!s) {
-            ++counts.dropped;
+            const auto owner = slots.find(std::uint64_t(r.crowd.bits()));
+            if (owner == slots.end() || !owner->second.hidden) ++counts.dropped;
             continue;
         }
         if (!std::isfinite(r.position.x) || !std::isfinite(r.position.y) || !std::isfinite(r.position.z)) {
@@ -395,7 +441,8 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
     }
     std::sort(full.begin(), full.end(), [](const FullAgent& a, const FullAgent& b) { return a.at < b.at; });
 
-    std::vector<MeshItem> agents;
+    std::vector<MeshItem>& agents = agents_;
+    agents.clear();
     // Baked: one palette per (clip, frame), shared.
     if (!bakedRecs.empty() && v.frames) {
         BakedView bv;
@@ -446,11 +493,13 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
         ++counts.full;
     }
     // Impostors: a card per agent, the frame floor(phase * frames) of the atlas.
-    std::vector<ImpostorInstance> instances;
-    std::vector<MeshItem> cards;
+    std::vector<ImpostorInstance>& instances = instances_;
+    std::vector<MeshItem>& cards = cards_;
+    cards.clear();
     const ImpostorCamera cam{v.camera, v.right, v.up, v.linear};
     // The slots in the order of their entities, so the cards are in a fixed order whatever the hash table does.
-    std::vector<Slot*> withCards;
+    std::vector<Slot*>& withCards = withCards_;
+    withCards.clear();
     for (auto& [bits, s] : slots)
         if (!s.cards.empty()) withCards.push_back(&s);
     std::sort(withCards.begin(), withCards.end(),
@@ -473,6 +522,9 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
             MeshItem& c = cards[first + k];
             const CrowdInstance& r = s->cards[k];
             c.tint = crowd_agent_tint(s->proto.tint, r.tint, v.linear);
+            // The shader reads the tint of a card from the last float of its instance data (impostor.glsl fa_id2.w), as mesh instances carry it
+            // in the 4th row of their matrix (render_internal.h).
+            c.terrainNode[11] = float(kInstTintWhite - pack_instance_tint(c.tint));
             c.entity = kNullEntity;
             c.dist = length(r.position - v.camera);
             c.visible = box_in_frustum(v.viewProj, v.z01, c.bmin, c.bmax, Mat4::identity());
