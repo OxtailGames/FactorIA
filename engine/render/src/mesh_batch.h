@@ -98,6 +98,11 @@ struct MeshItem {
     // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
     // targets or has a lightmap, or draws from a material's buffers: those stay alone.
     const Animator* anim = nullptr;
+    // A crowd agent that plays a frame of a baked clip (baked_animation.h, M115.2): `anim` is the shared proxy that holds the palette of that
+    // frame and `prevAnim` the one of the frame before (the motion vectors read it; both are null Entity items, so no history is kept for them).
+    // Never in the ray tracing scene.
+    bool baked = false;
+    const Animator* prevAnim = nullptr;
     std::uint64_t skinLayout =
         0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)

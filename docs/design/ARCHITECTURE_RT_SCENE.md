@@ -93,6 +93,7 @@ What is **not** traced, and why (each has a counter in `RtSceneStats`):
 |---|---|---|
 | nodes of a `Terrain` | `skippedTerrain` | heightfield tiles; the terrain's own ray path comes later, and a tile is not a mesh asset |
 | impostor cards | `skippedImpostor` | a card is a picture of a mesh, not a surface. While an entity is an impostor it is **not traced** (a choice: a flat card would cast a card-shaped shadow and show a flat picture in a reflection, and an impostor is far away by definition) |
+| baked crowd agents (M115.2) | `skippedBaked` | an agent drawn from a baked clip frame is a `MeshItem` with no entity and no live pose, and a far crowd is far by definition: it is **not traced**, with one `WARN`, and counts in `untracedCasters` |
 | skinned meshes over the skinned budget, or with no skinning program | `skippedSkinned` | a skinned mesh **is traced** ("Skinned meshes" below); only what the budget or a driver that refuses the kernel leaves out is counted, with one teaching `WARN` |
 | the level fading out of a LOD cross-fade | `skippedFading` | the level fading in is traced (one level per instance). A foliage's fade is a distance fade, not a cross-fade: it is traced |
 | meshes drawn from compute buffers (`MaterialAsset::buffers`) | `skippedGpuDriven` | their instances are where the buffer puts them, which only the GPU knows |

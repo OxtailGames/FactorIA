@@ -47,6 +47,18 @@ std::vector<Mat4> pose_globals(const SkeletonAsset& skeleton, const Pose& pose);
 // jointGlobal * inverseBind for each joint of `skin`; empty when the file has no such skin.
 std::vector<Mat4> skin_palette(const SkeletonAsset& skeleton, const Pose& pose, int skin = 0);
 
+// ----------------------------------------------------------------------------------------- update rate by distance --
+// How far and how far apart the rendering camera sees an Animator with rateByDistance (graphics_preset.h: QualityLimits::animation*Distance).
+struct AnimationRateLimits {
+    float fullRateDistance = 100000.0f;  // metres: up to here the pose is rebuilt every step
+    float bakedDistance = 100000.0f;     // up to here every 2nd step, beyond it every 4th
+};
+// Writes AnimatorRuntime::rateEvery of every Animator with rateByDistance from the first rendering camera (camera_query.h): by its distance
+// from the camera, and 0 (not at all) while its position, with a margin of 3 m, is outside the camera's view cone. No camera, or a camera that is
+// not perspective, gives 1 (nothing skipped); an Animator without rateByDistance is set back to 1. Presentation state: it reads the camera, never
+// the clock, and nothing it writes is saved or hashed. Run it once per step before update_animators.
+void update_animation_rates(World& world, const AnimationRateLimits& limits);
+
 // ---------------------------------------------------------------------------------------------------- the system --
 // Advances every active Animator by `dt` seconds (already multiplied by the time scale): state machine, clip time,
 // cross-fade, clip events (pushed to world.events().game), pose and palette.

@@ -3433,6 +3433,14 @@ static void register_animator(TypeRegistry& r) {
             "loop", &Animator::loop,
             "true = start over when the clip ends. false = stop on the last pose and send the `anim.finished` event.")
         .field("playing", &Animator::playing, "Set false to pause, true to play.")
+        .field(
+            "rateByDistance", &Animator::rateByDistance,
+            "true = a character far from the camera or out of its view rebuilds its pose less often: every step up to "
+            "the graphics preset's animationFullRateDistance, every 2nd step up to animationBakedDistance, every 4th "
+            "beyond it, and not at all while it is outside the view. The clip time, the events and the state machine "
+            "always run every step, so what the game sees (events, state, time) is the same with it on or off; only "
+            "the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics "
+            "preset (graphics.preset); without them nothing is skipped.")
         .field("fade", &Animator::fade,
                "Cross-fade seconds used when `clip` is changed by assignment (play() takes its own).")
         .range(0, 60)

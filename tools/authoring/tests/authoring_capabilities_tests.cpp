@@ -155,7 +155,7 @@ TEST_CASE("capabilities: the vfx and mesh tools are what they were when the runt
     };
     // Inside the capability set of a game script (game_player(): read + state), as when the runtime had them...
     for (const char* n : {"mesh.create", "mesh.update", "mesh.destroy", "mesh.list", "mesh.info", "vfx.check",
-                          "vfx.budget", "vfx.filmstrip"})
+                          "vfx.budget", "vfx.filmstrip", "crowd.budget"})
         CHECK_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
     // ...and outside it: mesh.save writes a .glb at the caller's path.
     CHECK_FALSE(capability_sets::game_player().has_all(caps("mesh.save")));
@@ -240,7 +240,8 @@ TEST_CASE(
     for (const CommandInfo* info : e.commands().list()) {
         const std::string& n = info->name;
         const bool tool = n.rfind("anim.", 0) == 0 || n.rfind("skin.", 0) == 0 || n.rfind("bones.", 0) == 0 ||
-                          n.rfind("mesh.", 0) == 0 || n == "vfx.check" || n == "vfx.budget" || n == "vfx.filmstrip";
+                          n.rfind("mesh.", 0) == 0 || n == "vfx.check" || n == "vfx.budget" || n == "vfx.filmstrip" ||
+                          n == "crowd.budget";
         if (!tool) continue;
         CAPTURE(n);
         CHECK_FALSE(std::binary_search(runtime.begin(), runtime.end(), n));

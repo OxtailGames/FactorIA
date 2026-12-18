@@ -437,7 +437,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     items_.clear();
     collected_ = true;
     stats_.candidates = stats_.instances = stats_.droppedOverCap = 0;
-    stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading = 0;
+    stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
+        stats_.skippedBaked = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
     stats_.untracedCasters = 0;
     stats_.skinnedInstances = stats_.morphedInstances = 0;
@@ -465,6 +466,23 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             if (mi.shell) {
                 if (casts) ++stats_.untracedCasters;
                 continue;  // a layer of a Shells: the ray tracing scene holds the mesh itself, not its strands (docs/OUTDOORS.md)
+            }
+            if (mi.baked) {  // a crowd agent that plays a baked clip (baked_animation.h): thousands of them, drawn in the raster only
+                ++stats_.skippedBaked;
+                if (casts) ++stats_.untracedCasters;
+                if (!warnedBaked_) {
+                    warnedBaked_ = true;
+                    FA_WARN(
+                        "render",
+                        "Ray tracing scene: the agents of a crowd that play a baked animation (and the far ones, drawn "
+                        "as "
+                        "impostor cards) are left out of the acceleration structure, so they cast no ray-traced shadow "
+                        "and "
+                        "appear in no reflection. Hint: nothing to fix for a crowd; a character that must reflect is a "
+                        "Crowd's near agent (it has its own Animator), within "
+                        "QualityLimits.animationFullRateDistance.");
+                }
+                continue;
             }
             if (mi.impostor) {
                 ++stats_.skippedImpostor;

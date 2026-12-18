@@ -104,3 +104,22 @@ estimate when it uses those.
 
 `measure: true` runs `perf.measure` on the scene (30 frames) and puts the measured `textureMB` beside the estimate for
 the platform of the machine. A headless run without a GPU has nothing to compare, and the result says so.
+
+## Crowds and animation rates
+
+The graphics presets (docs/UPSCALING_PRESETS.md, "Graphics presets") carry five limits for animated characters, so a phone does not pay for
+hundreds of full poses (`QualityLimits`, the knobs of `graphics.preset`):
+
+| Limit | Low | Medium | High | Ultra, Custom | What it does |
+|---|---|---|---|---|---|
+| `animationFullRateDistance` | 12 m | 25 m | 45 m | 100000 m | An `Animator` with `rateByDistance` builds its pose every step up to here; a `Crowd` agent is skinned by its own pose up to here. |
+| `animationBakedDistance` | 30 m | 60 m | 100 m | 100000 m | An Animator with `rateByDistance` builds its pose every 2nd step up to here and every 4th beyond. |
+| `animatedImpostorDistance` | 60 m | 100 m | 180 m | 100000 m | A crowd agent plays a baked clip up to here and is a card of the crowd's animated impostor atlas beyond (still baked when the `Crowd` has no `impostor`). |
+| `maxCrowdAgents` | 500 | 2000 | 10000 | 100000 | The most agents a frame draws; the nearest stay. |
+| `bakedAnimationTexels` | 262144 (4 MB) | 1048576 (16 MB) | 2097152 (32 MB) | 4194304 (64 MB) | The most RGBA32F texels (16 bytes each, 3 per joint per frame) the baked clips keep. |
+
+`crowd.budget {scene?, preset?, viewer?}` reads a scene (the open world without `scene`) and answers, for each preset, how many agents of every
+`Crowd` stand in each tier (the agents are taken to be spread evenly over `spawnArea` and seen from `viewer`, by default the main camera), the
+baked texels, the draw calls (one call per tier and clip of each crowd, times the parts of the model), the palette texels a camera frame
+uploads (at most; a camera's palette image holds 1024 x 1024 texels and the characters past it are drawn in bind pose) and a `findings` list of
+what is over budget, each with a hint and, when one edit helps, a `scene.set_component` call that makes it. It bakes and draws nothing.

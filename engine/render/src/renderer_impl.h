@@ -37,6 +37,7 @@
 #include "portal_graph.h"
 #include "renderer_env.h"
 #include "renderer_lod.h"
+#include "baked_animation.h"
 #include "renderer_foliage.h"
 #include "renderer_clip.h"
 #include "renderer_impostor.h"
@@ -208,6 +209,18 @@ struct Renderer::Impl {
         double seconds = 0.0;
         float scale = 1.0f;
     } oceanFftPlan;
+    // Baked crowd animation (baked_animation.h, M115.2): the proxy Animators of the baked frames the last frames drew (they live across frames), and
+    // what the crowd system handed over for the frame: per Crowd entity its baked clips, and the agents (CrowdInstance). Until P2c's crowd system
+    // fills them from the world, RendererTestAccess::submit_baked does. `bakedLast` is what the last gather drew.
+    BakedFrames bakedFrames;
+    struct BakedBinding {
+        Entity crowd;  // the entity whose MeshRenderer is the model of the agents
+        std::vector<std::shared_ptr<const BakedClip>> clips;
+    };
+    std::vector<BakedBinding> bakedBindings;
+    std::vector<CrowdInstance> bakedRecords;
+    BakedCounts bakedLast;
+    bool warnedBaked = false;
     FoliageRenderer foliage;  // the Foliage components: instances file, chunks and items (renderer_foliage.h)
     GradientRamps ramps;      // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
     double fxClock = -1.0;    // Renderer::set_fx_clock

@@ -135,6 +135,31 @@ frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels
 128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
 log warns once, each character whole, never half of its skins.
 
+#### Baked clips for a crowd
+
+A character that plays one clip does not need its pose built every step: `bake_clip` (`fa/scene/anim_bake.h`) samples the clip of a model once, 30
+times a second (`kBakeDefaultFps`; a looping clip does not repeat its first pose at its end), into the same joint palettes the live characters
+use, and the agents that play it index a frame. The result depends only on the model, the clip and the rate (no clock, no random), is cached by
+(model, clip, rate, loop) and refuses what is too large before it allocates: more than 4096 frames, or more texels than
+`QualityLimits.bakedAnimationTexels` (4 MB of texels on Low, 16 MB on Medium, 32 MB on High and 64 MB on Ultra and Custom, 16 bytes a texel).
+The agents of a `Crowd` in the baked tier (`CrowdInstance::tier` 1) are drawn from those frames: the renderer groups them by crowd and clip and
+makes one instanced draw of each group, with the palette of the frame each agent shows and the one before it (the motion vectors follow the
+clip). A frame is uploaded once per camera however many agents show it, so a thousand agents on a 60-frame clip upload 60 palettes, not a
+thousand. The baked frames stay in memory between frames and are freed after 8 frames in which no agent used them. A baked agent is not an
+entity: it has no `Animator`, no previous model matrix of its own (only the animation moves in its motion vectors) and it is not traced by
+hardware ray tracing (the RT scene leaves it out and warns once; `RtSceneStats::skippedBaked` counts them). `crowd.budget` says what a
+scene's crowds cost on each preset (agents per tier, baked texels, draw calls and palette texels a frame) and what to change.
+
+#### Animators far from the camera
+
+`Animator.rateByDistance` (default off, so nothing changes) lets an Animator rebuild its pose less often when the camera cannot tell: up to
+`QualityLimits.animationFullRateDistance` metres from the camera every step, up to `animationBakedDistance` every 2nd step, beyond it every 4th
+(Low 12 / 30 m, Medium 25 / 60 m, High 45 / 100 m; Ultra and Custom 100000 m, which is never), and never while the character is outside the view
+cone of the first rendering camera (3 m margin; the first pose is always built). Time, events, the state machine and cross-fades run every
+step whatever the rate, so a script sees the same clock, `trigger`s and state with and without the saving; only the palettes (the picture)
+are built less often. Only a perspective camera measures a distance: with an orthographic one every Animator keeps the full rate. The rate is
+presentation state: a replay hash does not include it.
+
 ### Commands for 3D clips
 
 | Command | What it does |

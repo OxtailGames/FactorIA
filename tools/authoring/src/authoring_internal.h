@@ -45,6 +45,7 @@ void register_data_authoring_commands(
 void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_commands.cpp: bones.create, skin.*
 void register_vfx_review_commands(Engine& engine,
                                   Engine::Impl& impl);  // vfx_review_commands.cpp: vfx.check, vfx.budget, vfx.filmstrip
+void register_crowd_budget_commands(Engine& engine, Engine::Impl& impl);  // crowd_budget_commands.cpp: crowd.budget
 void register_mesh_commands(
     Engine& engine,
     Engine::Impl& impl);  // mesh_commands.cpp: mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info

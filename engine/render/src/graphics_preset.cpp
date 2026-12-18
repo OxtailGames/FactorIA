@@ -45,6 +45,11 @@ namespace {
 //   gi2d (qual, res)      off     low .25 medium .5  high 1
 //   lightScale            0.5     0.75    1       1
 //   maxActiveMorphTargets 4       8       16      64 (no limit)
+//   animationFullRateDist 12      25      45      no limit
+//   animationBakedDist    30      60      100     no limit
+//   animatedImpostorDist  60      100     180     no limit
+//   maxCrowdAgents        500     2000    10000   100000 (no limit)
+//   bakedAnimationTexels  256 Ki  1 Mi    2 Mi    4 Mi (no limit)
 //   realtimeGiProbes      2       4       8       32
 //   rtShadows             off     off     hard    soft (no limit)
 //   rtAo                  off     off     on      on
@@ -90,6 +95,11 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lightScale = 0.5f;
             q.realtimeGiProbesPerFrame = 2;
             q.maxActiveMorphTargets = 4;
+            q.animationFullRateDistance = 12.0f;
+            q.animationBakedDistance = 30.0f;
+            q.animatedImpostorDistance = 60.0f;
+            q.maxCrowdAgents = 500;
+            q.bakedAnimationTexels = 262144;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -131,6 +141,11 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lightScale = 0.75f;
             q.realtimeGiProbesPerFrame = 4;
             q.maxActiveMorphTargets = 8;
+            q.animationFullRateDistance = 25.0f;
+            q.animationBakedDistance = 60.0f;
+            q.animatedImpostorDistance = 100.0f;
+            q.maxCrowdAgents = 2000;
+            q.bakedAnimationTexels = 1048576;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -172,6 +187,11 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lightScale = 1.0f;
             q.realtimeGiProbesPerFrame = 8;
             q.maxActiveMorphTargets = 16;
+            q.animationFullRateDistance = 45.0f;
+            q.animationBakedDistance = 100.0f;
+            q.animatedImpostorDistance = 180.0f;
+            q.maxCrowdAgents = 10000;
+            q.bakedAnimationTexels = 2097152;
             // Hard sun shadows (one ray per pixel and no denoiser) and the ambient occlusion (a few denoised rays): the cheapest rays that
             // replace what the raster approximates worst. Reflections (up to raysPerPixel rays per glossy pixel, eight history images),
             // glass (a ray per pixel through up to six interfaces) and global illumination are Ultra's.
@@ -280,6 +300,11 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(lightScale),
         FA_KNOB_INT(realtimeGiProbesPerFrame),
         FA_KNOB_INT(maxActiveMorphTargets),
+        FA_KNOB_NUM(animationFullRateDistance),
+        FA_KNOB_NUM(animationBakedDistance),
+        FA_KNOB_NUM(animatedImpostorDistance),
+        FA_KNOB_INT(maxCrowdAgents),
+        FA_KNOB_INT(bakedAnimationTexels),
         FA_KNOB_ENUM(rtShadows, rt_shadows_name),
         FA_KNOB_BOOL(rtAo),
         FA_KNOB_BOOL(rtReflections),
