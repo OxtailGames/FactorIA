@@ -999,6 +999,10 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            // The movement the Animators took from their root bones (Animator.rootMotion) goes to the entities now, in the same step
+            // (a character controller stops at walls), before IK and the rest read where the bodies are. A 3D clip needs the 3D player.
+            if (feature_on(player_features(), Feature::Mesh3D))
+                apply_root_motion(world, physics, float(fixedDt * scale));
             // ---- After the Animator, before drawing ------------------------------------------------------------------
             // The Animator has just written the 2D pose (the fields keyframed clips drive: Transform, Sprite...) and the
             // 3D palettes. Systems that build on the animated pose run HERE, in this order, and nothing else writes the

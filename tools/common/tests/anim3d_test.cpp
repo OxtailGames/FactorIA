@@ -273,6 +273,40 @@ TEST_CASE("anim3d.create, set_keys and remove_track edit a clip file; a refused 
     CHECK(contains(p.error_text("anim3d.info", {{"path", "anim/wav.anim.json"}}), "wave.anim.json"));
 }
 
+TEST_CASE("anim3d.info reports the root's travel, and anim3d.retarget scales it with the rig") {
+    RigProject p;
+    p.ok("anim3d.create", {{"path", "anim/run.anim.json"}, {"duration", 2.0}, {"loop", true}, {"rig", kHero}});
+    // A clip with no root track has no rootMotion.
+    CHECK_FALSE(p.ok("anim3d.info", {{"path", "anim/run.anim.json"}}).contains("rootMotion"));
+    p.ok("anim3d.set_keys",
+         {{"path", "anim/run.anim.json"},
+          {"bone", "root"},
+          {"channel", "translation"},
+          {"keys", Json::array({{{"t", 0.0}, {"value", {0, 0, 0}}}, {{"t", 2.0}, {"value", {0.5, 0.25, 4}}}})}});
+    const Json info = p.ok("anim3d.info", {{"path", "anim/run.anim.json"}});
+    REQUIRE(info.contains("rootMotion"));
+    CHECK(info["rootMotion"]["bone"] == "root");
+    CHECK(info["rootMotion"]["displacement"][0].get<double>() == doctest::Approx(0.5));
+    CHECK(info["rootMotion"]["displacement"][1].get<double>() == doctest::Approx(0.25));
+    CHECK(info["rootMotion"]["displacement"][2].get<double>() == doctest::Approx(4.0));
+    CHECK(info["rootMotion"]["groundSpeed"].get<double>() ==
+          doctest::Approx(2.016));  // sqrt(0.5^2 + 4^2) / 2 s, rounded to 3 decimals
+
+    // Carried to a rig with another leg length, the clip travels the ratio of the legs as far.
+    const Json r =
+        p.ok("anim3d.retarget", {{"path", "anim/run.anim.json"}, {"to", kGiant}, {"out", "anim/giant_run.anim.json"}});
+    const double scale = r["scale"].get<double>();
+    const Json big = p.ok("anim3d.info", {{"path", "anim/giant_run.anim.json"}});
+    REQUIRE(big.contains("rootMotion"));
+    CHECK(big["rootMotion"]["displacement"][2].get<double>() == doctest::Approx(4.0 * scale).epsilon(0.03));
+    CHECK(big["rootMotion"]["groundSpeed"].get<double>() == doctest::Approx(2.016 * scale).epsilon(0.03));
+    const Json twice =
+        p.ok("anim3d.retarget",
+             {{"path", "anim/run.anim.json"}, {"to", kGiant}, {"out", "anim/giant_run2.anim.json"}, {"scale", 2.0}});
+    CHECK(p.ok("anim3d.info", {{"path", "anim/giant_run2.anim.json"}})["rootMotion"]["displacement"][2].get<double>() ==
+          doctest::Approx(8.0).epsilon(0.03));
+}
+
 TEST_CASE("anim3d.retarget carries a walk to a bigger rig, scales the root motion and keeps the contacts") {
     RigProject p;
     const Json walk = p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});

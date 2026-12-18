@@ -3476,10 +3476,39 @@ static void register_animator(TypeRegistry& r) {
         .field("state", &Animator::state,
                "State machine: the state the animator is in (the start state when set in the scene; empty = the first "
                "state of `states`). Updated as transitions fire.")
+        .enum_field(
+            "rootMotion", &Animator::rootMotion, {"off", "planar", "full"},
+            "What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off "
+            "(default): "
+            "nothing, the clip plays in place or the root moves the mesh away from the entity. planar: the root's x, z "
+            "movement and its turn around Y move and turn the entity, and the visible pose keeps the root where the "
+            "clip "
+            "starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes "
+            "to "
+            "the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the "
+            "Transform (docs/animation/ANIMATION_3D.md, \"Root motion\"). Read the last step in rootDelta and "
+            "rootYawDelta.")
+        .field("rootBone", &Animator::rootBone,
+               "Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the "
+               "hips of "
+               "every rig.bake rig), else a bone called hips or pelvis, else the first joint of the skin. An unknown "
+               "name is "
+               "logged once and no root motion happens.")
         .field("time", &Animator::time,
                "Runtime state: seconds into the current clip. Assigning it seeks (no events fire).")
         .runtime_only()
         .field("values", &Animator::values, "Runtime state: current value of every state machine parameter.")
+        .runtime_only()
+        .field("rootDelta", &Animator::rootDelta,
+               "Runtime state, read only: the movement root motion took from the clip in the last fixed step, in the "
+               "entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the "
+               "entity's "
+               "scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek.")
+        .runtime_only()
+        .field("rootYawDelta", &Animator::rootYawDelta,
+               "Runtime state, read only: the turn around Y root motion took from the clip in the last fixed step, "
+               "degrees "
+               "(positive turns the forward axis towards +X).")
         .runtime_only();
 }
 

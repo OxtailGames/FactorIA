@@ -730,6 +730,9 @@
     set loop(v) { this.component.loop = v; }
     get playing() { return this.component.playing; }
     set playing(v) { this.component.playing = v; }
+    // Root motion (Animator.rootMotion): what the last fixed step took from the clip's root, in the entity's frame (model units) and as a turn in degrees.
+    get rootDelta() { return this.component.rootDelta; }
+    get rootYawDelta() { return this.component.rootYawDelta; }
   }
 
   // ============================================================================================== sprite animator

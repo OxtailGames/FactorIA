@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 
+#include "fa/core/det_math.h"
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/jobs.h"
@@ -307,6 +308,7 @@ void sync_extra_clips(World& w, Entity e, Animator& a) {
     const std::string fromName = rt.fromIndex >= 0 ? clip_ref(rt, rt.fromIndex).name : std::string();
     rt.extraClips.clear();
     rt.clipWarnings.clear();
+    rt.rootStart = rt.rootStartFrom = {};  // the clips behind the indices may have changed
     rt.extraClipsBuilt = true;
     rt.extraClipsFrom = a.clips;
     if (a.clips.is_object()) {
@@ -567,15 +569,193 @@ void advance(World& w, Entity e, Animator& a, float dt) {
     }
 }
 
+// ============================================================================================ root motion ======
+// Animator.rootMotion: the movement of the root bone is taken out of the pose and handed to the entity. It is extracted in the
+// sequential part of the step (update_one); build_palette only reads what update_one stored (the start of each clip) and works on its own
+// pose, so the pose jobs share nothing. Everything is + - * / and fa::det trigonometry: the same bits on every machine.
+
+constexpr std::size_t kRootChainMax = 8;  // ancestors of the root bone that count (a rig's root has none or one)
+
+struct RootFrame {
+    Vec3 pos{0, 0, 0};  // model space
+    float yaw = 0.0f;   // radians, where the root's forward (+Z) points seen from above
+};
+struct RootDelta {
+    Vec3 d{0, 0, 0};  // displacement in the frame of the root's heading at the start
+    float yaw = 0.0f;
+};
+
+float yaw_of(Vec3 forward) {
+    return forward.x * forward.x + forward.z * forward.z > 1e-10f ? det::atan2(forward.x, forward.z) : 0.0f;
+}
+float wrap_pi(float a) {
+    while (a > kPi) a -= kTau;
+    while (a <= -kPi) a += kTau;
+    return a;
+}
+// v rotated by `yaw` about +Y (forward +Z turns towards +X).
+Vec3 rotate_yaw(Vec3 v, float yaw) {
+    const float c = det::cos(yaw), s = det::sin(yaw);
+    return {c * v.x + s * v.z, v.y, -s * v.x + c * v.z};
+}
+
+Mat4 local_matrix(Vec3 t, Quat r, Vec3 s) { return Mat4::translate(t) * Mat4::from_quat(r) * Mat4::scale(s); }
+
+// The root bone of the model for `a.rootBone`: the bone named so, else the rig's root role, else a bone called hips or pelvis, else the
+// first joint of the skin. Sets rt.rootNode and rt.rootChain; -1 when the model has none.
+void resolve_root(World& w, Entity e, Animator& a) {
+    AnimatorRuntime& rt = a.rt;
+    const SkeletonAsset& sk = *rt.skeleton;
+    if (rt.rootNode != -2 && rt.rootNodeFor == &sk && rt.rootNodeKey == a.rootBone) return;
+    rt.rootNodeFor = &sk;
+    rt.rootNodeKey = a.rootBone;
+    rt.rootChain.clear();
+    int node = -1;
+    if (!a.rootBone.empty()) {
+        node = sk.find_node(a.rootBone);
+        if (node < 0) {
+            std::vector<std::string> names;
+            for (const SkelNode& n : sk.nodes) names.push_back(n.name);
+            FA_WARN("animation", "entity '{}' Animator.rootBone '{}' is not a bone of '{}': no root motion. {}",
+                    w.id_of(e), a.rootBone, sk.path, did_you_mean(a.rootBone, names));
+        }
+    } else {
+        const Rig3D rig = make_rig3d(sk, 0);
+        if (rig.hasRoles) node = rig.find_role("root", 0, "");
+        for (std::size_t i = 0; node < 0 && i < sk.nodes.size(); ++i) {
+            std::string lower = sk.nodes[i].name;
+            for (char& ch : lower) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            if (lower.ends_with("hips") || lower.ends_with("pelvis")) node = int(i);
+        }
+        if (node < 0 && !sk.skins.empty() && !sk.skins[0].joints.empty()) node = sk.skins[0].joints[0];
+    }
+    rt.rootNode = node;
+    for (int n = node; n >= 0 && rt.rootChain.size() < kRootChainMax; n = sk.nodes[std::size_t(n)].parent)
+        rt.rootChain.insert(rt.rootChain.begin(), n);
+}
+
+// Where the root is and which way it looks, from the local transforms of the chain (top-most ancestor first).
+RootFrame frame_of_chain(const std::vector<int>& chain, const Vec3* t, const Quat* r, const Vec3* s) {
+    Mat4 g;
+    for (std::size_t i = 0; i < chain.size(); ++i) g = g * local_matrix(t[i], r[i], s[i]);
+    RootFrame f;
+    f.pos = g.translation();
+    f.yaw = yaw_of(g.transform_dir({0, 0, 1}));
+    return f;
+}
+
+// The root at `time` of `clip`: rest values, then what the clip's channels drive on the chain's bones.
+RootFrame sample_root(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float time) {
+    Vec3 t[kRootChainMax], s[kRootChainMax];
+    Quat r[kRootChainMax];
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const SkelNode& n = sk.nodes[std::size_t(chain[i])];
+        t[i] = n.translation;
+        r[i] = n.rotation;
+        s[i] = n.scale;
+    }
+    time = std::clamp(time, 0.0f, clip.duration);
+    for (const AnimChannel& c : clip.channels) {
+        if (c.path == AnimPath::Weights || c.times.empty()) continue;
+        std::size_t slot = chain.size();
+        for (std::size_t i = 0; i < chain.size(); ++i)
+            if (chain[i] == c.node) slot = i;
+        if (slot == chain.size()) continue;
+        float v[4];
+        sample_channel(c, time, v);
+        if (c.path == AnimPath::Translation)
+            t[slot] = {v[0], v[1], v[2]};
+        else if (c.path == AnimPath::Scale)
+            s[slot] = {v[0], v[1], v[2]};
+        else
+            r[slot] = normalize(Quat{v[0], v[1], v[2], v[3]});
+    }
+    return frame_of_chain(chain, t, r, s);
+}
+
+// The movement of the root from `ta` to `tb` of the clip, no wrap in between.
+RootDelta root_span(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float ta, float tb) {
+    const RootFrame fromFrame = sample_root(sk, clip, chain, ta), toFrame = sample_root(sk, clip, chain, tb);
+    RootDelta out;
+    out.d = rotate_yaw(toFrame.pos - fromFrame.pos, -fromFrame.yaw);
+    out.yaw = wrap_pi(toFrame.yaw - fromFrame.yaw);
+    return out;
+}
+// `next` happens after `acc`: its displacement is in the frame `acc` ended in.
+void root_append(RootDelta& acc, const RootDelta& next) {
+    acc.d = acc.d + rotate_yaw(next.d, acc.yaw);
+    acc.yaw += next.yaw;
+}
+
+// What the root does while the clip's time goes from `t0` forward by `step` seconds: a looping clip that wraps is two spans,
+// (end - t0) and (t - start), as many wraps as `advance` makes; a clip that does not loop stops at its end.
+RootDelta root_travel(const SkeletonAsset& sk, const AnimClip& clip, const std::vector<int>& chain, float t0,
+                      float step, bool loop) {
+    RootDelta acc;
+    const float dur = clip.duration;
+    if (dur <= 0.0f || step <= 0.0f) return acc;
+    float from = t0, t = t0 + step;
+    if (loop) {
+        int guard = 0;
+        while (t >= dur && ++guard < 1000) {  // the same wraps as advance()
+            root_append(acc, root_span(sk, clip, chain, from, dur));
+            from = 0.0f;
+            t -= dur;
+        }
+    } else {
+        t = std::min(t, dur);
+    }
+    root_append(acc, root_span(sk, clip, chain, from, t));
+    return acc;
+}
+
+// Remembers where the root starts in `clip` (time 0) for the visible pose; computed again only when the clip changes.
+void ensure_root_start(AnimatorRuntime& rt, AnimatorRuntime::RootStart& start, int clipIndex) {
+    if (start.clip == clipIndex) return;
+    start = {};
+    start.clip = clipIndex;
+    if (clipIndex < 0) return;
+    const RootFrame f = sample_root(*rt.skeleton, clip_ref(rt, clipIndex), rt.rootChain, 0.0f);
+    start.pos = f.pos;
+    start.yaw = f.yaw;
+}
+
+// The visible pose keeps the root where the clip starts on the extracted axes: x and z (and y with `full`) at the start values and the
+// heading at the start heading. The body follows the root, so it is the same pose seen from a root that does not travel. Works on `pose`
+// only (a parallel job calls it).
+void remove_root_motion(const SkeletonAsset& sk, const AnimatorRuntime& rt, RootMotionMode mode,
+                        const AnimatorRuntime::RootStart& start, Pose& pose) {
+    if (rt.rootNode < 0 || rt.rootChain.empty() || start.clip < 0) return;
+    Mat4 parent;       // global matrix of the root's parent
+    Quat parentRot{};  // global rotation of the root's parent
+    const std::size_t last = rt.rootChain.size() - 1;
+    for (std::size_t i = 0; i < last; ++i) {
+        const std::size_t n = std::size_t(rt.rootChain[i]);
+        parent = parent * local_matrix(pose.translation[n], pose.rotation[n], pose.scale[n]);
+        parentRot = parentRot * pose.rotation[n];
+    }
+    const std::size_t node = std::size_t(rt.rootNode);
+    const Mat4 global = parent * local_matrix(pose.translation[node], pose.rotation[node], pose.scale[node]);
+    const Vec3 pos = global.translation();
+    const float turn = start.yaw - yaw_of(global.transform_dir({0, 0, 1}));
+    const Vec3 wanted{start.pos.x, mode == RootMotionMode::Full ? start.pos.y : pos.y, start.pos.z};
+    const Quat yawBack{0.0f, det::sin(turn * 0.5f), 0.0f, det::cos(turn * 0.5f)};
+    pose.translation[node] = last == 0 ? wanted : parent.inverse().transform_point(wanted);
+    pose.rotation[node] = normalize(parentRot.conjugate() * yawBack * parentRot * pose.rotation[node]);
+}
+
 void build_palette(Animator& a) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
     Pose pose = rest_pose(sk);
+    const bool rootOn = a.rootMotion != RootMotionMode::Off && rt.rootNode >= 0;
     if (rt.clipIndex >= 0) {
         sample_clip(sk, clip_ref(rt, rt.clipIndex), a.time, pose);
+        if (rootOn) remove_root_motion(sk, rt, a.rootMotion, rt.rootStart, pose);
         if (rt.fromIndex >= 0 && rt.fadeDuration > 0.0f) {
             Pose from = rest_pose(sk);
             sample_clip(sk, clip_ref(rt, rt.fromIndex), rt.fromTime, from);
+            if (rootOn) remove_root_motion(sk, rt, a.rootMotion, rt.rootStartFrom, from);
             pose = blend_poses(from, pose, std::clamp(rt.fadeElapsed / rt.fadeDuration, 0.0f, 1.0f));
         }
     }
@@ -649,6 +829,14 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
         return false;
     }
     bool dirty = a.palette.empty();
+    bool seeked = false;
+    a.rootDelta = {};
+    a.rootYawDelta = 0.0f;
+    rt.rootPending = false;
+    if (a.rootMotion != rt.rootModeSeen) {  // the pose is built with or without the root's movement
+        rt.rootModeSeen = a.rootMotion;
+        dirty = true;
+    }
     if (!rt.started) {
         rt.started = true;
         dirty = true;
@@ -680,14 +868,50 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             rt.prevTime = a.time;
             rt.lastTime = a.time;
             dirty = true;
+            seeked = true;
         }
     }
     const std::string stateBefore = a.state;
     run_state_machine(w, e, a);
     if (a.state != stateBefore) dirty = true;
+    const bool rootOn = a.rootMotion != RootMotionMode::Off;
+    if (rootOn) {
+        resolve_root(w, e, a);
+        if (rt.rootNode >= 0) {
+            ensure_root_start(rt, rt.rootStart, rt.clipIndex);
+            ensure_root_start(rt, rt.rootStartFrom, rt.fromIndex);
+        }
+    }
     if (a.playing && rt.clipIndex >= 0 && dt > 0.0f) {
+        // What the root does this step, taken before advance() moves the times: the clip that plays and, while a fade runs, the one
+        // fading out (blended with the fade's weight, like the poses). A step that follows a seek moves nothing.
+        const bool track = rootOn && rt.rootNode >= 0 && !seeked;
+        const float step = dt * std::max(0.0f, a.speed);
+        RootDelta now, before;
+        const bool fading = rt.fromIndex >= 0 && rt.fadeDuration > 0.0f;
+        if (track) {
+            if (!rt.finished)
+                now = root_travel(*rt.skeleton, clip_ref(rt, rt.clipIndex), rt.rootChain, a.time, step, a.loop);
+            if (fading)
+                before =
+                    root_travel(*rt.skeleton, clip_ref(rt, rt.fromIndex), rt.rootChain, rt.fromTime, step, rt.fromLoop);
+        }
         advance(w, e, a, dt);
         dirty = true;
+        if (track) {
+            RootDelta out = now;
+            if (fading && rt.fromIndex >= 0) {  // still fading after this step
+                const float k = std::clamp(rt.fadeElapsed / rt.fadeDuration, 0.0f, 1.0f);
+                out.d = before.d + (now.d - before.d) * k;
+                out.yaw = before.yaw + (now.yaw - before.yaw) * k;
+            }
+            if (a.rootMotion == RootMotionMode::Planar) out.d.y = 0.0f;
+            if (std::isfinite(out.d.x + out.d.y + out.d.z + out.yaw)) {
+                a.rootDelta = out.d;
+                a.rootYawDelta = degrees(out.yaw);
+                rt.rootPending = true;
+            }
+        }
     }
     rt.triggers.clear();
     return dirty;

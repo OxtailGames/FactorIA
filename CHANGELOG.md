@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.68](chang
 
 ## Unreleased
 
+- **Root motion (M115).** `Animator.rootMotion` (`off`, `planar`, `full`) and `Animator.rootBone` let a 3D clip move its entity: every fixed step, after the animators, the movement of the clip's root bone (the rig's `root` role, a bone called `hips` or `pelvis`, or the one you name) goes to the entity in its own frame and scale, through `physics.moveCharacter` for a `CharacterController3D`, as the velocity of a dynamic `RigidBody3D`, or onto the `Transform`, and its turn adds to the yaw. The visible pose has the extracted part removed, a loop wrap, a cross-fade (blended with the fade's weight), a new clip and a seek never throw the entity, and the result is deterministic. `Animator.rootDelta` and `Animator.rootYawDelta` (also `entity.animator.rootDelta` in scripts) hold the last step's movement. `anim3d.info` reports `rootMotion` (bone, displacement in meters, mean ground speed). See "Root motion" in docs/animation/ANIMATION_3D.md.
+
 ## 0.69.0
 
 Faces (M108): a model gets face morph targets from its own head mesh (`model.morph.face`, with the names `LipSync` and `Face` find), a `LipSync` moves the mouth from a `*.visemes.json` track made from a voice clip (`audio.visemes`) or live from the voice its `source` plays, and the new `Face` component adds moods (eight built in, or your own `*.moods.json`), automatic blinks and eyes that look at a target within limits, with the skeleton's `eye_l` and `eye_r` bones turned when the rig has them.

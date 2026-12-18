@@ -5752,6 +5752,14 @@
        "doc": "false pauses, true resumes."
       },
       {
+       "sig": "readonly rootDelta: Vec3",
+       "doc": "3D clips with `rootMotion` on: what the last fixed step took from the clip's root bone, [x, y, z] in the entity's own frame (model units, before its scale); [0, 0, 0] when it took nothing (a seek, a pause, `rootMotion` off)."
+      },
+      {
+       "sig": "readonly rootYawDelta: number",
+       "doc": "3D clips with `rootMotion` on: the turn the last fixed step took from the clip's root bone, in degrees around the vertical axis (0 when it took nothing)."
+      },
+      {
        "sig": "readonly component: Components[\"Animator\"]",
        "doc": "The Animator component view (model, params, states, transitions, events...)."
       }

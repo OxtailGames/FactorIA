@@ -963,3 +963,270 @@ TEST_CASE("schemas/anim3d.schema.json lists what the loader accepts") {
     REQUIRE_FALSE(two.ok());
     CHECK(two.error().hint.find("3D bone clip") != std::string::npos);
 }
+
+// ==================================================================================================== root motion ====
+
+namespace {
+
+// A rig with one entity whose Animator plays clip files from a temporary project: "run" moves the root 2 m forward (and 0.3 m up) in a
+// second, "side" 2 m to the left, "turn" yaws it 90 degrees, "still" does nothing.
+struct RootRun {
+    TempProject project;
+    World world;
+    Entity e;
+    Animator* a = nullptr;
+    const Baked& p = *person();
+    RootRun(RootMotionMode mode, const char* clip, float fade = 0.0f) {
+        ensure_builtin_components();
+        REQUIRE(fs::write_bytes("hero.rig.glb", p.glb.data(), p.glb.size()));
+        auto write = [](const char* file, const char* keys) {
+            const std::string text =
+                std::string(R"({"format":"factoria.anim3d/1","duration":1.0,"loop":true,"tracks":[)") + keys + "]}";
+            REQUIRE(fs::write_text(file, text));
+        };
+        write("run.anim.json",
+              R"({"bone":"root","channel":"translation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[0,0.3,2]}]})");
+        write("side.anim.json",
+              R"({"bone":"root","channel":"translation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[2,0,0]}]})");
+        write("turn.anim.json",
+              R"({"bone":"root","channel":"rotation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[0,90,0]}]})");
+        write("still.anim.json",
+              R"({"bone":"head","channel":"rotation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[10,0,0]}]})");
+        e = world.create("hero", "hero");
+        world.add<MeshRenderer>(e).mesh = "hero.rig.glb";
+        a = &world.add<Animator>(e);
+        a->clips =
+            J(R"({"run":"run.anim.json","side":"side.anim.json","turn":"turn.anim.json","still":"still.anim.json"})");
+        a->clip = clip;
+        a->fade = fade;
+        a->rootMotion = mode;
+    }
+    void step(float dt) { update_animators(world, dt); }
+    // Where a bone's rest head ends up in the pose (model space).
+    Vec3 head(const char* bone) const {
+        const int node = p.node(bone);
+        return a->palette.at(std::size_t(p.rig.boneOfNode[std::size_t(node)])).transform_point(p.rig.rest_head(node));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("root motion: a planar clip hands over its x, z movement step by step and the pose stays in place") {
+    RootRun r(RootMotionMode::Planar, "run");
+    const Vec3 rest = r.p.rig.rest_head(r.p.node("root"));
+    Vec3 sum{0, 0, 0};
+    for (int i = 0; i < 4; ++i) {
+        r.step(0.25f);
+        CHECK(r.a->rootDelta.x == doctest::Approx(0.0f).epsilon(1e-3));
+        CHECK(r.a->rootDelta.y == 0.0f);  // planar: no vertical part
+        CHECK(r.a->rootDelta.z == doctest::Approx(0.5f).epsilon(1e-3));
+        CHECK(r.a->rootYawDelta == doctest::Approx(0.0f).epsilon(1e-3));
+        CHECK(r.a->rt.rootPending);
+        sum = sum + r.a->rootDelta;
+        // The visible pose has the extracted part removed: the root does not walk away from the entity's origin.
+        CHECK(r.head("root").z == doctest::Approx(rest.z).epsilon(1e-3));
+        CHECK(r.head("root").x == doctest::Approx(rest.x).epsilon(1e-3));
+        // ...and keeps the clip's height: the 0.3 m rise stays in the pose (the fourth step ends at the loop's start again).
+        if (i < 3) CHECK(r.head("root").y == doctest::Approx(rest.y + 0.075f * float(i + 1)).epsilon(0.01));
+    }
+    CHECK(sum.z == doctest::Approx(2.0f).epsilon(1e-3));
+}
+
+TEST_CASE("root motion: full also takes the vertical part, off takes nothing") {
+    {
+        RootRun r(RootMotionMode::Full, "run");
+        const Vec3 rest = r.p.rig.rest_head(r.p.node("root"));
+        r.step(0.5f);
+        CHECK(r.a->rootDelta.y == doctest::Approx(0.15f).epsilon(1e-3));
+        CHECK(r.a->rootDelta.z == doctest::Approx(1.0f).epsilon(1e-3));
+        CHECK(r.head("root").y == doctest::Approx(rest.y).epsilon(1e-3));
+    }
+    {
+        RootRun r(RootMotionMode::Off, "run");
+        const Vec3 rest = r.p.rig.rest_head(r.p.node("root"));
+        r.step(0.5f);
+        CHECK(r.a->rootDelta.z == 0.0f);
+        CHECK_FALSE(r.a->rt.rootPending);
+        CHECK(r.head("root").z ==
+              doctest::Approx(rest.z + 1.0f).epsilon(1e-3));  // the clip plays in place of nothing: the pose moves
+    }
+}
+
+TEST_CASE("root motion: a turn of the root is the yaw delta, in degrees") {
+    RootRun r(RootMotionMode::Planar, "turn");
+    float total = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        r.step(0.25f);
+        CHECK(r.a->rootYawDelta == doctest::Approx(22.5f).epsilon(0.01));
+        total += r.a->rootYawDelta;
+    }
+    CHECK(total == doctest::Approx(90.0f).epsilon(0.01));
+}
+
+TEST_CASE("root motion: a loop wrap adds the end of the clip and its start, and the sum over a long run is exact") {
+    RootRun r(RootMotionMode::Planar, "run");
+    r.step(0.75f);
+    CHECK(r.a->rootDelta.z == doctest::Approx(1.5f).epsilon(1e-3));
+    r.step(0.75f);  // 0.75 -> 1.5: 0.25 s to the end of the clip and 0.5 s from its start
+    CHECK(r.a->rootDelta.z == doctest::Approx(1.5f).epsilon(1e-3));
+    float total = 3.0f;
+    for (int i = 0; i < 40; ++i) {
+        r.step(0.1f);
+        total += r.a->rootDelta.z;
+    }
+    CHECK(total == doctest::Approx(3.0f + 8.0f).epsilon(1e-3));  // 4 s more at 2 m/s
+}
+
+TEST_CASE("root motion: a cross-fade blends the two clips' movement with the fade weight") {
+    RootRun r(RootMotionMode::Planar, "run", 0.5f);
+    r.step(0.25f);
+    r.a->clip = "side";
+    r.step(0.125f);  // the fade starts: weights add up to 1
+    const Vec3 d1 = r.a->rootDelta;
+    CHECK(d1.x > 0.01f);
+    CHECK(d1.z > 0.01f);
+    CHECK(d1.x / 0.25f + d1.z / 0.25f == doctest::Approx(1.0f).epsilon(1e-3));  // each clip moves 0.25 m this step
+    r.step(0.125f);
+    const Vec3 d2 = r.a->rootDelta;
+    CHECK(d2.x > d1.x);  // the new clip weighs more as the fade goes on
+    CHECK(d2.z < d1.z);
+    for (int i = 0; i < 4; ++i) r.step(0.125f);  // the fade (0.5 s) is over
+    CHECK(r.a->rootDelta.x == doctest::Approx(0.25f).epsilon(1e-3));
+    CHECK(r.a->rootDelta.z == doctest::Approx(0.0f).epsilon(1e-3));
+
+    // A switch with no fade has no jump: the first step moves the new clip by one step only.
+    RootRun q(RootMotionMode::Planar, "run");
+    q.step(0.5f);
+    q.a->clip = "side";
+    q.step(0.25f);
+    CHECK(q.a->rootDelta.x == doctest::Approx(0.5f).epsilon(1e-3));
+    CHECK(q.a->rootDelta.z == doctest::Approx(0.0f).epsilon(1e-3));
+}
+
+TEST_CASE("root motion: a seek gives no jump, the step after it moves on from the new time") {
+    RootRun r(RootMotionMode::Planar, "run");
+    r.step(0.25f);
+    r.a->time = 0.8f;
+    r.step(0.1f);
+    CHECK(r.a->rootDelta.z == 0.0f);
+    CHECK_FALSE(r.a->rt.rootPending);
+    r.step(0.1f);
+    CHECK(r.a->rootDelta.z == doctest::Approx(0.2f).epsilon(1e-3));
+    // The pose still has no extracted part after the seek.
+    CHECK(r.head("root").z == doctest::Approx(r.p.rig.rest_head(r.p.node("root")).z).epsilon(1e-3));
+    // A stopped Animator moves nothing.
+    r.a->playing = false;
+    r.step(0.1f);
+    CHECK(r.a->rootDelta.z == 0.0f);
+}
+
+TEST_CASE("root motion: a clip with no root track moves nothing, the root bone can be named, two runs agree") {
+    {
+        RootRun r(RootMotionMode::Full, "still");
+        r.step(0.25f);
+        CHECK(r.a->rootDelta.x == 0.0f);
+        CHECK(r.a->rootDelta.y == 0.0f);
+        CHECK(r.a->rootDelta.z == 0.0f);
+    }
+    {
+        RootRun r(RootMotionMode::Planar, "run");
+        r.a->rootBone = "nonesuch";  // an unknown name warns (log) and takes no root motion
+        r.step(0.25f);
+        CHECK(r.a->rootDelta.z == 0.0f);
+        CHECK_FALSE(r.a->rt.rootPending);
+        r.a->rootBone = "root";  // naming the bone resolves it again
+        r.step(0.25f);
+        CHECK(r.a->rootDelta.z == doctest::Approx(0.5f).epsilon(1e-3));
+    }
+    auto run = [] {
+        RootRun r(RootMotionMode::Planar, "run", 0.3f);
+        std::vector<float> out;
+        for (int i = 0; i < 30; ++i) {
+            if (i == 7) r.a->clip = "turn";
+            if (i == 15) r.a->time = 0.2f;
+            r.step(0.07f);
+            out.push_back(r.a->rootDelta.x);
+            out.push_back(r.a->rootDelta.z);
+            out.push_back(r.a->rootYawDelta);
+        }
+        return out;
+    };
+    const std::vector<float> one = run(), two = run();
+    CHECK(one == two);
+}
+
+TEST_CASE("root motion: rootMotion and rootBone are saved, the last step's movement is not") {
+    ensure_builtin_components();
+    const TypeInfo& t = *TypeRegistry::global().find("Animator");
+    Animator a;
+    a.rootMotion = RootMotionMode::Planar;
+    a.rootBone = "hips";
+    a.rootDelta = {1, 2, 3};
+    a.rootYawDelta = 5.0f;
+    Json j = object_to_json(t, &a, false, false);
+    CHECK(j["rootMotion"] == "planar");
+    CHECK(j["rootBone"] == "hips");
+    CHECK_FALSE(j.contains("rootDelta"));
+    CHECK_FALSE(j.contains("rootYawDelta"));
+    Animator b;
+    REQUIRE(object_patch_from_json(t, &b, j).ok());
+    CHECK(b.rootMotion == RootMotionMode::Planar);
+    CHECK(b.rootBone == "hips");
+    // The runtime fields can be read in the inspector's JSON.
+    const Json live = object_to_json(t, &a, true, true);
+    CHECK(live["rootDelta"][2] == 3);
+    CHECK(live["rootYawDelta"] == 5);
+    Animator off;
+    CHECK(object_to_json(t, &off, false, false).contains("rootMotion") == false);
+}
+
+TEST_CASE("anim3d_root_motion: the clip's root travel and mean ground speed") {
+    Anim3DClip clip;
+    clip.duration = 2.0f;
+    CHECK_FALSE(anim3d_root_motion(clip).found);
+    Anim3DTrack tr;
+    tr.bone = "root";
+    tr.channel = Anim3DChannel::Translation;
+    ClipKey k0, k1;
+    k0.t = 0.0f;
+    k0.value = {0, 1, 0, 0};
+    k1.t = 2.0f;
+    k1.value = {3, 1.5f, 4, 0};
+    tr.keys = {k0, k1};
+    clip.tracks.push_back(tr);
+    const Anim3DRootMotion m = anim3d_root_motion(clip);
+    REQUIRE(m.found);
+    CHECK(m.bone == "root");
+    CHECK(m.displacement.x == doctest::Approx(3.0f));
+    CHECK(m.displacement.y == doctest::Approx(0.5f));
+    CHECK(m.displacement.z == doctest::Approx(4.0f));
+    CHECK(m.groundSpeed == doctest::Approx(2.5f));
+}
+
+TEST_CASE("anim3d_retarget: the root's travel scales with the leg-length ratio and with an explicit scale") {
+    const Baked& p = *person();
+    const Baked& k = *kid();
+    Anim3DClip walk = generate(p, "walk");
+    // The generated walk stays in place (its feet slide at groundSpeed): give its root a 2 m/s travel to retarget.
+    bool found = false;
+    for (Anim3DTrack& tr : walk.tracks)
+        if (tr.bone == "root" && tr.channel == Anim3DChannel::Translation) {
+            found = true;
+            for (ClipKey& key : tr.keys) key.value[2] += 2.0f * key.t;
+        }
+    REQUIRE(found);
+    const Anim3DRootMotion from = anim3d_root_motion(walk);
+    REQUIRE(from.found);
+    CHECK(from.groundSpeed == doctest::Approx(2.0f).epsilon(0.05));
+    auto r = retarget_anim3d(walk, p.rig, k.rig);
+    REQUIRE(r.ok());
+    const Anim3DRootMotion to = anim3d_root_motion(r->clip);
+    REQUIRE(to.found);
+    CHECK(to.groundSpeed == doctest::Approx(from.groundSpeed * r->scale).epsilon(0.03));
+    CHECK(to.displacement.z == doctest::Approx(from.displacement.z * r->scale).epsilon(0.03));
+    RetargetOptions two;
+    two.scale = 2.0f;
+    auto t = retarget_anim3d(walk, p.rig, k.rig, two);
+    REQUIRE(t.ok());
+    CHECK(anim3d_root_motion(t->clip).groundSpeed == doctest::Approx(from.groundSpeed * 2.0f).epsilon(0.03));
+}

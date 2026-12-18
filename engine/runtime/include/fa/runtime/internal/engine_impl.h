@@ -29,6 +29,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
 #include "fa/runtime/buoyancy.h"
+#include "fa/runtime/root_motion.h"
 #include "fa/runtime/spline_follower.h"
 #include "fa/runtime/spline_mesh_system.h"
 #include "fa/runtime/gpu_backend_choice.h"
