@@ -87,8 +87,9 @@ void check_common(const LevelLayout& l) {
     std::vector<LevelPoint> dead;
     for (int y = 0; y < l.height; ++y)
         for (int x = 0; x < l.width; ++x)
-            if (walk_at(l, x, y) &&
-                int(walk_at(l, x + 1, y)) + int(walk_at(l, x - 1, y)) + int(walk_at(l, x, y + 1)) + int(walk_at(l, x, y - 1)) == 1)
+            if (walk_at(l, x, y) && int(walk_at(l, x + 1, y)) + int(walk_at(l, x - 1, y)) + int(walk_at(l, x, y + 1)) +
+                                            int(walk_at(l, x, y - 1)) ==
+                                        1)
                 dead.push_back({x, y});
     CHECK(dead == l.deadEnds);
     for (std::size_t i = 0; i < l.rooms.size(); ++i) CHECK(l.rooms[i].id == int(i));
@@ -125,9 +126,9 @@ TEST_CASE("level_gen: the same seed gives the same layout, other seeds differ, a
     };
     // Golden hashes: they must be the same on every platform. A change here is a change of every saved level of a seed.
     const Case cases[] = {{LevelMethod::Rooms, 7294652260481103422ull},
-                         {LevelMethod::Caves, 6549175321703718338ull},
-                         {LevelMethod::Walk, 5047189089973799833ull},
-                         {LevelMethod::Maze, 13121936656607349142ull}};
+                          {LevelMethod::Caves, 6549175321703718338ull},
+                          {LevelMethod::Walk, 5047189089973799833ull},
+                          {LevelMethod::Maze, 13121936656607349142ull}};
     for (const Case& c : cases) {
         INFO(level_method_name(c.m));
         LevelOptions o = with(c.m);
@@ -137,6 +138,52 @@ TEST_CASE("level_gen: the same seed gives the same layout, other seeds differ, a
         CHECK(level_hash(a) != level_hash(d));
         check_common(a);
         check_common(d);
+        CHECK(level_hash(a) == c.golden);
+    }
+}
+
+TEST_CASE("level_gen: golden hashes of the non-default options hold") {
+    struct Case {
+        const char* name;
+        LevelOptions options;
+        int w, h;
+        std::uint64_t golden;
+    };
+    std::vector<Case> cases;
+    auto add = [&](const char* name, LevelOptions o, int w, int h, std::uint64_t golden) {
+        cases.push_back({name, o, w, h, golden});
+    };
+    LevelOptions o = with(LevelMethod::Rooms);
+    o.rooms.doors = true;
+    o.rooms.loops = 0.6;
+    add("rooms doors + loops", o, 56, 36, 4469949345220203325ull);
+    o = with(LevelMethod::Rooms);
+    o.rooms.corridorWidth = 3;
+    o.rooms.padding = 2;
+    o.rooms.minRoomSize = 5;
+    add("rooms wide corridors", o, 64, 44, 7923964952235610162ull);
+    o = with(LevelMethod::Caves);
+    o.caves.connect = CaveConnect::Largest;
+    o.caves.fill = 0.5;
+    add("caves largest", o, 60, 40, 17370364534731577273ull);
+    o = with(LevelMethod::Walk);
+    o.walk.roomChance = 0.02;
+    o.walk.walkers = 5;
+    add("walk with rooms", o, 60, 40, 15000939167020317496ull);
+    o = with(LevelMethod::Maze);
+    o.maze.algorithm = MazeAlgorithm::GrowingTree;
+    o.maze.braid = 0.5;
+    add("maze growing tree + braid", o, 51, 35, 5764810411087929185ull);
+    o = with(LevelMethod::Maze);
+    o.maze.corridorWidth = 2;
+    o.maze.wallWidth = 2;
+    add("maze wide, size not a multiple", o, 47, 33, 1766344445831184253ull);
+    for (const Case& c : cases) {
+        INFO(c.name);
+        LevelLayout a = make(c.options, c.w, c.h, 4321), b = make(c.options, c.w, c.h, 4321);
+        CHECK(a.cells == b.cells);
+        check_common(a);
+        INFO("hash " << level_hash(a));
         CHECK(level_hash(a) == c.golden);
     }
 }
@@ -318,7 +365,23 @@ TEST_CASE("level_gen: stepping in small chunks ends in the layout of generate_le
             CHECK((*g)->done());
             CHECK((*g)->layout().cells == whole.cells);
             CHECK((*g)->layout().rooms.size() == whole.rooms.size());
-            CHECK((*g)->layout().doors.size() == whole.doors.size());
+            for (std::size_t i = 0; i < whole.rooms.size() && i < (*g)->layout().rooms.size(); ++i) {
+                const LevelRoom& r = (*g)->layout().rooms[i];
+                CHECK((r.id == whole.rooms[i].id && r.x == whole.rooms[i].x && r.y == whole.rooms[i].y &&
+                       r.w == whole.rooms[i].w && r.h == whole.rooms[i].h && r.cells == whole.rooms[i].cells));
+            }
+            REQUIRE((*g)->layout().doors.size() == whole.doors.size());
+            for (std::size_t i = 0; i < whole.doors.size(); ++i) {
+                const LevelDoor& d = (*g)->layout().doors[i];
+                CHECK((d.x == whole.doors[i].x && d.y == whole.doors[i].y && d.roomA == whole.doors[i].roomA &&
+                       d.roomB == whole.doors[i].roomB));
+            }
+            REQUIRE((*g)->layout().links.size() == whole.links.size());
+            for (std::size_t i = 0; i < whole.links.size(); ++i) {
+                const LevelLink& k = (*g)->layout().links[i];
+                CHECK((k.roomA == whole.links[i].roomA && k.roomB == whole.links[i].roomB &&
+                       k.loop == whole.links[i].loop));
+            }
             CHECK((*g)->layout().deadEnds == whole.deadEnds);
             if (chunk == 1) CHECK(calls > 0);
         }

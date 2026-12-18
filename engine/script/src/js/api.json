@@ -2544,12 +2544,36 @@
      "doc": "The arguments of tilemap.generate: the same as the command tilemap.generate (docs/AI_GUIDE.md, section 9.8), plus `place`. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer; the generation itself runs over the next frames.",
      "members": [
       {
+       "sig": "method?: \"wfc\" | \"rooms\" | \"caves\" | \"walk\" | \"maze\"",
+       "doc": "How the level is made. \"wfc\" (default) learns `sample`. The classic generators need no sample, only `legend: { wall, floor, corridor?, door? }` (each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor): \"rooms\" (rooms joined by corridors), \"caves\", \"walk\" (drunkard's walk) and \"maze\". The same `constraints` and `reachability` are judged on the finished level; a level that breaks one is refused and the next derived seed is tried (up to maxAttempts). The result adds method, options, attempt, rooms, doors, links and deadEnds. Not together with model, n, symmetry, periodic, periodicInput or terrains."
+      },
+      {
+       "sig": "rooms?: { minRoomSize?: number; maxRoomSize?: number; padding?: number; corridorWidth?: number; loops?: number; doors?: boolean }",
+       "doc": "method \"rooms\" options: minRoomSize 2..64 (default 4), maxRoomSize minRoomSize..128 (default 10), padding 1..8 (default 1), corridorWidth 1..3 (default 1), loops 0..1 (default 0: the chance per partition of an extra link, not an exact fraction of the rooms), doors (default false: a `door` cell where a corridor enters a room)."
+      },
+      {
+       "sig": "caves?: { fill?: number; steps?: number; birth?: number; survive?: number; minRegion?: number; connect?: \"join\" | \"largest\" }",
+       "doc": "method \"caves\" options: fill 0..1 (default 0.45), steps 0..20 (default 4), birth 0..8 (default 5), survive 0..8 (default 4), minRegion (default 16), connect \"join\" (default, tunnels join the regions) or \"largest\"."
+      },
+      {
+       "sig": "walk?: { walkers?: number; coverage?: number; turnChance?: number; maxSteps?: number; roomChance?: number; roomMin?: number; roomMax?: number }",
+       "doc": "method \"walk\" options: walkers 1..64 (default 3), coverage 0.01..0.9 (default 0.4), turnChance 0..1 (default 0.25), maxSteps (default 0: 20 times the cells inside), roomChance 0..1 (default 0), roomMin and roomMax 2..15 (defaults 3 and 5)."
+      },
+      {
+       "sig": "maze?: { algorithm?: \"backtracker\" | \"growingTree\"; corridorWidth?: number; wallWidth?: number; braid?: number }",
+       "doc": "method \"maze\" options: algorithm \"backtracker\" (default) or \"growingTree\", corridorWidth 1..3 and wallWidth 1..3 (default 1), braid 0..1 (default 0: the chance a dead end is opened into a loop)."
+      },
+      {
+       "sig": "preview?: boolean",
+       "doc": "Classic methods only (default false): `TilemapGeneration.preview` holds the rows of the level as the generator has it now, updated every frame, so a loading screen can draw it growing. Costs one pass over the cells per frame."
+      },
+      {
        "sig": "sample?: string | Entity | string[] | { rows: string[]; legend?: Json; legendFrom?: string }",
        "doc": "The example to learn from: an entity with a Tilemap, ASCII rows (an array of strings, or one string with line breaks) with `legend`, an object {rows, legend?, legendFrom?} or the path of a JSON file holding one. Required for the overlapping model. Glyphs whose legend entry has a `prefab` are the markers (spawn points, coins, enemies) that `place` turns into entities."
       },
       {
        "sig": "legend?: Json",
-       "doc": "Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. \".\" and \" \" are empty unless defined here."
+       "doc": "Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. \".\" and \" \" are empty unless defined here. With a classic `method` it also holds the keys wall and floor (required) and corridor and door (default floor), each a tile number, an entry or the name of another glyph; its other keys are glyphs `constraints` may name."
       },
       {
        "sig": "legendFrom?: string",
@@ -2557,7 +2581,7 @@
       },
       {
        "sig": "size: number | [number, number] | { width: number; height: number }",
-       "doc": "Output size in cells; each side 1..2048 (a phone wants far less: the work grows with width x height x the patterns of the sample)."
+       "doc": "Output size in cells; each side 1..2048 (5..2048 for a classic method; a phone wants far less: the work grows with width x height x the patterns of the sample)."
       },
       {
        "sig": "seed?: number",
@@ -2644,7 +2668,27 @@
       },
       {
        "sig": "readonly result: Json | null",
-       "doc": "What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready."
+       "doc": "What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready. A classic method returns method (instead of model), options, attempt (1-based) and rooms, doors, links, deadEnds as well."
+      },
+      {
+       "sig": "readonly preview: string[] | null",
+       "doc": "With `preview: true` and a classic method: the level as the generator has it now (the rows of the final level, row 0 on top), updated every frame until `done`; null before the first one and for the wfc method."
+      },
+      {
+       "sig": "readonly rooms: { id: number; x: number; y: number; w: number; h: number; cells: number }[]",
+       "doc": "Classic methods, once `done`: the rooms in cell coordinates (column x, row y from the top-left; tilemap.cell_to_world gives the world position). Empty before the level is ready and for the wfc method. Check `scene.generation` before using a result you kept across a scene load."
+      },
+      {
+       "sig": "readonly doors: { x: number; y: number; roomA: number; roomB: number }[]",
+       "doc": "Classic methods, once `done`: the door cells (rooms with `doors: true`) and the rooms each one joins."
+      },
+      {
+       "sig": "readonly links: { roomA: number; roomB: number; loop: boolean }[]",
+       "doc": "Classic methods, once `done`: the pairs of rooms a corridor joins; `loop` is true for a link beyond the tree of rooms."
+      },
+      {
+       "sig": "readonly deadEnds: { x: number; y: number }[]",
+       "doc": "Classic methods, once `done`: the floor cells at the end of a dead-end corridor, in cell coordinates (good places for a treasure)."
       },
       {
        "sig": "readonly attempts: number",
@@ -2671,7 +2715,7 @@
      "members": [
       {
        "sig": "generate(options: TilemapGenerateOptions): TilemapGeneration",
-       "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate."
+       "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate. Classic methods (`method: \"rooms\" | \"caves\" | \"walk\" | \"maze\"`) need no sample: tilemap.generate({ method: \"rooms\", legend: { wall: 0, floor: 1 }, size: [48, 32], seed: level.int(0, 2147483647) }) and then job.rooms, job.doors, job.links, job.deadEnds (cell coordinates) once job.done; the same seed always gives the same level."
       }
      ]
     },

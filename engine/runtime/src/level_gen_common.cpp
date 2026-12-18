@@ -755,11 +755,37 @@ ReachSpec parse_reachability(const Json& a, const ModelView& mv, const SampleDat
     return spec;
 }
 
+// The glyphs `constraints.place` names that the legend defines but the sample rows do not draw join the sample's glyphs (as symbols no pattern
+// holds), so the generated level can hold them. Only the ones named in a place entry: nothing else of the legend becomes a symbol.
+void adopt_place_glyphs(SampleData& sample, const Json& a) {
+    if (!sample.ascii || !a.contains("constraints") || !a["constraints"].is_object() ||
+        !a["constraints"].contains("place") || !a["constraints"]["place"].is_array())
+        return;
+    std::set<std::string> named;
+    auto take = [&](const Json& v) {
+        if (v.is_string())
+            named.insert(v.get<std::string>());
+        else if (v.is_array())
+            for (const Json& item : v)
+                if (item.is_string()) named.insert(item.get<std::string>());
+    };
+    for (const Json& e : a["constraints"]["place"])
+        if (e.is_object())
+            for (const char* key : {"tile", "from", "on"})
+                if (e.contains(key)) take(e[key]);
+    for (const AsciiSampleGlyph& g : sample.glyphs.legendOnly) {
+        if (!named.count(g.glyph)) continue;
+        bool drawn = false;
+        for (const AsciiSampleGlyph& d : sample.glyphs.glyphs) drawn = drawn || d.glyph == g.glyph;
+        if (!drawn) sample.glyphs.glyphs.push_back(g);
+    }
+}
+
 std::string cell_text(int x, int y) { return "(" + std::to_string(x) + ", " + std::to_string(y) + ")"; }
 
 GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, const Constraints& cons,
-                                const ReachSpec& reach, int width, int height, std::function<int(int)> tileOf,
-                                std::function<void(std::vector<int>&)> retile) {
+                                const ReachSpec& reach, int width, int height, int symbolCount,
+                                std::function<int(int)> tileOf, std::function<void(std::vector<int>&)> retile) {
     GridJudgement out;
     const std::int64_t chunk = std::int64_t(1) << 16;
     const std::size_t cellCount = std::size_t(std::max(width, 0)) * std::size_t(std::max(height, 0));
@@ -768,6 +794,8 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
                   std::to_string(height) + " are expected";
         return out;
     }
+    for (int s : cells)
+        FA_ASSERT(s >= 0 && s < symbolCount, "judge_filled_grid: a grid symbol is outside 0..symbolCount");
     if (!cons.place.empty()) {
         PlaceFinish finish(cons.place, reach, cons.cellRules, width, height, tileOf, retile);
         finish.begin(cells, seed);
@@ -777,7 +805,12 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
         if (v == wfc::GridCheck::Verdict::Refused) return out;
     }
     for (const wfc::CellRule& rule : cons.cellRules) {
-        if (rule.x < 0 || rule.y < 0 || rule.x >= width || rule.y >= height) continue;
+        if (rule.x < 0 || rule.y < 0 || rule.x >= width || rule.y >= height) {
+            out.why = (rule.label.empty() ? std::string("a cell rule") : rule.label) + ": cell " +
+                      cell_text(rule.x, rule.y) + " is outside the " + std::to_string(width) + " x " +
+                      std::to_string(height) + " grid";
+            return out;
+        }
         const int s = cells[std::size_t(rule.y) * std::size_t(width) + std::size_t(rule.x)];
         if (std::find(rule.allowed.begin(), rule.allowed.end(), s) == rule.allowed.end()) {
             out.why = (rule.label.empty() ? std::string("a cell rule") : rule.label) + ": cell " +
@@ -797,14 +830,20 @@ GridJudgement judge_filled_grid(std::vector<int>& cells, std::uint64_t seed, con
         for (int s : cells)
             if (std::find(rule.symbols.begin(), rule.symbols.end(), s) != rule.symbols.end()) ++n;
         out.work += std::int64_t(cellCount);
-        const std::string name = rule.name.empty() ? std::string("a count rule") : rule.name;
+        std::string name = rule.name;  // the solver's own words (wfc.cpp counts_chunk)
+        if (name.empty()) {
+            name = "symbol";
+            for (std::size_t i = 0; i < rule.symbols.size(); ++i)
+                name += (i == 0 ? " " : ", ") + std::to_string(rule.symbols[i]);
+        }
         if (n < rule.min) {
-            out.why =
-                name + ": " + std::to_string(n) + " cells, at least " + std::to_string(rule.min) + " are required";
+            out.why = "only " + std::to_string(n) + " cell(s) hold " + name + ", at least " + std::to_string(rule.min) +
+                      " are required";
             return out;
         }
         if (rule.max >= 0 && n > rule.max) {
-            out.why = name + ": " + std::to_string(n) + " cells, at most " + std::to_string(rule.max) + " are allowed";
+            out.why =
+                std::to_string(n) + " cells hold " + name + ", at most " + std::to_string(rule.max) + " are allowed";
             return out;
         }
     }

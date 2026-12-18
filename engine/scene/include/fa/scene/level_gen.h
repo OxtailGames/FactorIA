@@ -33,7 +33,8 @@ namespace fa::levelgen {
 
 constexpr int kMinLevelSide = 5;     // smallest width and height: a border and a 3x3 inside
 constexpr int kMaxLevelSide = 2048;  // the same side limit as tilemap.generate (wfc::kMaxOutputSide)
-constexpr std::uint64_t kMaxLevelCells = 4194304;  // width * height (2048 x 2048), checked in 64 bits before anything is allocated
+constexpr std::uint64_t kMaxLevelCells =
+    4194304;  // width * height (2048 x 2048), checked in 64 bits before anything is allocated
 
 enum class LevelMethod : std::uint8_t {
     Rooms,  // binary space partition: rooms in the leaves, corridors between them
@@ -65,8 +66,8 @@ struct LevelPoint {
 // the number of cells it had before the regions were joined. Walk: a room drop (WalkOptions::roomChance), none by default.
 // Maze: none.
 struct LevelRoom {
-    int id = 0;     // index in LevelLayout::rooms
-    int x = 0;      // top-left cell of the bounding box
+    int id = 0;  // index in LevelLayout::rooms
+    int x = 0;   // top-left cell of the bounding box
     int y = 0;
     int w = 0;
     int h = 0;
@@ -105,10 +106,13 @@ struct LevelLayout {
 struct RoomsOptions {
     int minRoomSize = 4;   // 2..64: smallest side of a room, in cells
     int maxRoomSize = 10;  // minRoomSize..128: largest side of a room
-    int padding = 1;       // 1..8: wall cells kept between a room and the edge of its partition (rooms are at least 2 * padding apart)
-    int corridorWidth = 1; // 1..3
-    double loops = 0.0;    // 0..1: extra links beyond the spanning tree, as a fraction of (rooms - 1) (up to what the partition offers)
-    bool doors = false;    // turn the corridor cell where a corridor enters a room into a Door
+    int padding =
+        1;  // 1..8: wall cells kept between a room and the edge of its partition (rooms are at least 2 * padding apart)
+    int corridorWidth = 1;  // 1..3
+    double loops =
+        0.0;  // 0..1: per-partition chance of an extra link beyond the spanning tree (up to 4 tries per partition, so it is
+              // not an exact fraction of rooms - 1, and 1 does not link every pair of neighbouring rooms)
+    bool doors = false;  // turn the corridor cell where a corridor enters a room into a Door
 };
 
 enum class CaveConnect : std::uint8_t {
@@ -119,22 +123,24 @@ const char* cave_connect_name(CaveConnect c);
 Result<CaveConnect> parse_cave_connect(const std::string& name);
 
 struct CavesOptions {
-    double fill = 0.45;       // 0..1: fraction of the inside that starts as Wall
-    int steps = 4;            // 0..20: smoothing passes
-    int birth = 5;            // 0..8: a Floor cell becomes Wall when at least this many of its 8 neighbours are Wall (the border counts)
-    int survive = 4;          // 0..8: a Wall cell stays Wall when at least this many of its 8 neighbours are Wall
-    int minRegion = 16;       // 0..cells: regions with fewer cells are filled with Wall (the largest region is always kept)
+    double fill = 0.45;  // 0..1: fraction of the inside that starts as Wall
+    int steps = 4;       // 0..20: smoothing passes
+    int birth =
+        5;  // 0..8: a Floor cell becomes Wall when at least this many of its 8 neighbours are Wall (the border counts)
+    int survive = 4;     // 0..8: a Wall cell stays Wall when at least this many of its 8 neighbours are Wall
+    int minRegion = 16;  // 0..cells: regions with fewer cells are filled with Wall (the largest region is always kept)
     CaveConnect connect = CaveConnect::Join;
 };
 
 struct WalkOptions {
-    int walkers = 3;           // 1..64: walkers take turns, one step each; each starts on a random cell that is already floor
+    int walkers = 3;  // 1..64: walkers take turns, one step each; each starts on a random cell that is already floor
     double coverage = 0.4;     // 0.01..0.9: stop when this fraction of the inside is floor
     double turnChance = 0.25;  // 0..1: chance per step to pick a new random direction
-    std::int64_t maxSteps = 0; // 0 = 20 x the cells inside, else 1..: the walk ends after this many steps even below `coverage`
-    double roomChance = 0.0;   // 0..1: chance per step to drop a room (a filled rectangle) where the walker stands
-    int roomMin = 3;           // 2..15: smallest side of a dropped room
-    int roomMax = 5;           // roomMin..15
+    std::int64_t maxSteps =
+        0;  // 0 = 20 x the cells inside, else 1..: the walk ends after this many steps even below `coverage`
+    double roomChance = 0.0;  // 0..1: chance per step to drop a room (a filled rectangle) where the walker stands
+    int roomMin = 3;          // 2..15: smallest side of a dropped room
+    int roomMax = 5;          // roomMin..15
 };
 
 enum class MazeAlgorithm : std::uint8_t {
@@ -147,8 +153,10 @@ Result<MazeAlgorithm> parse_maze_algorithm(const std::string& name);
 struct MazeOptions {
     MazeAlgorithm algorithm = MazeAlgorithm::Backtracker;
     int corridorWidth = 1;  // 1..3: cells per lattice cell side
-    int wallWidth = 1;      // 1..3: thickness of the walls between lattice cells and of the border
-    double braid = 0.0;     // 0..1: chance that a dead end is opened into a loop (1 = no dead end is left)
+    int wallWidth =
+        1;  // 1..3: thickness of the walls between lattice cells and of the border (when the size is not a multiple of
+            // corridorWidth + wallWidth the right and bottom walls are thicker by the remainder)
+    double braid = 0.0;  // 0..1: chance that a dead end is opened into a loop (1 = no dead end is left)
 };
 
 struct LevelOptions {

@@ -2354,7 +2354,7 @@
     constructor(id, info, label, sceneGen, place) {
       this.$id = id; this.$label = label; this.$gen = sceneGen; this.$place = place;
       this.$progress = 0; this.$done = false; this.$error = ""; this.$hint = ""; this.$result = null;
-      this.$attempts = 0; this.$work = 0;
+      this.$attempts = 0; this.$work = 0; this.$preview = null;
       this.$info = info;
       this.promise = new Promise((resolve, reject) => { this.$resolve = resolve; this.$reject = reject; });
       this.promise.catch(() => {});  // a script that only polls `done` is not reported for a failure it can read in `error`
@@ -2367,12 +2367,22 @@
     get error() { return this.$error; }
     /** How to fix `error`, or "". */
     get hint() { return this.$hint; }
-    /** What tilemap.generate returns (rows, legend, counts, stats...; `placed` has the scene.place_ascii report when `place` was given), or null until done. */
+    /** What tilemap.generate returns (rows, legend, counts, stats...; `placed` has the scene.place_ascii report when `place` was given; a classic method adds method, options, attempt, rooms, doors, links and deadEnds), or null until done. */
     get result() { return this.$result; }
     /** Attempts started so far (a dead end restarts with the next derived seed). */
     get attempts() { return this.$attempts; }
     /** Units of work done so far (the same unit as stats.work, counted the same on every machine). */
     get work() { return this.$work; }
+    /** Classic methods (`method` "rooms", "caves", "walk", "maze") with `preview: true`: the level as the generator has it now, as the rows of the final level (an array of strings, row 0 on top), or null before the first one and for the wfc method. Updated every frame until `done`. */
+    get preview() { return this.$preview; }
+    /** Classic methods, once `done`: [{id, x, y, w, h, cells}] in cell coordinates (column x, row y from the top-left; tilemap.cell_to_world gives the world position). An empty array for the wfc method and before the level is ready. */
+    get rooms() { return this.$result && this.$result.rooms ? this.$result.rooms : []; }
+    /** Classic methods, once `done`: [{x, y, roomA, roomB}], the cells where a corridor enters a room as a door (rooms with `doors: true`). */
+    get doors() { return this.$result && this.$result.doors ? this.$result.doors : []; }
+    /** Classic methods, once `done`: [{roomA, roomB, loop}], the rooms a corridor joins (`loop` true for a link beyond the tree of rooms). */
+    get links() { return this.$result && this.$result.links ? this.$result.links : []; }
+    /** Classic methods, once `done`: [{x, y}], the floor cells at the end of a dead-end corridor (good places for a treasure). */
+    get deadEnds() { return this.$result && this.$result.deadEnds ? this.$result.deadEnds : []; }
     /** Stops a generation that is still running and frees its memory; the Promise rejects. */
     cancel() {
       if (this.$done) return;
@@ -2421,6 +2431,7 @@
       if (!r.ok) { generateFail(h, r.error || {}, false); continue; }
       const st = r.result;
       h.$progress = Math.max(h.$progress, st.progress); h.$attempts = st.attempts; h.$work = st.work;
+      if (st.rows) h.$preview = st.rows;
       if (st.done) generateFinish(h, st.result);
     }
   }
@@ -2430,7 +2441,7 @@
   const tilemapApi = {
     generate(options) {
       if (options === null || typeof options !== "object" || Array.isArray(options)) {
-        throw new Error(`tilemap.generate(options) expects an object such as { sample: ["#####", "#...#", "#####"], legend: { "#": 0 }, size: [32, 20], seed: 7 }, got ${inspect(options)}`);
+        throw new Error(`tilemap.generate(options) expects an object such as { sample: ["#####", "#...#", "#####"], legend: { "#": 0 }, size: [32, 20], seed: 7 } or { method: "rooms", legend: { wall: 0, floor: 1 }, size: [48, 32], seed: 7 }, got ${inspect(options)}`);
       }
       const args = Object.assign({}, options);
       let place = null;

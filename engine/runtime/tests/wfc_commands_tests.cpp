@@ -1158,3 +1158,435 @@ TEST_CASE("tilemap.generate_step: progress follows the solver inside an attempt 
     CHECK(ups >= 10);  // it moved with the solver, not only at the end of an attempt
     (void)attemptsSeen;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The classic methods of tilemap.generate (rooms, caves, walk, maze). The generators themselves are tested in
+// engine/scene/tests/test_level_gen.cpp; here: the command, its arguments, the judging of constraints and reachability, the job.
+
+namespace {
+
+Json classic_call(const std::string& method, const std::string& extra = std::string()) {
+    return Json::parse(std::string(R"({"method":")") + method +
+                       R"(","legend":{"wall":0,"floor":1},"size":[40,28],"seed":7)" +
+                       (extra.empty() ? std::string() : "," + extra) + "}");
+}
+
+// The cells of a result's rows: rows[y][x] is the glyph of cell (x, y).
+char glyph_at(const Json& rows, int x, int y) { return rows[std::size_t(y)].get<std::string>()[std::size_t(x)]; }
+
+// The glyph the result's legend gives to a tile number (0 = wall, 1 = floor in these calls).
+char glyph_of_tile(const Json& legend, int tile) {
+    for (auto it = legend.begin(); it != legend.end(); ++it)
+        if (it.value().is_number_integer() && it.value().get<int>() == tile)
+            return it.key()[0];
+        else if (it.value().is_object() && it.value().value("tile", -9) == tile)
+            return it.key()[0];
+    FAIL("no glyph for tile " << tile);
+    return '?';
+}
+
+}  // namespace
+
+TEST_CASE("tilemap.generate method: each classic method returns rows, a legend and the layout, the same seed the same "
+          "level") {
+    Session s;
+    for (const char* method : {"rooms", "caves", "walk", "maze"}) {
+        CAPTURE(method);
+        auto a = s.call("tilemap.generate", classic_call(method));
+        REQUIRE_MESSAGE(a.ok, error_text(a));
+        const Json& r = a.result;
+        CHECK(r["method"] == method);
+        CHECK_FALSE(r.contains("model"));
+        CHECK(r["width"] == 40);
+        CHECK(r["height"] == 28);
+        REQUIRE(r["rows"].size() == 28);
+        const char wall = glyph_of_tile(r["legend"], 0), floor = glyph_of_tile(r["legend"], 1);
+        int floors = 0;
+        for (int y = 0; y < 28; ++y) {
+            REQUIRE(r["rows"][std::size_t(y)].get<std::string>().size() == 40);
+            for (int x = 0; x < 40; ++x) {
+                const char g = glyph_at(r["rows"], x, y);
+                CHECK((g == wall || g == floor));
+                if (g == floor) ++floors;
+                if (x == 0 || y == 0 || x == 39 || y == 27) CHECK(g == wall);
+            }
+        }
+        CHECK(floors > 40);
+        CHECK(r["attempt"] == 1);
+        CHECK(r["stats"]["attempts"] == 1);
+        CHECK(r["stats"]["rejected"] == 0);
+        CHECK(r["stats"]["work"].get<int>() > 0);
+        CHECK(r["options"].is_object());
+        // the layout lies inside the level and on floor cells
+        REQUIRE(r["rooms"].is_array());
+        CHECK(r["links"].is_array());
+        CHECK(r["doors"].is_array());
+        CHECK(r["deadEnds"].is_array());
+        for (const Json& room : r["rooms"]) {
+            CHECK(room["x"].get<int>() >= 0);
+            CHECK(room["y"].get<int>() >= 0);
+            CHECK(room["x"].get<int>() + room["w"].get<int>() <= 40);
+            CHECK(room["y"].get<int>() + room["h"].get<int>() <= 28);
+            CHECK(room["cells"].get<int>() > 0);
+        }
+        for (const Json& d : r["deadEnds"]) {
+            CHECK(d["x"].get<int>() > 0);
+            CHECK(d["x"].get<int>() < 39);
+            CHECK(d["y"].get<int>() > 0);
+            CHECK(d["y"].get<int>() < 27);
+            CHECK(glyph_at(r["rows"], d["x"].get<int>(), d["y"].get<int>()) == floor);
+        }
+        if (std::string(method) == "rooms") CHECK(r["rooms"].size() >= 1);
+        if (std::string(method) == "maze") CHECK(r["deadEnds"].size() >= 1);
+        // the same seed, the same level; another seed, another
+        auto b = s.call("tilemap.generate", classic_call(method));
+        REQUIRE_MESSAGE(b.ok, error_text(b));
+        CHECK(b.result["rows"] == r["rows"]);
+        CHECK(b.result["rooms"] == r["rooms"]);
+        CHECK(b.result["deadEnds"] == r["deadEnds"]);
+        Json other = classic_call(method);
+        other["seed"] = 8;
+        auto c = s.call("tilemap.generate", other);
+        REQUIRE_MESSAGE(c.ok, error_text(c));
+        CHECK(c.result["rows"] != r["rows"]);
+    }
+}
+
+TEST_CASE("tilemap.generate method rooms: doors, links, the options echoed back, and the level into a Tilemap") {
+    Session s;
+    Json args = classic_call("rooms", R"("rooms":{"doors":true,"loops":1,"minRoomSize":5})");
+    args["legend"] = Json::parse(R"({"wall":0,"floor":1,"door":2})");
+    auto r = s.call("tilemap.generate", args);
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["options"]["minRoomSize"] == 5);
+    CHECK(r.result["options"]["doors"] == true);
+    REQUIRE(r.result["rooms"].size() >= 3);
+    REQUIRE(r.result["doors"].size() >= 2);
+    REQUIRE(r.result["links"].size() >= 2);
+    const char doorGlyph = glyph_of_tile(r.result["legend"], 2);
+    for (const Json& d : r.result["doors"]) {
+        CHECK(glyph_at(r.result["rows"], d["x"].get<int>(), d["y"].get<int>()) == doorGlyph);
+        CHECK(d["roomA"].get<int>() != d["roomB"].get<int>());
+        CHECK(d["roomA"].get<int>() < int(r.result["rooms"].size()));
+        CHECK(d["roomB"].get<int>() < int(r.result["rooms"].size()));
+    }
+    for (const Json& l : r.result["links"]) CHECK(l.contains("loop"));
+    bool anyLoop = false;
+    for (const Json& l : r.result["links"]) anyLoop = anyLoop || l["loop"] == true;
+    CHECK(anyLoop);
+
+    // into: the tiles of the Tilemap are the level
+    Json into = classic_call("caves");
+    into["into"] = "example";
+    into["size"] = Json::array({20, 14});
+    into["rows"] = true;
+    auto w = s.call("tilemap.generate", into);
+    REQUIRE_MESSAGE(w.ok, error_text(w));
+    CHECK(w.result["into"] == "example");
+    const Tilemap& tm = s.map("example");
+    CHECK(tm.width == 20);
+    CHECK(tm.height == 14);
+    const char wall = glyph_of_tile(w.result["legend"], 0);
+    for (int y = 0; y < 14; ++y)
+        for (int x = 0; x < 20; ++x)
+            CHECK((tm.tiles[std::size_t(y * 20 + x)] == (glyph_at(w.result["rows"], x, y) == wall ? 0 : 1)));
+}
+
+TEST_CASE("tilemap.generate method: the glyph of a kind can be a glyph name, and `sample` glyphs and extra legend "
+          "glyphs work") {
+    Session s;
+    Json args = Json::parse(
+        R"({"method":"walk","size":[30,20],"seed":3,"sample":["#.o"],
+            "legend":{"wall":"#","floor":".","#":0,".":1,"o":7,"@":{"tile":5}},
+            "constraints":{"place":[{"tile":"@","count":2,"where":"random","on":["."]}],"forbidden":["o"]}})");
+    auto r = s.call("tilemap.generate", args);
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["method"] == "walk");
+    CHECK(r.result["legend"]["@"]["tile"] == 5);
+    CHECK(r.result["legend"]["#"] == 0);
+    CHECK(r.result["legend"]["."] == 1);
+    int markers = 0;
+    for (const Json& row : r.result["rows"])
+        for (char g : row.get<std::string>()) markers += g == '@' ? 1 : 0;
+    CHECK(markers == 2);
+    CHECK(r.result["constraints"]["placed"].size() == 1);
+    // a kind that names a glyph nobody defined is refused with a suggestion
+    args["legend"]["floor"] = "#x";
+    auto bad = s.call("tilemap.generate", args);
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(contains(error_text(bad), "/legend/floor"), error_text(bad));
+}
+
+namespace {
+
+int count_glyph(const Json& rows, char g) {
+    int n = 0;
+    for (const Json& row : rows)
+        for (char c : row.get<std::string>()) n += c == g ? 1 : 0;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "tilemap.generate method: constraints are judged on the finished level, a refused one retries with the next seed") {
+    Session s;
+    auto base = s.call("tilemap.generate", classic_call("rooms"));
+    REQUIRE_MESSAGE(base.ok, error_text(base));
+    const char floor = glyph_of_tile(base.result["legend"], 1);
+    const int floors = count_glyph(base.result["rows"], floor);
+
+    // a count that the first level misses: later attempts are tried, the result says which one made the level
+    Json retry = classic_call("rooms", "\"maxAttempts\":50");
+    retry["constraints"] = Json::parse("{\"counts\":[{\"tile\":1,\"min\":" + std::to_string(floors + 1) + "}]}");
+    auto r = s.call("tilemap.generate", retry);
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["attempt"].get<int>() > 1);
+    CHECK(r.result["stats"]["rejected"].get<int>() == r.result["attempt"].get<int>() - 1);
+    CHECK(count_glyph(r.result["rows"], floor) >= floors + 1);
+    CHECK(r.result["rows"] != base.result["rows"]);
+    // the same arguments give the same level and the same attempt
+    auto again = s.call("tilemap.generate", retry);
+    REQUIRE_MESSAGE(again.ok, error_text(again));
+    CHECK(again.result["rows"] == r.result["rows"]);
+    CHECK(again.result["attempt"] == r.result["attempt"]);
+
+    // a count that every level meets
+    Json ok = classic_call("rooms");
+    ok["constraints"] = Json::parse("{\"counts\":[{\"tile\":1,\"min\":20,\"max\":2000}]}");
+    auto fine = s.call("tilemap.generate", ok);
+    REQUIRE_MESSAGE(fine.ok, error_text(fine));
+    CHECK(fine.result["attempt"] == 1);
+    CHECK(fine.result["rows"] == base.result["rows"]);
+
+    // a minimum no level of this size can meet: the error says why the last attempt was refused
+    Json minBad = classic_call("rooms", "\"maxAttempts\":3");
+    minBad["constraints"] = Json::parse(R"({"counts":[{"tile":1,"min":1000}]})");
+    auto bad = s.call("tilemap.generate", minBad);
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error["code"] == "generation_failed");
+    CHECK_MESSAGE(contains(error_text(bad), "3 attempt"), error_text(bad));
+    CHECK_MESSAGE(contains(error_text(bad), "at least 1000"), error_text(bad));
+
+    // a maximum
+    Json maxBad = classic_call("rooms", "\"maxAttempts\":2");
+    maxBad["constraints"] = Json::parse(R"({"counts":[{"tile":1,"max":10}]})");
+    bad = s.call("tilemap.generate", maxBad);
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(contains(error_text(bad), "at most 10"), error_text(bad));
+
+    // a forbidden tile every level holds (the doors) and a cell rule it breaks (a floor cell in the border)
+    Json forb = classic_call("rooms", "\"maxAttempts\":2,\"rooms\":{\"doors\":true}");
+    forb["legend"] = Json::parse(R"({"wall":0,"floor":1,"door":2})");
+    forb["constraints"] = Json::parse(R"({"forbidden":[2]})");
+    bad = s.call("tilemap.generate", forb);
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(contains(error_text(bad), "forbidden"), error_text(bad));
+    Json corner = classic_call("caves", "\"maxAttempts\":2");
+    corner["constraints"] = Json::parse(R"({"fixed":[{"at":[0,0],"tile":1}]})");
+    bad = s.call("tilemap.generate", corner);
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(contains(error_text(bad), "(0, 0)"), error_text(bad));
+    // a border of walls and a fixed floor cell inside, both met
+    Json meet = classic_call("caves");
+    meet["constraints"] = Json::parse(R"({"border":{"tile":0,"thickness":1}})");
+    auto m = s.call("tilemap.generate", meet);
+    CHECK_MESSAGE(m.ok, error_text(m));
+}
+
+TEST_CASE("tilemap.generate method: reachability judges the finished level, accepts a connected one, refuses a start "
+          "in a wall") {
+    Session s;
+    for (const char* method : {"rooms", "caves", "walk", "maze"}) {
+        CAPTURE(method);
+        auto base = s.call("tilemap.generate", classic_call(method));
+        REQUIRE_MESSAGE(base.ok, error_text(base));
+        // a floor cell of the level (the first deadEnd, or the first room's corner) is a walkable start
+        const char floor = glyph_of_tile(base.result["legend"], 1);
+        int sx = -1, sy = -1;
+        for (int y = 0; y < 28 && sx < 0; ++y)
+            for (int x = 0; x < 40; ++x)
+                if (glyph_at(base.result["rows"], x, y) == floor) {
+                    sx = x;
+                    sy = y;
+                    break;
+                }
+        REQUIRE(sx >= 0);
+        Json ok = classic_call(method);
+        ok["reachability"] = Json::parse("{\"from\":[" + std::to_string(sx) + "," + std::to_string(sy) +
+                                         "],\"allConnected\":true,\"solidTiles\":[0]}");
+        auto r = s.call("tilemap.generate", ok);
+        REQUIRE_MESSAGE(r.ok, error_text(r));
+        CHECK(r.result["rows"] == base.result["rows"]);
+        CHECK(r.result["reachability"].is_object());
+
+        Json wall = classic_call(method, "\"maxAttempts\":3");
+        wall["reachability"] = Json::parse(R"({"from":[0,0],"allConnected":true,"solidTiles":[0]})");
+        auto bad = s.call("tilemap.generate", wall);
+        REQUIRE_FALSE(bad.ok);
+        CHECK(bad.error["code"] == "generation_failed");
+        CHECK_MESSAGE(contains(error_text(bad), "3 attempt"), error_text(bad));
+        CHECK_MESSAGE(contains(error_text(bad), "last"), error_text(bad));
+    }
+    // a goal in the wall is refused too
+    Json goal = classic_call("rooms", "\"maxAttempts\":2");
+    goal["reachability"] = Json::parse(R"({"from":[1,1],"to":[0,0],"solidTiles":[0]})");
+    auto bad = s.call("tilemap.generate", goal);
+    REQUIRE_FALSE(bad.ok);
+}
+
+TEST_CASE("tilemap.generate method: a wrong argument is refused with its JSON pointer and what to do") {
+    Session s;
+    auto fails = [&](const Json& args, const std::string& needle) {
+        auto r = s.call("tilemap.generate", args);
+        CHECK_FALSE(r.ok);
+        CHECK_MESSAGE(contains(error_text(r), needle), "wanted '" << needle << "' in: " << error_text(r));
+        // the stepped form refuses before it starts a job
+        auto st = s.call("tilemap.generate_start", args);
+        CHECK_FALSE(st.ok);
+    };
+    fails(classic_call("room"), "rooms");  // did you mean
+    fails(Json::parse(R"({"method":7,"size":[10,10]})"), "/method");
+    // wfc-only arguments with a classic method
+    fails(classic_call("rooms", R"("n":4)"), "/n");
+    fails(classic_call("rooms", R"("model":"tiled")"), "/model");
+    fails(classic_call("caves", R"("symmetry":4)"), "/symmetry");
+    fails(classic_call("walk", R"("periodic":true)"), "/periodic");
+    fails(classic_call("maze", R"("terrains":[])"), "/terrains");
+    // classic-only arguments with wfc
+    fails(ascii_call(R"("size":[20,20],"rooms":{})"), "/rooms");
+    fails(ascii_call(R"("size":[20,20],"preview":true)"), "/preview");
+    fails(classic_call("rooms", R"("caves":{})"), "/caves");
+    // options
+    fails(classic_call("rooms", R"("rooms":{"minRoomSize":1})"), "/rooms/minRoomSize");
+    fails(classic_call("rooms", R"("rooms":{"minRoomSiz":4})"), "minRoomSize");
+    fails(classic_call("rooms", R"("rooms":{"minRoomSize":8,"maxRoomSize":5})"), "/rooms/maxRoomSize");
+    fails(classic_call("rooms", R"("rooms":{"loops":2})"), "/rooms/loops");
+    fails(classic_call("rooms", R"("rooms":{"doors":"yes"})"), "/rooms/doors");
+    fails(classic_call("rooms", R"("rooms":5)"), "/rooms");
+    fails(classic_call("caves", R"("caves":{"fill":3})"), "/caves/fill");
+    fails(classic_call("caves", R"("caves":{"connect":"all"})"), "/caves/connect");
+    fails(classic_call("walk", R"("walk":{"coverage":0})"), "/walk/coverage");
+    fails(classic_call("maze", R"("maze":{"algorithm":"backtrack"})"), "backtracker");
+    fails(classic_call("maze", R"("maze":{"wallWidth":9})"), "/maze/wallWidth");
+    // size and legend
+    fails(classic_call("rooms", R"("size":[3,3])"), "/size");
+    fails(Json::parse(R"({"method":"rooms","size":[30,30]})"), "legend");
+    fails(Json::parse(R"({"method":"rooms","size":[30,30],"legend":{"floor":1}})"), "wall");
+    fails(Json::parse(R"({"method":"rooms","size":[30,30],"legend":{"wall":0}})"), "floor");
+    fails(Json::parse(R"({"method":"rooms","size":[30,30],"legend":{"wall":0,"floor":"nope"}})"), "/legend/floor");
+}
+
+TEST_CASE("tilemap.generate_start with a classic method: progress moves and never goes down, preview rows grow, the "
+          "result is the command's") {
+    Session s;
+    for (const char* method : {"rooms", "caves", "walk", "maze"}) {
+        CAPTURE(method);
+        Json args = classic_call(method);
+        auto ref = s.call("tilemap.generate", args);
+        REQUIRE_MESSAGE(ref.ok, error_text(ref));
+        args["preview"] = true;
+        auto start = s.call("tilemap.generate_start", args);
+        REQUIRE_MESSAGE(start.ok, error_text(start));
+        CHECK(start.result["method"] == method);
+        CHECK(start.result["width"] == 40);
+        CHECK(start.result["cells"] == 40 * 28);
+        const Json job = start.result["job"];
+        double last = 0;
+        int steps = 0, ups = 0, previews = 0;
+        Json result;
+        for (; steps < 100000; ++steps) {
+            auto st = s.call("tilemap.generate_step", Json::object({{"job", job}, {"work", 150}}));
+            REQUIRE_MESSAGE(st.ok, error_text(st));
+            const double p = st.result["progress"].get<double>();
+            CHECK(p >= last);
+            if (p > last) ++ups;
+            last = p;
+            if (st.result["done"] == true) {
+                result = st.result["result"];
+                CHECK(p == 1.0);
+                break;
+            }
+            CHECK(p < 1.0);
+            if (st.result.contains("rows")) {
+                ++previews;
+                REQUIRE(st.result["rows"].size() == 28);
+                CHECK(st.result["rows"][0].get<std::string>().size() == 40);
+            }
+        }
+        REQUIRE(result.is_object());
+        CHECK(last == 1.0);
+        CHECK(ups >= 3);
+        CHECK(previews >= 2);
+        CHECK(result["rows"] == ref.result["rows"]);
+        CHECK(result["rooms"] == ref.result["rooms"]);
+        CHECK(result["doors"] == ref.result["doors"]);
+        CHECK(result["links"] == ref.result["links"]);
+        CHECK(result["deadEnds"] == ref.result["deadEnds"]);
+        CHECK(result["attempt"] == ref.result["attempt"]);
+
+        // without `preview` no step carries rows
+        auto quiet = s.call("tilemap.generate_start", classic_call(method));
+        REQUIRE_MESSAGE(quiet.ok, error_text(quiet));
+        for (int i = 0; i < 100000; ++i) {
+            auto st = s.call("tilemap.generate_step", Json::object({{"job", quiet.result["job"]}, {"work", 150}}));
+            REQUIRE_MESSAGE(st.ok, error_text(st));
+            CHECK_FALSE(st.result.contains("rows"));
+            if (st.result["done"] == true) break;
+        }
+    }
+}
+
+TEST_CASE("tilemap.generate_start with a classic method: cancel ends the job, a refused level shows in the steps, "
+          "maxWork stops it") {
+    Session s;
+    auto start = s.call("tilemap.generate_start", classic_call("rooms"));
+    REQUIRE_MESSAGE(start.ok, error_text(start));
+    auto step = s.call("tilemap.generate_step", Json::object({{"job", start.result["job"]}, {"work", 50}}));
+    REQUIRE_MESSAGE(step.ok, error_text(step));
+    CHECK(step.result["done"] == false);
+    auto cancel = s.call("tilemap.generate_cancel", Json::object({{"job", start.result["job"]}}));
+    REQUIRE_MESSAGE(cancel.ok, error_text(cancel));
+    CHECK(cancel.result["cancelled"] == true);
+    CHECK_FALSE(s.call("tilemap.generate_step", Json::object({{"job", start.result["job"]}, {"work", 50}})).ok);
+
+    // retries are counted in the steps
+    Json retry = classic_call("rooms", "\"maxAttempts\":50");
+    retry["constraints"] = Json::parse(R"({"counts":[{"tile":1,"min":600}]})");
+    auto ref = s.call("tilemap.generate", retry);
+    if (ref.ok) {
+        auto st = s.call("tilemap.generate_start", retry);
+        REQUIRE_MESSAGE(st.ok, error_text(st));
+        double last = 0;
+        int rejectedSeen = 0;
+        for (int i = 0; i < 100000; ++i) {
+            auto r = s.call("tilemap.generate_step", Json::object({{"job", st.result["job"]}, {"work", 400}}));
+            REQUIRE_MESSAGE(r.ok, error_text(r));
+            CHECK(r.result["progress"].get<double>() >= last);
+            last = r.result["progress"].get<double>();
+            rejectedSeen = std::max(rejectedSeen, r.result["rejected"].get<int>());
+            if (r.result["done"] == true) {
+                CHECK(r.result["result"]["rows"] == ref.result["rows"]);
+                break;
+            }
+        }
+        CHECK(rejectedSeen == ref.result["attempt"].get<int>() - 1);
+    }
+
+    // a work cap
+    auto capped = s.call("tilemap.generate", classic_call("caves", "\"maxWork\":100"));
+    REQUIRE_FALSE(capped.ok);
+    CHECK(capped.error["code"] == "budget_exceeded");
+    CHECK_MESSAGE(contains(error_text(capped), "maxWork"), error_text(capped));
+    auto cappedStart = s.call("tilemap.generate_start", classic_call("caves", "\"maxWork\":100"));
+    REQUIRE_MESSAGE(cappedStart.ok, error_text(cappedStart));
+    bool failed = false;
+    for (int i = 0; i < 1000 && !failed; ++i) {
+        auto r = s.call("tilemap.generate_step", Json::object({{"job", cappedStart.result["job"]}, {"work", 30}}));
+        if (!r.ok) {
+            failed = true;
+            CHECK(r.error["code"] == "budget_exceeded");
+        }
+    }
+    CHECK(failed);
+}

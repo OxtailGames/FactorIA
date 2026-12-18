@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.69](chang
 
 ## Unreleased
 
+- `tilemap.generate` has classic methods besides Wave Function Collapse: `method` `"rooms"`, `"caves"`, `"walk"` or `"maze"` makes a level from rules with no sample, from a `legend` of `wall`, `floor`, `corridor` and `door` tiles and the options in the object named like the method. The same `constraints`, `reachability`, seed, `into`, step-by-step form (`tilemap.generate_start` / `generate_step`, with `preview: true` for the rows as they grow) and the script call `tilemap.generate` work with them, and the result adds `method`, `attempt`, `rooms`, `doors`, `links` and `deadEnds` (also on the script handle). A level that breaks a constraint or the reachability check is refused and the next derived seed is tried.
+
 ## 0.70.0
 
 Crowds and motion matching (M115.2-M115.5): a `Crowd` spawns thousands of agents that walk to their goals along flow fields and steer around each other deterministically, drawn in three tiers by distance (skinned live, instanced from baked clip frames, animated impostor cards) within the graphics preset's budgets (`crowd.budget`); far Animators can rebuild their pose at a lower rate; `Animator.rootMotion` lets a 3D clip move its entity through the character controller, a dynamic body or the Transform; `anim3d.motion_db` builds a motion database from clips and reports the holes, and `MotionMatcher` picks and blends the clip frames that fit the wanted velocity and facing, with foot lock and a debug view in the editor.

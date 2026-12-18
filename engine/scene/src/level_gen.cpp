@@ -21,7 +21,8 @@ const char* const kMethodNames[] = {"rooms", "caves", "walk", "maze"};
 
 Error bad_field(const char* method, const char* field, const std::string& value, const std::string& rule,
                 const std::string& hint) {
-    return Error{std::string("level generator '") + method + "': " + field + " is " + value + " but must be " + rule, hint};
+    return Error{std::string("level generator '") + method + "': " + field + " is " + value + " but must be " + rule,
+                 hint};
 }
 
 std::string num(double v) {
@@ -63,16 +64,20 @@ const char* cave_connect_name(CaveConnect c) { return c == CaveConnect::Join ? "
 Result<CaveConnect> parse_cave_connect(const std::string& name) {
     if (name == "join") return CaveConnect::Join;
     if (name == "largest") return CaveConnect::Largest;
-    return Error{"unknown caves connect mode '" + name + "'" + did_you_mean(name, std::vector<std::string>{"join", "largest"}),
+    return Error{"unknown caves connect mode '" + name + "'" +
+                     did_you_mean(name, std::vector<std::string>{"join", "largest"}),
                  "'join' carves tunnels so every region is reachable, 'largest' keeps only the largest region."};
 }
 
-const char* maze_algorithm_name(MazeAlgorithm a) { return a == MazeAlgorithm::Backtracker ? "backtracker" : "growingTree"; }
+const char* maze_algorithm_name(MazeAlgorithm a) {
+    return a == MazeAlgorithm::Backtracker ? "backtracker" : "growingTree";
+}
 
 Result<MazeAlgorithm> parse_maze_algorithm(const std::string& name) {
     if (name == "backtracker") return MazeAlgorithm::Backtracker;
     if (name == "growingTree") return MazeAlgorithm::GrowingTree;
-    return Error{"unknown maze algorithm '" + name + "'" + did_you_mean(name, std::vector<std::string>{"backtracker", "growingTree"}),
+    return Error{"unknown maze algorithm '" + name + "'" +
+                     did_you_mean(name, std::vector<std::string>{"backtracker", "growingTree"}),
                  "'backtracker' makes long winding corridors, 'growingTree' shorter and branchier ones."};
 }
 
@@ -80,45 +85,59 @@ Result<void> validate_level_options(const LevelOptions& o, int width, int height
     const char* m = level_method_name(o.method);
     if (width < kMinLevelSide || width > kMaxLevelSide)
         return bad_field(m, "width", std::to_string(width),
-                         std::to_string(kMinLevelSide) + " to " + std::to_string(kMaxLevelSide), "Use a size inside that range.");
+                         std::to_string(kMinLevelSide) + " to " + std::to_string(kMaxLevelSide),
+                         "Use a size inside that range.");
     if (height < kMinLevelSide || height > kMaxLevelSide)
         return bad_field(m, "height", std::to_string(height),
-                         std::to_string(kMinLevelSide) + " to " + std::to_string(kMaxLevelSide), "Use a size inside that range.");
+                         std::to_string(kMinLevelSide) + " to " + std::to_string(kMaxLevelSide),
+                         "Use a size inside that range.");
     if (std::uint64_t(width) * std::uint64_t(height) > kMaxLevelCells)
-        return Error{"level generator '" + std::string(m) + "': " + std::to_string(width) + " x " + std::to_string(height) +
-                         " cells is more than the limit of " + std::to_string(kMaxLevelCells),
+        return Error{"level generator '" + std::string(m) + "': " + std::to_string(width) + " x " +
+                         std::to_string(height) + " cells is more than the limit of " + std::to_string(kMaxLevelCells),
                      "Use a smaller level (at most 2048 x 2048 cells)."};
     Result<void> r;
     switch (o.method) {
         case LevelMethod::Rooms: {
             const RoomsOptions& a = o.rooms;
-            if (!(r = check_int(m, "minRoomSize", a.minRoomSize, 2, 64, "Rooms need at least 2 cells per side.")).ok()) return r;
+            if (!(r = check_int(m, "minRoomSize", a.minRoomSize, 2, 64, "Rooms need at least 2 cells per side.")).ok())
+                return r;
             if (a.maxRoomSize < a.minRoomSize || a.maxRoomSize > 128)
                 return bad_field(m, "maxRoomSize", std::to_string(a.maxRoomSize),
                                  std::to_string(a.minRoomSize) + " to 128 (not below minRoomSize)",
                                  "Raise maxRoomSize or lower minRoomSize.");
-            if (!(r = check_int(m, "padding", a.padding, 1, 8, "Padding is the wall kept around a room inside its partition.")).ok())
+            if (!(r = check_int(m, "padding", a.padding, 1, 8,
+                                "Padding is the wall kept around a room inside its partition."))
+                     .ok())
                 return r;
-            if (!(r = check_int(m, "corridorWidth", a.corridorWidth, 1, 3, "Corridors are 1 to 3 cells wide.")).ok()) return r;
-            if (!(r = check_frac(m, "loops", a.loops, 0.0, 1.0, "0 gives a tree of rooms, 1 adds as many extra links as the partition offers."))
+            if (!(r = check_int(m, "corridorWidth", a.corridorWidth, 1, 3, "Corridors are 1 to 3 cells wide.")).ok())
+                return r;
+            if (!(r = check_frac(m, "loops", a.loops, 0.0, 1.0,
+                                 "0 gives a tree of rooms, 1 tries to add an extra link in every partition."))
                      .ok())
                 return r;
             int need = a.minRoomSize + 2 * a.padding;
             if (width - 2 < need || height - 2 < need)
                 return Error{"level generator 'rooms': a " + std::to_string(width) + " x " + std::to_string(height) +
-                                 " level cannot hold a room of minRoomSize " + std::to_string(a.minRoomSize) + " with padding " +
-                                 std::to_string(a.padding) + " (the inside needs " + std::to_string(need) + " cells per side)",
+                                 " level cannot hold a room of minRoomSize " + std::to_string(a.minRoomSize) +
+                                 " with padding " + std::to_string(a.padding) + " (the inside needs " +
+                                 std::to_string(need) + " cells per side)",
                              "Make the level bigger or lower minRoomSize or padding."};
             break;
         }
         case LevelMethod::Caves: {
             const CavesOptions& a = o.caves;
-            if (!(r = check_frac(m, "fill", a.fill, 0.0, 1.0, "Fill is the fraction of the inside that starts as wall (about 0.45).")).ok())
+            if (!(r = check_frac(m, "fill", a.fill, 0.0, 1.0,
+                                 "Fill is the fraction of the inside that starts as wall (about 0.45)."))
+                     .ok())
                 return r;
             if (!(r = check_int(m, "steps", a.steps, 0, 20, "Steps are smoothing passes (about 4).")).ok()) return r;
-            if (!(r = check_int(m, "birth", a.birth, 0, 8, "A floor cell becomes wall with this many wall neighbours out of 8.")).ok())
+            if (!(r = check_int(m, "birth", a.birth, 0, 8,
+                                "A floor cell becomes wall with this many wall neighbours out of 8."))
+                     .ok())
                 return r;
-            if (!(r = check_int(m, "survive", a.survive, 0, 8, "A wall cell stays wall with this many wall neighbours out of 8.")).ok())
+            if (!(r = check_int(m, "survive", a.survive, 0, 8,
+                                "A wall cell stays wall with this many wall neighbours out of 8."))
+                     .ok())
                 return r;
             if (a.minRegion < 0 || std::uint64_t(a.minRegion) > std::uint64_t(width) * std::uint64_t(height))
                 return bad_field(m, "minRegion", std::to_string(a.minRegion), "0 to the number of cells",
@@ -127,32 +146,46 @@ Result<void> validate_level_options(const LevelOptions& o, int width, int height
         }
         case LevelMethod::Walk: {
             const WalkOptions& a = o.walk;
-            if (!(r = check_int(m, "walkers", a.walkers, 1, 64, "Several walkers make rounder caves, one makes a tunnel.")).ok()) return r;
-            if (!(r = check_frac(m, "coverage", a.coverage, 0.01, 0.9, "Coverage is the fraction of the inside that ends as floor.")).ok())
+            if (!(r = check_int(m, "walkers", a.walkers, 1, 64,
+                                "Several walkers make rounder caves, one makes a tunnel."))
+                     .ok())
                 return r;
-            if (!(r = check_frac(m, "turnChance", a.turnChance, 0.0, 1.0, "Chance per step that a walker turns.")).ok()) return r;
+            if (!(r = check_frac(m, "coverage", a.coverage, 0.01, 0.9,
+                                 "Coverage is the fraction of the inside that ends as floor."))
+                     .ok())
+                return r;
+            if (!(r = check_frac(m, "turnChance", a.turnChance, 0.0, 1.0, "Chance per step that a walker turns.")).ok())
+                return r;
             if (a.maxSteps < 0)
-                return bad_field(m, "maxSteps", std::to_string(a.maxSteps), "0 (automatic) or more", "Use 0 for the default.");
-            if (!(r = check_frac(m, "roomChance", a.roomChance, 0.0, 1.0, "Chance per step to drop a room (0 = none; try 0.01).")).ok())
+                return bad_field(m, "maxSteps", std::to_string(a.maxSteps), "0 (automatic) or more",
+                                 "Use 0 for the default.");
+            if (!(r = check_frac(m, "roomChance", a.roomChance, 0.0, 1.0,
+                                 "Chance per step to drop a room (0 = none; try 0.01)."))
+                     .ok())
                 return r;
-            if (!(r = check_int(m, "roomMin", a.roomMin, 2, 15, "Dropped rooms are 2 to 15 cells per side.")).ok()) return r;
+            if (!(r = check_int(m, "roomMin", a.roomMin, 2, 15, "Dropped rooms are 2 to 15 cells per side.")).ok())
+                return r;
             if (a.roomMax < a.roomMin || a.roomMax > 15)
-                return bad_field(m, "roomMax", std::to_string(a.roomMax), std::to_string(a.roomMin) + " to 15 (not below roomMin)",
+                return bad_field(m, "roomMax", std::to_string(a.roomMax),
+                                 std::to_string(a.roomMin) + " to 15 (not below roomMin)",
                                  "Raise roomMax or lower roomMin.");
             break;
         }
         case LevelMethod::Maze: {
             const MazeOptions& a = o.maze;
-            if (!(r = check_int(m, "corridorWidth", a.corridorWidth, 1, 3, "Corridors are 1 to 3 cells wide.")).ok()) return r;
+            if (!(r = check_int(m, "corridorWidth", a.corridorWidth, 1, 3, "Corridors are 1 to 3 cells wide.")).ok())
+                return r;
             if (!(r = check_int(m, "wallWidth", a.wallWidth, 1, 3, "Walls are 1 to 3 cells thick.")).ok()) return r;
-            if (!(r = check_frac(m, "braid", a.braid, 0.0, 1.0, "0 keeps a perfect maze, 1 opens every dead end.")).ok()) return r;
+            if (!(r = check_frac(m, "braid", a.braid, 0.0, 1.0, "0 keeps a perfect maze, 1 opens every dead end."))
+                     .ok())
+                return r;
             int s = a.corridorWidth + a.wallWidth;
             int cols = (width - a.wallWidth) / s, rows = (height - a.wallWidth) / s;
             if (cols < 2 || rows < 2)
                 return Error{"level generator 'maze': a " + std::to_string(width) + " x " + std::to_string(height) +
                                  " level holds only " + std::to_string(cols) + " x " + std::to_string(rows) +
-                                 " maze cells with corridorWidth " + std::to_string(a.corridorWidth) + " and wallWidth " +
-                                 std::to_string(a.wallWidth) + " (it needs at least 2 x 2)",
+                                 " maze cells with corridorWidth " + std::to_string(a.corridorWidth) +
+                                 " and wallWidth " + std::to_string(a.wallWidth) + " (it needs at least 2 x 2)",
                              "Make the level bigger or the corridors and walls thinner."};
             break;
         }
@@ -225,6 +258,7 @@ struct LevelGenerator::Impl {
     // maze
     int cols = 0, rows = 0, cw = 1, ww = 1;
     std::vector<std::uint8_t> open, vis;
+    std::size_t visitedCount = 0;  // lattice cells visited so far (the progress of phase 0)
     std::vector<int> list;
 
     Impl(const LevelOptions& o, int w, int h, std::uint64_t seed) : opt(o), W(w), H(h), rng(seed) {
@@ -235,7 +269,9 @@ struct LevelGenerator::Impl {
 
     std::size_t idx(int x, int y) const { return std::size_t(y) * std::size_t(W) + std::size_t(x); }
     LevelCell& cell(int x, int y) { return lay.cells[idx(x, y)]; }
-    bool walkable(int x, int y) const { return x >= 0 && y >= 0 && x < W && y < H && is_walkable(lay.cells[idx(x, y)]); }
+    bool walkable(int x, int y) const {
+        return x >= 0 && y >= 0 && x < W && y < H && is_walkable(lay.cells[idx(x, y)]);
+    }
 
     void enter(int p) {
         phase = p;
@@ -268,7 +304,8 @@ struct LevelGenerator::Impl {
         int y = int(cursor);
         for (int x = 0; x < W; ++x) {
             if (!walkable(x, y)) continue;
-            int n = int(walkable(x + 1, y)) + int(walkable(x - 1, y)) + int(walkable(x, y + 1)) + int(walkable(x, y - 1));
+            int n =
+                int(walkable(x + 1, y)) + int(walkable(x - 1, y)) + int(walkable(x, y + 1)) + int(walkable(x, y - 1));
             if (n == 1) lay.deadEnds.push_back({x, y});
         }
         ++cursor;
@@ -372,8 +409,10 @@ struct LevelGenerator::Impl {
                     leaves.push_back(ni);
                 } else {
                     bool vertical;
-                    if (canV && canH) vertical = n.w * 4 >= n.h * 5 ? true : (n.h * 4 >= n.w * 5 ? false : rng.range_int(0, 1) == 0);
-                    else vertical = canV;
+                    if (canV && canH)
+                        vertical = n.w * 4 >= n.h * 5 ? true : (n.h * 4 >= n.w * 5 ? false : rng.range_int(0, 1) == 0);
+                    else
+                        vertical = canV;
                     Node l = n, r = n;
                     if (vertical) {
                         int cut = rng.range_int(minLeaf, n.w - minLeaf);
@@ -475,7 +514,8 @@ struct LevelGenerator::Impl {
             case 0: {  // noise, one row per unit
                 int y = int(cursor) + 1;
                 int fm = milli(o.fill);
-                for (int x = 1; x < W - 1; ++x) cell(x, y) = rng.range_int(0, 999) < fm ? LevelCell::Wall : LevelCell::Floor;
+                for (int x = 1; x < W - 1; ++x)
+                    cell(x, y) = rng.range_int(0, 999) < fm ? LevelCell::Wall : LevelCell::Floor;
                 ++cursor;
                 set_frac(cursor, std::size_t(H - 2));
                 if (int(cursor) >= H - 2) {
@@ -688,7 +728,8 @@ struct LevelGenerator::Impl {
 
     void carve_walk_room(int cx, int cy) {
         const WalkOptions& o = opt.walk;
-        int rw = std::min(rng.range_int(o.roomMin, o.roomMax), W - 2), rh = std::min(rng.range_int(o.roomMin, o.roomMax), H - 2);
+        int rw = std::min(rng.range_int(o.roomMin, o.roomMax), W - 2),
+            rh = std::min(rng.range_int(o.roomMin, o.roomMax), H - 2);
         int rx = std::clamp(cx - rw / 2, 1, W - 1 - rw), ry = std::clamp(cy - rh / 2, 1, H - 1 - rh);
         int id = int(lay.rooms.size());
         lay.rooms.push_back({id, rx, ry, rw, rh, rw * rh});
@@ -765,6 +806,7 @@ struct LevelGenerator::Impl {
     }
     void visit(int c) {
         vis[std::size_t(c)] = 1;
+        ++visitedCount;
         carve_rect(ww + (c % cols) * (cw + ww), ww + (c / cols) * (cw + ww), cw, cw);
     }
     void open_passage(int c, int d) {
@@ -774,8 +816,10 @@ struct LevelGenerator::Impl {
         int s = cw + ww;
         int lo = d == 1 || d == 2 ? c : nc;  // the cell to the left of / above the passage
         int x0 = ww + (lo % cols) * s, y0 = ww + (lo / cols) * s;
-        if (d % 2 == 1) carve_rect(x0 + cw, y0, ww, cw);
-        else carve_rect(x0, y0 + cw, cw, ww);
+        if (d % 2 == 1)
+            carve_rect(x0 + cw, y0, ww, cw);
+        else
+            carve_rect(x0, y0 + cw, cw, ww);
     }
     bool has_neighbour(int c, int d) const {
         int x = c % cols + kDx[d], y = c / cols + kDy[d];
@@ -812,9 +856,7 @@ struct LevelGenerator::Impl {
                     list.push_back(nc);
                     cost += cw * cw + cw * ww;
                 }
-                std::size_t seenCells = 0;
-                for (std::uint8_t v : vis) seenCells += v;
-                set_frac(seenCells, vis.size());
+                set_frac(visitedCount, vis.size());
                 if (list.empty()) enter(milli(o.braid) > 0 ? 1 : 2);
                 return std::max(cost, 1);
             }
