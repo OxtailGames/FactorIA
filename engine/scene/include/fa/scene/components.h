@@ -639,6 +639,23 @@ struct Parallax {
     Vec2 offset{0, 0};        // runtime: the shift applied to the drawing this frame (written by the renderer)
 };
 
+// An opening of a level piece (a door, a gap, a corridor end) that level.assemble joins to the opening of another piece. Put it on a
+// CHILD entity of the piece prefab's root: the entity's Transform is the opening's position and `facing` points out of the piece.
+struct Connector {
+    std::string type = "door";  // two connectors join only when their types match (or the rules call them compatible)
+    float size = 1.0f;     // opening width in world units (> 0); joined connectors need equal sizes within a tolerance
+    Vec3 facing{1, 0, 0};  // outward direction in the entity's local space (2D uses x, y); opposite world facings join
+};
+
+// Marks the root of a level piece prefab and gives the box level.assemble rejects overlaps with (fa/scene/level_piece.h).
+struct LevelPiece {
+    Vec3 boundsMin{0, 0, 0};  // local box corner, used when autoBounds is false
+    Vec3 boundsMax{0, 0, 0};  // local box corner, used when autoBounds is false
+    bool autoBounds = true;   // true: measured from the piece's sprites, shapes, tilemaps and meshes
+    Json tags =
+        Json::array();  // free labels of the piece ("start", "boss"), strings; level.assemble rules can select by them
+};
+
 // Render interpolation of one entity (fa/scene/interpolation.h): whether it is DRAWN at the pose between the last two fixed steps
 // (smooth on a display faster than the simulation) instead of the pose the last step left. Inherit follows factoria.json
 // render.interpolation. Only the drawing changes: Transform, physics and scripts always see the real pose.
