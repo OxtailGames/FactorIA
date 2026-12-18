@@ -368,15 +368,6 @@ CrowdCounts CrowdRenderer::gather(const View& v, std::vector<MeshItem>& meshes, 
             // The entity has a MeshRenderer, but its item is not in this camera's list (Camera.hideTags / showTags, the scope, a mesh that is still
             // loading): this camera does not draw the Crowd, which is nothing to warn about, and its agents are not "dropped".
             if (world.get<MeshRenderer>(crowd)) {
-                if (!v.cameraDraws || v.cameraDraws(crowd)) {
-                    // This camera would draw the entity, yet its MeshRenderer gave no item: not the camera's filter, so no camera draws the agents.
-                    warn_once(std::format("noitem|{}", crowd.bits()),
-                              std::format("Crowd on '{}': its MeshRenderer gives nothing to draw the agents with, so "
-                                          "they are not drawn. Hint: check MeshRenderer.mesh (the same model as "
-                                          "Crowd.model) and that the entity is enabled.",
-                                          id));
-                    return nullptr;
-                }
                 s.hidden = true;
                 return nullptr;
             }

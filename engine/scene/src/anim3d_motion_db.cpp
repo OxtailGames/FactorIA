@@ -544,7 +544,9 @@ Result<MotionDb> motion_db_from_json(const Json& json, std::string_view file) {
             return bad(file, at + "/duration", "`duration` must be a number of seconds", "Example: 1.2.");
         clip.duration = float(dur);
         if (c.contains("loop")) {
-            if (!c["loop"].is_boolean()) return bad(file, at + "/loop", "`loop` must be true or false", "");
+            if (!c["loop"].is_boolean())
+                return bad(file, at + "/loop", "`loop` must be true or false",
+                           "Build the database again with anim3d.motion_db.");
             clip.loop = c["loop"].get<bool>();
         }
         db.clips.push_back(std::move(clip));

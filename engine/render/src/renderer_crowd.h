@@ -14,7 +14,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -83,9 +82,6 @@ public:
         std::uint64_t serial = 0;      // Renderer::Impl::frameSerial
         std::int64_t maxAgents = 0;    // QualityLimits::maxCrowdAgents: the nearest ones stay (0 or less = no limit)
         std::uint64_t bakeTexels = 0;  // QualityLimits::bakedAnimationTexels (0 = no limit)
-        // True when this camera would draw the entity (its tag filter and scope): a Crowd entity it does not draw is quiet, one it draws whose
-        // MeshRenderer gives no item warns once. Null = every entity (tests).
-        std::function<bool(Entity)> cameraDraws;
         const std::vector<InjectedCrowd>* injected = nullptr;         // tests: crowds made by hand ...
         const std::vector<CrowdInstance>* injectedRecords = nullptr;  // ... and their agents
     };

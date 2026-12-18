@@ -129,7 +129,7 @@ The `MeshRenderer` of the `Crowd` entity says how the agents look (mesh, materia
 `Crowd.model`; the entity itself is not drawn, nor are its shadows. A `Crowd` without a `MeshRenderer`, one whose model cannot be read or has no skin,
 or whose `Crowd.clips` name a clip the model does not have, draws no agents and the log says why once (with the clips the model has); the agents
 count as dropped. The `MeshRenderer.tint` of the Crowd entity is multiplied by each agent's `tint` for the Full and Baked agents. A card of the far tier is tinted like the other tiers: the impostor shader multiplies the atlas colour by the agent's tint (the Crowd entity's `MeshRenderer.tint` times the agent's `tint`).
-A camera whose `hideTags`, `showTags` or scope leave the Crowd entity out neither warns nor counts `crowdDropped`. A `MeshRenderer` whose `mesh` is empty gives the agents nothing to draw with: the log says so once and the agents count as dropped. A Crowd that is removed frees its skeleton and its baked clips.
+A camera whose `hideTags`, `showTags` or scope leave the Crowd entity out neither warns nor counts `crowdDropped`. An empty `MeshRenderer.mesh` draws the engine's cube and warns through the mismatch with `Crowd.model`. A Crowd that is removed frees its skeleton and its baked clips.
 
 Two caps keep a frame bounded: `QualityLimits.maxCrowdAgents` is the most agents a camera frame draws, the nearest to the camera stay and the
 rest are `crowdDropped` (the same agents every frame for the same positions), and `QualityLimits.bakedAnimationTexels` is the total of texels of the

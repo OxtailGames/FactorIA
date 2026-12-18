@@ -2055,9 +2055,6 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             cv.maxAgents = quality.maxCrowdAgents;
             cv.bakeTexels = std::uint64_t(std::max(quality.bakedAnimationTexels, 0));
         }
-        cv.cameraDraws = [&world, &fr](Entity e) {
-            return (fr.mask.empty() || fr.mask.draws(world, e)) && entity_active_in_scope(world, fr.scopeRoot, e);
-        };
         cv.injected = &bakedBindings;
         cv.injectedRecords = &bakedRecords;
         crowdLast = crowdRenderer.gather(cv, meshes, meshBlended);
