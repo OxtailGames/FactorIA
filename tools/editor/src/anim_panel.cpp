@@ -82,7 +82,9 @@ void Editor::draw_animation_panel() {
         return;
     }
     AnimUi& u = anim_;
-    if (draw_animation_mode_row()) {  // the 3D bone clips (anim3d_panel.cpp)
+    const bool mode3d = draw_animation_mode_row();
+    draw_motion_debug_section(mode3d);  // motion_debug.cpp: the selected entity's MotionMatcher, when it has one
+    if (mode3d) {                       // the 3D bone clips (anim3d_panel.cpp)
         draw_animation_panel_3d();
         ImGui::End();
         return;

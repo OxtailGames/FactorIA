@@ -108,6 +108,18 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
 // Checks the clip against a rig: every bone a track names must exist (did you mean), contacts must name bones too.
 std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig);
 
+// What the clip's root bone travels over its whole length (Animator.rootMotion plays it into the entity): the translation track of the
+// bone `root` (every rig.bake rig), else `hips`, else `pelvis`, from the start to the end of the clip, in the bone's parent frame (model
+// units, which is meters for a rig.bake rig). `found` is false when the clip has no such track (an in-place clip).
+struct Anim3DRootMotion {
+    bool found = false;
+    std::string bone;
+    Vec3 displacement{0, 0, 0};  // the root at `duration` minus the root at 0
+    float groundSpeed =
+        0.0f;  // the length of the x, z part of `displacement` over `duration`: the mean speed on the ground
+};
+Anim3DRootMotion anim3d_root_motion(const Anim3DClip& clip);
+
 // Keys of a track at `t` is the value (a Weights track: one number, in [0]); the helper the editor-free tools use to read a key by time.
 std::array<float, 4> sample_anim3d_track(const Anim3DTrack& track, bool quat, float time);
 

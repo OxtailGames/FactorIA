@@ -2,6 +2,9 @@
 
 Part of [Animation](../ANIMATION.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 
+Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks) and
+[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching).
+
 ## 3D bone clips
 
 A skinned model made by `rig.bake` ([RIGGING.md](../RIGGING.md)) is animated with the same `*.anim.json` files, whose `format` is
@@ -81,6 +84,9 @@ modification time). The pose is the same on every platform: sampling uses `+ - *
 bones. A 3D clip is made, edited and previewed with the commands below, and the editor's Animation panel edits it too: its dopesheet,
 the rotation gizmo and the IK handles in a 3D viewport of the posed model are these commands (see [EDITOR.md](../EDITOR.md), "Animation panel", "3D bone clips").
 
+A clip can also move the entity it plays on (**root motion**), and a database of clips can drive a character from a wanted velocity (the
+**motion database** and **motion matching**): both are on [ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md).
+
 ### Many characters of one model
 
 Skinned entities that show the same model (the same mesh file and LOD level, material, `materialParams`, `materialColors` and
@@ -94,6 +100,58 @@ whose skins have different joint counts. Each LOD level (and each cross-fade) is
 frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels (fewer rows on a GPU with a smaller texture limit,
 128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
 log warns once, each character whole, never half of its skins.
+
+#### Baked clips for a crowd
+
+A character that plays one clip does not need its pose built every step: `bake_clip` (`fa/scene/anim_bake.h`) samples the clip of a model once, 30
+times a second (`kBakeDefaultFps`; a looping clip does not repeat its first pose at its end), into the same joint palettes the live characters
+use, and the agents that play it index a frame. The result depends only on the model, the clip and the rate (no clock, no random), is cached by
+(model, clip, rate, loop) and refuses what is too large before it allocates: more than 4096 frames, or more texels than
+`QualityLimits.bakedAnimationTexels` (4 MB of texels on Low, 16 MB on Medium, 32 MB on High and 64 MB on Ultra and Custom, 16 bytes a texel). `QualityLimits.bakedAnimationTexels` counts the baked clips' palettes only, not the live copy the renderer keeps of each frame an agent shows (about 128 bytes per joint, kept 8 frames after the last draw).
+The agents of a `Crowd` are drawn by the renderer from the list `collect_crowd_instances` makes of the crowd's runtime state (position, yaw, clip, phase, tint, tier),
+in the tier the simulation gave each one:
+
+- **Baked** (`CrowdInstance::tier` 1): drawn from those frames. The renderer groups the agents by crowd and clip and makes one instanced draw of each
+  group, with the palette of the frame each agent shows and the one before it (the motion vectors follow the clip). A frame is uploaded once per
+  camera however many agents show it, so a thousand agents on a 60-frame clip upload 60 palettes, not a thousand. The baked frames stay in
+  memory between frames and are freed after 8 frames in which no agent used them.
+- **Full** (tier 0): skinned live, by the clip's own keys at the agent's time (no 30 samples a second step), in the same instanced draw as the
+  baked ones. A pose is built once for every agent that stands at the same time of the same clip. At most 256 Full agents in view of a camera are
+  built each frame (the nearest ones); an agent past that, or outside the view, is drawn baked. A model with no skeleton clip to play (a `Crowd.clips`
+  entry that is a `.anim.json` file is played live too) is drawn baked.
+- **Impostor** (tier 2): a card of the animated impostor atlas `Crowd.impostor` (`model.bake_impostor` with a `clip`), showing the frame
+  `floor(phase * frames)` of the atlas (a card never blends two frames, so the agents of a crowd do not shimmer). The atlas holds one clip: every
+  far agent shows that clip's frames, whichever clip it plays near. With no `Crowd.impostor`, or one that cannot be read (the log says why, once), the
+  far agents are drawn baked.
+- **Culled** (tier 3) never reaches the renderer.
+
+The `MeshRenderer` of the `Crowd` entity says how the agents look (mesh, material, `color`, flags): put the same model in `MeshRenderer.mesh` as in
+`Crowd.model`; the entity itself is not drawn, nor are its shadows. A `Crowd` without a `MeshRenderer`, one whose model cannot be read or has no skin,
+or whose `Crowd.clips` name a clip the model does not have, draws no agents and the log says why once (with the clips the model has); the agents
+count as dropped. The `MeshRenderer.tint` of the Crowd entity is multiplied by each agent's `tint` for the Full and Baked agents. A card of the far tier is tinted like the other tiers: the impostor shader multiplies the atlas colour by the agent's tint (the Crowd entity's `MeshRenderer.tint` times the agent's `tint`).
+A camera whose `hideTags`, `showTags` or scope leave the Crowd entity out neither warns nor counts `crowdDropped`. An empty `MeshRenderer.mesh` draws the engine's cube and warns through the mismatch with `Crowd.model`. A Crowd that is removed frees its skeleton and its baked clips.
+
+Two caps keep a frame bounded: `QualityLimits.maxCrowdAgents` is the most agents a camera frame draws, the nearest to the camera stay and the
+rest are `crowdDropped` (the same agents every frame for the same positions), and `QualityLimits.bakedAnimationTexels` is the total of texels of the
+baked clips of all the crowds, checked before a clip is baked (one that would pass it is refused, and its `Crowd` draws no agents). `renderStats` counts `crowdFull`, `crowdBaked`, `crowdImpostors` and `crowdDropped` (agents of the main camera before frustum
+culling) and `crowdDrawCalls` (draw calls of the batches whose first agent is a crowd's; a batch that mixes crowd and other characters counts
+whole or not at all). Card agents are also in `impostors`, the others in `meshes`.
+
+A drawn agent is not an entity: it has no `Animator`, it is not traced by hardware ray tracing (the RT scene leaves every Crowd agent out and warns
+once; `RtSceneStats::skippedBaked` counts them), and its motion vectors follow its animation and, when the simulation fills the runtime lists `prevPosition` and
+`prevFacing` (the position and facing of the step before), its movement as well; without them an agent's motion vector holds only its animation.
+The cards of the far tier have no motion vectors. `crowd.budget` says what a
+scene's crowds cost on each preset (agents per tier, baked texels, draw calls and palette texels a frame) and what to change.
+
+#### Animators far from the camera
+
+`Animator.rateByDistance` (default off, so nothing changes) lets an Animator rebuild its pose less often when the camera cannot tell: up to
+`QualityLimits.animationFullRateDistance` metres from the camera every step, up to `animationBakedDistance` every 2nd step, beyond it every 4th
+(Low 12 / 30 m, Medium 25 / 60 m, High 45 / 100 m; Ultra and Custom 100000 m, which is never), and never while the character is outside the view
+cone of the first rendering camera (3 m margin; the first pose is always built). Time, events, the state machine and cross-fades run every
+step whatever the rate, so a script sees the same clock, `trigger`s and state with and without the saving; only the palettes (the picture)
+are built less often. Only a perspective camera measures a distance: with an orthographic one every Animator keeps the full rate. The rate is
+presentation state: a replay hash does not include it. The cone is the one of the first rendering camera, with the aspect of its viewport rectangle of the game target (a viewport counted in design pixels, or an unknown target, keeps a cone that covers any aspect up to 4:1). Only that camera decides: a shadow cast by a character outside its view, a reflection, a second camera (a minimap, a mirror) and game code that reads the bones or the palette see the pose of the last rebuild, which can be older; a character outside the view is not rebuilt at all. Leave `rateByDistance` off for a character those must see exact.
 
 ### Commands for 3D clips
 
@@ -116,7 +174,8 @@ log warns once, each character whole, never half of its skins.
 | `anim3d.mirror_pose {path, rig, time?, from?, to?, interp?}` | Keys the pose at `time` mirrored left/right at `to` (default the same time): `from` is `swap` (the default: both sides trade places), `left` (the left pose is copied onto the right) or `right` (the other way). Bones are paired by their `_l` / `_r` names; bones on the mid plane are mirrored in place. |
 | `anim3d.pose {path, rig?, pose, at, side?, amount?}` / `anim3d.poses {rig}` | Keys a named pose at `at` (see "Named poses"); `anim3d.poses` lists the poses and which of them the rig can be given. |
 | `ik3d.key {path, rig, time?, solver, interp?, groundHeight?}` | Runs one IK solver (a `two_bone` with a pole, or a `look_at`, the objects of `ik3d.solve`) on the clip's pose at `time` and keys the bones it moved. |
-| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.motion_db {clips, rig, out?, mirror?, tags?, fps?, overwrite?}` / `anim3d.motion_db_info {path?}` | Builds the motion database of a set of clips and lists its holes with the `anim3d.generate` call that fills each; the info command lists the databases, or one's clips and whether any changed since. See "Motion database" in ANIMATION_3D_MOTION.md. |
 | `ik3d.check {rig, solvers}` | Checks `IK3D.solvers` against a rig: every problem with its JSON pointer, what is wrong and how to fix it. |
 | `ik3d.solve {rig, solver, clip?, time?, groundHeight?}` | Runs one solver offline on the rig's rest pose or a clip's pose at `time` and tells where the bones end up. |
 
@@ -197,7 +256,8 @@ blended shape too. What keeps the base shape:
 
 - A part drawn with a custom material of mode `"full"` (its own vertex stage has no morph variant). The log says so once per run,
   naming the mesh and the material.
-- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it.
+- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it. With `clip` (a clip of the model or a `*.anim.json`) and `frames` it bakes the clip's moments instead, and the card
+  plays them (docs/BIG_WORLDS_LOD.md, "Animated impostors"). `loop` of `model.bake_impostor` needs `clip`, like `frames`. A clip that moves the root makes the atlas sphere as long as the walk and lowers the resolution of each frame: bake the clip in place.
 
 A lightmapped mesh that blends is lit like a dynamic one while some weight is not 0: its baked light would not follow the new shape.
 

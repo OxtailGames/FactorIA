@@ -37,9 +37,11 @@
 #include "portal_graph.h"
 #include "renderer_env.h"
 #include "renderer_lod.h"
+#include "baked_animation.h"
 #include "renderer_foliage.h"
 #include "renderer_clip.h"
 #include "renderer_impostor.h"
+#include "renderer_crowd.h"
 #include "renderer_shells.h"
 #include "renderer_terrain.h"
 #include "renderer_water.h"
@@ -208,11 +210,18 @@ struct Renderer::Impl {
         double seconds = 0.0;
         float scale = 1.0f;
     } oceanFftPlan;
-    FoliageRenderer foliage;  // the Foliage components: instances file, chunks and items (renderer_foliage.h)
-    GradientRamps ramps;      // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
-    double fxClock = -1.0;    // Renderer::set_fx_clock
-    float textScale = 1.0f;   // Renderer::set_text_scale
-    float uiScale = 1.0f;     // Renderer::set_ui_scale
+    // Crowd agents (renderer_crowd.h, baked_animation.h, M115.2): the proxy Animators of the baked frames the last frames drew (they live across
+    // frames), and, for the tests, crowds and agents made by hand (RendererTestAccess::submit_baked) that are drawn next to the world's Crowds.
+    BakedFrames bakedFrames;
+    std::vector<InjectedCrowd> bakedBindings;
+    std::vector<CrowdInstance> bakedRecords;
+    CrowdCounts crowdLast;        // what the last gather of a camera handed to the frame (renderer_crowd.h)
+    CrowdRenderer crowdRenderer;  // the Crowd components: agents per tier, skeletons, clips and live poses
+    FoliageRenderer foliage;      // the Foliage components: instances file, chunks and items (renderer_foliage.h)
+    GradientRamps ramps;     // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
+    double fxClock = -1.0;   // Renderer::set_fx_clock
+    float textScale = 1.0f;  // Renderer::set_text_scale
+    float uiScale = 1.0f;    // Renderer::set_ui_scale
 
     // The game target (make_target): gameTarget.colorAtt / resolveAtt / depthAtt are what the passes draw into, gameTarget.texView what
     // bloom, the colour filter and present() sample; gameTarget.resolveColorAtt (MSAA) is the resolved image as a colour

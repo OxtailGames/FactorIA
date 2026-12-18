@@ -705,6 +705,20 @@ public:
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
     // call an AI would make, and its undo is an entry of the editor's stack (`{"$clip3d": {path, clip}}`: the arguments of anim3d.restore).
     bool draw_animation_mode_row();  // the 2D | 3D switch; true when the 3D mode is on
+    // The "Motion matching" section of the Animation panel and the two paths of the viewport (motion_debug.cpp): what anim3d.motion_debug says about the
+    // selected entity's MotionMatcher, read once per frame. `collapsedInEdit`: the section starts closed while the game is stopped (the 3D clip editor needs the room).
+    void draw_motion_debug_section(bool collapsedInEdit);
+    void draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
+                                   const std::function<ImVec2(Vec3)>& project_world);
+    bool refresh_motion_debug(
+        Entity sel);               // false when `sel` has no MotionMatcher; else motionDebug_ is this frame's answer
+    bool showMotionDebug_ = true;  // the viewport paths (the checkbox of the section)
+    Json motionDebug_;
+    int motionDebugFrame_ = -1;
+    bool motionDebugWasPlaying_ =
+        false;  // the game played when the section was last drawn (it opens on Play, closes on Stop)
+    bool motionDebugOpen_ = false;  // the section was open the last time it was drawn (the autotest reads it)
+    Entity motionDebugEntity_;
     void
     anim3d_prepare_window();  // before Begin: the first time the 3D mode shows, the panel leaves its dock and grows
     void draw_animation_panel_3d();
@@ -2480,6 +2494,7 @@ public:
     void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
+    void at_section_MD(AtScript& at);  // autotest_motion_debug.cpp
     void at_section_G3(AtScript& at);  // autotest_graph.cpp
     void at_section_Q3(AtScript& at);  // autotest_scene_settings.cpp
     void at_section_Q4(AtScript& at);  // autotest_graphics_settings.cpp

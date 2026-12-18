@@ -12,6 +12,8 @@
 #include "fa/platform/hdr_output.h"
 #include "fa/render/probe.h"
 #include "fa/render/renderer.h"
+#include "fa/scene/anim_bake.h"
+#include "fa/scene/crowd_render.h"
 #include "gpu/types.h"
 
 namespace fa {
@@ -202,6 +204,26 @@ struct RendererTestAccess {
     // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
+    // M115.2 (baked_animation.h): hands the renderer the agents of crowds for the frames that follow (until the next call; empty = none): for each
+    // Crowd entity (one with a MeshRenderer, which is then not drawn itself) its baked clips by CrowdInstance::clipIndex, and the agents.
+    struct BakedCrowd {
+        Entity crowd;
+        std::vector<std::shared_ptr<const BakedClip>> clips;
+    };
+    static void submit_baked(Renderer& r, const std::vector<BakedCrowd>& crowds,
+                             const std::vector<CrowdInstance>& agents);
+    struct BakedProbe {
+        int items = 0;             // agents the last camera job drew from baked frames
+        int full = 0;              // agents with a live pose
+        int impostors = 0;         // agents drawn as cards
+        int dropped = 0;           // agents left out
+        int frames = 0;            // distinct baked frames they showed
+        int proxies = 0;           // frames the renderer keeps (alive across frames)
+        std::uint64_t texels = 0;  // palette texels of the proxies kept
+        int models = 0;            // Crowd entities whose skeleton and clips the renderer keeps
+        int bakedClips = 0;        // baked clips its cache holds
+    };
+    static BakedProbe baked_probe(const Renderer& r);
     // M105: the renderer says once that a camera's SpriteFx rows passed the table's cap (the cap is the palette image's, so
     // set_palette_row_cap lowers it); a test that counts that warning on the shared renderer makes it say it again.
     static void reset_sprite_fx_warning(Renderer& r);

@@ -98,6 +98,16 @@ struct MeshItem {
     // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
     // targets or has a lightmap, or draws from a material's buffers: those stay alone.
     const Animator* anim = nullptr;
+    // A crowd agent that plays a frame of a baked clip (baked_animation.h, M115.2): `anim` is the shared proxy that holds the palette of that
+    // frame and `prevAnim` the one of the frame before (the motion vectors read it; both are null Entity items, so no history is kept for them).
+    // Never in the ray tracing scene.
+    bool baked = false;
+    const Animator* prevAnim = nullptr;
+    // A crowd agent (renderer_crowd.h): counted in RenderStats::crowdDrawCalls. An item with `hasPrevModel` was at `prevModel` one simulation step
+    // before (CrowdInstance::prevPosition), which the motion vectors read instead of the renderer's history (agents have no entity).
+    bool crowd = false;
+    bool hasPrevModel = false;
+    Mat4 prevModel;
     std::uint64_t skinLayout =
         0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
@@ -125,10 +135,12 @@ struct MeshItem {
     // A node of a Terrain (renderer_terrain.h): the draw it belongs to (its material block and textures) and the eight floats of
     // instance data the terrain program reads (first column, first row, step, level, morph start and end).
     const TerrainDraw* terrain = nullptr;
-    // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS eight
-    // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w).
+    // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS twelve
+    // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w) and
+    // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, the tint of a crowd's agent (kInstTintWhite minus pack_instance_tint; 0 = white). A terrain node and a shells layer fill the
+    // first eight / the first of them; the rest stays 0.
     const ImpostorDraw* impostor = nullptr;
-    std::array<float, 8> terrainNode{};
+    std::array<float, 12> terrainNode{};
     // A chunk, a ribbon or a model of a Water (renderer_water.h): the draw it belongs to (its material block). Always a blended item.
     const WaterDraw* water = nullptr;
     // An instance of a Foliage (renderer_foliage.h): its `lodFade` is the distance fade (a share of the screen pattern that stays, not a

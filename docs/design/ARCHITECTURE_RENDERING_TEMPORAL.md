@@ -125,7 +125,7 @@ The per-instance `Mat4` of the instance vertex buffer (vertex buffer 1, `fa_inst
 affine and the shaders build it with a 0 0 0 1 row, whatever the buffer holds). It carries what differs between the entities of one
 batch, so that a batch can hold many of them: `m0.w` = the first texel of the current joint palette (skin 0 of the Animator; -1 = none),
 `m1.w` = the same for the previous palette of the motion vectors (-1 = none), `m2.w` = the tint (`MeshItem::tint`, white when unset;
-not part of the batch key) as `0xFFFFFF - 0xRRGGBB` in an exact float, so that 0 = white, and `m3.w` is not read. `render_internal.h`
+not part of the batch key) as `0xFFFFFF - 0xRRGGBB` in an exact float, so that 0 = white, and `m3.w` is not read. A baked crowd agent (M115.2, `baked_animation.h`) fills `m0.w` and `m1.w` the same way: its `MeshItem` points `anim` at the proxy `Animator` of the clip frame it shows and `prevAnim` at the one of the frame before (wrapping for a looping clip), so `upload_skin_palettes` puts each distinct frame of a camera job in the palette image once and `upload_prev_palettes` reads the frame before from its own table instead of the per-entity history (a baked item has no entity). `render_internal.h`
 (`set_instance_extra`, `instance_palette_base`, ...) is the one place that knows the layout; `DrawContext::write_instance_rows` fills
 the rows after the palettes are placed (`upload_instances`), in the order `build_batches` filled the matrices. The shaders read them in
 `FA_INST_SKIN_BASE`, `FA_INST_PREV_BASE` and `FA_INST_TINT` (`mesh_common.glsl`); `fa_skin_matrix` and `fa_prev_skin_matrix` add

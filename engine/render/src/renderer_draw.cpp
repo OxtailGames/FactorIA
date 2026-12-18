@@ -827,6 +827,8 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     // The FFT tile of the frame that ended: freed after a while with no ocean in view, and at once when the quality tier asks for none.
     oceanFft.end_frame(gpu, oceanFftFrame == frameSerial,
                        render::ocean_fft_size(qualityOn ? quality.waterDetail : 1.0f) > 0);
+    bakedFrames.end_frame(frameSerial);    // the proxies of baked frames that no recent frame drew
+    crowdRenderer.end_frame(frameSerial);  // and the live poses of agents
     ++frameSerial;
     framePost = countPost;
     if (countPost) ++postSerial;
@@ -1815,7 +1817,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
                 if (!impostorReady)
                     impostorReady = impostors.resolve(gpu.device(), *assets, frameSerial, mr, item.entity, impostorUse);
                 if (impostorReady) {
-                    impostors.make_item(item, ctx.impostorDraws, impostorUse, impostorCam);
+                    impostors.make_item(item, ctx.impostorDraws, impostorUse, impostorCam,
+                                        impostor_playback(world, item.entity, *impostorUse.atlas, fr.time));
                     isBlended = 0;  // a card is alpha-cut, never blended
                     return;
                 }
@@ -2028,6 +2031,41 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             sv.vegetation = quality.vegetationQuality;
         }
         shells.gather(sv, meshes, meshBlended);
+    }
+    // The agents of the Crowd components (renderer_crowd.h): items that need no entity, after the culling (they cull themselves). The model of
+    // each Crowd is the item of its entity's MeshRenderer, which leaves the frame. Counted once per frame, by the main camera's job.
+    crowdLast = {};
+    if (world.any<Crowd>() || !bakedBindings.empty()) {
+        CrowdRenderer::View cv;
+        cv.world = &world;
+        cv.assets = assets.get();
+        cv.device = &gpu.device();
+        cv.impostors = &impostors;
+        cv.impostorDraws = &ctx.impostorDraws;
+        cv.frames = &bakedFrames;
+        cv.camera = fr.cam.position;
+        cv.right = fr.cam.right;
+        cv.up = fr.cam.up;
+        cv.viewProj = fr.cam.viewProj;
+        cv.z01 = z01;
+        cv.linear = fr.linear;
+        cv.dt = fr.dt;
+        cv.serial = frameSerial;
+        if (qualityOn) {
+            cv.maxAgents = quality.maxCrowdAgents;
+            cv.bakeTexels = std::uint64_t(std::max(quality.bakedAnimationTexels, 0));
+        }
+        cv.injected = &bakedBindings;
+        cv.injectedRecords = &bakedRecords;
+        crowdLast = crowdRenderer.gather(cv, meshes, meshBlended);
+        if (lodMainJob) {
+            stats.crowdFull += crowdLast.full;
+            stats.crowdBaked += crowdLast.baked;
+            stats.crowdImpostors += crowdLast.impostors;
+            stats.crowdDropped += crowdLast.dropped;
+        }
+    } else if (crowdRenderer.live_proxies() != 0 || crowdRenderer.models() != 0) {
+        crowdRenderer.clear();
     }
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
@@ -2664,6 +2702,7 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
     ctx.prevRows.reserve(ctx.opaque.size());
     for (MeshItem& mi : ctx.opaque) {
         Mat4 prev = mi.model;
+        if (useHistory && mi.hasPrevModel) prev = mi.prevModel;  // a crowd agent: where it was a simulation step ago
         if (kept && mi.visible && !mi.foliage && !mi.terrain && !mi.impostor && !mi.entity.is_null()) {
             auto [it, fresh] = prevModels.try_emplace(mi.entity.bits());
             PrevModel& e = it->second;
@@ -2799,6 +2838,8 @@ void Renderer::Impl::keep_prev_palette(const MeshItem& mi) {
 // skin changed size). Only the first kMaxSkinJoints joints count, as in the palette the draw uploads.
 const std::vector<Mat4>& Renderer::Impl::prev_palette(const DrawContext& ctx, const MeshItem& mi, int skin) const {
     const std::vector<Mat4>& cur = palette_of(*mi.anim, skin);
+    if (mi.baked && mi.prevAnim)
+        return palette_of(*mi.prevAnim, skin);  // a baked frame: the frame before is a table lookup, no history
     if (!ctx.prevHistory) return cur;
     const auto it = prevPalettes.find(mi.entity.bits());
     if (it == prevPalettes.end() || std::size_t(skin) >= it->second.prev.size()) return cur;
@@ -2827,6 +2868,13 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
     // The layers of a Shells component (M111.5b) are copies of their entity's item with the same Animator: they read the run the first of them
     // wrote (an entity's items share its palettes), so 64 layers do not copy the palette 64 times.
     std::unordered_map<std::uint64_t, int> runOfEntity;
+    // The agents of a crowd that show the same baked frame (MeshItem::baked) share the palettes of the frame before, written once per frame. The
+    // run holds the skins up to `lastSlot`: an agent whose mesh uses a later skin (another model of the same skeleton) cannot read it.
+    struct BakedRun {
+        int first;
+        int lastSlot;
+    };
+    std::unordered_map<const Animator*, BakedRun> runOfBaked;
     for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
         const MeshItem& mi = ctx.opaque[i];
         if (!mi.visible || !mi.anim) continue;
@@ -2846,6 +2894,13 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
         int lastSlot = 0;
         for (const SubMesh& part : mi.mesh->parts)
             if (part.skinVb.id) lastSlot = std::max(lastSlot, skin_slot(*mi.anim, part.skin));
+        if (mi.baked && mi.prevAnim) {
+            const auto shared = runOfBaked.find(mi.prevAnim);
+            if (shared != runOfBaked.end() && shared->second.lastSlot >= lastSlot) {
+                ctx.prevPalBase[prev_palette_key(i)] = shared->second.first;
+                continue;
+            }
+        }
         const int skins = lastSlot + 1;
         int lastOffset = 0;  // skin_texel_offset(lastSlot), summed once
         for (int sk = 0; sk < lastSlot; ++sk) lastOffset += skin_palette_texels(palette_of(*mi.anim, sk).size());
@@ -2862,7 +2917,11 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
             offset += skin_palette_texels(palette_of(*mi.anim, skin).size());
         }
         ctx.prevPalBase[prev_palette_key(i)] = int(first);
-        runOfEntity.emplace(std::uint64_t(mi.entity.bits()), int(first));
+        if (mi.baked && mi.prevAnim)
+            runOfBaked.insert_or_assign(mi.prevAnim,
+                                        BakedRun{int(first), lastSlot});  // a longer run replaces a shorter one
+        else
+            runOfEntity.emplace(std::uint64_t(mi.entity.bits()), int(first));
     }
     if (clipped && !warnedPrevPalette) {
         warnedPrevPalette = true;
@@ -6523,6 +6582,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (prog) apply_material_params(cl, *prog, inputs);
                         cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
                         ++stats.drawCalls;
+                        if (mi.crowd) ++stats.crowdDrawCalls;  // the batch's first item is an agent of a Crowd
                         // Per pass drawn, like drawCalls: a part a full shader draws in 3 passes is 3 times its
                         // triangles.
                         stats.triangles += part.indexCount / 3 * (mbu.active ? mbu.instances : int(batch.mainCount));

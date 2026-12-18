@@ -187,7 +187,10 @@ TEST_CASE("model.bake_impostor: apply with no scene says so, and the command is 
     const CommandInfo* info = p.registry.info("model.bake_impostor");
     REQUIRE(info);
     CHECK_FALSE(info->readOnly);
-    CHECK(info->inputSchema["properties"]["resolution"]["default"] == 1024);
+    // no "default" keys on resolution, frames and cutBudget: the registry would fill them in and an animated bake could not tell a
+    // resolution the caller gave from the still atlas's 1024
+    CHECK(info->inputSchema["properties"]["resolution"]["description"].get<std::string>().find("1024") !=
+          std::string::npos);
 }
 
 TEST_CASE("model.bake_impostor: every frame gets a polygon of at most cutBudget vertices that holds its picture") {
@@ -267,5 +270,150 @@ TEST_CASE("model.bake_impostor: cutBudget 0 writes no polygons (the whole quad),
     }
     const CommandInfo* info = p.registry.info("model.bake_impostor");
     REQUIRE(info);
-    CHECK(info->inputSchema["properties"]["cutBudget"]["default"] == 8);
+    CHECK(info->inputSchema["properties"]["cutBudget"]["description"].get<std::string>().find("default 8") !=
+          std::string::npos);
+}
+
+// ---- Animated atlases (M115.2): a clip baked as frames sheets of views x views pictures ----
+
+namespace {
+
+// A skinned person (rig.create bakes it) with a walk clip file: the animated bakes below use both.
+struct AnimatedProject : AssetsProject {
+    static constexpr const char* kRigGlb = "assets/models/hero.rig.glb";
+    AnimatedProject() {
+        write_all(file("assets/models/hero.model.json"),
+                  R"({"format": "factoria.model/1", "nodes": [
+    {"op": "box", "size": [0.36, 0.2, 0.2], "position": [0, 0.95, 0], "part": "pelvis"},
+    {"op": "box", "size": [0.4, 0.5, 0.22], "position": [0, 1.3, 0], "part": "torso"},
+    {"op": "box", "size": [0.1, 0.1, 0.1], "position": [0, 1.6, 0], "part": "neck"},
+    {"op": "box", "size": [0.22, 0.25, 0.22], "position": [0, 1.77, 0.02], "part": "head"},
+    {"op": "box", "size": [0.7, 0.1, 0.1], "position": [0.55, 1.5, 0], "part": "arm_l"},
+    {"op": "box", "size": [0.7, 0.1, 0.1], "position": [-0.55, 1.5, 0], "part": "arm_r"},
+    {"op": "box", "size": [0.14, 0.9, 0.14], "position": [0.11, 0.45, 0], "part": "leg_l"},
+    {"op": "box", "size": [0.14, 0.9, 0.14], "position": [-0.11, 0.45, 0], "part": "leg_r"}]})");
+        ok("rig.create", {{"path", "assets/models/hero.rig.json"},
+                          {"model", "assets/models/hero.model.json"},
+                          {"template", "humanoid"}});
+        ok("anim3d.generate", {{"rig", kRigGlb}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
+    }
+};
+
+}  // namespace
+
+TEST_CASE(
+    "model.bake_impostor: a clip bakes one sheet per frame, records clip, frames, fps and loop, and the same call "
+    "writes the same bytes") {
+    AnimatedProject p;
+    const Json args = {{"model", AnimatedProject::kRigGlb},
+                       {"clip", "anim/hero_walk.anim.json"},
+                       {"frames", 4},
+                       {"views", 2},
+                       {"resolution", 64}};
+    const Json r = p.ok("model.bake_impostor", args);
+    CHECK(r["frames"] == 4);
+    CHECK(r["clip"] == "anim/hero_walk.anim.json");
+    CHECK(r["atlasWidth"] == 128);  // 4 sheets in 2 x 2: each of 2 x 2 pictures of 32 pixels
+    CHECK(r["atlasHeight"] == 128);
+    const std::string base = "assets/models/hero.rig";
+    const Json doc = parse_json(read_all(p.file(base + ".impostor.json")), "impostor").value();
+    auto parsed = impostor_from_json(doc, "hero.rig.impostor.json");
+    if (!parsed.ok()) INFO(parsed.error().message);
+    REQUIRE(parsed.ok());
+    CHECK(parsed->frames == 4);
+    CHECK(parsed->clip == "anim/hero_walk.anim.json");
+    CHECK(parsed->fps > 0.0f);
+    CHECK(parsed->views == 2);
+    CHECK(parsed->cutBudget == 0);
+    const Image albedo = read_png(p.file(base + ".impostor.png"));
+    CHECK(albedo.width == 128);
+    CHECK(albedo.height == 128);
+    // every sheet holds the person: opaque pixels in the first picture of each sheet
+    for (int f = 0; f < 4; ++f) CHECK(covered(albedo, (f % 2) * 64, (f / 2) * 64, 32, 32) > 20);
+    // a walk moves the legs and arms: two sheets are not the same picture
+    bool differ = false;
+    for (int y = 0; y < 64 && !differ; ++y)
+        for (int x = 0; x < 64 && !differ; ++x) {
+            const Rgba a = get(albedo, x, y), b = get(albedo, 64 + x, y);
+            differ = a.a != b.a || a.r != b.r || a.g != b.g || a.b != b.b;
+        }
+    CHECK(differ);
+
+    const std::string a1 = read_all(p.file(base + ".impostor.png")),
+                      n1 = read_all(p.file(base + ".impostor.normal.png")),
+                      j1 = read_all(p.file(base + ".impostor.json"));
+    p.ok("model.bake_impostor", args);
+    CHECK(read_all(p.file(base + ".impostor.png")) == a1);
+    CHECK(read_all(p.file(base + ".impostor.normal.png")) == n1);
+    CHECK(read_all(p.file(base + ".impostor.json")) == j1);
+}
+
+TEST_CASE(
+    "model.bake_impostor: a clip's arguments teach (frames with no clip, a missing clip, a cap, cutBudget, loop)") {
+    AnimatedProject p;
+    auto error_of = [&](const Json& args) {
+        const CommandResult r = p.call("model.bake_impostor", args);
+        REQUIRE_FALSE(r.ok);
+        return r.error.dump();
+    };
+    auto has = [](const std::string& t, const char* part) { return t.find(part) != std::string::npos; };
+    const Json base = {{"model", AnimatedProject::kRigGlb}, {"views", 2}, {"resolution", 64}};
+    Json a = base;
+    a["frames"] = 4;
+    const std::string noClip = error_of(a);
+    CHECK(has(noClip, "/frames"));
+    CHECK(has(noClip, "clip"));
+    a = base;
+    a["loop"] = true;  // a loop of what? the same teaching error as frames without clip
+    const std::string loopNoClip = error_of(a);
+    CHECK(has(loopNoClip, "/loop"));
+    CHECK(has(loopNoClip, "clip"));
+    a = base;
+    a["clip"] = "anim/missing.anim.json";
+    CHECK(has(error_of(a), "does not exist"));
+    a["clip"] = "anim/hero_walk.anim.json";
+    a["frames"] = 1;
+    CHECK(has(error_of(a), "/frames"));
+    a["frames"] = 65;
+    CHECK(has(error_of(a), "/frames"));
+    // views 8 with 64 frames of a 1024 pixel sheet: far more than one picture holds
+    a["frames"] = 64;
+    a["views"] = 8;
+    a["resolution"] = 1024;
+    const std::string cap = error_of(a);
+    CHECK(has(cap, "/resolution"));
+    CHECK(has(cap, "resolution of"));
+    // a silhouette polygon of an animated atlas is refused, 0 is fine
+    a = base;
+    a["clip"] = "anim/hero_walk.anim.json";
+    a["frames"] = 2;
+    a["cutBudget"] = 8;
+    CHECK(has(error_of(a), "/cutBudget"));
+    a["cutBudget"] = 0;
+    a["loop"] = "yes";
+    CHECK(has(error_of(a), "/loop"));
+    a["loop"] = false;
+    const Json r = p.ok("model.bake_impostor", a);
+    CHECK(r["loop"] == false);
+    const Json doc = parse_json(read_all(p.file("assets/models/hero.rig.impostor.json")), "impostor").value();
+    CHECK(doc["loop"] == false);
+    // a ball has no skin: a clip cannot pose it, and its name says so
+    write_all(p.file("assets/models/ball.model.json"), kBall);
+    p.ok("model.bake", {{"path", "assets/models/ball.model.json"}});
+    const Json b = {
+        {"model", "assets/models/ball.glb"}, {"clip", "walk"}, {"frames", 2}, {"views", 2}, {"resolution", 64}};
+    CHECK(has(error_of(b), "/clip"));
+}
+
+TEST_CASE("model.bake_impostor: a still atlas has frames 1 and no animation keys in its file") {
+    AssetsProject p;
+    write_all(p.file("assets/models/ball.model.json"), kBall);
+    p.ok("model.bake", {{"path", "assets/models/ball.model.json"}});
+    p.ok("model.bake_impostor", {{"model", "assets/models/ball.glb"}, {"views", 2}, {"resolution", 64}});
+    const Json doc = parse_json(read_all(p.file("assets/models/ball.impostor.json")), "impostor").value();
+    CHECK_FALSE(doc.contains("frames"));
+    CHECK_FALSE(doc.contains("fps"));
+    CHECK_FALSE(doc.contains("clip"));
+    CHECK_FALSE(doc.contains("loop"));
+    CHECK(read_png(p.file("assets/models/ball.impostor.png")).width == 64);
 }

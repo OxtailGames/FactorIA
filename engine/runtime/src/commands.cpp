@@ -840,9 +840,13 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_weather_commands(engine, I);            // weather.covered
     if (feature_on(fs, Feature::Mesh3D))
         register_water_commands(engine, I);  // water.sample (Water is a Mesh3D component)
-    register_dialogue_commands(engine, I);   // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
-    register_data_commands(engine, I);       // data.list, data.get, data.query; fills Impl::dataFilesChanged
-    register_vfx_commands(engine, I);        // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
+    if (feature_on(fs, Feature::Mesh3D))
+        register_crowd_commands(engine, I);  // crowd.spawn, .clear, .set_goal, .info (a Crowd draws a 3D model)
+    if (feature_on(fs, Feature::Mesh3D))
+        register_motion_debug_commands(engine, I);  // anim3d.motion_debug (a MotionMatcher poses a 3D model)
+    register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
+    register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
+    register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
     if (feature_on(fs, Feature::PlatformServices))
@@ -1396,6 +1400,13 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond "
          "fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 "
          "with no Foliage (docs/BIG_WORLDS_TERRAIN.md). "
+         "crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame "
+         "in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an "
+         "Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before "
+         "the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the "
+         "agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or "
+         "clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in "
+         "drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, \"Many characters of one model\"). "
          "views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design "
          "size * "
          "window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as "

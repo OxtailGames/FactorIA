@@ -469,7 +469,7 @@ Describe a 3D bone clip (duration, tracks, events, contacts, how it was generate
 
 Capabilities: read
 
-Reads the clip with the loader's own rules, so a file the game could not play comes back as an error with the JSON pointer of each problem. The result gives the length, whether it loops, the ground speed, the tracks (bone, channel, key count, first and last time), the events and the contacts (stretches where a foot is on the ground), and, for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones the rig does not have (with 'did you mean'). Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb"}
+Reads the clip with the loader's own rules, so a file the game could not play comes back as an error with the JSON pointer of each problem. The result gives the length, whether it loops, the ground speed, the tracks (bone, channel, key count, first and last time), the events and the contacts (stretches where a foot is on the ground), and, for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones the rig does not have (with 'did you mean'). `rootMotion` (when the clip moves its root bone, `root`, `hips` or `pelvis`) gives how far the root travels from the start to the end of the clip in meters (`displacement` x, y, z) and the mean speed on the ground in m/s: what an Animator with rootMotion moves its entity by. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -494,6 +494,42 @@ Samples the clip at `time`, mirrors the pose across the character's mid plane an
 | `to` | number | no | Where to key the mirrored pose (default: `time`). |
 | `from` | string ["swap","left","right"] | no | swap (default), left or right: which side's pose is copied. |
 | `interp` | string | no | Interpolation of the new keys (default: what an existing key has, else linear). |
+
+## `anim3d.motion_db` (modifies state)
+
+Since 0.70.0.
+
+Build the motion database of a set of 3D clips (one row of 27 features per frame, mirrored copies too) and list the speeds and turns it has no clip for.
+
+Capabilities: read, writeProject
+
+Samples every clip at `fps` (30) and writes `*.motiondb.json` (format factoria.motiondb/1): for each frame the character's future path at 0.2, 0.4 and 0.6 s, the feet (position and velocity) and the hip velocity, all in the root's own space, plus `scale`, the spread of every dimension. `mirror` (default true) adds every frame mirrored left to right. Result: `rows`, `clips`, and `holes`: the standard speeds and in-place turns with no rows, each with the ready `generate` arguments for anim3d.generate. Refuses to replace a file unless `overwrite`. Deterministic. Details and example: docs/animation/ANIMATION_3D_MOTION.md, "Motion database".
+
+A clip that stays in place but names a groundSpeed (every generated walk and run) travels at that speed; a clip whose root moves keeps its own motion. Mirroring assumes a symmetric rig, as rig.bake makes. Every row is tagged with the clip's generator kind, its file name, loop or once, and `tags`. Each clip's content hash is recorded, so anim3d.motion_db_info and project.validate say when a clip changed after the database was built. Holes: speeds 0, 1.4, 3 and 5 m/s, in-place turns of +-45, +-90 and +-180 deg, plus start and stop transitions, which no generator makes (`note` says what to do). The recipe is recorded, so assets.regenerate makes it again. Example: {"clips":["anim/hero_walk.anim.json","anim/hero_run.anim.json"],"rig":"assets/models/hero.rig.glb"} The result carries `undo`: {command: "anim3d.restore", args} puts the previous database file back (or deletes a file this call created), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `clips` | array | yes | The 3D clips the database is made from, each once. |
+| `rig` | string | yes | The baked rig the clips were made for: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `out` | string | no | Where to write the database (ending in .motiondb.json; default anim/<rig name>.motiondb.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `mirror` | boolean | no | Add every frame mirrored left to right too (default true). |
+| `tags` | array | no | Tags added to every row (the matcher can filter by tag). |
+| `fps` | number | no | Rows per second of clip (default 30, the rate the format is made for). |
+| `overwrite` | boolean | no | Replace the database at `out` if it exists. |
+
+## `anim3d.motion_db_info`
+
+Since 0.70.0.
+
+List the motion databases of the project, or one's clips, holes and whether a clip changed since it was built.
+
+Capabilities: read
+
+Without `path`: the *.motiondb.json files. With it: the rig, the rate, the rows, each clip with its `state` (current, changed, missing or unreadable: the content hash recorded at build time against the clip file now; `stale` is true when any is not current), `scale` and the `holes` as anim3d.motion_db reports them. Nothing is written. Example: {"path":"anim/hero.motiondb.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | The motion database (ending in .motiondb.json), project-relative; omit it to list them. Path the command reads. |
 
 ## `anim3d.move_keys` (modifies state)
 
@@ -623,12 +659,12 @@ Put a 3D clip file back to a whole document, or delete it: the undo and redo of 
 
 Capabilities: read, writeProject
 
-Every writing anim3d.* command returns `undo` = {command: "anim3d.restore", args: {path, clip, provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, when `clip` is null, deletes the file and its record in assets.json (the undo of a command that created it). `provenance` is the record the clip had in assets.json (the recipe included): restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is ignored (the record is removed with the file); without it a restore keeps the record the usual way. The manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: {"path":"anim/hero_walk.anim.json","clip":null}
+Every writing anim3d.* command returns `undo` = {command: "anim3d.restore", args: {path, clip, provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, when `clip` is null, deletes the file and its record in assets.json (the undo of a command that created it). `provenance` is the record the clip had in assets.json (the recipe included): restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is ignored (the record is removed with the file); without it a restore keeps the record the usual way. The manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: {"path":"anim/hero_walk.anim.json","clip":null} A path ending in .motiondb.json puts back a motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `clip` | any | yes | The whole clip document to write, or null to delete the file. |
+| `path` | string | yes | The 3D clip file (ending in .anim.json) or the motion database (ending in .motiondb.json), project-relative. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `clip` | any | yes | The whole clip (or motion database) document to write, or null to delete the file. |
 | `provenance` | any | no | The assets.json provenance record to put back as it is (null removes it); the undo of a call returns it. |
 
 ## `anim3d.retarget` (modifies state)

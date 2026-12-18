@@ -316,6 +316,16 @@ struct RenderStats {
     int foliageInstances = 0;  // M75.6: Foliage instances drawn (after the density, the fade and the culling)
     int foliageInstancesCulled =
         0;  // M75.6: Foliage instances left out by the frustum, the occlusion or the fade distance
+    // Crowds (M115.2), agents of every Crowd handed to the frame by the main camera's job, summed over the cameras (before the frustum culling;
+    // probe and GI captures do not count). Full and Baked agents are meshes of the scene (also in `meshes`), the Impostor ones cards (also in
+    // `impostors`).
+    int crowdFull = 0;  // agents with a pose of their own (the nearest kCrowdMaxFull in view of Full tier)
+    int crowdBaked =
+        0;  // agents drawn from a frame of a baked clip (Baked tier, and the Full or Impostor ones that could not be)
+    int crowdImpostors = 0;  // agents drawn as a card of Crowd.impostor
+    int crowdDropped =
+        0;  // agents left out: past QualityLimits.maxCrowdAgents (the nearest stay), or of a Crowd that cannot be drawn
+    int crowdDrawCalls = 0;  // draw calls of batches that start with a crowd agent (also in drawCalls)
     // Subsurface scattering (M73.5), summed over the cameras of the frame.
     int subsurfaceCameras =
         0;  // cameras that scattered the light of MeshRenderer.subsurface (0 when none could: no prepass, no RGBA16F)

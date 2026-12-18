@@ -82,11 +82,11 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
-         {"anim3d.create",    "anim3d.info",      "anim3d.set_keys",     "anim3d.remove_track", "anim3d.generate",
-          "anim3d.retarget",  "anim3d.clean",     "anim3d.preview",      "ik3d.check",          "ik3d.solve",
-          "anim3d.restore",   "anim3d.move_keys", "anim3d.remove_keys",  "anim3d.set_interp",   "anim3d.set_clip",
-          "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",  "ik3d.key",
-          "anim3d.pose",      "anim3d.poses"}) {
+         {"anim3d.create",    "anim3d.info",      "anim3d.set_keys",     "anim3d.remove_track",  "anim3d.generate",
+          "anim3d.retarget",  "anim3d.clean",     "anim3d.preview",      "ik3d.check",           "ik3d.solve",
+          "anim3d.restore",   "anim3d.move_keys", "anim3d.remove_keys",  "anim3d.set_interp",    "anim3d.set_clip",
+          "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",   "ik3d.key",
+          "anim3d.pose",      "anim3d.poses",     "anim3d.motion_db",    "anim3d.motion_db_info"}) {
         REQUIRE(p.registry.has(cmd));
         CHECK_FALSE(p.registry.info(cmd)->description.empty());
         CHECK_FALSE(p.registry.info(cmd)->summary.empty());
@@ -271,6 +271,40 @@ TEST_CASE("anim3d.create, set_keys and remove_track edit a clip file; a refused 
     const Json list = p.ok("anim3d.info", Json::object());
     CHECK(list["clips"] == Json::array({"anim/wave.anim.json"}));
     CHECK(contains(p.error_text("anim3d.info", {{"path", "anim/wav.anim.json"}}), "wave.anim.json"));
+}
+
+TEST_CASE("anim3d.info reports the root's travel, and anim3d.retarget scales it with the rig") {
+    RigProject p;
+    p.ok("anim3d.create", {{"path", "anim/run.anim.json"}, {"duration", 2.0}, {"loop", true}, {"rig", kHero}});
+    // A clip with no root track has no rootMotion.
+    CHECK_FALSE(p.ok("anim3d.info", {{"path", "anim/run.anim.json"}}).contains("rootMotion"));
+    p.ok("anim3d.set_keys",
+         {{"path", "anim/run.anim.json"},
+          {"bone", "root"},
+          {"channel", "translation"},
+          {"keys", Json::array({{{"t", 0.0}, {"value", {0, 0, 0}}}, {{"t", 2.0}, {"value", {0.5, 0.25, 4}}}})}});
+    const Json info = p.ok("anim3d.info", {{"path", "anim/run.anim.json"}});
+    REQUIRE(info.contains("rootMotion"));
+    CHECK(info["rootMotion"]["bone"] == "root");
+    CHECK(info["rootMotion"]["displacement"][0].get<double>() == doctest::Approx(0.5));
+    CHECK(info["rootMotion"]["displacement"][1].get<double>() == doctest::Approx(0.25));
+    CHECK(info["rootMotion"]["displacement"][2].get<double>() == doctest::Approx(4.0));
+    CHECK(info["rootMotion"]["groundSpeed"].get<double>() ==
+          doctest::Approx(2.016));  // sqrt(0.5^2 + 4^2) / 2 s, rounded to 3 decimals
+
+    // Carried to a rig with another leg length, the clip travels the ratio of the legs as far.
+    const Json r =
+        p.ok("anim3d.retarget", {{"path", "anim/run.anim.json"}, {"to", kGiant}, {"out", "anim/giant_run.anim.json"}});
+    const double scale = r["scale"].get<double>();
+    const Json big = p.ok("anim3d.info", {{"path", "anim/giant_run.anim.json"}});
+    REQUIRE(big.contains("rootMotion"));
+    CHECK(big["rootMotion"]["displacement"][2].get<double>() == doctest::Approx(4.0 * scale).epsilon(0.03));
+    CHECK(big["rootMotion"]["groundSpeed"].get<double>() == doctest::Approx(2.016 * scale).epsilon(0.03));
+    const Json twice =
+        p.ok("anim3d.retarget",
+             {{"path", "anim/run.anim.json"}, {"to", kGiant}, {"out", "anim/giant_run2.anim.json"}, {"scale", 2.0}});
+    CHECK(p.ok("anim3d.info", {{"path", "anim/giant_run2.anim.json"}})["rootMotion"]["displacement"][2].get<double>() ==
+          doctest::Approx(8.0).epsilon(0.03));
 }
 
 TEST_CASE("anim3d.retarget carries a walk to a bigger rig, scales the root motion and keeps the contacts") {
@@ -947,12 +981,12 @@ TEST_CASE("anim3d.generate and anim3d.retarget record a recipe; assets.regenerat
 TEST_CASE("anim3d writing commands are not read-only, check assets.json before they write, and restore puts the clip's "
           "record back too") {
     RigProject p;
-    for (const char* cmd :
-         {"anim3d.create", "anim3d.set_keys", "anim3d.remove_track", "anim3d.restore", "anim3d.move_keys",
-          "anim3d.remove_keys", "anim3d.set_interp", "anim3d.set_clip", "anim3d.add_event", "anim3d.set_event",
-          "anim3d.remove_event", "anim3d.mirror_pose", "anim3d.generate", "anim3d.retarget", "ik3d.key"})
+    for (const char* cmd : {"anim3d.create", "anim3d.set_keys", "anim3d.remove_track", "anim3d.restore",
+                            "anim3d.move_keys", "anim3d.remove_keys", "anim3d.set_interp", "anim3d.set_clip",
+                            "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",
+                            "anim3d.generate", "anim3d.retarget", "ik3d.key", "anim3d.motion_db"})
         CHECK_MESSAGE(p.registry.info(cmd)->readOnly == false, cmd << " writes files");
-    for (const char* cmd : {"anim3d.info", "anim3d.generators", "ik3d.check", "ik3d.solve"})
+    for (const char* cmd : {"anim3d.info", "anim3d.generators", "ik3d.check", "ik3d.solve", "anim3d.motion_db_info"})
         CHECK_MESSAGE(p.registry.info(cmd)->readOnly, cmd);
     // the preview may keep a picture at a caller's path: {read,state}, so not read-only (M92.1b2a)
     CHECK_FALSE(p.registry.info("anim3d.preview")->readOnly);
@@ -1636,4 +1670,160 @@ TEST_CASE(
     p.ok("anim3d.remove_track", {{"path", rel}, {"bone", "face"}, {"channel", "weights"}});
     CHECK(weights_keys("smile").empty());
     CHECK(p.clip(rel)["tracks"].size() == 0);
+}
+
+TEST_CASE("anim3d.motion_db writes the database, lists the holes with ready generate calls, and notices a stale clip") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    const Json r = p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"tags", {"locomotion"}}});
+    CHECK(r["path"] == db);  // default: anim/<rig name>.motiondb.json
+    CHECK(r["rows"].get<int>() > 20);
+    CHECK(r["clips"][0]["path"] == walk);
+    CHECK(r["clips"][0]["rows"] == r["rows"]);
+    CHECK(r["undo"]["command"] == "anim3d.restore");
+
+    // the file: the format, the rig, `scale` (27 positive numbers), one row of 27 numbers per entry, the tag we gave
+    const Json file = p.clip(db);
+    CHECK(file["format"] == "factoria.motiondb/1");
+    CHECK(file["rig"] == kHero);
+    REQUIRE(file["scale"].size() == 27);
+    for (const Json& s : file["scale"]) CHECK(s.get<double>() >= 1e-4);
+    CHECK(file["features"].size() == file["entries"]["clip"].size() * 27);
+    CHECK(file["tagSets"][0].dump().find("locomotion") != std::string::npos);
+    CHECK(file["clips"][0]["hash"].get<std::string>().size() == 64);
+    // the same call gives the same bytes
+    const std::string bytes = read_all(p.file(db));
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"tags", {"locomotion"}}, {"overwrite", true}});
+    CHECK(read_all(p.file(db)) == bytes);
+
+    // the record: a recipe that assets.regenerate can run again, so the file is a tracked asset
+    const Json recipe = p.manifest()["assets"][db]["provenance"]["recipe"];
+    CHECK(recipe["command"] == "anim3d.motion_db");
+    CHECK(recipe["args"]["clips"][0] == walk);
+    CHECK(recipe["inputs"].size() == 2);
+    for (const ValidationIssue& e : validate_project(p.dir).errors)
+        CHECK_MESSAGE(e.file != "assets.json", e.to_string());
+
+    // the holes: every ready generate call runs and writes a clip
+    const Json info = p.ok("anim3d.motion_db_info", {{"path", db}});
+    CHECK(info["stale"] == false);
+    CHECK(info["clips"][0]["state"] == "current");
+    CHECK(info["holes"] == r["holes"]);
+    std::set<std::string> kinds;
+    std::vector<std::string> outs{walk};
+    for (const Json& h : r["holes"]) {
+        kinds.insert(h["kind"].get<std::string>());
+        if (!h.contains("generate")) {
+            CHECK_FALSE(h["note"].get<std::string>().empty());
+            continue;
+        }
+        const Json made = p.ok("anim3d.generate", h["generate"]);
+        outs.push_back(made["path"].get<std::string>());
+    }
+    CHECK(kinds.count("idle"));
+    CHECK(kinds.count("run"));
+    CHECK(kinds.count("turn"));
+    CHECK(kinds.count("start"));
+    CHECK(kinds.count("stop"));
+    // with those clips in the database, no hole with a generate call is left
+    const Json full = p.ok("anim3d.motion_db", {{"clips", outs}, {"rig", kHero}, {"overwrite", true}});
+    for (const Json& h : full["holes"]) CHECK_FALSE(h.contains("generate"));
+    CHECK(full["rows"].get<int>() > r["rows"].get<int>());
+
+    // a clip changed after the database was built: the info and project.validate say so
+    p.ok("anim3d.set_clip", {{"path", walk}, {"loop", false}});
+    const Json stale = p.ok("anim3d.motion_db_info", {{"path", db}});
+    CHECK(stale["stale"] == true);
+    bool named = false;
+    for (const Json& c : stale["clips"])
+        if (c["path"] == walk) named = c["state"] == "changed";
+    CHECK(named);
+    bool warned = false;
+    for (const ValidationIssue& w : validate_project(p.dir).warnings)
+        if (w.file == db && contains(w.message, "Stale motion database") && contains(w.message, walk.c_str())) {
+            warned = true;
+            CHECK(contains(w.hint, "anim3d.motion_db"));
+        }
+    CHECK(warned);
+    // a clip that is gone too
+    std::filesystem::remove(p.file(walk));
+    CHECK(p.ok("anim3d.motion_db_info", {{"path", db}})["clips"][0]["state"] == "missing");
+    // and a damaged database is an error that names the file and the pointer
+    Json broken = p.clip(db);
+    broken["features"].erase(broken["features"].begin());
+    write_all(p.file(db), broken.dump());
+    bool errored = false;
+    for (const ValidationIssue& e : validate_project(p.dir).errors)
+        if (e.file == db && contains(e.message, "/features")) errored = true;
+    CHECK(errored);
+}
+
+TEST_CASE("anim3d.motion_db: undo puts the previous file back, and bad arguments say what to change") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", run = "anim/hero_run.anim.json",
+                      db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "run"}, {"out", run}});
+    const Json first = p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    const std::string firstBytes = read_all(p.file(db));
+    const Json second = p.ok("anim3d.motion_db", {{"clips", {walk, run}}, {"rig", kHero}, {"overwrite", true}});
+    CHECK(read_all(p.file(db)) != firstBytes);
+    // undoing the second call brings the first database back, byte for byte, with its recipe
+    p.ok(second["undo"]["command"].get<std::string>(), second["undo"]["args"]);
+    CHECK(read_all(p.file(db)) == firstBytes);
+    CHECK(p.manifest()["assets"][db]["provenance"]["recipe"]["args"]["clips"].size() == 1);
+    // undoing the first deletes the file it created
+    p.ok(first["undo"]["command"].get<std::string>(), first["undo"]["args"]);
+    CHECK_FALSE(p.exists(db));
+
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"rig", kHero}}), "clips"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", Json::array()}, {"rig", kHero}}), "clips"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk, walk}}, {"rig", kHero}}), "/clips/1"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {"anim/nope.anim.json"}}, {"rig", kHero}}), "nope"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"out", "anim/x.json"}}),
+                   ".motiondb.json"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"fps", 1000}}), "fps"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"tags", {1}}}), "/tags/0"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}, {"mirrors", true}}), "mirror"));
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}}), "overwrite"));
+}
+
+TEST_CASE("anim3d.motion_db: assets.regenerate builds the database again after a clip changed") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    const std::string before = read_all(p.file(db));
+    CHECK(p.ok("assets.regenerate", {{"stale", true}})["count"] == 0);  // nothing changed: nothing to do
+    p.ok("anim3d.set_clip", {{"path", walk}, {"loop", false}});
+    CHECK(p.ok("anim3d.motion_db_info", {{"path", db}})["stale"] == true);
+    const Json re = p.ok("assets.regenerate", {{"stale", true}});
+    CHECK(re["count"].get<int>() >= 1);
+    CHECK(read_all(p.file(db)) != before);
+    CHECK(p.clip(db)["clips"][0]["loop"] == false);
+    CHECK(p.ok("anim3d.motion_db_info", {{"path", db}})["stale"] == false);
+}
+
+TEST_CASE(
+    "anim3d.motion_db: clip paths that differ only by case are one clip, and the info skips hidden and build folders") {
+    RigProject p;
+    const std::string walk = "anim/hero_walk.anim.json", db = "anim/hero.motiondb.json";
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", walk}});
+    const std::string err =
+        p.error_text("anim3d.motion_db", {{"clips", {walk, "anim/Hero_Walk.anim.json"}}, {"rig", kHero}});
+    CHECK(contains(err, "/clips/1"));
+    CHECK(contains(err, "Hero_Walk"));
+    CHECK(contains(err, "hero_walk"));
+    p.ok("anim3d.motion_db", {{"clips", {walk}}, {"rig", kHero}});
+    const std::string bytes = read_all(p.file(db));
+    for (const char* extra :
+         {"build/x.motiondb.json", ".hidden/y.motiondb.json", "anim/node_modules/z.motiondb.json"}) {
+        std::filesystem::create_directories(std::filesystem::path(p.file(extra)).parent_path());
+        write_all(p.file(extra), bytes);
+    }
+    const Json list = p.ok("anim3d.motion_db_info", Json::object());
+    REQUIRE(list["databases"].size() == 1);
+    CHECK(list["databases"][0] == db);
 }

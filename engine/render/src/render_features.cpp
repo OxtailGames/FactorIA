@@ -388,7 +388,8 @@ std::vector<FeatureDef> build_table() {
          "and lit with the atlas's normals, with the dithered cross-fade of the last level. Every backend (M75-P1c); "
          "a mesh that casts shadows casts a shadow shaped like the card (turned to the camera), not like the model. "
          "Foliage.impostorDistance draws the instances of a Foliage as cards the same way (the atlas next to each "
-         "model).",
+         "model). An atlas baked from a clip (model.bake_impostor clip, frames) is animated: the card shows the frame "
+         "of its Animator's clip time, else of the engine clock, blending the two nearest frames (M115.2).",
          nullptr},
         {"occlusionCpu", "",
          "Occlusion culling on the CPU: the Occluder entities are rasterised into a small depth buffer "

@@ -1723,6 +1723,9 @@ private:
     std::unique_ptr<ClipRuntime> p_;
 };
 
+// What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D_MOTION.md, "Root motion").
+enum class RootMotionMode : std::int32_t { Off, Planar, Full };
+
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
 struct AnimatorRuntime {
     std::shared_ptr<const SkeletonAsset> skeleton;
@@ -1765,6 +1768,32 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // ---- Root motion (Animator.rootMotion, animation.h). The extraction runs in the sequential part of the step, the pose jobs only read.
+    // The root bone: -2 = not resolved, -1 = the model has none, else the node; `rootChain` runs from the top-most ancestor to it.
+    // `rootNodeKey` (the rootBone text) and `rootNodeFor` (the skeleton) are what it was resolved for: a change resolves it again.
+    int rootNode = -2;
+    std::string rootNodeKey;
+    const SkeletonAsset* rootNodeFor = nullptr;
+    std::vector<int> rootChain;
+    RootMotionMode rootModeSeen =
+        RootMotionMode::Off;  // the mode the last pose was built with (a change rebuilds the pose)
+    // Where the root is at time 0 of the clip that plays (`rootStart`) and of the one fading out (`rootStartFrom`): what the visible pose
+    // keeps of the extracted axes. `clip` is the clip index they belong to (-1 = none).
+    struct RootStart {
+        int clip = -1;
+        Vec3 pos{0, 0, 0};
+        float yaw = 0.0f;  // radians
+    };
+    RootStart rootStart, rootStartFrom;
+    // True from the step that made a movement (Animator.rootDelta, rootYawDelta) until apply_root_motion (runtime/root_motion.h) used it.
+    bool rootPending = false;
+    bool rootWarned = false;  // the controller warning of apply_root_motion was given
+    // Update rate by distance (Animator.rateByDistance, update_animation_rates): a hint the rendering camera writes, presentation state that is
+    // never saved, hashed or replayed. How often the pose is rebuilt: 1 = every step, 2 or 4 = every 2nd or 4th step, 0 = not at all (the
+    // entity is out of the camera's view). Time, events and the state machine always run; only the palette is skipped.
+    std::uint8_t rateEvery = 1;
+    std::uint8_t rateSkipped = 0;  // steps since the pose was last built
+    bool palettePending = false;   // a step wanted a new pose and skipped it: the next allowed step builds it
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).
@@ -1778,7 +1807,9 @@ struct Animator {
     float speed = 1.0f;  // playback speed multiplier (1 = authored speed, 0 = frozen)
     bool loop = true;
     bool playing = true;
-    float fade = 0.2f;             // seconds of cross-fade when `clip` is changed by assignment
+    bool rateByDistance =
+        false;          // far or off-screen: rebuild the pose less often (QualityLimits.animationFullRateDistance...)
+    float fade = 0.2f;  // seconds of cross-fade when `clip` is changed by assignment
     Json params = Json::object();  // state machine: parameters and their start values {"speed": 0, "jump": false}
     Json states =
         Json::object();  // state machine: {"idle": {"clip": "Idle", "loop": true, "speed": 1, "onEnter": "event"}}
@@ -1788,6 +1819,11 @@ struct Animator {
     std::string state;             // state machine: current state ("" = the first state of `states`)
     float time = 0.0f;             // runtime: seconds into the current clip (assignable: seek)
     Json values = Json::object();  // runtime: current value of every parameter
+    RootMotionMode rootMotion = RootMotionMode::Off;  // what the root bone's movement does to the entity
+    std::string rootBone;                             // the bone it is taken from; "" = the rig's root, else the hips
+    Vec3 rootDelta{
+        0, 0, 0};  // runtime: the movement of the last step in the entity's own frame, model units (before its scale)
+    float rootYawDelta = 0.0f;  // runtime: the turn of the last step, degrees around Y
     // Runtime, not reflected. The renderer reads `palette`: one skinning matrix per joint of skin 0 (jointGlobal *
     // inverseBind, in the glTF's model space); empty while there is no skin. Written by update_animators (animation.h).
     std::vector<Mat4> palette;
@@ -1999,6 +2035,158 @@ struct IK3D {
     float maxPelvisRise = 0.15f;  // foot placement: the most the pelvis goes up, model units
     Json status = Json::array();  // runtime: one object per solver {name, type, active, reached, error, ...}
     IK3DRuntime rt;
+};
+
+// -------------------------------------------------------------------------------------------------------- crowds ---
+// How a crowd agent is drawn this frame, from the nearest to the cheapest (M115.2): `Full` = its own skinning (a real animated pose),
+// `Baked` = a frame of a baked clip (one palette frame shared by every agent of the same clip and phase), `Impostor` = a frame of
+// the animated impostor atlas (a card), `Culled` = not drawn (outside the view or past the budget). The numbers are the `tier` of
+// CrowdInstance (crowd_render.h) and are stable: a renderer and a test may compare them.
+enum class CrowdTier : std::uint8_t { Full = 0, Baked = 1, Impostor = 2, Culled = 3 };
+
+// What the crowd system keeps per Crowd between steps, struct of arrays: index i of every vector is the same agent. Never serialized;
+// copying a Crowd copies it. Every vector has the same size (an agent that left keeps its slot with `alive` 0 until the system
+// compacts the arrays and raises `version`).
+struct CrowdRuntime {
+    std::vector<Vec3> position;  // world metres
+    std::vector<Vec3> velocity;  // world metres per second
+    std::vector<float> facing;   // yaw in radians about +Y (0 looks along +Z)
+    std::vector<float>
+        phase;  // 0..1 of the clip's length: the agent's own offset, drawn once from `seed` and world.rng()
+    std::vector<std::uint32_t> clipIndex;  // 0 idle, 1 walk, 2 run (the order of Crowd.clips)
+    std::vector<std::uint32_t> tint;       // 0xRRGGBB multiplied into the agent's colour (0xFFFFFF = unchanged)
+    std::vector<CrowdTier> tier;           // how the agent is drawn now
+    std::vector<std::uint8_t> alive;       // 1 = a live agent, 0 = a free slot
+    // What changes how the agent moves from now on, so it travels with the agent when a Crowd is copied and is part of the state hash:
+    // its own walking speed (0.9 to 1.1 times Crowd.speed), how long it has wanted to move without moving, and whether it stands at
+    // its goal. What the system keeps outside the component (and a copy of a Crowd therefore loses): the grid and flow fields (rebuilt
+    // from the scene), whether `crowd.set_goal` asked to run (back to walking), and the count of spawn calls (only mixes the next
+    // spawn's draws, which come from world.rng() as well).
+    std::vector<float> speedFactor;
+    std::vector<float> stuckTime;  // seconds
+    std::vector<std::uint8_t> arrived;
+    // For the motion vectors of the renderer: where the agent was and which way it faced one simulation step ago (the same as the
+    // current ones when it was just spawned, and for the step after a position written from outside, a teleport). The renderer reads
+    // them only when they have as many entries as `position`; a system that does not keep them leaves them empty (no motion of its own
+    // is drawn for the agents, only the animation moves in the velocity image). Not in the state hash: they follow from the others.
+    std::vector<Vec3> prevPosition;
+    std::vector<float> prevFacing;
+    std::uint64_t version = 0;  // raised every time the set of agents changes (spawn, clear, compaction)
+    bool started = false;       // the initial `count` agents were spawned
+    bool warned = false;        // a problem was already logged (once per component)
+};
+
+// The most agents one Crowd keeps (Crowd.count and crowd.spawn stop here); the graphics presets lower it further (maxCrowdAgents).
+inline constexpr std::int32_t kMaxCrowdAgents = 100000;
+
+// A crowd of agents that walk to a goal and avoid each other, drawn as instances of one skinned model (M115.2, docs/NAVIGATION.md,
+// "Crowds"). This is only the configuration: the agents are runtime data (CrowdRuntime), not entities, and they are not saved with
+// the scene: a copy of the struct in C++ keeps its agents, but an entity duplicated or a prefab instanced goes through JSON, which has only this
+// configuration, so that copy starts its own crowd. `count` agents are spawned inside `spawnArea` when the scene starts; scripts and commands add, remove and redirect agents.
+// The box fields (`spawnArea`, `bounds`) are objects {"min": [x, y, z], "max": [x, y, z]} in world space.
+struct Crowd {
+    std::string model;  // asset path of the skinned model (.glb/.gltf) every agent shows
+    Json clips =
+        Json::object();  // {"idle": name, "walk": name, "run": name}: clip names of the model or paths of 3D clip files
+    std::string impostor;             // asset path of an animated impostor atlas for the far tier (optional)
+    std::int32_t count = 0;           // agents spawned at the start, 0..kMaxCrowdAgents
+    Json spawnArea = Json::object();  // {"min": [x, y, z], "max": [x, y, z]}: where the first agents appear
+    Vec3 goal{0, 0, 0};               // where the agents walk to
+    Json goals = Json::array();    // optional list of [x, y, z]: each agent walks to one of them (the goal when empty)
+    Json bounds = Json::object();  // {"min": [x, y, z], "max": [x, y, z]}: the area of the navigation grid
+    float cellSize = 0.5f;         // metres a cell of the navigation grid is wide
+    float speed = 1.4f;            // walking speed, metres per second
+    float maxSpeed = 3.0f;         // the fastest an agent runs, metres per second
+    float radius = 0.3f;           // the space an agent takes, metres
+    float avoidance = 0.5f;        // 0..1: how strongly agents steer around each other
+    float neighbourRadius = 3.0f;  // metres an agent looks around for others to avoid
+    std::int32_t maxNeighbours = 8;  // the most others an agent considers
+    std::int32_t seed = 0;  // 0..2147483647 (read as a u32): mixed with world.rng() for each agent's own phase and tint
+    float tint = 0.0f;      // 0..1: how much each agent's colour differs from the model's
+    CrowdRuntime rt;
+};
+
+// ------------------------------------------------------------------------------------------------ motion matching ---
+struct MotionMatcherCache;  // the loaded database, its clips bound to the model's bones (src/motion_match.cpp)
+
+// What the motion matcher (motion_match.h) keeps per MotionMatcher between steps. Never serialized; copying a MotionMatcher copies it.
+struct MotionMatcherRuntime {
+    std::int32_t entry = -1;  // the index in the database of the frame being played (-1 = none yet)
+    float clipTime = 0.0f;  // seconds into the clip of `entry` (the row's own time when it was chosen, then advancing)
+    float sinceSearch = 0.0f;     // seconds since the last search
+    float costTrajectory = 0.0f;  // the cost parts of the chosen frame at the last search
+    float costFeet = 0.0f;
+    float costHips = 0.0f;
+    float costTotal = 0.0f;
+    std::uint32_t searches = 0;     // searches made so far
+    std::uint32_t jumps = 0;        // searches that moved to another frame
+    std::uint32_t rowsVisited = 0;  // rows the last search weighed
+    // Inertial blend (M115.5): per node of the model, what the pose the last jump left behind still differs by (the local
+    // translation to add, the local rotation to put in front), fading to 0 over `blendTime` as `blendElapsed` grows. Empty while no
+    // blend runs.
+    std::vector<Vec3> offsetPosition;
+    std::vector<Quat> offsetRotation;
+    float blendElapsed = 0.0f;
+    // Early searches (the playing row is far from where the character is asked to go, or its clip has ended): while they keep
+    // finding the row already playing they come further apart, `searchBackoff` seconds at least, doubling up to `searchInterval`; 0 =
+    // the first one is not delayed. Any jump, a new database or a search at the regular time that moves to another row resets it.
+    float searchBackoff = 0.0f;
+    // MotionMatcher.weights as the search reads them (trajectory, feet, hips), read again only when the Json differs from
+    // `weightsSource`.
+    float weightValues[3] = {1.0f, 1.0f, 1.0f};
+    Json weightsSource;
+    bool weightsRead = false;
+    std::uint64_t databaseGen =
+        0;  // the generation of the database `entry` indexes (a different one resets the search)
+    std::shared_ptr<const MotionMatcherCache>
+        cache;                   // never changed in place: a matcher that needs another one makes a new one
+    Vec3 lastPosition{0, 0, 0};  // the entity's place at the last step (the velocity it moved at)
+    bool hasLastPosition = false;
+    bool started = false;
+    // Problems already logged, one bit per kind (kWarn*): each kind is said once per component.
+    std::uint8_t warned = 0;
+    static constexpr std::uint8_t kWarnNoDatabase = 1;   // `database` is empty
+    static constexpr std::uint8_t kWarnDatabase = 2;     // the database or one of its clips does not load
+    static constexpr std::uint8_t kWarnWeightPart = 4;   // `weights` names a part that does not exist
+    static constexpr std::uint8_t kWarnWeightValue = 8;  // a weight that is not a number
+    // Foot lock (MotionMatcher.footLock): per foot (the rig's left then right foot), whether it is pinned, how strongly (1 pinned, fading
+    // to 0 over the release blend) and where, in world space.
+    struct FootLock {
+        bool locked = false;
+        float weight = 0.0f;
+        Vec3 target{0, 0, 0};
+        bool contact = false;  // the foot is planted in the row now playing (before any pin)
+    };
+    std::array<FootLock, 2> foot{};
+    // The last jumps to another frame, oldest first (at most kMaxJumpLog), for the debug view (anim3d.motion_debug).
+    struct Jump {
+        std::uint32_t step = 0;  // the matcher's step count when it jumped
+        std::int32_t from = -1;  // row of the database that was playing (-1 = none: the first frame)
+        std::int32_t to = -1;    // row it jumped to
+        float cost = 0.0f;       // the weighted cost of `to`
+        float stayCost = -1.0f;  // what staying on `from` would have cost (-1 = unknown)
+    };
+    static constexpr std::size_t kMaxJumpLog = 8;
+    std::vector<Jump> recentJumps;
+    std::uint32_t steps = 0;  // steps the matcher posed its Animator
+};
+
+// Picks every `searchInterval` seconds the frame of a motion database (anim3d.motion_db, *.motiondb.json) whose pose and future path
+// best fit where the character wants to go, and plays on from there (M115.5). It drives the pose of the Animator on the same entity.
+// Only the configuration is saved: `desiredVelocity` and `desiredFacing` are set by a script every step (or taken from the
+// CharacterController3D when `followController` is on).
+struct MotionMatcher {
+    std::string database;  // asset path of the *.motiondb.json
+    Json weights = Json::
+        object();  // {"trajectory": w, "feet": w, "hips": w}: how much each part of the cost counts (1 each when missing)
+    float searchInterval = 0.1f;    // seconds between two searches (0.016..1)
+    float blendTime = 0.2f;         // seconds a jump to another frame takes to blend in (0..1)
+    bool footLock = true;           // keep a planted foot where it is (the IK3D foot solvers)
+    bool followController = true;   // take desiredVelocity and desiredFacing from the CharacterController3D
+    Vec3 desiredVelocity{0, 0, 0};  // where the character wants to go, metres per second in world space
+    float desiredFacing = 0.0f;     // the yaw it wants to look at, radians about +Y
+    bool mirror = true;             // allow the mirrored entries of the database
+    MotionMatcherRuntime rt;
 };
 
 // ------------------------------------------------------------- physics ---

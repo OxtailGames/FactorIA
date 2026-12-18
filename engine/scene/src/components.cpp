@@ -3433,6 +3433,20 @@ static void register_animator(TypeRegistry& r) {
             "loop", &Animator::loop,
             "true = start over when the clip ends. false = stop on the last pose and send the `anim.finished` event.")
         .field("playing", &Animator::playing, "Set false to pause, true to play.")
+        .field(
+            "rateByDistance", &Animator::rateByDistance,
+            "true = a character far from the camera or out of its view rebuilds its pose less often: every step up to "
+            "the graphics preset's animationFullRateDistance, every 2nd step up to animationBakedDistance, every 4th "
+            "beyond it, and not at all while it is outside the view. The clip time, the events and the state machine "
+            "always run every step, so what the game sees (events, state, time) is the same with it on or off; only "
+            "the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics "
+            "preset (graphics.preset); without them nothing is skipped. Caveats: the rate follows the first "
+            "rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a "
+            "second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette "
+            "see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a "
+            "character out of its view is not rebuilt at all). The cone also depends on the size of the game "
+            "target (the window): which characters are rebuilt can change when the window is resized. Leave this "
+            "off for a character those must see exact.")
         .field("fade", &Animator::fade,
                "Cross-fade seconds used when `clip` is changed by assignment (play() takes its own).")
         .range(0, 60)
@@ -3476,10 +3490,41 @@ static void register_animator(TypeRegistry& r) {
         .field("state", &Animator::state,
                "State machine: the state the animator is in (the start state when set in the scene; empty = the first "
                "state of `states`). Updated as transitions fire.")
+        .enum_field(
+            "rootMotion", &Animator::rootMotion, {"off", "planar", "full"},
+            "What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off "
+            "(default): "
+            "nothing, the clip plays in place or the root moves the mesh away from the entity. planar: the root's x, z "
+            "movement and its turn around Y move and turn the entity, and the visible pose keeps the root where the "
+            "clip "
+            "starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes "
+            "to "
+            "the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the "
+            "Transform (docs/animation/ANIMATION_3D_MOTION.md, \"Root motion\"). Read the last step in rootDelta and "
+            "rootYawDelta.")
+        .field("rootBone", &Animator::rootBone,
+               "Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the "
+               "hips of "
+               "every rig.bake rig), else a bone called hips or pelvis, else the first joint of the skin. An unknown "
+               "name is "
+               "logged once and no root motion happens.")
         .field("time", &Animator::time,
                "Runtime state: seconds into the current clip. Assigning it seeks (no events fire).")
         .runtime_only()
         .field("values", &Animator::values, "Runtime state: current value of every state machine parameter.")
+        .runtime_only()
+        .field("rootDelta", &Animator::rootDelta,
+               "Runtime state, read only, overwritten every step: the movement root motion took from the clip in the "
+               "last fixed step, in the "
+               "entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the "
+               "entity's "
+               "scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek.")
+        .runtime_only()
+        .field("rootYawDelta", &Animator::rootYawDelta,
+               "Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in "
+               "the last fixed step, "
+               "degrees "
+               "(positive turns the forward axis towards +X).")
         .runtime_only();
 }
 
@@ -3744,6 +3789,140 @@ static void register_ik3d(TypeRegistry& r) {
                "lift (ground offset, model units), reached and error. A solver with problem:true did not parse.")
         .runtime_only()
         .read_only();
+}
+
+// Feature::Mesh3D
+static void register_crowd(TypeRegistry& r) {
+    r.add<Crowd>(
+         "Crowd",
+         "A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one "
+         "skinned model (docs/NAVIGATION.md, \"Crowds\"). This is the configuration only: the agents are runtime data "
+         "(not entities, not bodies, not saved with the scene: a loaded scene spawns them again from `count`). `count` "
+         "agents appear inside `spawnArea` when the scene starts; `crowd.spawn`, `crowd.clear`, `crowd.set_goal` and "
+         "`crowd.info` (a script calls them with fa.call) change and read them later. They walk the flow field of a "
+         "navigation grid built from the static colliders inside `bounds` and steer around each other. Each agent "
+         "picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance "
+         "as a real skinned character, a frame of a baked clip or a card of the animated impostor.",
+         "3D")
+        .asset_field("model", &Crowd::model, "mesh",
+                     "Project-relative path of the skinned model (.glb/.gltf) every agent shows. Empty = nothing is "
+                     "drawn.")
+        .field("clips", &Crowd::clips,
+               "Object {\"idle\": ..., \"walk\": ..., \"run\": ...}: for each, a clip name of the model or the path of "
+               "a 3D clip file (*.anim3d.json). A missing key = that clip is not used (an agent that is slower than "
+               "that gait plays the next one it has).")
+        .asset_field("impostor", &Crowd::impostor, "any",
+                     "Project-relative path of an animated impostor atlas (`model.bake_impostor` with a clip) that the "
+                     "agents beyond the animated-impostor distance of the graphics preset show. Empty = none: far "
+                     "agents keep the baked animation.")
+        .field("count", &Crowd::count,
+               "How many agents appear when the scene starts, 0 to 100000 (the graphics preset's maxCrowdAgents "
+               "lowers it on a weaker device). 0 = none: add them with `crowd.spawn`. Changing it while the game runs "
+               "removes the agents and spawns the new number.")
+        .range(0, static_cast<float>(kMaxCrowdAgents))
+        .field("spawnArea", &Crowd::spawnArea,
+               "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the box the first `count` agents "
+               "appear in (a random place of it for each, from the seed). The agents walk on the plane y = min y of "
+               "the box. "
+               "Empty = x and z within 5 m of the entity, at its height.")
+        .field("goal", &Crowd::goal, "World position [x, y, z] the agents walk to when `goals` is empty.")
+        .field("goals", &Crowd::goals,
+               "Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it "
+               "appeared (by its index), so a crowd can split over several exits. Empty = every agent walks to "
+               "`goal`.")
+        .field("bounds", &Crowd::bounds,
+               "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the area of the navigation grid the "
+               "agents steer on. Static boxes, spheres and capsules inside it (no RigidBody3D, or a Static one) that "
+               "stand "
+               "higher than 0.3 m above the walking plane and start lower than 2 m above it block the agents. Agents "
+               "never "
+               "leave it. Empty = the spawn area grown by 20 m on x and z.")
+        .field("cellSize", &Crowd::cellSize,
+               "Metres a cell of the navigation grid is wide. Smaller cells follow walls more closely and cost more "
+               "memory (the grid is capped at 1048576 cells: a larger area gets wider cells and one warning).")
+        .range(0.05f, 100.0f)
+        .field("speed", &Crowd::speed, "Walking speed in metres per second: the speed of the `walk` clip.")
+        .range(0.0f, 100.0f)
+        .field("maxSpeed", &Crowd::maxSpeed,
+               "The fastest an agent goes, in metres per second (the speed of the `run` clip). Not below `speed`.")
+        .range(0.0f, 100.0f)
+        .field("radius", &Crowd::radius, "The space an agent takes, in metres: other agents keep this far apart.")
+        .range(0.01f, 10.0f)
+        .field("avoidance", &Crowd::avoidance,
+               "0 to 1: how strongly an agent steers around the others. 0 = it walks through them, 1 = it gives way "
+               "as early and as much as it can.")
+        .range(0.0f, 1.0f)
+        .field("neighbourRadius", &Crowd::neighbourRadius,
+               "Metres around an agent in which it looks for others to avoid. Larger sees them earlier and costs more.")
+        .range(0.1f, 100.0f)
+        .field("maxNeighbours", &Crowd::maxNeighbours,
+               "The most other agents an agent considers (the nearest ones, ties by index). Lower is faster.")
+        .range(1.0f, 64.0f)
+        .field("seed", &Crowd::seed,
+               "0 to 2147483647 (read as an unsigned 32-bit number): mixed with world.rng() to give each agent its "
+               "own animation phase and tint. The same seed in the same scene gives the same crowd.")
+        .range(0.0f, 2147483647.0f)
+        .field("tint", &Crowd::tint,
+               "0 to 1: how much the colour of each agent differs from the model's (a different tint per agent, with "
+               "no extra draw call). 0 = every agent has the model's colour.")
+        .range(0.0f, 1.0f);
+}
+
+// Feature::Mesh3D
+static void register_motion_matcher(TypeRegistry& r) {
+    r.add<MotionMatcher>(
+         "MotionMatcher",
+         "Motion matching for the skinned model of the Animator on the same entity "
+         "(docs/animation/ANIMATION_3D_MOTION.md, "
+         "\"Motion matching\"): every `searchInterval` seconds it looks in a motion database (`anim3d.motion_db`) for "
+         "the frame whose pose and future path fit `desiredVelocity` and `desiredFacing` best, and plays on from "
+         "there; a jump to another frame blends over `blendTime` as an inertial offset that fades out (never a "
+         "cross-fade). The matcher poses the Animator itself: the Animator's own clip does not play. The "
+         "character's movement and turn go to the entity through `Animator.rootMotion` (planar or full; off = the "
+         "entity is moved by something else and the matcher only poses the bones). With a CharacterController3D "
+         "or a body on the entity the usual setup is `followController` on and `Animator.rootMotion` off.",
+         "3D")
+        .asset_field("database", &MotionMatcher::database, "any",
+                     "Project-relative path of the *.motiondb.json that `anim3d.motion_db` writes next to the clips. "
+                     "Empty = nothing plays (said once in the log). A database whose clips do not load, or that "
+                     "was written again, is read again at the next search.")
+        .field("weights", &MotionMatcher::weights,
+               "Object {\"trajectory\": w, \"feet\": w, \"hips\": w} with numbers 0 or more: how much each part of "
+               "the cost counts (the future path, the feet, the hip speed). A missing key = 1; a key that is not one "
+               "of the three, or a value that is not a number, is said once in the log and counts 1.")
+        .field("searchInterval", &MotionMatcher::searchInterval,
+               "Seconds between two searches of the database (0.016 to 1; the matcher also searches at once when the "
+               "frame playing no longer goes where the character wants, or when its clip ends). Shorter reacts faster "
+               "and costs more.")
+        .range(0.016f, 1.0f)
+        .field("blendTime", &MotionMatcher::blendTime,
+               "Seconds a jump to another frame takes to blend in: the difference between the old pose and the new one "
+               "is kept per bone and fades out along a quintic curve, with no speed carried over. 0 = at once.")
+        .range(0.0f, 1.0f)
+        .field(
+            "footLock", &MotionMatcher::footLock,
+            "true = a foot that is planted in the clip stays where it touched down, in world space, until the "
+            "clip lifts it, so it does not slide when the entity moves differently from the clip. The matcher solves "
+            "the "
+            "leg with the IK3D two-bone solver (no IK3D component needed) and fades the pin out over 0.15 s. A foot is "
+            "planted while the playing clip lists a contact for its bone (the generated gaits do); a clip with no "
+            "contacts "
+            "never pins. Needs a rig with the humanoid leg roles (thigh, shin, foot).")
+        .field("followController", &MotionMatcher::followController,
+               "true = `desiredVelocity` (metres per second, y 0) and `desiredFacing` are read every step from the "
+               "CharacterController3D of the entity, else from its dynamic RigidBody3D, else from how far the entity "
+               "moved, and written back to the two fields (the facing is the direction of travel when it moves faster "
+               "than 0.1 m/s, else the entity's own). false = a script sets them.")
+        .field("desiredVelocity", &MotionMatcher::desiredVelocity,
+               "Where the character wants to go, metres per second in world space [x, y, z] (y is ignored). Written by "
+               "a script, or by the matcher when `followController` is on.")
+        .field("desiredFacing", &MotionMatcher::desiredFacing,
+               "The yaw the character wants to look at, in radians about +Y (0 looks along +Z). Written by a script, "
+               "or by the matcher when `followController` is on.")
+        .field("mirror", &MotionMatcher::mirror,
+               "true = the mirrored entries of the database may be chosen (a left turn from a right turn). false = "
+               "only the clips as they were made. The mirrored pose is the pose with the left and right bones "
+               "swapped (names ending in _l / _r).");
 }
 
 static void register_physics2d(TypeRegistry& r) {
@@ -5371,6 +5550,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_face_components(r);
     if (feature_on(fs, Feature::Mesh3D)) {
         register_ik3d(r);
+        register_crowd(r);
+        register_motion_matcher(r);
         register_morph_weights(r);
     }
     register_physics2d(r);

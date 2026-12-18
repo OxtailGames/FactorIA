@@ -730,6 +730,9 @@
     set loop(v) { this.component.loop = v; }
     get playing() { return this.component.playing; }
     set playing(v) { this.component.playing = v; }
+    // Root motion (Animator.rootMotion): what the last fixed step took from the clip's root, in the entity's frame (model units) and as a turn in degrees.
+    get rootDelta() { return this.component.rootDelta; }
+    get rootYawDelta() { return this.component.rootYawDelta; }
   }
 
   // ============================================================================================== sprite animator
@@ -6042,7 +6045,9 @@
     // hlodThreshold, instead of the group's children; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders, occlusionTests and meshesOccluded count the CPU occlusion culling;
     // portalsVisited and meshesCulledByArea the area and portal culling (0 with no enabled OcclusionArea). The other
     // impostors counts the cards of MeshRenderer.impostor drawn; foliageInstances the Foliage instances drawn in the main pass and
-    // foliageInstancesCulled the ones left out of the picture (0 with no Foliage). Throws
+    // foliageInstancesCulled the ones left out of the picture (0 with no Foliage). crowdFull, crowdBaked and crowdImpostors count the
+    // Crowd agents handed to the frame in each tier (Full and Baked also in meshes, the cards also in impostors), crowdDropped the agents
+    // left out (past QualityLimits.maxCrowdAgents or of a Crowd that cannot be drawn) and crowdDrawCalls the crowd draw calls. Throws
     // without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
     renderStats() {
       const s = N.renderStatsNow();

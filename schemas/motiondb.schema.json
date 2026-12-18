@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/motiondb.schema.json",
+  "title": "FactorIA motion database (*.motiondb.json, format factoria.motiondb/1)",
+  "description": "The database motion matching searches: one row of 27 features for every frame (at `rate` per second) of a set of 3D clips, plus the mirrored copy of each. Written by anim3d.motion_db (docs/animation/ANIMATION_3D_MOTION.md, \"Motion database\"); the rows are stored as parallel lists so the file stays small. Row i is entry i: `entries.clip[i]`, `entries.frame[i]`, `entries.mirrored[i]`, `entries.tagSet[i]` and the 27 numbers `features[27*i .. 27*i+26]`. The 27 numbers are in the character's root space (origin at the root bone's ground position, +Z along its facing, +Y up): trajectory (12: the root's x, z, sine and cosine of the facing change at 0.2, 0.4 and 0.6 s), feet (12: left then right, position x y z and velocity x y z), hips (3: velocity x y z). A file is stale when a clip's content no longer matches its `hash`; project.validate warns about it. Errors name the file and the JSON pointer.",
+  "type": "object",
+  "required": ["format", "rate", "clips", "scale", "entries", "features"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.motiondb/1",
+      "description": "File format identifier. Always \"factoria.motiondb/1\"."
+    },
+    "rig": {
+      "type": "string",
+      "description": "The baked rig (.rig.glb) the clips were made for, project-relative. anim3d.motion_db_info uses it for the generate calls of the holes."
+    },
+    "rate": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 120,
+      "description": "Rows per second of clip (30 unless anim3d.motion_db was given `fps`)."
+    },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The clips the rows come from; `entries.clip` indexes this list.",
+      "items": {
+        "type": "object",
+        "required": ["path", "hash", "duration"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "description": "Project-relative path of the 3D clip (*.anim.json)." },
+          "hash": { "type": "string", "description": "SHA-256 (hex) of the clip's content when the database was built. A different hash now means the clip changed and the database is stale." },
+          "duration": { "type": "number", "minimum": 0, "description": "Length of the clip in seconds." },
+          "loop": { "type": "boolean", "description": "Whether the clip loops. A looping clip repeats its path past its end; one that does not stops there." }
+        }
+      }
+    },
+    "scale": {
+      "type": "array",
+      "minItems": 27,
+      "maxItems": 27,
+      "items": { "type": "number", "exclusiveMinimum": 0 },
+      "description": "The standard deviation of each of the 27 feature dimensions over all rows (at least 0.0001). The matcher divides each dimension by it before it weighs the distance, so metres, speeds and angles count alike."
+    },
+    "tagSets": {
+      "type": "array",
+      "description": "The distinct tag lists of the rows, in the order they first appear; `entries.tagSet` indexes this list. A row's tags: the clip's generator kind, its file name, loop or once, then the `tags` of the build.",
+      "items": { "type": "array", "items": { "type": "string" } }
+    },
+    "entries": {
+      "type": "object",
+      "required": ["clip", "frame", "mirrored", "tagSet"],
+      "additionalProperties": false,
+      "description": "The rows as four lists of the same length, in the order clip by clip, the frames of the clip first and then, when mirrored, the same frames mirrored.",
+      "properties": {
+        "clip": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "Index into `clips` of each row." },
+        "frame": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "Frame of the clip (time = frame / rate seconds) of each row." },
+        "mirrored": { "type": "array", "items": { "enum": [0, 1] }, "description": "1 when the row is the left-right mirror of the frame, 0 when it is the frame as it is." },
+        "tagSet": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "Index into `tagSets` of each row." }
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": { "type": "number" },
+      "description": "27 numbers per row, rounded to 0.1 mm, one row per line: trajectory x z sin cos at 0.2 s, 0.4 s, 0.6 s; left foot position and velocity; right foot position and velocity; hip velocity. All in root space."
+    }
+  }
+}

@@ -620,6 +620,27 @@ std::array<float, 4> sample_anim3d_track(const Anim3DTrack& tr, bool quat, float
     return out;
 }
 
+Anim3DRootMotion anim3d_root_motion(const Anim3DClip& clip) {
+    Anim3DRootMotion out;
+    for (const char* bone : {"root", "hips", "pelvis"}) {
+        for (const Anim3DTrack& t : clip.tracks) {
+            if (t.channel != Anim3DChannel::Translation || t.bone != bone || t.keys.empty()) continue;
+            const std::array<float, 4> a = sample_anim3d_track(t, clip.quat, 0.0f);
+            const std::array<float, 4> b = sample_anim3d_track(t, clip.quat, clip.duration);
+            out.found = true;
+            out.bone = bone;
+            out.displacement = Vec3{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+            out.groundSpeed =
+                clip.duration > 0.0f
+                    ? std::sqrt(out.displacement.x * out.displacement.x + out.displacement.z * out.displacement.z) /
+                          clip.duration
+                    : 0.0f;
+            return out;
+        }
+    }
+    return out;
+}
+
 Anim3DBinding bind_anim3d(const Anim3DClip& clip, const SkeletonAsset& sk) {
     Anim3DBinding b;
     for (const Anim3DTrack& t : clip.tracks) {

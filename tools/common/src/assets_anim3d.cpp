@@ -17,6 +17,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_gen.h"
+#include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/anim3d_retarget.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/feel.h"
@@ -142,6 +143,14 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
     r["eventList"] = events;
     r["contactList"] = contact_list(*clip);
     if (clip->generated.is_object()) r["generated"] = clip->generated;
+    // What Animator.rootMotion would move the entity by: the root bone's translation from the start to the end of the clip.
+    const Anim3DRootMotion rm = anim3d_root_motion(*clip);
+    if (rm.found)
+        r["rootMotion"] =
+            obj({{"bone", rm.bone},
+                 {"displacement", Json::array({round_to(rm.displacement.x, 3), round_to(rm.displacement.y, 3),
+                                               round_to(rm.displacement.z, 3)})},
+                 {"groundSpeed", round_to(rm.groundSpeed, 3)}});
     Json steps = Json::array();
     if (a.contains("rig") && !a["rig"].is_null()) {
         const RigHold rig = rig_from_args("anim3d.info", projectDir, a);
@@ -414,7 +423,11 @@ std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRe
 
 Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.restore", a, "", {"path", "clip", "provenance"});
-    const std::string rel = clip_path_arg("anim3d.restore", a, "path");
+    // A motion database (anim3d.motion_db's undo) is put back the same way as a clip.
+    const bool isDb = a.contains("path") && a["path"].is_string() &&
+                      ends_with(to_lower(a["path"].get<std::string>()), kMotionDbSuffix);
+    const std::string rel =
+        isDb ? motion_db_path_arg("anim3d.restore", a, "path") : clip_path_arg("anim3d.restore", a, "path");
     if (!a.contains("clip"))
         fail("invalid_argument",
              "anim3d.restore: give `clip`, the whole document to write, or null to delete the file.",
@@ -471,6 +484,13 @@ Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
         if (hasProv && !a["provenance"].is_null())
             deleted["warnings"] = Json::array({"`provenance` was ignored: deleting a clip removes its record too."});
         return deleted;
+    }
+    if (isDb) {
+        auto db = motion_db_from_json(a["clip"], rel);
+        if (!db.ok()) fail("invalid_argument", "anim3d.restore: " + db.error().message, db.error().hint);
+        const Json prevProv = write_clip_json(projectDir, rel, motion_db_to_json(*db),
+                                              hasProv ? a["provenance"] : Json(nullptr), hasProv, &motion_db_format());
+        return obj({{"path", rel}, {"restored", true}, {"undo", undo_restore(rel, before, prevProv)}});
     }
     if (!a["clip"].is_object() || !is_anim3d_json(a["clip"]))
         fail("invalid_argument",
@@ -1335,13 +1355,17 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = true;
         info.summary = "Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with "
                        "`rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project.";
-        info.description = "Reads the clip with the loader's own rules, so a file the game could not play comes back "
-                           "as an error with the JSON pointer of each problem. The result gives the length, whether it "
-                           "loops, the ground speed, the tracks (bone, channel, key count, first and "
-                           "last time), the events and the contacts (stretches where a foot is on the ground), and, "
-                           "for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones "
-                           "the rig does not have (with 'did you mean'). "
-                           "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\"}";
+        info.description =
+            "Reads the clip with the loader's own rules, so a file the game could not play comes back "
+            "as an error with the JSON pointer of each problem. The result gives the length, whether it "
+            "loops, the ground speed, the tracks (bone, channel, key count, first and "
+            "last time), the events and the contacts (stretches where a foot is on the ground), and, "
+            "for a generated clip, `generated` (kind and parameters). With `rig` it also reports bones "
+            "the rig does not have (with 'did you mean'). "
+            "`rootMotion` (when the clip moves its root bone, `root`, `hips` or `pelvis`) gives how far the "
+            "root travels from the start to the end of the clip in meters (`displacement` x, y, z) and the "
+            "mean speed on the ground in m/s: what an Animator with rootMotion moves its entity by. "
+            "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\"}";
         info.inputSchema = Json::object({{"type", "object"},
                                          {"additionalProperties", false},
                                          {"properties", obj({{"path", pathReadProp}, {"rig", rigProp}})}});
@@ -1622,16 +1646,20 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is "
             "ignored (the record is removed with the file); without it a restore keeps the record the usual way. The "
             "manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: "
-            "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null}";
+            "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null} A path ending in .motiondb.json puts back a "
+            "motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
              {"required", Json::array({"path", "clip"})},
              {"properties",
-              obj({{"path", pathProp},
+              obj({{"path", path_property("write", "The 3D clip file (ending in .anim.json) or the motion database "
+                                                   "(ending in .motiondb.json), project-relative.")},
                    {"clip",
-                    Json::object({{"type", Json::array({"object", "null"})},
-                                  {"description", "The whole clip document to write, or null to delete the file."}})},
+                    Json::object(
+                        {{"type", Json::array({"object", "null"})},
+                         {"description",
+                          "The whole clip (or motion database) document to write, or null to delete the file."}})},
                    {"provenance",
                     Json::object({{"type", Json::array({"object", "null"})},
                                   {"description", "The assets.json provenance record to put back as it is (null "

@@ -373,7 +373,7 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   name has none). A mesh whose atlas file does not exist keeps drawing as a mesh, silently; an atlas that cannot be read or
   does not validate warns once (`Foliage impostor ...`) and the mesh keeps drawing. The cards are the cards of a
   `MeshRenderer.impostor`: the same shader, atlas views blending, lighting and cut to the silhouette, the instances of one
-  mesh as one instanced draw, `renderStats.impostors` counts them as it counts those of a `MeshRenderer`, and the instances drawn as cards are not in
+  mesh as one instanced draw, `renderStats.impostors` counts them as it counts those of a `MeshRenderer` (and the far cards of a `Crowd`, which `crowdImpostors` counts too), and the instances drawn as cards are not in
   `foliageInstances`. The mesh crosses over to the card inside a band of 10% of the distance (at least 1 m) with the same
   dither as the fade (8 steps, nothing stored between frames: it depends on the distance only), and `fadeStart` and
   `fadeEnd` still fade the card out. `impostorDistance` is scaled by the graphics preset's `foliageDistance` like

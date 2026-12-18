@@ -2,6 +2,20 @@
 
 # Commands: scene
 
+## `anim3d.motion_debug`
+
+Since 0.70.0.
+
+What a MotionMatcher is doing: the wanted and matched paths, the clip and frame, the cost, the last jumps.
+
+Capabilities: read
+
+Describes the MotionMatcher of `entity` in the running world (a scene that has not stepped yet answers `ready: false` with a hint). Result: {entity, position, database, footLock, ready, steps, searches, jumps, rowsVisited, cost: {trajectory, feet, hips, total}, rows, playing: {row, clip, clipIndex, frame, time, duration, mirrored, tags}, desired: {velocity, facing, trajectory: [{t, local: [x, z], world: [x, y, z], facing}]}, matched: {trajectory: [...]}, recentJumps: [{step, from, fromClip, to, toClip, cost, stayCost}], feet: [{foot, contact, pinned, weight, target}]} (numbers rounded to 4 decimals; facing in degrees). `desired` is the path the matcher asks the database for (0.2, 0.4 and 0.6 s ahead, in metres and world space); `matched` is the path of the row now playing, in the entity's heading; `cost` is the last search's weighted cost of the row it chose; `recentJumps` lists the last eight changes of row, oldest first, with what staying on the old row would have cost. `error` or `hint` say why `ready` is false. Example: anim3d.motion_debug {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a MotionMatcher component. |
+
 ## `biomes.create` (modifies state)
 
 Since 0.68.0.
@@ -35,6 +49,71 @@ Capabilities: read, state
 | `points` | array | yes | Joint positions [x, y] in the parent's local space, from the root of the chain to its tip. |
 | `names` | array | no | One name per bone (points - 1). |
 | `prefix` | string | no | Name prefix when `names` is not given. Default "bone". |
+
+## `crowd.clear` (modifies state)
+
+Since 0.70.0.
+
+Remove every agent of a Crowd.
+
+Capabilities: read, state
+
+Removes all the agents of the Crowd of `entity`. It does not spawn its `count` again (change `count` or call crowd.spawn for that). Result: {entity, removed}. Example: crowd.clear {"entity": "plaza"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+
+## `crowd.info`
+
+Since 0.70.0.
+
+What a Crowd is doing: agents, how they are drawn, speed, stuck ones, the grid.
+
+Capabilities: read
+
+Describes the Crowd of `entity`. Result: {agents, full, baked, impostor, culled, meanSpeed, stuck, goals, running, started, grid: {columns, rows, cellSize, blocked}}. `full`, `baked`, `impostor` and `culled` count the agents of each draw tier of the last step (docs/NAVIGATION.md, "Crowds"); `meanSpeed` is in m/s; `stuck` counts the agents that want to move and have not for two seconds; `grid` is the navigation grid built from the static colliders (zeros before the first step). Example: crowd.info {"entity": "plaza"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+
+## `crowd.set_goal` (modifies state)
+
+Since 0.70.0.
+
+Send a Crowd somewhere else: one goal point or several.
+
+Capabilities: read, state
+
+Sets where the agents of the Crowd of `entity` walk: `goal` [x, y, z] (only x and z count) or `goals`, a list of points (at most 32 count): each agent walks to the one its index picks. It writes the Crowd's `goal` and `goals` fields, so the scene saves them. Give exactly one of `goal` and `goals`. `run` true makes the agents run at the Crowd's maxSpeed (an alarm), false walks again; leave it out to keep how they move. Result: {entity, goals, run}. Example: crowd.set_goal {"entity": "plaza", "goal": [12, 0, -4], "run": true}
+
+A goal outside the Crowd's `bounds` is the nearest cell of the grid. Agents that already stand at their goal walk again when the goals change. A goal the agents cannot reach (walled in) leaves them where they are.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+| `goal` | array | no | One point [x, y, z] in world metres. |
+| `goals` | array | no | Several points [[x, y, z], ...]: each agent walks to one. |
+| `run` | boolean | no | true: run at maxSpeed; false: walk at speed. Default: unchanged. |
+
+## `crowd.spawn` (modifies state)
+
+Since 0.70.0.
+
+Add agents to a Crowd, inside its spawn area or a box you give.
+
+Capabilities: read, state
+
+Adds `count` agents (default 1) to the Crowd of `entity`, at random places of its `spawnArea` (or of `area`, a box {"min": [x, y, z], "max": [x, y, z]}; only x and z count, they walk on the plane of the spawn area). A Crowd that has not started yet spawns its own `count` first. The Crowd keeps at most 100000 agents, fewer on a graphics preset with a lower maxCrowdAgents: the rest are not spawned and the result says so. Result: {entity, spawned, total, capped, cap}. Example: crowd.spawn {"entity": "plaza", "count": 50}
+
+The agents are not entities: they do not appear in scene.list, and a saved scene keeps only the Crowd component (the agents spawn again, from its `count`, when the scene is loaded). Each new agent's place, phase, speed and tint come from the world's random generator and the Crowd's `seed`, so the same calls on the same frames give the same agents. A place that is blocked by a static collider is drawn again up to 8 times; when the eighth is blocked too, the agent stays there and walks out of it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with a Crowd component. |
+| `count` | integer | no | How many agents to add. Default 1. |
+| `area` | object | no | Box {"min": [x, y, z], "max": [x, y, z]} in world metres where the new agents appear; default: the Crowd's spawnArea. |
 
 ## `daycycle.create` (modifies state)
 

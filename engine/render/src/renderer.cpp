@@ -72,6 +72,11 @@ Json RenderStats::to_json() const {
                 {"terrainTriangles", terrainTriangles},
                 {"foliageInstances", foliageInstances},
                 {"foliageInstancesCulled", foliageInstancesCulled},
+                {"crowdFull", crowdFull},
+                {"crowdBaked", crowdBaked},
+                {"crowdImpostors", crowdImpostors},
+                {"crowdDropped", crowdDropped},
+                {"crowdDrawCalls", crowdDrawCalls},
                 {"materials", materials},
                 {"materialFallbacks", materialFallbacks},
                 {"materialResolves", materialResolves},
@@ -1736,6 +1741,27 @@ void RendererTestAccess::force_no_velocity_target(Renderer& r, bool on) {
 }
 void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
     if (r.impl_) r.impl_->noPaletteSampling = on;
+}
+void RendererTestAccess::submit_baked(Renderer& r, const std::vector<BakedCrowd>& crowds,
+                                      const std::vector<CrowdInstance>& agents) {
+    if (!r.impl_) return;
+    r.impl_->bakedBindings.clear();
+    for (const BakedCrowd& c : crowds) r.impl_->bakedBindings.push_back({c.crowd, c.clips});
+    r.impl_->bakedRecords = agents;
+}
+RendererTestAccess::BakedProbe RendererTestAccess::baked_probe(const Renderer& r) {
+    BakedProbe p;
+    if (!r.impl_) return p;
+    p.items = r.impl_->crowdLast.baked;
+    p.full = r.impl_->crowdLast.full;
+    p.impostors = r.impl_->crowdLast.impostors;
+    p.dropped = r.impl_->crowdLast.dropped;
+    p.frames = r.impl_->crowdLast.bakedFrames;
+    p.proxies = int(r.impl_->bakedFrames.size());
+    p.texels = r.impl_->bakedFrames.texels();
+    p.models = int(r.impl_->crowdRenderer.models());
+    p.bakedClips = int(r.impl_->crowdRenderer.baked_clips());
+    return p;
 }
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;

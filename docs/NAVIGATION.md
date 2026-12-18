@@ -281,3 +281,110 @@ or `{"grid":{"width":3,"height":2,"cost":[1,1,null,1,1,1]},"from":[0,0],"to":[2,
   blocked only after the obstacle itself moves.
 - Characters are not steered around each other; `nav.findPath` is a route, avoiding other agents is up to the game.
 - The API is independent of the grid: a polygon mesh can replace it later without changing scripts.
+
+## 9. Crowds
+
+A `Crowd` component describes thousands of walkers that share one skinned model: the `model`, the `clips` they play (`idle`, `walk`,
+`run`), how many to start with (`count`, at most 100000, inside `spawnArea`), where they walk (`goal` or the list `goals`), the area
+of their grid (`bounds`, `cellSize`), their speed, size and avoidance (`speed`, `maxSpeed`, `radius`, `avoidance`, `neighbourRadius`,
+`maxNeighbours`) and a `seed` and `tint` for variety. The agents are not entities and are not saved with the scene: only this
+configuration is. The crowd system moves them every fixed step (it needs the 3D mesh feature: the small player profile has none and
+does not move crowds), the renderer draws them (docs/animation/ANIMATION_3D.md, "Many characters of one model").
+
+```json
+{ "id": "plaza", "components": {
+    "Transform": { "position": [0, 0, 0] },
+    "Crowd": { "model": "models/citizen.glb", "clips": { "idle": "Idle", "walk": "Walk", "run": "Run" },
+               "count": 2000, "spawnArea": { "min": [-40, 0, -40], "max": [-20, 0, 40] },
+               "goals": [[35, 0, -30], [35, 0, 30]],
+               "bounds": { "min": [-50, 0, -50], "max": [50, 0, 50] }, "cellSize": 0.5, "seed": 42, "tint": 0.5 } } }
+```
+
+### What a step does
+
+1. **Spawn.** The first step starts the crowd: `count` agents (at most the preset's `maxCrowdAgents`, one warning when fewer fit), each at a
+   random place of `spawnArea` (one that a static collider covers is drawn again, up to 8 times; the last try is kept, so a
+   `spawnArea` that is all wall spawns agents inside it, and they walk out), with its own animation phase, its own walking speed (0.9 to 1.1 times
+   `speed`), its own facing and, with `tint` above 0, its own colour. The random numbers come from `world.rng()` (one draw per spawn)
+   mixed with `seed` and the agent's index, so the same scene run twice gives the same agents. An empty `spawnArea` is x and z within 5 m of
+   the entity; an empty `bounds` is the spawn area grown by 20 m on x and z. The agents walk on one plane, y = the lowest y of
+   `spawnArea` (or the entity's y), and are not pushed by gravity or steps.
+2. **Grid.** A navigation grid covers `bounds` in cells of `cellSize` (at most 1048576 cells: a larger area gets wider cells and one
+   warning). A cell is blocked when its centre is within `radius` of a **static** collider: a box, sphere or capsule that is enabled, not a
+   trigger, not `navWalkable`, with no `RigidBody3D` (or a Static one) and no `CharacterController3D`, whose top is more than 0.3 m above the
+   walking plane and whose bottom is less than 2 m above it. Boxes turned about the vertical axis are exact; a tilted box blocks its
+   bounding rectangle. **Convex and mesh colliders and heightfields are not obstacles** (one warning names the first): put a box collider on
+   the walls of a building. The grid is built again when a static collider or
+   a geometry field changes, never otherwise. One flow field per goal (`goal`, or each of up to 32 `goals`, as many as the cells
+   of flow fields, 16 Mi cells in all, allow) says, from each cell, which neighbour is the next step to the goal; agent number i walks to goal `i % goals`. A goal
+   outside the grid is its nearest cell; a goal the agents cannot reach leaves them where they are.
+3. **Steering.** Each agent aims at the middle of the next two cells of its flow field (the exact goal at the end), at its own walking
+   speed, slowing down near the goal. `AvoidanceSolver` (`fa/physics/avoidance.h`) changes that velocity by the others near it: every agent
+   within `neighbourRadius`, the nearest `maxNeighbours` of them (ties by index), pushes it away while they overlap, and pushes it aside
+   when the two would pass closer than their radii within two seconds (it steps to its own left when they meet head on). `avoidance`
+   (0 to 1) is how much of that push is added to the preferred velocity: 0 makes the agents ignore each other. The velocity then changes by at
+   most 8 m/s per second, the agent moves, slides along a wall (never into a blocked cell) and stays inside `bounds`, and overlapping agents
+   are pushed apart once more. The method is a deterministic separation plus closest-approach prediction, not ORCA: it has no linear
+   programme whose result depends on float rounding, so an arm64 and an x86 build agree.
+4. **Presentation.** The facing turns toward the velocity (at most 12 rad/s). The clip is `idle` below a tenth of `speed`, `run` above the
+   middle of `speed` and `maxSpeed`, `walk` between; the phase (0 to 1 of the clip) advances at the rate the speed asks for, using the length of
+   the clips that the model has (one second when it cannot be read: one warning).
+   An agent that wants to move and has not for two seconds is *stuck*; one that is stuck within four arrival radii of its goal counts as arrived.
+
+An agent that reaches its goal (within half of the larger of `cellSize` and twice its `radius`) stops; one pushed past three times that distance walks back. The speed of the walk (`speed`, 1.4 m/s) and of the run
+(`maxSpeed`, 3 m/s) are the ones of the clips. A step longer than 0.1 s of game time counts as 0.1 s, so a stall never throws the agents.
+
+### Tiers: how an agent is drawn
+
+The system tells the renderer how to draw each agent from its distance to the first rendering camera (a perspective camera; with none, or an
+orthographic one, every agent is `full`) and the graphics preset (`QualityLimits`, docs/performance/PERFORMANCE_BUDGETS.md, "Crowds and
+animation rates"):
+
+| tier | when | drawn as |
+|------|------|----------|
+| `full` (0) | closer than `animationFullRateDistance` | its own skinned pose |
+| `baked` (1) | closer than `animatedImpostorDistance` (or the Crowd has no `impostor`) | a frame of a baked clip |
+| `impostor` (2) | farther | a card of the animated impostor atlas |
+| `culled` (3) | outside the view cone (widened by 2 m for the agent's size) or past the camera's far plane | not drawn |
+
+When all the crowds together have more drawn agents than `maxCrowdAgents`, the farthest are culled. `Crowd.count`, `crowd.spawn` and the number
+of agents of one crowd stop at `maxCrowdAgents` too. The tier is presentation: it is not in the state hash, so a replay on another preset
+moves the same agents as long as `Crowd.count` fits the caps of both presets; with a lower `maxCrowdAgents` fewer agents spawn and the
+crowd moves differently. `crowd.budget` says what a scene's crowds cost on each preset.
+
+### Commands and scripts
+
+| command | what it does |
+|---------|--------------|
+| `crowd.spawn {entity, count?, area?}` | add agents (at the spawn area, or the box `area`); result `{spawned, total, capped, cap}` |
+| `crowd.clear {entity}` | remove every agent (they are not spawned again until `count` changes) |
+| `crowd.set_goal {entity, goal \| goals, run?}` | send the crowd somewhere (writes `Crowd.goal`/`goals`); `run: true` runs at `maxSpeed` |
+| `crowd.info {entity}` | agents per tier, mean speed, stuck agents, goals and the grid `{columns, rows, cellSize, blocked}` |
+
+A script calls them through the command bridge, the same for every crowd command:
+
+```js
+// An alarm: everybody runs to the exit at the east end.
+fa.call("crowd.set_goal", { entity: "plaza", goal: [60, 0, 0], run: true });
+const info = fa.call("crowd.info", { entity: "plaza" });
+console.log("agents " + info.agents + ", stuck " + info.stuck);
+```
+
+`crowd.info` is the way to read the crowd from a script; a script cannot hand the crowd its own grid in this version (the grid comes from the
+static colliders). Changing `Crowd.count` in the inspector or with `scene.set_component` while the game runs removes the agents and spawns the
+new number.
+
+### Determinism, saving and limits
+
+- Agents are in `game.state_hash` (position, velocity, facing, phase, clip, tint, walking speed, stuck time and arrival of each, in slot
+  order). A copy of the Crowd struct made in C++ keeps its agents with those; what it loses is the grid and flow fields (rebuilt from the scene), the
+  `run` of `crowd.set_goal` (the copy walks) and the count of spawn calls. An entity duplicated in the editor or a prefab instanced goes
+  through JSON, which holds the configuration only (the agents are not serialized), so that copy starts its own crowd from `count`. The same scene, steps and inputs
+  give the same hash on every platform: the work order is fixed (crowds by entity, agents by index, neighbours by distance then index), the
+  trigonometry is `fa::det`, and the build does not fuse multiply-adds.
+- The agents are not saved. A scene that loads (also `scene.reload`) starts its crowds again from `count`,
+  `seed` and `world.rng()`: two loads of the same scene give the same agents, not the positions the first run had reached.
+- Costs: the work per agent is a count of the agents in the nine avoidance cells around it (a cell is `neighbourRadius` wide), never all
+  pairs. Every step the system walks the static colliders to notice a change; the grid itself is rebuilt only when one changed.
+- Not in this version: slopes and stairs (the plane is flat), convex and mesh colliders as obstacles, avoidance between agents of different
+  crowds (each crowd avoids itself), a navigation grid handed in by a script.

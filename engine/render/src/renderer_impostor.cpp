@@ -72,6 +72,34 @@ Quat quat_of_axes(Vec3 c0, Vec3 c1, Vec3 c2) {
 
 }  // namespace
 
+ImpostorPlayback impostor_playback(const World& world, Entity entity, const ImpostorAtlas& atlas, float clock) {
+    if (!atlas.animated()) return {};
+    const Animator* an = world.get<Animator>(entity);
+    if (!an || an->clip.empty()) return impostor_playback_at(atlas, clock, entity.bits());
+    const ImpostorFrameAt at = impostor_frame_at(atlas, double(an->time));
+    return {float(at.frame0), float(at.frame1), at.blend};
+}
+
+ImpostorPlayback impostor_playback_at(const ImpostorAtlas& atlas, float clock, std::uint64_t key) {
+    if (!atlas.animated()) return {};
+    // A phase from the key (a multiplicative hash: the same key always starts at the same moment), as a share of the clip.
+    const std::uint64_t h = (key * 0x9e3779b97f4a7c15ull) >> 48;  // 16 bits
+    const double seconds = double(clock) + double(h) / 65536.0 * double(impostor_duration(atlas));
+    const ImpostorFrameAt at = impostor_frame_at(atlas, seconds);
+    return {float(at.frame0), float(at.frame1), at.blend};
+}
+
+std::uint64_t impostor_position_key(const Vec3& position) {
+    std::uint64_t h = 0x243f6a8885a308d3ull;
+    for (const float v : {position.x, position.y, position.z}) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &v, sizeof bits);
+        h = (h ^ bits) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
 const ImpostorDraw* ImpostorDraws::draw(const ImpostorUse& use, const ImpostorCamera& cam) {
     if (auto it = index_.find(use.id); it != index_.end()) return &draws_[it->second];
     ImpostorDraw d;
@@ -79,7 +107,10 @@ const ImpostorDraw* ImpostorDraws::draw(const ImpostorUse& use, const ImpostorCa
     const float p0[4] = {cam.position.x, cam.position.y, cam.position.z, float(a.views)};
     const float p1[4] = {cam.right.x, cam.right.y, cam.right.z, a.mode == ImpostorMode::HemiOctahedral ? 1.0f : 0.0f};
     const float p2[4] = {cam.up.x, cam.up.y, cam.up.z, float(use.albedo->tex_fix(cam.linear, true))};
-    const float p3[4] = {float(use.normal->tex_fix(cam.linear, false)), kImpostorRoughness, float(a.frameSize), 0.0f};
+    // misc.w: the sheets of the picture, columns + 16 * rows (a static atlas: 1 + 16)
+    const ImpostorLayout layout = impostor_layout(a.views, a.frameSize, a.frames);
+    const float p3[4] = {float(use.normal->tex_fix(cam.linear, false)), kImpostorRoughness, float(a.frameSize),
+                         float(layout.cols + 16 * layout.rows)};
     std::memcpy(d.params[0], p0, sizeof p0);
     std::memcpy(d.params[1], p1, sizeof p1);
     std::memcpy(d.params[2], p2, sizeof p2);
@@ -222,7 +253,7 @@ MaterialAsset* ImpostorRenderer::material(gpu::Device& device) {
     m->lighting = "pbr";
     m->alphaMode = "clip";
     m->doubleSided = true;
-    m->instanceVec4 = 2;
+    m->instanceVec4 = 3;
     m->textures = {{"albedo", nullptr, SamplerKind::LinearClamp}, {"normal", nullptr, SamplerKind::LinearClamp}};
     m->programs[kProgMesh] = program_slots(shaders_[0], descs[0]);
     m->programs[kProgShadow] = program_slots(shaders_[1], descs[1]);
@@ -342,7 +373,8 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
         en.texSerial = serial;
         en.albedo = assets.texture(en.atlas.albedo);
         en.normal = assets.texture(en.atlas.normal);
-        const int side = en.atlas.atlasSize();
+        const ImpostorLayout layout = impostor_layout(en.atlas.views, en.atlas.frameSize, en.atlas.frames);
+        const int side = layout.width, sideH = layout.height;
         for (const TextureAsset* t : {en.albedo, en.normal}) {
             if (problem.empty() && t->placeholder)
                 problem = std::format("the picture '{}' cannot be loaded (see the error above).", t->path);
@@ -351,9 +383,11 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
                     "the picture '{}' was packed into a texture atlas by the export, which impostors cannot "
                     "read.",
                     t->path);
-            else if (problem.empty() && (t->width != side || t->height != side))
-                problem = std::format("the picture '{}' is {} x {} pixels but the file says {} x {} ({} views of {}).",
-                                      t->path, t->width, t->height, side, side, en.atlas.views, en.atlas.frameSize);
+            else if (problem.empty() && (t->width != side || t->height != sideH))
+                problem = std::format(
+                    "the picture '{}' is {} x {} pixels but the file says {} x {} ({} views of {}{}).", t->path,
+                    t->width, t->height, side, sideH, en.atlas.views, en.atlas.frameSize,
+                    en.atlas.animated() ? std::format(", {} frames of the clip", en.atlas.frames) : std::string());
         }
         if (!problem.empty()) en.ok = false;
     }
@@ -394,7 +428,7 @@ bool ImpostorRenderer::resolve(gpu::Device& device, Assets& assets, std::uint64_
 }
 
 void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const ImpostorUse& use,
-                                 const ImpostorCamera& cam) {
+                                 const ImpostorCamera& cam, const ImpostorPlayback& playback) {
     const Mat4& m = item.model;
     Vec3 axis[3];
     float scale = 0.0f;
@@ -453,8 +487,36 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     item.keyed = true;
     item.sortKey = kImpostorSortKey + d->ordinal;
     item.impostor = d;
-    item.terrainNode = {centre.x,  centre.y,  centre.z,  mirrored ? -radius : radius,
-                        toModel.x, toModel.y, toModel.z, toModel.w};
+    item.terrainNode = {centre.x,        centre.y,        centre.z,       mirrored ? -radius : radius,
+                        toModel.x,       toModel.y,       toModel.z,      toModel.w,
+                        playback.frame0, playback.frame1, playback.blend, 0.0f};
+}
+
+void ImpostorRenderer::append_cards(std::vector<MeshItem>& items, const MeshItem& proto, ImpostorDraws& draws,
+                                    const ImpostorUse& use, const ImpostorCamera& cam, const ImpostorInstance* records,
+                                    std::size_t count) {
+    if (!records) return;
+    items.reserve(items.size() + count);
+    for (std::size_t k = 0; k < count; ++k) {
+        const ImpostorInstance& r = records[k];
+        if (!std::isfinite(r.position.x) || !std::isfinite(r.position.y) || !std::isfinite(r.position.z)) continue;
+        const float scale = std::isfinite(r.scale) && r.scale > 0.0f ? r.scale : 1.0f;
+        const float yaw = std::isfinite(r.yawDeg) ? r.yawDeg : 0.0f;
+        MeshItem item = proto;
+        item.model = Mat4::translate(r.position) * Mat4::rotate_y_deg(yaw) * Mat4::scale(Vec3{scale, scale, scale});
+        ImpostorPlayback pb = r.frame;
+        const int last = std::max(use.atlas->frames - 1, 0);
+        // The moments of a crowd's agents are whole frames of the atlas (an agent shows the frame its phase falls in): a fraction is floored, so a
+        // value such as 7.9999 never reads like the next frame once the GPU interpolates; a NaN is frame 0.
+        const auto frame_of = [&](float f) {
+            return std::isfinite(f) ? std::clamp(std::floor(f), 0.0f, float(last)) : 0.0f;
+        };
+        pb.frame0 = frame_of(pb.frame0);
+        pb.frame1 = frame_of(pb.frame1);
+        pb.blend = std::clamp(pb.blend, 0.0f, 1.0f);
+        make_item(item, draws, use, cam, pb);
+        items.push_back(std::move(item));
+    }
 }
 
 }  // namespace fa::render

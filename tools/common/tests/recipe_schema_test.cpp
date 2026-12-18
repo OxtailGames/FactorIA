@@ -216,6 +216,10 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
          {"to", "assets/models/giant.rig.glb"},
          {"out", "anim/giant_walk.anim.json"}});
     run(p, "anim3d.clean", {{"path", "anim/hero_walk.anim.json"}, {"out", "anim/hero_walk_clean.anim.json"}});
+    run(p, "anim3d.motion_db",
+        {{"clips", {"anim/hero_walk.anim.json"}},
+         {"rig", "assets/models/hero.rig.glb"},
+         {"out", "anim/hero.motiondb.json"}});
     run(p, "anim3d.create",
         {{"path", "anim/wave.anim.json"}, {"duration", 1.0}, {"rig", "assets/models/hero.rig.glb"}});
     {  // a flat rig of the side humanoid's bones

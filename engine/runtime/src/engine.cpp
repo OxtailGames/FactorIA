@@ -36,6 +36,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/ik3d.h"
+#include "fa/scene/motion_match.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
 #include "fa/runtime/character_appearance.h"
@@ -582,6 +583,7 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
     buoyancy.clear();          // the water sets and model bounds of the old scene
+    crowds.clear();            // the grids and flow fields of the old scene's crowds (the agents are in the components)
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
@@ -993,12 +995,28 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 if (feature_on(player_features(), Feature::Physics3D)) buoyancy.update(world, physics, fixedDt * scale);
             }
             {
+                // The agents of the Crowds walk (fa/runtime/crowd.h); the graphics preset decides which are drawn how.
+                ProfSystemScope prof(ProfSystem::Physics);
+                if (feature_on(player_features(), Feature::Mesh3D))
+                    crowds.update(world, fixedDt * scale, CrowdLimits::from(graphicsLimits));
+            }
+            {
                 ProfSystemScope prof(ProfSystem::Physics);
                 physics.step(world, float(fixedDt * scale));
             }
             ProfSystemScope prof(ProfSystem::Animation);
+            // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.
+            update_animation_rates(world, AnimationRateLimits{graphicsLimits.animationFullRateDistance,
+                                                              graphicsLimits.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            // The motion matchers pick the frame of their database and pose their Animators (and hand their movement to Animator.rootDelta)
+            // on top of what update_animators wrote; the root motion below then moves the entities by it.
+            if (feature_on(player_features(), Feature::Mesh3D)) update_motion_matchers(world, float(fixedDt * scale));
+            // The movement the Animators took from their root bones (Animator.rootMotion) goes to the entities now, in the same step
+            // (a character controller stops at walls), before IK and the rest read where the bodies are. A 3D clip needs the 3D player.
+            if (feature_on(player_features(), Feature::Mesh3D))
+                apply_root_motion(world, physics, float(fixedDt * scale));
             // ---- After the Animator, before drawing ------------------------------------------------------------------
             // The Animator has just written the 2D pose (the fields keyframed clips drive: Transform, Sprite...) and the
             // 3D palettes. Systems that build on the animated pose run HERE, in this order, and nothing else writes the
