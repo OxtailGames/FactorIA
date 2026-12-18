@@ -1028,6 +1028,224 @@ struct AttemptStats {
 
 }  // namespace
 
+Result<void> validate_gate_options(const GateOptions& o) {
+    auto bad = [](const std::string& ptr, const std::string& what, const std::string& hint) -> Result<void> {
+        return Error{"gate options " + ptr + ": " + what, hint};
+    };
+    if (o.keys < 0 || o.keys > kMaxProgressionGates)
+        return bad("/keys", str(o.keys) + " is not in 0 to " + str(kMaxProgressionGates),
+                   "Each key locks one door of the main path.");
+    if (std::size_t(o.keys) + o.abilities.size() > std::size_t(kMaxProgressionGates))
+        return bad("/abilities",
+                   "keys + abilities is " + std::to_string(std::size_t(o.keys) + o.abilities.size()) + " but at most " +
+                       str(kMaxProgressionGates) + " gates are allowed",
+                   "Use fewer gates.");
+    if (!(o.sideBranchChance >= 0.0 && o.sideBranchChance <= 1.0))
+        return bad("/sideBranchChance", num(o.sideBranchChance) + " is not in 0 to 1",
+                   "0 puts every item on the main path, 1 puts it in a side room whenever there is one.");
+    if (auto r = validate_movement(o.movement); !r.ok())
+        return Error{"gate options /movement: " + r.error().message, r.error().hint};
+    if (auto r = validate_abilities(o.abilities); !r.ok()) return r;
+    if (o.prove.maxStates < 1 || o.prove.maxStates > kMaxProveStates)
+        return bad("/prove/maxStates",
+                   std::to_string(o.prove.maxStates) + " is not in 1 to " + std::to_string(kMaxProveStates),
+                   "Use the default unless a proof reports it hit the cap.");
+    MovementReach base = movement_reach(o.movement).value();
+    for (std::size_t i = 0; i < o.abilities.size(); ++i) {
+        const ProgressAbility& a = o.abilities[i];
+        if (a.opensLocks) continue;
+        auto m = apply_abilities(o.movement, std::span<const ProgressAbility>(&a, 1));
+        MovementReach r = movement_reach(m.value()).value();
+        if (r.jumpHeight <= base.jumpHeight && r.gap <= base.gap)
+            return bad("/abilities/" + std::to_string(i),
+                       "'" + a.name + "' does not raise the reach: with it the player still jumps " +
+                           str(r.jumpHeight) + " cells high and " + str(r.gap) + " cells far (without it " +
+                           str(base.jumpHeight) + " and " + str(base.gap) + ")",
+                       "Give it addAirJumps, a dashDistance of at least one tile or a stronger jumpSpeed, or set "
+                       "opensLocks to use it as a lock like bombs.");
+    }
+    return {};
+}
+
+Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rng& rng, const GateAccept& accept) {
+    if (auto r = validate_gate_options(o); !r.ok()) return r.error();
+    if (auto r = validate_progress_graph(graph, o.abilities); !r.ok()) return r.error();
+    const int gates = o.keys + int(o.abilities.size());
+    const int nNodes = int(graph.rooms.size());
+    GatePlacement out;
+    const ProgressGraph original = graph;  // a failed placement leaves the graph as it was given
+    auto fail = [&](GateOutcome outcome) -> Result<GatePlacement> {
+        graph = original;
+        out.outcome = outcome;
+        out.gates.clear();
+        out.mainPath.clear();
+        return std::move(out);
+    };
+
+    Adj adj(std::size_t(nNodes), std::vector<std::pair<int, int>>{});
+    for (std::size_t e = 0; e < graph.edges.size(); ++e) {
+        adj[std::size_t(graph.edges[e].roomA)].push_back({graph.edges[e].roomB, int(e)});
+        adj[std::size_t(graph.edges[e].roomB)].push_back({graph.edges[e].roomA, int(e)});
+    }
+    std::vector<char> none(graph.edges.size(), 0);
+    std::vector<int> dist;
+
+    // the main path
+    std::vector<int> parentEdge;
+    bfs(adj, graph.start, none, dist, &parentEdge);
+    if (dist[std::size_t(graph.goal)] < 0) return fail(GateOutcome::NotConnected);
+    std::vector<int> pathEdges, mainPath{graph.goal};
+    for (int c = graph.goal; c != graph.start;) {
+        int e = parentEdge[std::size_t(c)];
+        pathEdges.push_back(e);
+        c = graph.edges[std::size_t(e)].roomA == c ? graph.edges[std::size_t(e)].roomB
+                                                   : graph.edges[std::size_t(e)].roomA;
+        mainPath.push_back(c);
+    }
+    std::reverse(pathEdges.begin(), pathEdges.end());
+    std::reverse(mainPath.begin(), mainPath.end());
+    std::vector<char> onPath(std::size_t(nNodes), 0);
+    for (int r : mainPath) onPath[std::size_t(r)] = 1;
+
+    // the edges of the path that no other route goes around (a lock on them really separates the start from the goal)
+    std::vector<int> candidates;
+    for (std::size_t k = 0; k < pathEdges.size(); ++k) {
+        std::vector<char> skip(graph.edges.size(), 0);
+        skip[std::size_t(pathEdges[k])] = 1;
+        std::vector<int> d2;
+        bfs(adj, graph.start, skip, d2);
+        if (d2[std::size_t(graph.goal)] < 0) candidates.push_back(int(k));
+    }
+    out.doorsAvailable = int(candidates.size());
+    if (int(candidates.size()) < gates) return fail(GateOutcome::NotEnoughDoors);
+    shuffle(candidates, rng);
+    candidates.resize(std::size_t(gates));
+    std::sort(candidates.begin(), candidates.end());
+
+    // what each gate is: a key or an ability, in random order
+    std::vector<int> kinds;  // -1 = key, else the ability index
+    for (int k = 0; k < o.keys; ++k) kinds.push_back(-1);
+    for (std::size_t a = 0; a < o.abilities.size(); ++a) kinds.push_back(int(a));
+    shuffle(kinds, rng);
+
+    std::vector<char> skip(graph.edges.size(), 0);
+    std::vector<int> gateEdge;
+    for (int k : candidates) {
+        gateEdge.push_back(pathEdges[std::size_t(k)]);
+        skip[std::size_t(pathEdges[std::size_t(k)])] = 1;
+    }
+    std::vector<ProgressAbility> earlier;
+    std::vector<ProgressGate> gateList;
+    int nextKey = 1;
+    for (int i = 0; i < gates; ++i) {
+        std::vector<int> d;
+        bfs(adj, graph.start, skip, d);
+        std::vector<int> offPath, anyRoom;
+        for (int r = 0; r < nNodes; ++r) {
+            if (d[std::size_t(r)] < 0 || graph.rooms[std::size_t(r)].junction) continue;
+            if (r != graph.start) {
+                anyRoom.push_back(r);
+                if (!onPath[std::size_t(r)]) offPath.push_back(r);
+            }
+        }
+        if (anyRoom.empty()) anyRoom.push_back(graph.start);
+        // A movement ability out-reaches the need of every gate before it (a need is the reach of the EARLIER
+        // abilities + 1), so it must not lie before the gate i-1: it would open that gate without its own item.
+        // Prefer the rooms the player only reaches through gate i-1 (the proof below rejects what slips through).
+        const int abilityIdx = kinds[std::size_t(i)];
+        if (i > 0 && abilityIdx >= 0 && !o.abilities[std::size_t(abilityIdx)].opensLocks) {
+            std::vector<char> prevSkip = skip;
+            prevSkip[std::size_t(gateEdge[std::size_t(i - 1)])] = 1;
+            std::vector<int> dPrev;
+            bfs(adj, graph.start, prevSkip, dPrev);
+            auto behind = [&](std::vector<int>& v) {
+                std::vector<int> kept;
+                for (int r : v)
+                    if (dPrev[std::size_t(r)] < 0) kept.push_back(r);
+                if (!kept.empty()) v = std::move(kept);
+            };
+            behind(offPath);
+            behind(anyRoom);
+        }
+        bool side = !offPath.empty() && int(rng.next_u32() % 1000u) < int(std::llround(o.sideBranchChance * 1000.0));
+        const std::vector<int>& pick = side ? offPath : anyRoom;
+        int room = pick[std::size_t(rng.range_int(0, int(pick.size()) - 1))];
+        ProgressEdge& edge = graph.edges[std::size_t(gateEdge[std::size_t(i)])];
+        ProgressItem item;
+        item.room = room;
+        if (kinds[std::size_t(i)] < 0) {
+            item.kind = ItemKind::Key;
+            item.key = nextKey++;
+            item.consumable = o.consumableKeys;
+            edge.lock.kind = LockKind::Key;
+            edge.lock.key = item.key;
+            edge.tag = "door of key " + str(item.key);
+        } else {
+            const ProgressAbility& ab = o.abilities[std::size_t(kinds[std::size_t(i)])];
+            item.kind = ItemKind::Ability;
+            item.ability = ab.name;
+            if (ab.opensLocks) {
+                edge.lock.kind = LockKind::Ability;
+                edge.lock.ability = ab.name;
+                edge.tag = "lock of '" + ab.name + "'";
+            } else {
+                MovementReach before = movement_reach(apply_abilities(o.movement, earlier).value()).value();
+                std::vector<ProgressAbility> with = earlier;
+                with.push_back(ab);
+                MovementReach after = movement_reach(apply_abilities(o.movement, with).value()).value();
+                bool raisesH = after.jumpHeight > before.jumpHeight, raisesG = after.gap > before.gap;
+                if (!raisesH && !raisesG)  // an earlier ability already gives all of it: another order will do
+                    return fail(GateOutcome::NoRaise);
+                bool useHeight = raisesH && (!raisesG || (rng.next_u32() & 1u));
+                if (useHeight) {
+                    edge.needJumpHeight = edge.needJumpHeightBack = before.jumpHeight + 1;
+                    edge.tag = "ledge of " + str(before.jumpHeight + 1) + " cells";
+                } else {
+                    edge.needGap = before.gap + 1;
+                    edge.tag = "gap of " + str(before.gap + 1) + " cells";
+                }
+            }
+            earlier.push_back(ab);
+        }
+        ProgressGate gate;
+        gate.edge = gateEdge[std::size_t(i)];
+        gate.item = int(graph.items.size());
+        gate.order = i;
+        graph.items.push_back(item);
+        gateList.push_back(gate);
+        skip[std::size_t(gateEdge[std::size_t(i)])] = 0;
+    }
+
+    if (accept && !accept(graph, gateList)) return fail(GateOutcome::Declined);
+
+    auto report = prove_progression(graph, o.movement, o.abilities, o.prove);
+    if (!report.ok()) return report.error();
+    out.report = std::move(report.value());
+    if (!out.report.solvable || !out.report.traps.empty() || !out.report.exhaustive) {
+        if (!out.report.problems.empty()) out.firstRejection = out.report.problems.front().message;
+        ProgressReport kept = std::move(out.report);
+        auto r = fail(GateOutcome::Rejected);
+        r.value().report = std::move(kept);
+        return r;
+    }
+    // Every gate must need ITS item: a movement ability placed before an earlier gate, or one that out-reaches an
+    // earlier gate's need, would open that gate without its own item.
+    {
+        auto spare = unneeded_items(graph, o.movement, o.abilities, o.prove);
+        if (!spare.ok()) return spare.error();
+        if (!spare->empty()) {
+            ProgressReport kept = std::move(out.report);
+            auto r = fail(GateOutcome::Bypassed);
+            r.value().report = std::move(kept);
+            return r;
+        }
+    }
+    out.outcome = GateOutcome::Placed;
+    out.gates = std::move(gateList);
+    out.mainPath = std::move(mainPath);
+    return out;
+}
+
 Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, std::uint64_t seed) {
     if (auto r = validate_progression_options(o); !r.ok()) return r.error();
     const int gates = o.keys + int(o.abilities.size());
@@ -1092,183 +1310,55 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
         graph.start = u;
         graph.goal = v;
 
-        // the main path
-        std::vector<int> parentEdge;
-        bfs(adj, graph.start, none, dist, &parentEdge);
-        std::vector<int> pathEdges, mainPath{graph.goal};
-        for (int c = graph.goal; c != graph.start;) {
-            int e = parentEdge[std::size_t(c)];
-            pathEdges.push_back(e);
-            c = graph.edges[std::size_t(e)].roomA == c ? graph.edges[std::size_t(e)].roomB
-                                                       : graph.edges[std::size_t(e)].roomA;
-            mainPath.push_back(c);
-        }
-        std::reverse(pathEdges.begin(), pathEdges.end());
-        std::reverse(mainPath.begin(), mainPath.end());
-        std::vector<char> onPath(std::size_t(nNodes), 0);
-        for (int r : mainPath) onPath[std::size_t(r)] = 1;
-
-        // the edges of the path that no other route goes around (a lock on them really separates the start from the goal)
-        std::vector<int> candidates;
-        for (std::size_t k = 0; k < pathEdges.size(); ++k) {
-            std::vector<char> skip(graph.edges.size(), 0);
-            skip[std::size_t(pathEdges[k])] = 1;
-            std::vector<int> d2;
-            bfs(adj, graph.start, skip, d2);
-            if (d2[std::size_t(graph.goal)] < 0) candidates.push_back(int(k));
-        }
-        if (int(candidates.size()) < gates) {
-            ++st.notEnoughDoors;
-            st.bestDoors = std::max(st.bestDoors, int(candidates.size()));
-            continue;
-        }
-        shuffle(candidates, rng);
-        candidates.resize(std::size_t(gates));
-        std::sort(candidates.begin(), candidates.end());
-
-        // what each gate is: a key or an ability, in random order
-        std::vector<int> kinds;  // -1 = key, else the ability index
-        for (int k = 0; k < o.keys; ++k) kinds.push_back(-1);
-        for (std::size_t a = 0; a < o.abilities.size(); ++a) kinds.push_back(int(a));
-        shuffle(kinds, rng);
-
-        std::vector<char> skip(graph.edges.size(), 0);
-        std::vector<int> gateEdge;
-        for (int k : candidates) {
-            gateEdge.push_back(pathEdges[std::size_t(k)]);
-            skip[std::size_t(pathEdges[std::size_t(k)])] = 1;
-        }
-        std::vector<ProgressAbility> earlier;
-        std::vector<ProgressGate> gateList;
-        int nextKey = 1;
-        bool failed = false;
-        for (int i = 0; i < gates && !failed; ++i) {
-            std::vector<int> d;
-            bfs(adj, graph.start, skip, d);
-            std::vector<int> offPath, anyRoom;
-            for (int r = 0; r < nRooms; ++r) {
-                if (d[std::size_t(r)] < 0 || graph.rooms[std::size_t(r)].junction) continue;
-                if (r != graph.start) {
-                    anyRoom.push_back(r);
-                    if (!onPath[std::size_t(r)]) offPath.push_back(r);
-                }
-            }
-            if (anyRoom.empty()) anyRoom.push_back(graph.start);
-            // A movement ability out-reaches the need of every gate before it (a need is the reach of the EARLIER
-            // abilities + 1), so it must not lie before the gate i-1: it would open that gate without its own item.
-            // Prefer the rooms the player only reaches through gate i-1 (the proof below rejects what slips through).
-            const int abilityIdx = kinds[std::size_t(i)];
-            if (i > 0 && abilityIdx >= 0 && !o.abilities[std::size_t(abilityIdx)].opensLocks) {
-                std::vector<char> prevSkip = skip;
-                prevSkip[std::size_t(gateEdge[std::size_t(i - 1)])] = 1;
-                std::vector<int> dPrev;
-                bfs(adj, graph.start, prevSkip, dPrev);
-                auto behind = [&](std::vector<int>& v) {
-                    std::vector<int> kept;
-                    for (int r : v)
-                        if (dPrev[std::size_t(r)] < 0) kept.push_back(r);
-                    if (!kept.empty()) v = std::move(kept);
-                };
-                behind(offPath);
-                behind(anyRoom);
-            }
-            bool side =
-                !offPath.empty() && int(rng.next_u32() % 1000u) < int(std::llround(o.sideBranchChance * 1000.0));
-            const std::vector<int>& pick = side ? offPath : anyRoom;
-            int room = pick[std::size_t(rng.range_int(0, int(pick.size()) - 1))];
-            ProgressEdge& edge = graph.edges[std::size_t(gateEdge[std::size_t(i)])];
-            ProgressItem item;
-            item.room = room;
-            if (kinds[std::size_t(i)] < 0) {
-                item.kind = ItemKind::Key;
-                item.key = nextKey++;
-                item.consumable = o.consumableKeys;
-                edge.lock.kind = LockKind::Key;
-                edge.lock.key = item.key;
-                edge.tag = "door of key " + str(item.key);
-            } else {
-                const ProgressAbility& ab = o.abilities[std::size_t(kinds[std::size_t(i)])];
-                item.kind = ItemKind::Ability;
-                item.ability = ab.name;
-                if (ab.opensLocks) {
-                    edge.lock.kind = LockKind::Ability;
-                    edge.lock.ability = ab.name;
-                    edge.tag = "lock of '" + ab.name + "'";
-                } else {
-                    MovementReach before = movement_reach(apply_abilities(o.movement, earlier).value()).value();
-                    std::vector<ProgressAbility> with = earlier;
-                    with.push_back(ab);
-                    MovementReach after = movement_reach(apply_abilities(o.movement, with).value()).value();
-                    bool raisesH = after.jumpHeight > before.jumpHeight, raisesG = after.gap > before.gap;
-                    if (!raisesH && !raisesG) {  // an earlier ability already gives all of it: another order will do
-                        failed = true;
-                        ++st.noRaise;
-                        break;
-                    }
-                    bool useHeight = raisesH && (!raisesG || (rng.next_u32() & 1u));
-                    if (useHeight) {
-                        edge.needJumpHeight = edge.needJumpHeightBack = before.jumpHeight + 1;
-                        edge.tag = "ledge of " + str(before.jumpHeight + 1) + " cells";
-                    } else {
-                        edge.needGap = before.gap + 1;
-                        edge.tag = "gap of " + str(before.gap + 1) + " cells";
-                    }
-                }
-                earlier.push_back(ab);
-            }
-            ProgressGate gate;
-            gate.edge = gateEdge[std::size_t(i)];
-            gate.item = int(graph.items.size());
-            gate.order = i;
-            graph.items.push_back(item);
-            gateList.push_back(gate);
-            skip[std::size_t(gateEdge[std::size_t(i)])] = 0;
-        }
-        if (failed) continue;
-
         // the cells say the same: with the cells of the gates i.. blocked the start room cannot reach the goal room, and the item's room is reachable
-        {
+        auto cellsAgree = [&](const ProgressGraph& g, const std::vector<ProgressGate>& gateList) {
             bool ok = true;
             std::vector<char> blocked(layout.cells.size(), 0);
             for (const ProgressGate& gt : gateList)
                 for (int c : lg.edgeCells[std::size_t(gt.edge)]) blocked[std::size_t(c)] = 1;
             for (int i = 0; i < gates && ok; ++i) {
-                std::vector<char> seen = flood_cells(layout, room_cell(layout, graph.start), blocked);
-                ok = !seen[room_cell(layout, graph.goal)] &&
-                     seen[room_cell(layout, graph.items[std::size_t(gateList[std::size_t(i)].item)].room)];
+                std::vector<char> seen = flood_cells(layout, room_cell(layout, g.start), blocked);
+                ok = !seen[room_cell(layout, g.goal)] &&
+                     seen[room_cell(layout, g.items[std::size_t(gateList[std::size_t(i)].item)].room)];
                 for (int c : lg.edgeCells[std::size_t(gateList[std::size_t(i)].edge)]) blocked[std::size_t(c)] = 0;
             }
-            if (!ok) {
-                ++st.cellMismatch;
-                continue;
-            }
-        }
+            return ok;
+        };
 
-        auto report = prove_progression(graph, o.movement, o.abilities, o.prove);
-        if (!report.ok()) return report.error();
-        const ProgressReport& rp = report.value();
-        if (!rp.solvable || !rp.traps.empty() || !rp.exhaustive) {
-            ++st.rejected;
-            if (st.firstRejection.empty() && !rp.problems.empty()) st.firstRejection = rp.problems.front().message;
-            continue;
+        GateOptions go;
+        go.keys = o.keys;
+        go.consumableKeys = o.consumableKeys;
+        go.movement = o.movement;
+        go.abilities = o.abilities;
+        go.sideBranchChance = o.sideBranchChance;
+        go.prove = o.prove;
+        auto placed = place_gates(graph, go, rng, cellsAgree);
+        if (!placed.ok()) return placed.error();
+        GatePlacement& gp = placed.value();
+        switch (gp.outcome) {
+            case GateOutcome::Placed: break;
+            case GateOutcome::NotConnected: ++st.disconnected; break;
+            case GateOutcome::NotEnoughDoors:
+                ++st.notEnoughDoors;
+                st.bestDoors = std::max(st.bestDoors, gp.doorsAvailable);
+                break;
+            case GateOutcome::NoRaise: ++st.noRaise; break;
+            case GateOutcome::Rejected:
+                ++st.rejected;
+                if (st.firstRejection.empty()) st.firstRejection = gp.firstRejection;
+                break;
+            case GateOutcome::Bypassed: ++st.bypassed; break;
+            case GateOutcome::Declined: ++st.cellMismatch; break;
         }
-        // Every gate must need ITS item: a movement ability placed before an earlier gate, or one that out-reaches an
-        // earlier gate's need, would open that gate without its own item.
-        {
-            auto spare = unneeded_items(graph, o.movement, o.abilities, o.prove);
-            if (!spare.ok()) return spare.error();
-            if (!spare->empty()) {
-                ++st.bypassed;
-                continue;
-            }
-        }
+        if (gp.outcome != GateOutcome::Placed) continue;
+
         GeneratedProgression out;
         out.layout = std::move(layout);
         out.graph = std::move(graph);
         out.edgeCells = std::move(lg.edgeCells);
-        out.gates = std::move(gateList);
-        out.mainPath = std::move(mainPath);
-        out.report = rp;
+        out.gates = std::move(gp.gates);
+        out.mainPath = std::move(gp.mainPath);
+        out.report = std::move(gp.report);
         out.attempts = attempt + 1;
         out.attemptSeed = aseed;
         return out;
