@@ -8709,6 +8709,41 @@ The undo that kit.compose returns. One picture: writes `png` (base64 of the old 
 | `png` | any | no | Base64 of the picture to put back; null deletes the file. |
 | `entry` | any | no | The assets.json entry to put back; null removes it. |
 
+## scene
+
+### `level.generate_progression` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks.
+
+Capabilities: read, state
+
+Makes a rooms layout, puts the start and goal far apart, locks doors of the main path with keys and abilities (a movement ability gates a ledge or gap only its reach covers; opensLocks abilities gate a lock), puts each item in a room the player reaches before the door it opens, PROVES the level (an exhaustive search over where the player is, what it holds and which consumable keys it spent: solvable, no softlock, no door left that cannot open) and tries the next derived seed until it is. Writes the tiles and the marks (start, goal, keys, locks, abilities as integers in the Tilemap `logic` layer) into `into`, or returns glyph rows. Synchronous: no _start/_step, it is bounded by maxAttempts and maxStates. Scripts call it with fa.call. Same seed, same level. Example: level.generate_progression {"seed":7,"keys":2,"abilities":[{"name":"doubleJump","addAirJumps":1}],"legend":{"wall":0,"floor":1}}
+
+Returns {width, height, seed, attempt (layouts tried, the accepted one included), attemptSeed (a string), legend, rows? and markRows? (see `rows`), into?, marks (the logic value of every role, as applied), start {room, cell [x,y], value}, goal, mainPath (room ids), rooms [{id, x, y, w, h, tag?, junction?}] (a junction is the crossing of corridors, never a place), edges [{id, from, to, lock? {key}|{ability}, needJumpHeight?, needGap?, oneWay?, tag?, cells [[x,y]...]}] (cells: the corridor cells that cut the edge), items [{id, kind key|ability, key|ability, consumable?, room, cell, value}], locks [{order (0 = nearest the start), edge, item, key|ability, lock key|ability|ledge|gap, needJumpHeight?, needGap?, cell, value}] (one per gate: the cell is a door cell of the edge, or a corridor cell when the layout has no doors), proof {solvable, exhaustive, statesExplored, route, criticalPath (rooms the player must cross, side rooms for keys included), pickups [{item, room, step}], backtracking, optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems [{kind, room, edge, message, hint}]}, warnings}. Cells are [column, row] from the top-left. Items lie on Floor cells inside their room, never on a doorway; start, goal, items and locks are all different cells. Errors name the argument with its JSON pointer (rooms.min above rooms.max, an unknown ability in marks, two marks with one value). A level that cannot be made (too few rooms, too many gates for the doors the layouts have, a proof that never passes) is `generation_failed` and says what to change. `seed` defaults to 0.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rooms` | object | no | How many rooms the level has: {min, max}. The layout of each attempt must have between min and max rooms or the next derived seed is tried. |
+| `width` | integer | no | Width of the level in cells. Default 48. Default 48. |
+| `height` | integer | no | Height of the level in cells. Default 32. Default 32. |
+| `layout` | object | no | The rooms layout, as the `rooms` option of tilemap.generate method rooms: minRoomSize (2..64, default 6), maxRoomSize (minRoomSize..128, default 12), padding (1..8, default 1), corridorWidth (1..3, default 1: a wider corridor is not closed by its one lock cell), loops (0..1, default 0: above 0 adds corridors that go around a door, so fewer doors can be locked) and doors (default false: true makes the corridor cell where a corridor enters a room a door cell, and a lock goes there when the edge has one). |
+| `keys` | integer | no | Doors locked by a key; key ids are 1..keys. Each key lies in a room the player reaches before its door. keys + abilities is at most 32. Default 2. |
+| `consumableKeys` | boolean | no | true: a key opens one door and is used up (the proof then also rejects levels where a key can be spent on the wrong door). Default false. |
+| `movement` | object | no | The numbers of the game's player, in the units of the game (the engine has no jump component: they are the ones your scripts use). Highest ledge = jumpSpeed^2 / (2 gravity) x (airJumps + 1) cells; widest gap = runSpeed x air time + dashDistance. |
+| `abilities` | array | no | Abilities the player finds, each gating one door of the main path: a movement ability (addAirJumps, dashDistance, jumpSpeed) gates a ledge or gap only its reach covers, an ability with opensLocks gates a lock named after it (bombs, a key card). Each needs a name and must change the reach (or have opensLocks). |
+| `sideBranchChance` | number | no | Chance that an item is put in a room off the main path (an optional area: the player backtracks). 0: always on the way. Default 0.6. |
+| `maxAttempts` | integer | no | Layouts tried (each with the next derived seed) until one fits the room count, can be locked, and is proved solvable and trap free. Default 32. |
+| `maxStates` | integer | no | The proof of each level stops after this many states (a work count: the result never depends on the machine). A level it cannot finish is not accepted. Default 200000. |
+| `seed` | integer | no | Picks the level (the default is 0, as in tilemap.generate: pass your game's seed). The same arguments and seed give the same level on every machine. Default 0. |
+| `legend` | object | no | Which tile each kind of cell becomes, as in the classic methods of tilemap.generate: {wall, floor, corridor?, door?} with a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor. Default {"wall":0,"floor":1}. |
+| `marks` | object | no | The Tilemap `logic` values that mark the start, goal, keys, locks and abilities (with `into`; always listed in the result). {start, goal, keys:{"1":101}, locks:{"1":201}, abilityItems:{"dash":300}, abilityGates:{"dash":400}}, each value 1..65535 and all different; what is left out keeps its default: start 1, goal 2, key k 100+k, its door 200+k, the ability at index i of `abilities` 300+i, its gate 400+i. |
+| `into` | string | no | The id of an entity with a Tilemap: the tiles are written into it (its tileset, tileSize and solidTiles are kept, its size becomes the level's) and the marks into its `logic` layer, which starts empty. Without it the rows come back. |
+| `rows` | boolean | no | Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id, A-Z its door, + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it. |
+
+## assets
+
 ### `lightmap.bake` (modifies state)
 
 Since 0.33.0.
