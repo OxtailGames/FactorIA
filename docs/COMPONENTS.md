@@ -2558,6 +2558,20 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `retro3dColorDepth` | int | `0` | Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8. Range 0..8. (since 0.46.0) |
 | `retro3dColorDither` | bool | `false` | Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0. (since 0.46.0) |
 
+## 2D
+
+### TileMemory
+
+Not released yet (on main after 0.70.0).
+
+The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `width` | int | `0` | Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's width the memory is stale: it reads as nothing explored. Range 0..65536. |
+| `height` | int | `0` | Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's height the memory is stale: it reads as nothing explored. Range 0..65536. |
+| `runs` | arrayI32 | `[]` | The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand. |
+
 
 # Commands reference
 
@@ -13669,6 +13683,29 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 | `rect` | object | no | The rectangle to fill, clipped to the map. |
 | `flood` | object | no | Flood fill from this cell. |
 
+### `tilemap.fov` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Field of view on a Tilemap: which cells a viewer sees, with walls that block, and optional fog-of-war memory.
+
+Capabilities: read, state
+
+Symmetric shadowcasting from the cell `from`, up to `radius` cells (measured by `metric`), walls = `blocking` (default the Tilemap's solidTiles). With `memory` (an entity with TileMemory) the cells in sight are also marked explored. Example: {"tilemap":"ground","from":[12,7],"radius":8,"memory":"player"}. Returns {from, radius, metric, window:{col,row,width,height}, count, rows, memory?}.
+
+Read-only unless `memory` is given. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `window` is the box of cells that was looked at (the radius clipped to the map); `rows` is that box as strings ('#' in sight), left out with `rowsOmitted: true` when it is over 16384 cells (use `cells` or a smaller radius); `count` is the number of cells in sight, also when `rows` is left out; `cells` (when asked) lists them, at most 4096. With `memory`: `memory: {entity, newlyExplored, explored, total, reset}`, where `reset` is true when the memory belonged to another map size and started over. Writing the memory decodes and encodes the whole map (width * height cells), so on a big map call it once per move, not per frame.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. It must be inside the map. |
+| `radius` | integer | no | How far the viewer sees, in cells, measured by `metric` (0 = only its own cell). Default: no limit (the whole map). |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance: euclidean = a disc (dx*dx + dy*dy <= radius*radius), chebyshev = a square, manhattan = a diamond. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
+| `memory` | string | no | Id or name of an entity with a TileMemory component: the cells in sight are marked as explored there (the memory starts over when the map's size changed). Without it nothing is written. |
+| `cells` | boolean | no | Also list the cells in sight as [[col,row],...] in row-major order (at most 4096; `cellsTruncated` says when more were left out). Default false. |
+| `rows` | boolean | no | Return the window of cells as `rows`: one string per row, '#' = in sight, '.' = not. Left out automatically (rowsOmitted) when the window is over 16384 cells. Default true. |
+
 ### `tilemap.from_map` (modifies state)
 
 Since 0.68.0.
@@ -13801,6 +13838,27 @@ Three pieces are not cut and run to their end inside one step: the rebuild of th
 | `job` | integer | yes | The job tilemap.generate_start returned. |
 | `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 500000. |
 | `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+
+### `tilemap.line_of_sight`
+
+Not released yet (on main after 0.70.0).
+
+Can one cell of a Tilemap see another? Returns visible, the cells on the line and the first cell in the way.
+
+Capabilities: read
+
+The same test as tilemap.fov asked about one cell, so `visible` is true exactly when `to` is in the field of view of `from` (same radius, metric and blocking). Example: {"tilemap":"ground","from":[2,3],"to":[9,3]}. Returns {from, to, visible, distance, cells, blocker}.
+
+Read-only. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `visible` is the answer. `cells` are the cells of the straight line from `from` to `to` (Bresenham, both ends included, at most 4096; `cellsTruncated` when longer), the same line in both directions; `blocker` is the first blocking cell of that line after `from`, or null. The line is a different test from the shadowcasting that decides `visible`: at a corner they can disagree (a seen cell with a blocker on the line, or a hidden cell with none), so use `visible` to decide and `cells`/`blocker` to show what is in the way. `distance` is the Chebyshev distance in cells (steps of a king).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. |
+| `to` | array | yes | The cell looked at [col, row]. |
+| `radius` | integer | no | Optional limit, in cells measured by `metric`: a target farther away is not visible. Default: no limit. |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
 
 ### `tilemap.paint_terrain` (modifies state)
 
@@ -18624,6 +18682,199 @@ declare module "factoria" {
      * @since 0.17.0
      */
     generate(options: TilemapGenerateOptions): TilemapGeneration;
+    /**
+     * The cells a viewer sees on a Tilemap (the entity or its id), by symmetric shadowcasting: walls (`blocking`, default the Tilemap's solidTiles) stop sight, two open cells within the radius see each other or neither does, and the walls that are reached are seen too. With `memory` (an entity with a TileMemory component) the cells in sight are also marked explored, for fog of war. It is the command tilemap.fov: the same arguments and result. Throws, with the JSON pointer and a hint, when an argument is wrong (a viewer outside the map, an unknown metric, an entity without a Tilemap or TileMemory). Example: const r = tilemap.fov({ tilemap: "ground", from: [player.col, player.row], radius: 8, memory: "fog" }); for (const row of r.rows) console.log(row);
+     * @since unreleased
+     */
+    fov(options: TilemapFovOptions): TilemapFov;
+    /**
+     * Whether one cell of a Tilemap sees another: `visible` is exactly whether `to` is in tilemap.fov of `from` (same radius, metric and blocking), `cells` is the straight line between them and `blocker` the first blocking cell on it. Throws on a bad argument, like tilemap.fov. It is the command tilemap.line_of_sight. Example: if (tilemap.lineOfSight({ tilemap: "ground", from: [guard.col, guard.row], to: [hero.col, hero.row], radius: 10 }).visible) this.alert();
+     * @since unreleased
+     */
+    lineOfSight(options: TilemapLineOfSightOptions): TilemapLineOfSight;
+  }
+
+  /**
+   * Arguments of tilemap.fov (the command of the same name). Cells are [col, row] or { col, row }, 0-based, row 0 = the TOP row.
+   * @since unreleased
+   */
+  export interface TilemapFovOptions {
+    /**
+     * The entity with the Tilemap, or its id.
+     * @since unreleased
+     */
+    tilemap: Entity | string;
+    /**
+     * The viewer's cell; it must be inside the map. The viewer always sees its own cell.
+     * @since unreleased
+     */
+    from: readonly [number, number] | { col: number; row: number };
+    /**
+     * How far it sees, in cells measured by `metric` (0 = only its own cell). Default: no limit.
+     * @since unreleased
+     */
+    radius?: number;
+    /**
+     * How the radius measures distance: euclidean (default) is a disc, chebyshev a square, manhattan a diamond.
+     * @since unreleased
+     */
+    metric?: "euclidean" | "chebyshev" | "manhattan";
+    /**
+     * Tile numbers that block sight (-1 = the empty cells). Default: the Tilemap's solidTiles, which are also the tiles that stop Light2D shadows with occludesLight.
+     * @since unreleased
+     */
+    blocking?: number[];
+    /**
+     * An entity with a TileMemory component: the cells in sight are marked explored there; it starts over when the map's size changed.
+     * @since unreleased
+     */
+    memory?: Entity | string;
+    /**
+     * Also list the cells in sight as [col, row] pairs in row-major order, at most 4096 (default false).
+     * @since unreleased
+     */
+    cells?: boolean;
+    /**
+     * Return `rows` (default true; left out automatically for a window over 16384 cells).
+     * @since unreleased
+     */
+    rows?: boolean;
+  }
+
+  /**
+   * Result of tilemap.fov.
+   * @since unreleased
+   */
+  export interface TilemapFov {
+    /**
+     * The viewer's cell.
+     * @since unreleased
+     */
+    from: [number, number];
+    /**
+     * The radius used (-1 = no limit).
+     * @since unreleased
+     */
+    radius: number;
+    /**
+     * The metric used.
+     * @since unreleased
+     */
+    metric: string;
+    /**
+     * The box of cells that was looked at: the radius clipped to the map. `rows` covers exactly this box.
+     * @since unreleased
+     */
+    window: { col: number; row: number; width: number; height: number };
+    /**
+     * Cells in sight, the viewer's own included.
+     * @since unreleased
+     */
+    count: number;
+    /**
+     * One string per row of `window`: '#' = in sight, '.' = not. Absent with rowsOmitted.
+     * @since unreleased
+     */
+    rows?: string[];
+    /**
+     * True when the window was too big (over 16384 cells) for `rows`.
+     * @since unreleased
+     */
+    rowsOmitted?: boolean;
+    /**
+     * The cells in sight, when asked (at most 4096).
+     * @since unreleased
+     */
+    cells?: [number, number][];
+    /**
+     * True when more cells were in sight than `cells` lists.
+     * @since unreleased
+     */
+    cellsTruncated?: boolean;
+    /**
+     * With `memory`: the cells explored for the first time by this call, the explored cells in all, the cells of the map, and whether the memory started over because the map's size changed.
+     * @since unreleased
+     */
+    memory?: { entity: string; newlyExplored: number; explored: number; total: number; reset: boolean };
+  }
+
+  /**
+   * Arguments of tilemap.lineOfSight (the command tilemap.line_of_sight).
+   * @since unreleased
+   */
+  export interface TilemapLineOfSightOptions {
+    /**
+     * The entity with the Tilemap, or its id.
+     * @since unreleased
+     */
+    tilemap: Entity | string;
+    /**
+     * The viewer's cell.
+     * @since unreleased
+     */
+    from: readonly [number, number] | { col: number; row: number };
+    /**
+     * The cell looked at.
+     * @since unreleased
+     */
+    to: readonly [number, number] | { col: number; row: number };
+    /**
+     * A target farther than this (by `metric`) is not visible. Default: no limit.
+     * @since unreleased
+     */
+    radius?: number;
+    /**
+     * How the radius measures distance.
+     * @since unreleased
+     */
+    metric?: "euclidean" | "chebyshev" | "manhattan";
+    /**
+     * Tile numbers that block sight. Default: the Tilemap's solidTiles.
+     * @since unreleased
+     */
+    blocking?: number[];
+  }
+
+  /**
+   * Result of tilemap.lineOfSight.
+   * @since unreleased
+   */
+  export interface TilemapLineOfSight {
+    /**
+     * The viewer's cell.
+     * @since unreleased
+     */
+    from: [number, number];
+    /**
+     * The cell looked at.
+     * @since unreleased
+     */
+    to: [number, number];
+    /**
+     * Whether `to` is in the field of view of `from`: the answer.
+     * @since unreleased
+     */
+    visible: boolean;
+    /**
+     * The Chebyshev distance in cells.
+     * @since unreleased
+     */
+    distance: number;
+    /**
+     * The straight line (Bresenham) from `from` to `to`, both included, at most 4096 cells; the same cells in both directions.
+     * @since unreleased
+     */
+    cells: [number, number][];
+    /**
+     * True when the line was longer than `cells`.
+     * @since unreleased
+     */
+    cellsTruncated?: boolean;
+    /**
+     * The first blocking cell of that line after `from` (a seen wall is its own blocker), or null. The line is not the shadowcasting that decides `visible`: at a corner they can disagree.
+     * @since unreleased
+     */
+    blocker: [number, number] | null;
   }
 
   /**
@@ -32329,6 +32580,30 @@ declare module "factoria" {
      */
     retro3dColorDither: boolean;
   }
+  /**
+   * The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface TileMemoryComponent {
+    /**
+     * Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's width the memory is stale: it reads as nothing explored.
+     * @since unreleased
+     */
+    width: number;
+    /**
+     * Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's height the memory is stale: it reads as nothing explored.
+     * @since unreleased
+     */
+    height: number;
+    /**
+     * The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get runs(): Int32Array;
+    set runs(value: Int32Array | readonly number[]);
+  }
   /** Component views by name, as returned by entity.get(name). */
   export interface Components {
     EntityInfo: EntityInfoComponent;
@@ -32427,6 +32702,7 @@ declare module "factoria" {
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
+    TileMemory: TileMemoryComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
   export interface ComponentInit {
@@ -32526,6 +32802,7 @@ declare module "factoria" {
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
+    TileMemory: { width?: number; height?: number; runs?: Int32Array };
   }
   /**
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).

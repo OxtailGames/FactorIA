@@ -5143,6 +5143,39 @@
     cancel(target) { N.feelCancel(target === undefined || target === null ? null : entityHandle(target, "feel.cancel(target)")); },
   };
 
+  // ================================================================================================================== sight
+  // tilemap.fov(options) / tilemap.lineOfSight(options): sight on the cells of a Tilemap (the commands tilemap.fov and
+  // tilemap.line_of_sight; docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). Entities are passed as the entity or its id,
+  // cells as [col, row] or { col, row }.
+  {
+    const sightCall = (label, command, options, cellKeys) => {
+      if (options === null || typeof options !== "object" || Array.isArray(options) || options instanceof Entity) {
+        throw new Error(`${label}(options) expects an object such as { tilemap: "ground", from: [3, 2], radius: 8 }, got ${inspect(options)}`);
+      }
+      const args = Object.assign({}, options);
+      for (const key of ["tilemap", "memory"]) {
+        if (args[key] instanceof Entity) args[key] = args[key].id;
+      }
+      for (const key of cellKeys) {
+        const c = args[key];
+        if (c && typeof c === "object" && !Array.isArray(c) && "col" in c && "row" in c) args[key] = [c.col, c.row];
+      }
+      const r = N.callCommand(command, plain(args));
+      if (!r.ok) {
+        const err = r.error || {};
+        const e = new Error(`${label} failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+        e.code = err.code; e.hint = err.hint;
+        throw e;
+      }
+      return r.result;
+    };
+    // fov({ tilemap, from, radius?, metric?, blocking?, memory?, cells?, rows? }): the cells `from` sees. Returns { count, window,
+    // rows?, cells?, memory? } (see the command tilemap.fov); throws on a bad argument.
+    tilemapApi.fov = (options) => sightCall("tilemap.fov", "tilemap.fov", options, ["from"]);
+    // lineOfSight({ tilemap, from, to, radius?, metric?, blocking? }): { visible, distance, cells, blocker }.
+    tilemapApi.lineOfSight = (options) => sightCall("tilemap.lineOfSight", "tilemap.line_of_sight", options, ["from", "to"]);
+  }
+
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
