@@ -133,7 +133,7 @@ does not jump and the new clip plays at its own speed. The offsets carry no spee
 height follows the clip, unless the mode is `full`, which pins the height to the start too. And
 the root's travel and turn of each step go to the entity through `Animator.rootMotion` exactly as for an Animator with a clip:
 `planar` moves along the ground and turns the entity, `full` moves up and down too, `off` moves nothing (a character controller or a script
-does). A looping clip travels at the steady speed of its cycle, in the direction it faces as it starts (the same rule as a clip that does not loop); a clip that stays in place but names a `groundSpeed` (the generated gaits)
+does). A looping clip travels at the steady speed of its cycle, along the chord of its cycle (the root's position at the end minus at the start, in the clip's own axes, so a clip that starts facing -Z and walks along -Z goes along the entity's -Z; a loop that also turns covers that chord in a cycle and turns the entity by its turn); a clip that stays in place but names a `groundSpeed` (the generated gaits)
 moves the entity at that speed. For a `CharacterController3D` that follows its own velocity, set `rootMotion` to `off`.
 
 **Foot lock**: with `footLock` on (the default) a foot that the playing clip rests on the ground is pinned where it touched down, in
@@ -144,7 +144,7 @@ solves the leg (`thigh`, `shin`, `foot` roles of the rig, left and right) with t
 component is needed, and keeps the foot's own rotation. The pin takes into account the move the root motion is about to make this
 step. It lets go when the clip lifts the foot, fading out over 0.15 s, or at once (no fade: the leg takes the clip's pose of that step and the
 pin's `weight` is 0) when the leg can no longer reach the spot, which is more than 4 cm away measured in the world (the entity's scale
-counts), or when the place or the entity's matrix is not a number. A foot still planted in the clip is pinned again where it is on the
+counts, its largest axis), or when the place or the entity's matrix is not a number. A foot still planted in the clip is pinned again where it is on the
 next step. A new database clears the pins. The pelvis is not lowered to fit. The state is in the runtime fields of the component and is not saved.
 
 The matcher keeps its row, clip time, costs, counts and the foot pins in runtime fields that are not saved.

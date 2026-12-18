@@ -201,8 +201,11 @@ std::uint64_t hash_text(std::string_view text) {
 // The host clock is read here only to decide whether a file must be read again to compare its content; what the matcher plays never
 // depends on it (the content hash decides).
 bool racy_file_time(std::int64_t mtime) {
+    // A file system that gives no time (-1: the assets of an Android package never change) has nothing to be racy about.
+    if (mtime < 0) return false;
     const std::int64_t now = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
-    return mtime < 0 || now - mtime < kDbRacyNs;
+    return now - mtime < kDbRacyNs &&
+           mtime - now < kDbRacyNs;  // written lately, or stamped in the future (a clock set back)
 }
 
 }  // namespace
@@ -317,7 +320,7 @@ struct RootFrame {
 // builder: a clip whose root moves keeps its own motion, one that stays in place but names a groundSpeed travels along its heading).
 struct ClipRoot {
     RootFrame start, end;
-    Vec3 disp{0, 0, 0};     // end - start, in the model's space (the clip's own axes)
+    Vec3 disp{0, 0, 0};     // end - start, in the model's space (the clip's own axes, not turned by the start heading)
     float cycleYaw = 0.0f;  // the turn from start to end
 };
 struct ClipInfo {
@@ -490,11 +493,15 @@ RootStep root_step(const MotionMatcherCache& c, const MotionDbEntry& e, float t0
     if (c.rootNode < 0 || !(consumed > 0.0f) || !(ci.duration > 0.0f)) return out;
     const ClipRoot& root = ci.root[e.mirrored ? 1 : 0];
     if (ci.loop) {
-        // A looping clip travels and turns at the steady rate of its cycle (a walking hip's sway stays in the pose). Its heading since
-        // the start turns the entity at the same rate, so the movement of the cycle, seen from the entity, keeps its direction through
-        // the cycle and across the wrap: it is the cycle's own displacement.
+        // A looping clip travels and turns at the steady rate of its cycle (a walking hip's sway stays in the pose). The cycle's chord
+        // (`disp`, in the clip's own axes, not turned by the start heading: the pose keeps that heading) is spread over the cycle and
+        // turned back by what the clip has turned since its start, as the entity carries that turn: seen from the world it is a
+        // straight line along the chord, whatever the turn, and a clip that turns not at all moves the entity along the chord.
         const float frac = consumed / ci.duration;
-        out.d = ci.synthetic ? rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw) : root.disp * frac;
+        if (ci.synthetic)
+            out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw);
+        else
+            out.d = rotate_yaw(root.disp * frac, 0.0f - root.cycleYaw * (t0 / ci.duration));
         out.yaw = root.cycleYaw * frac;
     } else {
         const RootFrame a = raw_root(c, ci, e.mirrored, t0);
@@ -852,10 +859,11 @@ bool all_finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std
 }  // namespace
 
 bool motion_foot_lock_holds(float modelError, const Mat4& entityMatrix) {
-    const float scale = (length(entityMatrix.transform_dir({1.0f, 0.0f, 0.0f})) +
-                         length(entityMatrix.transform_dir({0.0f, 1.0f, 0.0f})) +
-                         length(entityMatrix.transform_dir({0.0f, 0.0f, 1.0f}))) /
-                        3.0f;
+    // The largest axis scale: with a stretched entity the error is measured the way that is hardest on the pin (a pin lets go sooner,
+    // never later than the metres the doc says).
+    const float scale = std::max({length(entityMatrix.transform_dir({1.0f, 0.0f, 0.0f})),
+                                  length(entityMatrix.transform_dir({0.0f, 1.0f, 0.0f})),
+                                  length(entityMatrix.transform_dir({0.0f, 0.0f, 1.0f}))});
     const float worldError = modelError * scale;
     return std::isfinite(worldError) && worldError <= kFootMaxError;
 }

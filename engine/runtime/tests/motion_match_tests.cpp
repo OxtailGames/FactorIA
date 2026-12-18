@@ -602,7 +602,8 @@ namespace {
 
 // A copy of `base` whose root faces -Z (180 degrees about +Y) and turns `turn` degrees about +Y over the clip's length, in place, and
 // loops.
-GenClip facing_away_turning(const GenClip& base, const char* name, float turn) {
+GenClip facing_away_turning(const GenClip& base, const char* name, float turn, float startYaw = 180.0f,
+                            float travel = 0.0f) {
     Anim3DClip clip = *base.clip;
     clip.loop = true;
     clip.groundSpeed = 0.0f;
@@ -612,13 +613,25 @@ GenClip facing_away_turning(const GenClip& base, const char* name, float turn) {
         return t.bone == root && (t.channel == Anim3DChannel::Rotation || t.channel == Anim3DChannel::Translation);
     });
     clip.quat = false;
+    if (travel != 0.0f) {  // the root also walks `travel` metres along the clip's own +Z over the cycle
+        Anim3DTrack walk;
+        walk.bone = root;
+        walk.channel = Anim3DChannel::Translation;
+        for (int i = 0; i < 2; ++i) {
+            ClipKey key;
+            key.t = i == 0 ? 0.0f : clip.duration;
+            key.value = {0.0f, 0.0f, i == 0 ? 0.0f : travel, 0.0f};
+            walk.keys.push_back(key);
+        }
+        clip.tracks.push_back(walk);
+    }
     Anim3DTrack spin;
     spin.bone = root;
     spin.channel = Anim3DChannel::Rotation;
     for (int i = 0; i < 2; ++i) {
         ClipKey key;
         key.t = i == 0 ? 0.0f : clip.duration;
-        key.value = {0.0f, 180.0f + (i == 0 ? 0.0f : turn), 0.0f, 0.0f};
+        key.value = {0.0f, startYaw + (i == 0 ? 0.0f : turn), 0.0f, 0.0f};
         spin.keys.push_back(key);
     }
     clip.tracks.push_back(spin);
@@ -977,6 +990,9 @@ TEST_CASE("motion matcher: a pinned foot's miss is measured in world units, in a
     CHECK_FALSE(motion_foot_lock_holds(0.03f, Mat4::scale({2.0f, 2.0f, 2.0f})));
     CHECK(motion_foot_lock_holds(0.015f, Mat4::scale({2.0f, 2.0f, 2.0f})));
     CHECK(motion_foot_lock_holds(0.07f, Mat4::scale({0.5f, 0.5f, 0.5f})));
+    CHECK_FALSE(
+        motion_foot_lock_holds(0.03f, Mat4::scale({0.5f, 2.0f, 0.5f})));  // a stretched entity counts its largest axis
+    CHECK(motion_foot_lock_holds(0.015f, Mat4::scale({0.5f, 2.0f, 0.5f})));
     // A rotation does not change the scale.
     CHECK(motion_foot_lock_holds(0.03f, Mat4::from_quat(Quat{0.0f, 0.7071068f, 0.0f, 0.7071068f})));
     // An error or a matrix that is not a number never holds.
@@ -1026,4 +1042,55 @@ TEST_CASE("motion matcher: a database that changes clears the foot pins, they ar
             CHECK(lock.weight == 0.0f);
     }
     e.shutdown();
+}
+
+TEST_CASE("motion matcher: a looping clip that turns and walks covers its own chord, facing any way at its start") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    // 90 degrees and 2 m a cycle. The chord of the root's path is 2 m along the clip's +Z (-Z when it faces away): what the clip says,
+    // not turned by the heading it starts with. Before the wrap the entity walks it as a straight line, the chord turned back by what the
+    // clip had turned when the row was entered (the entity's heading is its own from there).
+    for (const float startYaw : {0.0f, 180.0f}) {
+        const float sign = startYaw == 0.0f ? 1.0f : -1.0f;
+        GenClip arc = facing_away_turning(generate("walk", "walk"), "arc", 90.0f, startYaw, 2.0f * sign);
+        Project p(scene(R"("followController":false,"mirror":false,"searchInterval":1)"), {arc});
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+        const Entity h = e.world().find("hero");
+        REQUIRE(!h.is_null());
+        e.step(1);
+        const Vec3 from = e.world().world_position(h);
+        const float t1 = e.world().get<MotionMatcher>(h)->rt.clipTime, duration = arc.clip->duration;
+        // Over the part of the cycle that is left (before the wrap) the entity walks the chord of the cycle, turned back by what the
+        // clip had turned when the row was entered, at the steady speed of the cycle. (Across the wrap the clip starts over while the
+        // entity keeps its heading, so the path bends by the cycle's turn: an arc of a circle. The clip's own cycle, from its start, is
+        // checked in root_motion_tests.cpp.)
+        const float chord = 2.0f / duration;  // metres a second along the clip's +Z (sign applied below)
+        const float turn1 = 0.0f - radians(90.0f) * (t1 / duration);
+        const int n = int(std::floor((duration - t1) * 60.0f)) - 2;
+        REQUIRE(n >= 4);
+        e.step(n);
+        const Vec3 d = e.world().world_position(h) - from;
+        const float length = chord * sign * (float(n) / 60.0f);
+        MESSAGE("start yaw " << startYaw << ", row at " << t1 << " s: moved " << d.x << " " << d.z << ", wanted "
+                             << std::sin(turn1) * length << " " << std::cos(turn1) * length);
+        CHECK(d.x == doctest::Approx(std::sin(turn1) * length).epsilon(0.05).scale(1.0));
+        CHECK(d.z == doctest::Approx(std::cos(turn1) * length).epsilon(0.05).scale(1.0));
+        e.shutdown();
+    }
+}
+
+TEST_CASE("motion matcher: load_motion_db does not read again, on every check, a file stamped in the future") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    Project p(scene());
+    const std::string path = (p.dir / "assets/hero.motiondb.json").generic_string();
+    clear_motion_db_cache();
+    std::error_code ec;
+    stdfs::last_write_time(path, stdfs::file_time_type::clock::now() + std::chrono::hours(48), ec);
+    REQUIRE_FALSE(ec);
+    const MotionDbCacheStats start = motion_db_cache_stats();
+    for (int i = 0; i < 4; ++i) REQUIRE(load_motion_db(path).ok());
+    const MotionDbCacheStats now = motion_db_cache_stats();
+    CHECK(now.checks - start.checks == 4);
+    CHECK(now.reads - start.reads == 1);
 }

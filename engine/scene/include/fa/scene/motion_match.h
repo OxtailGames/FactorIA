@@ -84,7 +84,7 @@ MotionDbCacheStats motion_db_cache_stats();
 // lives while a matcher uses it. How many are alive now.
 std::size_t motion_matcher_shared_caches();
 // Whether a foot pinned in world space can stay pinned when the leg, in the model's units, misses its place by `modelError` metres of the
-// model: the error in world units (the entity's matrix scales it) must stay within 4 cm, and a matrix or an error that is not finite
+// model: the error in world units (the entity's matrix scales it, by its largest axis) must stay within 4 cm, and a matrix or an error that is not finite
 // never holds.
 bool motion_foot_lock_holds(float modelError, const Mat4& entityMatrix);
 
