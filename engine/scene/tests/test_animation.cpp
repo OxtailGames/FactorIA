@@ -544,3 +544,41 @@ TEST_CASE("rateByDistance: near is every step, off-screen is never, and a pendin
         CHECK(s.rated->rt.rateEvery == 1);
     }
 }
+
+TEST_CASE("rateByDistance: the view cone has the camera's own aspect when the target is known") {
+    Fixture fx;
+    // 15 m ahead and 18 m to the side: 50 degrees off the axis. A square picture of 60 degrees (half diagonal about 39 degrees plus the 3 m
+    // margin, 7 degrees) does not show it; a 4:1 picture (67 degrees) does.
+    AnimationRateLimits lim{10.0f, 20.0f};
+    {
+        RateScene s(15.0f, 18.0f);
+        s.step(lim);  // target unknown: the cone covers any aspect up to 4:1
+        CHECK(s.rated->rt.rateEvery == 4);
+    }
+    {
+        RateScene s(15.0f, 18.0f);
+        lim.target = Vec2{800.0f, 800.0f};
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 0);
+    }
+    {
+        RateScene s(15.0f, 18.0f);
+        lim.target = Vec2{1600.0f, 400.0f};
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 4);
+    }
+    {  // half of a wide target: the camera's rectangle is the one that counts
+        RateScene s(15.0f, 18.0f);
+        s.world.get<Camera>(s.cam)->viewport = Rect{0, 0, 0.25f, 1};
+        lim.target = Vec2{1600.0f, 400.0f};  // the rectangle is 400 x 400
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 0);
+    }
+    {  // a viewport counted in design pixels keeps the wide cone
+        RateScene s(15.0f, 18.0f);
+        s.world.get<Camera>(s.cam)->viewportSpace = ViewportSpace::Design;
+        lim.target = Vec2{800.0f, 800.0f};
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 4);
+    }
+}

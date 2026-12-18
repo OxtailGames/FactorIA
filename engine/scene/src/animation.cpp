@@ -968,9 +968,17 @@ void update_animation_rates(World& world, const AnimationRateLimits& limits) {
         const Mat4 m = world.world_matrix(cam);
         origin = Vec3{m.at(3, 0), m.at(3, 1), m.at(3, 2)};
         forward = normalize(Vec3{-m.at(2, 0), -m.at(2, 1), -m.at(2, 2)});
-        // The view cone that holds the whole picture of any aspect up to 4:1 (the viewport is not known here): the half diagonal of the frustum.
+        // The view cone that holds the whole picture: the half diagonal of the frustum. Its aspect is the camera's rectangle of the game target
+        // when both are known; else (a viewport counted in design pixels, an unknown target) the widest the cone must cover, 4:1.
         const float fov = std::clamp(camera->fov, 1.0f, 170.0f) * 3.14159265f / 180.0f;
-        halfAngle = det::atan(det::tan(fov * 0.5f) * std::sqrt(1.0f + 16.0f));
+        float aspect = 4.0f;
+        if (camera->viewportSpace == ViewportSpace::Screen && limits.target.x >= 1.0f && limits.target.y >= 1.0f &&
+            std::isfinite(limits.target.x) && std::isfinite(limits.target.y)) {
+            const Rect vp = clamped_camera_viewport(*camera);
+            const float w = limits.target.x * vp.w, h = limits.target.y * vp.h;
+            if (w >= 1.0f && h >= 1.0f) aspect = std::clamp(w / h, 0.05f, 20.0f);
+        }
+        halfAngle = det::atan(det::tan(fov * 0.5f) * std::sqrt(1.0f + aspect * aspect));
     }
     world.each<Animator>([&](Entity e, Animator& a) {
         std::uint8_t every = 1;

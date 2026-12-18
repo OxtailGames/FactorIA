@@ -1,6 +1,9 @@
 #include <doctest.h>
 
+#include <atomic>
 #include <cstring>
+#include <thread>
+#include <vector>
 
 #include "fa/core/fs.h"
 #include "fa/scene/anim_bake.h"
@@ -114,4 +117,62 @@ TEST_CASE("bake cache: one entry per key, a generation that moves, unused entrie
     CHECK(cache.drop_unused());
     CHECK(cache.size() == 0);
     CHECK(cache.texels() == 0);
+}
+
+TEST_CASE("bake cache: a model read again under the same path bakes its clips again") {
+    Fixture fx;
+    auto sk = model();
+    BakedClipCache cache;
+    auto a = cache.get(sk, "Bend", 30, true);
+    REQUIRE(a.ok());
+    CHECK(cache.get(sk, "Bend", 30, true)->get() == a->get());
+    // The same path, another object (the file was written again): its clip is baked again, and the stale one leaves the budget count.
+    auto changed = std::make_shared<SkeletonAsset>(*sk);
+    for (AnimClip& c : changed->clips) c.duration *= 2.0f;
+    auto b = cache.get(changed, "Bend", 30, true);
+    REQUIRE(b.ok());
+    CHECK(b->get() != a->get());
+    CHECK((*b)->frames == 60);
+    CHECK((*a)->frames == 30);  // the holder of the old one still reads it
+    CHECK(cache.size() == 1);
+    CHECK(cache.texels() == 360);
+    CHECK(cache.get(changed, "Bend", 30, true)->get() == b->get());
+    // A budget the stale entry filled does not refuse its replacement.
+    BakedClipCache tight;
+    REQUIRE(tight.get(sk, "Bend", 30, true, 200).ok());
+    CHECK(tight.get(sk, "Bend", 30, true, 200).ok());
+    auto same = std::make_shared<SkeletonAsset>(*sk);
+    CHECK(tight.get(same, "Bend", 30, true, 200).ok());
+    CHECK(tight.texels() == 180);
+}
+
+TEST_CASE("bake cache: threads asking for the same clips share one bake each") {
+    Fixture fx;
+    auto sk = model();
+    BakedClipCache cache;
+    constexpr int kThreads = 4;
+    std::vector<std::shared_ptr<const BakedClip>> got(kThreads * 2);
+    std::atomic<int> failed{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t)
+        threads.emplace_back([&, t] {
+            for (int round = 0; round < 20; ++round) {
+                auto x = cache.get(sk, "Bend", 30, true);
+                auto y = cache.get(sk, "Bend", 15, false);
+                if (!x || !y) {
+                    ++failed;
+                    return;
+                }
+                got[std::size_t(t) * 2] = *x;
+                got[std::size_t(t) * 2 + 1] = *y;
+            }
+        });
+    for (std::thread& th : threads) th.join();
+    CHECK(failed.load() == 0);
+    CHECK(cache.size() == 2);
+    for (int t = 1; t < kThreads; ++t) {
+        CHECK(got[std::size_t(t) * 2] == got[0]);
+        CHECK(got[std::size_t(t) * 2 + 1] == got[1]);
+    }
+    CHECK(cache.texels() == 180 + (*got[1]).texels.size() / 4);
 }

@@ -1006,7 +1006,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.
             update_animation_rates(world, AnimationRateLimits{graphicsLimits.animationFullRateDistance,
-                                                              graphicsLimits.animationBakedDistance});
+                                                              graphicsLimits.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
             // The movement the Animators took from their root bones (Animator.rootMotion) goes to the entities now, in the same step

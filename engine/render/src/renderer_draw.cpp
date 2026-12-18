@@ -2868,8 +2868,13 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
     // The layers of a Shells component (M111.5b) are copies of their entity's item with the same Animator: they read the run the first of them
     // wrote (an entity's items share its palettes), so 64 layers do not copy the palette 64 times.
     std::unordered_map<std::uint64_t, int> runOfEntity;
-    // The agents of a crowd that show the same baked frame (MeshItem::baked) share the palettes of the frame before, written once per frame.
-    std::unordered_map<const Animator*, int> runOfBaked;
+    // The agents of a crowd that show the same baked frame (MeshItem::baked) share the palettes of the frame before, written once per frame. The
+    // run holds the skins up to `lastSlot`: an agent whose mesh uses a later skin (another model of the same skeleton) cannot read it.
+    struct BakedRun {
+        int first;
+        int lastSlot;
+    };
+    std::unordered_map<const Animator*, BakedRun> runOfBaked;
     for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
         const MeshItem& mi = ctx.opaque[i];
         if (!mi.visible || !mi.anim) continue;
@@ -2883,19 +2888,19 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
                 continue;
             }
         }
-        if (mi.baked && mi.prevAnim) {
-            const auto shared = runOfBaked.find(mi.prevAnim);
-            if (shared != runOfBaked.end()) {
-                ctx.prevPalBase[prev_palette_key(i)] = shared->second;
-                continue;
-            }
-        }
         // Only the skins up to the last one a part of the mesh uses (the importer can add tens of rigid skins to a character: the ones past
         // it take no texels). The palettes keep the offsets of the current image (skin_texel_offset), so an unused skin before a used one still
         // has its place.
         int lastSlot = 0;
         for (const SubMesh& part : mi.mesh->parts)
             if (part.skinVb.id) lastSlot = std::max(lastSlot, skin_slot(*mi.anim, part.skin));
+        if (mi.baked && mi.prevAnim) {
+            const auto shared = runOfBaked.find(mi.prevAnim);
+            if (shared != runOfBaked.end() && shared->second.lastSlot >= lastSlot) {
+                ctx.prevPalBase[prev_palette_key(i)] = shared->second.first;
+                continue;
+            }
+        }
         const int skins = lastSlot + 1;
         int lastOffset = 0;  // skin_texel_offset(lastSlot), summed once
         for (int sk = 0; sk < lastSlot; ++sk) lastOffset += skin_palette_texels(palette_of(*mi.anim, sk).size());
@@ -2913,7 +2918,8 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
         }
         ctx.prevPalBase[prev_palette_key(i)] = int(first);
         if (mi.baked && mi.prevAnim)
-            runOfBaked.emplace(mi.prevAnim, int(first));
+            runOfBaked.insert_or_assign(mi.prevAnim,
+                                        BakedRun{int(first), lastSlot});  // a longer run replaces a shorter one
         else
             runOfEntity.emplace(std::uint64_t(mi.entity.bits()), int(first));
     }

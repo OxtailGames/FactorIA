@@ -100,7 +100,8 @@ struct QualityLimits {
     // animationFullRateDistance, every 2nd step up to animationBakedDistance and every 4th beyond it (time, events and the state machine always run);
     // the agents of a Crowd are skinned by their own up to animationFullRateDistance, play a baked clip up to animatedImpostorDistance and are cards
     // of the animated impostor atlas beyond it. maxCrowdAgents caps the agents one frame draws (the nearest stay) and bakedAnimationTexels the RGBA32F
-    // texels (3 per bone per frame, 16 bytes each) the baked clips of the renderer keep, so a phone does not carry hundreds of megabytes.
+    // texels (3 per bone per frame, 16 bytes each) of the baked clips of the renderer. It counts those palettes only (what a phone keeps once per
+    // clip): the live copy of each frame an agent shows (about 128 bytes per joint, two 64-byte matrices, kept 8 frames after the last draw) is not in it.
     float animationFullRateDistance = 100000.0f;
     float animationBakedDistance = 100000.0f;
     float animatedImpostorDistance = 100000.0f;
