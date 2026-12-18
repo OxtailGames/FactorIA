@@ -29,6 +29,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
 #include "fa/runtime/buoyancy.h"
+#include "fa/runtime/crowd.h"
 #include "fa/runtime/root_motion.h"
 #include "fa/runtime/spline_follower.h"
 #include "fa/runtime/spline_mesh_system.h"
@@ -233,7 +234,8 @@ struct Engine::Impl {
         &characterTextures};  // the marks of Footprints and their built-in pictures (fa/runtime/footprints.h)
     SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
     BuoyancySystem
-        buoyancy;  // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
+        buoyancy;        // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
+    CrowdSystem crowds;  // moves the agents of every Crowd (fa/runtime/crowd.h)
     SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
@@ -542,9 +544,11 @@ void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
 void register_timeofday_commands(Engine& engine,
-                                 Engine::Impl& impl);                      // timeofday_commands.cpp: timeofday.evaluate
-void register_weather_commands(Engine& engine, Engine::Impl& impl);        // weather_commands.cpp: weather.covered
-void register_water_commands(Engine& engine, Engine::Impl& impl);          // water_commands.cpp: water.sample
+                                 Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
+void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
+void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
+void register_crowd_commands(Engine& engine,
+                             Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_spline_connect_command(Engine& engine, Engine::Impl& impl);  // spline_connect_command.cpp: spline.connect
 void register_dialogue_commands(
     Engine& engine,

@@ -207,6 +207,30 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
                 all.u8(p.group);
             }
         }
+        // The crowd agents are simulation state too (Crowd.rt is not reflected, so not in the loop above): position, velocity, facing,
+        // phase, clip and tint of each live agent, in slot order. The tier is how it is drawn, not what it does: left out.
+        for (Entity e : world.entities()) {
+            const Crowd* crowd = world.get<Crowd>(e);
+            if (!crowd || crowd->rt.position.empty()) continue;
+            const CrowdRuntime& rt = crowd->rt;
+            const std::size_t n = std::min({rt.position.size(), rt.velocity.size(), rt.facing.size(), rt.phase.size(),
+                                            rt.clipIndex.size(), rt.tint.size(), rt.alive.size()});
+            all.u64(e.bits());
+            all.u64(std::uint64_t(n));
+            for (std::size_t i = 0; i < n; ++i) {
+                if (!rt.alive[i]) continue;
+                all.f32(rt.position[i].x);
+                all.f32(rt.position[i].y);
+                all.f32(rt.position[i].z);
+                all.f32(rt.velocity[i].x);
+                all.f32(rt.velocity[i].y);
+                all.f32(rt.velocity[i].z);
+                all.f32(rt.facing[i]);
+                all.f32(rt.phase[i]);
+                all.u32(rt.clipIndex[i]);
+                all.u32(rt.tint[i]);
+            }
+        }
     }
     out.hash = all.h;
     return out;
