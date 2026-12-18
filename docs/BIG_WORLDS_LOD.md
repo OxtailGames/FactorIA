@@ -110,7 +110,8 @@ as before). The levels are numbered from 0: level 0 is `MeshRenderer.mesh` (or t
   "HLOD proxies").
 - `model.generate_lods {model, levels, ratios, errors, maxError, screenSizes, ...}` simplifies a model into lower levels
   (deterministic) and wires them for screen-size LOD: it is real, see "Automatic LOD chain" below.
-  `model.bake_impostor {model, views, resolution, mode, apply, overwrite}` bakes the impostor atlas (see "Impostors").
+  `model.bake_impostor {model, views, resolution, mode, cutBudget, clip, frames, loop, apply, overwrite}` bakes the impostor atlas, still
+  or animated (see "Impostors").
 - `renderStats.lodCrossFades`, `hlodProxies` and `impostors` are drawn.
 
 ### Impostors
@@ -197,16 +198,57 @@ What is drawn:
   12.3, 11.9 and 13.3 ms with it against 9.0, 11.8, 11.4 and 13.6 ms without it: the same, inside the noise of the load.
   `render.impostor3d` (the same scene with every cube and sphere an impostor beyond 30 m: about 700 cards, 900 meshes) took 25.4 ms against
   12.7 ms for `render.frame3d` in the same run, on the CPU: a card goes through the gather, the sun's cascades and the lights as a mesh does, and
-  the shader of the card reads six texels a pixel. What it saves is the GPU's triangles: a 50 000 triangle tree becomes two
+  the shader of the card reads six texels a pixel (twelve while an animated card blends two frames). What it saves is the GPU's triangles: a 50 000 triangle tree becomes two
   (docs/performance/PERFORMANCE_BENCH.md).
 - The numbers of a software rasterizer (llvmpipe) and of D3D11/WARP were not measured on the Mac that built this.
 
 A missing or wrong atlas does not stop the frame: the file that cannot be read, a `.impostor.json` that does not validate (the
-message names the JSON pointer) or a picture of another size than `views * frameSize` gives ONE warning for that path, the last
+message names the JSON pointer) or a picture of another size than the file says (`views * frameSize`, or the sheets' grid of an animated
+atlas) gives ONE warning for that path, the last
 level keeps drawing, and the file is read again after a reload of the asset or 64 frames. The warning says `model.bake_impostor`
 is the way to make it. The fields are in the `MeshRenderer` reference (`impostor`, `impostorDistance`); non-uniform scales use the
 largest column; an impostor packed into an export atlas is refused with that warning (leave `*.impostor.png` out of
 `assets_pack_atlas`).
+
+#### Animated impostors (M115.2)
+
+A crowd, a flock or a field of swaying grass far away should not freeze. An animated atlas holds `frames` moments of one clip, and the
+card shows the one the clock says.
+
+- Bake: `model.bake_impostor {"model": "assets/models/hero.rig.glb", "clip": "anim/hero_walk.anim.json", "frames": 12}`.
+  - `clip`: a clip of the model (a glTF animation, by name) or the project-relative path of a 3D bone clip (`*.anim.json`, see
+    ANIMATION_3D.md). An unknown name lists the model's clips and suggests the nearest. The model must be fully skinned (every part
+    follows the skeleton, as `rig.bake` makes it): the bake poses its vertices with the same skinning the Animator uses, one pose for each
+    frame, and draws each pose with the rasterizer of a still atlas.
+  - `frames`: 2 to 64 (default 12), only with `clip`. A looping clip spreads them over its whole length (frame `frames` would be frame 0
+    again); a clip that plays once (`loop` false) puts the last frame on its end. The file records `fps` = frames / length (or
+    (frames - 1) / length), so frame f shows the clip at f / fps seconds.
+  - `loop`: overrides the clip's own setting. The sphere that holds the model is the one over every frame of the clip, so the card
+    never clips a raised arm.
+  - `resolution` is then the side of ONE sheet of `views` x `views` frames (default 512, not 1024).
+  - `cutBudget` has to be 0 or left out: an animated atlas has no silhouette polygons, its cards are whole quads.
+- Layout: one picture holds `frames` sheets in a grid of `cols` x `rows`, `cols` the smallest number with `cols * cols >= frames`
+  (12 frames: 4 x 3; 64 frames: 8 x 8), sheet f at column `f % cols`, row `f / cols`. There are no texture arrays: it is the same two
+  pictures (colour and normals) as a still atlas, just wider and taller.
+- Cap: each side of the picture is at most 4096 pixels and the picture at most 4096 x 2048 texels (8 Mi, 32 MiB of colour plus the
+  same of normals before compression) on every platform; a bake or a file that would be bigger is refused before any drawing, with the
+  resolution that fits (`model.bake_impostor` names `/resolution`, a file names `/frames`). A still atlas keeps its own limit (4096 on
+  a side). The cap is one constant for every platform for now.
+- The file (`factoria.impostor/1`) gets `frames`, `fps`, `clip` and `loop` only when `frames` is above 1: a still atlas is written byte
+  for byte as before and an old file reads as 1 frame.
+- Which frame a card shows: when its entity has an `Animator` with a `clip`, the Animator's `time` (bake the atlas from the clip the
+  Animator plays, and the far card moves in step with the near model); otherwise the engine clock plus a start of its own, a fixed share
+  of the clip's length from the entity id, so a field of cards does not step together. The fraction between two frames blends them (a
+  second read of each of the three views; a fraction below 1/64 draws the one frame and reads nothing extra). A static atlas is
+  frame 0 and draws the same pixels as before.
+- Crowds and swarms: `ImpostorRenderer::append_cards(items, proto, draws, use, cam, records, count)` (engine/render/src/renderer_impostor.h)
+  turns records of (position, yaw, scale, frame) into card items with no entity for each; `impostor_frame_at(atlas, seconds)` gives the
+  frames and the blend of a time. A far crowd agent is one record.
+- What it costs: an atlas of 12 frames of 8 x 8 views at 512 pixels a sheet is 2048 x 1536 pixels (a still one of 1024 pixels is a
+  quarter of that): memory grows with the frames, the drawing does not (three views, twice while blending). Lower `views` or `resolution`
+  before `frames` when the cap says no: an impostor is seen from afar, where 64-pixel frames are enough.
+- The GL and D3D11 paths of the card shader were not run on the machine that wrote this (Metal was); the shader was validated for every
+  backend when it was generated.
 
 ### Automatic LOD chain
 

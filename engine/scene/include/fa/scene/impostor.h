@@ -3,7 +3,7 @@
 // shaders/impostor.glsl is the GLSL twin of impostor_direction, impostor_basis and impostor_pick (a test compares the CPU side with the drawn
 // pixels).
 //
-// The atlas is `views` x `views` frames. Frame (i, j) sits at column i, row j (row 0 at the top of the picture) and shows the model from the
+// The atlas is `views` x `views` frames. (An animated atlas, M115.2, holds one such sheet for each of `frames` moments of a clip: see ImpostorAtlas.) Frame (i, j) sits at column i, row j (row 0 at the top of the picture) and shows the model from the
 // direction impostor_direction(mode, views, i, j) (a unit vector from the model towards the camera, in the model's space), orthographically,
 // framed on the square of side 2 * radius around `center` (the sphere that holds the whole mesh, so every direction needs the same frame).
 // The two modes map a direction to the atlas with an octahedral projection: `octahedral` covers the whole sphere, `hemiOctahedral` the
@@ -28,6 +28,11 @@ inline constexpr int kImpostorMinViews = 2, kImpostorMaxViews = 32;
 inline constexpr int kImpostorMinFrame = 8;     // pixels: a smaller frame has no picture worth drawing
 inline constexpr int kImpostorMaxAtlas = 4096;  // pixels per side
 inline constexpr const char* kImpostorFormat = "factoria.impostor/1";
+// Animated impostors (M115.2, docs/BIG_WORLDS_LOD.md "Animated impostors"): the most moments of a clip one atlas holds, and the most texels
+// (width x height of one of its two pictures) an animated atlas may have: 4096 x 2048, the side every phone GPU takes and 32 MB for each
+// RGBA8 picture (64 MB with the other, before the mip levels). A static atlas keeps its own cap (kImpostorMaxAtlas on each side).
+inline constexpr int kImpostorMaxFrames = 64;
+inline constexpr long long kImpostorMaxAnimatedTexels = 4096LL * 2048LL;
 inline constexpr int kImpostorMaxCutBudget = 32;  // vertices of one frame's polygon (and of the card cut from them)
 // How far the card's axes may be turned about the view axis from the axes of the frames (degrees) for the cut card to be drawn: the polygon
 // is grown for it (impostor_card_cut), and a card turned more than that (a camera or a model with roll) is drawn as the whole quad.
@@ -53,8 +58,48 @@ struct ImpostorAtlas {
     // for a frame with nothing visible).
     int cutBudget = 0;
     std::vector<std::vector<float>> cut;
+    // Animation (M115.2): `frames` moments of one clip, each a whole sheet of views x views frames (frames = 1: a static atlas, the file has
+    // none of these keys). The sheets are laid out by impostor_layout, sheet f at column f % cols, row f / cols. Frame f shows the clip at
+    // f / fps seconds; a looping clip is `frames` / fps seconds long (frame `frames` is frame 0 again), a clip that plays once
+    // (frames - 1) / fps (the last frame is the clip's end). `clip` says which clip it was baked from (for people and tools). An animated atlas
+    // has no silhouette polygons (cutBudget 0): its cards are whole quads, the sphere that holds the model in every frame.
+    int frames = 1;
+    float fps = 0.0f;
+    std::string clip;
+    bool loop = true;
+    // The side of one sheet (views x views frames) in pixels.
     int atlasSize() const { return views * frameSize; }
+    bool animated() const { return frames > 1; }
 };
+
+// How the sheets of an atlas are laid out in the one picture (no texture array: the same on GL, D3D11, Metal and the web): a grid of `cols` x
+// `rows` sheets, about square, row-major; the views of one moment stay side by side (the three views of a pick, and the mip levels, never cross
+// a sheet).
+struct ImpostorLayout {
+    int cols = 1, rows = 1;
+    int width = 0, height = 0;  // pixels of each of the two pictures
+};
+ImpostorLayout impostor_layout(int views, int frameSize, int frames);
+// "" when an atlas of `views` x `views` frames of `frameSize` pixels and `frames` moments fits the caps (kImpostorMaxAtlas on a side, and
+// kImpostorMaxAnimatedTexels when animated), else what is wrong and how to fix it (the numbers that fit; the caller puts its JSON pointer in
+// front).
+std::string impostor_layout_problem(int views, int frameSize, int frames);
+// The sheet index (0 .. frames - 1) moment `frame` sits at, as column and row of the layout.
+inline void impostor_sheet_of(const ImpostorLayout& l, int frame, int& col, int& row) {
+    col = l.cols > 0 ? frame % l.cols : 0;
+    row = l.cols > 0 ? frame / l.cols : 0;
+}
+
+// The seconds one pass of the atlas's clip lasts (frames / fps when it loops, (frames - 1) / fps otherwise); 0 for a static atlas.
+float impostor_duration(const ImpostorAtlas& a);
+// The two frames to show at `seconds` into the clip and how much of the second (0 = only the first): position = seconds * fps; a looping atlas
+// wraps (also a negative time), one that plays once holds its last frame. `blend` is 0 when it is not worth a second picture (under 1/64) or
+// for a static atlas. Pure: the renderer and the tests share it. A time that is not finite shows frame 0.
+struct ImpostorFrameAt {
+    int frame0 = 0, frame1 = 0;
+    float blend = 0.0f;
+};
+ImpostorFrameAt impostor_frame_at(const ImpostorAtlas& a, double seconds);
 
 // Parses and checks `j` (the file `name`): every problem names the JSON pointer, what is wrong and how to fix it.
 Result<ImpostorAtlas> impostor_from_json(const Json& j, const std::string& name);

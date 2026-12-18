@@ -130,6 +130,82 @@ ImpostorPick impostor_pick(ImpostorMode mode, int views, Vec3 direction) {
     return out;
 }
 
+// ---- animated atlases (M115.2) ----
+ImpostorLayout impostor_layout(int views, int frameSize, int frames) {
+    ImpostorLayout l;
+    const int n = std::max(frames, 1);
+    l.cols = 1;
+    while (l.cols * l.cols < n) ++l.cols;  // about square: 12 frames are 4 x 3 sheets
+    l.rows = (n + l.cols - 1) / l.cols;
+    const long long side = static_cast<long long>(std::max(views, 0)) * std::max(frameSize, 0);
+    const long long w = side * l.cols, h = side * l.rows;
+    l.width = int(std::min<long long>(w, 1 << 30));
+    l.height = int(std::min<long long>(h, 1 << 30));
+    return l;
+}
+
+std::string impostor_layout_problem(int views, int frameSize, int frames) {
+    const long long side = static_cast<long long>(views) * frameSize;
+    if (frames <= 1) {
+        if (side <= kImpostorMaxAtlas) return {};
+        return std::to_string(views) + " views of " + std::to_string(frameSize) + " pixels make " +
+               std::to_string(side) + " pixels, more than the " + std::to_string(kImpostorMaxAtlas) +
+               " an atlas side may have. Lower the resolution or the views.";
+    }
+    const ImpostorLayout l = impostor_layout(views, frameSize, frames);
+    const long long texels = static_cast<long long>(l.width) * l.height;
+    if (l.width <= kImpostorMaxAtlas && l.height <= kImpostorMaxAtlas && texels <= kImpostorMaxAnimatedTexels)
+        return {};
+    // The biggest sheet that fits, so the message gives a number to use.
+    int fit = 0;
+    for (int s = side > kImpostorMaxAtlas ? kImpostorMaxAtlas : int(side); s >= views * kImpostorMinFrame; --s) {
+        const long long w = static_cast<long long>(s) * l.cols, h = static_cast<long long>(s) * l.rows;
+        if (w <= kImpostorMaxAtlas && h <= kImpostorMaxAtlas && w * h <= kImpostorMaxAnimatedTexels) {
+            fit = s;
+            break;
+        }
+    }
+    std::string text = std::to_string(frames) + " moments of " + std::to_string(views) + " x " + std::to_string(views) +
+                       " views of " + std::to_string(frameSize) + " pixels make a picture of " +
+                       std::to_string(l.width) + " x " + std::to_string(l.height) + " pixels (" +
+                       std::to_string(texels) + " texels), more than an animated atlas may have (" +
+                       std::to_string(kImpostorMaxAtlas) + " on a side, " + std::to_string(kImpostorMaxAnimatedTexels) +
+                       " texels).";
+    if (fit > 0)
+        text += " Use a resolution of " + std::to_string(fit) +
+                " or less (the side of one sheet of views x views frames), or fewer frames or views.";
+    else
+        text += " Use fewer frames or views.";
+    return text;
+}
+
+float impostor_duration(const ImpostorAtlas& a) {
+    if (a.frames <= 1 || !(a.fps > 0.0f)) return 0.0f;
+    return float(a.loop ? a.frames : a.frames - 1) / a.fps;
+}
+
+ImpostorFrameAt impostor_frame_at(const ImpostorAtlas& a, double seconds) {
+    ImpostorFrameAt out;
+    if (a.frames <= 1 || !(a.fps > 0.0f) || !std::isfinite(seconds)) return out;
+    const double n = double(a.frames);
+    double pos = seconds * double(a.fps);
+    if (a.loop) {
+        pos -= std::floor(pos / n) * n;  // 0 <= pos < n, also for a negative time
+        if (!(pos < n)) pos = 0.0;
+    } else {
+        pos = std::clamp(pos, 0.0, n - 1.0);
+    }
+    int f0 = std::clamp(int(std::floor(pos)), 0, a.frames - 1);
+    double frac = pos - double(f0);
+    int f1 = f0 + 1;
+    if (f1 >= a.frames) f1 = a.loop ? 0 : a.frames - 1;
+    if (!(frac >= 1.0 / 64.0) || f1 == f0) frac = 0.0;
+    out.frame0 = f0;
+    out.frame1 = f1;
+    out.blend = float(frac);
+    return out;
+}
+
 // ---- the silhouette polygons (M111.4b) ----
 namespace {
 
@@ -425,6 +501,12 @@ Json impostor_to_json(const ImpostorAtlas& a) {
     j["center"] = Json::array({a.center.x, a.center.y, a.center.z});
     j["radius"] = a.radius;
     if (!a.source.empty()) j["source"] = a.source;
+    if (a.frames > 1) {  // a static atlas's file has none of these keys, so it is the bytes it always was
+        j["frames"] = a.frames;
+        j["fps"] = round4(double(a.fps));
+        if (!a.clip.empty()) j["clip"] = a.clip;
+        j["loop"] = a.loop;
+    }
     if (a.cutBudget > 0 && a.cut.size() == std::size_t(a.views) * std::size_t(a.views)) {
         j["cutBudget"] = a.cutBudget;
         Json frames = Json::array();
@@ -472,6 +554,23 @@ Result<ImpostorAtlas> impostor_from_json(const Json& j, const std::string& name)
                    "times /views is " + std::to_string(static_cast<long long>(a.views) * a.frameSize) +
                        " pixels, more than the " + std::to_string(kImpostorMaxAtlas) + " an atlas side may have.",
                    again);
+    // The animation (M115.2): optional; a file without /frames is a static atlas.
+    if (j.contains("frames") && !j["frames"].is_null()) {
+        if (auto r = integer("frames", 1, kImpostorMaxFrames, a.frames); !r.ok()) return r.error();
+        if (a.frames > 1) {
+            if (!j.contains("fps") || !j["fps"].is_number() || !std::isfinite(j["fps"].get<double>()) ||
+                !(j["fps"].get<double>() > 0.0) || j["fps"].get<double>() > 1000.0)
+                return bad("/fps", "is missing or not a number of frames per second above 0 and at most 1000.", again);
+            a.fps = j["fps"].get<float>();
+            if (j.contains("loop") && !j["loop"].is_null()) {
+                if (!j["loop"].is_boolean()) return bad("/loop", "is not true or false.", again);
+                a.loop = j["loop"].get<bool>();
+            }
+            a.clip = j.contains("clip") && j["clip"].is_string() ? j["clip"].get<std::string>() : std::string();
+            if (const std::string why = impostor_layout_problem(a.views, a.frameSize, a.frames); !why.empty())
+                return bad("/frames", why, again);
+        }
+    }
     for (const char* key : {"albedo", "normal"}) {
         const std::string pointer = std::string("/") + key;
         if (!j.contains(key) || !j[key].is_string() || !inside_project(j[key].get<std::string>()))
@@ -496,6 +595,11 @@ Result<ImpostorAtlas> impostor_from_json(const Json& j, const std::string& name)
     // The silhouettes (M111.4b): a file baked before them has none and its cards stay quads.
     if (j.contains("cutBudget") && !j["cutBudget"].is_null()) {
         if (auto r = integer("cutBudget", 0, kImpostorMaxCutBudget, a.cutBudget); !r.ok()) return r.error();
+        if (a.cutBudget > 0 && a.frames > 1)
+            return bad("/cutBudget",
+                       "is " + std::to_string(a.cutBudget) + ", but an animated atlas (/frames " +
+                           std::to_string(a.frames) + ") has no silhouette polygons: its cards are whole quads.",
+                       again);
         if (a.cutBudget > 0) {
             const std::size_t frames = std::size_t(a.views) * std::size_t(a.views);
             if (!j.contains("cut") || !j["cut"].is_array() || j["cut"].size() != frames)

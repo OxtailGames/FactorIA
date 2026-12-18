@@ -197,7 +197,8 @@ blended shape too. What keeps the base shape:
 
 - A part drawn with a custom material of mode `"full"` (its own vertex stage has no morph variant). The log says so once per run,
   naming the mesh and the material.
-- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it.
+- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it. With `clip` (a clip of the model or a `*.anim.json`) and `frames` it bakes the clip's moments instead, and the card
+  plays them (docs/BIG_WORLDS_LOD.md, "Animated impostors").
 
 A lightmapped mesh that blends is lit like a dynamic one while some weight is not 0: its baked light would not follow the new shape.
 
