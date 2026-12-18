@@ -63,10 +63,30 @@ MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, 
 MotionMatch motion_match_search(const MotionDb& db, const MotionFeature& query, const MotionWeights& weights,
                                 std::optional<int> current = std::nullopt);
 
-// Reads a *.motiondb.json through fa::fs, cached per path and modification time (the same file gives the same pointer). `generation`
-// (may be null) receives a number that is new whenever the file was read again, so a matcher can tell its rows no longer index it.
-Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view path, std::uint64_t* generation = nullptr);
+// Reads a *.motiondb.json through fa::fs, cached per path (the same file gives the same pointer). `generation` (may be null) receives a
+// number that is new whenever the file's CONTENT changed, so a matcher can tell its rows no longer index it. A file whose size and time
+// are the ones of the cached copy is not read again, except while its time is still within the coarsest time step of a file system
+// (2 s on FAT, 15.6 ms on NTFS) of the moment it was read: a rewrite of the same size inside that step is seen by its content hash. A
+// write that leaves the content as it was keeps the generation. `engineTime` (simulated seconds, World::time(); negative = not given)
+// limits the check to one per second per path: a call less than a second after the last check of the path answers from the cache with no
+// file access at all. A time that went back (another world) checks.
+Result<std::shared_ptr<const MotionDb>> load_motion_db(std::string_view path, std::uint64_t* generation = nullptr,
+                                                       double engineTime = -1.0);
 void clear_motion_db_cache();
+// How many times load_motion_db looked at a file's size and time (`checks`) and read it (`reads`) since the program began, for tests and
+// for a game that wants to know what its matchers cost.
+struct MotionDbCacheStats {
+    std::uint64_t checks = 0;
+    std::uint64_t reads = 0;
+};
+MotionDbCacheStats motion_db_cache_stats();
+// The matchers whose database and model are the same share one MotionMatcherCache (the clips bound to the bones, the row order); it
+// lives while a matcher uses it. How many are alive now.
+std::size_t motion_matcher_shared_caches();
+// Whether a foot pinned in world space can stay pinned when the leg, in the model's units, misses its place by `modelError` metres of the
+// model: the error in world units (the entity's matrix scales it, by its largest axis) must stay within 4 cm, and a matrix or an error that is not finite
+// never holds.
+bool motion_foot_lock_holds(float modelError, const Mat4& entityMatrix);
 
 // The name of the bone on the other side of the body, which a mirrored row swaps with this one, "" when the name marks no side. A side
 // is `l`, `r`, `left` or `right` in any case: at the end after `_`, `.` or `-` (arm_l, Arm.R, Hand_Left), or at the start as a word
@@ -88,7 +108,7 @@ Result<Json> motion_match_debug(World& world, Entity e);
 // searches the database every `searchInterval` seconds (at once when the wanted path is far from the one the playing frame has),
 // plays the row it chose on from its frame, blends every jump as an inertial offset, writes the pose into the Animator (rt.pose and
 // the palettes) and, with Animator.rootMotion on, the movement of the playing clip into Animator.rootDelta / rootYawDelta. With MotionMatcher.footLock a foot the playing clip
-// rests on the ground (its `contacts`) is pinned in world space with the IK3D two-bone solver until the contact ends, then released over 0.15 s.
+// rests on the ground (its `contacts`) is pinned in world space with the IK3D two-bone solver until the contact ends, then released over 0.15 s (at once, and pinned again where the foot is, when the leg cannot reach its place any longer).
 void update_motion_matchers(World& world, float dt);
 
 }  // namespace fa

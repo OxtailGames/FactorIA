@@ -73,9 +73,10 @@ void Editor::at_section_MD(AtScript& at) {
         showViewport_ = true;
         showAnimation_ = true;
         showMotionDebug_ = true;
+        anim3d_.mode3d = true;  // the 3D bone clips need the room: the section starts closed while the game is stopped
     });
-    // While editing: the section is there, closed on the 3D clip editor's room only when that mode is on, and says why it has nothing.
-    wait_until([this] { return at_visible("md:header") && at_visible("md:show"); });
+    // While editing (the 3D mode is on): the section is there but closed, and its rows say why the matcher has nothing.
+    wait_until([this] { return at_visible("md:header"); });
     step(3, [this, debug_now] {
         at_check(play_ == PlayState::Edit, "(MD) the game is not running");
         const Json d = debug_now();
@@ -83,11 +84,16 @@ void Editor::at_section_MD(AtScript& at) {
         const auto ready = d.find("ready");
         at_check(ready != d.end() && ready->is_boolean() && !ready->get<bool>(),
                  "(MD) the matcher has not run while editing, so the section tells why: " + d.dump());
-        at_check(at_visible("md:title"), "(MD) the section shows the entity and its database");
+        at_check(!motionDebugOpen_ && !at_visible("md:show"),
+                 "(MD) the section starts closed while the game is stopped");
     });
     // Playing: the matcher chooses a row and the panel shows it.
     step(2, [this] { play(); });
-    wait_until([this] { return play_ == PlayState::Playing; });
+    wait_until([this] { return play_ == PlayState::Playing && motionDebugOpen_ && at_visible("md:show"); });
+    step(2, [this] {
+        at_check(at_visible("md:title"),
+                 "(MD) Play opens the section that was born closed: it shows the entity and its database");
+    });
     step(2, [this] {  // the script's job in a game: tell the matcher where the hero wants to go
         if (MotionMatcher* m = world().get<MotionMatcher>(world().find_by_id("md_hero")))
             m->desiredVelocity = {0, 0, 1.4f};
@@ -115,8 +121,9 @@ void Editor::at_section_MD(AtScript& at) {
                  "(MD) the hero is the entity the section follows");
     });
     step(2, [this] { stop(); });
-    wait_until([this] { return play_ == PlayState::Edit; });
+    wait_until([this] { return play_ == PlayState::Edit && !motionDebugOpen_; });
     step(4, [this, debug_now] {
+        anim3d_.mode3d = false;
         const Json d = debug_now();
         const auto ready = d.find("ready");
         at_check(ready != d.end() && ready->is_boolean() && !ready->get<bool>(),

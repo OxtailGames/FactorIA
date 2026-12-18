@@ -2127,6 +2127,15 @@ struct MotionMatcherRuntime {
     std::vector<Vec3> offsetPosition;
     std::vector<Quat> offsetRotation;
     float blendElapsed = 0.0f;
+    // Early searches (the playing row is far from where the character is asked to go, or its clip has ended): while they keep
+    // finding the row already playing they come further apart, `searchBackoff` seconds at least, doubling up to `searchInterval`; 0 =
+    // the first one is not delayed. Any jump, a new database or a search at the regular time that moves to another row resets it.
+    float searchBackoff = 0.0f;
+    // MotionMatcher.weights as the search reads them (trajectory, feet, hips), read again only when the Json differs from
+    // `weightsSource`.
+    float weightValues[3] = {1.0f, 1.0f, 1.0f};
+    Json weightsSource;
+    bool weightsRead = false;
     std::uint64_t databaseGen =
         0;  // the generation of the database `entry` indexes (a different one resets the search)
     std::shared_ptr<const MotionMatcherCache>

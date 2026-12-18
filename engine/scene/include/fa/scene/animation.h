@@ -44,6 +44,8 @@ void animator_apply_pose(Animator& animator, const Pose& pose);
 void write_morph_weights(World& world, Entity e, Animator& animator);
 // World (model-space) matrix of every node.
 std::vector<Mat4> pose_globals(const SkeletonAsset& skeleton, const Pose& pose);
+// The same into `out`, whose buffer is reused (a system that poses many characters per step keeps one).
+void pose_globals_into(const SkeletonAsset& skeleton, const Pose& pose, std::vector<Mat4>& out);
 // jointGlobal * inverseBind for each joint of `skin`; empty when the file has no such skin.
 std::vector<Mat4> skin_palette(const SkeletonAsset& skeleton, const Pose& pose, int skin = 0);
 
