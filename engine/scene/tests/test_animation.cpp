@@ -415,3 +415,129 @@ TEST_CASE("animator: scene JSON round trip keeps the configuration and drops the
     CHECK_FALSE(j.contains("time"));
     CHECK_FALSE(j.contains("values"));
 }
+
+// ---------------------------------------------------------------------------------------- rate by distance (M115.2) --
+
+namespace {
+
+// A perspective camera at the origin looking down -Z, and two copies of the same animator at `z` metres in front of it: one with
+// rateByDistance and one without.
+struct RateScene {
+    World world;
+    Entity cam;
+    Entity near_, far_;
+    Animator *plain = nullptr, *rated = nullptr;
+    RateScene(float z, float x = 0.0f) {
+        cam = world.create("cam", "cam");
+        Camera& c = world.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60.0f;
+        const char* cfg = R"({"clip": "Bend", "events": [{"clip": "Bend", "time": 0.3, "name": "e"}]})";
+        auto make = [&](const char* name, float px, bool rate, Animator*& out) {
+            Entity e = world.create(name, name);
+            world.add<MeshRenderer>(e).mesh = kModel;
+            out = &world.add<Animator>(e);
+            auto r = object_patch_from_json(*TypeRegistry::global().find("Animator"), out, Json::parse(cfg));
+            REQUIRE(r.ok());
+            out->rateByDistance = rate;
+            world.set_world_position(e, {px, 0, -z});
+            return e;
+        };
+        near_ = make("plain", x, false, plain);
+        far_ = make("rated", x, true, rated);
+    }
+    int step(const AnimationRateLimits& lim, std::vector<std::string>* events = nullptr) {
+        update_animation_rates(world, lim);
+        update_animators(world, 1.0f / 60.0f);
+        int n = 0;
+        for (const GameEvent& g : world.events().game) {
+            ++n;
+            if (events) events->push_back(g.name);
+        }
+        world.events().game.clear();
+        return n;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rateByDistance: default off changes nothing, whatever the distance") {
+    Fixture fx;
+    CHECK_FALSE(Animator{}.rateByDistance);
+    RateScene s(5000.0f);
+    s.rated->rateByDistance = false;
+    for (int i = 0; i < 20; ++i) {
+        s.step({10.0f, 20.0f});
+        REQUIRE(s.plain->palette.size() == s.rated->palette.size());
+        CHECK(std::memcmp(s.plain->palette.data(), s.rated->palette.data(), s.plain->palette.size() * sizeof(Mat4)) == 0);
+        CHECK(s.rated->rt.rateEvery == 1);
+    }
+}
+
+TEST_CASE("rateByDistance: far animators skip poses, never time, events or state") {
+    Fixture fx;
+    RateScene s(50.0f);  // beyond bakedDistance 20: every 4th step
+    const AnimationRateLimits lim{10.0f, 20.0f};
+    std::vector<std::string> evNear, evFar;
+    int posesChanged = 0;
+    std::vector<Mat4> last;
+    for (int i = 0; i < 120; ++i) {
+        s.step(lim);
+        CHECK(s.rated->time == doctest::Approx(s.plain->time));  // time always runs
+        CHECK(s.rated->rt.activeClip == s.plain->rt.activeClip);
+        if (i > 0 && !last.empty() && std::memcmp(last.data(), s.rated->palette.data(), last.size() * sizeof(Mat4)) != 0)
+            ++posesChanged;
+        last = s.rated->palette;
+    }
+    CHECK(s.rated->rt.rateEvery == 4);
+    CHECK(posesChanged < 45);  // 120 steps / 4 = 30 builds
+    CHECK(posesChanged > 20);
+    // The events come out identical: compare two runs from scratch.
+    RateScene a(50.0f), b(50.0f);
+    for (int i = 0; i < 180; ++i) {
+        a.world.events().game.clear();
+        update_animation_rates(a.world, lim);
+        update_animators(a.world, 1.0f / 60.0f);
+        int plainEvents = 0, ratedEvents = 0;
+        for (const GameEvent& g : a.world.events().game) (g.source == a.near_ ? plainEvents : ratedEvents) += g.name == "e";
+        CHECK(plainEvents == ratedEvents);
+    }
+    (void)b;
+}
+
+TEST_CASE("rateByDistance: near is every step, off-screen is never, and a pending pose is built once it is allowed") {
+    Fixture fx;
+    const AnimationRateLimits lim{10.0f, 20.0f};
+    {
+        RateScene s(5.0f);
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 1);
+    }
+    {
+        RateScene s(15.0f);
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 2);
+    }
+    {
+        RateScene s(15.0f, 200.0f);  // far to the side: outside the view cone
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 0);
+        CHECK(s.plain->rt.rateEvery == 1);  // no rateByDistance: untouched
+        const std::vector<Mat4> first = s.rated->palette;  // the first pose is always built
+        CHECK_FALSE(first.empty());
+        for (int i = 0; i < 30; ++i) s.step(lim);
+        CHECK(s.rated->time == doctest::Approx(s.plain->time));
+        CHECK(std::memcmp(first.data(), s.rated->palette.data(), first.size() * sizeof(Mat4)) == 0);  // never rebuilt
+        CHECK(s.rated->rt.palettePending);
+        s.world.set_world_position(s.far_, {0, 0, -5.0f});  // comes into view: the pose catches up at once
+        s.step(lim);
+        CHECK(s.rated->rt.rateEvery == 1);
+        CHECK(std::memcmp(s.plain->palette.data(), s.rated->palette.data(), first.size() * sizeof(Mat4)) == 0);
+        CHECK_FALSE(s.rated->rt.palettePending);
+    }
+    {
+        RateScene s(5000.0f);
+        s.step({100000.0f, 100000.0f});  // the limits of Ultra: nothing is far
+        CHECK(s.rated->rt.rateEvery == 1);
+    }
+}

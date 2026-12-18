@@ -997,6 +997,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 physics.step(world, float(fixedDt * scale));
             }
             ProfSystemScope prof(ProfSystem::Animation);
+            // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.
+            update_animation_rates(world, AnimationRateLimits{graphicsLimits.animationFullRateDistance,
+                                                              graphicsLimits.animationBakedDistance});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
             // ---- After the Animator, before drawing ------------------------------------------------------------------

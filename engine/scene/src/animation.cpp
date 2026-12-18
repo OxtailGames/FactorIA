@@ -16,6 +16,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/camera_query.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
 
@@ -702,6 +703,73 @@ constexpr std::size_t kPoseGrain = 2;
 
 }  // namespace
 
+namespace {
+// Whether the pose is built this step. `wanted`: the step changed something the pose shows. Without rateByDistance that is the whole answer.
+// With it a pose that is wanted but not allowed (a far or off-screen animator, AnimatorRuntime::rateEvery) stays `palettePending` until a step
+// that is allowed builds it, so a character that stopped while far still ends in its last pose when it comes back. The first pose is always built.
+bool rate_allows_pose(Animator& a, bool wanted) {
+    AnimatorRuntime& rt = a.rt;
+    if (!a.rateByDistance) {
+        rt.palettePending = false;
+        rt.rateSkipped = 0;
+        return wanted;
+    }
+    if (!wanted && !rt.palettePending) return false;
+    if (!a.palette.empty()) {
+        if (rt.rateEvery == 0) {
+            rt.palettePending = true;
+            return false;
+        }
+        if (std::uint32_t(rt.rateSkipped) + 1u < std::uint32_t(rt.rateEvery)) {
+            ++rt.rateSkipped;
+            rt.palettePending = true;
+            return false;
+        }
+    }
+    rt.rateSkipped = 0;
+    rt.palettePending = false;
+    return true;
+}
+}  // namespace
+
+void update_animation_rates(World& world, const AnimationRateLimits& limits) {
+    // `rateEvery` is rewritten for every Animator (the cheap case is one comparison): an Animator whose flag was just turned off goes back to 1.
+    const Entity cam = first_rendering_camera(world);
+    const Camera* camera = cam.is_null() ? nullptr : world.get<Camera>(cam);
+    const bool perspective = camera && camera->projection == Projection::Perspective;
+    Vec3 origin{0, 0, 0}, forward{0, 0, 1};
+    float halfAngle = 0.0f;
+    if (perspective) {
+        const Mat4 m = world.world_matrix(cam);
+        origin = Vec3{m.at(3, 0), m.at(3, 1), m.at(3, 2)};
+        forward = normalize(Vec3{-m.at(2, 0), -m.at(2, 1), -m.at(2, 2)});
+        // The view cone that holds the whole picture of any aspect up to 4:1 (the viewport is not known here): the half diagonal of the frustum.
+        const float fov = std::clamp(camera->fov, 1.0f, 170.0f) * 3.14159265f / 180.0f;
+        halfAngle = std::atan(std::tan(fov * 0.5f) * std::sqrt(1.0f + 16.0f));
+    }
+    world.each<Animator>([&](Entity e, Animator& a) {
+        std::uint8_t every = 1;
+        if (a.rateByDistance && perspective) {
+            const Vec3 d = world.world_position(e) - origin;
+            const float dist = std::sqrt(dot(d, d));
+            if (std::isfinite(dist)) {
+                constexpr float kMargin = 3.0f;  // metres: the character's own size around its position
+                const float angle = dist > kMargin ? std::acos(std::clamp(dot(d, forward) / dist, -1.0f, 1.0f)) : 0.0f;
+                const float slack = dist > kMargin ? std::asin(kMargin / dist) : 0.0f;
+                if (dist > kMargin && angle > std::min(halfAngle + slack, 3.1f))
+                    every = 0;
+                else if (dist <= limits.fullRateDistance)
+                    every = 1;
+                else if (dist <= limits.bakedDistance)
+                    every = 2;
+                else
+                    every = 4;
+            }
+        }
+        a.rt.rateEvery = every;
+    });
+}
+
 namespace animdetail {
 bool condition_holds(const std::string& expr, const Json& values, const std::vector<std::string>& triggers) {
     return fa::eval_condition(expr, values, triggers);
@@ -726,7 +794,7 @@ void update_animators(World& world, float dt) {
                 resolve_skeleton(world, e, a, &why);
                 warn_once(world, e, a, why);
             }
-        } else if (update_one(world, e, a, dt)) {
+        } else if (rate_allows_pose(a, update_one(world, e, a, dt))) {
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr;
             posed.push_back(e);

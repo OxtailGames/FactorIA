@@ -10,6 +10,7 @@
     "Animator.model": "0.2.0",
     "Animator.params": "0.2.0",
     "Animator.playing": "0.2.0",
+    "Animator.rateByDistance": "unreleased",
     "Animator.speed": "0.2.0",
     "Animator.state": "0.2.0",
     "Animator.states": "0.2.0",

@@ -1765,6 +1765,12 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // Update rate by distance (Animator.rateByDistance, update_animation_rates): a hint the rendering camera writes, presentation state that is
+    // never saved, hashed or replayed. How often the pose is rebuilt: 1 = every step, 2 or 4 = every 2nd or 4th step, 0 = not at all (the
+    // entity is out of the camera's view). Time, events and the state machine always run; only the palette is skipped.
+    std::uint8_t rateEvery = 1;
+    std::uint8_t rateSkipped = 0;   // steps since the pose was last built
+    bool palettePending = false;    // a step wanted a new pose and skipped it: the next allowed step builds it
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).
@@ -1778,6 +1784,7 @@ struct Animator {
     float speed = 1.0f;  // playback speed multiplier (1 = authored speed, 0 = frozen)
     bool loop = true;
     bool playing = true;
+    bool rateByDistance = false;   // far or off-screen: rebuild the pose less often (QualityLimits.animationFullRateDistance...)
     float fade = 0.2f;             // seconds of cross-fade when `clip` is changed by assignment
     Json params = Json::object();  // state machine: parameters and their start values {"speed": 0, "jump": false}
     Json states =
