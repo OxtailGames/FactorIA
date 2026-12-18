@@ -49,8 +49,9 @@ struct Project {
     explicit Project(const std::string& scene) {
         dir = fs::make_temp_dir("fa_root_motion").value();
         stdfs::create_directories(dir / "assets");
-        REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
-                               R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+        REQUIRE(fs::write_text(
+                    (dir / "factoria.json").generic_string(),
+                    R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
                                "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
                     .ok());
         REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(), scene).ok());
@@ -78,7 +79,8 @@ const char* kAnimator =
         "rootMotion":"planar"})";
 
 std::string scene(const std::string& hero, const std::string& extra = "") {
-    return std::string(R"({"format":"factoria.scene/1","settings":{"gravity3D":[0,0,0]},"entities":[{"id":"cam","components":{"Camera":{}}},)") +
+    return std::string(
+               R"({"format":"factoria.scene/1","settings":{"gravity3D":[0,0,0]},"entities":[{"id":"cam","components":{"Camera":{}}},)") +
            hero + extra + "]}";
 }
 
@@ -93,7 +95,8 @@ TEST_CASE("root motion: a character controller walks the clip's distance on flat
         R"(,{"id":"wall","components":{"Transform":{"position":[0,2,3.25]},"RigidBody3D":{"type":"static"},
             "Collider3D":{"shape":"box","size":[10,4,0.5]}}})";
     const std::string hero = std::string(R"({"id":"hero","components":{"Transform":{"position":[0,0.92,0]},
-        "CharacterController3D":{},)") + kAnimator + "}}";
+        "CharacterController3D":{},)") +
+                             kAnimator + "}}";
     auto run = [&](const std::string& extra, int steps, float* y) {
         Project p(scene(hero, extra));
         Engine e;
@@ -127,8 +130,9 @@ TEST_CASE("root motion: a character controller walks the clip's distance on flat
 TEST_CASE("root motion: an entity with no body moves along its own heading and turns with the clip") {
     if (!player_features().has(Feature::Mesh3D)) return;
     // Facing +X (yaw 90): the clip's forward is the entity's +X, and the scale of 2 doubles the distance.
-    const std::string hero = std::string(R"({"id":"hero","components":{"Transform":{"rotation":[0,90,0],"scale":[2,2,2]},)") +
-                             kAnimator + "}}";
+    const std::string hero =
+        std::string(R"({"id":"hero","components":{"Transform":{"rotation":[0,90,0],"scale":[2,2,2]},)") + kAnimator +
+        "}}";
     Project p(scene(hero));
     Engine e;
     std::string err;
@@ -165,5 +169,10 @@ TEST_CASE("root motion: a dynamic body gets the clip's speed and keeps its own f
     REQUIRE(rb != nullptr);
     CHECK(rb->velocity.z == doctest::Approx(2.0f).epsilon(0.03));
     CHECK(e.world().world_position(h).z == doctest::Approx(1.0f).epsilon(0.1));
+    // The clip stops moving the root (paused): the body stops too, it does not keep sliding at the last speed.
+    e.world().get<Animator>(h)->playing = false;
+    e.step(3);
+    CHECK(std::abs(rb->velocity.z) < 0.01f);
+    CHECK(std::abs(rb->velocity.x) < 0.01f);
     e.shutdown();
 }

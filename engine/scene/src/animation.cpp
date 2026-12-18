@@ -609,6 +609,7 @@ void resolve_root(World& w, Entity e, Animator& a) {
     if (rt.rootNode != -2 && rt.rootNodeFor == &sk && rt.rootNodeKey == a.rootBone) return;
     rt.rootNodeFor = &sk;
     rt.rootNodeKey = a.rootBone;
+    rt.rootStart = rt.rootStartFrom = {};  // the start values belong to the bone they were sampled on
     rt.rootChain.clear();
     int node = -1;
     if (!a.rootBone.empty()) {

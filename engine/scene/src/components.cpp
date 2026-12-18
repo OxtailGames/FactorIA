@@ -3500,13 +3500,15 @@ static void register_animator(TypeRegistry& r) {
         .field("values", &Animator::values, "Runtime state: current value of every state machine parameter.")
         .runtime_only()
         .field("rootDelta", &Animator::rootDelta,
-               "Runtime state, read only: the movement root motion took from the clip in the last fixed step, in the "
+               "Runtime state, read only, overwritten every step: the movement root motion took from the clip in the "
+               "last fixed step, in the "
                "entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the "
                "entity's "
                "scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek.")
         .runtime_only()
         .field("rootYawDelta", &Animator::rootYawDelta,
-               "Runtime state, read only: the turn around Y root motion took from the clip in the last fixed step, "
+               "Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in "
+               "the last fixed step, "
                "degrees "
                "(positive turns the forward axis towards +X).")
         .runtime_only();

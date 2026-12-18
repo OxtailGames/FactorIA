@@ -4,23 +4,24 @@
 #include <vector>
 
 #include "fa/core/det_math.h"
+#include "fa/core/log.h"
 #include "fa/scene/components.h"
 
 namespace fa {
 
 namespace {
 
-// Wraps a yaw in degrees to (-180, 180] so a long run does not grow it without bound.
-float wrap_degrees(float d) {
-    while (d > 180.0f) d -= 360.0f;
-    while (d <= -180.0f) d += 360.0f;
-    return d;
-}
+// Wraps a yaw in degrees to [-180, 180] so a long run does not grow it without bound; a value that is not finite stays as it is.
+float wrap_degrees(float d) { return std::isfinite(d) ? std::remainder(d, 360.0f) : d; }
 
-void apply_one(World& world, Physics& physics, Entity e, Animator& a, float dt) {
-    const Vec3 d = a.rootDelta;
-    const float yawDeg = a.rootYawDelta;
-    if (d.x == 0.0f && d.y == 0.0f && d.z == 0.0f && yawDeg == 0.0f) return;
+// Gives `a`'s movement of the last step (a.rootDelta, a.rootYawDelta) to the entity. `pending` is false for an Animator that took nothing
+// this step: a dynamic body still gets its velocity (a clip that ended or paused must stop the body, not leave it sliding).
+void apply_one(World& world, Physics& physics, Entity e, Animator& a, bool pending, float dt) {
+    const Vec3 d = pending ? a.rootDelta : Vec3{0, 0, 0};
+    const float yawDeg = pending ? a.rootYawDelta : 0.0f;
+    const RigidBody3D* body = world.get<RigidBody3D>(e);
+    const bool dynamic = body && body->type == BodyType::Dynamic && dt > 0.0f;
+    if (!dynamic && d.x == 0.0f && d.y == 0.0f && d.z == 0.0f && yawDeg == 0.0f) return;
     // The entity's own frame: its heading (yaw of its forward axis) and its world scale.
     const Mat4 wm = world.world_matrix(e);
     const Vec3 forward = wm.transform_dir({0, 0, 1});
@@ -31,16 +32,23 @@ void apply_one(World& world, Physics& physics, Entity e, Animator& a, float dt) 
     const float c = det::cos(yaw), s = det::sin(yaw);
     const Vec3 move{c * scaled.x + s * scaled.z, scaled.y, -s * scaled.x + c * scaled.z};
 
-    bool done = false;
     if (world.get<CharacterController3D>(e)) {
-        done = physics.move_character(world, e, move).has_value();
-    } else if (const RigidBody3D* body = world.get<RigidBody3D>(e); body && body->type == BodyType::Dynamic && dt > 0.0f) {
+        // No Transform fallback: a body the physics does not hold would walk through walls.
+        if (!physics.move_character(world, e, move) && !a.rt.rootWarned && pending) {
+            a.rt.rootWarned = true;
+            FA_WARN("animation",
+                    "entity '{}': Animator.rootMotion could not move its CharacterController3D (the controller is "
+                    "disabled or has no "
+                    "body yet), so the clip's movement is dropped. Enable the controller or turn rootMotion off.",
+                    world.id_of(e));
+        }
+    } else if (dynamic) {
         Vec3 v = move / dt;
         if (a.rootMotion == RootMotionMode::Planar) v.y = body->velocity.y;
         physics.set_velocity(world, e, v);
-        done = true;
+    } else if (pending) {
+        world.set_world_position(e, world.world_position(e) + move);
     }
-    if (!done) world.set_world_position(e, world.world_position(e) + move);
     if (yawDeg != 0.0f)
         if (Transform* t = world.get<Transform>(e)) t->rotation.y = wrap_degrees(t->rotation.y + yawDeg);
 }
@@ -48,15 +56,19 @@ void apply_one(World& world, Physics& physics, Entity e, Animator& a, float dt) 
 }  // namespace
 
 void apply_root_motion(World& world, Physics& physics, float dt) {
-    std::vector<Entity> pending;
+    std::vector<Entity> todo;
     world.each<Animator>([&](Entity e, Animator& a) {
-        if (a.rt.rootPending && a.rootMotion != RootMotionMode::Off) pending.push_back(e);
+        if (a.rootMotion == RootMotionMode::Off || !world.active_in_hierarchy(e)) return;
+        const RigidBody3D* body = world.get<RigidBody3D>(e);
+        // An Animator that took something, and a dynamic body (whose velocity is set every step, zero or not).
+        if (a.rt.rootPending || (body && body->type == BodyType::Dynamic)) todo.push_back(e);
     });
-    for (Entity e : pending) {
+    for (Entity e : todo) {
         Animator* a = world.get<Animator>(e);
         if (!a || !world.alive(e)) continue;
+        const bool pending = a->rt.rootPending;
         a->rt.rootPending = false;
-        apply_one(world, physics, e, *a, dt);
+        apply_one(world, physics, e, *a, pending, dt);
     }
 }
 

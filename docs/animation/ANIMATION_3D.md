@@ -102,6 +102,9 @@ movement and the turn around the vertical axis, `full` also takes the vertical m
   to it, so leave the horizontal part at 0); with a dynamic `RigidBody3D` it becomes the body's velocity for the next physics step
   (`planar` keeps the body's own vertical speed); otherwise it moves the `Transform` (through the parent's matrix). The turn adds to the
   `Transform`'s yaw in every case.
+- **Requirements.** Root motion needs the Mesh3D feature: a build or server profile without it plays no skinned model and moves no
+  character. The root bone's forward at rest must face +Z (every `rig.bake` rig does); the movement is read in the model's frame and
+  turned by the entity's yaw, not by the bone's rest heading.
 - **The pose.** The visible pose has the extracted part removed: with `planar` the root keeps its starting x, z and heading (its height and
   the sway of the hips stay), with `full` its starting position too. A looping clip does not jump when it wraps.
 - **No jump.** Playing a clip, entering a state, a cross-fade (the two clips' movements blend with the fade's weight) and a seek (`time =`

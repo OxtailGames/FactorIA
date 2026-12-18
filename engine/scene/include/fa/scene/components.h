@@ -1786,6 +1786,7 @@ struct AnimatorRuntime {
     };
     RootStart rootStart, rootStartFrom;
     // True from the step that made a movement (Animator.rootDelta, rootYawDelta) until apply_root_motion (runtime/root_motion.h) used it.
+    bool rootWarned = false;  // the controller warning of apply_root_motion was given
     bool rootPending = false;
 };
 
