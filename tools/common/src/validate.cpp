@@ -1727,6 +1727,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
         note_hand_formatted(c.report, handFormatted);
         check_camera_tags(c);
         validate_detail::check_clip_files(namedClips, c.report);
+        validate_detail::check_motion_db_files(c.report);
         assets_detail::check_sprite_textures(c.dir, c.spriteTextures, c.report.warnings);
         if (c.artRules) check_art_style(c.dir, c.spriteTextures, c.artUse, c.report.warnings);
         if (sceneFiles.empty())
