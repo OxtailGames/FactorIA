@@ -974,6 +974,124 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
 
 }  // namespace
 
+namespace {
+
+// One sample of a trajectory for the debug view: where the character is (or wants to be) `t` seconds from now.
+Json trajectory_point(float t, float localX, float localZ, float facingLocal, Vec3 origin, float yaw) {
+    const Vec3 world = origin + rotate_yaw({localX, 0.0f, localZ}, yaw);
+    return Json::object({{"t", to_json(t)},
+                         {"local", Json::array({to_json(localX), to_json(localZ)})},
+                         {"world", to_json(world)},
+                         {"facing", to_json(degrees(wrap_pi(yaw + facingLocal)))}});
+}
+
+}  // namespace
+
+Result<Json> motion_match_debug(World& world, Entity e) {
+    if (!e || !world.alive(e))
+        return make_error("motion_match_debug: the entity does not exist.", "Pass an entity that has a MotionMatcher.");
+    const MotionMatcher* m = world.get<MotionMatcher>(e);
+    if (!m)
+        return make_error(
+            std::format("motion_match_debug: entity '{}' has no MotionMatcher component.", world.id_of(e)),
+            "Add one with scene.set_component (docs/animation/ANIMATION_3D_MOTION.md, \"Motion matching\").");
+    const MotionMatcherRuntime& rt = m->rt;
+    Json out = Json::object({{"entity", world.id_of(e)},
+                             {"position", to_json(world.world_position(e))},
+                             {"database", m->database},
+                             {"footLock", m->footLock}});
+    const MotionMatcherCache* cache = rt.cache.get();
+    const bool ready =
+        cache && cache->ok && rt.started && rt.entry >= 0 && std::size_t(rt.entry) < cache->db->entries.size();
+    out["ready"] = ready;
+    out["steps"] = rt.steps;
+    if (!cache) {
+        out["hint"] = "The matcher has not run yet: play the scene (or step the engine) first.";
+    } else if (!cache->ok) {
+        out["error"] = cache->error;
+    } else if (!ready) {
+        out["hint"] = "The matcher has no row playing yet: the database offers none, or the Animator has no model.";
+    }
+    // What it wants: the wanted velocity and facing as the matcher turned them into a query (the same samples as make_query).
+    const Mat4 wm = world.world_matrix(e);
+    const Vec3 origin = wm.translation();
+    const float yaw = yaw_of(wm.transform_dir({0.0f, 0.0f, 1.0f}));
+    Vec3 velocity = m->desiredVelocity;
+    velocity.y = 0.0f;
+    if (!std::isfinite(velocity.x + velocity.z)) velocity = {0.0f, 0.0f, 0.0f};
+    const float facing = std::isfinite(m->desiredFacing) ? m->desiredFacing : yaw;
+    const Vec3 local = rotate_yaw(velocity, 0.0f - yaw);
+    const float change = wrap_pi(facing - yaw);
+    Json desiredPoints = Json::array();
+    for (std::size_t k = 0; k < kMotionTrajectoryTimes.size(); ++k) {
+        const float t = kMotionTrajectoryTimes[k];
+        desiredPoints.push_back(
+            trajectory_point(t, local.x * t, local.z * t, change * std::min(1.0f, t / kTurnHorizon), origin, yaw));
+    }
+    out["desired"] = Json::object({{"velocity", to_json(velocity)},
+                                   {"facing", to_json(degrees(wrap_pi(facing)))},
+                                   {"trajectory", desiredPoints}});
+    if (cache && cache->ok) {
+        const MotionDb& db = *cache->db;
+        auto clip_path = [&](int row) -> Json {
+            if (row < 0 || std::size_t(row) >= db.entries.size()) return Json(nullptr);
+            return db.clips[db.entries[std::size_t(row)].clip].path;
+        };
+        out["rows"] = db.entries.size();
+        if (ready) {
+            const MotionDbEntry& cur = db.entries[std::size_t(rt.entry)];
+            Json tags = Json::array();
+            for (const std::string& tag : cur.tags) tags.push_back(tag);
+            out["playing"] = Json::object({{"row", rt.entry},
+                                           {"clip", db.clips[cur.clip].path},
+                                           {"clipIndex", cur.clip},
+                                           {"frame", cur.frame},
+                                           {"time", to_json(rt.clipTime)},
+                                           {"duration", to_json(cache->clips[cur.clip].duration)},
+                                           {"mirrored", cur.mirrored},
+                                           {"tags", tags}});
+            // What the playing frame does: its own trajectory (the matched one), where the clip is going from here.
+            Json matched = Json::array();
+            if (std::size_t(rt.entry) < db.features.size()) {
+                const MotionFeature& f = db.features[std::size_t(rt.entry)];
+                for (std::size_t k = 0; k < kMotionTrajectoryTimes.size(); ++k)
+                    matched.push_back(
+                        trajectory_point(kMotionTrajectoryTimes[k], f.trajectory[4 * k + 0], f.trajectory[4 * k + 1],
+                                         det::atan2(f.trajectory[4 * k + 2], f.trajectory[4 * k + 3]), origin, yaw));
+            }
+            out["matched"] = Json::object({{"trajectory", matched}});
+        }
+        Json jumps = Json::array();
+        for (const MotionMatcherRuntime::Jump& j : rt.recentJumps)
+            jumps.push_back(Json::object({{"step", j.step},
+                                          {"from", j.from},
+                                          {"fromClip", clip_path(j.from)},
+                                          {"to", j.to},
+                                          {"toClip", clip_path(j.to)},
+                                          {"cost", to_json(j.cost)},
+                                          {"stayCost", j.stayCost < 0.0f ? Json(nullptr) : to_json(j.stayCost)}}));
+        out["recentJumps"] = jumps;
+    }
+    out["cost"] = Json::object({{"trajectory", to_json(rt.costTrajectory)},
+                                {"feet", to_json(rt.costFeet)},
+                                {"hips", to_json(rt.costHips)},
+                                {"total", to_json(rt.costTotal)}});
+    out["searches"] = rt.searches;
+    out["jumps"] = rt.jumps;
+    out["rowsVisited"] = rt.rowsVisited;
+    Json feet = Json::array();
+    for (std::size_t f = 0; f < 2; ++f) {
+        const MotionMatcherRuntime::FootLock& lock = rt.foot[f];
+        feet.push_back(Json::object({{"foot", f == 0 ? "l" : "r"},
+                                     {"contact", lock.contact},
+                                     {"pinned", lock.locked},
+                                     {"weight", to_json(lock.weight)},
+                                     {"target", to_json(lock.target)}}));
+    }
+    out["feet"] = feet;
+    return out;
+}
+
 std::string motion_other_side_name(const std::string& name) { return other_side_name(name); }
 
 void update_motion_matchers(World& world, float dt) {

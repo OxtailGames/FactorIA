@@ -1837,6 +1837,7 @@
     "anim3d.mirror_pose": "0.16.0",
     "anim3d.motion_db": "unreleased",
     "anim3d.motion_db_info": "unreleased",
+    "anim3d.motion_debug": "unreleased",
     "anim3d.pose": "0.48.0",
     "anim3d.poses": "0.48.0",
     "api.commands": "0.1.0",

@@ -142,3 +142,29 @@ The matcher keeps its row, clip time, costs, counts and the foot pins in runtime
 
 A database that is missing or damaged, a clip it names that does not load (build the database again) or a row that names a clip it
 does not have is said once in the log, with the file and JSON pointer; the matcher tries again at the next search.
+
+## Debug view
+
+`anim3d.motion_debug {entity}` (`motion_match_debug` in `fa/scene/motion_match.h`) says what the matcher of one entity is doing, so a
+character that picks a wrong row can be told why. It reads and changes nothing. Before the matcher has run (the game is not playing,
+or the first step has not come) it answers `ready: false` with a `hint`, and with `error` when the database does not load. Afterwards:
+
+- `desired`: the `velocity` and `facing` (degrees) it was asked for and the `trajectory` samples at 0.2, 0.4 and 0.6 s, each as `local`
+  `[x, z]` in the entity's frame, `world`, and `facing`.
+- `playing`: the `row`, the `clip` (and `clipIndex`), the `frame`, the `time` and `duration` in seconds, `mirrored` and the row's `tags`;
+  `matched.trajectory` holds the same samples of that row, to put next to `desired`.
+- `cost`: `trajectory`, `feet`, `hips` and `total` of the playing row against what was asked; `searches`, `jumps` and `rowsVisited`
+  (rows weighed by the last search) are counts.
+- `recentJumps`: the last eight jumps, `step`, `from` and `to` rows with their clips, the `cost` of the row chosen and the `stayCost`
+  of the one it left.
+- `feet`: for `l` and `r`, whether the clip has the foot on the ground (`contact`), whether the foot lock holds it (`pinned`), the
+  `weight` of the pin (it falls from 1 to 0 while the foot is let go) and the `target` it is pinned to.
+
+Numbers are rounded to four decimals, and the same inputs give the same answer.
+
+The editor shows it. Select an entity that has a MotionMatcher and the Animation panel gets a **Motion matching** section (open while
+the game plays, closed while editing in the 3D clip mode so the clip editor keeps its room): the clip and row that play, the cost
+split, the wanted velocity, the foot pins and the last jumps. While the game plays the viewport draws two paths from the entity, the
+one it asked for in green and the one of the row it plays in orange, with a tick for the facing at each sample; the checkbox of the
+section turns them off. Where the two paths part, the database has no row that goes where the character wants to: record more
+clips, or give `trajectory` more weight.

@@ -271,6 +271,14 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
 
 **Autotest.** Section O3 of `fa_editor_autotest` generates a humanoid rig and a walk, opens the clip in the panel (viewport drawn, bones over it), picks a bone in the list and in the view, drags a rotation ring (one key, one undo step, the hand moved), Mirror pose, Undo and Redo through the editor's stack, moves and deletes a key in the dopesheet, drags an IK handle, scrubs the ruler and plays, draws the filmstrip and the weights, writes a weights track and lists its shape, moves one of its keys and edits its value (checking the saved file), and runs Generate with its Undo and Redo. It is in the fifth shard.
 
+### Motion matching section
+
+With an entity that has a `MotionMatcher` selected, the Animation panel (in either mode) starts with a **Motion matching** section: the
+clip and row that play, the cost split (trajectory, feet, hips), what the character wants, the foot pins and the last jumps, as the
+`anim3d.motion_debug` command answers them ([ANIMATION_3D_MOTION.md](../animation/ANIMATION_3D_MOTION.md), "Debug view"). While the
+game plays the viewport also draws the path the matcher asked for (green) and the path of the row it plays (orange); the section's
+checkbox hides them. While editing it only says the matcher runs while the game plays.
+
 ## Timeline panel
 
 View > Timeline (a tab next to Animation, or Console, the first time) edits a `*.timeline.json` ([animation-timeline](../animation/ANIMATION_TIMELINE.md)):

@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 
+#include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/world.h"
@@ -71,6 +72,16 @@ void clear_motion_db_cache();
 // is `l`, `r`, `left` or `right` in any case: at the end after `_`, `.` or `-` (arm_l, Arm.R, Hand_Left), or at the start as a word
 // (LeftArm, left_arm, mixamorig:RightLeg). The answer keeps the case style of the name (ARM_L gives ARM_R, LeftArm gives RightArm).
 std::string motion_other_side_name(const std::string& name);
+
+// What the matcher of `e` is doing, for the command anim3d.motion_debug and the editor's Animation panel (the numbers are rounded to
+// 4 decimals). An object with: entity, position (world), database, footLock, ready (a row is playing), steps, searches, jumps, rowsVisited, cost
+// {trajectory, feet, hips, total} of the last search, and, once the database loads, rows, playing {row, clip, clipIndex, frame, time,
+// duration, mirrored, tags}, desired {velocity, facing, trajectory: [{t, local: [x, z], world: [x, y, z], facing}]} (the path the
+// matcher asked the database for), matched {trajectory} (the path of the playing row: where its clip goes from here, in the heading
+// of the entity), recentJumps [{step, from, fromClip, to, toClip, cost, stayCost}] (the last 8, oldest first) and feet [{foot, contact,
+// pinned, weight, target}] (the foot lock). `error` (the database does not load) or `hint` say why `ready` is false. An Error when `e`
+// has no MotionMatcher.
+Result<Json> motion_match_debug(World& world, Entity e);
 
 // The system: every fixed step, right after the Animators (update_animators) and before the root motion is applied
 // (apply_root_motion) and the IK3D solvers, for every MotionMatcher on an entity with an Animator that has a skinned model. It

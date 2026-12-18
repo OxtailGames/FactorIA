@@ -39,6 +39,8 @@ constexpr std::array kTable = {
     CommandFeature{"crowd.clear", Feature::Mesh3D},
     CommandFeature{"crowd.set_goal", Feature::Mesh3D},
     CommandFeature{"crowd.info", Feature::Mesh3D},
+    // anim3d.motion_debug describes a MotionMatcher, which poses a 3D model.
+    CommandFeature{"anim3d.motion_debug", Feature::Mesh3D},
     // The fake platform's controls and the services behind them.
     CommandFeature{"platform.", Feature::PlatformServices},
 };

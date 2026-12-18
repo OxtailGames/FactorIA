@@ -276,7 +276,8 @@ void register_anim3d_motion_db_commands(CommandRegistry& registry, const std::st
             "velocity, all in the root's own space, plus `scale`, the spread of every dimension. `mirror` (default "
             "true) adds every frame mirrored left to right. Result: `rows`, `clips`, and `holes`: the standard speeds "
             "and in-place turns with no rows, each with the ready `generate` arguments for anim3d.generate. Refuses "
-            "to replace a file unless `overwrite`. Deterministic. Details and example: docs/animation/ANIMATION_3D_MOTION.md, "
+            "to replace a file unless `overwrite`. Deterministic. Details and example: "
+            "docs/animation/ANIMATION_3D_MOTION.md, "
             "\"Motion database\"." FA_COMMAND_DETAILS
             "A clip that stays in place but names a groundSpeed (every generated walk and run) travels at that "
             "speed; a clip whose root moves keeps its own motion. Mirroring assumes a symmetric rig, as rig.bake "

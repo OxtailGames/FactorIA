@@ -476,3 +476,60 @@ TEST_CASE("motion matcher: a database written again is read again and the matche
     CHECK(clip_of(*e.world().get<MotionMatcher>(h)).find("walk") != std::string::npos);
     e.shutdown();
 }
+
+TEST_CASE(
+    "motion matcher: anim3d.motion_debug tells the wanted and the matched path, the clip, the cost and the jumps") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    Project p(scene());
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    REQUIRE(!h.is_null());
+    // Before the first step nothing plays yet.
+    auto early = e.commands().call("anim3d.motion_debug", Json{{"entity", "hero"}});
+    REQUIRE(early.ok);
+    CHECK(early.result["ready"] == false);
+    CHECK(early.result.contains("hint"));
+    for (int i = 0; i < 90; ++i) {
+        MotionMatcher* m = e.world().get<MotionMatcher>(h);
+        m->desiredVelocity = {0.0f, 0.0f, 1.4f};
+        m->desiredFacing = 0.0f;
+        e.step(1);
+    }
+    auto r = e.commands().call("anim3d.motion_debug", Json{{"entity", "hero"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json& d = r.result;
+    CHECK(d["entity"] == "hero");
+    CHECK(d["ready"] == true);
+    CHECK(d["footLock"] == true);
+    CHECK(d["steps"].get<int>() == 90);
+    CHECK(d["playing"]["clip"].get<std::string>().find("walk") != std::string::npos);
+    CHECK(d["playing"]["time"].get<float>() >= 0.0f);
+    CHECK(d["desired"]["velocity"][2].get<float>() == doctest::Approx(1.4f));
+    REQUIRE(d["desired"]["trajectory"].size() == 3);
+    // 0.6 s at 1.4 m/s straight ahead of an entity that started at the origin and looks along +Z.
+    CHECK(d["desired"]["trajectory"][2]["local"][1].get<float>() == doctest::Approx(0.84f));
+    REQUIRE(d["matched"]["trajectory"].size() == 3);
+    CHECK(d["matched"]["trajectory"][2]["local"][1].get<float>() > 0.5f);
+    CHECK(d["cost"]["total"].get<float>() >= 0.0f);
+    CHECK(d["searches"].get<int>() > 5);
+    CHECK(d["recentJumps"].size() >= 1);
+    CHECK(d["recentJumps"].size() <= 8);
+    CHECK(d["recentJumps"][0]["toClip"].is_string());
+    REQUIRE(d["feet"].size() == 2);
+    CHECK(d["feet"][0]["foot"] == "l");
+    CHECK(d["feet"][1]["foot"] == "r");
+    // Two calls with nothing between them say the same.
+    auto again = e.commands().call("anim3d.motion_debug", Json{{"entity", "hero"}});
+    REQUIRE(again.ok);
+    CHECK(again.result == r.result);
+    // A wrong name teaches; an entity with no matcher says so.
+    auto typo = e.commands().call("anim3d.motion_debug", Json{{"entity", "heroo"}});
+    CHECK_FALSE(typo.ok);
+    CHECK(typo.error["message"].get<std::string>().find("hero") != std::string::npos);
+    auto none = e.commands().call("anim3d.motion_debug", Json{{"entity", "cam"}});
+    CHECK_FALSE(none.ok);
+    CHECK(none.error["message"].get<std::string>().find("MotionMatcher") != std::string::npos);
+    e.shutdown();
+}
