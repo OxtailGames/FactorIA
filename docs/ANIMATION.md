@@ -18,13 +18,14 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on five pages (`docs.read animation-2d`, `animation-3d`, `animation-tweens`, `animation-timeline`, `animation-kits`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on six pages (`docs.read animation-2d`, `animation-3d`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.
 - [3D animation](animation/ANIMATION_3D.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 - [Tweens and examples](animation/ANIMATION_TWEENS.md): `tween()` and `ease`, two worked examples, what is not there yet.
 - [Timelines](animation/ANIMATION_TIMELINE.md): `*.timeline.json` documents and the Timeline component: property, animation, card, fade, sound, music, event and command tracks on one clock.
 - [Character kits](animation/ANIMATION_KITS.md): `*.kit.json`, a character made of layers (body, hair, hat...) with colour ramps and rules such as "a helmet hides the hair", in sprite-sheet or rig form.
+- [Faces](animation/ANIMATION_FACES.md): lip sync from `*.visemes.json`, eyes that look and blink, moods (`*.moods.json`): the `LipSync` and `Face` components for morph targets, `Puppet2D` and sprite faces.
 
 ## The Animator component
 

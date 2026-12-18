@@ -837,6 +837,15 @@ void Engine::Impl::poll_hot_reload(bool force) {
         if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
     for (const std::string& p : changed) {
+        if (ends_with(p, ".visemes.json")) {  // a track of a LipSync: read again the next step that asks for it
+            visemeTracks.clear();
+            continue;
+        }
+        if (ends_with(p, ".moods.json")) {  // the moods of a Face: read again the next step that asks for them
+            moodDocs.clear();
+            lastMoodsEntry = nullptr;
+            continue;
+        }
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
@@ -997,6 +1006,13 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // The renderer (which deforms skinned sprites from the bones), bounds and the next physics step read the
             // result. The order "clips, then IK, then drawing" is the contract in docs/ANIMATION.md, "Bones and IK".
             // Puppet2D adds the offsets of its parameters to the bones the clips just posed, so IK2D and the skin see them.
+            // LipSync turns the visemes of a voice into the mouth (morph weights, Puppet2D parameters, sprite frame) on the clip's pose;
+            // update_face (moods, blinks, the look) goes right after it, then Puppet2D adds the parameters to the bones. Face writes on
+            // top of what the clips and LipSync left: face_begin_step gives those values back first (docs/animation/ANIMATION_FACES.md).
+            face_begin_step(world);
+            update_lip_sync(world, float(fixedDt * scale), lipSyncHooks);
+            sweep_lip_sync_live(*this);  // the taps of live LipSyncs that did not listen in this step go back
+            update_face(world, float(fixedDt * scale), faceHooks);
             update_puppets2d(world, float(fixedDt * scale));
             update_ik2d(world, [this](Vec2 from, Vec2 to, std::int32_t mask, Entity ignore) -> std::optional<Vec2> {
                 RaycastOptions ro;
@@ -1022,6 +1038,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                 if (!hit) return std::nullopt;
                                 return GroundHit{hit->point, hit->normal};
                             });
+            // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
+            if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
@@ -1786,6 +1804,66 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.nextProps.reset();                                          // a start scene that could not load takes none
     if (I.windowed && I.project.scaleMode == ScaleMode::Expand) { /* resize handler adapts the target */
     }
+    // The tracks of LipSync: read through the project's files, once per path until the file changes (poll_hot_reload). Mode live
+    // hears the voice of its source through a tap of the mixer (lip_sync_live.cpp).
+    install_lip_sync_live(I);
+    // A LipSync or a Face taken off an entity that stays gives back what it took (the mouth values, the sprite animator, the blink).
+    for (const int id : I.removalObservers) I.world.remove_observer(id);
+    I.removalObservers.clear();
+    if (const TypeInfo* t = World::type_of_or_null<LipSync>())
+        I.removalObservers.push_back(
+            I.world.on_component_removed(*t, [&I](Entity e) { release_lip_sync(I.world, e); }));
+    if (const TypeInfo* t = World::type_of_or_null<Face>())
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) { release_face(I.world, e); }));
+    I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
+        auto it = I.visemeTracks.find(path);
+        if (it == I.visemeTracks.end()) {
+            Engine::Impl::VisemeTrackEntry entry;
+            auto text = fs::read_text(path);
+            if (!text.ok()) {
+                entry.error = text.error().to_string();
+            } else if (auto json = parse_json(text.value(), path); !json.ok()) {
+                entry.error = json.error().to_string();
+            } else if (auto parsed = parse_visemes(json.value(), path); !parsed.ok()) {
+                entry.error = parsed.error().to_string();
+            } else {
+                entry.track = std::make_shared<const VisemeTrack>(std::move(parsed.value()));
+            }
+            // A track that could not be read is not kept: a file made later in the session is read the next time the voice starts
+            // (only a track that parsed stays cached, until the file changes).
+            if (!entry.track) {
+                error = std::move(entry.error);
+                return nullptr;
+            }
+            it = I.visemeTracks.emplace(path, std::move(entry)).first;
+        }
+        error = it->second.error;
+        return it->second.track;
+    };
+    // The moods documents of Face: read through the project's files, once per path until the file changes (poll_hot_reload).
+    I.faceHooks.moods = [&I](const std::string& path, std::string* error) -> std::shared_ptr<const MoodsDoc> {
+        if (!I.lastMoodsEntry || I.lastMoodsPath != path) {
+            auto it = I.moodDocs.find(path);
+            if (it == I.moodDocs.end()) {
+                Engine::Impl::MoodsEntry entry;
+                auto text = fs::read_text(path);
+                if (!text.ok()) {
+                    entry.error = text.error().to_string();
+                } else if (auto json = parse_json(text.value(), path); !json.ok()) {
+                    entry.error = json.error().to_string();
+                } else if (auto parsed = parse_moods(json.value(), path); !parsed.ok()) {
+                    entry.error = parsed.error().to_string();
+                } else {
+                    entry.doc = std::make_shared<const MoodsDoc>(std::move(parsed.value()));
+                }
+                it = I.moodDocs.emplace(path, std::move(entry)).first;
+            }
+            I.lastMoodsPath = path;
+            I.lastMoodsEntry = &it->second;
+        }
+        if (error) *error = I.lastMoodsEntry->error;
+        return I.lastMoodsEntry->doc;
+    };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
     if (I.scoreRecording) start_recording(I, false);
     I.startup.mark(StartupTimeline::Mark::InitEnd);

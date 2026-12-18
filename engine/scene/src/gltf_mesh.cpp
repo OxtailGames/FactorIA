@@ -260,6 +260,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     std::vector<Group> groups;
     std::vector<std::string> plusParts;  // part names with a "+" already warned about
     std::size_t skipped = 0, skinned = 0, morphed = 0, indexTotal = 0;
+    bool morphNormals = false,
+         morphTangents = false;                // some target of the file moves normals / tangents (the delta budget)
     std::vector<const cgltf_mesh*> morphSeen;  // the glTF meshes with targets already summarised (nodes may share one)
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
@@ -388,6 +390,89 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                     windData.insert(windData.end(), {0, 0, 0, 0});
                 }
             }
+            // The morph deltas of this primitive, placed like its vertices (positions and tangents by the node's 3x3, normals by
+            // its normal matrix). The first primitive with targets fixes the set; later ones must have as many.
+            const std::size_t nt = std::min<std::size_t>(prim.targets_count, std::size_t(kMorphMaxTargets));
+            if (nt > 0 && (out.targets.empty() || out.targets.targets.size() == nt)) {
+                // The deltas are 12 bytes a vertex and attribute, per target, and a sparse accessor makes a big mesh out of a few
+                // bytes of file: charge them to the decompressed-bytes limit before any array grows (64-bit).
+                for (std::size_t t = 0; t < nt; ++t)
+                    for (cgltf_size a = 0; a < prim.targets[t].attributes_count; ++a) {
+                        if (prim.targets[t].attributes[a].type == cgltf_attribute_type_normal) morphNormals = true;
+                        if (prim.targets[t].attributes[a].type == cgltf_attribute_type_tangent) morphTangents = true;
+                    }
+                const std::uint64_t morphBytes = std::uint64_t(base + pos->count) * std::uint64_t(nt) * 12u *
+                                                 (1u + (morphNormals ? 1u : 0u) + (morphTangents ? 1u : 0u));
+                if (auto fit =
+                        check_import_limit(limits, ImportLimit::DecompressedBytes, morphBytes, path,
+                                           std::format("{} bytes of morph target deltas ({} targets of {} vertices); "
+                                                       "reduce the targets or the vertices of the file",
+                                                       morphBytes, nt, base + pos->count));
+                    !fit)
+                    return fit.error();
+                if (out.targets.empty()) {
+                    const cgltf_mesh& gm = *node.mesh;
+                    for (std::size_t t = 0; t < nt; ++t) {
+                        MeshMorphTarget mt;
+                        mt.name = (t < gm.target_names_count && gm.target_names[t] && gm.target_names[t][0])
+                                      ? gm.target_names[t]
+                                      : "target" + std::to_string(t);
+                        // names must stay unique for validate_morphs
+                        for (bool again = true; again;) {
+                            again = false;
+                            for (std::size_t o = 0; o < t; ++o)
+                                if (out.targets.targets[o].name == mt.name) {
+                                    mt.name += "_" + std::to_string(t);
+                                    again = true;
+                                    break;
+                                }
+                        }
+                        if (t < gm.weights_count) mt.defaultWeight = gm.weights[t];
+                        if (t < node.weights_count) mt.defaultWeight = node.weights[t];
+                        out.targets.targets.push_back(std::move(mt));
+                    }
+                }
+                if (out.targets.targets.size() == nt) {
+                    const std::size_t pre = base;  // vertices before this primitive
+                    for (std::size_t t = 0; t < nt; ++t) {
+                        MeshMorphTarget& mt = out.targets.targets[t];
+                        mt.positions.resize(pre * 3, 0.0f);
+                        if (!mt.normals.empty()) mt.normals.resize(pre * 3, 0.0f);
+                        if (!mt.tangents.empty()) mt.tangents.resize(pre * 3, 0.0f);
+                        const cgltf_accessor *dp = nullptr, *dn = nullptr, *dt = nullptr;
+                        for (cgltf_size a = 0; a < prim.targets[t].attributes_count; ++a) {
+                            const cgltf_attribute& at = prim.targets[t].attributes[a];
+                            if (at.index != 0 || !at.data || at.data->type != cgltf_type_vec3 ||
+                                at.data->count != pos->count)
+                                continue;
+                            if (at.type == cgltf_attribute_type_position) dp = at.data;
+                            if (at.type == cgltf_attribute_type_normal) dn = at.data;
+                            if (at.type == cgltf_attribute_type_tangent) dt = at.data;
+                        }
+                        std::vector<float> tmp(pos->count * 3);
+                        auto place = [&](const cgltf_accessor* acc, std::vector<float>& dst, bool isNormal) {
+                            std::fill(tmp.begin(), tmp.end(), 0.0f);
+                            if (acc) cgltf_accessor_unpack_floats(acc, tmp.data(), tmp.size());
+                            for (cgltf_size i = 0; i < pos->count; ++i) {
+                                const float* d = &tmp[i * 3];
+                                if (isNormal)
+                                    dst.insert(dst.end(), {inv[0] * d[0] + inv[3] * d[1] + inv[6] * d[2],
+                                                           inv[1] * d[0] + inv[4] * d[1] + inv[7] * d[2],
+                                                           inv[2] * d[0] + inv[5] * d[1] + inv[8] * d[2]});
+                                else
+                                    dst.insert(dst.end(), {world[0] * d[0] + world[4] * d[1] + world[8] * d[2],
+                                                           world[1] * d[0] + world[5] * d[1] + world[9] * d[2],
+                                                           world[2] * d[0] + world[6] * d[1] + world[10] * d[2]});
+                            }
+                        };
+                        place(dp, mt.positions, false);
+                        if (dn && mt.normals.empty()) mt.normals.assign(pre * 3, 0.0f);
+                        if (dn || !mt.normals.empty()) place(dn, mt.normals, true);
+                        if (dt && mt.tangents.empty()) mt.tangents.assign(pre * 3, 0.0f);
+                        if (dt || !mt.tangents.empty()) place(dt, mt.tangents, false);
+                    }
+                }
+            }
             if (!nrm) allNormals = false;
             if (uv)
                 anyUvs = true;
@@ -441,9 +526,9 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         out.warnings.push_back(
             std::format("{} primitive(s) are not triangles (points or lines) and were skipped", skipped));
     if (morphed > 0)
-        out.warnings.push_back(
-            "the file has morph targets: this editable mesh is read in its base shape and the targets are not kept "
-            "(the renderer imports and blends them when the model is drawn)");
+        out.warnings.push_back("the file has morph targets: this editable mesh is read in its base shape; the deltas "
+                               "are in GltfMesh::targets "
+                               "and the renderer imports and blends them when the model is drawn");
     if (skinned > 0)
         out.warnings.push_back(
             "the file is skinned: the mesh is read in its bind pose and the skeleton and animations are not kept");
@@ -486,6 +571,13 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     auto built = build_mesh_data(in);
     if (!built) return make_error(std::format("'{}': {}", path, built.error().message), built.error().hint);
     out.data = std::move(*built);
+    // Vertices after the last morphed primitive have zero deltas: every array is one entry per vertex of the mesh.
+    for (MeshMorphTarget& mt : out.targets.targets) {
+        const std::size_t n3 = out.data.vertex_count() * 3;
+        mt.positions.resize(n3, 0.0f);
+        if (!mt.normals.empty()) mt.normals.resize(n3, 0.0f);
+        if (!mt.tangents.empty()) mt.tangents.resize(n3, 0.0f);
+    }
     return out;
 }
 

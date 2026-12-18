@@ -15,6 +15,7 @@
 #include "fa/audio/sfx.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -95,6 +96,11 @@ using audio_detail::Ret;
 using audio_detail::SampleRing;
 using audio_detail::StreamRing;
 using audio_detail::SyncTarget;
+using audio_detail::VoiceTap;
+static_assert(Audio::kMaxVoiceTaps == audio_detail::kMaxVoiceTaps,
+              "the public and the mixer's tap counts are the same");
+static_assert(Audio::kMaxVoiceTapRead == audio_detail::kVoiceTapMaxRead,
+              "the public and the mixer's read sizes are the same");
 
 constexpr std::size_t kMaxRecordFrames = std::size_t(kRate) * 600;  // 10 minutes
 constexpr std::size_t kMaxPlayLog = 4096;
@@ -395,6 +401,9 @@ struct CachedSong {
 }  // namespace
 
 struct Audio::Impl {
+    // The voice taps (set_voice_tap): kMaxVoiceTaps of them, made the first time a voice is tapped (no cost for a game that taps
+    // nothing) and handed to the mixer with that command. Declared before the mixer, so they outlive it. Read under apiMu.
+    std::unique_ptr<VoiceTap[]> taps;
     Mixer mixer;
 
     // ---- the game side (every field below): touched only under apiMu, by the game thread or whoever calls the API
@@ -438,6 +447,13 @@ struct Audio::Impl {
     VoiceId nextVoice = 1;
     std::vector<GameBus> bus;    // the bus table (see kMasterBus), as the mixer's MixTable has it
     std::vector<VoiceId> ended;  // voices with notify that ended (take_ended_voices)
+    // Which voice has each tap (0: free) and the generation it got it under: each new owner of a tap gets the next one, so a
+    // read never takes the samples of the owner before (the mixer re-stamps the tap when it applies the change).
+    struct TapUse {
+        VoiceId voice = 0;
+        std::uint32_t gen = 0;
+    };
+    std::array<TapUse, audio_detail::kMaxVoiceTaps> tapUse{};
     AudioSnapshots snapshots;
     std::string snapshotName;
     VoiceId musicVoice = 0;
@@ -747,6 +763,7 @@ struct Audio::Impl {
             if (it == voices.end()) continue;
             if (!it->second.stopped && it->second.notify) note_ended(id);
             if (id == musicVoice) musicVoice = 0;
+            release_tap(id);
             voices.erase(it);
         }
         pendingEnds.clear();
@@ -1013,6 +1030,7 @@ struct Audio::Impl {
         if (noteEnd && gv.notify) note_ended(id);
         gv.stopped = true;
         if (id == musicVoice) musicVoice = 0;
+        release_tap(id);  // the command below (or the voice's end) leaves the mixer with no voice on it
         if (stagedPlays > 0) {
             for (auto s = staged.begin(); s != staged.end(); ++s) {
                 if ((*s)->play != id) continue;
@@ -1024,6 +1042,18 @@ struct Audio::Impl {
             }
         }
         send(make(CmdKind::Keep, [id](Mixer& m, Cmd&) { m.end_voice(id); }));
+    }
+
+    // The tap of a voice that ends or is stopped is free again on the game side. The mixer needs no word: the voice leaves it
+    // (and its tap with it) by the end or the stop already on its way, before any command that gives the tap to another voice.
+    void release_tap(VoiceId id) {
+        for (TapUse& t : tapUse)
+            if (t.voice == id) t.voice = 0;
+    }
+    int tap_of(VoiceId id) const {
+        for (std::size_t i = 0; i < tapUse.size(); ++i)
+            if (tapUse[i].voice == id) return int(i);
+        return -1;
     }
 
     // Fades a voice out over `seconds` and ends it there (0: at once).
@@ -1896,6 +1926,55 @@ bool Audio::is_playing(VoiceId voice) const {
     Impl::Call call(*impl_);
     impl_->sync_in();
     return impl_->live_voice(voice) != nullptr;
+}
+
+bool Audio::set_voice_tap(VoiceId voice, bool on) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.sync_in();
+    const int had = im.tap_of(voice);
+    if (!on) {
+        if (had < 0) return false;
+        im.tapUse[std::size_t(had)].voice = 0;
+        im.send(Impl::make(CmdKind::Keep, [had, voice](Mixer& m, Cmd&) { m.detach_tap(had, voice); }));
+        return false;
+    }
+    if (!im.inited || !im.live_voice(voice)) return false;
+    if (had >= 0) return true;
+    const int slot = im.tap_of(0);
+    if (slot < 0) return false;
+    if (!im.taps) im.taps = std::make_unique<VoiceTap[]>(audio_detail::kMaxVoiceTaps);  // the game thread: may allocate
+    Impl::TapUse& use = im.tapUse[std::size_t(slot)];
+    use.voice = voice;
+    use.gen = use.gen >= audio_detail::kVoiceTapGenMask ? 1 : use.gen + 1;  // 1..2^20-1, then 1 again (0: never owned)
+    VoiceTap* const all = im.taps.get();
+    const std::uint32_t gen = use.gen;
+    im.send(
+        Impl::make(CmdKind::Keep, [all, slot, voice, gen](Mixer& m, Cmd&) { m.attach_tap(all, slot, voice, gen); }));
+    return true;
+}
+
+std::size_t Audio::read_voice_tap(VoiceId voice, float* out, std::size_t n, int& sampleRate,
+                                  std::uint64_t* mixedSamples) const {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.sync_in();
+    sampleRate = im.deviceRate;
+    if (voice == 0 || !out || n == 0 || !im.taps || !im.live_voice(voice)) return 0;
+    const int slot = im.tap_of(voice);
+    if (slot < 0) return 0;
+    return im.taps[std::size_t(slot)].read(im.tapUse[std::size_t(slot)].gen, out, std::min(n, kMaxVoiceTapRead),
+                                           mixedSamples);
+}
+
+VoiceId Audio::source_voice(const World& world, Entity e) const {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.sync_in();
+    if (e.is_null() || !world.alive(e)) return 0;
+    const auto it = im.ents.find(e.bits());
+    if (it == im.ents.end() || it->second.id != world.id_of(e) || !im.live_voice(it->second.voice)) return 0;
+    return it->second.voice;
 }
 
 void Audio::set_voice_volume(VoiceId voice, float volume, float fadeSeconds, bool log) {

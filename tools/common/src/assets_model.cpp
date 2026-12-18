@@ -11,6 +11,7 @@
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
 
@@ -288,12 +289,13 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
                            "evaluated on the mesh below the node each time the document is evaluated. model.select "
                            "tries one and reports what it matched."},
                    {"queries", query_catalog()}})},
-             {"document", Json::object({{"format", kModelDocFormat},
-                                        {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv",
-                                                                "texturing", "vertexColors", "gameReady", "nodes"})},
-                                        {"maxNodes", kModelDocMaxNodes},
-                                        {"maxKnobs", kModelDocMaxKnobs},
-                                        {"maxDepth", kModelDocMaxDepth}})},
+             {"document",
+              Json::object({{"format", kModelDocFormat},
+                            {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv", "texturing",
+                                                    "vertexColors", "gameReady", "face", "morphs", "nodes"})},
+                            {"maxNodes", kModelDocMaxNodes},
+                            {"maxKnobs", kModelDocMaxKnobs},
+                            {"maxDepth", kModelDocMaxDepth}})},
              {"nextSteps",
               Json::array({"model.create "
                            "{\"path\":\"assets/models/"
@@ -326,6 +328,12 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
     if (!loaded.doc.warnings.empty()) result["knobWarnings"] = issues_json(loaded.doc.warnings);
     if (!inlineDoc) result["bake"] = bake_json(model_bake_status(projectDir, loaded.rel));
     if (!loaded.doc.gameReady.is_null()) result["gameReady"] = loaded.doc.gameReady;
+    if (loaded.doc.face) result["face"] = model_face_to_json(*loaded.doc.face);
+    if (!loaded.doc.morphs.empty()) {
+        Json list = Json::array();
+        for (const ModelMorph& m : loaded.doc.morphs) list.push_back(model_morph_to_json(m));
+        result["morphs"] = list;
+    }
     if (loaded.doc.texturing)
         result["texturing"] = model_texturing_json(*loaded.doc.texturing);  // with the defaults filled in
     if (loaded.doc.vertexColors) result["vertexColors"] = model_vertex_colors_json(*loaded.doc.vertexColors);
@@ -545,6 +553,18 @@ void checked(const Json& json, const std::string& rel) {
         e.message += " Nothing was written.";
         invalid_document(rel, e, issues);
     }
+}
+
+// What is wrong with the morphs of an edited document ("" when it has none or they evaluate): removing a knob that a morph reads, or changing
+// the segments of a node, can leave a morph that no longer evaluates, and with `bake: false` nothing else would say so.
+std::string morph_problem(const std::string& projectDir, const std::string& rel, const Json& json) {
+    auto doc = parse_model_doc(json, rel);
+    if (!doc.ok() || doc->morphs.empty()) return {};
+    auto built = evaluate_model(*doc, model_project_eval_options(projectDir));
+    if (!built.ok()) return {};  // the model itself is the problem, not its morphs
+    auto eval = evaluate_model_morphs(projectDir, rel, *doc, *built, {}, &json);
+    if (eval.ok()) return {};
+    return eval.error().message + (eval.error().hint.empty() ? "" : " " + eval.error().hint);
 }
 
 void collect_used_ids(const Json& nodes, std::set<std::string>& used) {
@@ -891,8 +911,15 @@ Json model_edit_command(const std::string& projectDir, const Json& a) {
     checked(json, rel);
     require_usable_manifest(projectDir);
     write_document(projectDir, rel, json);
-    Json result = written_result(projectDir, rel, json, tooling_detail::arg_bool(a, "bake", true), a);
+    const bool bake = tooling_detail::arg_bool(a, "bake", true);
+    Json result = written_result(projectDir, rel, json, bake, a);
     result["edit"] = what;
+    if (!bake)  // a bake reports a morph that fails; without it the edit would pass silently
+        if (const std::string problem = morph_problem(projectDir, rel, json); !problem.empty())
+            result["warnings"] =
+                Json::array({"The document's morph targets no longer evaluate after this edit: " + problem +
+                             " Remove the morph with model.morph.remove or change the document back (model.morph.list "
+                             "shows them)."});
     return result;
 }
 
@@ -1502,6 +1529,9 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         });
     }
     register_model_uv_command(registry, projectDir);
+    register_model_face_command(registry, projectDir);
+    register_model_morph_commands(registry, projectDir);
+    register_model_morph_face_command(registry, projectDir);
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
     register_model_compare_command(registry, projectDir);

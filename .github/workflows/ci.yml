@@ -1502,7 +1502,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: macos-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     permissions:
       contents: read
       actions: read  # gh run download: the app of ios-build, from this same run
@@ -1515,11 +1515,12 @@ jobs:
       # one that is not "success".
       # --boot also builds the touch UI test meanwhile (1-4 minutes on this busy runner); `wait` lets it finish before
       # the smoke test, which then only runs it.
-      # 40 minutes: the build takes 11-14 and may first wait for a macOS runner, the account's few are shared with the
-      # Release workflow's macOS jobs when a pull request changes release.yml (PR 223: 7 and 16 minutes in the queue, the
-      # old 20-minute limit ran out twice before the app existed).
+      # 75 minutes: the build job takes 28-33 (December 2026; 11-14 when this step was written) and may first wait for a
+      # macOS runner, the account's few are shared with the Release workflow's macOS jobs, and this job may get its own
+      # runner long before the build gets one (a 19-minute queue and a 40-minute limit ran out before the app existed).
+      # A build that ends without an app still stops the loop at once, so the limit only covers a build that runs.
       - name: Boot the simulator and build the touch UI test while ios-build builds the app, then download the app
-        timeout-minutes: 40
+        timeout-minutes: 75
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

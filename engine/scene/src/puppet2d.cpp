@@ -16,12 +16,13 @@ namespace fa {
 
 namespace {
 
-constexpr int kParamCount = 8;
+constexpr int kParamCount = 11;
 constexpr float kMemberLimit = 1e9f;
 
 float Puppet2D::* const kParams[kParamCount] = {&Puppet2D::headTurn,  &Puppet2D::headTilt,  &Puppet2D::eyeOpen,
                                                 &Puppet2D::browRaise, &Puppet2D::mouthOpen, &Puppet2D::mouthSmile,
-                                                &Puppet2D::breath,    &Puppet2D::lean};
+                                                &Puppet2D::breath,    &Puppet2D::lean,      &Puppet2D::mouthRound,
+                                                &Puppet2D::lookX,     &Puppet2D::lookY};
 
 bool number_of(const Json& j, float& out) {
     if (!j.is_number()) return false;
@@ -328,8 +329,9 @@ void step_entity(World& w, Entity e, Puppet2D& pd, const Puppet2DStore& store,
 }  // namespace
 
 const std::vector<std::string>& puppet2d_param_names() {
-    static const std::vector<std::string> names = {"headTurn",  "headTilt",   "eyeOpen", "browRaise",
-                                                   "mouthOpen", "mouthSmile", "breath",  "lean"};
+    static const std::vector<std::string> names = {"headTurn",   "headTilt",   "eyeOpen", "browRaise",
+                                                   "mouthOpen",  "mouthSmile", "breath",  "lean",
+                                                   "mouthRound", "lookX",      "lookY"};
     return names;
 }
 
@@ -454,9 +456,17 @@ void register_puppet2d_components(TypeRegistry& r) {
                "0 = the chest at rest (breathed out), 1 = fully breathed in. Animate it in a loop for an idle breath.")
         .field("lean", &Puppet2D::lean,
                "-1 = the body leans back (to the left), 0 = upright, 1 = leans forward (to the right).")
+        .field("mouthRound", &Puppet2D::mouthRound,
+               "0 = the lips are relaxed, 1 = rounded and pushed forward (the mouth of 'o' and 'u'). LipSync "
+               "writes it from the visemes.")
+        .field("lookX", &Puppet2D::lookX,
+               "-1 = the eyes look to the left, 0 = straight ahead, 1 = look to the right. Face writes it when it "
+               "looks at something.")
+        .field("lookY", &Puppet2D::lookY, "-1 = the eyes look down, 0 = straight ahead, 1 = look up.")
         .field("deformations", &Puppet2D::deformations,
                "What each parameter does to the bones: an array of {param, bone, at}. `param` is one of headTurn, "
-               "headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean. `bone` is a Bone2D entity under "
+               "headTilt, eyeOpen, browRaise, mouthOpen, mouthSmile, breath, lean, mouthRound, lookX, lookY. `bone` is "
+               "a Bone2D entity under "
                "the puppet, written as in SpriteSkin.bones (a name, a path of names such as \"hip/head\", or an id). "
                "`at` is a list of keys {value, position: [x, y], rotation: degrees, scale: [x, y]}: the parameter "
                "value the key is for and the offset the bone has there (defaults: position [0, 0], rotation 0, "

@@ -750,6 +750,295 @@
         }
       }
     },
+    "face": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Where the face is, for the tools that make expressions (rig face bones, morph targets, look-at): landmarks in the model's space (+Y up, the face looks towards +Z, character-left is +X). `model.face` fills it. The brows need both eyes.",
+      "properties": {
+        "eyeL": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The character's left eye (larger x): the pivot of the eye bone and the vertices it moves.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "eyeR": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The character's right eye.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "mouth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The centre of the mouth opening; the jaw bone moves what is below its line.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "jaw": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The pivot of the jaw (the hinge, near the ear) and how far the jaw reaches.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "browL": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The left brow.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "browR": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The right brow.",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "nose": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "radius"
+          ],
+          "description": "The tip of the nose (optional).",
+          "properties": {
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The landmark's point in the model's space, metres."
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the region reaches around `at`, metres (above 0)."
+            },
+            "part": {
+              "type": "string",
+              "description": "A part of this document that is the region (an eyeball). Left out: the region is the sphere."
+            }
+          }
+        },
+        "forward": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Unit direction the face looks. Default [0, 0, 1]."
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Unit direction of the top of the head. Default [0, 1, 0]."
+        }
+      }
+    },
+    "morphs": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game blends them by name with the MorphWeights component.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "from"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The target's name, unique in the document."
+          },
+          "from": {
+            "type": "object",
+            "minProperties": 1,
+            "description": "Where the shape comes from: exactly one of knobs, doc, mesh, ops or generator.",
+            "properties": {
+              "knobs": {
+                "type": "object",
+                "description": "This document evaluated with these knob values (name: value); the topology must not change."
+              },
+              "doc": {
+                "type": "string",
+                "description": "Another model document (project-relative .model.json) with the same topology: the shape is its mesh."
+              },
+              "mesh": {
+                "type": "string",
+                "description": "A glTF file (project-relative .glb or .gltf) with the same vertices in the same order."
+              },
+              "ops": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object"
+                },
+                "description": "Model modifier operations applied in order to this document's whole tree; they must keep the vertex count (bend, taper, twist...)."
+              },
+              "generator": {
+                "type": "string",
+                "description": "A generator that makes the shape from the model (written by model.morph.face); its other fields are its arguments."
+              }
+            }
+          },
+          "defaultWeight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0,
+            "description": "The weight the model shows with no MorphWeights component."
+          }
+        }
+      }
+    },
     "texturing": {
       "type": "object",
       "additionalProperties": false,

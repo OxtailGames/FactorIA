@@ -62,6 +62,13 @@ A short alarm: a square wave that steps through a chord, a filtered noise burst 
 }
 ```
 
+## A voice that moves a mouth
+
+`audio.visemes {"path": "assets/voice/hello.wav"}` listens to a voice clip and writes the timed mouth shapes (visemes) of it as
+`assets/voice/hello.visemes.json`; a `LipSync` component plays that track on a face. Give it the `transcript` and the
+`language` (`en` or `es`) for a better mouth. See [Faces: lip sync, eyes and moods](animation/ANIMATION_FACES.md), "Making a
+visemes track".
+
 ## Pages
 
 - [The patch format](sound/SOUND_PATCHES.md): the format (layers, oscillators, pitch, envelopes, filters, effects, normalization), presets, commands, macros, variations, families and determinism of a sound patch.

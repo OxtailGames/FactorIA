@@ -241,8 +241,13 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?}` | Draws the model from 1, 2, 4, 8 or 16 compass directions into a sprite sheet (a sheet per variant of its knobs, every clip of a glTF) for 2D, top-down and isometric games (docs/assets/ASSETS_BAKE_DIRECTIONS.md). |
 | `rock.cliff {scene, path, spline \| terrain, edge?, inset?, height?, depth?, step?, seed?, strata?, entity?, collider?, voxelSize?, bake?, place?, dryRun?, overwrite?}` | Writes a `cliff` model (a wall of rock with strata and noise) along a `Spline` of the scene or the edge of a `Terrain3D`, bakes it with its LOD1 and places an entity with a mesh collider (`place: false` returns `position` only). See [Modeling: shapes](modeling/MODELING_SHAPES.md#cliffs). |
 | `rock.create_set {path, kinds?, count?, seed?, sizes?, weights?, texture?, bake?, dryRun?, overwrite?}` | Writes `count` rocks of each kind (`boulder`, `stone`, `gravel`: `sdf` kits with noise and `strata`, knobs drawn from `seed` like `model.variants`), bakes each `.glb` with its `.lod1.glb` and returns `meshes: [{mesh, weight}]` for a `ScatterRule`. See [Modeling: shapes](modeling/MODELING_SHAPES.md#rocks-and-rock-sets). |
-| `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
+| `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again (with `bake: false` the result carries a `warnings` entry when a morph of the document no longer evaluates after the edit). |
 | `model.uv {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Gives the model UVs: merges `set` into the document's `uv` section (or replaces or clears it), checks the whole document, bakes the `.glb` again and returns the measurements and the layout picture. With neither `set` nor `clear` it only measures. See "UVs". |
+| `model.face {path, detect?, replace?, set?, remove?, bake?}` | Sets the document's `face` section (eyes, mouth, jaw hinge, brows, nose): `detect` finds them from the parts named like them or from a head part's front, `set` and `remove` change single landmarks by hand. Reports `source` and `confidence` per landmark. The document changes, so an existing .glb is baked again (`bake: false` leaves it stale until `model.bake`). See "Face regions". |
+| `model.morph.add {path, name, from, defaultWeight?, bake?}` | Adds a morph target to the document's `morphs` section. `from` is one source: `{knobs}`, `{doc}`, `{mesh}`, `{ops}` or `{generator}`. It evaluates the model and the source before writing, so a failure writes nothing, and reports the moved vertices and the largest move. An existing .glb is baked again (`bake: false` leaves it stale). See "Morph targets". |
+| `model.morph.list {path}` | The targets with source kind, moved vertices, largest move and default weight, and whether their count fits each graphics preset's active morph targets. |
+| `model.morph.face {path, set?, strength?, replace?, bake?, dryRun?}` | Makes the face shapes (blinks, brows, jaw, smile, looks, the 14 visemes) from the face landmarks as `generator: face` morphs, keeping your own. See "Face morph targets". |
+| `model.morph.remove {path, names}` | Removes targets by name (the section goes when the last one does) and bakes again. |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |
 | `model.decal {path, add?, remove?, clear?, bake?, overwrite?, picture?}` | Adds, replaces, removes or lists the decals of the `texturing` section; reports the texels each one painted. |
 | `model.palette {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `vertexColors` section (style palette or your colours, a colour or gradient per part, flat low-poly faces, variation) and returns the report and the palette swatches. |
@@ -267,6 +272,94 @@ baked is never replaced unless `overwrite` is true.
 The recipe in `assets.json` records the hash of the document and of every file it reads (a project font, a material
 texture). When any of them changes the `.glb` is stale: `model.info` says so, `project.validate` warns, and `model.bake` or
 `assets.regenerate {"stale": true}` builds it again.
+
+## Morph targets
+
+A document can carry `morphs`: whole-mesh shapes (a smile, a wider body) that the baked `.glb` writes as glTF morph targets, so the
+`MorphWeights` component and weight tracks of a clip drive them (docs/animation/ANIMATION_3D.md, "Morph targets"). Each entry is
+`{name, from, defaultWeight?}` (name unique, 1 to 64 characters, `defaultWeight` 0 to 1, at most 64 entries). `from` has exactly one source:
+
+- `{"knobs": {"width": 2}}`: the model evaluated with those knob values over the document's own.
+- `{"doc": "assets/models/other.model.json"}`: another model document of the project, evaluated with its defaults.
+- `{"mesh": "assets/models/sculpted.glb"}`: a .glb or .gltf of the project, read in the model's own coordinates (a file this engine baked is). It takes a single-part model baked with `gameReady.origin` `keep`: another origin or several parts change the vertex order or place.
+- `{"ops": [{"op": "bend", "angle": 40}]}`: modifier ops wrapped around the whole document, the first one innermost.
+- `{"generator": "name"}`: a generator that fills the target from the model (the face morph generator registers the face shapes); an unknown
+  name is an error that lists the registered ones.
+
+The rule: a source must give the same vertices in the same order as the model, only moved. A source that changes the vertex count (a knob
+that sets the rows, a `subdivide` op) fails with the pointer of the source and, for `ops`, the op that changes the count. A `doc` that
+is the document itself, or a path outside the project, is an error. The sources are inputs of the bake recipe, so a changed source
+makes the .glb stale and `assets.regenerate` rebuilds the same bytes. A target that moves no vertex is an error. A model baked with
+`gameReady.merge` cannot carry morphs, because welding changes the vertex count (`origin` is fine): `model.morph.add` and `model.morph.face` refuse such a document before writing anything (set `merge: false` or run `model.morph.remove`). A rigged model (`rig.bake`) carries
+the same targets. `model.check` reports `morph_invalid` when the section no longer evaluates or the document has both `merge` and morphs (it evaluates the morphs with the same `knobs` as the model), and `morph_budget` (a warning) when the face targets that a speaking face shows at once exceed a graphics preset's `maxActiveMorphTargets`.
+
+The renderer keeps the strongest `maxActiveMorphTargets` of the graphics preset (4 low, 8 medium, 16 high, 64 ultra);
+`model.morph.list` says per preset whether the targets fit. The commands change the document without an explicit undo, like `model.face`:
+the file is the record.
+
+### Face morph targets
+
+`model.morph.face {path, set?, strength?, replace?, bake?, dryRun?}` makes the whole set of face shapes from the `face` landmarks
+(`model.face {detect: true}` makes them), as `{"generator": "face", "shape": ..., "strength"?}` entries of `morphs`. `set` is `"all"`
+(default), `"expressions"`, `"visemes"`, `"eyes"` or a list of names. It writes once, after evaluating every target, and bakes again. It
+keeps your own morphs: a face target of the same name is skipped unless `replace`, and a hand-made morph of that name is an error (so is
+any shape whose landmark is missing when you named it; `all` skips it and says why). It returns, per target, the moved vertices and the
+largest move, the shapes it skipped, and the budget: the targets, an estimate of how many are active at once while speaking (up to
+3 visemes, every channel shape, 2 eye looks) and whether that fits each preset. The names are the ones `LipSync` and `Face` find
+(docs/animation/ANIMATION_FACES.md, "Names of the targets"), so a face made this way speaks with no table.
+
+| Shapes | Landmarks | What moves |
+|---|---|---|
+| `blinkL`, `blinkR` | `eyeL` / `eyeR` | the upper lid region closes; with an `eyeL.part` eyeball part, that part is squashed to its middle line instead (the result says which) |
+| `squintL`, `squintR` | `eyeL` / `eyeR` | the region around the eye narrows |
+| `lookLeft`, `lookRight`, `lookUp`, `lookDown` | `eyeL.part` and `eyeR.part` | the eyeball parts turn; skipped (with a note) when the eyes are not separate parts |
+| `browUpL`, `browUpR`, `browDown`, `browInnerUp` | `browL`, `browR` | the brow regions |
+| `jawOpen` | `jaw` | the head's vertices below the mouth line turn about the jaw hinge, with full weight up to 0.7 of the jaw radius (the chin turns the whole angle); a neck that is its own part never moves, one fused into the head mesh may |
+| `smile`, `frown`, `mouthWide`, `mouthRound`, `cheekPuff` | `mouth` | the mouth corners, lips and cheeks |
+| `sneer` | `nose` | the nose and upper lip region |
+| `viseme_pp`, `viseme_ff`, ... (14, `sil` is the rest shape) | those of the channels it blends | the blend of `jawOpen`, `mouthRound`, `mouthWide`, `smile` and `cheekPuff` that `viseme_channel_weights` gives it |
+
+The head the shapes may move is every part with a whole word of head, face, skull, jaw, chin, mandible, mouth, lip, tooth, teeth, tongue,
+brow, nose, eye, pupil, iris or cheek in its name (so `clip` or `headphones` are not); a model with no such part is all head. A body in one
+part plus parts named `eye_l` and `eye_r` has only the eyes as head: name the head part `head`, `face` or `skull` so the brows, mouth and
+jaw find their vertices. `strength` is greater than 0 and at most 4. A viseme is the exact linear sum of its channel targets, as `LipSync`
+blends them at run time.
+
+A missing landmark is an error that names it and says `model.face {detect: true}`. The shapes are mirror images left to right, rounded to
+1e-5, and the same document gives the same bytes. The full set is 33 targets; the estimate is 20 at once, so it fits `ultra` only
+and `model.check` warns with `morph_budget` for the lower presets: make a smaller set (`set: "visemes"`) for a low-end target.
+
+## Face regions
+
+A character's face is a `face` section of the document: landmarks of the model's own space (+Y up, the face looks towards +Z,
+character-left is +X), each `{at: [x, y, z], radius, part?}`. `radius` is how far the region reaches around `at`, in metres, and `part`
+(optional) names a part of the document that IS the region (an eyeball), so only that part's vertices belong to it.
+
+| Landmark | Is | Used by |
+|---|---|---|
+| `eyeL`, `eyeR` | the centre of the eye | the rig's `eye_l` and `eye_r` bones |
+| `mouth` | the centre of the mouth opening | the line below which the jaw moves |
+| `jaw` | the pivot (the hinge, near the ear) and how far the jaw reaches | the rig's `jaw` bone |
+| `browL`, `browR` | the brows; both eyes must be given too | expression tools |
+| `nose` | the tip of the nose, optional | expression tools |
+
+`forward` (default `[0, 0, 1]`) and `up` (default `[0, 1, 0]`) say where the face looks and where the top of the head is; they are
+normalised and must differ. A document with no `face` section is exactly what it was: nothing else reads the section, and every
+command that edits the document keeps it.
+
+`model.face {path, detect: true}` fills it. Detection reads the part names as words (`eye_L`, `EyeBall`, `left-eye`: eye, eyes, eyeball,
+pupil, iris; brow, eyebrow; mouth, lips; jaw, chin; nose; head, face, skull). `l`/`left` is +X, `r`/`right` is -X; a side-less part
+goes to the side its centre is on, and one part that spans the head's plane is split at it. What no part gives comes from the head
+part's front, when a part named head, face or skull exists: eyes at 60% of the head's height and 20% of its width off the centre,
+brows at 72%, nose at 45%, mouth at 30%, the jaw hinge at 40% of the height in the middle of its depth, each on the front surface of
+the head. A landmark reports `source` (`part`, `geometry` or `manual`) and `confidence`: `high` is named parts on both sides, `medium`
+inferred sides, `low` the head's geometry, an estimate (a head that is not a box, or a character that looks along another axis, needs
+`set` to correct it). The jaw bone of a landmark with no `part` only takes vertices the template binds mostly to the head, below the mouth line and
+within its radius, so the neck never follows the jaw; give the jaw a `part` to choose its vertices exactly. A landmark the document already has is kept (and reported as
+`manual`) unless `replace: true`. `set` merges fields (`{"mouth": {"radius": 0.04}}`; null removes a field or a landmark) and `remove`
+lists landmarks to drop; the document is checked as a whole and a mistake writes nothing. The document's hash is part of the .glb's recipe, so a .glb that exists is baked again unless `bake: false` (then it is stale until `model.bake`). There is no picture: `model.preview` shows the model.
+
+The rig reads the section: with landmarks, `rig.create` and `rig.fit` add the bones `jaw`, `eye_l` and `eye_r` (docs/RIGGING.md, "Face bones").
 
 ## Errors
 
@@ -308,7 +401,7 @@ when the file is read (vertex and index streams with the octahedral, quaternion,
 
 ## Limits and known gaps
 
-- A model has no region tags yet; that comes with a later milestone. A group with negative `scale` mirrors its children.
+- A model's only region tags are its parts and the `face` section (eyes, mouth, jaw, brows, nose; "Face regions"). A group with negative `scale` mirrors its children.
 - `sdf`: no sharp features (a box is rounded to about a cell; use the `box` primitive for a crisp one), a feature thinner than a cell can vanish, and The distance of an ellipsoid and of a shape with a non-uniform `scale` is an approximation, exact on the surface, so a `smooth` next to one is a little wider or narrower than its number. An `sdf` node is meshed on its own: two `sdf` nodes do not blend into each other (put both in one).
 - `bevel` leaves an edge sharp where it ends inside a smooth surface or meets other bevelled edges in a way it cannot join cleanly, and `subdivide` merges triangle pairs into quads only when they are coplanar. `smooth` with `taubin` can move the extremes of a shape a little outside its original bounds. A `bend` keeps the model straight beyond `from` and `to`.
 - `text`: overlapping contours of a glyph are not merged (holes are found by nesting), and the ear-clipping triangulation may drop a sliver of almost no area; a glyph the font does not have is left out with a warning.

@@ -9,6 +9,7 @@
 //   - StreamRing per streamed voice: a job (or the game thread) decodes ahead, the mixer reads.
 //   - PcmRing per voice the game feeds (videos, the editor's previews).
 //   - SampleRing for the recorder: the mixer writes the output, the game drains it.
+//   - VoiceTap per tapped voice (at most kMaxVoiceTaps): the mixer writes the voice's latest samples, the game reads them.
 //   - MusicChannel per MusicPlayer: a TripleBuffer of the transport's state and a ring of its events, mixer -> game.
 //   - a few atomics (peak, frames mixed, underruns, the last command applied).
 // The mixer never takes a lock, never allocates and never frees: the objects it reads (clips, rings, reverbs, bus tables,
@@ -41,6 +42,8 @@ constexpr std::size_t kMaxPlayers = 64;  // MusicPlayer transports mixed at once
 constexpr std::size_t kScratchFrames =
     4096;                        // the most frames one mix_block() call mixes (render() splits bigger callbacks)
 constexpr int kNullBlock = 512;  // the null device mixes in blocks of this many frames
+constexpr std::size_t kMaxVoiceTaps = 16;  // voices tapped at once (Audio::set_voice_tap)
+static_assert(kScratchFrames <= kVoiceTapFrames, "a tap holds at least one block");
 
 // The bus table: 0..2 are the built-in buses, kMasterBus the master (its "buffer" is the output), and the project's buses
 // (factoria.json "audio.buses") follow from kFirstProjectBus.
@@ -322,6 +325,7 @@ struct MixVoice {
           occStep = 0.0f;  // a ramp of occGain, like volume's: per frame `occGain += occStep` for occFrames
     long occFrames = 0;
     HrtfVoice hrtf;  // the head model (a listener with spatialization "hrtf"): when `on`, `pan` is not used
+    int tap = -1;    // the VoiceTap (index in Mixer::taps) that gets its samples, -1 = none
     bool dead = false;
 };
 
@@ -470,6 +474,9 @@ public:
     std::array<MusicChannel*, kMaxPlayers> players{};
     std::size_t playerCount = 0;
     SampleRing* rec = nullptr;
+    // kMaxVoiceTaps taps, owned by the game side (made the first time a voice is tapped and handed over by that command); null
+    // until then.
+    VoiceTap* taps = nullptr;
     bool paused = false;
 
     MixVoice* find_voice(VoiceIdT id);
@@ -481,6 +488,11 @@ public:
     void add_player(MusicChannel* ch);
     void remove_player(MusicChannel* ch);
     void swap_table(Cmd& cmd);
+    // Gives tap `slot` (of `all`, the game's kMaxVoiceTaps) to `voice` under generation `gen`, or takes it back (`voice` 0).
+    // The tap is re-stamped with `gen` even when the voice is gone, so a reader of that generation gets nothing instead of
+    // the samples of the voice that had it before.
+    void attach_tap(VoiceTap* all, int slot, VoiceIdT voice, std::uint32_t gen);
+    void detach_tap(int slot, VoiceIdT voice);
 
     long ramp_frames(float seconds, bool declick) const;
     void start_fade(MixVoice& v, float target, float seconds, bool stopAtEnd) const;
@@ -500,8 +512,9 @@ public:
 
 private:
     void mix_voices(int frames);
-    void mix_pcm(MixVoice& v, float* out, int frames);
-    void mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, int first);
+    void mix_voice(MixVoice& v, int frames, VoiceTap* tap);
+    void mix_pcm(MixVoice& v, float* out, int frames, VoiceTap* tap);
+    void mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, int first, VoiceTap* tap);
     bool run_effects(BusRuntime& fx, float* buf, int frames, bool used);
     static void apply_bus_gain(BusRuntime& fx, float* buf, int frames, bool live);
     void compute_duck(int d, int frames);

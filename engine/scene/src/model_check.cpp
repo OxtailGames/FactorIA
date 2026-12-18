@@ -111,6 +111,14 @@ const std::vector<ModelCheckKind>& model_check_kinds() {
         {"triangle_budget", "warning",
          "More triangles than a platform's budget for one model (info when an LOD fits)."},
         {"draw_call_budget", "warning", "More submeshes (draw calls) than a platform's budget."},
+        {"morph_invalid", "error",
+         "A morph target of the document's `morphs` does not evaluate (its source no longer keeps the model's vertex "
+         "count, a file is "
+         "missing): the bake fails."},
+        {"morph_budget", "warning",
+         "The face targets of the document's `morphs` (visemes, brows, blinks, looks...) cannot all be active at once "
+         "under a graphics "
+         "preset's maxActiveMorphTargets: the renderer drops the smallest weights there."},
         {"morph_too_many", "warning",
          "A glTF mesh has more morph targets than the renderer keeps (64): the extra ones are dropped."},
         {"morph_over_budget", "warning",

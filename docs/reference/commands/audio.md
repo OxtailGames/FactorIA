@@ -116,3 +116,22 @@ A snapshot is a named set of bus settings (volume scale, low-pass, reverb, ducki
 | `name` | string | no | The snapshot to apply; omit to list them. |
 | `fade` | number | no | Seconds the move takes; default the snapshot's own. |
 
+## `audio.visemes` (modifies state)
+
+Since 0.69.0.
+
+Make the mouth-shape track (*.visemes.json) of a voice clip, for a LipSync to play.
+
+Capabilities: read, writeProject
+
+Analyses the voice clip `path` (.wav, .ogg, .mp3, .qoa) and writes a `*.visemes.json` track (format factoria.visemes/1: timed visemes sil PP FF TH DD kk CH SS nn RR aa E I O U) next to it, or at `out`. Without `transcript` every 10 ms window is classified (vowels and hisses are found, consonants are approximate); with the text and its `language` ("en", "es"; another language reads with Spanish-like rules and warns) the text's phonemes are laid on the syllables of the voice. Deterministic: the same clip and text give the same track on one platform. The track's `audio` is the clip's path. Records a recipe in assets.json (the clip's SHA-256, the transcript and the language), so project.validate warns when the clip changed and assets.regenerate makes the track again. An existing `out` is kept unless `overwrite` is true; `dryRun` analyses and returns the result without writing (an existing `out` is then only a warning). Returns {path, seconds, cues, visemesUsed, language, warnings, written, nextSteps}. Errors: a file that is not a sound, a clip that is missing (with did-you-mean over the project's sounds), a clip over 2 hours or that would make more than 100000 cues (split it), a text over 100000 bytes. Details: docs/animation/ANIMATION_FACES.md, "Making a visemes track". Example: {"path":"assets/voice/hello.wav","transcript":"Hello, nice to meet you.","language":"en"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative voice clip: .wav, .ogg, .mp3 or .qoa. Path the command reads. |
+| `transcript` | string | no | What is said, up to 100000 bytes. Lays the text's phonemes on the voice. Default: none (the sound alone is classified). |
+| `language` | string | no | "en" or "es" (any case, "en-US" too): the rules that read the transcript. Stored in the track; at most 32 characters. Default: none. |
+| `out` | string | no | Where to write the track, project-relative, ending in .visemes.json. Default: the clip's path with .visemes.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it already exists. Default false. |
+| `dryRun` | boolean | no | Analyse and report, write nothing. Default false. |
+

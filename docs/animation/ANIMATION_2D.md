@@ -541,8 +541,9 @@ replaces the whole prefab, and the `undo` it returns is a `rig2d.restore` call.
 The prefab root also gets a `Puppet2D` (`puppet: false` leaves it out; `rig2d.split` takes the same option) whose
 `deformations` come from the template, only for the bones the built rig has. Every template with a head gets `headTurn` and
 `headTilt` (the head rotates; in the front view the head also slides sideways), `breath` (the chest grows 3%) and `lean`
-(the spine rotates); a face bone the rig has (`eye_l`, `eyelid_l`, `brow_l`, `jaw`, `mouth`) would also get `eyeOpen`,
-`browRaise`, `mouthOpen`, `mouthSmile`, but no template has one yet, so these parameters stay empty. A bone that the
+(the spine rotates); a face bone the rig has (`eye_l`, `eyelid_l`, `brow_l`, `jaw`, `mouth`, `pupil_l`) would also get `eyeOpen`,
+`browRaise`, `mouthOpen`, `mouthSmile`, `mouthRound`, `lookX` and `lookY` (a pupil, else the eye, slides inside the eye to the side `headTurn` moves the face parts), but no
+template has one yet, so these parameters stay empty and a `Face` there has only the head to turn (`headTurn`). A bone that the
 prefab's `IK2D` or `SpringBones2D` moves is never deformed (the engine would skip it). Slide amounts scale with the
 head's length. The answer's `puppet` lists the `params` used and the number of `deformations`. They are ordinary
 `Puppet2D` fields: edit them with the component commands, there are no puppet-specific commands.
@@ -579,12 +580,16 @@ joints outside the figure and the warnings.
 `Puppet2D` goes on the root entity of a `Bone2D` tree (`rig2d.create` and `rig2d.split` add it) and turns a few named parameters
 into offsets of the bones' transforms, so a clip, a timeline or a script drives a face or a breath with one number.
 
+A voice drives `mouthOpen`, `mouthSmile` and `mouthRound` by itself with a `LipSync` on the same entity ([Faces](ANIMATION_FACES.md)).
+A `Face` on the same entity writes `eyeOpen` (blinks), `browRaise`, `mouthOpen`, `mouthSmile`, `mouthRound`, `lookX`, `lookY` and a quarter of `lookX` into `headTurn` on top of what a clip or a LipSync left ([Faces](ANIMATION_FACES.md#the-face-component)).
+
 | Parameter | Neutral | Range of the generated table |
 |---|---|---|
 | `headTurn`, `headTilt` | 0 | -1 to 1 |
 | `eyeOpen` | 1 | 0 (closed) to 1 |
 | `browRaise`, `mouthSmile`, `lean` | 0 | -1 to 1 |
-| `mouthOpen`, `breath` | 0 | 0 to 1 |
+| `mouthOpen`, `mouthRound`, `breath` | 0 | 0 to 1 |
+| `lookX`, `lookY` | 0 | -1 to 1 (`lookX` is on the character's side like `headTurn`: +1 its right; `lookY` +1 up) |
 
 The parameters are ordinary float fields (`scene.set_component`, a clip track `{"path": "", "component": "Puppet2D", "field": "headTurn"}` when the Animator sits on the puppet's root, `entity.get("Puppet2D").headTurn = 1`);
 the range is only where the generated table has keys (a value outside the keys holds the last one). In the table

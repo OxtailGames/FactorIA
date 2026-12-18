@@ -13,6 +13,8 @@
 #include "fa/scene/model_check.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
+#include "fa/tooling/model_morph_face.h"
 #include "fa/tooling/model_view.h"
 #include "fa/tooling/project_fs.h"
 #include "picture_canvas.h"
@@ -85,6 +87,7 @@ std::string model_path_arg(const char* command, const std::string& arg) {
 struct Subject {
     std::string label;  // the path, or "document"
     ModelDoc doc;
+    Json json;  // the document as read (a morph source of kind `ops` or `knobs` evaluates it again)
     ModelBuild build;
     MeshData
         mesh;  // the evaluated mesh with the gameReady origin and merge applied (the evaluated mesh when the document has none)
@@ -135,6 +138,7 @@ Subject load_subject(const char* command, const std::string& projectDir, const J
     auto doc = parse_model_doc(json, s.label, &issues, knobValues.empty() ? nullptr : &knobValues);
     if (!doc.ok()) invalid_doc(hasPath ? s.label : std::string(), doc.error(), issues);
     s.doc = std::move(*doc);
+    s.json = json;
     {
         // The editor's Model compare window loads on a worker thread while the VFS is already on this project: its caller says so
         // (tl_project_root_held) and the root is left alone, since setting it from a worker would race with the UI thread's reads.
@@ -245,7 +249,49 @@ Json model_check_command(const std::string& projectDir, const Json& a) {
     Subject s = load_subject("model.check", projectDir, a, true);
     o.lodTriangles = s.lodTriangles;
     o.morphs = s.build.morphs;
-    const ModelCheckReport r = check_model_mesh(s.mesh, o);
+    ModelCheckReport r = check_model_mesh(s.mesh, o);
+    // the document's morphs must evaluate, or its bake fails
+    if (!s.doc.morphs.empty() && s.label != "document") {
+        const bool checkInvalid = std::find(o.ignore.begin(), o.ignore.end(), "morph_invalid") == o.ignore.end();
+        const bool checkBudget = std::find(o.ignore.begin(), o.ignore.end(), "morph_budget") == o.ignore.end();
+        bool invalid = false;
+        if (checkInvalid) {
+            const bool merges = s.doc.gameReady.is_object() && s.doc.gameReady.value("merge", false);
+            auto eval =
+                evaluate_model_morphs(projectDir, s.label, s.doc, s.build, model_knobs_arg("model.check", a), &s.json);
+            if (merges || !eval.ok()) {
+                invalid = true;
+                ModelFinding f;
+                f.code = "morph_invalid";
+                f.severity = "error";
+                f.message = merges ? s.label + " /gameReady/merge: the document has morphs and bakes with gameReady "
+                                               "`merge`, which welds "
+                                               "vertices; a morph target has one delta per vertex, so the bake fails"
+                                   : eval.error().message;
+                f.hint = merges ? "Set \"merge\": false in the document's gameReady (model.edit), or remove the morphs "
+                                  "(model.morph.remove)."
+                                : eval.error().hint;
+                r.findings.insert(r.findings.begin(), std::move(f));
+                ++r.errors;
+            }
+        }
+        if (!invalid && checkBudget) {
+            // a face that cannot show all its targets at once on a graphics preset (ignoring morph_invalid does not hide it)
+            std::vector<std::string> names;
+            for (const ModelMorph& m : s.doc.morphs) names.push_back(m.name);
+            const FaceMorphBudget budget = face_morph_budget(names);
+            if (!budget.note.empty()) {
+                ModelFinding f;
+                f.code = "morph_budget";
+                f.severity = "warning";
+                f.message = s.label + " /morphs: " + budget.note;
+                f.hint = "model.morph.list shows the budget per preset; model.morph.remove drops the shapes a game "
+                         "does not use.";
+                r.findings.push_back(std::move(f));
+                ++r.warnings;
+            }
+        }
+    }
 
     Json findings = Json::array();
     for (const ModelFinding& f : r.findings) findings.push_back(finding_json(f));
@@ -601,7 +647,9 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports "
             "`morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices "
             "than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` "
-            "(information); they matter when you use that .glb directly as a model. "
+            "(information); they matter when you use that .glb directly as a model. A document with `morphs` also gets "
+            "`morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: "
+            "the face targets active at once exceed a preset's `maxActiveMorphTargets`). "
             "Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), "
             "and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. "
             "`ok` is false when there is an error. `platforms` limits the budgets checked (default all); "

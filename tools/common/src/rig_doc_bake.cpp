@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "assets_internal.h"
@@ -11,8 +12,10 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_game_ready.h"
+#include "fa/scene/rig_face.h"
 #include "fa/scene/rig_glb.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_morph.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/rig_bake.h"
 #include "model_texture_bake.h"
@@ -151,6 +154,25 @@ Result<RigEvaluation> rig_evaluate(const std::string& projectDir, const RigDoc& 
         out.hasSkin = true;
         for (const std::string& w : out.skin.report.warnings) out.warnings.push_back(w);
     }
+    if (out.model.face) {
+        // the optional face bones (jaw, eye_l, eye_r), added after the template's skin is solved so nothing else changes
+        const ModelFace face = model_face_translated(*out.model.face, out.originOffset);
+        std::vector<std::string> faceWarnings;
+        std::vector<std::string> partNames;
+        for (const ModelPartInfo& pi : out.build.parts)
+            if (!pi.part.empty()) partNames.push_back(pi.part);
+        for (const ModelFaceLandmark& l : face.landmarks)
+            if (l.part && std::find(partNames.begin(), partNames.end(), *l.part) == partNames.end()) {
+                std::string list;
+                for (const std::string& n : partNames) list += (list.empty() ? "" : ", ") + n;
+                faceWarnings.push_back("/face/" + l.name + "/part: the model has no part '" + *l.part +
+                                       "' (renamed or removed?), so the landmark takes no vertex. " +
+                                       did_you_mean(*l.part, partNames) + " The parts of the model: " + list + ".");
+            }
+        if (rig_add_face_bones(out.fit, face, faceWarnings) > 0 && out.hasSkin)
+            rig_apply_face_weights(out.fit, face, out.mesh, out.skin);
+        for (std::string& w : faceWarnings) out.warnings.push_back(std::move(w));
+    }
 
     out.inputs.push_back(out.modelPath);
     for (const std::string& s : out.build.inputs)
@@ -271,7 +293,17 @@ Result<RigBakeResult> bake_rig_document(const std::string& projectDir, const std
         if (result.submeshesAfter == result.submeshesBefore)
             eval->warnings.push_back("mergeParts: no two parts share a material, so nothing was merged.");
     }
-    auto bytes = rig_to_glb(eval->mesh, eval->fit, result.output, &eval->skin.weights);
+    std::optional<ModelMorphEvaluation> morphEval;
+    if (!eval->model.morphs.empty()) {
+        // deltas on the evaluated model (the origin shift and mergeParts keep the vertices); the sources are inputs of the recipe
+        auto me = evaluate_model_morphs(projectDir, eval->modelPath, eval->model, eval->build);
+        if (!me.ok()) return make_error(me.error().message + " (baking " + rel + ")", me.error().hint);
+        for (const std::string& s : me->inputs)
+            if (std::find(eval->inputs.begin(), eval->inputs.end(), s) == eval->inputs.end()) eval->inputs.push_back(s);
+        morphEval = std::move(*me);
+    }
+    auto bytes =
+        rig_to_glb(eval->mesh, eval->fit, result.output, &eval->skin.weights, morphEval ? &morphEval->morphs : nullptr);
     if (!bytes.ok())
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());

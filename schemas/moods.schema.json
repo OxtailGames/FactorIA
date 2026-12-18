@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/moods.schema.json",
+  "title": "FactorIA moods (*.moods.json, format factoria.moods/1)",
+  "description": "Face moods of your own: each mood is a set of weights on the face channels. Face.moods names the file and Face.mood a mood in it (a name here wins over a built-in: neutral, happy, sad, angry, surprised, afraid, disgusted, thinking). Channels a mood does not name stay 0. Unknown keys and channel names are refused. Errors name the file and the JSON pointer; docs/animation/ANIMATION_FACES.md, \"Moods\", explains the format.",
+  "type": "object",
+  "required": [
+    "format",
+    "moods"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.moods/1",
+      "description": "File format identifier. Always \"factoria.moods/1\"."
+    },
+    "moods": {
+      "type": "object",
+      "maxProperties": 256,
+      "description": "Mood name (1 to 64 characters, not case-sensitive) -> its channels.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Channel name -> weight from -1 to 1 for every channel (a negative weight pulls the channel the other way; the face keeps the written value inside the channel's own range). Names are the canonical spelling listed here; the engine also reads them ignoring case.",
+            "properties": {
+              "blinkL": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "blinkR": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "squintL": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "squintR": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "browUpL": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "browUpR": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "browDown": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "browInnerUp": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "lookX": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "lookY": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "jawOpen": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "smile": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "frown": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "mouthRound": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "mouthWide": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "sneer": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "cheekPuff": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -55,6 +55,11 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Terrain](components/3d.md#terrain): A large landscape: a heightmap drawn as a mesh that coarsens with distance, painted with up to 8 material layers weighted by splat maps, with holes (caves, wells) and an automatic collider. _Since 0.35.0._
 - [Water](components/3d.md#water): A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). _Since 0.66.0._
 
+### [Animation](components/animation.md)
+
+- [Face](components/animation.md#face): The life of a face: the eyes look at something within limits, the eyelids blink on their own, and the face holds a mood. _Since 0.69.0._
+- [LipSync](components/animation.md#lipsync): Makes a face speak: it turns the visemes (mouth shapes: sil PP FF TH DD kk CH SS nn RR aa E I O U) of a voice into the mouth of the entity. _Since 0.69.0._
+
 ### [Audio](components/audio.md)
 
 - [AudioListener](components/audio.md#audiolistener): The 'ears' for spatial audio, usually on the camera or player.
@@ -357,11 +362,16 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`model.create`](commands/assets.md#modelcreate-modifies-state): Write a new model document (a tree of primitives, modifiers, groups and transforms) and bake it to a .glb. _Since 0.16.0._
 - [`model.decal`](commands/assets.md#modeldecal-modifies-state): Add, replace, remove or clear the decals of a model document: pictures (logos, stains, markings) projected on its surface and baked into the texture. _Since 0.16.0._
 - [`model.edit`](commands/assets.md#modeledit-modifies-state): Add, change, remove or move one node of a model document by its id (or JSON pointer), or change its materials, output or note; then bake it. _Since 0.16.0._
+- [`model.face`](commands/assets.md#modelface-modifies-state): Set where a model's eyes, mouth, jaw, brows and nose are (the `face` section of its document): detect them from the parts or the head's front, set or remove them by hand. _Since 0.69.0._
 - [`model.game_ready`](commands/assets.md#modelgame_ready-modifies-state): Make a model document game-ready: origin, merged submeshes, LODs, a collider and a triangle budget report per platform; the settings live in the document. _Since 0.16.0._
 - [`model.generate_lods`](commands/assets.md#modelgenerate_lods-modifies-state): Generate a chain of simplified LOD meshes of a model and wire it for screen-size LOD. _Since 0.35.0._
 - [`model.hair_cards`](commands/assets.md#modelhair_cards-modifies-state): Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture. _Since 0.48.0._
 - [`model.import_clean`](commands/assets.md#modelimport_clean-modifies-state): Clean a generated or imported mesh (.glb, .gltf, .obj) into a game-ready model document: weld, drop floating bits, recentre, scale to a reference, decimate to a platform budget, optionally remesh, unwrap, and bake. _Since 0.16.0._
 - [`model.info`](commands/assets.md#modelinfo): Check a model document and measure what it builds; with no arguments, list the operations (primitives, modifiers, group) and their fields. _Since 0.16.0._
+- [`model.morph.add`](commands/assets.md#modelmorphadd-modifies-state): Add a morph target (blend shape) to a model document: a named shape with the model's own topology, from other knob values, another document, a glTF file or operations; the .glb carries it. _Since 0.69.0._
+- [`model.morph.face`](commands/assets.md#modelmorphface-modifies-state): Make the face morph targets of a model (blinks, brows, jaw, smile, mouth, look and the 14 visemes) from its face landmarks, ready for LipSync and Face. _Since 0.69.0._
+- [`model.morph.list`](commands/assets.md#modelmorphlist): List a model document's morph targets: names, sources, vertices moved, default weights and the preset budgets. _Since 0.69.0._
+- [`model.morph.remove`](commands/assets.md#modelmorphremove-modifies-state): Remove morph targets from a model document by name; an existing .glb is baked again. _Since 0.69.0._
 - [`model.palette`](commands/assets.md#modelpalette-modifies-state): Colour a model with a palette without a texture: the `vertexColors` section (style palette or your own colours, one colour or a gradient per part, flat low-poly faces); returns the palette swatches. _Since 0.16.0._
 - [`model.preview`](commands/assets.md#modelpreview-modifies-state): Draw a model document from 4 to 8 sides (a turntable sheet, shaded and/or wireframe) beside a 1.8 m reference figure, with its triangle count and size; returns the PNG. _Since 0.16.0._
 - [`model.select`](commands/assets.md#modelselect): Try a selection of faces or edges chosen by meaning (normal direction, part, region, top/bottom, border, sharp, seam) on the mesh a node receives, and report what it matched. _Since 0.16.0._
@@ -463,6 +473,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.music`](commands/audio.md#audiomusic-modifies-state): Drive a MusicPlayer: play, stop, setIntensity, goToSection, playStinger or crossfadeTo. _Since 0.16.0._
 - [`audio.music_state`](commands/audio.md#audiomusic_state): What the MusicPlayer components are doing: song, section, bar, beat, layers and pending changes. _Since 0.16.0._
 - [`audio.snapshot`](commands/audio.md#audiosnapshot-modifies-state): Apply a named mixer snapshot from factoria.json, or list the snapshots. _Since 0.3.0._
+- [`audio.visemes`](commands/audio.md#audiovisemes-modifies-state): Make the mouth-shape track (*.visemes.json) of a voice clip, for a LipSync to play. _Since 0.69.0._
 
 ### [crypto](commands/crypto.md)
 

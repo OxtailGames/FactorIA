@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_gen.h"
@@ -18,6 +19,7 @@
 #include "fa/scene/rig_fit.h"
 #include "fa/scene/rig_glb.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/spring_bones.h"
 #include "fa_test_paths.h"
 
 #include <fstream>
@@ -765,6 +767,29 @@ TEST_CASE("ik3d: foot placement lowers the pelvis for a lower foot and lifts a f
     s.ik->enabled = false;
     s.step(drop);
     CHECK(s.head(p, "root").y == doctest::Approx(p.rig.rest_head(p.node("root")).y).epsilon(0.01));
+}
+
+TEST_CASE("ik3d: the solved pose is kept for a Face or SpringBones added after the Animator drew") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has neither Face nor SpringBones
+    const Baked& p = *person();
+    IKScene s(p, R"([{"type":"lookAt","bone":"head","target":[0,1.8,3]}])");
+    const GroundRaycast none = [](Vec3, Vec3, float, std::int32_t, Entity) -> std::optional<GroundHit> {
+        return std::nullopt;
+    };
+    s.step(none);
+    s.step(none);
+    CHECK(s.a->rt.solvedPose.rotation.empty());  // nobody reads it yet
+    CHECK_FALSE(s.a->rt.needsSolvedPose);
+    // the still model is not drawn again, so the flag the Animator set stays false: IK3D looks at the components itself
+    s.world.add<Face>(s.e);
+    s.step(none);
+    CHECK(s.a->rt.solvedPose.rotation.size() == s.a->rt.skeleton->nodes.size());
+    s.world.remove<Face>(s.e);
+    s.step(none);
+    CHECK(s.a->rt.solvedPose.rotation.empty());
+    s.world.add<SpringBones>(s.e);
+    s.step(none);
+    CHECK(s.a->rt.solvedPose.rotation.size() == s.a->rt.skeleton->nodes.size());
 }
 
 TEST_CASE("ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity") {

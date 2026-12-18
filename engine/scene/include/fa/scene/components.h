@@ -10,6 +10,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -1755,8 +1757,9 @@ struct AnimatorRuntime {
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;
-    // Set by update_animators every step: the entity has a SpringBones, which starts from `solvedPose`. Without one the copy of the
-    // pose into `solvedPose` is skipped (it is empty then and a reader falls back to `pose`).
+    // Set by update_animators every step: the entity has a SpringBones (which starts from `solvedPose`) or a Face (whose eye bones
+    // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
+    // back to `pose`).
     bool needsSolvedPose = false;
     // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
@@ -1806,6 +1809,166 @@ float morph_weight(const MorphWeights& m, std::string_view name);
 void morph_set_weight(MorphWeights& m, std::string_view name, float w);
 // The index of `name` in `names`, or -1.
 int morph_index(const MorphWeights& m, std::string_view name);
+// A hash of the names (in order; an entry that is not a string counts as an empty name): what a system that maps names to targets
+// keeps to see that the list changed, one number to compare per step instead of the names.
+std::uint64_t morph_names_hash(const MorphWeights& m);
+
+// How a LipSync gets the time of its visemes (LipSync.mode): `Track` follows a `*.visemes.json` on the engine clock, `Live` reads the
+// voice that is playing on `source` while it plays.
+enum class LipSyncMode : std::int32_t { Track, Live };
+// What a LipSync writes (LipSync.target): `Auto` picks the first that the entity has (MorphWeights, then Puppet2D, then SpriteAnimator).
+enum class LipSyncTarget : std::int32_t { Auto, Morph, Puppet2D, Sprite };
+
+// What update_lip_sync (lip_sync.h) keeps per LipSync between steps. Never serialized; copying a LipSync copies it.
+struct LipSyncRuntime {
+    // The value a driven field had before LipSync (`base`) and the one LipSync wrote last (`written`). A field that no longer
+    // equals `written` was posed again by a clip or a script: it is the new base.
+    struct Slot {
+        float base = 0.0f, written = 0.0f;
+        bool active = false;
+    };
+    std::array<float, 15> smooth{};  // the smoothed weight of each viseme (kVisemeCount of them)
+    float presence =
+        0.0f;        // 0..1: how much the voice holds the mouth (ramps with `smoothing` after a start and a stop)
+    double t = 0.0;  // seconds into the track, in double
+    float lastTime = 0.0f;  // the `time` this system wrote last: a different value is a seek
+    bool prevPlaying = false, prevSource = false, engaged = false;
+    std::int32_t kind = 0;  // what was driven last: 0 nothing, 1 morph, 2 puppet2d, 3 sprite
+    // Morph: the target indices per viseme and per mouth channel (jawOpen, smile, mouthRound, mouthWide, cheekPuff), built from
+    // the names whose hash is `namesHash`; `mode` 0 = no targets known, 1 = viseme targets, 2 = channel targets.
+    std::uint64_t namesHash = 0;
+    std::vector<std::vector<int>> visemeTargets, channelTargets;
+    std::vector<float> scratchValue;  // per step, kept so a step allocates nothing
+    std::vector<char> scratchTouched;
+    std::int32_t mode = 0;
+    bool mapped = false;
+    std::vector<Slot> slots;  // morph: per target index; puppet2d: mouthOpen, mouthSmile, mouthRound
+    // Sprite: what the animator had before the voice took it, and the frame of each viseme.
+    bool taken = false;
+    std::string savedClip;
+    std::int32_t savedColumns = 1, savedRows = 1, savedFirst = 0, savedLast = 0, savedFrame = 0;
+    bool savedPlaying = true, savedEnded = false;
+    float savedTime = 0.0f;
+    Json framesSeen;
+    std::string sheetTexture;              // the texture and sheet the frames were read from
+    std::shared_ptr<const void> sheetKey;  // (an assets::Sheet, kept so the same address means the same sheet)
+    bool sheetSeen = false;
+    std::array<std::int32_t, 15> frameOf{};
+    std::uint32_t frameMask = 0;
+    std::int32_t cells = 1;
+    // Problems already logged (once each).
+    std::string warnedTrack, warnedFrames;
+    bool warnedNoTarget = false, warnedSource = false, warnedSprite = false, warnedNames = false;
+};
+
+// Makes a face speak (M108): turns the visemes of a voice into mouth shapes. Fields only here; update_lip_sync does the work.
+// docs/animation/ANIMATION_FACES.md.
+struct LipSync {
+    std::string visemes;  // asset path of a *.visemes.json
+    Entity source =
+        kNullEntity;  // the entity whose AudioSource is the voice; starting it starts the track; empty = `playing` does
+    LipSyncMode mode = LipSyncMode::Track;
+    LipSyncTarget target = LipSyncTarget::Auto;
+    float weight = 1.0f;           // 0..1: how much of the mouth the voice drives
+    float smoothing = 0.04f;       // seconds the written values take to follow the visemes
+    Json frames = Json::object();  // viseme name -> frame index of the SpriteAnimator sheet (any subset)
+    bool playing = false;          // true while the track runs; set true to start it from the beginning
+    float time = 0.0f;             // runtime: seconds into the track
+    std::string viseme;            // runtime, read-only: name of the viseme that weighs most now
+    float activity = 0.0f;         // runtime, read-only: 0 = silent, 1 = a full sound
+    LipSyncRuntime rt;
+};
+
+struct MoodsDoc;
+
+// What update_face (face.h) keeps per Face between steps. Never serialized. Copying it gives a FRESH state (like Puppet2D's): a
+// duplicated face draws its own blink times instead of blinking in step with the original, and takes nothing it does not own;
+// moving it keeps the state.
+struct FaceRuntime {
+    FaceRuntime() = default;
+    FaceRuntime(const FaceRuntime&) {}
+    FaceRuntime& operator=(const FaceRuntime& o) {
+        if (this != &o) *this = FaceRuntime();
+        return *this;
+    }
+    FaceRuntime(FaceRuntime&&) noexcept = default;
+    FaceRuntime& operator=(FaceRuntime&&) noexcept = default;
+
+    // A float Face drives: `pre` is what it had before Face wrote (what the Animator or LipSync left), `written` what Face wrote.
+    // face_begin_step gives `pre` back while the field still holds `written`, so the systems that run before Face see their own
+    // values; a field somebody rewrote since is left alone.
+    struct Slot {
+        float pre = 0.0f, written = 0.0f;
+        bool active = false;
+    };
+    static constexpr int kChannels = 17;     // kFaceChannelCount (fa/scene/viseme.h; face.cpp asserts it)
+    std::array<float, kChannels> moodRaw{};  // the mood `moodSeen` names, at full weight
+    std::array<float, kChannels> mood{};     // the blended mood, per face channel
+    std::array<float, kChannels> moodTo{};   // the mood being blended to (the named mood times moodWeight)
+    float moodLeft = 0.0f;                   // seconds the blend still takes
+    bool started = false;            // the first step ran (the mood and the look start at their target, not at 0)
+    std::string moodSeen, moodPath;  // the mood and document `moodTo` was read for
+    std::shared_ptr<const MoodsDoc>
+        docSeen;              // the document `moodTo` was read from; held, so a reloaded one never shares its address
+    double time = 0.0;        // seconds on this face's own clock
+    double nextBlink = -1.0;  // `time` of the next blink (-1 = to be drawn)
+    double blinkStart = 0.0;
+    bool blinking = false;
+    float blinkCurve = 0.0f;           // 0..1: how shut the lids are because of the blink
+    float lookX = 0.0f, lookY = 0.0f;  // the smoothed look, -1..1
+    float yawSign = 1.0f;  // the side the look was last turned to (a target straight behind does not flip it)
+    Vec3 eyeTarget{};      // the look target in world space; `hasTarget` says whether there is one
+    bool hasTarget = false;
+    // Morph targets: the target indices per face channel (lookX/lookY: positive and negative halves), built from the names whose
+    // morph_names_hash is `namesHash` (a step compares one number, never the names).
+    std::uint64_t namesHash = 0;
+    bool mapped = false;
+    std::array<std::vector<int>, kChannels> pos, neg;
+    std::vector<Slot> morphSlots;    // per target index
+    std::vector<float> morphValue;   // scratch, one per target index
+    std::vector<char> morphTouched;  // scratch: 1 where some channel drives the target
+    std::array<Slot, 8>
+        puppetSlots{};  // Puppet2D: eyeOpen, browRaise, mouthOpen, mouthSmile, mouthRound, lookX, lookY, headTurn
+    // 3D eyes: the nodes `eye_l` and `eye_r` of the skeleton at `eyeSkeleton` (-1 = none) and the turn each carries between steps.
+    std::shared_ptr<const SkeletonAsset> eyeSkeleton;  // held, so a reloaded skeleton is never taken for this one
+    std::array<std::int32_t, 2> eyeNode{-1, -1};
+    std::array<Quat, 2> eyeTurn{};
+    std::array<Quat, 2> eyeApplied{};  // the rotation last written to each eye bone
+    std::uint64_t eyeSerial = 0;       // Animator poseSerial after this system's own write
+    bool eyesDriven = false;           // an eye bone is driven (lookX and lookY are not written to morph targets)
+    bool warned = false;               // "nothing to drive" or a bad mood was already logged
+};
+
+// Looks, blinks and moods of a face (M108): the eyes follow a target within limits, blink on their own, and the face holds a
+// mood. Fields only here; update_face does the work. docs/animation/ANIMATION_FACES.md.
+struct Face {
+    Entity lookAt = kNullEntity;       // the entity the eyes (and head) look at; empty = `lookPoint` when `lookAtPoint`
+    Entity lookOrigin = kNullEntity;   // the entity the look is measured from (the head); empty = this entity
+    Vec3 lookPoint{0.0f, 0.0f, 0.0f};  // a world point to look at when `lookAt` is empty and `lookAtPoint` is true
+    bool lookAtPoint =
+        false;  // true = look at `lookPoint` when `lookAt` is empty (false and no lookAt = straight ahead)
+    float lookWeight = 1.0f;         // 0..1: how far the look goes (0 = straight ahead)
+    float lookYawLimit = 40.0f;      // degrees the eyes may turn sideways
+    float lookPitchLimit = 25.0f;    // degrees the eyes may turn up and down
+    bool blink = true;               // blink on its own
+    Vec2 blinkInterval{2.0f, 6.0f};  // [min, max] seconds between two blinks
+    float blinkDuration = 0.15f;     // seconds one blink takes (shut and open again)
+    std::string mood =
+        "neutral";  // the expression: a built-in (neutral, happy, sad, angry, surprised, afraid, disgusted, thinking) or one of `moods`
+    float moodWeight = 1.0f;  // 0..1: how strongly the mood shows
+    float moodBlend = 0.25f;  // seconds a change of mood takes
+    std::string moods;        // asset path of a *.moods.json with moods of your own (optional)
+    FaceRuntime rt;
+};
+
+// The range blinks are spaced in, as update_face uses it: [min, max] seconds with min >= 0 and max >= min (a NaN counts as the
+// default end; a swapped or negative pair is put right, never an error). Face.blinkInterval is bounded to 0..3600 by reflection.
+inline Vec2 face_blink_range(const Face& f) {
+    auto fix = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 3600.0f) : fallback; };
+    const float lo = fix(f.blinkInterval.x, 2.0f);
+    const float hi = fix(f.blinkInterval.y, 6.0f);
+    return Vec2{std::min(lo, hi), std::max(lo, hi)};
+}
 
 // What update_ik3d (ik3d.h) keeps per IK3D between steps. Never serialized; copying an IK3D copies it.
 struct IK3DRuntime {

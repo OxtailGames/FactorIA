@@ -847,9 +847,11 @@ bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
 
 }  // namespace
 
-Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::string& glbPath) {
+Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::string& glbPath, const MeshMorphs* morphs) {
     const std::string dir = fs::parent(glbPath);
     const std::size_t n = d.vertex_count();
+    if (morphs)
+        if (auto ok = validate_morphs(d, *morphs); !ok) return ok.error();
 
     std::vector<std::uint8_t> bin;
     auto append = [&](const void* p, std::size_t bytes) {
@@ -891,6 +893,68 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
         attributes["COLOR_1"] =
             add_accessor(add_view(d.windData.data(), d.windData.size() * 4, 34962), 0, 5126, n, "VEC4");
     const int indexView = add_view(d.indices.data(), d.indices.size() * 4, 34963);
+
+    // Morph targets: one accessor per attribute and target, shared by every primitive (they all draw the same vertex buffer).
+    // A target that moves fewer than a third of the vertices is written as a sparse accessor (no base data, the moved vertices'
+    // indices and values), which keeps the file small; the bytes depend only on the input.
+    Json targetsJson = Json::array(), targetNames = Json::array(), targetWeights = Json::array();
+    if (morphs && !morphs->empty() && n > 0) {
+        auto delta_accessor = [&](const std::vector<float>& v, bool withBounds) {
+            std::vector<std::uint32_t> moved;
+            for (std::size_t i = 0; i < n; ++i)
+                if (v[i * 3] != 0.0f || v[i * 3 + 1] != 0.0f || v[i * 3 + 2] != 0.0f) moved.push_back(std::uint32_t(i));
+            Json acc;
+            if (!moved.empty() && moved.size() * 3 < n) {
+                const bool small = n <= 65536;
+                std::vector<std::uint16_t> idx16;
+                std::vector<float> vals;
+                vals.reserve(moved.size() * 3);
+                for (std::uint32_t i : moved) {
+                    idx16.push_back(std::uint16_t(i));
+                    vals.insert(vals.end(), v.begin() + i * 3, v.begin() + i * 3 + 3);
+                }
+                const std::size_t at =
+                    append(small ? static_cast<const void*>(idx16.data()) : static_cast<const void*>(moved.data()),
+                           moved.size() * (small ? 2 : 4));
+                views.push_back({{"buffer", 0}, {"byteOffset", at}, {"byteLength", moved.size() * (small ? 2 : 4)}});
+                const int iv = int(views.size() - 1);
+                const std::size_t vat = append(vals.data(), vals.size() * 4);
+                views.push_back({{"buffer", 0}, {"byteOffset", vat}, {"byteLength", vals.size() * 4}});
+                const int vv = int(views.size() - 1);
+                acc = {{"componentType", 5126},
+                       {"count", n},
+                       {"type", "VEC3"},
+                       {"sparse",
+                        {{"count", moved.size()},
+                         {"indices", {{"bufferView", iv}, {"componentType", small ? 5123 : 5125}}},
+                         {"values", {{"bufferView", vv}}}}}};
+            } else {
+                const int dv = add_view(v.data(), v.size() * 4, 34962);
+                acc = {{"bufferView", dv}, {"byteOffset", 0}, {"componentType", 5126}, {"count", n}, {"type", "VEC3"}};
+            }
+            if (withBounds) {
+                float lo[3] = {v[0], v[1], v[2]}, hi[3] = {v[0], v[1], v[2]};
+                for (std::size_t i = 1; i < n; ++i)
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        lo[k] = std::min(lo[k], v[i * 3 + k]);
+                        hi[k] = std::max(hi[k], v[i * 3 + k]);
+                    }
+                acc["min"] = Json::array({lo[0], lo[1], lo[2]});
+                acc["max"] = Json::array({hi[0], hi[1], hi[2]});
+            }
+            accessors.push_back(acc);
+            return int(accessors.size() - 1);
+        };
+        for (const MeshMorphTarget& t : morphs->targets) {
+            Json tj = Json::object();
+            tj["POSITION"] = delta_accessor(t.positions, true);
+            if (!t.normals.empty()) tj["NORMAL"] = delta_accessor(t.normals, false);
+            if (!t.tangents.empty()) tj["TANGENT"] = delta_accessor(t.tangents, false);
+            targetsJson.push_back(tj);
+            targetNames.push_back(t.name);
+            targetWeights.push_back(t.defaultWeight);
+        }
+    }
 
     Json materials = Json::array(), images = Json::array(), textures = Json::array(), primitives = Json::array();
     std::vector<const MeshMaterial*> seen;
@@ -997,6 +1061,7 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
         const int acc = add_accessor(indexView, std::size_t(sm.start) * 4, 5125, sm.count, "SCALAR");
         Json prim = {{"attributes", attributes}, {"indices", acc}, {"material", mat}, {"mode", 4}};
         if (!sm.part.empty()) prim["extras"] = {{"part", sm.part}};
+        if (!targetsJson.empty()) prim["targets"] = targetsJson;
         primitives.push_back(prim);
     }
 
@@ -1009,6 +1074,10 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                  {"buffers", Json::array({{{"byteLength", bin.size()}}})},
                  {"bufferViews", views},
                  {"accessors", accessors}};
+    if (!targetsJson.empty()) {
+        root["meshes"][0]["weights"] = targetWeights;
+        root["meshes"][0]["extras"] = {{"targetNames", targetNames}};
+    }
     if (!images.empty()) {
         root["images"] = images;
         root["textures"] = textures;
