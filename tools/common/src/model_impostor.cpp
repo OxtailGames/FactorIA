@@ -11,10 +11,13 @@
 #include "assets_internal.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim3d.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/impostor.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/skeleton.h"
 #include "fa/tooling/model_bake.h"
 #include "util.h"
 
@@ -172,13 +175,15 @@ void draw_frame(const Scene& sc, Vec3 dir, FrameBuffer& fb, std::vector<Projecte
 
 // The atlas under construction: RGBA8 pictures of the colour and of the normal (alpha = coverage), and which pixels hold colour.
 struct Atlas {
-    int size = 0;
+    int width = 0, height = 0;
     Image albedo, normal;
-    void init(int s) {
-        size = s;
+    void init(int w, int h) {
+        width = w;
+        height = h;
         for (Image* im : {&albedo, &normal}) {
-            im->width = im->height = s;
-            im->rgba.assign(std::size_t(s) * std::size_t(s) * 4, 0);
+            im->width = w;
+            im->height = h;
+            im->rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
         }
     }
 };
@@ -201,7 +206,7 @@ void resolve_frame(const FrameBuffer& fb, int ss, int frameSize, int ox, int oy,
                     nz += fb.nrm[at * 3 + 2];
                 }
             if (covered == 0) continue;
-            const std::size_t o = (std::size_t(oy + y) * std::size_t(atlas.size) + std::size_t(ox + x)) * 4;
+            const std::size_t o = (std::size_t(oy + y) * std::size_t(atlas.width) + std::size_t(ox + x)) * 4;
             const double inv = 1.0 / covered;
             const std::uint8_t alpha = std::uint8_t(std::lround(255.0 * covered / double(ss * ss)));
             atlas.albedo.rgba[o] = linear_to_srgb_byte(float(r * inv));
@@ -220,15 +225,15 @@ void resolve_frame(const FrameBuffer& fb, int ss, int frameSize, int ox, int oy,
 // The colour of the silhouette grows kDilatePasses pixels into the transparent area of every frame (never into the next frame), so the
 // filtering at the edge blends the model's colour, not the black of the empty pixels. Alpha is untouched.
 void dilate(Image& img, int frameSize) {
-    const int size = img.width;
-    std::vector<std::uint8_t> filled(std::size_t(size) * std::size_t(size), 0);
+    const int width = img.width, height = img.height;
+    std::vector<std::uint8_t> filled(std::size_t(width) * std::size_t(height), 0);
     for (std::size_t i = 0; i < filled.size(); ++i) filled[i] = img.rgba[i * 4 + 3] > 0 ? 1 : 0;
     for (int pass = 0; pass < kDilatePasses; ++pass) {
         std::vector<std::uint8_t> nextFilled = filled;
         std::vector<std::uint8_t> nextRgba = img.rgba;
-        for (int y = 0; y < size; ++y)
-            for (int x = 0; x < size; ++x) {
-                const std::size_t at = std::size_t(y) * std::size_t(size) + std::size_t(x);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const std::size_t at = std::size_t(y) * std::size_t(width) + std::size_t(x);
                 if (filled[at]) continue;
                 const int fx0 = x / frameSize * frameSize, fy0 = y / frameSize * frameSize;
                 int sum[3] = {0, 0, 0}, n = 0;
@@ -236,7 +241,7 @@ void dilate(Image& img, int frameSize) {
                     for (int dx = -1; dx <= 1; ++dx) {
                         const int nx = x + dx, ny = y + dy;
                         if (nx < fx0 || ny < fy0 || nx >= fx0 + frameSize || ny >= fy0 + frameSize) continue;
-                        const std::size_t q = std::size_t(ny) * std::size_t(size) + std::size_t(nx);
+                        const std::size_t q = std::size_t(ny) * std::size_t(width) + std::size_t(nx);
                         if (!filled[q]) continue;
                         for (int ch = 0; ch < 3; ++ch) sum[ch] += img.rgba[q * 4 + std::size_t(ch)];
                         ++n;
@@ -324,14 +329,102 @@ Json apply_to_scene(const CommandRegistry& registry, const std::string& meshPath
     return applied;
 }
 
+double round4(double v) { return std::round(v * 1e4) / 1e4; }
+
+// The clip an animated bake plays: a clip of the model (a glTF animation) or a 3D bone clip file, sampled into a pose.
+struct BakeClip {
+    const SkeletonAsset* skeleton = nullptr;
+    const AnimClip* gltf = nullptr;          // a clip of the model
+    std::shared_ptr<const Anim3DClip> file;  // or a clip file
+    Anim3DBinding binding;                   // of the file's tracks
+    float duration = 0.0f;
+    bool loop = true;
+    void pose(float t, Pose& pose) const {
+        pose = rest_pose(*skeleton);
+        if (gltf)
+            sample_clip(*skeleton, *gltf, t, pose);
+        else
+            sample_anim3d(*file, binding, *skeleton, t, pose);
+    }
+};
+
+// `bind` skinned by `pose` into `out` (positions and normals; `out` starts as a copy of `bind`). Every vertex of `bind` must have an entry in the
+// skeleton's skin vertices, in order (the caller checked the counts), like skin_rig_mesh of fa/tooling/anim3d_tools.h, which only knows one skin.
+void skin_to_pose(const SkeletonAsset& sk, const MeshData& bind, const Pose& pose, MeshData& out) {
+    std::vector<std::vector<Mat4>> palettes(sk.skins.size());
+    std::vector<bool> made(sk.skins.size(), false);
+    const bool hasNormals = bind.normals.size() == bind.positions.size();
+    std::size_t base = 0;
+    for (const SkinVertices& sv : sk.skinVertices) {
+        const std::size_t count = sv.joints.size();
+        const std::size_t skin = sv.skin >= 0 ? std::size_t(sv.skin) : sk.skins.size();
+        if (skin < sk.skins.size()) {
+            if (!made[skin]) {
+                palettes[skin] = skin_palette(sk, pose, int(skin));
+                made[skin] = true;
+            }
+            const std::vector<Mat4>& palette = palettes[skin];
+            for (std::size_t i = 0; i < count && base + i < bind.vertex_count(); ++i) {
+                const std::size_t v = base + i;
+                const Vec3 p{bind.positions[v * 3], bind.positions[v * 3 + 1], bind.positions[v * 3 + 2]};
+                const Vec3 n = hasNormals ? Vec3{bind.normals[v * 3], bind.normals[v * 3 + 1], bind.normals[v * 3 + 2]}
+                                          : Vec3{0, 1, 0};
+                Vec3 sp{}, sn{};
+                float total = 0.0f;
+                for (std::size_t k = 0; k < 4; ++k) {
+                    const float w = sv.weights[i][k];
+                    const std::size_t j = sv.joints[i][k];
+                    if (!(w > 0.0f) || j >= palette.size()) continue;
+                    sp = sp + palette[j].transform_point(p) * w;
+                    sn = sn + palette[j].transform_dir(n) * w;
+                    total += w;
+                }
+                if (!(total > 0.0f)) continue;
+                sp = sp * (1.0f / total);
+                out.positions[v * 3] = sp.x;
+                out.positions[v * 3 + 1] = sp.y;
+                out.positions[v * 3 + 2] = sp.z;
+                if (hasNormals) {
+                    const float l = length(sn);
+                    if (l > 1e-8f) {
+                        out.normals[v * 3] = sn.x / l;
+                        out.normals[v * 3 + 1] = sn.y / l;
+                        out.normals[v * 3 + 2] = sn.z / l;
+                    }
+                }
+            }
+        }
+        base += count;
+    }
+}
+
 Json bake_impostor_command(const CommandRegistry& registry, const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "", {"model", "views", "resolution", "mode", "cutBudget", "apply", "overwrite"});
+    check_arg_keys(
+        kCommand, a, "",
+        {"model", "views", "resolution", "mode", "cutBudget", "clip", "frames", "loop", "apply", "overwrite"});
     const std::string arg = tooling_detail::arg_string(a, "model", true);
     const int views =
         int_arg(a, "views", 8, kImpostorMinViews, kImpostorMaxViews,
                 "More views follow the camera more closely and cost atlas pixels; 8 is a good start (a tree: 12).");
-    const int resolution = int_arg(a, "resolution", 1024, kImpostorMinViews * kImpostorMinFrame, kImpostorMaxAtlas,
-                                   "The atlas side in pixels, views times the side of one frame; try 1024 or 2048.");
+    // An animated atlas (M115.2): `clip` names what is baked, `frames` how many moments of it (12 by default).
+    const std::string clipArg = tooling_detail::arg_string(a, "clip", false);
+    const bool animated = !clipArg.empty();
+    if (!animated && a.contains("frames") && !a["frames"].is_null())
+        arg_error(
+            kCommand, "/frames", "is given but /clip is not: there is no animation to take frames of.",
+            "Add \"clip\" (a clip of the model, or the path of a .anim.json), or leave frames out for a static atlas.");
+    if (a.contains("loop") && !a["loop"].is_null() && !a["loop"].is_boolean())
+        arg_error(kCommand, "/loop", "must be true or false.",
+                  "Leave it out to take the clip's own setting, true makes the last frame lead back into the first.");
+    const int frames =
+        animated ? int_arg(a, "frames", 12, 2, kImpostorMaxFrames,
+                           "More frames follow the motion more closely and cost atlas pixels; 8 to 16 is a good start.")
+                 : 1;
+    const int resolution =
+        int_arg(a, "resolution", animated ? 512 : 1024, kImpostorMinViews * kImpostorMinFrame, kImpostorMaxAtlas,
+                animated ? "The side of ONE sheet of views x views frames in pixels (the atlas holds "
+                           "one sheet for each frame of the clip); try 512."
+                         : "The atlas side in pixels, views times the side of one frame; try 1024 or 2048.");
     const std::string modeName = tooling_detail::arg_string(a, "mode", false, "octahedral");
     ImpostorMode mode;
     if (!impostor_mode_from_name(modeName, mode))
@@ -349,10 +442,23 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
                       " pixels for each of the " + std::to_string(views) + " x " + std::to_string(views) +
                       " frames (at least " + std::to_string(kImpostorMinFrame) + " are needed).",
                   "Raise resolution to " + std::to_string(views * kImpostorMinFrame) + " or more, or lower views.");
+    if (animated) {
+        const std::string why = impostor_layout_problem(views, frameSize, frames);
+        if (!why.empty())
+            arg_error(kCommand, "/resolution", why,
+                      "The atlas keeps one sheet of views x views frames for each of the " + std::to_string(frames) +
+                          " frames of the clip; lower resolution, views or frames.");
+    }
     // The silhouette of every frame (M111.4b): 0 draws the whole quad, otherwise the vertices of each frame's polygon.
-    const int cutBudget =
+    const int cutArg =
         int_arg(a, "cutBudget", 8, 0, kImpostorMaxCutBudget,
                 "0 draws every card as the whole quad; 4 to 32 cuts it to the model's silhouette (8 is a good start).");
+    if (animated && a.contains("cutBudget") && !a["cutBudget"].is_null() && cutArg != 0)
+        arg_error(kCommand, "/cutBudget",
+                  "is " + std::to_string(cutArg) +
+                      ", but an animated atlas has no silhouette polygons (its cards are whole quads).",
+                  "Leave cutBudget out or use 0 when baking a clip.");
+    const int cutBudget = animated ? 0 : cutArg;
     if (cutBudget != 0 && cutBudget < kCardCutMinBudget)
         arg_error(kCommand, "/cutBudget",
                   "is " + std::to_string(cutBudget) + ", fewer than the " + std::to_string(kCardCutMinBudget) +
@@ -408,6 +514,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     }
 
     // the mesh
+    Json warnings_early = Json::array();
     ProjectRootGuard root(projectDir);
     const ImportLimits limits =
         project_import_limits(projectDir);  // the textures below are refused over the project's importLimits
@@ -420,30 +527,120 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     if (sc.triangles == 0 || data.vertex_count() == 0)
         fail("invalid_argument", "/model: '" + meshPath + "' has no triangles.",
              "An impostor shows a mesh; pick a model that has one.");
-    if (sc.triangles > kMaxTriangles || double(sc.triangles) * views * views > kMaxFrameTriangles)
+    if (sc.triangles > kMaxTriangles || double(sc.triangles) * views * views * frames > kMaxFrameTriangles)
         fail("too_heavy",
              "/model: '" + meshPath + "' has " + std::to_string(sc.triangles) + " triangles; drawing it from " +
-                 std::to_string(views * views) + " directions is more work than one bake allows (" +
-                 std::to_string(std::size_t(kMaxFrameTriangles)) + " triangle draws).",
+                 std::to_string(views * views) + " directions" +
+                 (animated ? " in " + std::to_string(frames) + " frames of the clip" : std::string()) +
+                 " is more work than one bake allows (" + std::to_string(std::size_t(kMaxFrameTriangles)) +
+                 " triangle draws).",
              "Bake the impostor from a lower level of detail: model.generate_lods writes <name>.lod1.glb, "
              "<name>.lod2.glb...; give one "
-             "of those as `model` (the impostor is the same picture from afar), or lower `views`.");
-    // the sphere that holds every vertex a triangle uses
+             "of those as `model` (the impostor is the same picture from afar), or lower `views`" +
+                 (animated ? std::string(" or `frames`.") : std::string(".")));
+    // the clip (animated bake): checked before the expensive part
+    std::shared_ptr<const SkeletonAsset> skeleton;
+    BakeClip clip;
+    float fps = 0.0f;
+    bool loop = true;
+    if (animated) {
+        auto sk = load_skeleton(meshPath, limits);
+        if (!sk.ok()) fail("invalid_argument", "/model: " + sk.error().message, sk.error().hint);
+        skeleton = *sk;
+        clip.skeleton = skeleton.get();
+        if (ends_with(to_lower(clipArg), ".json")) {
+            auto cn = fs::normalize_checked(clipArg);
+            if (!cn.ok() || cn->empty())
+                arg_error(kCommand, "/clip", "'" + clipArg + "' is not a project-relative path.",
+                          "Give a clip of the model by name, or the path of a 3D bone clip such as "
+                          "\"anim/walk.anim.json\".");
+            if (!fs::exists(*cn))
+                fail("not_found", "/clip: '" + *cn + "' does not exist.",
+                     "Check the path; assets.list shows the project's files, anim3d.generate writes a clip.");
+            std::vector<ClipIssue> issues;
+            auto loaded = load_anim3d(*cn, &issues);
+            if (!loaded.ok()) fail("invalid_argument", "/clip: " + loaded.error().message, loaded.error().hint);
+            clip.file = *loaded;
+            clip.binding = bind_anim3d(*clip.file, *skeleton);
+            clip.duration = clip.file->duration;
+            clip.loop = clip.file->loop;
+            if (clip.binding.missing.size() >= clip.file->tracks.size() && !clip.file->tracks.empty())
+                fail("invalid_argument",
+                     "/clip: '" + *cn + "' drives no bone of '" + meshPath + "' (it names " +
+                         std::to_string(clip.binding.missing.size()) + " bones the model does not have).",
+                     "Bake the impostor of the model the clip was made for, or anim3d.retarget the clip to this "
+                     "skeleton.");
+            if (!clip.binding.missing.empty())
+                warnings_early.push_back("The clip '" + *cn + "' drives " +
+                                         std::to_string(clip.binding.missing.size()) +
+                                         " bone(s) the model does not have (first: " + clip.binding.missing.front() +
+                                         "); those tracks are skipped.");
+        } else {
+            const int index = skeleton->find_clip(clipArg);
+            if (index < 0) {
+                const std::vector<std::string> names = skeleton->clip_names();
+                std::string list;
+                for (std::size_t k = 0; k < names.size() && k < 12; ++k) list += (k ? ", " : "") + names[k];
+                arg_error(kCommand, "/clip", "the model '" + meshPath + "' has no clip '" + clipArg + "'.",
+                          names.empty()
+                              ? "It has no clips: give the path of a 3D bone clip (\"anim/walk.anim.json\") instead."
+                              : "Its clips: " + list + ". " + did_you_mean(clipArg, names));
+            }
+            clip.gltf = &skeleton->clips[std::size_t(index)];
+            clip.duration = clip.gltf->duration;
+            clip.loop = clip.gltf->loop != 0;
+        }
+        if (!(clip.duration > 0.0f) || !std::isfinite(clip.duration))
+            fail("invalid_argument",
+                 "/clip: '" + clipArg + "' has no length (its duration is " + std::to_string(clip.duration) +
+                     " seconds).",
+                 "A clip needs at least two keys at different times; pick another clip.");
+        loop = a.contains("loop") && a["loop"].is_boolean() ? a["loop"].get<bool>() : clip.loop;
+        // frame i shows the clip at i / fps: a looping clip spreads `frames` over its length, one that plays once reaches its end on the last
+        fps = float(round4(double(loop ? frames : frames - 1) / double(clip.duration)));
+        // the skin must cover the mesh, in order: one entry of skinVertices per vertex
+        std::size_t skinned = 0;
+        for (const SkinVertices& sv : skeleton->skinVertices) skinned += sv.joints.size();
+        if (skinned != data.vertex_count())
+            fail(
+                "invalid_argument",
+                "/model: '" + meshPath + "' has " + std::to_string(data.vertex_count()) + " vertices, " +
+                    std::to_string(skinned) + " of them moved by a skin or an animated node, so a clip cannot pose it.",
+                "Bake an impostor of a model whose every part follows the skeleton (rig.bake writes one), or leave out "
+                "clip for a still atlas.");
+    }
+    // the poses of the frames (one pose for a still atlas)
+    MeshData posed;
+    auto pose_frame = [&](int f) {
+        if (!animated) return &data;
+        if (posed.positions.empty()) posed = data;
+        Pose pose;
+        clip.pose(float(f) / fps, pose);
+        skin_to_pose(*skeleton, data, pose, posed);
+        return static_cast<const MeshData*>(&posed);
+    };
+    // the sphere that holds every vertex a triangle uses (in every frame of the clip)
     Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()},
         hi = lo * -1.0f;
-    for (std::uint32_t idx : data.indices) {
-        if (idx >= data.vertex_count()) continue;
-        const Vec3 p{data.positions[idx * 3], data.positions[idx * 3 + 1], data.positions[idx * 3 + 2]};
-        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    for (int f = 0; f < frames; ++f) {
+        const MeshData& m = *pose_frame(f);
+        for (std::uint32_t idx : data.indices) {
+            if (idx >= m.vertex_count()) continue;
+            const Vec3 p{m.positions[idx * 3], m.positions[idx * 3 + 1], m.positions[idx * 3 + 2]};
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
     }
     sc.center = (lo + hi) * 0.5f;
     double r2 = 0;
-    for (std::uint32_t idx : data.indices) {
-        if (idx >= data.vertex_count()) continue;
-        const double dx = data.positions[idx * 3] - sc.center.x, dy = data.positions[idx * 3 + 1] - sc.center.y,
-                     dz = data.positions[idx * 3 + 2] - sc.center.z;
-        r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
+    for (int f = 0; f < frames; ++f) {
+        const MeshData& m = *pose_frame(f);
+        for (std::uint32_t idx : data.indices) {
+            if (idx >= m.vertex_count()) continue;
+            const double dx = m.positions[idx * 3] - sc.center.x, dy = m.positions[idx * 3 + 1] - sc.center.y,
+                         dz = m.positions[idx * 3 + 2] - sc.center.z;
+            r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
+        }
     }
     sc.radius = std::sqrt(r2) * 1.02;
     if (!(sc.radius > 1e-6) || !std::isfinite(sc.radius))
@@ -451,7 +648,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
              "Pick a model with some extent.");
 
     // textures
-    Json warnings = Json::array();
+    Json warnings = warnings_early;
     std::map<std::string, Image> loaded;
     std::vector<Image> embedded(gltf->materials.size());
     std::vector<bool> hasEmbedded(gltf->materials.size(), false);
@@ -489,30 +686,43 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
 
     // the frames
     const int ss = frameSize <= 512 ? 2 : 1;  // samples per pixel side: the biggest frames keep the memory under 100 MB
+    const ImpostorLayout layout = impostor_layout(views, frameSize, frames);
     Atlas atlas;
-    atlas.init(views * frameSize);
+    atlas.init(layout.width, layout.height);
     FrameBuffer fb;
     std::vector<Projected> proj;
     double work = 0;
-    for (int j = 0; j < views; ++j)
-        for (int i = 0; i < views; ++i) {
-            // A long bake tells its caller where it is (the MCP progress notification) and stops, writing nothing, when the request is cancelled.
-            if (command_cancelled())
-                fail("cancelled",
-                     "The bake of '" + meshPath + "' was cancelled after " + std::to_string(j * views + i) + " of " +
-                         std::to_string(views * views) + " frames; no file was written.",
-                     "Call model.bake_impostor again when you want the atlas.");
-            if (i == 0)
-                report_command_progress("impostor bake: row " + std::to_string(j + 1) + " of " + std::to_string(views));
-            fb.reset(frameSize * ss);
-            draw_frame(sc, impostor_direction(mode, views, i, j), fb, proj, work);
-            if (work > kMaxPixelWork)
-                fail("too_heavy",
-                     "/model: '" + meshPath + "' covers too many pixels over " + std::to_string(views * views) +
-                         " frames (its triangles are huge on screen).",
-                     "Lower `views` or `resolution`, or bake from a model with fewer, smaller triangles.");
-            resolve_frame(fb, ss, frameSize, i * frameSize, j * frameSize, atlas);
-        }
+    for (int f = 0; f < frames; ++f) {
+        sc.mesh = pose_frame(f);
+        int sheetCol = 0, sheetRow = 0;
+        impostor_sheet_of(layout, f, sheetCol, sheetRow);
+        for (int j = 0; j < views; ++j)
+            for (int i = 0; i < views; ++i) {
+                // A long bake tells its caller where it is (the MCP progress notification) and stops, writing nothing, when the request is cancelled.
+                if (command_cancelled())
+                    fail("cancelled",
+                         "The bake of '" + meshPath + "' was cancelled after " +
+                             std::to_string(f * views * views + j * views + i) + " of " +
+                             std::to_string(frames * views * views) + " frames; no file was written.",
+                         "Call model.bake_impostor again when you want the atlas.");
+                if (i == 0)
+                    report_command_progress(
+                        "impostor bake: " +
+                        (animated ? "moment " + std::to_string(f + 1) + " of " + std::to_string(frames) + ", "
+                                  : std::string()) +
+                        "row " + std::to_string(j + 1) + " of " + std::to_string(views));
+                fb.reset(frameSize * ss);
+                draw_frame(sc, impostor_direction(mode, views, i, j), fb, proj, work);
+                if (work > kMaxPixelWork)
+                    fail(
+                        "too_heavy",
+                        "/model: '" + meshPath + "' covers too many pixels over " +
+                            std::to_string(frames * views * views) + " frames (its triangles are huge on screen).",
+                        "Lower `views`, `frames` or `resolution`, or bake from a model with fewer, smaller triangles.");
+                resolve_frame(fb, ss, frameSize, (sheetCol * views + i) * frameSize, (sheetRow * views + j) * frameSize,
+                              atlas);
+            }
+    }
     dilate(atlas.albedo, frameSize);
     dilate(atlas.normal, frameSize);
 
@@ -525,15 +735,32 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     out.center = sc.center;
     out.radius = float(sc.radius);
     out.source = meshPath;
+    if (animated) {
+        out.frames = frames;
+        out.fps = fps;
+        out.clip = clipArg;
+        out.loop = loop;
+    }
     if (cutBudget > 0) {
         out.cutBudget = cutBudget;
         for (int j = 0; j < views; ++j)
             for (int i = 0; i < views; ++i)
                 out.cut.push_back(
-                    impostor_frame_polygon(atlas.albedo.rgba.data(), atlas.size, frameSize, i, j, cutBudget));
+                    impostor_frame_polygon(atlas.albedo.rgba.data(), atlas.width, frameSize, i, j, cutBudget));
     }
     Json file = impostor_to_json(out);
     file["triangles"] = sc.triangles;
+    if (animated) {
+        // What a bake again needs (the same call regenerates the files), next to the clip and frames the atlas itself records.
+        Json args = Json::object({{"model", arg},
+                                  {"views", views},
+                                  {"resolution", resolution},
+                                  {"mode", impostor_mode_name(mode)},
+                                  {"clip", clipArg},
+                                  {"frames", frames},
+                                  {"loop", loop}});
+        file["recipe"] = Json::object({{"command", kCommand}, {"args", args}});
+    }
     file["bounds"] = Json::object({{"min", Json::array({lo.x, lo.y, lo.z})}, {"max", Json::array({hi.x, hi.y, hi.z})}});
 
     std::string err;
@@ -556,6 +783,14 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
                                 {"cutBudget", cutBudget},
                                 {"radius", std::round(sc.radius * 1000.0) / 1000.0},
                                 {"triangles", sc.triangles}});
+    if (animated) {
+        result["clip"] = clipArg;
+        result["frames"] = frames;
+        result["fps"] = round4(double(fps));
+        result["loop"] = loop;
+        result["atlasWidth"] = layout.width;
+        result["atlasHeight"] = layout.height;
+    }
     if (apply) result["applied"] = apply_to_scene(registry, meshPath, docPath, jsonRel, warnings);
     result["nextSteps"] =
         Json::array({"Set MeshRenderer.impostor to \"" + jsonRel +
@@ -597,6 +832,15 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
         "mirrored or from below the horizon of a hemiOctahedral atlas keeps the quad; a file with no polygons draws "
         "the "
         "quad). 0 writes none. "
+        "`clip` bakes an ANIMATED atlas of a skinned model (one whose every part follows its skeleton, as rig.bake "
+        "writes): a clip name of the model, or the path of a 3D bone clip file (\"anim/walk.anim.json\"). `frames` "
+        "(2 to 64, default 12) moments of the clip are drawn, evenly spread over its length, each as a sheet of views "
+        "x views frames, the sheets laid out in a grid (the file records clip, frames, fps and loop). For an animated "
+        "atlas `resolution` is the side of ONE sheet (default 512), the picture is as wide as the sheets are in a "
+        "row, and it must stay within 4096 on each side and 8 million pixels: a bake that would not fit is refused "
+        "before any drawing, with the resolution that fits. An animated atlas has no silhouette polygons "
+        "(`cutBudget` must be 0 or left out). MeshRenderer.impostor then plays the clip: from the entity's Animator "
+        "time if it has a clip, else from the engine clock. "
         "Transparent materials are cut out at alpha 0.5. A model of "
         "more than 4 million triangles, or whose triangles x views x views is above 400 million, is refused: bake from "
         "a lower LOD (model.generate_lods). Existing files of an earlier bake are replaced; others need `overwrite`. "
@@ -606,7 +850,8 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
         "those scene changes but never the three files written (delete them, or bake again). A long bake reports "
         "its progress by row of frames and stops, writing nothing, when the request is cancelled. Result: {file, "
         "albedo, normal, mode, views, "
-        "frameSize, resolution, cutBudget, radius, triangles, applied?, warnings?}.";
+        "frameSize, resolution, cutBudget, radius, triangles, clip?, frames?, fps?, loop?, atlasWidth?, atlasHeight?, "
+        "applied?, warnings?}.";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"model"})},
@@ -627,9 +872,9 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
                 Json::object({{"type", "integer"},
                               {"minimum", kImpostorMinViews * kImpostorMinFrame},
                               {"maximum", kImpostorMaxAtlas},
-                              {"default", 1024},
                               {"description",
-                               "Pixels of the whole atlas side; one frame is resolution / views (at least 8)."}})},
+                               "Pixels of the whole atlas side (default 1024); one frame is resolution / views (at "
+                               "least 8). With `clip`: the side of one sheet (default 512)."}})},
                {"mode", Json::object({{"type", "string"},
                                       {"enum", Json::array({"octahedral", "hemiOctahedral"})},
                                       {"default", "octahedral"},
@@ -640,11 +885,30 @@ void register_model_impostor_command(CommandRegistry& registry, const std::strin
                     {{"type", "integer"},
                      {"minimum", 0},
                      {"maximum", kImpostorMaxCutBudget},
-                     {"default", 8},
                      {"description",
-                      "Vertices of the polygon each frame's silhouette is cut to (0 = none, the card is a whole "
+                      "Vertices of the polygon each frame's silhouette is cut to (default 8; 0 = none, the card is a "
+                      "whole "
                       "quad; otherwise 4 to 32). The renderer draws the card as one polygon around them: fewer "
                       "transparent pixels shaded, the same picture."}})},
+               {"clip",
+                Json::object(
+                    {{"type", "string"},
+                     {"description",
+                      "Bake an animated atlas of this clip: a clip name of the model, or the project-relative path of "
+                      "a 3D bone clip (.anim.json). The model must be fully skinned. Leave out for a still atlas."}})},
+               {"frames",
+                Json::object(
+                    {{"type", "integer"},
+                     {"minimum", 2},
+                     {"maximum", kImpostorMaxFrames},
+                     {"description",
+                      "With `clip` (default 12): how many moments of the clip are baked (a sheet each); a looping clip "
+                      "spreads them over its whole length, one that plays once reaches its end on the last."}})},
+               {"loop",
+                Json::object(
+                    {{"type", "boolean"},
+                     {"description", "With `clip`: whether the animation loops (the last frame leads into the first). "
+                                     "Default: the clip's own setting."}})},
                {"apply",
                 Json::object(
                     {{"type", "boolean"},
