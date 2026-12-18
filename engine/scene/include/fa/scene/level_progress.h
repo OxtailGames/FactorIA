@@ -50,11 +50,13 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/level_gen.h"
 
@@ -313,5 +315,52 @@ struct GeneratedProgression {
 
 // Same (options, seed): same result on every platform.
 Result<GeneratedProgression> generate_progression(const ProgressionOptions& options, std::uint64_t seed);
+
+// ---- gates on any graph ----
+
+// What place_gates() puts on a graph that has a start and a goal: the same rules generate_progression() uses on a layout.
+struct GateOptions {
+    int keys = 0;                 // 0..kMaxProgressionGates: doors locked by a key (key ids 1..keys)
+    bool consumableKeys = false;  // the keys are used up by the door they open
+    MovementModel movement;       // the game's numbers
+    std::vector<ProgressAbility>
+        abilities;                  // each one gates one edge of the main path (see ProgressionOptions::abilities)
+    double sideBranchChance = 0.6;  // 0..1: chance that an item is put in a room off the main path
+    ProveOptions prove;
+};
+
+// Checks the options with a JSON pointer in each message ("gate options /keys: ...").
+Result<void> validate_gate_options(const GateOptions& options);
+
+enum class GateOutcome : std::uint8_t {
+    Placed,          // every gate is on the graph and the proof says solvable, trap free and with no unneeded item
+    NotConnected,    // the goal cannot be reached from the start
+    NotEnoughDoors,  // fewer edges of the main path without a bypass than gates (`doorsAvailable`)
+    NoRaise,         // a movement ability gave no new reach in its place in the order
+    Declined,        // the `accept` callback said no
+    Rejected,        // the proof: not solvable, a trap, or not exhaustive (`firstRejection`, `report`)
+    Bypassed,        // a gate could be passed without its item (unneeded_items was not empty)
+};
+
+struct GatePlacement {
+    GateOutcome outcome = GateOutcome::Placed;
+    std::vector<ProgressGate> gates;  // Placed only: in order along the main path
+    std::vector<int> mainPath;        // Placed only: rooms from start to goal along the shortest path
+    ProgressReport report;            // Placed: the proof. Rejected and Bypassed: the proof of the discarded try
+    int doorsAvailable = 0;           // the edges of the main path that no other route goes around
+    std::string firstRejection;       // Rejected: the first problem the proof reported
+};
+
+// Called with the graph and the gates once they are placed, before the proof: false discards the try (Declined).
+using GateAccept = std::function<bool(const ProgressGraph&, const std::vector<ProgressGate>&)>;
+
+// Locks edges of the main path (the shortest path from graph.start to graph.goal) that no other route goes around with keys and
+// abilities, puts each item in a room the player reaches before the lock it opens, then proves the result and checks that every
+// gate needs its own item (unneeded_items). `graph` needs a start, a goal and edges (items are added; ProgressRoom::junction rooms
+// never hold an item). `rng` makes every decision (integer ones), so the same (graph, options, rng state) gives the same gates.
+// On Placed the graph carries the locks, needs and items; on any other outcome it is exactly as given. An Error only for a bad
+// input (options or graph), never for an outcome that another seed may fix. generate_progression() uses this function.
+Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& options, Rng& rng,
+                                  const GateAccept& accept = {});
 
 }  // namespace fa::levelgen
