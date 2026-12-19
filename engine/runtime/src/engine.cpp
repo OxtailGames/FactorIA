@@ -3016,6 +3016,8 @@ void Engine::drop_script_jobs(const std::vector<int>& jobs) {
     for (int id : jobs) impl_->wfcJobs.erase(id);
 }
 
+void Engine::drop_script_assemble_jobs(const std::vector<int>& jobs) { drop_assemble_jobs(jobs); }
+
 void Engine::drop_script_background_loads() { impl_->cancel_script_background_loads(); }
 
 Result<int> Engine::Impl::start_background_load(BackgroundLoader::Kind kind, const std::vector<std::string>& paths,

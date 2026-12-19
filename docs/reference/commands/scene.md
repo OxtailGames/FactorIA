@@ -199,7 +199,7 @@ Check the arguments of level.assemble, measure the prefabs and start an assembly
 
 Capabilities: read, state
 
-Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point. Returns {job, pieces, dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: the script API advances the job every frame.
+Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point: a prefab edited while the job is open is not measured again, the last step instantiates the file as it is then. Returns {job, kinds (the number of piece kinds), dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: level.assemble(options) in the script API starts a job and advances it every frame.
 
 Any `work` or `budgetMs` of the steps gives the same level and the same stats.work. Example: level.assemble_start {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true}],"count":{"max":8}}.
 
@@ -231,15 +231,15 @@ Advance an assembly started with level.assemble_start by a bounded amount of wor
 
 Capabilities: read, state
 
-Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, with `budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
+Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, instead (never both), `budgetMs`: steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
 
 Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone) end the job and create nothing. A job whose scene was unloaded no longer exists. Example: level.assemble_step {"job":1,"work":50000}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `job` | integer | yes | The job level.assemble_start returned. |
-| `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 200000. |
-| `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+| `work` | integer | no | Units of work to do in this call (stats.work counts the same units; default 200000). Not together with `budgetMs`. |
+| `budgetMs` | number | no | Instead of `work` (giving both is an error): step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
 | `preview` | boolean | no | A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces. Default false. |
 
 ## `level.check_progression`

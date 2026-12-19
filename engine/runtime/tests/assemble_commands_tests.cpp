@@ -47,12 +47,13 @@ std::string connector(const char* id, double x, double y, double z, double fx, d
                       const char* type = "door", double size = 2.0) {
     const std::string pos = is3D ? "[" + num(x) + "," + num(y) + "," + num(z) + "]" : "[" + num(x) + "," + num(y) + "]";
     return std::string("{\"id\":\"") + id + "\",\"components\":{\"Transform\":{\"position\":" + pos +
-           "},\"Connector\":{\"type\":\"" + type + "\",\"size\":" + num(size) + ",\"facing\":[" + num(fx) + "," + num(fy) +
-           "," + num(fz) + "]}}}";
+           "},\"Connector\":{\"type\":\"" + type + "\",\"size\":" + num(size) + ",\"facing\":[" + num(fx) + "," +
+           num(fy) + "," + num(fz) + "]}}}";
 }
 
-std::string piece(const char* id, const std::string& lo, const std::string& hi, const std::vector<std::string>& connectors,
-                  const std::string& tags = "[]", const std::string& transform = "\"Transform\":{\"position\":[0,0]}") {
+std::string piece(const char* id, const std::string& lo, const std::string& hi,
+                  const std::vector<std::string>& connectors, const std::string& tags = "[]",
+                  const std::string& transform = "\"Transform\":{\"position\":[0,0]}") {
     std::string kids;
     for (const std::string& c : connectors) kids += (kids.empty() ? "" : ",") + c;
     return std::string(R"({"format":"factoria.prefab/1","entity":{"id":")") + id + "\",\"components\":{" + transform +
@@ -266,7 +267,8 @@ TEST_CASE("level.assemble: one call equals the pure assemble() for the same kind
             CHECK(pieces[i]["kind"].get<std::string>() == pure->pieces[i].kindName);
             CHECK(pieces[i]["position"][0].get<double>() == doctest::Approx(pure->pieces[i].position.x).epsilon(1e-3));
             CHECK(pieces[i]["position"][1].get<double>() == doctest::Approx(pure->pieces[i].position.y).epsilon(1e-3));
-            CHECK(pieces[i]["rotation"][2].get<double>() == doctest::Approx(pure->pieces[i].rotationDegrees).epsilon(1e-3));
+            CHECK(pieces[i]["rotation"][2].get<double>() ==
+                  doctest::Approx(pure->pieces[i].rotationDegrees).epsilon(1e-3));
             CHECK(pieces[i]["parent"].get<int>() == pure->pieces[i].parent);
             CHECK(pieces[i]["cap"].get<bool>() == pure->pieces[i].cap);
             CHECK_FALSE(pieces[i].contains("entity"));
@@ -411,18 +413,21 @@ TEST_CASE("level.assemble: the documented 3D example turns pieces about Y and th
     CHECK(turned);
 }
 
-TEST_CASE("level.assemble: a prefab root with its own position, rotation and scale: the placement replaces the first two") {
+TEST_CASE(
+    "level.assemble: a prefab root with its own position, rotation and scale: the placement replaces the first two") {
     Session s;
     // a hall whose root is already moved, turned and scaled by 2 in the file; its connectors are at 0 and 2 in local space, so at
     // 0 and 4 in the world once the scale counts. Its box is 2 x 1 local = 4 x 2 world.
     s.write("prefabs/long.prefab.json",
             piece("long", "[0,-0.5,0]", "[2,0.5,0]",
-                  {connector("w", 0, 0, 0, -1, 0, 0, false, "door", 2.0), connector("e", 2, 0, 0, 1, 0, 0, false, "door", 2.0)},
+                  {connector("w", 0, 0, 0, -1, 0, 0, false, "door", 2.0),
+                   connector("e", 2, 0, 0, 1, 0, 0, false, "door", 2.0)},
                   "[]", "\"Transform\":{\"position\":[50,60],\"rotation\":[0,0,30],\"scale\":[2,2,1]}"));
     Json a = Json::object(
-        {{"pieces", Json::array({Json::object({{"prefab", "prefabs/room.prefab.json"}, {"start", true}}),
-                                 Json::object({{"prefab", "prefabs/long.prefab.json"}, {"passage", true}, {"weight", 5}}),
-                                 Json::object({{"prefab", "prefabs/cap.prefab.json"}, {"weight", 0}})})},
+        {{"pieces",
+          Json::array({Json::object({{"prefab", "prefabs/room.prefab.json"}, {"start", true}}),
+                       Json::object({{"prefab", "prefabs/long.prefab.json"}, {"passage", true}, {"weight", 5}}),
+                       Json::object({{"prefab", "prefabs/cap.prefab.json"}, {"weight", 0}})})},
          {"count", Json::object({{"min", 4}, {"max", 6}})},
          {"capOpen", true},
          {"seed", 3}});
@@ -530,9 +535,11 @@ TEST_CASE("level.assemble: a prefab that cannot be used creates nothing and teac
         CHECK(contains(t, "\"Connector\""));  // the hint shows one
     }
     // a prefab with no box at all (no LevelPiece, nothing to measure)
-    s.write("prefabs/empty.prefab.json",
-            std::string(R"({"format":"factoria.prefab/1","entity":{"id":"empty","components":{"Transform":{"position":[0,0]}},"children":[)") +
-                connector("w", 0, 0, 0, -1, 0, 0, false) + "]}}");
+    s.write(
+        "prefabs/empty.prefab.json",
+        std::string(
+            R"({"format":"factoria.prefab/1","entity":{"id":"empty","components":{"Transform":{"position":[0,0]}},"children":[)") +
+            connector("w", 0, 0, 0, -1, 0, 0, false) + "]}}");
     {
         auto r = call_with("prefabs/empty.prefab.json");
         REQUIRE_FALSE(r.ok);
@@ -786,7 +793,8 @@ TEST_CASE("level.assemble: a level without gates still carries its proof and mai
 
 TEST_CASE("level.assemble: the commands are declared, documented and within the description limit") {
     Session s;
-    for (const char* name : {"level.assemble", "level.assemble_start", "level.assemble_step", "level.assemble_cancel"}) {
+    for (const char* name :
+         {"level.assemble", "level.assemble_start", "level.assemble_step", "level.assemble_cancel"}) {
         const CommandInfo* info = s.engine.commands().info(name);
         REQUIRE_MESSAGE(info != nullptr, name);
         CHECK_MESSAGE(info->description.size() < 1536, name);
@@ -812,4 +820,333 @@ TEST_CASE("level.assemble: the commands are declared, documented and within the 
         CHECK_MESSAGE(undocumented.empty(), name << " has fields without a description:" << joined);
     }
     CHECK(s.engine.commands().info("level.assemble")->details.find("Connector") != std::string::npos);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// M103.5d: level.assemble in a script (a handle advanced every frame), and the fixes of the command's review
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+
+// A session whose scripts run: script.eval is the way the other script tests (wfc_script_tests.cpp) reach the script API.
+struct ScriptSession : Session {
+    ScriptSession() { engine.step(1); }
+    CommandResult run(const std::string& code) { return call("script.eval", Json::object({{"code", code}})); }
+    Json eval(const std::string& code) {
+        CommandResult r = run(code);
+        INFO(code << " -> " << r.error.dump());
+        REQUIRE(r.ok);
+        return r.result["value"];
+    }
+    // Steps frames until `globalThis.job.done`; returns how many it took (-1: more than `limit`).
+    int frames_until_done(int limit = 600) {
+        for (int f = 0; f < limit; ++f) {
+            if (eval("globalThis.job.done").get<bool>()) return f;
+            engine.step(1);
+        }
+        return -1;
+    }
+};
+
+// The arguments of the docs' 2D example as the script's object literal (the JSON is valid JavaScript).
+std::string doc_js(const std::string& extra = "") {
+    Json a = args_of(doc2d_text());
+    a.erase("gates");  // a gated level is proved solvable: more work, the same contract
+    std::string text = a.dump();
+    if (!extra.empty()) text.insert(text.size() - 1, "," + extra);
+    return text;
+}
+
+// A big level (256 pieces, 14643 work units: under the 20000 of one frame alone, several frames when jobs share it).
+Json big_level() {
+    Json a = args_of(doc2d_text());
+    a.erase("gates");
+    a["count"] = Json::object({{"min", 256}, {"max", 256}});
+    a["dryRun"] = true;
+    return a;
+}
+
+// A level that cannot be: no cap may close the openings, so every attempt is thrown away, 256 of them. It burns work for many
+// frames and ends with an error that teaches.
+Json slow_level() {
+    Json a = args_of(doc2d_text());
+    a.erase("gates");
+    a["capOpen"] = false;
+    a["count"] = Json::object({{"min", 40}, {"max", 40}});
+    a["maxAttempts"] = 256;
+    a["maxOpenConnectors"] = 0;
+    return a;
+}
+
+}  // namespace
+
+TEST_CASE("level.assemble (script): handles that share a frame take several, and end with the command's level") {
+    ScriptSession s;
+    Json a = big_level();
+    a["seed"] = 5;
+    auto ref = s.call("level.assemble", a);
+    REQUIRE_MESSAGE(ref.ok, error_text(ref));
+    const long long refWork = ref.result["stats"]["work"].get<long long>();
+    REQUIRE(refWork > 10000);  // four jobs share 20000 units a frame: 5000 each, so this takes at least three frames
+
+    const std::size_t before = s.entities();
+    const std::string start = "globalThis.jobs = [1, 2, 3, 4].map(() => level.assemble(" + a.dump() +
+                              ")); globalThis.job = globalThis.jobs[0]; globalThis.resolved = null;"
+                              "globalThis.job.promise.then((r) => { globalThis.resolved = r.seed; });";
+    s.eval(start);
+    CHECK(s.eval("globalThis.job.done") == false);
+    CHECK(s.eval("globalThis.job.progress") == 0);
+    CHECK(s.eval("globalThis.job.result") == nullptr);
+    double last = 0;
+    int frames = 0;
+    for (; frames < 600 && !s.eval("globalThis.jobs.every((j) => j.done)").get<bool>(); ++frames) {
+        s.engine.step(1);
+        const double p = s.eval("globalThis.job.progress").get<double>();
+        CHECK(p >= last);
+        last = p;
+    }
+    REQUIRE(s.eval("globalThis.jobs.every((j) => j.done)") == true);
+    CHECK(s.eval("globalThis.jobs.every((j) => j.error == '')") == true);
+    CHECK(frames >= 3);
+    CHECK(s.eval("globalThis.job.progress") == 1);
+    CHECK(s.eval("globalThis.job.work").get<long long>() == refWork);
+    for (int i = 0; i < 4; ++i)  // dryRun: the whole answer is the command's, whichever way the work was cut
+        CHECK(s.eval("globalThis.jobs[" + std::to_string(i) + "].result") == ref.result);
+    CHECK(s.eval("globalThis.resolved") == 5);
+    CHECK(s.entities() == before);  // a dryRun creates nothing
+
+    // the frames it takes are a function of the work, not of the machine
+    s.eval(start);
+    for (int f = 0; f < frames; ++f) s.engine.step(1);
+    CHECK(s.eval("globalThis.jobs.every((j) => j.done)") == true);
+    // alone, the same level takes one frame of 20000 units
+    s.eval("globalThis.job = level.assemble(" + a.dump() + ")");
+    CHECK(s.frames_until_done() == 1);
+}
+
+TEST_CASE("level.assemble (script): the pieces exist only once the handle is done, under a parent given as an Entity") {
+    ScriptSession s;
+    Json a = big_level();
+    a.erase("dryRun");
+    a["seed"] = 9;
+    Json dry = a;
+    dry["dryRun"] = true;
+    dry["parent"] = "holder";
+    auto ref = s.call("level.assemble", dry);
+    REQUIRE_MESSAGE(ref.ok, error_text(ref));
+    const std::size_t before = s.entities();
+    // three more jobs (dry runs) share the frame, so the real one takes several
+    const Json fillerArgs = [&] {
+        Json f = a;
+        f["dryRun"] = true;
+        return f;
+    }();
+    s.eval("globalThis.fillers = [1, 2, 3].map(() => level.assemble(" + fillerArgs.dump() +
+           ")); globalThis.job = level.assemble(Object.assign(" + a.dump() +
+           ", { parent: world.find('holder'), preview: true }))");
+    bool previewed = false;
+    int frames = 0;
+    for (; frames < 600 && !s.eval("globalThis.job.done").get<bool>(); ++frames) {
+        CHECK(s.entities() == before);  // nothing is created while it grows
+        previewed = previewed ||
+                    s.eval("globalThis.job.preview != null && globalThis.job.preview.pieces.length > 0").get<bool>();
+        s.engine.step(1);
+    }
+    REQUIRE(s.eval("globalThis.job.done") == true);
+    CHECK(s.eval("globalThis.job.error") == "");
+    CHECK(previewed);
+    CHECK(frames >= 3);
+    const Json pieces = s.eval("globalThis.job.result.pieces");
+    REQUIRE(pieces.size() == ref.result["pieces"].size());
+    CHECK(s.entities() >= before + pieces.size());  // each piece is an entity with its Connector children
+    const Entity holder = s.engine.world().find("holder");
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        CHECK(pieces[i]["kind"] == ref.result["pieces"][i]["kind"]);
+        CHECK(pieces[i]["position"] == ref.result["pieces"][i]["position"]);
+        const Entity e = s.engine.world().find(pieces[i]["entity"].get<std::string>());
+        REQUIRE(e);
+        CHECK(s.engine.world().parent(e) == holder);
+    }
+    CHECK(s.eval("globalThis.job.result.parent") == "holder");
+}
+
+TEST_CASE("level.assemble (script): cancel, a scene load, caps and mistakes teach") {
+    ScriptSession s;
+    const Json a = slow_level();
+    const std::size_t before = s.entities();
+    // cancel: nothing is created, the promise rejects with the reason, the job is gone from the engine
+    s.eval("globalThis.rejected = ''; globalThis.job = level.assemble(" + a.dump() +
+           "); globalThis.job.promise.catch((e) => { globalThis.rejected = e.message; });");
+    s.engine.step(1);
+    REQUIRE(s.eval("globalThis.job.done") == false);
+    s.eval("globalThis.job.cancel(); globalThis.job.cancel()");  // twice: safe
+    s.engine.step(1);
+    CHECK(s.eval("globalThis.job.done") == true);
+    CHECK(contains(s.eval("globalThis.rejected").get<std::string>(), "cancelled"));
+    CHECK(contains(s.eval("globalThis.job.error").get<std::string>(), "cancelled"));
+    CHECK(s.eval("globalThis.job.result") == nullptr);
+    CHECK_FALSE(s.call("level.assemble_cancel", Json::object({{"job", 1}})).result["cancelled"].get<bool>());
+    CHECK(s.entities() == before);
+
+    // a scene load mid-job: the handle rejects with a message that teaches, nothing is created, no job is left
+    s.eval("globalThis.rejected = ''; globalThis.job = level.assemble(" + a.dump() +
+           "); globalThis.job.promise.catch((e) => { globalThis.rejected = e.message; });");
+    s.engine.step(1);
+    REQUIRE(s.eval("globalThis.job.done") == false);
+    std::string err;
+    REQUIRE_MESSAGE(s.engine.load_scene("scenes/main.scene.json", &err), err);  // a reload counts as a load
+    const std::size_t afterLoad = s.entities();
+    s.engine.step(2);
+    CHECK(s.eval("globalThis.job.done") == true);
+    CHECK(contains(s.eval("globalThis.job.error").get<std::string>(), "scene"));
+    CHECK(contains(s.eval("globalThis.job.hint").get<std::string>(), "again"));
+    CHECK(contains(s.eval("globalThis.rejected").get<std::string>(), "scene"));
+    CHECK(s.entities() == afterLoad);
+    CHECK_FALSE(s.call("level.assemble_step", Json::object({{"job", 2}})).ok);
+
+    // a failure of the command ends the handle with its message and hint, after several frames
+    s.eval("globalThis.job = level.assemble(" + a.dump() + ")");
+    const int frames = s.frames_until_done();
+    REQUIRE(frames >= 2);
+    CHECK(contains(s.eval("globalThis.job.error").get<std::string>(), "256 attempts"));
+    CHECK(s.eval("globalThis.job.hint").get<std::string>() != "");
+    CHECK(s.eval("globalThis.job.result") == nullptr);
+    Json capped = a;
+    capped["maxWork"] = 50;
+    s.eval("globalThis.job = level.assemble(" + capped.dump() + ")");
+    REQUIRE(s.frames_until_done() >= 0);
+    CHECK(contains(s.eval("globalThis.job.error").get<std::string>(), "maxWork"));
+    CHECK(s.entities() == before);
+
+    // mistakes in the arguments throw when called, with the text of the command, and queue no job
+    auto r = s.run("level.assemble('level')");
+    CHECK_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "expects an object"));
+    r = s.run("level.assemble({ pices: [] })");
+    REQUIRE_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "pieces"));
+    r = s.run("level.assemble(Object.assign(" + a.dump() + ", { parent: 'nobody' }))");
+    REQUIRE_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "/parent"));
+    r = s.run("level.assemble(Object.assign(" + a.dump() + ", { preview: 'yes' }))");
+    REQUIRE_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "preview"));
+    r = s.run("level.assemble(" + doc_js("count: { min: 5, max: 2 }") + ")");
+    REQUIRE_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "/count/max"));
+
+    // a limited number of assemblies at once
+    for (int i = 0; i < 8; ++i) s.eval("level.assemble(" + a.dump() + ")");
+    r = s.run("level.assemble(" + a.dump() + ")");
+    CHECK_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "8 assemblies"));
+}
+
+TEST_CASE("level.assemble (script): a tilemap.generate handle and an assembly run side by side") {
+    ScriptSession s;
+    Json a = big_level();
+    a["seed"] = 5;
+    auto ref = s.call("level.assemble", a);
+    REQUIRE_MESSAGE(ref.ok, error_text(ref));
+    const Json rooms = Json::parse(R"({"method":"rooms","legend":{"wall":0,"floor":1},"size":[40,24],"seed":3})");
+    auto tref = s.call("tilemap.generate", rooms);
+    REQUIRE_MESSAGE(tref.ok, error_text(tref));
+    s.eval("globalThis.job = level.assemble(" + a.dump() + "); globalThis.gen = tilemap.generate(" + rooms.dump() +
+           ");");
+    int frames = 0;
+    for (; frames < 600 && !(s.eval("globalThis.job.done").get<bool>() && s.eval("globalThis.gen.done").get<bool>());
+         ++frames)
+        s.engine.step(1);
+    REQUIRE(frames < 600);
+    CHECK(s.eval("globalThis.job.error") == "");
+    CHECK(s.eval("globalThis.gen.error") == "");
+    CHECK(s.eval("globalThis.job.result") == ref.result);
+    CHECK(s.eval("JSON.stringify(globalThis.gen.result.rows)").get<std::string>() == tref.result["rows"].dump());
+    // each id space keeps its own jobs: cancelling the generation does not touch the assembly with the same number
+    s.eval("globalThis.job = level.assemble(" + slow_level().dump() + "); globalThis.gen = tilemap.generate(" +
+           rooms.dump() + ");");
+    s.eval("globalThis.gen.cancel()");
+    CHECK(s.eval("globalThis.gen.done") == true);
+    CHECK(s.eval("globalThis.job.done") == false);
+    s.engine.step(1);
+    CHECK(s.eval("globalThis.job.done") == false);
+    s.eval("globalThis.job.cancel()");
+    CHECK(s.eval("globalThis.job.done") == true);
+}
+
+TEST_CASE("level.assemble_start / assemble_step: the review fixes (kinds, /parent, work with budgetMs, prefabs)") {
+    Session s;
+    Json a = args_of(doc2d_text());
+    a.erase("gates");
+    a["dryRun"] = true;
+    auto st = s.call("level.assemble_start", a);
+    REQUIRE_MESSAGE(st.ok, error_text(st));
+    CHECK(st.result["kinds"] == 5);  // the number of kinds; `pieces` of a step is the pieces placed
+    CHECK_FALSE(st.result.contains("pieces"));
+    const int job = st.result["job"].get<int>();
+    // work and budgetMs together: refused with a pointer and the way out, the job stays open
+    auto both = s.call("level.assemble_step", Json::object({{"job", job}, {"work", 10}, {"budgetMs", 2.0}}));
+    REQUIRE_FALSE(both.ok);
+    CHECK_MESSAGE(contains(error_text(both), "/work and /budgetMs"), error_text(both));
+    CHECK_FALSE(both.error.value("hint", std::string()).empty());
+    auto one = s.call("level.assemble_step", Json::object({{"job", job}, {"work", 10}}));
+    REQUIRE_MESSAGE(one.ok, error_text(one));
+    CHECK(one.result.contains("pieces"));
+    // a parent that does not exist carries the pointer, a suggestion and the code of every missing entity
+    a["parent"] = "holdr";
+    for (const char* name : {"level.assemble", "level.assemble_start"}) {
+        auto bad = s.call(name, a);
+        REQUIRE_FALSE(bad.ok);
+        CHECK(bad.error.value("code", "") == "not_found");
+        CHECK_MESSAGE(contains(error_text(bad), "/parent"), error_text(bad));
+        CHECK(contains(error_text(bad), "holder"));
+    }
+    // the descriptions say what the script API and the prefab measuring do
+    const CommandInfo* start = s.engine.commands().info("level.assemble_start");
+    REQUIRE(start != nullptr);
+    CHECK(contains(start->description, "not measured again"));
+    CHECK(contains(start->description, "level.assemble(options)"));
+    CHECK(contains(s.engine.commands().info("level.assemble_step")->description, "never both"));
+}
+
+TEST_CASE("level.assemble: the docs page's prefab and its script example run as written") {
+    ScriptSession s;
+    std::ifstream in(stdfs::path(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string text = ss.str();
+    std::erase(text, '\r');  // a Windows checkout has CRLF line ends
+    auto block = [&](const std::string& fence, const std::string& needle) {
+        std::size_t at = 0;
+        while ((at = text.find(fence, at)) != std::string::npos) {
+            at += fence.size();
+            const std::size_t end = text.find("```", at);
+            REQUIRE(end != std::string::npos);
+            const std::string b = text.substr(at, end - at);
+            if (b.find(needle) != std::string::npos) return b;
+            at = end + 3;
+        }
+        FAIL("the docs page has no " << fence << " block with " << needle);
+        return std::string();
+    };
+    // the prefab block is a prefab: write it, then assemble with it
+    s.write("prefabs/doc_room.prefab.json", block("```json\n", "factoria.prefab/1"));
+    Json a = Json::object(
+        {{"pieces", Json::array({Json::object({{"prefab", "prefabs/doc_room.prefab.json"}, {"start", true}})})},
+         {"count", 1},
+         {"dryRun", true}});
+    auto r = s.call("level.assemble", a);
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["pieces"].size() == 1);
+    CHECK(r.result["pieces"][0]["kind"] == "doc_room");
+
+    // the script block, run with the kit of the other examples
+    const std::string code = block("```js\n", "level.assemble(");
+    CHECK(contains(code, "job.promise"));
+    s.eval("globalThis.built = null; globalThis.failed = ''; (function () {" + code +
+           "\n globalThis.job = job; job.promise.then((b) => { globalThis.built = b; }, (e) => { globalThis.failed = "
+           "e.message; }); })();");
+    REQUIRE(s.frames_until_done() >= 0);
+    s.engine.step(1);
+    CHECK(s.eval("globalThis.failed") == "");
+    CHECK(s.eval("globalThis.built != null && globalThis.built.pieces.length >= 6").get<bool>());
 }

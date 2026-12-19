@@ -8779,7 +8779,7 @@ Check the arguments of level.assemble, measure the prefabs and start an assembly
 
 Capabilities: read, state
 
-Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point. Returns {job, pieces, dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: the script API advances the job every frame.
+Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point: a prefab edited while the job is open is not measured again, the last step instantiates the file as it is then. Returns {job, kinds (the number of piece kinds), dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: level.assemble(options) in the script API starts a job and advances it every frame.
 
 Any `work` or `budgetMs` of the steps gives the same level and the same stats.work. Example: level.assemble_start {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true}],"count":{"max":8}}.
 
@@ -8811,15 +8811,15 @@ Advance an assembly started with level.assemble_start by a bounded amount of wor
 
 Capabilities: read, state
 
-Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, with `budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
+Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, instead (never both), `budgetMs`: steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
 
 Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone) end the job and create nothing. A job whose scene was unloaded no longer exists. Example: level.assemble_step {"job":1,"work":50000}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `job` | integer | yes | The job level.assemble_start returned. |
-| `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 200000. |
-| `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+| `work` | integer | no | Units of work to do in this call (stats.work counts the same units; default 200000). Not together with `budgetMs`. |
+| `budgetMs` | number | no | Instead of `work` (giving both is an error): step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
 | `preview` | boolean | no | A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces. Default false. |
 
 ### `level.check_progression`
@@ -18854,6 +18854,172 @@ declare module "factoria" {
   }
 
   /**
+   * The arguments of level.assemble: the same as the command level.assemble (docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md), plus `preview`; `parent` also takes an Entity. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer and a hint; the assembly itself runs over the next frames.
+   * @since unreleased
+   */
+  export interface LevelAssembleOptions {
+    /**
+     * The kinds of piece the level is built from (1..128), one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). `prefab` is the project path ("prefabs/room.prefab.json"); `name` (default the file name without .prefab.json, unique) is what the result calls the kind; `weight` (default 1, 0 = placed only to meet minCount or required) is the chance among the kinds that fit; `minCount`, `maxCount` (0 = no limit), `unique` and `required` bound how many; `start` marks the kind the level begins with (at least one piece must), `goal` the kind the goal can be, `passage` a corridor or junction (no key, ability or goal goes there).
+     * @since unreleased
+     */
+    pieces: { prefab: string; name?: string; weight?: number; minCount?: number; maxCount?: number; unique?: boolean; required?: boolean; start?: boolean; goal?: boolean; passage?: boolean }[];
+    /**
+     * How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256.
+     * @since unreleased
+     */
+    count?: number | { min?: number; max?: number };
+    /**
+     * `2d` turns pieces about Z (x right, y up; the result's rotation is [0, 0, degrees]); `3d` about Y (forward is -Z; rotation [0, degrees, 0]). Default `auto`: 3d when any piece has a 3D box.
+     * @since unreleased
+     */
+    dimensions?: "2d" | "3d" | "auto";
+    /**
+     * The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]; [0, 180] keeps pieces upright.
+     * @since unreleased
+     */
+    rotations?: number[];
+    /**
+     * Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Default false.
+     * @since unreleased
+     */
+    anyAngle?: boolean;
+    /**
+     * Two pieces may overlap by up to this much on every axis (world units, default 0.01). Negative keeps a gap between them.
+     * @since unreleased
+     */
+    overlapMargin?: number;
+    /**
+     * When two connectors join: the same type (or a pair of `compatibleTypes`, e.g. [["door", "archway"]]), equal size within `sizeTolerance` and facing each other within `facingTolerance` (dot(a, b) <= -(1 - tolerance)).
+     * @since unreleased
+     */
+    match?: { sizeTolerance?: number; facingTolerance?: number; compatibleTypes?: string[][] };
+    /**
+     * Rings: two open connectors of two placed pieces that coincide (closer than `tolerance`) and match can be joined, with this `chance` each, up to `max` loops (default 0.5 and 4; max 0 closes none).
+     * @since unreleased
+     */
+    loops?: { chance?: number; max?: number; tolerance?: number };
+    /**
+     * Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false.
+     * @since unreleased
+     */
+    capOpen?: boolean;
+    /**
+     * The LevelPiece tag that marks a cap piece (default "cap").
+     * @since unreleased
+     */
+    capTag?: string;
+    /**
+     * -1 (default) = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried.
+     * @since unreleased
+     */
+    maxOpenConnectors?: number;
+    /**
+     * Levels tried, each with the next derived seed, before giving up with the reason (default 16, at most 256).
+     * @since unreleased
+     */
+    maxAttempts?: number;
+    /**
+     * A safety net on the candidates tested over all attempts (default 4000000, far above normal use). A count of work, not a time: it never depends on the speed of the machine.
+     * @since unreleased
+     */
+    maxWork?: number;
+    /**
+     * {keys?, consumableKeys?, movement?, abilities?, sideBranchChance?, maxStates?}: put locks, keys and abilities on the level and prove it can be finished. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. See the command level.assemble.
+     * @since unreleased
+     */
+    gates?: Json;
+    /**
+     * Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Pass the game's generator (rng.int(0, 2147483647)) to replay a level. Default 0.
+     * @since unreleased
+     */
+    seed?: number;
+    /**
+     * An entity (or its id) to put the pieces under; their positions are then relative to it. Default: the scene root. A parent that does not exist throws with the pointer /parent.
+     * @since unreleased
+     */
+    parent?: Entity | string;
+    /**
+     * Compute the level and return it in `result`, create no entity. Default false.
+     * @since unreleased
+     */
+    dryRun?: boolean;
+    /**
+     * `LevelAssembly.preview` holds the level as the assembler has it now, updated every frame, so a loading screen can draw it growing. Costs a pass over the pieces per frame. Default false.
+     * @since unreleased
+     */
+    preview?: boolean;
+  }
+
+  /**
+   * A level being assembled by level.assemble. It works a little every frame (within a budget: 20000 units of work per frame in tests and headless runs, so the frames it takes never depend on the machine; about 4 ms per frame in a game with a window; up to 8 can run at once and, like tilemap.generate, they share the budget), so the game keeps running and drawing while it works. Values change between frames only, never in the middle of your code. The level it ends with does not depend on how the work was cut into frames. The pieces are created as entities by the frame that finishes it, none before. An assembly belongs to the scene that started it: when another scene is loaded it fails (error says so) and nothing is created. The prefabs are measured when you call level.assemble: a prefab file edited while the assembly runs is not measured again.
+   * @since unreleased
+   */
+  export interface LevelAssembly {
+    /**
+     * How far the assembler is, 0..1. Never goes down; 1 when the level is built. It can stay put while an attempt that broke a requirement restarts.
+     * @since unreleased
+     */
+    readonly progress: number;
+    /**
+     * True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`).
+     * @since unreleased
+     */
+    readonly done: boolean;
+    /**
+     * Why it failed (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone, the scene changed, cancelled...), or an empty string.
+     * @since unreleased
+     */
+    readonly error: string;
+    /**
+     * How to fix `error`, or an empty string.
+     * @since unreleased
+     */
+    readonly hint: string;
+    /**
+     * What the command level.assemble returns: {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces: [{index, kind, entity, position, rotation, bounds, parent, cap}], connections, open, items, mainPath, proof, stats, warnings?}; null until the level is built. `pieces[i].entity` is the id of the entity created for the piece (absent with `dryRun`).
+     * @since unreleased
+     */
+    readonly result: Json | null;
+    /**
+     * Units of work done so far, the unit of maxWork and stats.work (the same on every machine).
+     * @since unreleased
+     */
+    readonly work: number;
+    /**
+     * Pieces placed so far in the attempt that is running (it can fall when an attempt restarts). 0 once `done`: read `result.pieces`.
+     * @since unreleased
+     */
+    readonly pieces: number;
+    /**
+     * With `preview: true`: the level as the assembler has it now (the attempt in progress; the same shapes as `result`, without entities), updated every frame until `done`; null before the first one.
+     * @since unreleased
+     */
+    readonly preview: { pieces: Json[]; connections: Json[]; open: Json[] } | null;
+    /**
+     * Resolves with `result` once the level is built and its pieces exist as entities; rejects with an Error (message + hint) when the assembly fails, is cancelled, or its scene is unloaded.
+     * @since unreleased
+     */
+    readonly promise: Promise<Json>;
+    /**
+     * Stops an assembly that is still running; nothing is created and the Promise rejects. Does nothing once `done`.
+     * @since unreleased
+     */
+    cancel(): void;
+  }
+
+  /**
+   * Levels built from the game's own prefabs while it runs (the global `level`).
+   * @since unreleased
+   */
+  export interface LevelAPI {
+    /**
+     * Builds a level from your own room, corridor and junction prefabs that join where their Connectors meet, 2D or 3D: it starts from the piece marked `start`, hangs a piece on every free opening whose type, size and facing fit, turns it, rejects any placement that overlaps a piece already there, and optionally closes loops, caps open ends and places keys, locks and abilities (see `gates`). The arguments are checked and every prefab is measured by this call (it loads them: call it at a loading point); the work is then spread over the next frames, and the handle tells when the level is ready. It is the command level.assemble run in pieces: the same arguments and seed give the same level, pieces and stats.work as the command, on every platform, whatever the frame rate. The pieces become entities in the running scene in the frame the handle finishes. The engine makes no door, key or enemy: the game puts them from `result.connections[].lock` and `result.items`. An assembly belongs to the scene that started it (a load rejects it); at most 8 run at once. Example: const job = level.assemble({ pieces: [{ prefab: "prefabs/room.prefab.json", start: true, goal: true }, { prefab: "prefabs/hall.prefab.json", weight: 4, passage: true }, { prefab: "prefabs/cap.prefab.json", weight: 0 }], count: { min: 6, max: 10 }, capOpen: true, seed: rng.int(0, 2147483647) }); job.promise.then((r) => console.log("built", r.pieces.length, "pieces")); or poll job.progress and job.done in onUpdate.
+     * @since unreleased
+     */
+    assemble(options: LevelAssembleOptions): LevelAssembly;
+  }
+
+  /**
    * The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.
    * @since unreleased
    */
@@ -22433,6 +22599,12 @@ declare module "factoria" {
    * @since 0.17.0
    */
   export const tilemap: TilemapGeneratorAPI;
+
+  /**
+   * Levels built from your own prefabs while the game runs (level.assemble). Not an entity's level.
+   * @since unreleased
+   */
+  export const level: LevelAPI;
 
   /**
    * Game control.
