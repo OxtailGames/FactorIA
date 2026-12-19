@@ -253,8 +253,9 @@ leaves the next run a warm cache. Four rules keep that cache from shrinking, pil
   copies after its builds. `main`'s set is about 6 GB and a big pull request's about 4.5, so a single pull request pushed
   out `main`'s ASan cache and the next `main` run built cold (134 minutes on a slow runner, past the job's time limit,
   2026-12-05). Over the budget the script deletes the caches of every ref except `refs/heads/main`
-  (`FA_CI_CACHE_KEEP_REF`), least recently used first, never the one the job just saved. A pull request that loses a
-  cache restores `main`'s in its next round and compiles only what it changed. `scripts/ci-prune-caches.sh
+  (`FA_CI_CACHE_KEEP_REF`), least recently used first, never the ones its own round saved (the keys that end in the run id: the jobs of a round
+  save one after another, and a job's cache deleted by a later job left a rerun of that job a cold build, M103). A pull
+  request that loses a cache restores `main`'s in its next round and compiles only what it changed. `scripts/ci-prune-caches.sh
   --budget-only` runs that step alone. The ASan jobs' time limit (200 minutes) still fits a cold build and a shard's
   tests, for a cache that expires anyway (GitHub deletes caches unused for 7 days).
 
