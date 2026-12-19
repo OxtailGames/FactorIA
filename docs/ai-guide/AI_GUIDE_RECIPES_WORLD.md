@@ -381,14 +381,27 @@ A roguelike or tactics game needs three things: the cells in sight from the play
 Setup: the `Tilemap` is the level (`solidTiles` are the walls), a second entity `fog` holds `TileMemory` (`{ "TileMemory": {} }`; it saves with the scene as run lengths and starts over by itself when the map's size changes), and a second Tilemap `shade` of the same size, drawn above the level (layer higher than the level's), uses one tile index (say 0) as a black, half-transparent square. Each cell of `shade` is then dark (tile 0), dim (explored but out of sight, tile 1: a darker copy of the level's look) or empty (-1, in sight).
 
 ```js
+import { Behaviour, tilemap, world } from "factoria";
+
+// On the `fog` entity (the one with TileMemory). It redraws the shade when the entity `player` enters another cell.
 export default class Fog extends Behaviour {
-  onStart() { this.level = world.find("level"); this.shade = world.find("shade"); this.refresh(); }
-  // Call it after the player moved to the cell [col, row] (one step of a turn-based game, not every frame).
-  refresh() {
-    const p = this.player;                     // { col, row } kept by the movement script
-    const r = tilemap.fov({ tilemap: this.level, from: [p.col, p.row], radius: 9, memory: "fog" });
+  onStart() {
+    this.level = world.find("level");
+    this.shade = world.find("shade");
+    this.player = world.find("player");
+    this.last = null;
+  }
+  onUpdate() {
+    const cell = this.level.tilemap.cellAt(this.player.position);   // { col, row }, or null outside the map
+    if (!cell || (this.last && cell.col === this.last.col && cell.row === this.last.row)) return;
+    this.last = cell;
+    this.refresh(cell);
+  }
+  // Redraws the shade for a viewer in `p` ({ col, row }). Call it once per move, not every frame.
+  refresh(p) {
+    const r = tilemap.fov({ tilemap: this.level, from: p, radius: 9, memory: this.entity });
     if (r.rowsOmitted) throw new Error("radius 9 never makes a window that big");
-    const mem = world.find("fog").get("TileMemory");            // runs: unseen, seen, unseen, ...
+    const mem = this.entity.get("TileMemory");                   // runs: unseen, seen, unseen, ...
     const w = this.level.tilemap.width, h = this.level.tilemap.height;
     let at = 0, seen = false;
     const explored = new Uint8Array(w * h);                      // decode the run lengths once
@@ -407,7 +420,7 @@ Only the shade changes, `setTile` counts each write and the renderer redraws jus
 Things to know:
 - `blocking` (tile numbers) overrides what blocks sight; left out, the Tilemap's `solidTiles` block. Pass `blocking: [-1]` to make empty cells block, or a door tile number that closes while the door is shut.
 - `metric` shapes the radius: `euclidean` (default) a disc, `chebyshev` a square (the usual tile-game look), `manhattan` a diamond. `radius` is in cells; left out there is no limit.
-- Ask one question about two cells with `tilemap.lineOfSight({ tilemap, from, to, radius })`: `visible` is the answer (it agrees with `tilemap.fov` cell for cell), `cells` is the straight line and `blocker` the first wall on it, for drawing "the arrow stops here". An enemy that notices the player is `lineOfSight(enemyCell, playerCell, radius: 8).visible`; because sight is symmetric, the player sees that enemy exactly then.
+- Ask one question about two cells with `tilemap.lineOfSight({ tilemap, from, to, radius })`: `visible` is the answer (it agrees with `tilemap.fov` cell for cell), `cells` is the straight line and `blocker` the first wall on it, for drawing "the arrow stops here". An enemy that notices the player is `tilemap.lineOfSight({ tilemap: level, from: enemyCell, to: playerCell, radius: 8 }).visible` (cells as `[col, row]` or `{ col, row }`, entities as the entity or its id); because sight is symmetric, the player sees that enemy exactly then.
 - A memory stores no picture of what was seen: if the level changes (a door opens), the explored cells stay explored. A memory written for another map size reads as empty, and the next `tilemap.fov` with `memory` starts it over (`memory.reset` in the result).
 - Writing the memory decodes and encodes the whole map (width * height cells): one call per move is fine, one per frame on a 1000 x 1000 map is not.
 - Lit games: `Tilemap.occludesLight` makes the `solidTiles` stop `Light2D` with `castShadows`, so the light and the fog use the same walls. Light shows what is lit; sight decides what the player may know: use `tilemap.fov` for rules (what the AI and the fog know) and the lights for the look.

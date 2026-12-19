@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 
 namespace fa {
 
@@ -163,17 +164,18 @@ bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pa
     return false;
 }
 
-std::vector<std::pair<int, int>> sight_line(std::pair<int, int> from, std::pair<int, int> to, std::size_t maxCells) {
-    const bool flip = to < from;  // draw from the smaller endpoint so that a line and its reverse are the same cells
-    std::pair<int, int> a = flip ? to : from, b = flip ? from : to;
+namespace {
+
+// Walks the Bresenham line between `a` and `b` (a <= b) cell by cell, from a to b, calling visit(x, y) until it returns true.
+template <class Visit>
+void walk_line(std::pair<int, int> a, std::pair<int, int> b, Visit&& visit) {
     const i64 dx = std::llabs(i64(b.first) - a.first), dy = -std::llabs(i64(b.second) - a.second);
     const int sx = a.first < b.first ? 1 : -1, sy = a.second < b.second ? 1 : -1;
     i64 err = dx + dy;
-    std::vector<std::pair<int, int>> cells;
     int x = a.first, y = a.second;
     for (;;) {
-        cells.push_back({x, y});
-        if (x == b.first && y == b.second) break;
+        if (visit(x, y)) return;
+        if (x == b.first && y == b.second) return;
         const i64 e2 = 2 * err;
         if (e2 >= dy) {
             err += dy;
@@ -184,9 +186,66 @@ std::vector<std::pair<int, int>> sight_line(std::pair<int, int> from, std::pair<
             y += sy;
         }
     }
-    if (flip) std::reverse(cells.begin(), cells.end());
-    if (maxCells > 0 && cells.size() > maxCells) cells.resize(maxCells);
-    return cells;
+}
+
+}  // namespace
+
+SightLine sight_line_scan(std::pair<int, int> from, std::pair<int, int> to, std::size_t maxCells,
+                          const SightBlocks* blocks) {
+    SightLine out;
+    const bool flip = to < from;  // draw from the smaller endpoint so that a line and its reverse are the same cells
+    const std::pair<int, int> a = flip ? to : from, b = flip ? from : to;
+    const std::size_t cap = maxCells == 0 ? std::numeric_limits<std::size_t>::max() : maxCells;
+    if (!flip) {
+        // The walk starts at `from`: both the cells and the blocker are found in order, so the scan stops as soon as it has
+        // both (the blocker is searched only when `blocks` is given).
+        std::size_t index = 0;
+        bool needBlocker = blocks != nullptr;
+        walk_line(a, b, [&](int x, int y) {
+            if (out.cells.size() < cap)
+                out.cells.push_back({x, y});
+            else
+                out.truncated = true;
+            if (needBlocker && index > 0 && (*blocks)(x, y)) {
+                out.hasBlocker = true;
+                out.blocker = {x, y};
+                needBlocker = false;
+            }
+            ++index;
+            return out.truncated && !needBlocker;
+        });
+        return out;
+    }
+    // The walk ends at `from`: the cells wanted are the LAST ones walked (kept in a ring of `cap` cells) and the blocker is the
+    // last blocking cell walked before the end. Still one pass, with memory proportional to the cap, not to the line.
+    std::vector<std::pair<int, int>> ring;
+    std::size_t total = 0, head = 0;
+    std::pair<int, int> prev{0, 0};
+    bool havePrev = false;
+    walk_line(a, b, [&](int x, int y) {
+        if (havePrev && blocks && (*blocks)(prev.first, prev.second)) {
+            out.hasBlocker = true;
+            out.blocker = prev;
+        }
+        prev = {x, y};
+        havePrev = true;
+        if (ring.size() < cap) {
+            ring.push_back({x, y});
+        } else {
+            ring[head] = {x, y};
+            head = (head + 1) % cap;
+        }
+        ++total;
+        return false;
+    });
+    out.truncated = total > ring.size();
+    out.cells.reserve(ring.size());
+    for (std::size_t i = ring.size(); i-- > 0;) out.cells.push_back(ring[(head + i) % ring.size()]);
+    return out;
+}
+
+std::vector<std::pair<int, int>> sight_line(std::pair<int, int> from, std::pair<int, int> to, std::size_t maxCells) {
+    return sight_line_scan(from, to, maxCells, nullptr).cells;
 }
 
 }  // namespace fa

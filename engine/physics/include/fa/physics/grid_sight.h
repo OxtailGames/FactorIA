@@ -70,4 +70,17 @@ bool sight_los(int gridWidth, int gridHeight, const SightBlocks& blocks, std::pa
 // caller clips. Capped at `maxCells` (0 = no cap) cells: a longer line is cut short.
 std::vector<std::pair<int, int>> sight_line(std::pair<int, int> from, std::pair<int, int> to, std::size_t maxCells = 0);
 
+// A line cut to its first `maxCells` cells (from `from` on) and the first blocking cell on the WHOLE line after `from`.
+struct SightLine {
+    std::vector<std::pair<int, int>> cells;  // the same cells as sight_line(from, to, maxCells)
+    bool truncated = false;                  // the line has more cells than `cells`
+    bool hasBlocker = false;
+    std::pair<int, int> blocker{0, 0};  // the first cell after `from` for which `blocks` is true (when hasBlocker)
+};
+// One pass over the line, with memory proportional to `maxCells` (0 = no cap) and not to the line: a line that starts at the
+// smaller endpoint stops as soon as it has the cells and the blocker; the other direction walks the whole line once (the walk
+// is defined from the smaller endpoint) keeping only the last cells. `blocks` may be null (no blocker is looked for).
+SightLine sight_line_scan(std::pair<int, int> from, std::pair<int, int> to, std::size_t maxCells,
+                          const SightBlocks* blocks);
+
 }  // namespace fa

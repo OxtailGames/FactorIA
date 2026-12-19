@@ -40,7 +40,7 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - 9.6 Camera follow with level bounds [scripts]
 - 9.6.1 A strategy camera (drag, edges, wheel zoom to the cursor) [scripts]
 - 9.7 Sounds and music [scripts]
-- 9.8 Tilemap levels, objects and tile collision [tilemaps]
+- 9.8 Tilemap levels, objects and tile collision [tilemaps, tilemaps-generate]
 - 9.9 3D scene with a light and fog [recipes-world]
 - 9.10 Save data [recipes-world]
 - 9.11 Changing levels [recipes-world]
