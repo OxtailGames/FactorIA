@@ -43,8 +43,9 @@ void apply_schema_defaults(const Json& schema, Json& value);
 // same result as on the Json it was built from (same errors: message, pointer and hint), without walking the Json, resolving
 // a `$ref` or looking a keyword up on every call. It copies what it needs, so the Json may go away; it is immutable, cheap
 // to copy (a shared pointer) and safe to use from any number of threads. Build it where a schema lives long (a command's
-// inputSchema, compiled by CommandRegistry::add); for one validation of a schema that is parsed on the spot, the Json
-// overloads are cheaper. A `pattern` that is not a valid regex is reported by validate_json at the same point as ever.
+// inputSchema, compiled by CommandRegistry on the command's first call); for one validation of a schema that is parsed
+// on the spot, the Json overloads are cheaper. A `pattern` that is not a valid regex is reported by validate_json at the
+// same point as ever.
 class CompiledSchema {
 public:
     CompiledSchema() = default;  // accepts every value and has no defaults (what a null schema does)

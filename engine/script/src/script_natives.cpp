@@ -5726,6 +5726,10 @@ NATIVE(callCommand) {
     if (r.ok && name == "tilemap.generate_start" && r.result.is_object() && r.result.contains("job") &&
         r.result["job"].is_number_integer())
         I->wfcJobIds.push_back(r.result["job"].get<int>());  // this context owns the job: it is dropped with it
+    if (r.ok && name == "level.assemble_start" && r.result.is_object() && r.result.contains("job") &&
+        r.result["job"].is_number_integer())
+        I->assembleJobIds.push_back(
+            r.result["job"].get<int>());  // another id space than the wfc jobs, owned the same way
     JSValue o = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, o, "ok", JS_NewBool(ctx, r.ok));
     if (r.ok)
@@ -6420,7 +6424,7 @@ NATIVE(preloadStart) {
 }
 
 NATIVE(
-    generateActive) {  // (count): how many tilemap.generate generations the script side advances; 0 stops the per-frame generateTick
+    generateActive) {  // (count): how many tilemap.generate generations and level.assemble assemblies the script side advances; 0 stops the per-frame generateTick
     SETUP;
     I->generateJobs = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
     return JS_UNDEFINED;

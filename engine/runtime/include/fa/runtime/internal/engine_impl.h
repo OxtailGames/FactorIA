@@ -407,6 +407,10 @@ struct Engine::Impl {
     // pointers are really std::shared_ptr<GenRun>; the type stays private to wfc_commands.cpp. Dropped when the scene changes.
     std::map<int, std::shared_ptr<void>> wfcJobs;
     int nextWfcJob = 1;
+    // level.assemble_start jobs (assemble_commands.cpp), by id: really std::shared_ptr<AssembleJob>. A map of its own (the wfc helpers cast
+    // every value of wfcJobs to GenRun), dropped when the scene changes.
+    std::map<int, std::shared_ptr<void>> assembleJobs;
+    int nextAssembleJob = 1;
     std::vector<std::string> sceneIssues;  // every LoadMessage of the last scene load (errors + warnings)
     std::size_t sceneErrorCount = 0;
     std::vector<std::string> startupProblems;
@@ -516,7 +520,14 @@ void register_world_commands(
 void register_tilemap_rules_commands(
     Engine& engine,
     Engine::Impl& impl);  // tilemap_rules_commands.cpp: tilemap.apply_rules, tilemap.check_rules
-void register_wfc_commands(Engine& engine, Engine::Impl& impl);  // wfc_commands.cpp: tilemap.generate
+void register_wfc_commands(Engine& engine, Engine::Impl& impl);      // wfc_commands.cpp: tilemap.generate
+void register_rewrite_commands(Engine& engine, Engine::Impl& impl);  // rewrite_commands.cpp: tilemap.rewrite (M103.2b)
+void register_sight_commands(Engine& engine,
+                             Engine::Impl& impl);  // sight_commands.cpp: tilemap.fov, tilemap.line_of_sight (M103.4)
+void register_progression_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // progression_commands.cpp: level.generate_progression (M103.3b)
+void register_assemble_commands(Engine& engine, Engine::Impl& impl);  // assemble_commands.cpp: level.assemble (M103.5b)
 void register_play_session_commands(Engine& engine,
                                     Engine::Impl& impl);  // play_sessions.cpp: play.sessions, play.report
 void register_background_load_commands(

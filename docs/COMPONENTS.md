@@ -190,6 +190,31 @@ Shifts the drawing of this entity's world-space visuals (Sprite, Shape2D, Text, 
 | `repeatSize` | vec2 | `[0.0,0.0]` | Distance between repeated copies in world units [x, y]. 0 = the sprite's own width / height. Use a smaller value to overlap soft edges, a larger one for gaps. |
 | `offset` | vec2 | `[0.0,0.0]` | Runtime: the shift [x, y] for the first camera's real pose (written every frame, by the renderer or by the simulation when there is no renderer). With render interpolation a frame is drawn up to one fixed step away from it. Read-only. Runtime-only (not saved). |
 
+### Connector
+
+Since 0.71.0.
+
+An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening of another piece. Put it on a child entity of the piece prefab's root: the entity's Transform is the opening's position and its rotation turns `facing`. Two connectors join when their `type` is equal, their `size` is equal within a small tolerance and their world facings are opposite; the placer turns the new piece so its connector faces the open one. Works in 2D (x right, y up; `facing` uses x and y) and in 3D. A connector with a zero facing or a size that is not above 0 is reported and ignored.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `type` | string | `"door"` | The kind of opening, a free word ("door", "corridor", "gate"). Two connectors join only when their types are equal. |
+| `size` | float | `1.0` | Opening width in world units, above 0. Two connectors join only when their sizes are equal within a small tolerance, so a 2 m door never meets a 1 m corridor. |
+| `facing` | vec3 | `[1.0,0.0,0.0]` | The outward direction of the opening, in the entity's local space: [1, 0, 0] (default) is +X. 2D pieces use x and y (+Y is up); in 3D a piece's forward is -Z. The entity's rotation and its parents' turn it into the world facing. It must not be zero. |
+
+### LevelPiece
+
+Since 0.71.0.
+
+Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble rejects overlaps with. By default the box is measured from the sprites, shapes, tilemaps and meshes of the piece and its active children (piece_bounds, fa/scene/level_piece.h); a piece that mixes 2D visuals and meshes gets its z extent from the meshes only. Set autoBounds to false to give the box by hand, for doors that stick out or open sides that should not count.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `boundsMin` | vec3 | `[0.0,0.0,0.0]` | Local corner [x, y, z] of the box with the smallest coordinates, in the root's space (scaled and turned with the root). Used only when autoBounds is false. |
+| `boundsMax` | vec3 | `[0.0,0.0,0.0]` | Local corner [x, y, z] of the box with the largest coordinates. Used only when autoBounds is false. 2D pieces use x and y. |
+| `autoBounds` | bool | `true` | true (default): the box is measured from the piece's visuals and meshes. false: it is boundsMin and boundsMax. |
+| `tags` | json | `[]` | An array of strings, free labels of the piece ("start", "boss", "dead-end"). Entries that are not strings are ignored. |
+
 ## Core
 
 ### Interpolation
@@ -2532,6 +2557,20 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `retro3dFilter` | enum: linear \| nearest | `"linear"` | Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear (default) = smooth, nearest = hard pixels. (since 0.46.0) |
 | `retro3dColorDepth` | int | `0` | Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8. Range 0..8. (since 0.46.0) |
 | `retro3dColorDither` | bool | `false` | Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0. (since 0.46.0) |
+
+## 2D
+
+### TileMemory
+
+Since 0.71.0.
+
+The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `width` | int | `0` | Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's width the memory is stale: it reads as nothing explored. Range 0..65536. |
+| `height` | int | `0` | Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's height the memory is stale: it reads as nothing explored. Range 0..65536. |
+| `runs` | arrayI32 | `[]` | The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand. |
 
 
 # Commands reference
@@ -8684,6 +8723,162 @@ The undo that kit.compose returns. One picture: writes `png` (base64 of the old 
 | `png` | any | no | Base64 of the picture to put back; null deletes the file. |
 | `entry` | any | no | The assets.json entry to put back; null removes it. |
 
+## scene
+
+### `level.assemble` (modifies state)
+
+Since 0.71.0.
+
+Build a level from your own room, corridor and junction prefabs that join where their Connectors meet.
+
+Capabilities: read, state
+
+Grows a level from a start piece by joining prefab Connectors (type, size, facing), rejects overlaps with each LevelPiece box, optionally closes loops, caps open ends and places keys, locks and abilities, then creates the pieces in the scene. dryRun only returns the level. level.assemble_start does the same a little per frame.
+
+Measures each prefab once (a scratch copy at position 0 and rotation 0, scale kept), grows the level from the start piece by joining Connectors, and creates one instance per piece with its Transform position and rotation replaced by the placement. Nothing is left behind on an error: a prefab that does not load, has no Connector or cannot be measured names itself and creates nothing. Returns {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces:[{index, kind, entity, position, rotation, bounds, parent, cap}], connections:[{a:{piece,connector}, b, loop, position, facing, size, lock?}], open, items:[{piece, kind, key|ability, consumable}], mainPath, proof:{solvable, criticalPath, backtracking, optionalRooms, unreachable, traps, problems}, stats, warnings?}. position is the root's place; rotation is the Transform field (2d [0,0,z], 3d [0,y,0] in degrees); bounds is the piece's world box. A connection with `lock` is a door the game has to put (lock: {kind:"key", key, consumable}, {kind:"ability", ability} or {kind:"movement", needJumpHeight, needGap}); items say which piece holds the key or ability. The engine creates no door or key entity: the game does, from these. With keys or abilities in `gates` the level is proved solvable and trap free. Example: level.assemble {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true},{"prefab":"prefabs/hall.prefab.json","passage":true,"weight":3}],"count":{"min":6,"max":10},"seed":7}. A script calls it through the API; the level does not depend on the machine, only on the arguments and the seed.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `pieces` | array | yes | The kinds of piece the level is built from, one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). The prefab's own root position and rotation are replaced by the placement; its scale is kept and counted. |
+| `count` | any | no | How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256. |
+| `dimensions` | string ["2d","3d","auto"] | no | 2d turns pieces about Z (x right, y up; the result's rotation is [0,0,degrees]); 3d about Y (forward is -Z; rotation is [0,degrees,0]). auto: 3d when any piece has a 3D box. Default "auto". |
+| `rotations` | array | no | The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]. Use [0, 180] to keep pieces upright. |
+| `anyAngle` | boolean | no | Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Angles are rounded to a hundredth of a degree. Default false. |
+| `overlapMargin` | number | no | Two pieces may overlap by up to this much on every axis (world units, -1000..1000). Negative keeps a gap between them. Default 0.01. |
+| `match` | object | no | When two connectors join: the same type (or a compatible pair), equal size within a tolerance and facing each other. |
+| `loops` | object | no | Rings: two open connectors of two placed pieces that coincide and match can be joined. |
+| `capOpen` | boolean | no | Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false. |
+| `capTag` | string | no | The LevelPiece tag that marks a cap piece. Default "cap". |
+| `maxOpenConnectors` | integer | no | -1 = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried. Default -1. |
+| `maxAttempts` | integer | no | Levels tried (each with the next derived seed) before giving up with the reason. Default 16. |
+| `maxWork` | integer | no | A safety net on the candidates tested over all attempts. The default is far above normal use; it never depends on the speed of the machine. Default 4000000. |
+| `gates` | object | no | Put locks, keys and abilities on the level and prove it can be finished: keys + abilities > 0. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. |
+| `seed` | integer | no | Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Default 0. |
+| `parent` | string | no | Id of an entity to put the pieces under (their positions are then relative to it). Default: the scene root. |
+| `dryRun` | boolean | no | Compute and return the level but create no entity. Default false. |
+
+### `level.assemble_cancel` (modifies state)
+
+Since 0.71.0.
+
+Drop an assembly started with level.assemble_start.
+
+Capabilities: read, state
+
+Idempotent: an unknown job (finished, failed, already cancelled, or dropped by a scene load) answers {cancelled:false}. Nothing was created by a job that is cancelled. Example: level.assemble_cancel {"job":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `job` | integer | yes | The job level.assemble_start returned. |
+
+### `level.assemble_start` (modifies state)
+
+Since 0.71.0.
+
+Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step.
+
+Capabilities: read, state
+
+Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point: a prefab edited while the job is open is not measured again, the last step instantiates the file as it is then. Returns {job, kinds (the number of piece kinds), dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: level.assemble(options) in the script API starts a job and advances it every frame.
+
+Any `work` or `budgetMs` of the steps gives the same level and the same stats.work. Example: level.assemble_start {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true}],"count":{"max":8}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `pieces` | array | yes | The kinds of piece the level is built from, one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). The prefab's own root position and rotation are replaced by the placement; its scale is kept and counted. |
+| `count` | any | no | How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256. |
+| `dimensions` | string ["2d","3d","auto"] | no | 2d turns pieces about Z (x right, y up; the result's rotation is [0,0,degrees]); 3d about Y (forward is -Z; rotation is [0,degrees,0]). auto: 3d when any piece has a 3D box. Default "auto". |
+| `rotations` | array | no | The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]. Use [0, 180] to keep pieces upright. |
+| `anyAngle` | boolean | no | Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Angles are rounded to a hundredth of a degree. Default false. |
+| `overlapMargin` | number | no | Two pieces may overlap by up to this much on every axis (world units, -1000..1000). Negative keeps a gap between them. Default 0.01. |
+| `match` | object | no | When two connectors join: the same type (or a compatible pair), equal size within a tolerance and facing each other. |
+| `loops` | object | no | Rings: two open connectors of two placed pieces that coincide and match can be joined. |
+| `capOpen` | boolean | no | Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false. |
+| `capTag` | string | no | The LevelPiece tag that marks a cap piece. Default "cap". |
+| `maxOpenConnectors` | integer | no | -1 = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried. Default -1. |
+| `maxAttempts` | integer | no | Levels tried (each with the next derived seed) before giving up with the reason. Default 16. |
+| `maxWork` | integer | no | A safety net on the candidates tested over all attempts. The default is far above normal use; it never depends on the speed of the machine. Default 4000000. |
+| `gates` | object | no | Put locks, keys and abilities on the level and prove it can be finished: keys + abilities > 0. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. |
+| `seed` | integer | no | Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Default 0. |
+| `parent` | string | no | Id of an entity to put the pieces under (their positions are then relative to it). Default: the scene root. |
+| `dryRun` | boolean | no | Compute and return the level but create no entity. Default false. |
+
+### `level.assemble_step` (modifies state)
+
+Since 0.71.0.
+
+Advance an assembly started with level.assemble_start by a bounded amount of work.
+
+Capabilities: read, state
+
+Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, instead (never both), `budgetMs`: steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
+
+Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone) end the job and create nothing. A job whose scene was unloaded no longer exists. Example: level.assemble_step {"job":1,"work":50000}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `job` | integer | yes | The job level.assemble_start returned. |
+| `work` | integer | no | Units of work to do in this call (stats.work counts the same units; default 200000). Not together with `budgetMs`. |
+| `budgetMs` | number | no | Instead of `work` (giving both is an error): step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+| `preview` | boolean | no | A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces. Default false. |
+
+### `level.check_progression`
+
+Since 0.71.0.
+
+Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks.
+
+Capabilities: read
+
+Reads a Tilemap (tiles that block movement + the progress marks in its `logic` layer: start, goal, keys, doors, abilities) back into rooms, doors and items and PROVES it the way level.generate_progression proves its own levels: an exhaustive search over where the player is, what it holds and which consumable keys it spent. Use it on a level you drew by hand, or edited after generating it. Reads only: nothing is changed. Example: level.check_progression {"scene":"scenes/level1.scene.json","entity":"level"}
+
+Returns {source, entity, width, height, solvable (some route reaches the goal), trapFree (the search ended and found no point of no return: a softlock, a consumable key spent on the wrong door), marks (as applied), start {room, cell [column,row], value}, goal, rooms [{id, x, y, w, h, cells, firstCell, tag?}], edges [{id, from, to, value, lock {key}|{ability}, tag, cellCount, cells}] (one per door or gate between two rooms), items [{id, kind key|ability, key|ability, consumable?, room, cell, value}], problems [{kind, severity, message, hint, cells, cellCount, room?, edge?}], proof (the same object level.generate_progression returns: solvable, exhaustive, route, criticalPath, pickups, backtracking, optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems, statesExplored), unneededItems [{item, cell, message, hint}], notes}. `problems` has the proof's (severity error: blocked_door, trap, unreachable_room, not_proven) and the ones found reading the tiles (severity warning: gate_one_side, gate_no_side, gate_many_sides, unknown_mark, goal_not_behind_a_gate: the start and goal are in one area), each with the cells it is about. HOW THE TILES ARE READ. The walkable cells (not a blocking tile, not a door or gate mark) that touch each other are one room; a run of touching cells with the same door mark is one door, an edge between the two rooms next to it, locked with that key (marks.locks) or ability (marks.abilityGates). Rooms joined by walkable cells that no door crosses are ONE room: a lock in a corridor wider than its mark can be walked around, so it is reported (gate_one_side) and its key shows in unneededItems. Mark every cell across the width of a corridor. Items lie in the room of their cell; the start and goal marks need one room each. A walled-off area with no mark and no door is left out (a note says so). WHAT IT CANNOT SEE. Ledge heights and gap widths are not in the tiles, so an ability gate is passable as soon as the ability is held, whatever it does (give the ability opensLocks or not: both open its gate here); one-way drops are not marked, every passage is two-way; a door on a solid tile is still a door. The numbers of `movement` therefore change nothing in the proof of a tile level, and are accepted so the same arguments as level.generate_progression work. A mark value no role uses is ignored and listed as unknown_mark (a Tilemap.rules layer may use it). Cells are [column, row] from the top-left. Errors name the argument with its JSON pointer; a level that cannot be read (no start, no goal, a mark on a wall, more than 256 rooms, 64 items or 1024 doors) is `invalid_level` and says which cells and what to change. The search stops after maxStates states (a work count, never a clock): exhaustive false and trapFree false then say the level was not proven. Docs: docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Keys, locks and abilities".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | no | Project scene file with the level, e.g. "scenes/level1.scene.json". Default: the open world. Path the command reads. |
+| `entity` | string | no | The Tilemap: an entity id or name. Default: the only entity with a Tilemap (an error lists them when there are several). |
+| `marks` | object | no | The logic values of the marks, as in level.generate_progression: {start, goal, keys:{"1":101}, locks:{"1":201}, abilityItems:{"dash":300}, abilityGates:{"dash":400}}, each 1..65535 and all different. Left out: start 1, goal 2, key k 100 + k, its door 200 + k, the ability at index i of `abilities` 300 + i, its gate 400 + i. |
+| `keys` | integer | no | How many key ids the level has: only their default values (100 + k, 200 + k) are reserved. Lower it when your start or goal value equals the default of a key you do not use. Default 32. |
+| `abilities` | array | no | The abilities of the level, as in level.generate_progression: [{name, addAirJumps?, dashDistance?, jumpSpeed?, opensLocks?}]. An ability whose gate is marked opens it once held. marks.abilityItems / abilityGates use the names. |
+| `movement` | object | no | The game's player numbers, as in level.generate_progression: {tileSize, gravity, runSpeed, jumpSpeed, airJumps, dashDistance}. Read from tiles, a level has no ledge or gap to measure: they are checked for range and do not change the proof. |
+| `consumableKeys` | boolean | no | true: a key opens one door and is used up (the proof then also finds a key spent on the wrong door). Default false. |
+| `blocking` | array | no | Tile indices that block movement (-1 = an empty cell). Default: the Tilemap's solidTiles. |
+| `maxStates` | integer | no | The proof stops after this many states (a work count: the result never depends on the machine). Default 200000. |
+
+### `level.generate_progression` (modifies state)
+
+Since 0.71.0.
+
+Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks.
+
+Capabilities: read, state
+
+Makes a rooms layout, puts the start and goal far apart, locks doors of the main path with keys and abilities (a movement ability gates a ledge or gap only its reach covers; opensLocks abilities gate a lock), puts each item in a room the player reaches before the door it opens, PROVES the level (an exhaustive search over where the player is, what it holds and which consumable keys it spent: solvable, no softlock, no door left that cannot open) and tries the next derived seed until it is. Writes the tiles and the marks (start, goal, keys, locks, abilities as integers in the Tilemap `logic` layer) into `into`, or returns glyph rows. Synchronous: no _start/_step, it is bounded by maxAttempts and maxStates. Scripts call it with fa.call. Same seed, same level. Example: level.generate_progression {"seed":7,"keys":2,"abilities":[{"name":"doubleJump","addAirJumps":1}],"legend":{"wall":0,"floor":1}}
+
+Returns {width, height, seed, attempt (layouts tried, the accepted one included), attemptSeed (a string), legend, rows? and markRows? (see `rows`), into?, marks (the logic value of every role, as applied), start {room, cell [x,y], value}, goal, mainPath (room ids), rooms [{id, x, y, w, h, tag?, junction?}] (a junction is the crossing of corridors, never a place), edges [{id, from, to, lock? {key}|{ability}, needJumpHeight?, needGap?, oneWay?, tag?, cells [[x,y]...]}] (cells: the corridor cells that cut the edge), items [{id, kind key|ability, key|ability, consumable?, room, cell, value}], locks [{order (0 = nearest the start), edge, item, key|ability, lock key|ability|ledge|gap, needJumpHeight?, needGap?, cell, cells?, value}] (one per gate: the cell is a door cell of the edge, or a corridor cell when the layout has no doors; cells lists them all when the passage needs a run of cells across it to be closed, e.g. two corridors side by side, and every one carries the value), proof {solvable, exhaustive, statesExplored, route, criticalPath (rooms the player must cross, side rooms for keys included), pickups [{item, room, step}], backtracking, optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems [{kind, room, edge, message, hint}]}, warnings}. Cells are [column, row] from the top-left. Items lie on Floor cells inside their room, never on a doorway; start, goal, items and locks are all different cells. Errors name the argument with its JSON pointer (rooms.min above rooms.max, an unknown ability in marks, two marks with one value). A level that cannot be made (too few rooms, too many gates for the doors the layouts have, a proof that never passes) is `generation_failed` and says what to change. `seed` defaults to 0.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rooms` | object | no | How many rooms the level has: {min, max}. The layout of each attempt must have between min and max rooms or the next derived seed is tried. |
+| `width` | integer | no | Width of the level in cells. Default 48. Default 48. |
+| `height` | integer | no | Height of the level in cells. Default 32. Default 32. |
+| `layout` | object | no | The rooms layout, as the `rooms` option of tilemap.generate method rooms: minRoomSize (2..64, default 6), maxRoomSize (minRoomSize..128, default 12), padding (1..8, default 1), corridorWidth (1..3, default 1: a lock marks as many cells across the corridor as close it), loops (0..1, default 0: above 0 adds corridors that go around a door, so fewer doors can be locked) and doors (default false: true makes the corridor cell where a corridor enters a room a door cell, and a lock goes there when the edge has one). |
+| `keys` | integer | no | Doors locked by a key; key ids are 1..keys. Each key lies in a room the player reaches before its door. keys + abilities is at most 32. Default 2. |
+| `consumableKeys` | boolean | no | true: a key opens one door and is used up (the proof then also rejects levels where a key can be spent on the wrong door). Default false. |
+| `movement` | object | no | The numbers of the game's player, in the units of the game (the engine has no jump component: they are the ones your scripts use). Highest ledge = jumpSpeed^2 / (2 gravity) x (airJumps + 1) cells; widest gap = runSpeed x air time + dashDistance. |
+| `abilities` | array | no | Abilities the player finds, each gating one door of the main path: a movement ability (addAirJumps, dashDistance, jumpSpeed) gates a ledge or gap only its reach covers, an ability with opensLocks gates a lock named after it (bombs, a key card). Each needs a name and must change the reach (or have opensLocks). |
+| `sideBranchChance` | number | no | Chance that an item is put in a room off the main path (an optional area: the player backtracks). 0: always on the way. Default 0.6. |
+| `maxAttempts` | integer | no | Layouts tried (each with the next derived seed) until one fits the room count, can be locked, and is proved solvable and trap free. Default 32. |
+| `maxStates` | integer | no | The proof of each level stops after this many states (a work count: the result never depends on the machine). A level it cannot finish is not accepted. Default 200000. |
+| `seed` | integer | no | Picks the level (the default is 0, as in tilemap.generate: pass your game's seed). The same arguments and seed give the same level on every machine. Default 0. |
+| `legend` | object | no | Which tile each kind of cell becomes, as in the classic methods of tilemap.generate: {wall, floor, corridor?, door?} with a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor. Default {"wall":0,"floor":1}. |
+| `marks` | object | no | The Tilemap `logic` values that mark the start, goal, keys, locks and abilities (with `into`; always listed in the result). {start, goal, keys:{"1":101}, locks:{"1":201}, abilityItems:{"dash":300}, abilityGates:{"dash":400}}, each value 1..65535 and all different; what is left out keeps its default: start 1, goal 2, key k 100+k, its door 200+k, the ability at index i of `abilities` 300+i, its gate 400+i. |
+| `into` | string | no | The id of an entity with a Tilemap: the tiles are written into it (its tileset, tileSize and solidTiles are kept, its size becomes the level's) and the marks into its `logic` layer, which starts empty. Without it the rows come back. |
+| `rows` | boolean | no | Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id (keys 27..32: 1-6), A-Z its door (27..32: ! @ $ % ^ &), + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it. |
+
+## assets
+
 ### `lightmap.bake` (modifies state)
 
 Since 0.33.0.
@@ -10931,8 +11126,8 @@ Capabilities: read
 
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
@@ -13644,6 +13839,29 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 | `rect` | object | no | The rectangle to fill, clipped to the map. |
 | `flood` | object | no | Flood fill from this cell. |
 
+### `tilemap.fov` (modifies state)
+
+Since 0.71.0.
+
+Field of view on a Tilemap: which cells a viewer sees, with walls that block, and optional fog-of-war memory.
+
+Capabilities: read, state
+
+Symmetric shadowcasting from the cell `from`, up to `radius` cells (measured by `metric`), walls = `blocking` (default the Tilemap's solidTiles). With `memory` (an entity with TileMemory) the cells in sight are also marked explored. Example: {"tilemap":"ground","from":[12,7],"radius":8,"memory":"player"}. Returns {from, radius, metric, window:{col,row,width,height}, count, rows, memory?}.
+
+Read-only unless `memory` is given. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `window` is the box of cells that was looked at (the radius clipped to the map); `rows` is that box as strings ('#' in sight), left out with `rowsOmitted: true` when it is over 16384 cells (use `cells` or a smaller radius); `count` is the number of cells in sight, also when `rows` is left out; `cells` (when asked) lists them, at most 4096. With `memory`: `memory: {entity, newlyExplored, explored, total, reset}`, where `reset` is true when the memory belonged to another map size and started over. Writing the memory decodes and encodes the whole map (width * height cells), so on a big map call it once per move, not per frame.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. It must be inside the map. |
+| `radius` | integer | no | How far the viewer sees, in cells, measured by `metric` (0 = only its own cell). Default: no limit (the whole map). |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance: euclidean = a disc (dx*dx + dy*dy <= radius*radius), chebyshev = a square, manhattan = a diamond. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
+| `memory` | string | no | Id or name of an entity with a TileMemory component: the cells in sight are marked as explored there (the memory starts over when the map's size changed). Without it nothing is written. |
+| `cells` | boolean | no | Also list the cells in sight as [[col,row],...] in row-major order (at most 4096; `cellsTruncated` says when more were left out). Default false. |
+| `rows` | boolean | no | Return the window of cells as `rows`: one string per row, '#' = in sight, '.' = not. Left out automatically (rowsOmitted) when the window is over 16384 cells. Default true. |
+
 ### `tilemap.from_map` (modifies state)
 
 Since 0.68.0.
@@ -13679,21 +13897,27 @@ Capabilities: read, state
 
 Learns from a small example level and makes a new, bigger one that looks like it, the same on every machine for the same arguments. `sample` is the example: the id of an entity with a Tilemap, ASCII rows (an array of strings, or a string with line breaks) with a `legend` in the format of scene.place_ascii (glyph -> tile index or {tile?, prefab?...}; '.' and ' ' are empty), an object {rows, legend?, legendFrom?}, or the path of a JSON file holding one. `size` is the output in cells ([width, height], {width, height} or one number). MODELS: `overlapping` (default) learns every n x n window of the sample (n 2..5, default 3) and fills the output cell by cell, always the one with the fewest options left, so every n x n window of the result also exists in the sample (with `symmetry` also in its rotations and mirrors); a bigger n copies larger pieces, a smaller n mixes more freely. Example: tilemap.generate {"sample":["........","..##....","..##..#.","......#.","..#.....","........"],"legend":{"#":0},"size":[32,20],"seed":7,"n":3,"symmetry":8,"constraints":{"border":{"tile":"#"},"fixed":[{"at":[1,1],"tile":"."}]},"reachability":{"from":[1,1],"allConnected":true,"solidTiles":[0]}}
 
-`tiled` ignores n and symmetry (they are not even checked) and reads which tiles may touch from the autotile rules (Tilemap.terrains, tilemap.set_terrains, image.tileset.build) of the sample's Tilemap, of `into`, or from `terrains`; the sample only sets how often each tile is picked, and blob47 corners are fixed afterwards like tilemap.retile. Without rules it fails and says how to add them. `symmetry` 1 (default) uses the sample as drawn, 2 adds its mirror image, 4 its three turns, 8 turns and mirrors (use it for floors and walls, not for tiles that point somewhere). `periodic` true makes the output wrap around its edges (a tileable level) and, unless `periodicInput` says otherwise, also lets the sample wrap. `seed` (default 0) picks the level: same sample, seed and arguments, same level, on every platform. A dead end (a cell with no pattern left) restarts with the next derived seed, up to `maxAttempts` (default 10, 50 with `constraints` or `reachability`); when all fail the error says where, and what to try (a bigger or more varied sample, a smaller n, symmetry, periodic). Output: with `into` (the id of an entity with a Tilemap) the grid is written there (tileset, tileSize and solidTiles stay) in the RUNNING world; without it the grid comes back as `rows` + `legend`, ready for scene.place_ascii, and with `rows` true it comes back as well when `into` is given. Glyphs of an ASCII sample that spawn prefabs come back as the same glyph in `rows`; `into` writes only their tiles, so build objects with scene.place_ascii. A Tilemap sample is printed with generated glyphs ('.' = empty). CONSTRAINTS (`constraints`, checked before generating; each problem names its JSON pointer): `fixed` [{at:[x,y] | rect:[x,y,w,h], tile}] pins cells (an entrance, an exit), `border` {tile, thickness?} walls in the edge, `forbidden` [tile] never appear, `required` [tile] appear at least once, `counts` [{tile, min?, max?}], `place` [{tile, count?, where?, from?, on?}]. A `tile` is a glyph of an ASCII sample, a tile number (-1 = empty) or, for the tiled model, a terrain name; a list of them means any of them. A tile the sample never shows cannot be fixed, counted or forbidden. A missing minimum is repaired on the next attempt by pinning cells (positions drawn from the seed; `constraints.repair` false turns that off). A MAXIMUM STEERS THE SOLVER: once that many cells are decided to hold the tile, it is taken out of every cell still open, so a tile the sample draws once (an entrance '@', an exit '>') does not turn up two to four times and refuse attempt after attempt; a grid that is over a maximum anyway is refused and restarted, and so is any other miss. PLACE puts markers in the FINISHED level: {tile:'>', where:'farthest', from:'@', on:['.']} writes the exit on the floor cell with the longest WALKING distance from the entrance (`where`: farthest, nearest or random; `count` cells; the walk is the one `reachability` describes, so farthest / nearest need it). Entries run in order, so "entrance anywhere, exit farthest from it" is two entries (the second names the first's tile in `from`). The tile may be a legend glyph the sample rows never draw (then the solver never produces it and only `place` can: the usual way to get exactly one entrance and one exit); `on` says which tiles a marker may replace (left out: any walkable cell, never a fixed cell or an earlier marker). Every choice (random cells, ties) comes from the level's seed. An entry that finds too few cells refuses the attempt and the next seed is tried; the result's constraints.placed lists the cells (and distances). The counts and the reachability check judge the grid AFTER it is placed, so a marker that blocks the way is caught. (Not the script API's top-level `place`, which places the objects of the sample.) REACHABILITY (`reachability`): {from:[x,y], to:[x,y] | [[x,y]...], toTiles:[tile] (every cell holding one is a goal), allConnected:true (all walkable cells form one area), solidTiles:[tile numbers that block] (default: those of `into` or of the sample), costs:{tile: cost|null}, diagonals}. It uses the rules of nav.find_tile_path, on the finished level (`solidTiles` and `costs` are the final tile numbers, after the tiled model's blob47 corners are fixed; `counts` and `toTiles` look at the cells as the generator decided them, before that re-tiling); a grid that fails restarts with the next derived seed, so the level you get is playable. The report lists walkable cells, the cells and areas that were cut off (a few rects) and the path length to each goal. Everything derives from `seed`, never the clock. LIMITS: `maxWork` (default 600000000 units of work over all attempts, counted the same on every machine: it is what decides whether a level is too big) and `maxSeconds` (default 1800, a pure safety net far above the work cap: CPU seconds of the whole process counting every thread; on the web build wall-clock seconds) stop a level that cannot be solved with a teaching error. Returns {model, width, height, seed, rows?, legend, counts: {glyph: cells}, into?, warnings?, sample: {source, width, height}, constraints?: {fixedCells, forbiddenTiles, counts: [{tile, found, min?, max?}], pinnedCells, placed?: [{tile, where, count, at:[[x,y]...], distances?, from?}]}, reachability?, stats: {attempts, contradictions, rejected, cutOff (of the rejected, those refused for areas cut off by allConnected), patterns, cells, observations, propagations, work, pinned, ms, memoryBytes, peakBytes}}. The level and the counters (attempts, work...) are the same on every machine; stats.ms (the time it took), memoryBytes and peakBytes (bytes: they depend on the compiler and standard library) are not part of the determinism promise. Limits: output sides up to 2048, sample up to 262144 cells, 20000 patterns, about 256 MB of solver memory (checked first, before anything is built for the constraints; the error says what to shrink), 65536 fixed cells. An argument name that is not listed is refused with the valid ones (`place` belongs to the script API's tilemap.generate, which places the objects of the sample; with this command call scene.place_ascii on the returned rows and legend).
+`tiled` ignores n and symmetry (they are not even checked) and reads which tiles may touch from the autotile rules (Tilemap.terrains, tilemap.set_terrains, image.tileset.build) of the sample's Tilemap, of `into`, or from `terrains`; the sample only sets how often each tile is picked, and blob47 corners are fixed afterwards like tilemap.retile. Without rules it fails and says how to add them. `symmetry` 1 (default) uses the sample as drawn, 2 adds its mirror image, 4 its three turns, 8 turns and mirrors (use it for floors and walls, not for tiles that point somewhere). `periodic` true makes the output wrap around its edges (a tileable level) and, unless `periodicInput` says otherwise, also lets the sample wrap. `seed` (default 0) picks the level: same sample, seed and arguments, same level, on every platform. A dead end (a cell with no pattern left) restarts with the next derived seed, up to `maxAttempts` (default 10, 50 with `constraints` or `reachability`); when all fail the error says where, and what to try (a bigger or more varied sample, a smaller n, symmetry, periodic). Output: with `into` (the id of an entity with a Tilemap) the grid is written there (tileset, tileSize and solidTiles stay) in the RUNNING world; without it the grid comes back as `rows` + `legend`, ready for scene.place_ascii, and with `rows` true it comes back as well when `into` is given. Glyphs of an ASCII sample that spawn prefabs come back as the same glyph in `rows`; `into` writes only their tiles, so build objects with scene.place_ascii. A Tilemap sample is printed with generated glyphs ('.' = empty). CONSTRAINTS (`constraints`, checked before generating; each problem names its JSON pointer): `fixed` [{at:[x,y] | rect:[x,y,w,h], tile}] pins cells (an entrance, an exit), `border` {tile, thickness?} walls in the edge, `forbidden` [tile] never appear, `required` [tile] appear at least once, `counts` [{tile, min?, max?}], `place` [{tile, count?, where?, from?, on?}]. A `tile` is a glyph of an ASCII sample, a tile number (-1 = empty) or, for the tiled model, a terrain name; a list of them means any of them. A tile the sample never shows cannot be fixed, counted or forbidden. A missing minimum is repaired on the next attempt by pinning cells (positions drawn from the seed; `constraints.repair` false turns that off). A MAXIMUM STEERS THE SOLVER: once that many cells are decided to hold the tile, it is taken out of every cell still open, so a tile the sample draws once (an entrance '@', an exit '>') does not turn up two to four times and refuse attempt after attempt; a grid that is over a maximum anyway is refused and restarted, and so is any other miss. PLACE puts markers in the FINISHED level: {tile:'>', where:'farthest', from:'@', on:['.']} writes the exit on the floor cell with the longest WALKING distance from the entrance (`where`: farthest, nearest or random; `count` cells; the walk is the one `reachability` describes, so farthest / nearest need it). Entries run in order, so "entrance anywhere, exit farthest from it" is two entries (the second names the first's tile in `from`). The tile may be a legend glyph the sample rows never draw (then the solver never produces it and only `place` can: the usual way to get exactly one entrance and one exit); `on` says which tiles a marker may replace (left out: any walkable cell, never a fixed cell or an earlier marker). Every choice (random cells, ties) comes from the level's seed. An entry that finds too few cells refuses the attempt and the next seed is tried; the result's constraints.placed lists the cells (and distances). The counts and the reachability check judge the grid AFTER it is placed, so a marker that blocks the way is caught. (Not the script API's top-level `place`, which places the objects of the sample.) REACHABILITY (`reachability`): {from:[x,y], to:[x,y] | [[x,y]...], toTiles:[tile] (every cell holding one is a goal), allConnected:true (all walkable cells form one area), solidTiles:[tile numbers that block] (default: those of `into` or of the sample), costs:{tile: cost|null}, diagonals}. It uses the rules of nav.find_tile_path, on the finished level (`solidTiles` and `costs` are the final tile numbers, after the tiled model's blob47 corners are fixed; `counts` and `toTiles` look at the cells as the generator decided them, before that re-tiling); a grid that fails restarts with the next derived seed, so the level you get is playable. The report lists walkable cells, the cells and areas that were cut off (a few rects) and the path length to each goal. Everything derives from `seed`, never the clock. LIMITS: `maxWork` (default 600000000 units of work over all attempts, counted the same on every machine: it is what decides whether a level is too big) and `maxSeconds` (default 1800, a pure safety net far above the work cap: CPU seconds of the whole process counting every thread; on the web build wall-clock seconds) stop a level that cannot be solved with a teaching error. Returns {model, width, height, seed, rows?, legend, counts: {glyph: cells}, into?, warnings?, sample: {source, width, height}, constraints?: {fixedCells, forbiddenTiles, counts: [{tile, found, min?, max?}], pinnedCells, placed?: [{tile, where, count, at:[[x,y]...], distances?, from?}]}, reachability?, stats: {attempts, contradictions, rejected, cutOff (of the rejected, those refused for areas cut off by allConnected), patterns, cells, observations, propagations, work, pinned, ms, memoryBytes, peakBytes}}. The level and the counters (attempts, work...) are the same on every machine; stats.ms (the time it took), memoryBytes and peakBytes (bytes: they depend on the compiler and standard library) are not part of the determinism promise. Limits: output sides up to 2048, sample up to 262144 cells, 20000 patterns, about 256 MB of solver memory (checked first, before anything is built for the constraints; the error says what to shrink), 65536 fixed cells. An argument name that is not listed is refused with the valid ones (`place` belongs to the script API's tilemap.generate, which places the objects of the sample; with this command call scene.place_ascii on the returned rows and legend). CLASSIC METHODS: `method` "rooms", "caves", "walk" or "maze" (default "wfc", all of the above) makes the level with a classic generator instead of a sample: no `sample`, `model`, `n`, `symmetry`, `periodic` or `terrains` (refused with the pointer unless equal to their default), but a `legend` {wall, floor, corridor?, door?} that says which tile each kind of cell becomes (a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor). The options of the method are in the object named like it (`rooms`: minRoomSize, maxRoomSize, padding, corridorWidth, loops, doors; `caves`: fill, steps, birth, survive, minRegion, connect; `walk`: walkers, coverage, turnChance, maxSteps, roomChance, roomMin, roomMax; `maze`: algorithm, corridorWidth, wallWidth, braid; defaults and ranges in the schema, a wrong one is refused with its JSON pointer). Size 5..2048 per side, but memory limits it first (about 1600 x 1600 without checks, less with `reachability` or `constraints.place`). The same seed gives the same level on every machine; each attempt uses a seed derived from `seed` and its number. `constraints` and `reachability` are the ones above, judged on the finished level: a level that breaks one is refused and the next derived seed is tried, up to `maxAttempts` (10, or 50 with either), and the final error says why the last level was refused (`constraints.fixed` and `border` are checked, not pinned: the outer ring of every classic level is wall; rooms, caves and walk keep no particular floor cell, so a fixed `from` of `reachability` that lands on a wall refuses every attempt: use maze, whose cell (1, 1) is floor, or `constraints.place`). Besides everything above the result has method (instead of model), options (as applied), attempt (1-based: the attempt that made the level), rooms [{id, x, y, w, h, cells}], doors [{x, y, roomA, roomB}], links [{roomA, roomB, loop}] and deadEnds [{x, y}], in the cell coordinates of the level (column x, row y from the top-left: use tilemap.cell_to_world for world positions), and stats {attempts, rejected, cells, work, memoryBytes}. Example: tilemap.generate {"method":"rooms","size":[48,32],"seed":5,"legend":{"wall":0,"floor":1,"door":2},"rooms":{"doors":true,"loops":0.3}}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `sample` | any | no | The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies. |
-| `legend` | object | no | Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here. |
+| `sample` | any | no | The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies. With a classic `method` it is optional and must be ASCII rows: only its glyphs are used (a kind in `legend` or a `constraints` tile may name one). |
+| `legend` | object | no | Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here. With a classic `method` it also holds the four kinds of cell: wall (required), floor (required), corridor and door (default floor), each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; the other keys are glyphs `constraints` may name (a marker '@' for `place`). |
 | `legendFrom` | string | no | Project-relative JSON file with a shared legend (see scene.place_ascii), merged under `legend`. |
-| `size` | any | yes | Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping). |
+| `size` | any | yes | Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping; 5..2048 for a classic method, at most 4194304 cells, in practice about 1600 x 1600 before the memory limit). |
 | `seed` | integer | no | Picks the level. The same sample, seed and arguments always give the same level. Each restart after a dead end uses the next derived seed. Default 0. |
+| `method` | string ["wfc","rooms","caves","walk","maze"] | no | How the level is made. wfc (default): Wave Function Collapse from `sample` (model, n, symmetry, periodic, terrains). The classic generators need no sample, only a `legend` that says which tile a wall, floor, corridor and door cell is: rooms (binary space partition: rooms joined by corridors, optional doors and loops), caves (cellular automaton), walk (drunkard's walk with several walkers) and maze. Each has its options in the object named like it and returns rooms, doors, links and deadEnds. `constraints` and `reachability` work with every method; a level that breaks one is refused and the next derived seed is tried. Default "wfc". |
+| `rooms` | object | no | method rooms only. Options: minRoomSize (2..64, default 4) and maxRoomSize (minRoomSize..128, default 10) are the sides of a room in cells; padding (1..8, default 1) is the wall kept around a room inside its partition; corridorWidth (1..3, default 1); loops (0..1, default 0) is the chance per partition of an extra link beyond the tree of rooms (up to 4 tries, so it is not an exact fraction of the rooms); doors (boolean, default false) makes the corridor cell where a corridor enters a room a `door` cell. |
+| `caves` | object | no | method caves only. Options: fill (0..1, default 0.45) the fraction of the inside that starts as wall; steps (0..20, default 4) smoothing passes; birth (0..8, default 5) and survive (0..8, default 4) the wall-neighbour counts (of 8) at which a floor cell becomes wall and a wall cell stays wall; minRegion (default 16) fills smaller regions with wall; connect "join" (default: tunnels join every region) or "largest" (only the largest region stays). |
+| `walk` | object | no | method walk only. Options: walkers (1..64, default 3) take turns, one step each; coverage (0.01..0.9, default 0.4) the fraction of the inside that ends as floor; turnChance (0..1, default 0.25) per step; maxSteps (0 = 20 times the cells inside, default) ends the walk early; roomChance (0..1, default 0) per step to drop a room of roomMin..roomMax (2..15, defaults 3 and 5) cells per side. |
+| `maze` | object | no | method maze only. Options: algorithm "backtracker" (default, long winding corridors) or "growingTree" (shorter, branchier); corridorWidth (1..3, default 1) and wallWidth (1..3, default 1) in cells (when the size is not a multiple of their sum the right and bottom walls are thicker); braid (0..1, default 0) the chance that a dead end is opened into a loop. |
+| `preview` | boolean | no | Classic methods, tilemap.generate_start: every tilemap.generate_step result that is not done also carries `rows`, the level as the generator has it now (the same glyphs as the final rows; a step that ends between two attempts has none), so a loading screen or an editor can draw it growing. Costs one pass over the cells per step. Refused with the wfc method. Default false. |
 | `model` | string ["overlapping","tiled"] | no | overlapping: learn the n x n patterns of the sample. tiled: tile adjacency from the autotile rules (Tilemap.terrains). Default "overlapping". |
 | `n` | integer | no | Overlapping model: side of the learned windows, 2..5 (checked only for the overlapping model). Bigger copies larger pieces of the sample; smaller mixes more. Ignored by tiled (not even checked). Default 3. |
 | `symmetry` | integer | no | One of 1, 2, 4, 8 (checked only for the overlapping model). 1 = the sample as drawn, 2 = also mirrored left-right, 4 = also turned 90/180/270 degrees, 8 = turned and mirrored. Only for tiles that look the same turned (floor, wall); overlapping model; ignored by tiled. Default 1. |
 | `periodic` | boolean | no | The output wraps around its edges (a tileable level). Also lets the sample wrap unless periodicInput is given. Default false. |
 | `periodicInput` | boolean | no | The sample wraps around its edges (patterns cross them). Default: the value of `periodic`. |
-| `maxAttempts` | integer | no | Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. When `constraints` or `reachability` is given and this is left out, 50 attempts are made instead of the default, because those refuse many grids. Default 10. |
+| `maxAttempts` | integer | no | Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. Default 10, or 50 when `constraints` or `reachability` is given and this is left out, because those refuse many grids. |
 | `maxWork` | integer | no | Cap on the work (stats.work of an earlier run shows what a level needs: pattern removals and the adjacency they touch, cells observed, the fixed cells and the reachability check) over all attempts. It counts the same on every machine, so a level either always fits or never does. Hit it and the call fails with how to shrink the level or raise the cap. Default 600000000. |
 | `maxSeconds` | number | no | Pure safety net on the CPU seconds the process may spend on this call (all threads count; the web build counts wall-clock seconds), about a hundred times what the default maxWork takes. The cap a result depends on is maxWork: this one only stops a machine that is stuck or far slower than any expected. Default 1800. |
 | `constraints` | object | no | Rules the level must follow. A tile is a glyph of an ASCII sample, a tile number (-1 = empty) or a terrain name (tiled); a list = any of them. Contradictions are reported before generating, with the JSON pointer. |
@@ -13724,21 +13948,27 @@ Check the arguments of tilemap.generate and start a generation that you advance 
 
 Capabilities: read, state
 
-Takes exactly the arguments of tilemap.generate, checks them at once (the same errors, before anything is generated) and returns {job, width, height, seed, cells, patterns, memoryBytes} without generating. The sample is read and its pattern model is BUILT in this call (the cost of the sample, not of the level: milliseconds for a small one, longer for a 512 x 512 sample with n 5 and symmetry 8), so call it at a loading point or from a tool, not in the middle of a busy frame; everything after it, the solve included, is paced by tilemap.generate_step. Then call tilemap.generate_step {job} until it answers done: its `result` is what tilemap.generate returns, and `into` is written at that moment, not before. The level does not depend on how the steps are cut: any `work` or `budgetMs` gives the same level and the same stats.work for the same arguments. A job belongs to the scene that started it (a scene load drops it) and holds its solver memory until it finishes, fails or is cancelled; at most 8 run at once and their memory adds up under the same 256 MB limit. Scripts do not need this: `tilemap.generate(...)` in a Behaviour starts the job, advances it every frame within a budget and places the objects of the sample. Example: tilemap.generate_start {"sample":["#####","#...#","#####"],"legend":{"#":0},"size":[16,12],"seed":3}
+Takes exactly the arguments of tilemap.generate, checks them at once (the same errors, before anything is generated) and returns {job, width, height, seed, cells, patterns, memoryBytes} without generating. The sample is read and its pattern model is BUILT in this call (the cost of the sample, not of the level), so call it at a loading point or from a tool, not in the middle of a busy frame; everything after it, the solve included, is paced by tilemap.generate_step. Then call tilemap.generate_step {job} until it answers done: its `result` is what tilemap.generate returns, and `into` is written at that moment, not before. The level does not depend on how the steps are cut: any `work` or `budgetMs` gives the same level and the same stats.work for the same arguments. A job belongs to the scene that started it (a scene load drops it) and holds its solver memory until it finishes, fails or is cancelled; at most 8 run at once and their memory adds up under the same 256 MB limit. Scripts do not need this: `tilemap.generate(...)` in a Behaviour starts the job, advances it every frame within a budget and places the objects of the sample. Example: tilemap.generate_start {"sample":["#####","#...#","#####"],"legend":{"#":0},"size":[16,12],"seed":3}. A classic `method` reads no sample; `preview` adds `rows` to each step.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `sample` | any | no | The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies. |
-| `legend` | object | no | Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here. |
+| `sample` | any | no | The example to learn from: the id of an entity with a Tilemap; ASCII rows (array of strings, or one string with line breaks) with `legend`; an object {rows, legend?, legendFrom?} (scene.place_ascii arguments); or a project-relative .json file with such an object. Required for model overlapping; for tiled it only sets the tile frequencies. With a classic `method` it is optional and must be ASCII rows: only its glyphs are used (a kind in `legend` or a `constraints` tile may name one). |
+| `legend` | object | no | Glyph -> tile index or {tile?, rotate?, flipX?, flipY?, prefab?...}, as in scene.place_ascii; for ASCII rows given as an array or text. '.' and ' ' are empty unless defined here. With a classic `method` it also holds the four kinds of cell: wall (required), floor (required), corridor and door (default floor), each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; the other keys are glyphs `constraints` may name (a marker '@' for `place`). |
 | `legendFrom` | string | no | Project-relative JSON file with a shared legend (see scene.place_ascii), merged under `legend`. |
-| `size` | any | yes | Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping). |
+| `size` | any | yes | Output size in cells: [width, height], {width, height} or one number for a square. Each side 1..2048 (and at least n for overlapping; 5..2048 for a classic method, at most 4194304 cells, in practice about 1600 x 1600 before the memory limit). |
 | `seed` | integer | no | Picks the level. The same sample, seed and arguments always give the same level. Each restart after a dead end uses the next derived seed. Default 0. |
+| `method` | string ["wfc","rooms","caves","walk","maze"] | no | How the level is made. wfc (default): Wave Function Collapse from `sample` (model, n, symmetry, periodic, terrains). The classic generators need no sample, only a `legend` that says which tile a wall, floor, corridor and door cell is: rooms (binary space partition: rooms joined by corridors, optional doors and loops), caves (cellular automaton), walk (drunkard's walk with several walkers) and maze. Each has its options in the object named like it and returns rooms, doors, links and deadEnds. `constraints` and `reachability` work with every method; a level that breaks one is refused and the next derived seed is tried. Default "wfc". |
+| `rooms` | object | no | method rooms only. Options: minRoomSize (2..64, default 4) and maxRoomSize (minRoomSize..128, default 10) are the sides of a room in cells; padding (1..8, default 1) is the wall kept around a room inside its partition; corridorWidth (1..3, default 1); loops (0..1, default 0) is the chance per partition of an extra link beyond the tree of rooms (up to 4 tries, so it is not an exact fraction of the rooms); doors (boolean, default false) makes the corridor cell where a corridor enters a room a `door` cell. |
+| `caves` | object | no | method caves only. Options: fill (0..1, default 0.45) the fraction of the inside that starts as wall; steps (0..20, default 4) smoothing passes; birth (0..8, default 5) and survive (0..8, default 4) the wall-neighbour counts (of 8) at which a floor cell becomes wall and a wall cell stays wall; minRegion (default 16) fills smaller regions with wall; connect "join" (default: tunnels join every region) or "largest" (only the largest region stays). |
+| `walk` | object | no | method walk only. Options: walkers (1..64, default 3) take turns, one step each; coverage (0.01..0.9, default 0.4) the fraction of the inside that ends as floor; turnChance (0..1, default 0.25) per step; maxSteps (0 = 20 times the cells inside, default) ends the walk early; roomChance (0..1, default 0) per step to drop a room of roomMin..roomMax (2..15, defaults 3 and 5) cells per side. |
+| `maze` | object | no | method maze only. Options: algorithm "backtracker" (default, long winding corridors) or "growingTree" (shorter, branchier); corridorWidth (1..3, default 1) and wallWidth (1..3, default 1) in cells (when the size is not a multiple of their sum the right and bottom walls are thicker); braid (0..1, default 0) the chance that a dead end is opened into a loop. |
+| `preview` | boolean | no | Classic methods, tilemap.generate_start: every tilemap.generate_step result that is not done also carries `rows`, the level as the generator has it now (the same glyphs as the final rows; a step that ends between two attempts has none), so a loading screen or an editor can draw it growing. Costs one pass over the cells per step. Refused with the wfc method. Default false. |
 | `model` | string ["overlapping","tiled"] | no | overlapping: learn the n x n patterns of the sample. tiled: tile adjacency from the autotile rules (Tilemap.terrains). Default "overlapping". |
 | `n` | integer | no | Overlapping model: side of the learned windows, 2..5 (checked only for the overlapping model). Bigger copies larger pieces of the sample; smaller mixes more. Ignored by tiled (not even checked). Default 3. |
 | `symmetry` | integer | no | One of 1, 2, 4, 8 (checked only for the overlapping model). 1 = the sample as drawn, 2 = also mirrored left-right, 4 = also turned 90/180/270 degrees, 8 = turned and mirrored. Only for tiles that look the same turned (floor, wall); overlapping model; ignored by tiled. Default 1. |
 | `periodic` | boolean | no | The output wraps around its edges (a tileable level). Also lets the sample wrap unless periodicInput is given. Default false. |
 | `periodicInput` | boolean | no | The sample wraps around its edges (patterns cross them). Default: the value of `periodic`. |
-| `maxAttempts` | integer | no | Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. When `constraints` or `reachability` is given and this is left out, 50 attempts are made instead of the default, because those refuse many grids. Default 10. |
+| `maxAttempts` | integer | no | Attempts before giving up: a dead end (or a grid that breaks a constraint or is not reachable) restarts with the next derived seed. Default 10, or 50 when `constraints` or `reachability` is given and this is left out, because those refuse many grids. |
 | `maxWork` | integer | no | Cap on the work (stats.work of an earlier run shows what a level needs: pattern removals and the adjacency they touch, cells observed, the fixed cells and the reachability check) over all attempts. It counts the same on every machine, so a level either always fits or never does. Hit it and the call fails with how to shrink the level or raise the cap. Default 600000000. |
 | `maxSeconds` | number | no | Pure safety net on the CPU seconds the process may spend on this call (all threads count; the web build counts wall-clock seconds), about a hundred times what the default maxWork takes. The cap a result depends on is maxWork: this one only stops a machine that is stuck or far slower than any expected. Default 1800. |
 | `constraints` | object | no | Rules the level must follow. A tile is a glyph of an ASCII sample, a tile number (-1 = empty) or a terrain name (tiled); a list = any of them. Contradictions are reported before generating, with the JSON pointer. |
@@ -13755,7 +13985,7 @@ Advance a generation started with tilemap.generate_start by a bounded amount of 
 
 Capabilities: read, state
 
-Does at most `work` units of work (default 500000, about 10 ms of a Debug build; the same unit as stats.work) or, with `budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, attempts, work, contradictions, rejected} while it runs (progress 0..1 follows the solver: inside an attempt it is the share of cells decided, scaled into that attempt's part of the bar (the first attempt covers 0 to 0.8, each retry a quarter of what is left), so it moves while the solver works and never goes down when an attempt restarts; it is 1 only when done) and {done:true, progress:1, result} when the level is finished, `result` being what tilemap.generate returns. A step can overshoot its budget by one unit of the algorithm: an attempt (its reset, the solve, the output, the counts and the reachability check) advances in chunks of about 16384 units, so a step stays near its budget. Example: tilemap.generate_step {"job":1,"work":200000}
+Does at most `work` units of work (default 500000, about 10 ms of a Debug build; the same unit as stats.work) or, with `budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, attempts, work, contradictions, rejected} while it runs (progress 0..1 follows the solver: inside an attempt it is the share of cells decided, scaled into that attempt's part of the bar (the first attempt covers 0 to 0.8, each retry a quarter of what is left), so it moves while the solver works and never goes down when an attempt restarts; it is 1 only when done; a classic method follows its generator the same way, `contradictions` is 0 and, when the job was started with `preview`, a step that is not done also returns `rows`) and {done:true, progress:1, result} when the level is finished, `result` being what tilemap.generate returns. A step can overshoot its budget by one unit of the algorithm: an attempt (its reset, the solve, the output, the counts and the reachability check) advances in chunks of about 16384 units, so a step stays near its budget. Example: tilemap.generate_step {"job":1,"work":200000}
 
 Three pieces are not cut and run to their end inside one step: the rebuild of the entropy heap when it is at its allowance (a pass over at most 4 entries per cell), the re-tiling of a terrain (Tiled) level by the reachability check (one pass over the grid) and each path search of the reachability check (one A* bounded by the grid, at most 16 per attempt). Errors (the generation failed, hit `maxWork`, the entity of `into` is gone) end the job. A job whose scene was unloaded no longer exists.
 
@@ -13764,6 +13994,27 @@ Three pieces are not cut and run to their end inside one step: the rebuild of th
 | `job` | integer | yes | The job tilemap.generate_start returned. |
 | `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 500000. |
 | `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+
+### `tilemap.line_of_sight`
+
+Since 0.71.0.
+
+Can one cell of a Tilemap see another? Returns visible, the cells on the line and the first cell in the way.
+
+Capabilities: read
+
+The same test as tilemap.fov asked about one cell, so `visible` is true exactly when `to` is in the field of view of `from` (same radius, metric and blocking). Example: {"tilemap":"ground","from":[2,3],"to":[9,3]}. Returns {from, to, visible, distance, cells, blocker}.
+
+Read-only. Sight treats the cells as a square grid, also on an isometric Tilemap. The viewer always sees its own cell, even when that cell blocks; cells outside the map are never seen. Blocking cells (walls) are themselves seen when any part of them is reached. Sight is symmetric: two open cells within the radius see each other or neither does. `blocking` is a list of tile numbers (flip flags are not part of them); left out, the Tilemap's `solidTiles` block, which are also the tiles that stop Light2D shadows when `occludesLight` is on, so a lit game and its fog agree. RESULT: `visible` is the answer. `cells` are the cells of the straight line from `from` to `to` (Bresenham, both ends included, at most 4096; `cellsTruncated` when longer), the same line in both directions; `blocker` is the first blocking cell of that line after `from`, or null. The line is a different test from the shadowcasting that decides `visible`: at a corner they can disagree (a seen cell with a blocker on the line, or a hidden cell with none), so use `visible` to decide and `cells`/`blocker` to show what is in the way. `distance` is the Chebyshev distance in cells (steps of a king).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `tilemap` | string | yes | Id or name of the entity with the Tilemap. |
+| `from` | array | yes | The viewer's cell [col, row], 0-based, row 0 = the TOP row. |
+| `to` | array | yes | The cell looked at [col, row]. |
+| `radius` | integer | no | Optional limit, in cells measured by `metric`: a target farther away is not visible. Default: no limit. |
+| `metric` | string ["euclidean","chebyshev","manhattan"] | no | How the radius measures distance. Default "euclidean". |
+| `blocking` | array | no | Tile numbers that block sight; -1 means the empty cells. Default: the Tilemap's solidTiles. |
 
 ### `tilemap.paint_terrain` (modifies state)
 
@@ -13796,6 +14047,31 @@ Recomputes the tile of every cell that belongs to a terrain of the Tilemap on en
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+
+### `tilemap.rewrite` (modifies state)
+
+Since 0.71.0.
+
+Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed).
+
+Capabilities: read, state
+
+Runs a factoria.rewrite/1 document (`rules` inline, or `file`, a *.rewrite.json of the project) over a grid and returns the result. A rule is a pattern `from` and what it becomes `to` (both written as rows of space-separated tokens: a value name or number, "." empty, "*" any, "!x" not x; in `to`, "*" keeps the cell); a rule may rotate or mirror. The `program` says in which order: `apply` (times, or until no match with a max), `applyAll` (every match once), `sequence`, `loop`, `choice`. Every choice comes from `seed`, never the clock, so the same rules, grid and seed give the same result on every machine. The GRID is `grid` (ASCII rows + `legend` {glyph: value or value name}; '.' and ' ' are 0) or `from` (the id of an entity: its Tilemap logic layer, whose rules.values name values for the document). With `into` the result is written into the logic layer of that Tilemap in the RUNNING world (same size as the grid; the tiles are re-dressed by tilemap.apply_rules or its `auto`); without it the rows come back. Docs: docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules".
+
+Example: tilemap.rewrite {"rules": {"rules": {"grow": {"from": ["water ."], "to": ["water water"], "rotate": true}}, "program": [{"apply": "grow", "times": 10}]}, "grid": ["......", "..~...", "......"], "legend": {"~": 1}, "seed": 7}. Errors name the JSON pointer: into the arguments for inline `rules` ("/rules/program/0/max"), into the file otherwise, with a did-you-mean for a misspelled key or name. `frames` (2 to 64) also returns a filmstrip. `maxWork` (default 536870912 units, one unit tests one pattern cell against one grid cell) is the cap that stops a program that does too much, as a budget_exceeded error naming the step and rule; it counts work, not time. The grid is at most 1048576 cells. Returns {width, height, seed, rows?, legend: {glyph: value} (the glyph of every value the rows hold, and of the values of your `legend`: the first glyph you gave for each), counts: {glyph: cells}, values: {name: value}, rewrites, ruleRewrites: {rule: n}, work, finished, notes: [{pointer, message, times}] (a step that found nothing, an `until` that stopped at max), warnings?: [{pointer, message, hint}] (a rule that can never match the start grid, with the missing value), frames?: [{rewrite, rows}], into?, cellsChanged?}. The stepped form of tilemap.generate has no counterpart here: a rewrite runs in one call (use `maxWork` to bound it). An argument name that is not listed is refused with the valid ones.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rules` | object | no | The rewrite document itself (format factoria.rewrite/1): {values?, rules: {name: {from, to, weight?, rotate?, mirror?}}, program: [steps]}. Give `rules` OR `file`. |
+| `file` | string | no | Project path of a *.rewrite.json file holding the document. Give `file` OR `rules`. |
+| `seed` | integer | no | Required. Picks every random choice: the same rules, grid and seed give the same result on every machine. From a script pass the game's random generator. |
+| `grid` | any | no | The grid to rewrite as ASCII rows (an array of strings or one string with line breaks, every row the same length), glyphs named by `legend`. Give `grid` OR `from`. |
+| `legend` | object | no | Glyph (one character) -> a value 0..65535 or the name of a value of the document. '.' and ' ' are 0 unless defined. With `from` it only chooses the glyphs of the answer. |
+| `from` | string | no | Id of an entity with a Tilemap: its logic layer is the grid to rewrite (its rules.values name values for the document). Give `from` OR `grid`. |
+| `into` | string | no | Id of an entity with a Tilemap to write the result into: its logic layer (same size as the grid), RUNNING world only. The tiles are not touched: run tilemap.apply_rules afterwards, or let `auto` do it. |
+| `rows` | boolean | no | Return the result as ASCII `rows`. Default: true without `into`, false with it. |
+| `frames` | integer | no | 2 to 64: also return `frames`, that many snapshots of the run as rows (the first is the start, the last the result, the others evenly spaced in rewrites), a filmstrip. 0: none. Their cells together are capped, the error says how many frames fit. Default 0. |
+| `maxWork` | integer | no | Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. Default 536870912. |
 
 ### `tilemap.set_terrains` (modifies state)
 
@@ -18374,12 +18650,42 @@ declare module "factoria" {
    */
   export interface TilemapGenerateOptions {
     /**
+     * How the level is made. "wfc" (default) learns `sample`. The classic generators need no sample, only `legend: { wall, floor, corridor?, door? }` (each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor): "rooms" (rooms joined by corridors), "caves", "walk" (drunkard's walk) and "maze". The same `constraints` and `reachability` are judged on the finished level; a level that breaks one is refused and the next derived seed is tried (up to maxAttempts). The result adds method, options, attempt, rooms, doors, links and deadEnds. Refused with model, n, symmetry, periodic, periodicInput or terrains unless equal to their default.
+     * @since 0.71.0
+     */
+    method?: "wfc" | "rooms" | "caves" | "walk" | "maze";
+    /**
+     * method "rooms" options: minRoomSize 2..64 (default 4), maxRoomSize minRoomSize..128 (default 10), padding 1..8 (default 1), corridorWidth 1..3 (default 1), loops 0..1 (default 0: the chance per partition of an extra link, not an exact fraction of the rooms), doors (default false: a `door` cell where a corridor enters a room).
+     * @since 0.71.0
+     */
+    rooms?: { minRoomSize?: number; maxRoomSize?: number; padding?: number; corridorWidth?: number; loops?: number; doors?: boolean };
+    /**
+     * method "caves" options: fill 0..1 (default 0.45), steps 0..20 (default 4), birth 0..8 (default 5), survive 0..8 (default 4), minRegion (default 16), connect "join" (default, tunnels join the regions) or "largest".
+     * @since 0.71.0
+     */
+    caves?: { fill?: number; steps?: number; birth?: number; survive?: number; minRegion?: number; connect?: "join" | "largest" };
+    /**
+     * method "walk" options: walkers 1..64 (default 3), coverage 0.01..0.9 (default 0.4), turnChance 0..1 (default 0.25), maxSteps (default 0: 20 times the cells inside), roomChance 0..1 (default 0), roomMin and roomMax 2..15 (defaults 3 and 5).
+     * @since 0.71.0
+     */
+    walk?: { walkers?: number; coverage?: number; turnChance?: number; maxSteps?: number; roomChance?: number; roomMin?: number; roomMax?: number };
+    /**
+     * method "maze" options: algorithm "backtracker" (default) or "growingTree", corridorWidth 1..3 and wallWidth 1..3 (default 1), braid 0..1 (default 0: the chance a dead end is opened into a loop).
+     * @since 0.71.0
+     */
+    maze?: { algorithm?: "backtracker" | "growingTree"; corridorWidth?: number; wallWidth?: number; braid?: number };
+    /**
+     * Classic methods only (default false): `TilemapGeneration.preview` holds the rows of the level as the generator has it now, updated every frame, so a loading screen can draw it growing. Costs one pass over the cells per frame.
+     * @since 0.71.0
+     */
+    preview?: boolean;
+    /**
      * The example to learn from: an entity with a Tilemap, ASCII rows (an array of strings, or one string with line breaks) with `legend`, an object {rows, legend?, legendFrom?} or the path of a JSON file holding one. Required for the overlapping model. Glyphs whose legend entry has a `prefab` are the markers (spawn points, coins, enemies) that `place` turns into entities.
      * @since 0.17.0
      */
     sample?: string | Entity | string[] | { rows: string[]; legend?: Json; legendFrom?: string };
     /**
-     * Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. "." and " " are empty unless defined here.
+     * Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. "." and " " are empty unless defined here. With a classic `method` it also holds the keys wall and floor (required) and corridor and door (default floor), each a tile number, an entry or the name of another glyph; its other keys are glyphs `constraints` may name.
      * @since 0.17.0
      */
     legend?: Json;
@@ -18389,7 +18695,7 @@ declare module "factoria" {
      */
     legendFrom?: string;
     /**
-     * Output size in cells; each side 1..2048 (a phone wants far less: the work grows with width x height x the patterns of the sample).
+     * Output size in cells; each side 1..2048 (5..2048 for a classic method; a phone wants far less: the work grows with width x height x the patterns of the sample).
      * @since 0.17.0
      */
     size: number | [number, number] | { width: number; height: number };
@@ -18496,10 +18802,35 @@ declare module "factoria" {
      */
     readonly hint: string;
     /**
-     * What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready.
+     * What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready. A classic method returns method (instead of model), options, attempt (1-based) and rooms, doors, links, deadEnds as well.
      * @since 0.17.0
      */
     readonly result: Json | null;
+    /**
+     * With `preview: true` and a classic method: the level as the generator has it now (the rows of the final level, row 0 on top), updated every frame until `done`; null before the first one and for the wfc method.
+     * @since 0.71.0
+     */
+    readonly preview: string[] | null;
+    /**
+     * Classic methods, once `done`: the rooms in cell coordinates (column x, row y from the top-left; tilemap.cell_to_world gives the world position). Empty before the level is ready and for the wfc method. Check `scene.generation` before using a result you kept across a scene load.
+     * @since 0.71.0
+     */
+    readonly rooms: { id: number; x: number; y: number; w: number; h: number; cells: number }[];
+    /**
+     * Classic methods, once `done`: the door cells (rooms with `doors: true`) and the rooms each one joins.
+     * @since 0.71.0
+     */
+    readonly doors: { x: number; y: number; roomA: number; roomB: number }[];
+    /**
+     * Classic methods, once `done`: the pairs of rooms a corridor joins; `loop` is true for a link beyond the tree of rooms.
+     * @since 0.71.0
+     */
+    readonly links: { roomA: number; roomB: number; loop: boolean }[];
+    /**
+     * Classic methods, once `done`: the floor cells at the end of a dead-end corridor, in cell coordinates (good places for a treasure).
+     * @since 0.71.0
+     */
+    readonly deadEnds: { x: number; y: number }[];
     /**
      * Attempts started so far (a dead end restarts with the next derived seed).
      * @since 0.17.0
@@ -18523,15 +18854,520 @@ declare module "factoria" {
   }
 
   /**
+   * The arguments of level.assemble: the same as the command level.assemble (docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md), plus `preview`; `parent` also takes an Entity. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer and a hint; the assembly itself runs over the next frames.
+   * @since 0.71.0
+   */
+  export interface LevelAssembleOptions {
+    /**
+     * The kinds of piece the level is built from (1..128), one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). `prefab` is the project path ("prefabs/room.prefab.json"); `name` (default the file name without .prefab.json, unique) is what the result calls the kind; `weight` (default 1, 0 = placed only to meet minCount or required) is the chance among the kinds that fit; `minCount`, `maxCount` (0 = no limit), `unique` and `required` bound how many; `start` marks the kind the level begins with (at least one piece must), `goal` the kind the goal can be, `passage` a corridor or junction (no key, ability or goal goes there).
+     * @since 0.71.0
+     */
+    pieces: { prefab: string; name?: string; weight?: number; minCount?: number; maxCount?: number; unique?: boolean; required?: boolean; start?: boolean; goal?: boolean; passage?: boolean }[];
+    /**
+     * How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256.
+     * @since 0.71.0
+     */
+    count?: number | { min?: number; max?: number };
+    /**
+     * `2d` turns pieces about Z (x right, y up; the result's rotation is [0, 0, degrees]); `3d` about Y (forward is -Z; rotation [0, degrees, 0]). Default `auto`: 3d when any piece has a 3D box.
+     * @since 0.71.0
+     */
+    dimensions?: "2d" | "3d" | "auto";
+    /**
+     * The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]; [0, 180] keeps pieces upright.
+     * @since 0.71.0
+     */
+    rotations?: number[];
+    /**
+     * Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Default false.
+     * @since 0.71.0
+     */
+    anyAngle?: boolean;
+    /**
+     * Two pieces may overlap by up to this much on every axis (world units, default 0.01). Negative keeps a gap between them.
+     * @since 0.71.0
+     */
+    overlapMargin?: number;
+    /**
+     * When two connectors join: the same type (or a pair of `compatibleTypes`, e.g. [["door", "archway"]]), equal size within `sizeTolerance` and facing each other within `facingTolerance` (dot(a, b) <= -(1 - tolerance)).
+     * @since 0.71.0
+     */
+    match?: { sizeTolerance?: number; facingTolerance?: number; compatibleTypes?: string[][] };
+    /**
+     * Rings: two open connectors of two placed pieces that coincide (closer than `tolerance`) and match can be joined, with this `chance` each, up to `max` loops (default 0.5 and 4; max 0 closes none).
+     * @since 0.71.0
+     */
+    loops?: { chance?: number; max?: number; tolerance?: number };
+    /**
+     * Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false.
+     * @since 0.71.0
+     */
+    capOpen?: boolean;
+    /**
+     * The LevelPiece tag that marks a cap piece (default "cap").
+     * @since 0.71.0
+     */
+    capTag?: string;
+    /**
+     * -1 (default) = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried.
+     * @since 0.71.0
+     */
+    maxOpenConnectors?: number;
+    /**
+     * Levels tried, each with the next derived seed, before giving up with the reason (default 16, at most 256).
+     * @since 0.71.0
+     */
+    maxAttempts?: number;
+    /**
+     * A safety net on the candidates tested over all attempts (default 4000000, far above normal use). A count of work, not a time: it never depends on the speed of the machine.
+     * @since 0.71.0
+     */
+    maxWork?: number;
+    /**
+     * {keys?, consumableKeys?, movement?, abilities?, sideBranchChance?, maxStates?}: put locks, keys and abilities on the level and prove it can be finished. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. See the command level.assemble.
+     * @since 0.71.0
+     */
+    gates?: Json;
+    /**
+     * Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Pass the game's generator (rng.int(0, 2147483647)) to replay a level. Default 0.
+     * @since 0.71.0
+     */
+    seed?: number;
+    /**
+     * An entity (or its id) to put the pieces under; their positions are then relative to it. Default: the scene root. A parent that does not exist throws with the pointer /parent.
+     * @since 0.71.0
+     */
+    parent?: Entity | string;
+    /**
+     * Compute the level and return it in `result`, create no entity. Default false.
+     * @since 0.71.0
+     */
+    dryRun?: boolean;
+    /**
+     * `LevelAssembly.preview` holds the level as the assembler has it now, updated every frame, so a loading screen can draw it growing. Costs a pass over the pieces per frame. Default false.
+     * @since 0.71.0
+     */
+    preview?: boolean;
+  }
+
+  /**
+   * A level being assembled by level.assemble. It works a little every frame (within a budget: 20000 units of work per frame in tests and headless runs, so the frames it takes never depend on the machine; about 4 ms per frame in a game with a window; up to 8 can run at once and, like tilemap.generate, they share the budget), so the game keeps running and drawing while it works. Values change between frames only, never in the middle of your code. The level it ends with does not depend on how the work was cut into frames. The pieces are created as entities by the frame that finishes it, none before. An assembly belongs to the scene that started it: when another scene is loaded it fails (error says so) and nothing is created. The prefabs are measured when you call level.assemble: a prefab file edited while the assembly runs is not measured again.
+   * @since 0.71.0
+   */
+  export interface LevelAssembly {
+    /**
+     * How far the assembler is, 0..1. Never goes down; 1 when the level is built. It can stay put while an attempt that broke a requirement restarts.
+     * @since 0.71.0
+     */
+    readonly progress: number;
+    /**
+     * True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`).
+     * @since 0.71.0
+     */
+    readonly done: boolean;
+    /**
+     * Why it failed (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone, the scene changed, cancelled...), or an empty string.
+     * @since 0.71.0
+     */
+    readonly error: string;
+    /**
+     * How to fix `error`, or an empty string.
+     * @since 0.71.0
+     */
+    readonly hint: string;
+    /**
+     * What the command level.assemble returns: {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces: [{index, kind, entity, position, rotation, bounds, parent, cap}], connections, open, items, mainPath, proof, stats, warnings?}; null until the level is built. `pieces[i].entity` is the id of the entity created for the piece (absent with `dryRun`).
+     * @since 0.71.0
+     */
+    readonly result: Json | null;
+    /**
+     * Units of work done so far, the unit of maxWork and stats.work (the same on every machine).
+     * @since 0.71.0
+     */
+    readonly work: number;
+    /**
+     * Pieces placed so far in the attempt that is running (it can fall when an attempt restarts). 0 once `done`: read `result.pieces`.
+     * @since 0.71.0
+     */
+    readonly pieces: number;
+    /**
+     * With `preview: true`: the level as the assembler has it now (the attempt in progress; the same shapes as `result`, without entities), updated every frame until `done`; null before the first one.
+     * @since 0.71.0
+     */
+    readonly preview: { pieces: Json[]; connections: Json[]; open: Json[] } | null;
+    /**
+     * Resolves with `result` once the level is built and its pieces exist as entities; rejects with an Error (message + hint) when the assembly fails, is cancelled, or its scene is unloaded.
+     * @since 0.71.0
+     */
+    readonly promise: Promise<Json>;
+    /**
+     * Stops an assembly that is still running; nothing is created and the Promise rejects. Does nothing once `done`.
+     * @since 0.71.0
+     */
+    cancel(): void;
+  }
+
+  /**
+   * Levels built from the game's own prefabs while it runs (the global `level`).
+   * @since 0.71.0
+   */
+  export interface LevelAPI {
+    /**
+     * Builds a level from your own room, corridor and junction prefabs that join where their Connectors meet, 2D or 3D: it starts from the piece marked `start`, hangs a piece on every free opening whose type, size and facing fit, turns it, rejects any placement that overlaps a piece already there, and optionally closes loops, caps open ends and places keys, locks and abilities (see `gates`). The arguments are checked and every prefab is measured by this call (it loads them: call it at a loading point); the work is then spread over the next frames, and the handle tells when the level is ready. It is the command level.assemble run in pieces: the same arguments and seed give the same level, pieces and stats.work as the command, on every platform, whatever the frame rate. The pieces become entities in the running scene in the frame the handle finishes. The engine makes no door, key or enemy: the game puts them from `result.connections[].lock` and `result.items`. An assembly belongs to the scene that started it (a load rejects it); at most 8 run at once. Example: const job = level.assemble({ pieces: [{ prefab: "prefabs/room.prefab.json", start: true, goal: true }, { prefab: "prefabs/hall.prefab.json", weight: 4, passage: true }, { prefab: "prefabs/cap.prefab.json", weight: 0 }], count: { min: 6, max: 10 }, capOpen: true, seed: rng.int(0, 2147483647) }); job.promise.then((r) => console.log("built", r.pieces.length, "pieces")); or poll job.progress and job.done in onUpdate.
+     * @since 0.71.0
+     */
+    assemble(options: LevelAssembleOptions): LevelAssembly;
+  }
+
+  /**
+   * The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.
+   * @since 0.71.0
+   */
+  export interface TilemapRewriteOptions {
+    /**
+     * The rewrite document itself (format factoria.rewrite/1): { values?, rules: { name: { from, to, weight?, rotate?, mirror? } }, program: [steps] }. Give `rules` or `file`, never both.
+     * @since 0.71.0
+     */
+    rules?: Json;
+    /**
+     * Project path of a *.rewrite.json file holding the document. Give `file` or `rules`.
+     * @since 0.71.0
+     */
+    file?: string;
+    /**
+     * Picks every random choice: the same rules, grid and seed give the same result on every machine. Pass the game's generator, e.g. rng.int(0, 2147483647), so a run can be replayed.
+     * @since 0.71.0
+     */
+    seed: number;
+    /**
+     * The grid to rewrite as ASCII rows (an array of strings, or one string with line breaks), every row the same length; glyphs are named by `legend` ('.' and ' ' are 0). Give `grid` or `from`.
+     * @since 0.71.0
+     */
+    grid?: string[] | string;
+    /**
+     * Glyph (one character) -> a value 0..65535 or the name of a value of the document. With `from` it only chooses the glyphs of the answer.
+     * @since 0.71.0
+     */
+    legend?: { [glyph: string]: number | string };
+    /**
+     * An entity with a Tilemap: its logic layer is the grid to rewrite, and its rules.values name values for the document. Give `from` or `grid`.
+     * @since 0.71.0
+     */
+    from?: string | Entity;
+    /**
+     * An entity with a Tilemap (the same size as the grid) whose logic layer receives the result; the tiles are re-dressed by its rules (tilemap.apply_rules, or `auto`). The rows are then not returned unless `rows` is true.
+     * @since 0.71.0
+     */
+    into?: string | Entity;
+    /**
+     * Return the result as ASCII rows. Default: true without `into`, false with it.
+     * @since 0.71.0
+     */
+    rows?: boolean;
+    /**
+     * 2 to 64: also return `frames`, that many snapshots of the run (the first is the start, the last the result, evenly spaced in rewrites): a filmstrip. 0 (default): none.
+     * @since 0.71.0
+     */
+    frames?: number;
+    /**
+     * Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. A program that needs more throws a budget_exceeded error naming the step and the rule. Default 536870912.
+     * @since 0.71.0
+     */
+    maxWork?: number;
+  }
+
+  /**
+   * What tilemap.rewrite returns: the rewritten grid and what the run did.
+   * @since 0.71.0
+   */
+  export interface TilemapRewriteResult {
+    /**
+     * The result as ASCII rows, row 0 on top; the glyphs are those of `legend`.
+     * @since 0.71.0
+     */
+    rows?: string[];
+    /**
+     * The glyph of every value the rows hold, and of the values of your `legend` (the first glyph you gave for each): yours first, then the first letter of a value's name, then a palette.
+     * @since 0.71.0
+     */
+    legend: { [glyph: string]: number };
+    /**
+     * How many cells of the result hold each glyph.
+     * @since 0.71.0
+     */
+    counts: { [glyph: string]: number };
+    /**
+     * The value names of the document (merged with the Tilemap's rules.values).
+     * @since 0.71.0
+     */
+    values: { [name: string]: number };
+    /**
+     * @since 0.71.0
+     */
+    width: number;
+    /**
+     * @since 0.71.0
+     */
+    height: number;
+    /**
+     * @since 0.71.0
+     */
+    seed: number;
+    /**
+     * How many rewrites the program did.
+     * @since 0.71.0
+     */
+    rewrites: number;
+    /**
+     * Rewrites per rule.
+     * @since 0.71.0
+     */
+    ruleRewrites: { [rule: string]: number };
+    /**
+     * Work units spent (counted the same on every machine).
+     * @since 0.71.0
+     */
+    work: number;
+    /**
+     * Always true: a program that does not finish throws.
+     * @since 0.71.0
+     */
+    finished: boolean;
+    /**
+     * Things the run noticed that are not errors: a step that found no match, an `until` that stopped at its max with matches left.
+     * @since 0.71.0
+     */
+    notes: { pointer: string; message: string; times: number }[];
+    /**
+     * Rules that can never match the start grid, with the value they need, and the document's other warnings.
+     * @since 0.71.0
+     */
+    warnings?: { pointer: string; file: Json; message: string; hint: string }[];
+    /**
+     * With `frames`: the snapshots as rows, with how many rewrites had been done at each.
+     * @since 0.71.0
+     */
+    frames?: { rewrite: number; rows: string[] }[];
+    /**
+     * The id of the entity that was written.
+     * @since 0.71.0
+     */
+    into?: string;
+    /**
+     * With `into`: how many logic cells changed.
+     * @since 0.71.0
+     */
+    cellsChanged?: number;
+  }
+
+  /**
    * Level generation from an example while the game runs (the global `tilemap`).
    * @since 0.17.0
    */
   export interface TilemapGeneratorAPI {
     /**
-     * Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: ["#####", "#...#", "#.o.#", "#####"], legend: { "#": 1, "o": { prefab: "prefabs/coin.prefab.json" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: "#" } }, place: { entity: "level", tilemap: { tileset: "art/tiles.png", tileSize: [16, 16] } } }); job.promise.then((r) => console.log("ready after", r.stats.attempts, "attempt(s)")); or poll job.progress and job.done in onUpdate.
+     * Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: ["#####", "#...#", "#.o.#", "#####"], legend: { "#": 1, "o": { prefab: "prefabs/coin.prefab.json" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: "#" } }, place: { entity: "level", tilemap: { tileset: "art/tiles.png", tileSize: [16, 16] } } }); job.promise.then((r) => console.log("ready after", r.stats.attempts, "attempt(s)")); or poll job.progress and job.done in onUpdate. Classic methods (`method: "rooms" | "caves" | "walk" | "maze"`) need no sample: tilemap.generate({ method: "rooms", legend: { wall: 0, floor: 1 }, size: [48, 32], seed: level.int(0, 2147483647) }) and then job.rooms, job.doors, job.links, job.deadEnds (cell coordinates) once job.done; the same seed always gives the same level.
      * @since 0.17.0
      */
     generate(options: TilemapGenerateOptions): TilemapGeneration;
+    /**
+     * Rewrites a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed), now, in one call: the command tilemap.rewrite. A rule is a pattern `from` and what it becomes `to`; the `program` says in which order. Every choice comes from `seed`, so pass the game's generator (rng.int(0, 2147483647)) to replay a level. Arguments and the document are checked at once: a mistake throws an Error whose message names the JSON pointer and whose hint says how to fix it. The grid is ASCII rows (`grid` + `legend`) or the logic layer of an entity (`from`), and the result is returned as rows and/or written with `into`. The call is synchronous on the game thread and runs the whole program before it returns: the default `maxWork` (2^29) can block for about a second on a large grid, so at play time pass a lower `maxWork` (an error says when it is not enough) or generate between levels.
+     * @since 0.71.0
+     */
+    rewrite(options: TilemapRewriteOptions): TilemapRewriteResult;
+    /**
+     * The cells a viewer sees on a Tilemap (the entity or its id), by symmetric shadowcasting: walls (`blocking`, default the Tilemap's solidTiles) stop sight, two open cells within the radius see each other or neither does, and the walls that are reached are seen too. With `memory` (an entity with a TileMemory component) the cells in sight are also marked explored, for fog of war. It is the command tilemap.fov: the same arguments and result. Throws, with the JSON pointer and a hint, when an argument is wrong (a viewer outside the map, an unknown metric, an entity without a Tilemap or TileMemory). Example: const r = tilemap.fov({ tilemap: "ground", from: [player.col, player.row], radius: 8, memory: "fog" }); for (const row of r.rows) console.log(row);
+     * @since 0.71.0
+     */
+    fov(options: TilemapFovOptions): TilemapFov;
+    /**
+     * Whether one cell of a Tilemap sees another: `visible` is exactly whether `to` is in tilemap.fov of `from` (same radius, metric and blocking), `cells` is the straight line between them and `blocker` the first blocking cell on it. Throws on a bad argument, like tilemap.fov. It is the command tilemap.line_of_sight. Example: if (tilemap.lineOfSight({ tilemap: "ground", from: [guard.col, guard.row], to: [hero.col, hero.row], radius: 10 }).visible) this.alert();
+     * @since 0.71.0
+     */
+    lineOfSight(options: TilemapLineOfSightOptions): TilemapLineOfSight;
+  }
+
+  /**
+   * Arguments of tilemap.fov (the command of the same name). Cells are [col, row] or { col, row }, 0-based, row 0 = the TOP row.
+   * @since 0.71.0
+   */
+  export interface TilemapFovOptions {
+    /**
+     * The entity with the Tilemap, or its id.
+     * @since 0.71.0
+     */
+    tilemap: Entity | string;
+    /**
+     * The viewer's cell; it must be inside the map. The viewer always sees its own cell.
+     * @since 0.71.0
+     */
+    from: readonly [number, number] | { col: number; row: number };
+    /**
+     * How far it sees, in cells measured by `metric` (0 = only its own cell). Default: no limit.
+     * @since 0.71.0
+     */
+    radius?: number;
+    /**
+     * How the radius measures distance: euclidean (default) is a disc, chebyshev a square, manhattan a diamond.
+     * @since 0.71.0
+     */
+    metric?: "euclidean" | "chebyshev" | "manhattan";
+    /**
+     * Tile numbers that block sight (-1 = the empty cells). Default: the Tilemap's solidTiles, which are also the tiles that stop Light2D shadows with occludesLight.
+     * @since 0.71.0
+     */
+    blocking?: number[];
+    /**
+     * An entity with a TileMemory component: the cells in sight are marked explored there; it starts over when the map's size changed.
+     * @since 0.71.0
+     */
+    memory?: Entity | string;
+    /**
+     * Also list the cells in sight as [col, row] pairs in row-major order, at most 4096 (default false).
+     * @since 0.71.0
+     */
+    cells?: boolean;
+    /**
+     * Return `rows` (default true; left out automatically for a window over 16384 cells).
+     * @since 0.71.0
+     */
+    rows?: boolean;
+  }
+
+  /**
+   * Result of tilemap.fov.
+   * @since 0.71.0
+   */
+  export interface TilemapFov {
+    /**
+     * The viewer's cell.
+     * @since 0.71.0
+     */
+    from: [number, number];
+    /**
+     * The radius used (-1 = no limit).
+     * @since 0.71.0
+     */
+    radius: number;
+    /**
+     * The metric used.
+     * @since 0.71.0
+     */
+    metric: string;
+    /**
+     * The box of cells that was looked at: the radius clipped to the map. `rows` covers exactly this box.
+     * @since 0.71.0
+     */
+    window: { col: number; row: number; width: number; height: number };
+    /**
+     * Cells in sight, the viewer's own included.
+     * @since 0.71.0
+     */
+    count: number;
+    /**
+     * One string per row of `window`: '#' = in sight, '.' = not. Absent with rowsOmitted.
+     * @since 0.71.0
+     */
+    rows?: string[];
+    /**
+     * True when the window was too big (over 16384 cells) for `rows`.
+     * @since 0.71.0
+     */
+    rowsOmitted?: boolean;
+    /**
+     * The cells in sight, when asked (at most 4096).
+     * @since 0.71.0
+     */
+    cells?: [number, number][];
+    /**
+     * True when more cells were in sight than `cells` lists.
+     * @since 0.71.0
+     */
+    cellsTruncated?: boolean;
+    /**
+     * With `memory`: the cells explored for the first time by this call, the explored cells in all, the cells of the map, and whether the memory started over because the map's size changed.
+     * @since 0.71.0
+     */
+    memory?: { entity: string; newlyExplored: number; explored: number; total: number; reset: boolean };
+  }
+
+  /**
+   * Arguments of tilemap.lineOfSight (the command tilemap.line_of_sight).
+   * @since 0.71.0
+   */
+  export interface TilemapLineOfSightOptions {
+    /**
+     * The entity with the Tilemap, or its id.
+     * @since 0.71.0
+     */
+    tilemap: Entity | string;
+    /**
+     * The viewer's cell.
+     * @since 0.71.0
+     */
+    from: readonly [number, number] | { col: number; row: number };
+    /**
+     * The cell looked at.
+     * @since 0.71.0
+     */
+    to: readonly [number, number] | { col: number; row: number };
+    /**
+     * A target farther than this (by `metric`) is not visible. Default: no limit.
+     * @since 0.71.0
+     */
+    radius?: number;
+    /**
+     * How the radius measures distance.
+     * @since 0.71.0
+     */
+    metric?: "euclidean" | "chebyshev" | "manhattan";
+    /**
+     * Tile numbers that block sight. Default: the Tilemap's solidTiles.
+     * @since 0.71.0
+     */
+    blocking?: number[];
+  }
+
+  /**
+   * Result of tilemap.lineOfSight.
+   * @since 0.71.0
+   */
+  export interface TilemapLineOfSight {
+    /**
+     * The viewer's cell.
+     * @since 0.71.0
+     */
+    from: [number, number];
+    /**
+     * The cell looked at.
+     * @since 0.71.0
+     */
+    to: [number, number];
+    /**
+     * Whether `to` is in the field of view of `from`: the answer.
+     * @since 0.71.0
+     */
+    visible: boolean;
+    /**
+     * The Chebyshev distance in cells.
+     * @since 0.71.0
+     */
+    distance: number;
+    /**
+     * The straight line (Bresenham) from `from` to `to`, both included, at most 4096 cells; the same cells in both directions.
+     * @since 0.71.0
+     */
+    cells: [number, number][];
+    /**
+     * True when the line was longer than `cells`.
+     * @since 0.71.0
+     */
+    cellsTruncated?: boolean;
+    /**
+     * The first blocking cell of that line after `from` (a seen wall is its own blocker), or null. The line is not the shadowcasting that decides `visible`: at a corner they can disagree.
+     * @since 0.71.0
+     */
+    blocker: [number, number] | null;
   }
 
   /**
@@ -21759,10 +22595,16 @@ declare module "factoria" {
   export const scene: SceneAPI;
 
   /**
-   * Level generation (tilemap.generate). Not the tilemap of an entity: that is entity.tilemap.
+   * Level generation (tilemap.generate) and rewrite rules (tilemap.rewrite). Not the tilemap of an entity: that is entity.tilemap.
    * @since 0.17.0
    */
   export const tilemap: TilemapGeneratorAPI;
+
+  /**
+   * Levels built from your own prefabs while the game runs (level.assemble). Not an entity's level.
+   * @since 0.71.0
+   */
+  export const level: LevelAPI;
 
   /**
    * Game control.
@@ -23640,6 +24482,60 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly offset: Vec2;
+  }
+  /**
+   * An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening of another piece. Put it on a child entity of the piece prefab's root: the entity's Transform is the opening's position and its rotation turns `facing`. Two connectors join when their `type` is equal, their `size` is equal within a small tolerance and their world facings are opposite; the placer turns the new piece so its connector faces the open one. Works in 2D (x right, y up; `facing` uses x and y) and in 3D. A connector with a zero facing or a size that is not above 0 is reported and ignored.
+   * 
+   * Category: 2D
+   * @since 0.71.0
+   */
+  export interface ConnectorComponent {
+    /**
+     * The kind of opening, a free word ("door", "corridor", "gate"). Two connectors join only when their types are equal.
+     * @since 0.71.0
+     */
+    type: string;
+    /**
+     * Opening width in world units, above 0. Two connectors join only when their sizes are equal within a small tolerance, so a 2 m door never meets a 1 m corridor.
+     * @since 0.71.0
+     */
+    size: number;
+    /**
+     * The outward direction of the opening, in the entity's local space: [1, 0, 0] (default) is +X. 2D pieces use x and y (+Y is up); in 3D a piece's forward is -Z. The entity's rotation and its parents' turn it into the world facing. It must not be zero.
+     * @since 0.71.0
+     */
+    get facing(): Vec3;
+    set facing(value: Vec3Like);
+  }
+  /**
+   * Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble rejects overlaps with. By default the box is measured from the sprites, shapes, tilemaps and meshes of the piece and its active children (piece_bounds, fa/scene/level_piece.h); a piece that mixes 2D visuals and meshes gets its z extent from the meshes only. Set autoBounds to false to give the box by hand, for doors that stick out or open sides that should not count.
+   * 
+   * Category: 2D
+   * @since 0.71.0
+   */
+  export interface LevelPieceComponent {
+    /**
+     * Local corner [x, y, z] of the box with the smallest coordinates, in the root's space (scaled and turned with the root). Used only when autoBounds is false.
+     * @since 0.71.0
+     */
+    get boundsMin(): Vec3;
+    set boundsMin(value: Vec3Like);
+    /**
+     * Local corner [x, y, z] of the box with the largest coordinates. Used only when autoBounds is false. 2D pieces use x and y.
+     * @since 0.71.0
+     */
+    get boundsMax(): Vec3;
+    set boundsMax(value: Vec3Like);
+    /**
+     * true (default): the box is measured from the piece's visuals and meshes. false: it is boundsMin and boundsMax.
+     * @since 0.71.0
+     */
+    autoBounds: boolean;
+    /**
+     * An array of strings, free labels of the piece ("start", "boss", "dead-end"). Entries that are not strings are ignored. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.71.0
+     */
+    tags: any;
   }
   /**
    * Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz simulation moves smoothly on a 120-144 Hz display (docs/RENDERING.md, "Render interpolation"). Only the drawing changes: Transform, physics, scripts, bounds and commands always see the real, latest pose; the blend is never written to the Transform. Children follow an interpolated parent and a Camera is viewed from its blended pose. A pose set outside the fixed step (a script's update, a command) or after entity.teleport() is not smeared: it is drawn where it is. The project default is factoria.json render.interpolation (false); add this component to opt one entity in ("on") or out ("off"). Nothing is blended while the game is paused or stepped.
@@ -32183,6 +33079,30 @@ declare module "factoria" {
      */
     retro3dColorDither: boolean;
   }
+  /**
+   * The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
+   * 
+   * Category: 2D
+   * @since 0.71.0
+   */
+  export interface TileMemoryComponent {
+    /**
+     * Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's width the memory is stale: it reads as nothing explored.
+     * @since 0.71.0
+     */
+    width: number;
+    /**
+     * Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it differs from the Tilemap's height the memory is stale: it reads as nothing explored.
+     * @since 0.71.0
+     */
+    height: number;
+    /**
+     * The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.71.0
+     */
+    get runs(): Int32Array;
+    set runs(value: Int32Array | readonly number[]);
+  }
   /** Component views by name, as returned by entity.get(name). */
   export interface Components {
     EntityInfo: EntityInfoComponent;
@@ -32192,6 +33112,8 @@ declare module "factoria" {
     SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
+    Connector: ConnectorComponent;
+    LevelPiece: LevelPieceComponent;
     Interpolation: InterpolationComponent;
     Light2D: Light2DComponent;
     ShadowCaster2D: ShadowCaster2DComponent;
@@ -32279,6 +33201,7 @@ declare module "factoria" {
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
+    TileMemory: TileMemoryComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
   export interface ComponentInit {
@@ -32289,6 +33212,8 @@ declare module "factoria" {
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
+    Connector: { type?: string; size?: number; facing?: Vec3Like };
+    LevelPiece: { boundsMin?: Vec3Like; boundsMax?: Vec3Like; autoBounds?: boolean; tags?: any };
     Interpolation: { mode?: "inherit" | "on" | "off" };
     Light2D: { type?: "point" | "directional"; color?: ColorLike; intensity?: number; radius?: number; falloff?: number; height?: number; direction?: number; elevation?: number; castShadows?: boolean; size?: number; lightLayers?: number; cookie?: string; cookieRotationDeg?: number; cookieScale?: number };
     ShadowCaster2D: { shape?: "spriteAlpha" | "polygon" | "box"; points?: Float32Array; size?: Vec2Like; alphaThreshold?: number; selfShadow?: boolean; lightLayers?: number; enabled?: boolean };
@@ -32376,6 +33301,7 @@ declare module "factoria" {
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
+    TileMemory: { width?: number; height?: number; runs?: Int32Array };
   }
   /**
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).

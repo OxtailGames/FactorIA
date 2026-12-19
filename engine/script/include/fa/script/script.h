@@ -189,6 +189,9 @@ public:
     // would cancel those jobs die with the context, and nothing else would ever step them. A job started by the console, the MCP
     // server or the editor is not in the list and is left alone.
     virtual void drop_script_jobs(const std::vector<int>& jobs) { (void)jobs; }
+    // The same for the level.assemble jobs (`jobs`: the numbers level.assemble_start answered to the script's calls; another id
+    // space than the tilemap.generate jobs), called together with drop_script_jobs. Nothing is created by a job that is dropped.
+    virtual void drop_script_assemble_jobs(const std::vector<int>& jobs) { (void)jobs; }
     // Stops the background loads the script side started (background_load_start), an async scene load's pending switch
     // included, and drops their updates not delivered yet: the handles that would hear them die with the JavaScript context.
     // Called with drop_script_jobs, when the context is created or closed. Loads started by a command are left alone.

@@ -2350,11 +2350,14 @@
   // with a window. The level does not depend on how the work is cut. A generation belongs to the scene that started it: a scene
   // load rejects it, and a result is placed only while that scene is still the current one.
   const generateJobs = new Map();  // job id -> handle
+  // level.assemble (below) is stepped by the same generateTick: its jobs are another id space (level.assemble_start), kept apart.
+  const assembleJobs = new Map();  // job id -> LevelAssembly
+  const activeGenerations = () => generateJobs.size + assembleJobs.size;
   class TilemapGeneration {
     constructor(id, info, label, sceneGen, place) {
       this.$id = id; this.$label = label; this.$gen = sceneGen; this.$place = place;
       this.$progress = 0; this.$done = false; this.$error = ""; this.$hint = ""; this.$result = null;
-      this.$attempts = 0; this.$work = 0;
+      this.$attempts = 0; this.$work = 0; this.$preview = null;
       this.$info = info;
       this.promise = new Promise((resolve, reject) => { this.$resolve = resolve; this.$reject = reject; });
       this.promise.catch(() => {});  // a script that only polls `done` is not reported for a failure it can read in `error`
@@ -2367,12 +2370,22 @@
     get error() { return this.$error; }
     /** How to fix `error`, or "". */
     get hint() { return this.$hint; }
-    /** What tilemap.generate returns (rows, legend, counts, stats...; `placed` has the scene.place_ascii report when `place` was given), or null until done. */
+    /** What tilemap.generate returns (rows, legend, counts, stats...; `placed` has the scene.place_ascii report when `place` was given; a classic method adds method, options, attempt, rooms, doors, links and deadEnds), or null until done. */
     get result() { return this.$result; }
     /** Attempts started so far (a dead end restarts with the next derived seed). */
     get attempts() { return this.$attempts; }
     /** Units of work done so far (the same unit as stats.work, counted the same on every machine). */
     get work() { return this.$work; }
+    /** Classic methods (`method` "rooms", "caves", "walk", "maze") with `preview: true`: the level as the generator has it now, as the rows of the final level (an array of strings, row 0 on top), or null before the first one and for the wfc method. Updated every frame until `done`. */
+    get preview() { return this.$preview; }
+    /** Classic methods, once `done`: [{id, x, y, w, h, cells}] in cell coordinates (column x, row y from the top-left; tilemap.cell_to_world gives the world position). An empty array for the wfc method and before the level is ready. */
+    get rooms() { return this.$result && this.$result.rooms ? this.$result.rooms : []; }
+    /** Classic methods, once `done`: [{x, y, roomA, roomB}], the cells where a corridor enters a room as a door (rooms with `doors: true`). */
+    get doors() { return this.$result && this.$result.doors ? this.$result.doors : []; }
+    /** Classic methods, once `done`: [{roomA, roomB, loop}], the rooms a corridor joins (`loop` true for a link beyond the tree of rooms). */
+    get links() { return this.$result && this.$result.links ? this.$result.links : []; }
+    /** Classic methods, once `done`: [{x, y}], the floor cells at the end of a dead-end corridor (good places for a treasure). */
+    get deadEnds() { return this.$result && this.$result.deadEnds ? this.$result.deadEnds : []; }
     /** Stops a generation that is still running and frees its memory; the Promise rejects. */
     cancel() {
       if (this.$done) return;
@@ -2382,7 +2395,7 @@
   function generateFail(h, err, cancelNative) {
     generateJobs.delete(h.$id);
     if (cancelNative) N.callCommand("tilemap.generate_cancel", { job: h.$id });
-    N.generateActive(generateJobs.size);
+    N.generateActive(activeGenerations());
     h.$done = true;
     h.$error = err.message || "unknown error"; h.$hint = err.hint || "";
     const e = new Error(`${h.$label} failed: ${h.$error}` + (h.$hint ? ` (hint: ${h.$hint})` : ""));
@@ -2391,7 +2404,7 @@
   }
   function generateFinish(h, result) {
     generateJobs.delete(h.$id);
-    N.generateActive(generateJobs.size);
+    N.generateActive(activeGenerations());
     if (h.$place) {
       if (N.sceneGeneration() !== h.$gen) return generateFail(h, { message: "the scene that asked for this level is no longer the current one, so its objects were not placed", hint: "Start the generation again in the new scene." }, false);
       const args = Object.assign({}, h.$place, { rows: result.rows, legend: result.legend });
@@ -2411,7 +2424,8 @@
   const GENERATE_FRAME_WORK = 500000;
   function generateTick(budgetMs) {
     const live = Array.from(generateJobs);
-    const share = Math.max(1, live.length);
+    const liveAssemblies = Array.from(assembleJobs);
+    const share = Math.max(1, live.length + liveAssemblies.length);
     for (const [id, h] of live) {
       if (N.sceneGeneration() !== h.$gen) { generateFail(h, { message: "the scene was unloaded before the level was finished", hint: "Start the generation again in the new scene." }, true); continue; }
       const args = { job: id };
@@ -2421,16 +2435,111 @@
       if (!r.ok) { generateFail(h, r.error || {}, false); continue; }
       const st = r.result;
       h.$progress = Math.max(h.$progress, st.progress); h.$attempts = st.attempts; h.$work = st.work;
+      if (st.rows) h.$preview = st.rows;
       if (st.done) generateFinish(h, st.result);
+    }
+    for (const [id, h] of liveAssemblies) {
+      if (h.$done) continue;  // a handle that a script cancelled from a callback of this very tick is not stepped
+      if (N.sceneGeneration() !== h.$gen) { assembleFail(h, { message: "the scene was unloaded before the level was finished, so no piece was created", hint: "Start the assembly again in the new scene." }, true); continue; }
+      const args = { job: id };
+      if (budgetMs > 0) args.budgetMs = budgetMs / share;
+      else args.work = Math.max(1, Math.floor(ASSEMBLE_FRAME_WORK / share));
+      if (h.$wantPreview) args.preview = true;
+      const r = N.callCommand("level.assemble_step", args);
+      if (!r.ok) { assembleFail(h, r.error || {}, false); continue; }
+      const st = r.result;
+      h.$progress = Math.max(h.$progress, st.progress); h.$work = st.work;
+      if (st.done) { assembleFinish(h, st.result); continue; }
+      h.$pieces = st.pieces;
+      if (st.level) h.$preview = st.level;
     }
   }
   function generateReset() {
     for (const h of Array.from(generateJobs.values())) generateFail(h, { message: "the scene was unloaded before the level was finished", hint: "Start the generation again in the new scene." }, true);
+    for (const h of Array.from(assembleJobs.values())) assembleFail(h, { message: "the scene was unloaded before the level was finished, so no piece was created", hint: "Start the assembly again in the new scene." }, true);
   }
+  // level.assemble: a level built from the developer's own prefabs (rooms, corridors, junctions) while the game runs. The command
+  // level.assemble_start checks the arguments and measures the prefabs at once, generateTick then advances the job every frame
+  // through level.assemble_step (a fixed number of work units per frame without a window, a few ms with one), and the last step
+  // creates the entities. Like a generation, an assembly belongs to the scene that started it.
+  const ASSEMBLE_FRAME_WORK = 20000;
+  class LevelAssembly {
+    constructor(id, info, label, sceneGen, wantPreview) {
+      this.$id = id; this.$label = label; this.$gen = sceneGen; this.$wantPreview = wantPreview;
+      this.$progress = 0; this.$done = false; this.$error = ""; this.$hint = ""; this.$result = null;
+      this.$work = 0; this.$pieces = 0; this.$preview = null; this.$info = info;
+      this.promise = new Promise((resolve, reject) => { this.$resolve = resolve; this.$reject = reject; });
+      this.promise.catch(() => {});  // a script that only polls `done` is not reported for a failure it can read in `error`
+    }
+    /** How far the assembler is, 0..1. Never goes down; 1 when `done` and it worked. */
+    get progress() { return this.$progress; }
+    /** True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`). */
+    get done() { return this.$done; }
+    /** Why it failed, or "". */
+    get error() { return this.$error; }
+    /** How to fix `error`, or "". */
+    get hint() { return this.$hint; }
+    /** What level.assemble returns (pieces with their entity ids, connections, open, items, mainPath, proof, stats...), or null until done. */
+    get result() { return this.$result; }
+    /** Units of work done so far (the same unit as stats.work, counted the same on every machine). */
+    get work() { return this.$work; }
+    /** Pieces placed so far in the attempt that is running (it can fall when an attempt restarts); 0 once done: read `result.pieces`. */
+    get pieces() { return this.$pieces; }
+    /** With `preview: true`: the level as the assembler has it now, {pieces, connections, open} (no entities yet), updated every frame until `done`; null before the first one. */
+    get preview() { return this.$preview; }
+    /** Stops an assembly that is still running; nothing is created and the Promise rejects. */
+    cancel() {
+      if (this.$done) return;
+      assembleFail(this, { message: "cancelled before it finished, so no piece was created", hint: "" }, true);
+    }
+  }
+  function assembleFail(h, err, cancelNative) {
+    assembleJobs.delete(h.$id);
+    if (cancelNative) N.callCommand("level.assemble_cancel", { job: h.$id });
+    N.generateActive(activeGenerations());
+    h.$done = true; h.$pieces = 0;
+    h.$error = err.message || "unknown error"; h.$hint = err.hint || "";
+    const e = new Error(`${h.$label} failed: ${h.$error}` + (h.$hint ? ` (hint: ${h.$hint})` : ""));
+    e.code = err.code; e.hint = h.$hint;
+    h.$reject(e);
+  }
+  function assembleFinish(h, result) {
+    assembleJobs.delete(h.$id);
+    N.generateActive(activeGenerations());
+    h.$done = true; h.$progress = 1; h.$pieces = 0; h.$result = result;
+    h.$resolve(result);
+  }
+  const levelApi = {
+    assemble(options) {
+      if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw new Error(`level.assemble(options) expects an object such as { pieces: [{ prefab: "prefabs/room.prefab.json", start: true }, { prefab: "prefabs/hall.prefab.json", passage: true }], count: { min: 6, max: 10 }, seed: 7 }, got ${inspect(options)}`);
+      }
+      const args = Object.assign({}, options);
+      let wantPreview = false;
+      if (args.preview !== undefined) {
+        if (typeof args.preview !== "boolean") throw new Error(`level.assemble: \`preview\` must be true or false, got ${inspect(args.preview)}`);
+        wantPreview = args.preview;
+        delete args.preview;
+      }
+      if (args.parent instanceof Entity) args.parent = args.parent.id;
+      const r = N.callCommand("level.assemble_start", plain(args));
+      if (!r.ok) {
+        const err = r.error || {};
+        const e = new Error(`level.assemble failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+        e.code = err.code; e.hint = err.hint;
+        throw e;
+      }
+      const info = r.result;
+      const h = new LevelAssembly(info.job, info, `level.assemble(${info.kinds} kinds of piece, seed ${info.seed})`, N.sceneGeneration(), wantPreview);
+      assembleJobs.set(info.job, h);
+      N.generateActive(activeGenerations());
+      return h;
+    },
+  };
   const tilemapApi = {
     generate(options) {
       if (options === null || typeof options !== "object" || Array.isArray(options)) {
-        throw new Error(`tilemap.generate(options) expects an object such as { sample: ["#####", "#...#", "#####"], legend: { "#": 0 }, size: [32, 20], seed: 7 }, got ${inspect(options)}`);
+        throw new Error(`tilemap.generate(options) expects an object such as { sample: ["#####", "#...#", "#####"], legend: { "#": 0 }, size: [32, 20], seed: 7 } or { method: "rooms", legend: { wall: 0, floor: 1 }, size: [48, 32], seed: 7 }, got ${inspect(options)}`);
       }
       const args = Object.assign({}, options);
       let place = null;
@@ -2477,7 +2586,7 @@
       const info = r.result;
       const h = new TilemapGeneration(info.job, info, `tilemap.generate(${info.width} x ${info.height}, seed ${info.seed})`, N.sceneGeneration(), place);
       generateJobs.set(info.job, h);
-      N.generateActive(generateJobs.size);
+      N.generateActive(activeGenerations());
       return h;
     },
   };
@@ -5132,8 +5241,61 @@
     cancel(target) { N.feelCancel(target === undefined || target === null ? null : entityHandle(target, "feel.cancel(target)")); },
   };
 
+  // ================================================================================================================== sight
+  // tilemap.fov(options) / tilemap.lineOfSight(options): sight on the cells of a Tilemap (the commands tilemap.fov and
+  // tilemap.line_of_sight; docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). Entities are passed as the entity or its id,
+  // cells as [col, row] or { col, row }.
+  {
+    const sightCall = (label, command, options, cellKeys) => {
+      if (options === null || typeof options !== "object" || Array.isArray(options) || options instanceof Entity) {
+        throw new Error(`${label}(options) expects an object such as { tilemap: "ground", from: [3, 2], radius: 8 }, got ${inspect(options)}`);
+      }
+      const args = Object.assign({}, options);
+      for (const key of ["tilemap", "memory"]) {
+        if (args[key] instanceof Entity) args[key] = args[key].id;
+      }
+      for (const key of cellKeys) {
+        const c = args[key];
+        if (c && typeof c === "object" && !Array.isArray(c) && "col" in c && "row" in c) args[key] = [c.col, c.row];
+      }
+      const r = N.callCommand(command, plain(args));
+      if (!r.ok) {
+        const err = r.error || {};
+        const e = new Error(`${label} failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+        e.code = err.code; e.hint = err.hint;
+        throw e;
+      }
+      return r.result;
+    };
+    // fov({ tilemap, from, radius?, metric?, blocking?, memory?, cells?, rows? }): the cells `from` sees. Returns { count, window,
+    // rows?, cells?, memory? } (see the command tilemap.fov); throws on a bad argument.
+    tilemapApi.fov = (options) => sightCall("tilemap.fov", "tilemap.fov", options, ["from"]);
+    // lineOfSight({ tilemap, from, to, radius?, metric?, blocking? }): { visible, distance, cells, blocker }.
+    tilemapApi.lineOfSight = (options) => sightCall("tilemap.lineOfSight", "tilemap.line_of_sight", options, ["from", "to"]);
+  }
+  // tilemap.rewrite(options): the rewrite rules of the command of the same name, run now (one call, no frames to wait for).
+  // Returns the command's result ({ rows, legend, counts, rewrites, ruleRewrites, work, notes, warnings?, frames?, ... }); a problem throws
+  // an Error with the command's message (it names the JSON pointer) and hint.
+  tilemapApi.rewrite = function rewrite(options) {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error(`tilemap.rewrite(options) expects an object such as { rules: { rules: { grow: { from: ["water ."], to: ["water water"], rotate: true } }, program: [{ apply: "grow", times: 10 }] }, grid: ["......", "..~..."], legend: { "~": 1 }, seed: rng.int(0, 2147483647) } (or file: "rules/cave.rewrite.json" instead of rules), got ${inspect(options)}`);
+    }
+    const args = Object.assign({}, options);
+    for (const key of ["from", "into"]) {
+      if (args[key] instanceof Entity) args[key] = args[key].id;
+    }
+    const r = N.callCommand("tilemap.rewrite", plain(args));
+    if (!r.ok) {
+      const err = r.error || {};
+      const e = new Error(`tilemap.rewrite failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+      e.code = err.code; e.hint = err.hint;
+      throw e;
+    }
+    return r.result;
+  };
+
   const factoria = {
-    Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
+    Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, level: levelApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };

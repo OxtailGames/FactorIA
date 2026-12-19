@@ -130,9 +130,11 @@ struct ScriptSystem::Impl {
     JsVal hooks;     // H: hooks the prelude gives to C++
 
     int generateJobs =
-        0;  // tilemap.generate generations the script side still advances (tilemap API in factoria.js); dispatch_platform calls its generateTick while it is above 0
+        0;  // tilemap.generate generations and level.assemble assemblies the script side still advances (factoria.js); dispatch_platform calls its generateTick while it is above 0
     std::vector<int>
         wfcJobIds;  // the jobs tilemap.generate_start answered to calls of the script (ScriptHost::drop_script_jobs)
+    std::vector<int>
+        assembleJobIds;  // the jobs level.assemble_start answered to calls of the script (another id space: ScriptHost::drop_script_assemble_jobs)
     // ---- WebSocket connections of the scripts (the `websocket` object of the prelude, docs/NETWORKING.md "WebSocket"). They
     // belong to the scene that opened them: resetScene releases every one, and what a client still reports after that is dropped.
     struct WebSocketEntry {

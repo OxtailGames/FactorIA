@@ -2544,12 +2544,36 @@
      "doc": "The arguments of tilemap.generate: the same as the command tilemap.generate (docs/AI_GUIDE.md, section 9.8), plus `place`. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer; the generation itself runs over the next frames.",
      "members": [
       {
+       "sig": "method?: \"wfc\" | \"rooms\" | \"caves\" | \"walk\" | \"maze\"",
+       "doc": "How the level is made. \"wfc\" (default) learns `sample`. The classic generators need no sample, only `legend: { wall, floor, corridor?, door? }` (each a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor): \"rooms\" (rooms joined by corridors), \"caves\", \"walk\" (drunkard's walk) and \"maze\". The same `constraints` and `reachability` are judged on the finished level; a level that breaks one is refused and the next derived seed is tried (up to maxAttempts). The result adds method, options, attempt, rooms, doors, links and deadEnds. Refused with model, n, symmetry, periodic, periodicInput or terrains unless equal to their default."
+      },
+      {
+       "sig": "rooms?: { minRoomSize?: number; maxRoomSize?: number; padding?: number; corridorWidth?: number; loops?: number; doors?: boolean }",
+       "doc": "method \"rooms\" options: minRoomSize 2..64 (default 4), maxRoomSize minRoomSize..128 (default 10), padding 1..8 (default 1), corridorWidth 1..3 (default 1), loops 0..1 (default 0: the chance per partition of an extra link, not an exact fraction of the rooms), doors (default false: a `door` cell where a corridor enters a room)."
+      },
+      {
+       "sig": "caves?: { fill?: number; steps?: number; birth?: number; survive?: number; minRegion?: number; connect?: \"join\" | \"largest\" }",
+       "doc": "method \"caves\" options: fill 0..1 (default 0.45), steps 0..20 (default 4), birth 0..8 (default 5), survive 0..8 (default 4), minRegion (default 16), connect \"join\" (default, tunnels join the regions) or \"largest\"."
+      },
+      {
+       "sig": "walk?: { walkers?: number; coverage?: number; turnChance?: number; maxSteps?: number; roomChance?: number; roomMin?: number; roomMax?: number }",
+       "doc": "method \"walk\" options: walkers 1..64 (default 3), coverage 0.01..0.9 (default 0.4), turnChance 0..1 (default 0.25), maxSteps (default 0: 20 times the cells inside), roomChance 0..1 (default 0), roomMin and roomMax 2..15 (defaults 3 and 5)."
+      },
+      {
+       "sig": "maze?: { algorithm?: \"backtracker\" | \"growingTree\"; corridorWidth?: number; wallWidth?: number; braid?: number }",
+       "doc": "method \"maze\" options: algorithm \"backtracker\" (default) or \"growingTree\", corridorWidth 1..3 and wallWidth 1..3 (default 1), braid 0..1 (default 0: the chance a dead end is opened into a loop)."
+      },
+      {
+       "sig": "preview?: boolean",
+       "doc": "Classic methods only (default false): `TilemapGeneration.preview` holds the rows of the level as the generator has it now, updated every frame, so a loading screen can draw it growing. Costs one pass over the cells per frame."
+      },
+      {
        "sig": "sample?: string | Entity | string[] | { rows: string[]; legend?: Json; legendFrom?: string }",
        "doc": "The example to learn from: an entity with a Tilemap, ASCII rows (an array of strings, or one string with line breaks) with `legend`, an object {rows, legend?, legendFrom?} or the path of a JSON file holding one. Required for the overlapping model. Glyphs whose legend entry has a `prefab` are the markers (spawn points, coins, enemies) that `place` turns into entities."
       },
       {
        "sig": "legend?: Json",
-       "doc": "Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. \".\" and \" \" are empty unless defined here."
+       "doc": "Glyph -> tile index or {tile?, prefab?, id?, overrides?, offset?...}, the format of scene.place_ascii. \".\" and \" \" are empty unless defined here. With a classic `method` it also holds the keys wall and floor (required) and corridor and door (default floor), each a tile number, an entry or the name of another glyph; its other keys are glyphs `constraints` may name."
       },
       {
        "sig": "legendFrom?: string",
@@ -2557,7 +2581,7 @@
       },
       {
        "sig": "size: number | [number, number] | { width: number; height: number }",
-       "doc": "Output size in cells; each side 1..2048 (a phone wants far less: the work grows with width x height x the patterns of the sample)."
+       "doc": "Output size in cells; each side 1..2048 (5..2048 for a classic method; a phone wants far less: the work grows with width x height x the patterns of the sample)."
       },
       {
        "sig": "seed?: number",
@@ -2644,7 +2668,27 @@
       },
       {
        "sig": "readonly result: Json | null",
-       "doc": "What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready."
+       "doc": "What the command tilemap.generate returns: {model, width, height, seed, rows, legend, counts, stats: {attempts, work, ...}, constraints?, reachability?, warnings?, placed?}; null until the level is ready. A classic method returns method (instead of model), options, attempt (1-based) and rooms, doors, links, deadEnds as well."
+      },
+      {
+       "sig": "readonly preview: string[] | null",
+       "doc": "With `preview: true` and a classic method: the level as the generator has it now (the rows of the final level, row 0 on top), updated every frame until `done`; null before the first one and for the wfc method."
+      },
+      {
+       "sig": "readonly rooms: { id: number; x: number; y: number; w: number; h: number; cells: number }[]",
+       "doc": "Classic methods, once `done`: the rooms in cell coordinates (column x, row y from the top-left; tilemap.cell_to_world gives the world position). Empty before the level is ready and for the wfc method. Check `scene.generation` before using a result you kept across a scene load."
+      },
+      {
+       "sig": "readonly doors: { x: number; y: number; roomA: number; roomB: number }[]",
+       "doc": "Classic methods, once `done`: the door cells (rooms with `doors: true`) and the rooms each one joins."
+      },
+      {
+       "sig": "readonly links: { roomA: number; roomB: number; loop: boolean }[]",
+       "doc": "Classic methods, once `done`: the pairs of rooms a corridor joins; `loop` is true for a link beyond the tree of rooms."
+      },
+      {
+       "sig": "readonly deadEnds: { x: number; y: number }[]",
+       "doc": "Classic methods, once `done`: the floor cells at the end of a dead-end corridor, in cell coordinates (good places for a treasure)."
       },
       {
        "sig": "readonly attempts: number",
@@ -2666,12 +2710,431 @@
     },
     {
      "kind": "interface",
+     "name": "LevelAssembleOptions",
+     "doc": "The arguments of level.assemble: the same as the command level.assemble (docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md), plus `preview`; `parent` also takes an Entity. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer and a hint; the assembly itself runs over the next frames.",
+     "members": [
+      {
+       "sig": "pieces: { prefab: string; name?: string; weight?: number; minCount?: number; maxCount?: number; unique?: boolean; required?: boolean; start?: boolean; goal?: boolean; passage?: boolean }[]",
+       "doc": "The kinds of piece the level is built from (1..128), one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). `prefab` is the project path (\"prefabs/room.prefab.json\"); `name` (default the file name without .prefab.json, unique) is what the result calls the kind; `weight` (default 1, 0 = placed only to meet minCount or required) is the chance among the kinds that fit; `minCount`, `maxCount` (0 = no limit), `unique` and `required` bound how many; `start` marks the kind the level begins with (at least one piece must), `goal` the kind the goal can be, `passage` a corridor or junction (no key, ability or goal goes there)."
+      },
+      {
+       "sig": "count?: number | { min?: number; max?: number }",
+       "doc": "How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256."
+      },
+      {
+       "sig": "dimensions?: \"2d\" | \"3d\" | \"auto\"",
+       "doc": "`2d` turns pieces about Z (x right, y up; the result's rotation is [0, 0, degrees]); `3d` about Y (forward is -Z; rotation [0, degrees, 0]). Default `auto`: 3d when any piece has a 3D box."
+      },
+      {
+       "sig": "rotations?: number[]",
+       "doc": "The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]; [0, 180] keeps pieces upright."
+      },
+      {
+       "sig": "anyAngle?: boolean",
+       "doc": "Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Default false."
+      },
+      {
+       "sig": "overlapMargin?: number",
+       "doc": "Two pieces may overlap by up to this much on every axis (world units, default 0.01). Negative keeps a gap between them."
+      },
+      {
+       "sig": "match?: { sizeTolerance?: number; facingTolerance?: number; compatibleTypes?: string[][] }",
+       "doc": "When two connectors join: the same type (or a pair of `compatibleTypes`, e.g. [[\"door\", \"archway\"]]), equal size within `sizeTolerance` and facing each other within `facingTolerance` (dot(a, b) <= -(1 - tolerance))."
+      },
+      {
+       "sig": "loops?: { chance?: number; max?: number; tolerance?: number }",
+       "doc": "Rings: two open connectors of two placed pieces that coincide (closer than `tolerance`) and match can be joined, with this `chance` each, up to `max` loops (default 0.5 and 4; max 0 closes none)."
+      },
+      {
+       "sig": "capOpen?: boolean",
+       "doc": "Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false."
+      },
+      {
+       "sig": "capTag?: string",
+       "doc": "The LevelPiece tag that marks a cap piece (default \"cap\")."
+      },
+      {
+       "sig": "maxOpenConnectors?: number",
+       "doc": "-1 (default) = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried."
+      },
+      {
+       "sig": "maxAttempts?: number",
+       "doc": "Levels tried, each with the next derived seed, before giving up with the reason (default 16, at most 256)."
+      },
+      {
+       "sig": "maxWork?: number",
+       "doc": "A safety net on the candidates tested over all attempts (default 4000000, far above normal use). A count of work, not a time: it never depends on the speed of the machine."
+      },
+      {
+       "sig": "gates?: Json",
+       "doc": "{keys?, consumableKeys?, movement?, abilities?, sideBranchChance?, maxStates?}: put locks, keys and abilities on the level and prove it can be finished. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. See the command level.assemble."
+      },
+      {
+       "sig": "seed?: number",
+       "doc": "Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Pass the game's generator (rng.int(0, 2147483647)) to replay a level. Default 0."
+      },
+      {
+       "sig": "parent?: Entity | string",
+       "doc": "An entity (or its id) to put the pieces under; their positions are then relative to it. Default: the scene root. A parent that does not exist throws with the pointer /parent."
+      },
+      {
+       "sig": "dryRun?: boolean",
+       "doc": "Compute the level and return it in `result`, create no entity. Default false."
+      },
+      {
+       "sig": "preview?: boolean",
+       "doc": "`LevelAssembly.preview` holds the level as the assembler has it now, updated every frame, so a loading screen can draw it growing. Costs a pass over the pieces per frame. Default false."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "LevelAssembly",
+     "doc": "A level being assembled by level.assemble. It works a little every frame (within a budget: 20000 units of work per frame in tests and headless runs, so the frames it takes never depend on the machine; about 4 ms per frame in a game with a window; up to 8 can run at once and, like tilemap.generate, they share the budget), so the game keeps running and drawing while it works. Values change between frames only, never in the middle of your code. The level it ends with does not depend on how the work was cut into frames. The pieces are created as entities by the frame that finishes it, none before. An assembly belongs to the scene that started it: when another scene is loaded it fails (error says so) and nothing is created. The prefabs are measured when you call level.assemble: a prefab file edited while the assembly runs is not measured again.",
+     "members": [
+      {
+       "sig": "readonly progress: number",
+       "doc": "How far the assembler is, 0..1. Never goes down; 1 when the level is built. It can stay put while an attempt that broke a requirement restarts."
+      },
+      {
+       "sig": "readonly done: boolean",
+       "doc": "True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`)."
+      },
+      {
+       "sig": "readonly error: string",
+       "doc": "Why it failed (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone, the scene changed, cancelled...), or an empty string."
+      },
+      {
+       "sig": "readonly hint: string",
+       "doc": "How to fix `error`, or an empty string."
+      },
+      {
+       "sig": "readonly result: Json | null",
+       "doc": "What the command level.assemble returns: {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces: [{index, kind, entity, position, rotation, bounds, parent, cap}], connections, open, items, mainPath, proof, stats, warnings?}; null until the level is built. `pieces[i].entity` is the id of the entity created for the piece (absent with `dryRun`)."
+      },
+      {
+       "sig": "readonly work: number",
+       "doc": "Units of work done so far, the unit of maxWork and stats.work (the same on every machine)."
+      },
+      {
+       "sig": "readonly pieces: number",
+       "doc": "Pieces placed so far in the attempt that is running (it can fall when an attempt restarts). 0 once `done`: read `result.pieces`."
+      },
+      {
+       "sig": "readonly preview: { pieces: Json[]; connections: Json[]; open: Json[] } | null",
+       "doc": "With `preview: true`: the level as the assembler has it now (the attempt in progress; the same shapes as `result`, without entities), updated every frame until `done`; null before the first one."
+      },
+      {
+       "sig": "readonly promise: Promise<Json>",
+       "doc": "Resolves with `result` once the level is built and its pieces exist as entities; rejects with an Error (message + hint) when the assembly fails, is cancelled, or its scene is unloaded."
+      },
+      {
+       "sig": "cancel(): void",
+       "doc": "Stops an assembly that is still running; nothing is created and the Promise rejects. Does nothing once `done`."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "LevelAPI",
+     "doc": "Levels built from the game's own prefabs while it runs (the global `level`).",
+     "members": [
+      {
+       "sig": "assemble(options: LevelAssembleOptions): LevelAssembly",
+       "doc": "Builds a level from your own room, corridor and junction prefabs that join where their Connectors meet, 2D or 3D: it starts from the piece marked `start`, hangs a piece on every free opening whose type, size and facing fit, turns it, rejects any placement that overlaps a piece already there, and optionally closes loops, caps open ends and places keys, locks and abilities (see `gates`). The arguments are checked and every prefab is measured by this call (it loads them: call it at a loading point); the work is then spread over the next frames, and the handle tells when the level is ready. It is the command level.assemble run in pieces: the same arguments and seed give the same level, pieces and stats.work as the command, on every platform, whatever the frame rate. The pieces become entities in the running scene in the frame the handle finishes. The engine makes no door, key or enemy: the game puts them from `result.connections[].lock` and `result.items`. An assembly belongs to the scene that started it (a load rejects it); at most 8 run at once. Example: const job = level.assemble({ pieces: [{ prefab: \"prefabs/room.prefab.json\", start: true, goal: true }, { prefab: \"prefabs/hall.prefab.json\", weight: 4, passage: true }, { prefab: \"prefabs/cap.prefab.json\", weight: 0 }], count: { min: 6, max: 10 }, capOpen: true, seed: rng.int(0, 2147483647) }); job.promise.then((r) => console.log(\"built\", r.pieces.length, \"pieces\")); or poll job.progress and job.done in onUpdate."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapRewriteOptions",
+     "doc": "The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite rules\"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.",
+     "members": [
+      {
+       "sig": "rules?: Json",
+       "doc": "The rewrite document itself (format factoria.rewrite/1): { values?, rules: { name: { from, to, weight?, rotate?, mirror? } }, program: [steps] }. Give `rules` or `file`, never both."
+      },
+      {
+       "sig": "file?: string",
+       "doc": "Project path of a *.rewrite.json file holding the document. Give `file` or `rules`."
+      },
+      {
+       "sig": "seed: number",
+       "doc": "Picks every random choice: the same rules, grid and seed give the same result on every machine. Pass the game's generator, e.g. rng.int(0, 2147483647), so a run can be replayed."
+      },
+      {
+       "sig": "grid?: string[] | string",
+       "doc": "The grid to rewrite as ASCII rows (an array of strings, or one string with line breaks), every row the same length; glyphs are named by `legend` ('.' and ' ' are 0). Give `grid` or `from`."
+      },
+      {
+       "sig": "legend?: { [glyph: string]: number | string }",
+       "doc": "Glyph (one character) -> a value 0..65535 or the name of a value of the document. With `from` it only chooses the glyphs of the answer."
+      },
+      {
+       "sig": "from?: string | Entity",
+       "doc": "An entity with a Tilemap: its logic layer is the grid to rewrite, and its rules.values name values for the document. Give `from` or `grid`."
+      },
+      {
+       "sig": "into?: string | Entity",
+       "doc": "An entity with a Tilemap (the same size as the grid) whose logic layer receives the result; the tiles are re-dressed by its rules (tilemap.apply_rules, or `auto`). The rows are then not returned unless `rows` is true."
+      },
+      {
+       "sig": "rows?: boolean",
+       "doc": "Return the result as ASCII rows. Default: true without `into`, false with it."
+      },
+      {
+       "sig": "frames?: number",
+       "doc": "2 to 64: also return `frames`, that many snapshots of the run (the first is the start, the last the result, evenly spaced in rewrites): a filmstrip. 0 (default): none."
+      },
+      {
+       "sig": "maxWork?: number",
+       "doc": "Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. A program that needs more throws a budget_exceeded error naming the step and the rule. Default 536870912."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapRewriteResult",
+     "doc": "What tilemap.rewrite returns: the rewritten grid and what the run did.",
+     "members": [
+      {
+       "sig": "rows?: string[]",
+       "doc": "The result as ASCII rows, row 0 on top; the glyphs are those of `legend`."
+      },
+      {
+       "sig": "legend: { [glyph: string]: number }",
+       "doc": "The glyph of every value the rows hold, and of the values of your `legend` (the first glyph you gave for each): yours first, then the first letter of a value's name, then a palette."
+      },
+      {
+       "sig": "counts: { [glyph: string]: number }",
+       "doc": "How many cells of the result hold each glyph."
+      },
+      {
+       "sig": "values: { [name: string]: number }",
+       "doc": "The value names of the document (merged with the Tilemap's rules.values)."
+      },
+      {
+       "sig": "width: number",
+       "doc": ""
+      },
+      {
+       "sig": "height: number",
+       "doc": ""
+      },
+      {
+       "sig": "seed: number",
+       "doc": ""
+      },
+      {
+       "sig": "rewrites: number",
+       "doc": "How many rewrites the program did."
+      },
+      {
+       "sig": "ruleRewrites: { [rule: string]: number }",
+       "doc": "Rewrites per rule."
+      },
+      {
+       "sig": "work: number",
+       "doc": "Work units spent (counted the same on every machine)."
+      },
+      {
+       "sig": "finished: boolean",
+       "doc": "Always true: a program that does not finish throws."
+      },
+      {
+       "sig": "notes: { pointer: string; message: string; times: number }[]",
+       "doc": "Things the run noticed that are not errors: a step that found no match, an `until` that stopped at its max with matches left."
+      },
+      {
+       "sig": "warnings?: { pointer: string; file: Json; message: string; hint: string }[]",
+       "doc": "Rules that can never match the start grid, with the value they need, and the document's other warnings."
+      },
+      {
+       "sig": "frames?: { rewrite: number; rows: string[] }[]",
+       "doc": "With `frames`: the snapshots as rows, with how many rewrites had been done at each."
+      },
+      {
+       "sig": "into?: string",
+       "doc": "The id of the entity that was written."
+      },
+      {
+       "sig": "cellsChanged?: number",
+       "doc": "With `into`: how many logic cells changed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "TilemapGeneratorAPI",
      "doc": "Level generation from an example while the game runs (the global `tilemap`).",
      "members": [
       {
        "sig": "generate(options: TilemapGenerateOptions): TilemapGeneration",
-       "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate."
+       "doc": "Generates a level from a small example level with Wave Function Collapse: every n x n window of the result also exists in the sample, so it looks like the sample but is new for every seed. The arguments are checked at once (a mistake throws with a JSON pointer and a hint); the work is then spread over the next frames within a budget, so a phone does not stall, and the handle tells when the level is ready. It is the command tilemap.generate run in pieces: the same arguments give the same level, rows and stats.work as the command, on every platform, whatever the frame rate. With `place` the Tilemap and the sample's markers (spawn points, coins, enemies: the glyphs with a `prefab`) become entities in the running scene, as scene.import_ascii places them. A generation belongs to the scene that started it (a load rejects it); at most 8 run at once, they share the per-frame budget equally (starting more makes each one slower, never a frame longer), and their solver memory adds up under 256 MB. `place` is checked by this call (keys entity, tilemap, position, anchor, replace, and their types), so a mistake throws here and not after the whole generation. The call itself builds the model (one frame, longer for a big sample); after that an attempt advances in chunks of about 16384 work units, so a step stays near its budget; the rebuild of the entropy heap, the re-tiling of a terrain level and each path search of `reachability` are not cut and run to their end in one step. Keep levels for run time modest. Example: const level = rng.create(runSeed); const job = tilemap.generate({ sample: [\"#####\", \"#...#\", \"#.o.#\", \"#####\"], legend: { \"#\": 1, \"o\": { prefab: \"prefabs/coin.prefab.json\" } }, size: [40, 24], seed: level.int(0, 2147483647), constraints: { border: { tile: \"#\" } }, place: { entity: \"level\", tilemap: { tileset: \"art/tiles.png\", tileSize: [16, 16] } } }); job.promise.then((r) => console.log(\"ready after\", r.stats.attempts, \"attempt(s)\")); or poll job.progress and job.done in onUpdate. Classic methods (`method: \"rooms\" | \"caves\" | \"walk\" | \"maze\"`) need no sample: tilemap.generate({ method: \"rooms\", legend: { wall: 0, floor: 1 }, size: [48, 32], seed: level.int(0, 2147483647) }) and then job.rooms, job.doors, job.links, job.deadEnds (cell coordinates) once job.done; the same seed always gives the same level."
+      },
+      {
+       "sig": "rewrite(options: TilemapRewriteOptions): TilemapRewriteResult",
+       "doc": "Rewrites a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed), now, in one call: the command tilemap.rewrite. A rule is a pattern `from` and what it becomes `to`; the `program` says in which order. Every choice comes from `seed`, so pass the game's generator (rng.int(0, 2147483647)) to replay a level. Arguments and the document are checked at once: a mistake throws an Error whose message names the JSON pointer and whose hint says how to fix it. The grid is ASCII rows (`grid` + `legend`) or the logic layer of an entity (`from`), and the result is returned as rows and/or written with `into`. The call is synchronous on the game thread and runs the whole program before it returns: the default `maxWork` (2^29) can block for about a second on a large grid, so at play time pass a lower `maxWork` (an error says when it is not enough) or generate between levels."
+      },
+      {
+       "sig": "fov(options: TilemapFovOptions): TilemapFov",
+       "doc": "The cells a viewer sees on a Tilemap (the entity or its id), by symmetric shadowcasting: walls (`blocking`, default the Tilemap's solidTiles) stop sight, two open cells within the radius see each other or neither does, and the walls that are reached are seen too. With `memory` (an entity with a TileMemory component) the cells in sight are also marked explored, for fog of war. It is the command tilemap.fov: the same arguments and result. Throws, with the JSON pointer and a hint, when an argument is wrong (a viewer outside the map, an unknown metric, an entity without a Tilemap or TileMemory). Example: const r = tilemap.fov({ tilemap: \"ground\", from: [player.col, player.row], radius: 8, memory: \"fog\" }); for (const row of r.rows) console.log(row);"
+      },
+      {
+       "sig": "lineOfSight(options: TilemapLineOfSightOptions): TilemapLineOfSight",
+       "doc": "Whether one cell of a Tilemap sees another: `visible` is exactly whether `to` is in tilemap.fov of `from` (same radius, metric and blocking), `cells` is the straight line between them and `blocker` the first blocking cell on it. Throws on a bad argument, like tilemap.fov. It is the command tilemap.line_of_sight. Example: if (tilemap.lineOfSight({ tilemap: \"ground\", from: [guard.col, guard.row], to: [hero.col, hero.row], radius: 10 }).visible) this.alert();"
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapFovOptions",
+     "doc": "Arguments of tilemap.fov (the command of the same name). Cells are [col, row] or { col, row }, 0-based, row 0 = the TOP row.",
+     "members": [
+      {
+       "sig": "tilemap: Entity | string",
+       "doc": "The entity with the Tilemap, or its id."
+      },
+      {
+       "sig": "from: readonly [number, number] | { col: number; row: number }",
+       "doc": "The viewer's cell; it must be inside the map. The viewer always sees its own cell."
+      },
+      {
+       "sig": "radius?: number",
+       "doc": "How far it sees, in cells measured by `metric` (0 = only its own cell). Default: no limit."
+      },
+      {
+       "sig": "metric?: \"euclidean\" | \"chebyshev\" | \"manhattan\"",
+       "doc": "How the radius measures distance: euclidean (default) is a disc, chebyshev a square, manhattan a diamond."
+      },
+      {
+       "sig": "blocking?: number[]",
+       "doc": "Tile numbers that block sight (-1 = the empty cells). Default: the Tilemap's solidTiles, which are also the tiles that stop Light2D shadows with occludesLight."
+      },
+      {
+       "sig": "memory?: Entity | string",
+       "doc": "An entity with a TileMemory component: the cells in sight are marked explored there; it starts over when the map's size changed."
+      },
+      {
+       "sig": "cells?: boolean",
+       "doc": "Also list the cells in sight as [col, row] pairs in row-major order, at most 4096 (default false)."
+      },
+      {
+       "sig": "rows?: boolean",
+       "doc": "Return `rows` (default true; left out automatically for a window over 16384 cells)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapFov",
+     "doc": "Result of tilemap.fov.",
+     "members": [
+      {
+       "sig": "from: [number, number]",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "radius: number",
+       "doc": "The radius used (-1 = no limit)."
+      },
+      {
+       "sig": "metric: string",
+       "doc": "The metric used."
+      },
+      {
+       "sig": "window: { col: number; row: number; width: number; height: number }",
+       "doc": "The box of cells that was looked at: the radius clipped to the map. `rows` covers exactly this box."
+      },
+      {
+       "sig": "count: number",
+       "doc": "Cells in sight, the viewer's own included."
+      },
+      {
+       "sig": "rows?: string[]",
+       "doc": "One string per row of `window`: '#' = in sight, '.' = not. Absent with rowsOmitted."
+      },
+      {
+       "sig": "rowsOmitted?: boolean",
+       "doc": "True when the window was too big (over 16384 cells) for `rows`."
+      },
+      {
+       "sig": "cells?: [number, number][]",
+       "doc": "The cells in sight, when asked (at most 4096)."
+      },
+      {
+       "sig": "cellsTruncated?: boolean",
+       "doc": "True when more cells were in sight than `cells` lists."
+      },
+      {
+       "sig": "memory?: { entity: string; newlyExplored: number; explored: number; total: number; reset: boolean }",
+       "doc": "With `memory`: the cells explored for the first time by this call, the explored cells in all, the cells of the map, and whether the memory started over because the map's size changed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapLineOfSightOptions",
+     "doc": "Arguments of tilemap.lineOfSight (the command tilemap.line_of_sight).",
+     "members": [
+      {
+       "sig": "tilemap: Entity | string",
+       "doc": "The entity with the Tilemap, or its id."
+      },
+      {
+       "sig": "from: readonly [number, number] | { col: number; row: number }",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "to: readonly [number, number] | { col: number; row: number }",
+       "doc": "The cell looked at."
+      },
+      {
+       "sig": "radius?: number",
+       "doc": "A target farther than this (by `metric`) is not visible. Default: no limit."
+      },
+      {
+       "sig": "metric?: \"euclidean\" | \"chebyshev\" | \"manhattan\"",
+       "doc": "How the radius measures distance."
+      },
+      {
+       "sig": "blocking?: number[]",
+       "doc": "Tile numbers that block sight. Default: the Tilemap's solidTiles."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TilemapLineOfSight",
+     "doc": "Result of tilemap.lineOfSight.",
+     "members": [
+      {
+       "sig": "from: [number, number]",
+       "doc": "The viewer's cell."
+      },
+      {
+       "sig": "to: [number, number]",
+       "doc": "The cell looked at."
+      },
+      {
+       "sig": "visible: boolean",
+       "doc": "Whether `to` is in the field of view of `from`: the answer."
+      },
+      {
+       "sig": "distance: number",
+       "doc": "The Chebyshev distance in cells."
+      },
+      {
+       "sig": "cells: [number, number][]",
+       "doc": "The straight line (Bresenham) from `from` to `to`, both included, at most 4096 cells; the same cells in both directions."
+      },
+      {
+       "sig": "cellsTruncated?: boolean",
+       "doc": "True when the line was longer than `cells`."
+      },
+      {
+       "sig": "blocker: [number, number] | null",
+       "doc": "The first blocking cell of that line after `from` (a seen wall is its own blocker), or null. The line is not the shadowcasting that decides `visible`: at a corner they can disagree."
       }
      ]
     },
@@ -5520,7 +5983,13 @@
      "kind": "const",
      "name": "tilemap",
      "type": "TilemapGeneratorAPI",
-     "doc": "Level generation (tilemap.generate). Not the tilemap of an entity: that is entity.tilemap."
+     "doc": "Level generation (tilemap.generate) and rewrite rules (tilemap.rewrite). Not the tilemap of an entity: that is entity.tilemap."
+    },
+    {
+     "kind": "const",
+     "name": "level",
+     "type": "LevelAPI",
+     "doc": "Levels built from your own prefabs while the game runs (level.assemble). Not an entity's level."
     },
     {
      "kind": "const",

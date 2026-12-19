@@ -20,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -409,10 +410,16 @@ public:
 private:
     CommandResult call_inner(std::string_view name, const Json& args) const;
 
+    // info.inputSchema compiled on the command's first call (a compiled schema costs memory, and a game calls a handful of
+    // the hundreds of commands): what call() validates against. std::call_once makes the first calls from several threads safe.
+    struct LazySchema {
+        std::once_flag once;
+        CompiledSchema compiled;
+    };
     struct Entry {
         CommandInfo info;
         CommandHandler handler;
-        CompiledSchema schema;     // info.inputSchema compiled by add(): what call() validates against
+        std::shared_ptr<LazySchema> schema;
         bool acceptsMeta = false;  // the schema declares a "_meta" property, so call() keeps that key
     };
     std::map<std::string, Entry, std::less<>> commands_;

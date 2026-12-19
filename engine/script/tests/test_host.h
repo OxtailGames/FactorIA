@@ -177,6 +177,10 @@ struct TestHost : ScriptHost {
     void drop_script_jobs(const std::vector<int>& jobs) override {
         droppedJobs.insert(droppedJobs.end(), jobs.begin(), jobs.end());
     }
+    std::vector<int> droppedAssembleJobs;  // the same for the level.assemble jobs
+    void drop_script_assemble_jobs(const std::vector<int>& jobs) override {
+        droppedAssembleJobs.insert(droppedAssembleJobs.end(), jobs.begin(), jobs.end());
+    }
     Json project_settings() const override { return proj; }
     std::string storage_secret_store_app() const override { return storeApp; }
     double fixed_dt() const override { return fdt; }

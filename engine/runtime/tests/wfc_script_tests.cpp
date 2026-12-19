@@ -405,3 +405,66 @@ TEST_CASE("tilemap.generate_step: the Tilemap of `into` is gone when the level i
     // the failed job was dropped
     CHECK(s.call("tilemap.generate_cancel", Json::object({{"job", start.result["job"]}})).result["cancelled"] == false);
 }
+
+TEST_CASE("tilemap.generate (script): a classic method with the game's seed gives the same rooms for the same seed, "
+          "others for another") {
+    Session s;
+    s.write("scripts/dungeon.js", R"JS(
+import { Behaviour, tilemap, rng, scene } from "factoria";
+export default class Dungeon extends Behaviour {
+  onStart() {
+    const gen = scene.generation;
+    const seed = rng.create(globalThis.gameSeed).int(0, 2147483647);
+    const job = tilemap.generate({
+      method: "rooms", legend: { wall: 0, floor: 1 }, size: [40, 28], seed,
+      rooms: { minRoomSize: 4 }, preview: true, place: { entity: "run" },
+    });
+    this.job = job;
+    job.promise.then((r) => {
+      if (scene.generation !== gen) return;  // another scene was loaded while it worked: drop the answer
+      // the player in the first room, a treasure in the first dead end
+      const room = job.rooms[0];
+      globalThis.level = JSON.stringify({
+        rows: r.rows, rooms: job.rooms, deadEnds: job.deadEnds, links: job.links, doors: job.doors,
+        player: [room.x + Math.floor(room.w / 2), room.y + Math.floor(room.h / 2)],
+        treasure: job.deadEnds.length ? [job.deadEnds[0].x, job.deadEnds[0].y] : null,
+        method: r.method, attempt: r.attempt,
+      });
+    });
+  }
+}
+)JS");
+    s.write("scenes/dungeon.scene.json",
+            R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}},
+        {"id":"gen","components":{"Transform":{},"Script":{"path":"scripts/dungeon.js"}}}]})");
+    auto run = [&](int gameSeed) {
+        s.eval("globalThis.level = undefined; globalThis.gameSeed = " + std::to_string(gameSeed) + ";");
+        std::string err;
+        REQUIRE_MESSAGE(s.engine.load_scene("scenes/dungeon.scene.json", &err), err);
+        for (int f = 0; f < 400 && s.eval("typeof globalThis.level").get<std::string>() == "undefined"; ++f)
+            s.engine.step(1);
+        REQUIRE(s.eval("typeof globalThis.level").get<std::string>() == "string");
+        return Json::parse(s.eval("globalThis.level").get<std::string>());
+    };
+    const Json a = run(11);
+    CHECK(a["method"] == "rooms");
+    CHECK(a["rows"].size() == 28);
+    REQUIRE(a["rooms"].size() >= 2);
+    CHECK(a["links"].size() >= 1);
+    const Tilemap* tm = s.engine.world().get<Tilemap>(s.engine.world().find("run"));
+    REQUIRE(tm != nullptr);
+    CHECK(tm->width == 40);
+    CHECK(tm->height == 28);
+    // the player's cell is floor
+    const int px = a["player"][0].get<int>(), py = a["player"][1].get<int>();
+    CHECK(tm->tiles[std::size_t(py * 40 + px)] == 1);
+    if (!a["treasure"].is_null())
+        CHECK(tm->tiles[std::size_t(a["treasure"][1].get<int>() * 40 + a["treasure"][0].get<int>())] == 1);
+
+    const Json same = run(11);
+    CHECK(same["rows"] == a["rows"]);
+    CHECK(same["rooms"] == a["rooms"]);
+    CHECK(same["deadEnds"] == a["deadEnds"]);
+    const Json other = run(12);
+    CHECK(other["rows"] != a["rows"]);
+}

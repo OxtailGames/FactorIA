@@ -1170,6 +1170,47 @@ static void register_core_and_2d(TypeRegistry& r) {
         .runtime_only()
         .read_only();
 
+    r.add<Connector>(
+         "Connector",
+         "An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening "
+         "of another piece. Put it on a child entity of the piece prefab's root: the entity's Transform is the "
+         "opening's position and its rotation turns `facing`. Two connectors join when their `type` is equal, their "
+         "`size` is equal within a small tolerance and their world facings are opposite; the placer turns the new "
+         "piece so its connector faces the open one. Works in 2D (x right, y up; `facing` uses x and y) and in 3D. A "
+         "connector with a zero facing or a size that is not above 0 is reported and ignored.",
+         "2D")
+        .field("type", &Connector::type,
+               "The kind of opening, a free word (\"door\", \"corridor\", \"gate\"). Two connectors join only when "
+               "their types are equal.")
+        .field("size", &Connector::size,
+               "Opening width in world units, above 0. Two connectors join only when their sizes are equal within a "
+               "small tolerance, so a 2 m door never meets a 1 m corridor.")
+        .field("facing", &Connector::facing,
+               "The outward direction of the opening, in the entity's local space: [1, 0, 0] (default) is +X. 2D "
+               "pieces use x and y (+Y is up); in 3D a piece's forward is -Z. The entity's rotation and its parents' "
+               "turn it into the world facing. It must not be zero.");
+
+    r.add<LevelPiece>(
+         "LevelPiece",
+         "Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble "
+         "rejects overlaps with. By default the box is measured from the sprites, shapes, tilemaps and meshes of the "
+         "piece and its active children (piece_bounds, fa/scene/level_piece.h); a piece that mixes 2D visuals and "
+         "meshes gets its z extent from the meshes only. Set autoBounds to false to give the box by hand, for doors "
+         "that stick out or open sides that should not count.",
+         "2D")
+        .field("boundsMin", &LevelPiece::boundsMin,
+               "Local corner [x, y, z] of the box with the smallest coordinates, in the root's space (scaled and "
+               "turned with the root). Used only when autoBounds is false.")
+        .field("boundsMax", &LevelPiece::boundsMax,
+               "Local corner [x, y, z] of the box with the largest coordinates. Used only when autoBounds is false. 2D "
+               "pieces use x and y.")
+        .field("autoBounds", &LevelPiece::autoBounds,
+               "true (default): the box is measured from the piece's visuals and meshes. false: it is boundsMin and "
+               "boundsMax.")
+        .field("tags", &LevelPiece::tags,
+               "An array of strings, free labels of the piece (\"start\", \"boss\", \"dead-end\"). Entries that "
+               "are not strings are ignored.");
+
     r.add<Interpolation>("Interpolation",
                          "Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz "
                          "simulation moves smoothly on "
@@ -6530,6 +6571,40 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("retro3dColorDither", &SceneSettings::retro3dColorDither,
                "Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth "
                "quantises. false (default) = none. Only matters where the colour depth is above 0.");
+
+    // M103.4: fog-of-war memory of one viewer.
+    r.add<TileMemory>(
+         "TileMemory",
+         "The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes "
+         "and "
+         "tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to "
+         "this "
+         "entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the "
+         "entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, \"9.18.1 Fog of war\"). It saves with the "
+         "scene "
+         "as run lengths, so a "
+         "mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the "
+         "Tilemap's "
+         "width or height no longer match `width` and `height`, the memory counts as empty and the next write starts "
+         "over.",
+         "2D")
+        .field(
+            "width", &TileMemory::width,
+            "Columns of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When "
+            "it differs from the Tilemap's width the memory is stale: it reads as nothing explored.")
+        .range(0, 65536)
+        .field(
+            "height", &TileMemory::height,
+            "Rows of the Tilemap this memory was written for; 0 = nothing remembered yet. Set by tilemap.fov. When it "
+            "differs from the Tilemap's height the memory is stale: it reads as nothing explored.")
+        .range(0, 65536)
+        .field(
+            "runs", &TileMemory::runs,
+            "The explored cells as run lengths over the cells in row-major order (row 0 = the TOP row): first the "
+            "number of UNSEEN cells (0 when the first cell is seen), then the seen cells, then unseen, alternating. "
+            "The numbers add up to width * height; a list that does not (a hand edit, a resized map) reads as nothing "
+            "explored. [] = nothing explored. Example for a 4 x 2 map whose top row and the first cell of the bottom "
+            "row are seen: [0, 5, 3]. Write it through tilemap.fov, not by hand.");
 }
 
 void ensure_builtin_components() {
