@@ -88,7 +88,7 @@ export default class LevelLoader extends Behaviour {
 
 Where WFC copies an example, **rewrite rules** grow a level from a few rules: "find this block of cells, put that block instead", plus a program that says how often and in which order. A river that grows, a road that branches, torches and chests put on the walls and corners of a room. The same rules, grid and `seed` give the same grid on every machine. The grid is the Tilemap's logic layer (integers 0..65535, 0 = empty, row 0 on top) or ASCII rows.
 
-A document `rules/room.rewrite.json` (format `factoria.rewrite/1`, schema `schemas/rewrite.schema.json`; `project.validate` checks every `*.rewrite.json`: the names in `rules.values` of the Tilemaps of your scenes and prefabs count as known names, and a rule that cannot match a grid made only of 0, the document's values and those values is a warning. A value a script gives a Tilemap at run time is not seen there: write it as a number or in the document's `values`):
+A document `rules/room.rewrite.json` (format `factoria.rewrite/1`, schema `schemas/rewrite.schema.json`; `project.validate` checks every `*.rewrite.json`: the names in `rules.values` of the Tilemaps of your scenes and prefabs count as known names (a name the document defines in its own `values` always keeps the document's number), and a rule that cannot match a grid made only of 0, the document's values and those values is a warning. A value a script gives a Tilemap at run time is not seen there: write it as a number or in the document's `values`):
 
 ```json
 { "format": "factoria.rewrite/1",

@@ -87,12 +87,20 @@ TEST_CASE(
     // Needs 8, which nothing gives: the warning says what it assumed.
     p.file("rules/eight.rewrite.json", R"({"rules":{"pave":{"from":["8 ."],"to":["8 8"]}},
         "program":[{"apply":"pave","times":2}]})");
+    // The document's own number wins over the project's: water is 2 here, 1 in the Tilemap, and that is no conflict.
+    p.file("rules/own.rewrite.json",
+           R"({"values":{"water":2},"rules":{"grow":{"from":["water ."],"to":["water water"]}},
+        "program":[{"apply":"grow","times":4}]})");
     const ValidationReport r = validate_project(p.dir);
     for (const auto& e : r.errors) {
+        CHECK_MESSAGE(e.file != "rules/own.rewrite.json", e.to_string());
         CHECK_MESSAGE(e.file != "rules/names.rewrite.json", e.to_string());
         CHECK_MESSAGE(e.file != "rules/seven.rewrite.json", e.to_string());
     }
-    for (const auto& w : r.warnings) CHECK_MESSAGE(w.file != "rules/seven.rewrite.json", w.to_string());
+    for (const auto& w : r.warnings) {
+        CHECK_MESSAGE(w.file != "rules/seven.rewrite.json", w.to_string());
+        CHECK_MESSAGE(w.file != "rules/own.rewrite.json", w.to_string());
+    }
     const ValidationIssue* typo = nullptr;
     for (const auto& e : r.errors)
         if (e.file == "rules/typo.rewrite.json") typo = &e;

@@ -61,10 +61,15 @@ void check_rewrite_documents(const std::string& projectDir, std::vector<Validati
         }
         const std::string fallback = "Fix the rewrite document (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite "
                                      "rules\", schemas/rewrite.schema.json).";
-        std::vector<TilemapIssue> issues = rewrite_issues(*json, projectValues);
+        // A name the document defines in its own "values" keeps the document's number: the document may run on a grid whose Tilemap
+        // numbers it differently, so the project's number for that name is not offered (it would be a false conflict).
+        std::map<std::string, int> names = projectValues;
+        if (json->is_object() && json->contains("values") && (*json)["values"].is_object())
+            for (auto it = (*json)["values"].begin(); it != (*json)["values"].end(); ++it) names.erase(it.key());
+        std::vector<TilemapIssue> issues = rewrite_issues(*json, names);
         const bool failed = std::any_of(issues.begin(), issues.end(), [](const TilemapIssue& i) { return i.error; });
         if (!failed) {
-            auto program = parse_rewrite(*json, projectValues);
+            auto program = parse_rewrite(*json, names);
             if (program.ok()) {
                 std::set<int> start{0};
                 for (const auto& kv : program->values) start.insert(kv.second);

@@ -543,7 +543,7 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
                               std::vector<ValidationIssue>& warnings);
 // project.validate: every *.rewrite.json anywhere in the project (same folders as the timelines): a document that does not parse is an error
 // (file, JSON pointer, fix); the parser's warnings and the rules that can never match are warnings. The names of the Tilemaps' rules.values
-// in scenes and prefabs (`projectValues`, `projectNumbers`) count as known names: tilemap.rewrite takes them from the Tilemap it runs on.
+// in scenes and prefabs, except the names a document defines in its own "values" (`projectValues`, `projectNumbers`) count as known names: tilemap.rewrite takes them from the Tilemap it runs on.
 // The start grid is not known, so a rule counts as able to match when it needs only 0, a value of the document, a value of those
 // Tilemaps or a value an earlier rule writes. Values a script gives a Tilemap at run time are not seen here.
 void check_rewrite_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
