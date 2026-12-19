@@ -859,12 +859,16 @@ TEST_CASE(
                 note(pl->items[i]);
             }
             for (std::size_t i = 0; i < pl->locks.size(); ++i) {
-                const ProgressCell c = pl->locks[i];
+                REQUIRE(i < pl->lockCells.size());
+                REQUIRE_FALSE(pl->lockCells[i].empty());
+                CHECK(pl->lockCells[i].front() == pl->locks[i]);
                 const auto& cells = gp->edgeCells[std::size_t(gp->gates[i].edge)];
-                CHECK(std::find(cells.begin(), cells.end(), c.y * L.width + c.x) != cells.end());
-                CHECK(is_walkable(L.at(c.x, c.y)));
-                CHECK(L.at(c.x, c.y) != LevelCell::Floor);
-                note(c);
+                for (const ProgressCell c : pl->lockCells[i]) {
+                    CHECK(std::find(cells.begin(), cells.end(), c.y * L.width + c.x) != cells.end());
+                    CHECK(is_walkable(L.at(c.x, c.y)));
+                    CHECK(L.at(c.x, c.y) != LevelCell::Floor);
+                    note(c);
+                }
             }
             // the same level gets the same cells
             auto again = place_progress_marks(*gp);
@@ -873,6 +877,7 @@ TEST_CASE(
             CHECK(again->goal == pl->goal);
             CHECK(again->items == pl->items);
             CHECK(again->locks == pl->locks);
+            CHECK(again->lockCells == pl->lockCells);
         }
     }
 }

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -11,6 +12,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/tilemap.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -33,11 +35,21 @@ const char* kScene = R"({
   ]
 })";
 
-// The example of docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Keys, locks and abilities", as written there.
-const char* kDocExample = R"({ "seed": 7, "rooms": { "min": 8, "max": 14 }, "width": 48, "height": 32, "keys": 2,
-  "movement": { "tileSize": 16, "gravity": 1500, "runSpeed": 300, "jumpSpeed": 620 },
-  "abilities": [ { "name": "doubleJump", "addAirJumps": 1 } ],
-  "legend": { "wall": 0, "floor": 1 }, "into": "level" })";
+// The first ```json block after `heading` in docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, as written there (a Windows checkout
+// has CRLF line ends).
+Json guide_example(const std::string& heading) {
+    std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md",
+                     std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::erase(text, '\r');
+    const std::size_t h = text.find(heading);
+    REQUIRE_MESSAGE(h != std::string::npos, "heading not found in the guide: " << heading);
+    const std::size_t open = text.find("```json\n", h);
+    REQUIRE(open != std::string::npos);
+    const std::size_t from = open + 8, close = text.find("```", from);
+    REQUIRE(close != std::string::npos);
+    return Json::parse(text.substr(from, close - from));
+}
 
 struct Session {
     stdfs::path dir;
@@ -70,9 +82,7 @@ struct Session {
         REQUIRE(r.ok);
         return r.result["value"];
     }
-    Tilemap* tilemap(const char* id) {
-        return engine.world().get<Tilemap>(engine.world().find(id));
-    }
+    Tilemap* tilemap(const char* id) { return engine.world().get<Tilemap>(engine.world().find(id)); }
 };
 
 std::string error_text(const CommandResult& r) {
@@ -126,7 +136,8 @@ TEST_CASE("level.generate_progression: the same seed gives the same level, anoth
     CHECK(a.result["rows"] != c.result["rows"]);
 }
 
-TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the tileset and solidTiles, clears old logic") {
+TEST_CASE(
+    "level.generate_progression: into writes tiles and marks, keeps the tileset and solidTiles, clears old logic") {
     Session s;
     auto r = s.call(args(R"({"seed":3,"keys":1,"into":"level","legend":{"wall":4,"floor":5}})"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
@@ -149,8 +160,10 @@ TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the ti
         ++marked;
         CHECK(tm->logic[i] != 7);  // the old logic is gone
     }
-    // start, goal, one key, one door
-    CHECK(marked == 4);
+    // start, goal, one key and the cells of one door (one cell, or a run across two corridors side by side)
+    int doorCells = 0;
+    for (const Json& l : r.result["locks"]) doorCells += l.contains("cells") ? int(l["cells"].size()) : 1;
+    CHECK(marked == 3 + doorCells);
     const Json& st = r.result["start"]["cell"];
     CHECK(tm->logic[std::size_t(cell_y(st)) * 48 + std::size_t(cell_x(st))] == 1);
     const Json& goal = r.result["goal"]["cell"];
@@ -162,6 +175,9 @@ TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the ti
     for (const Json& l : r.result["locks"]) {
         const Json& c = l["cell"];
         CHECK(tm->logic[std::size_t(cell_y(c)) * 48 + std::size_t(cell_x(c))] == 201);
+        if (l.contains("cells"))
+            for (const Json& other : l["cells"])
+                CHECK(tm->logic[std::size_t(cell_y(other)) * 48 + std::size_t(cell_x(other))] == 201);
     }
     CHECK(rooms.size() >= 8);
     // `rows: true` returns the rows with `into` as well
@@ -194,7 +210,8 @@ TEST_CASE("level.generate_progression: the rows form, with the marks as written 
     CHECK(r.result["legend"].is_object());
 }
 
-TEST_CASE("level.generate_progression: one gate per key, locks on the cells of their edge, items on floor cells of their room") {
+TEST_CASE("level.generate_progression: one gate per key, locks on the cells of their edge, items on floor cells of "
+          "their room") {
     Session s;
     for (int seed : {1, 2, 3, 4}) {
         auto r = s.call(Json::object({{"seed", seed},
@@ -226,6 +243,9 @@ TEST_CASE("level.generate_progression: one gate per key, locks on the cells of t
             for (const Json& c : edge["cells"]) found = found || cell_key(c) == cell_key(l["cell"]);
             CHECK(found);
             CHECK(all.insert(cell_key(l["cell"])).second);
+            if (l.contains("cells"))
+                for (const Json& c : l["cells"])
+                    if (cell_key(c) != cell_key(l["cell"])) CHECK(all.insert(cell_key(c)).second);
         }
         // every item cell is a floor cell inside its room
         const std::string wall = out["rows"][0].get<std::string>().substr(0, 1);
@@ -291,7 +311,7 @@ TEST_CASE("level.generate_progression: marks and errors name the field with its 
 
 TEST_CASE("level.generate_progression: the documented example runs as written") {
     Session s;
-    auto r = s.call(Json::parse(kDocExample));
+    auto r = s.call(guide_example("#### Keys, locks and abilities (level.generate_progression)"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["proof"]["solvable"] == true);
     CHECK(r.result["width"] == 48);
@@ -308,7 +328,21 @@ TEST_CASE("level.generate_progression: the documented example runs as written") 
         found400 += tm->logic[i] == 400;
     }
     CHECK(found300 == 1);
-    CHECK(found400 == 1);
+    CHECK(found400 >= 1);  // one cell, or a run across two corridors side by side
+}
+
+TEST_CASE(
+    "level.generate_progression: a start or goal value that is the default of a key the level does not have is free") {
+    Session s;
+    // keys 1..2 exist: 105 is the default of key 5, which does not
+    auto ok = s.call(args(R"({"seed":2,"keys":2,"marks":{"start":105,"goal":207}})"));
+    REQUIRE_MESSAGE(ok.ok, error_text(ok));
+    CHECK(ok.result["marks"]["start"] == 105);
+    CHECK(ok.result["start"]["value"] == 105);
+    // 102 is the default of key 2, which does exist
+    auto clash = s.call(args(R"({"seed":2,"keys":2,"marks":{"start":102}})"));
+    REQUIRE_FALSE(clash.ok);
+    CHECK(contains(error_text(clash), "/marks"));
 }
 
 TEST_CASE("level.generate_progression (script): fa.call with the game's seed gives the level of the command") {
@@ -318,13 +352,12 @@ TEST_CASE("level.generate_progression (script): fa.call with the game's seed giv
     CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).attemptSeed") ==
           ref.result["attemptSeed"]);
     CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).proof.solvable") == true);
-    CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).rows.join('|')") ==
-          [&] {
-              std::string joined;
-              for (std::size_t i = 0; i < ref.result["rows"].size(); ++i)
-                  joined += (i ? "|" : "") + ref.result["rows"][i].get<std::string>();
-              return joined;
-          }());
+    CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).rows.join('|')") == [&] {
+        std::string joined;
+        for (std::size_t i = 0; i < ref.result["rows"].size(); ++i)
+            joined += (i ? "|" : "") + ref.result["rows"][i].get<std::string>();
+        return joined;
+    }());
     // a refused argument throws in the script with the pointer
     CHECK(s.eval("(() => { try { fa.call('level.generate_progression', { rooms: { min: 9, max: 3 } }); return ''; } "
                  "catch (e) { return e.message; } })()")

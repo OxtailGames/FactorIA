@@ -1,9 +1,10 @@
 // level.generate_progression: a level of rooms whose doors need keys and abilities, proved solvable, laid out in tiles with the
 // start, goal, keys, locks and abilities marked in the Tilemap's `logic` layer. The generator, the proof and the choice of the cells
 // live in fa/scene/level_progress.h (pure); this file reads the arguments, writes the tiles and the marks and answers with the level
-// and its proof. (level.check_progression, which reads the marks of a hand-made level, is M103.3c.)
+// and its proof. (level.check_progression, in tools/authoring, reads the marks of a hand-made level back with the same parsers.)
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "level_gen_common.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_progress.h"
+#include "fa/scene/level_progress_grid.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/wfc.h"
 
@@ -109,16 +111,17 @@ Error argument_error(const Error& e) {
         const std::string field = rest.substr(0, rest.find(' '));
         return Error{"'/movement/" + field + "': " + rest, e.hint};
     }
-    const std::string options = "progression options ";
-    if (m.rfind(options, 0) == 0) {  // "/keys: ...", "/abilities/2: ..."
+    // "<head>/pointer: message" -> "'/pointer': message"; a message with no ": " is left as it is
+    auto pointer_head = [&](const std::string& head) -> std::optional<Error> {
+        if (m.rfind(head, 0) != 0) return std::nullopt;
         const std::size_t colon = m.find(": ");
-        return Error{"'" + m.substr(options.size(), colon - options.size()) + "': " + m.substr(colon + 2), e.hint};
-    }
-    const std::string ability = "progression ability ";
-    if (m.rfind(ability, 0) == 0) {  // "/abilities/2/name: ..."
-        const std::size_t colon = m.find(": ");
-        return Error{"'" + m.substr(ability.size(), colon - ability.size()) + "': " + m.substr(colon + 2), e.hint};
-    }
+        if (colon == std::string::npos) return std::nullopt;
+        return Error{"'" + m.substr(head.size(), colon - head.size()) + "': " + m.substr(colon + 2), e.hint};
+    };
+    // "/keys: ...", "/abilities/2: ..."
+    if (auto r = pointer_head("progression options ")) return *r;
+    // "/abilities/2/name: ..."
+    if (auto r = pointer_head("progression ability ")) return *r;
     if (m.rfind("progression abilities: ", 0) == 0) return Error{"'/abilities': " + m.substr(23), e.hint};
     const std::string level = "level generator 'rooms': ";
     if (m.rfind(level, 0) == 0) {
@@ -210,7 +213,7 @@ Json progression_result(Engine::Impl& I, long long seedValue, const levelgen::Ge
         const levelgen::ProgressItem& it = g.items[std::size_t(gate.item)];
         const int value =
             it.kind == levelgen::ItemKind::Key ? marks.locks.at(it.key) : marks.abilityGates.at(it.ability);
-        markCells.push_back({placed.locks[i], value});
+        for (const levelgen::ProgressCell& c : placed.lockCells[i]) markCells.push_back({c, value});
         Json j = Json::object({{"order", gate.order}, {"edge", gate.edge}, {"item", gate.item}});
         if (it.kind == levelgen::ItemKind::Key)
             j["key"] = it.key;
@@ -223,6 +226,11 @@ Json progression_result(Engine::Impl& I, long long seedValue, const levelgen::Ge
         if (e.needJumpHeight > 0) j["needJumpHeight"] = e.needJumpHeight;
         if (e.needGap > 0) j["needGap"] = e.needGap;
         j["cell"] = cell_json(placed.locks[i].x, placed.locks[i].y);
+        if (placed.lockCells[i].size() > 1) {
+            Json cells = Json::array();
+            for (const levelgen::ProgressCell& c : placed.lockCells[i]) cells.push_back(cell_json(c.x, c.y));
+            j["cells"] = cells;
+        }
         j["value"] = value;
         locks.push_back(j);
     }
@@ -315,38 +323,7 @@ Json progression_result(Engine::Impl& I, long long seedValue, const levelgen::Ge
     out["edges"] = edges;
 
     // ---- the proof
-    const levelgen::ProgressReport& rp = gp.report;
-    Json pickups = Json::array(), areas = Json::array(), traps = Json::array(), problems = Json::array();
-    for (const levelgen::ProgressPickup& p : rp.pickups)
-        pickups.push_back(Json::object({{"item", p.item}, {"room", p.room}, {"step", p.step}}));
-    for (const std::vector<int>& area : rp.optionalAreas) areas.push_back(ints_json(area));
-    for (const levelgen::ProgressTrap& t : rp.traps)
-        traps.push_back(Json::object({{"room", t.room},
-                                      {"fromRoom", t.fromRoom},
-                                      {"edge", t.edge},
-                                      {"heldItems", ints_json(t.heldItems)},
-                                      {"spentDoors", ints_json(t.spentDoors)},
-                                      {"trappedRooms", ints_json(t.trappedRooms)},
-                                      {"routeToTrap", ints_json(t.routeToTrap)},
-                                      {"message", t.message},
-                                      {"hint", t.hint}}));
-    for (const levelgen::ProgressProblem& p : rp.problems)
-        problems.push_back(Json::object(
-            {{"kind", p.kind}, {"room", p.room}, {"edge", p.edge}, {"message", p.message}, {"hint", p.hint}}));
-    Json proof = Json::object({{"solvable", rp.solvable},
-                               {"exhaustive", rp.exhaustive},
-                               {"statesExplored", rp.statesExplored},
-                               {"route", ints_json(rp.route)},
-                               {"criticalPath", ints_json(rp.criticalPath)},
-                               {"pickups", pickups},
-                               {"backtracking", rp.backtracking},
-                               {"optionalRooms", ints_json(rp.optionalRooms)},
-                               {"optionalAreas", areas},
-                               {"optionalItems", ints_json(rp.optionalItems)},
-                               {"unreachable", ints_json(rp.unreachable)},
-                               {"traps", traps},
-                               {"problems", problems}});
-    if (!rp.notProven.empty()) proof["notProven"] = rp.notProven;
+    Json proof = levelgen::progress_report_to_json(gp.report);
     out["proof"] = proof;
     out["warnings"] = warnings;
     return out;
@@ -386,46 +363,12 @@ Json generate_progression_command(Engine::Impl& I, const Json& a) {
                      "Doors locked by a key (0..32; key ids are 1..keys). Default 2.");
     o.consumableKeys = bool_arg(a, "consumableKeys", false);
     {
-        Fields mv(a, "movement", {"tileSize", "gravity", "runSpeed", "jumpSpeed", "airJumps", "dashDistance"});
-        levelgen::MovementModel& m = o.movement;
-        m.tileSize = mv.number("tileSize", m.tileSize,
-                               "Size of one level cell in the units of the game (16 for 16-pixel tiles).");
-        m.gravity = mv.number("gravity", m.gravity, "The player's downward acceleration, units per second squared.");
-        m.runSpeed = mv.number("runSpeed", m.runSpeed, "Horizontal speed while jumping, units per second.");
-        m.jumpSpeed = mv.number("jumpSpeed", m.jumpSpeed, "Upward speed at the start of a jump, units per second.");
-        m.airJumps = mv.integer("airJumps", m.airJumps, "Extra jumps in the air, 0..16 (1 = double jump).");
-        m.dashDistance =
-            mv.number("dashDistance", m.dashDistance, "Distance of one dash, in the units of the game (0 = none).");
-    }
-    if (a.contains("abilities") && !a["abilities"].is_null()) {
-        const Json& list = a["abilities"];
-        if (!list.is_array())
-            bad_arg("'/abilities' must be an array of {name, ...}, got " + describe_json_value(list),
-                    "Example: \"abilities\": [{\"name\": \"doubleJump\", \"addAirJumps\": 1}, {\"name\": \"bombs\", "
-                    "\"opensLocks\": true}].");
-        if (list.size() > std::size_t(levelgen::kMaxProgressAbilities))
-            bad_arg("'/abilities' has " + std::to_string(list.size()) + " entries but at most " +
-                        std::to_string(levelgen::kMaxProgressAbilities) + " are allowed",
-                    "Merge abilities that open the same things.");
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            const std::string at = "/abilities/" + std::to_string(i);
-            Fields f(list[i], at, {"name", "addAirJumps", "dashDistance", "jumpSpeed", "opensLocks"});
-            levelgen::ProgressAbility ab;
-            if (!f.has("name") || !list[i]["name"].is_string())
-                bad_arg("'" + at + "/name' must be the name of the ability (a string)",
-                        "Name it ('doubleJump', 'dash', 'bombs'): marks and locks refer to it by name.");
-            ab.name = list[i]["name"].get<std::string>();
-            if (f.has("addAirJumps"))
-                ab.addAirJumps = f.integer("addAirJumps", 0, "Extra air jumps the ability gives, 0..16.");
-            if (f.has("dashDistance"))
-                ab.dashDistance =
-                    f.number("dashDistance", 0.0, "Distance of the dash it gives, in the units of the game.");
-            if (f.has("jumpSpeed"))
-                ab.jumpSpeed = f.number("jumpSpeed", 0.0, "Upward speed of the stronger jump it gives.");
-            ab.opensLocks = f.boolean("opensLocks", false,
-                                      "true: edges can be locked with this ability's name (bombs, a key card).");
-            o.abilities.push_back(std::move(ab));
-        }
+        auto mv = levelgen::parse_movement_json(a.contains("movement") ? a["movement"] : Json(), "/movement");
+        if (!mv.ok()) bad_arg(mv.error().message, mv.error().hint);
+        o.movement = *mv;
+        auto list = levelgen::parse_abilities_json(a.contains("abilities") ? a["abilities"] : Json(), "/abilities");
+        if (!list.ok()) bad_arg(list.error().message, list.error().hint);
+        o.abilities = std::move(*list);
     }
     if (a.contains("sideBranchChance") && !a["sideBranchChance"].is_null()) {
         if (!a["sideBranchChance"].is_number())
@@ -453,7 +396,8 @@ Json generate_progression_command(Engine::Impl& I, const Json& a) {
         bad_arg(e.message, e.hint);
     }
     // the marks, before anything is generated
-    auto marks = levelgen::parse_progress_marks(a.contains("marks") ? a["marks"] : Json(), o.abilities, "/marks");
+    auto marks = levelgen::parse_progress_marks(a.contains("marks") ? a["marks"] : Json(), o.abilities, "/marks",
+                                                std::clamp(o.keys, 0, levelgen::kMaxProgressionGates));
     if (!marks.ok()) bad_arg(marks.error().message, marks.error().hint);
 
     const bool hasInto = a.contains("into") && !a["into"].is_null();
@@ -500,7 +444,7 @@ void register_progression_commands(Engine&, Engine::Impl& I) {
             "max":{"type":"integer","default":14,"minimum":2,"maximum":256,"description":"The most rooms (not below min). Default 14."}}},
         "width":{"type":"integer","default":48,"minimum":5,"maximum":2048,"description":"Width of the level in cells. Default 48."},
         "height":{"type":"integer","default":32,"minimum":5,"maximum":2048,"description":"Height of the level in cells. Default 32."},
-        "layout":{"type":"object","description":"The rooms layout, as the `rooms` option of tilemap.generate method rooms: minRoomSize (2..64, default 6), maxRoomSize (minRoomSize..128, default 12), padding (1..8, default 1), corridorWidth (1..3, default 1: a wider corridor is not closed by its one lock cell), loops (0..1, default 0: above 0 adds corridors that go around a door, so fewer doors can be locked) and doors (default false: true makes the corridor cell where a corridor enters a room a door cell, and a lock goes there when the edge has one)."},
+        "layout":{"type":"object","description":"The rooms layout, as the `rooms` option of tilemap.generate method rooms: minRoomSize (2..64, default 6), maxRoomSize (minRoomSize..128, default 12), padding (1..8, default 1), corridorWidth (1..3, default 1: a lock marks as many cells across the corridor as close it), loops (0..1, default 0: above 0 adds corridors that go around a door, so fewer doors can be locked) and doors (default false: true makes the corridor cell where a corridor enters a room a door cell, and a lock goes there when the edge has one)."},
         "keys":{"type":"integer","default":2,"minimum":0,"maximum":32,"description":"Doors locked by a key; key ids are 1..keys. Each key lies in a room the player reaches before its door. keys + abilities is at most 32."},
         "consumableKeys":{"type":"boolean","default":false,"description":"true: a key opens one door and is used up (the proof then also rejects levels where a key can be spent on the wrong door)."},
         "movement":{"type":"object","description":"The numbers of the game's player, in the units of the game (the engine has no jump component: they are the ones your scripts use). Highest ledge = jumpSpeed^2 / (2 gravity) x (airJumps + 1) cells; widest gap = runSpeed x air time + dashDistance.","properties":{
@@ -562,9 +506,13 @@ void register_progression_commands(Engine&, Engine::Impl& I) {
          "tag?, "
          "cells [[x,y]...]}] (cells: the corridor cells that cut the edge), items [{id, kind key|ability, key|ability, "
          "consumable?, room, cell, value}], locks [{order (0 = nearest the start), edge, item, key|ability, lock key|"
-         "ability|ledge|gap, needJumpHeight?, needGap?, cell, value}] (one per gate: the cell is a door cell of the "
+         "ability|ledge|gap, needJumpHeight?, needGap?, cell, cells?, value}] (one per gate: the cell is a door cell "
+         "of the "
          "edge, or "
-         "a corridor cell when the layout has no doors), proof {solvable, exhaustive, statesExplored, route, "
+         "a corridor cell when the layout has no doors; cells lists them all when the passage needs a run of cells "
+         "across "
+         "it to be closed, e.g. two corridors side by side, and every one carries the value), proof {solvable, "
+         "exhaustive, statesExplored, route, "
          "criticalPath "
          "(rooms the player must cross, side rooms for keys included), pickups [{item, room, step}], backtracking, "
          "optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems [{kind, room, edge, message, "
