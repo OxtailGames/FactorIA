@@ -82,13 +82,15 @@ TEST_CASE("fog of war recipe: the script of the page runs, lights what the playe
     auto tiles = [&](int row) {
         std::string s;
         for (int x = 0; x < 9; ++x)
-            s += std::to_string(eval(shadeRow1 + ".getTile(" + std::to_string(x) + "," + std::to_string(row) + ")").get<int>()) + ",";
+            s += std::to_string(
+                     eval(shadeRow1 + ".getTile(" + std::to_string(x) + "," + std::to_string(row) + ")").get<int>()) +
+                 ",";
         return s;
     };
     // The player stands in the cell (1, 1): the room is in sight, the closed room on the right is dark.
     eval("world.find('player').position = world.find('level').tilemap.cellToWorld(1, 1); 0");
     engine.step(2);
-    CHECK(tiles(1).substr(0, 15) == "-1,-1,-1,-1,-1,");  // cols 0..4 in sight
+    CHECK(tiles(1).substr(0, 15) == "-1,-1,-1,-1,-1,");     // cols 0..4 in sight
     CHECK(tiles(1).substr(tiles(1).size() - 4) == "0,0,");  // cols 7 and 8: behind the wall, dark
     // The player walks into the closed room's side of the map: the cell (7, 1) is not reachable by sight, but a move to (5, 3)
     // darkens the far left of the first room into "explored" (1).
