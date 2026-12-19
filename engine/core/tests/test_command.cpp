@@ -441,6 +441,43 @@ TEST_CASE("command: the compiled schema gives call() defaults, _meta handling an
     CHECK(reg.call("test.meta", Json::parse(R"({"_meta":{"a":1}})")).result["_meta"]["a"] == 1);
 }
 
+TEST_CASE("command: the schema is compiled on the first call, also when several threads make it at once") {
+    CommandRegistry reg;
+    for (int c = 0; c < 4; ++c) {
+        CommandInfo info;
+        info.name = "test.lazy" + std::to_string(c);
+        info.summary = "Takes a default and a bounded integer.";
+        info.category = "test";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "count":{"type":"integer","default":3},"n":{"type":"integer","maximum":10}}})");
+        reg.add(info, [](const Json& args) { return args; });
+    }
+    // Every thread waits at the gate, then all of them make the first call of the same command at once: without the
+    // once-only compile they would build the schema together.
+    std::atomic<int> failures{0};
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    const Json small = Json::parse(R"({"n":5})");
+    const Json big = Json::parse(R"({"n":50})");
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t)
+        threads.emplace_back([&, t] {
+            ++ready;
+            while (!go.load()) std::this_thread::yield();
+            for (int k = 0; k < 4; ++k) {
+                const int c = (k + (t & 1)) % 4;  // two threads start on each of two commands
+                const std::string name = "test.lazy" + std::to_string(c);
+                auto ok = reg.call(name, small);
+                if (!ok.ok || ok.result["count"] != 3) ++failures;
+                if (reg.call(name, big).ok) ++failures;
+            }
+        });
+    while (ready.load() < 4) std::this_thread::yield();
+    go = true;
+    for (std::thread& t : threads) t.join();
+    CHECK(failures.load() == 0);
+}
+
 TEST_CASE("close_object_schemas: properties get closed, $defs too, objects without properties are left alone") {
     Json s = close_object_schemas(Json::parse(R"({"type":"object","properties":{
         "a":{"oneOf":[{"type":"object","properties":{"x":{"type":"number"}}},{"type":"string"}]},
