@@ -11,7 +11,7 @@ Pages of this guide (the page name for `docs_read` is `ai-guide-<name>`; a headi
 - [tools](ai-guide/AI_GUIDE_TOOLS.md): 4 to 7. Tools, skills, scene files.
 - [scripts](ai-guide/AI_GUIDE_SCRIPTS.md): 8, 9.1 to 9.7. JavaScript API, platformer, HUD, camera.
 - [tilemaps](ai-guide/AI_GUIDE_TILEMAPS.md): 9.8. Tilemap levels and collision.
-- [tilemaps-generate](ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md): 9.8, generating levels.
+- [tilemaps-generate](ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md): 9.8, generators.
 - [levels-from-pieces](ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md): `level.assemble`
 - [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): 9.9 to 9.18. 3D, saves, levels, particles.
 - [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.2. Raycasts, glow, terrain.
