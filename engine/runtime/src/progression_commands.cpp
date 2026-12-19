@@ -147,8 +147,14 @@ std::string mark_glyph(const levelgen::ProgressMarkRole& role) {
     switch (role.kind) {
         case K::Start: return "<";
         case K::Goal: return ">";
-        case K::KeyItem: return role.key >= 1 && role.key <= 26 ? std::string(1, char('a' + role.key - 1)) : "*";
-        case K::KeyLock: return role.key >= 1 && role.key <= 26 ? std::string(1, char('A' + role.key - 1)) : "#";
+        // keys 1..26: a..z and A..Z; keys 27..32: the digits 1..6 (item) and ! @ $ % ^ & (door), glyphs no other mark or
+        // wall uses
+        case K::KeyItem:
+            if (role.key >= 1 && role.key <= 26) return std::string(1, char('a' + role.key - 1));
+            return role.key >= 27 && role.key <= 32 ? std::string(1, char('1' + role.key - 27)) : "?";
+        case K::KeyLock:
+            if (role.key >= 1 && role.key <= 26) return std::string(1, char('A' + role.key - 1));
+            return role.key >= 27 && role.key <= 32 ? std::string(1, "!@$%^&"[role.key - 27]) : "?";
         case K::AbilityItem: return "+";
         case K::AbilityGate: return "=";
     }
@@ -473,7 +479,7 @@ void register_progression_commands(Engine&, Engine::Impl& I) {
             "abilityItems":{"type":"object","description":"Ability name -> logic value of the cell that holds it. Default 300 + its index in `abilities`."},
             "abilityGates":{"type":"object","description":"Ability name -> logic value of the cell of the gate it opens. Default 400 + its index in `abilities`."}}},
         "into":{"type":"string","description":"The id of an entity with a Tilemap: the tiles are written into it (its tileset, tileSize and solidTiles are kept, its size becomes the level's) and the marks into its `logic` layer, which starts empty. Without it the rows come back."},
-        "rows":{"type":"boolean","description":"Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id, A-Z its door, + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it."}}})json");
+        "rows":{"type":"boolean","description":"Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id (keys 27..32: 1-6), A-Z its door (27..32: ! @ $ % ^ &), + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it."}}})json");
 
     I.commands.add(
         {"level.generate_progression",

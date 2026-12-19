@@ -364,3 +364,109 @@ TEST_CASE("level.generate_progression (script): fa.call with the game's seed giv
               .get<std::string>()
               .find("/rooms") != std::string::npos);
 }
+
+namespace {
+char mark_at(const Json& markRows, const Json& cell) {
+    return markRows[std::size_t(cell_y(cell))].get<std::string>()[std::size_t(cell_x(cell))];
+}
+}  // namespace
+
+TEST_CASE("level.generate_progression: the markRows show + and = for abilities, custom ability marks and opensLocks "
+          "work with into") {
+    Session s;
+    auto r = s.call(args(R"({"seed":4,"keys":1,"into":"level","rows":true,
+        "abilities":[{"name":"doubleJump","addAirJumps":1},{"name":"bombs","opensLocks":true}],
+        "marks":{"abilityItems":{"doubleJump":777,"bombs":778},"abilityGates":{"doubleJump":888,"bombs":889}}})"));
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["marks"]["abilityItems"]["doubleJump"] == 777);
+    CHECK(r.result["marks"]["abilityGates"]["bombs"] == 889);
+    CHECK(r.result["proof"]["solvable"] == true);
+    Tilemap* tm = s.tilemap("level");
+    REQUIRE(tm);
+    int items = 0, gates = 0, bombsLock = 0;
+    for (const Json& it : r.result["items"]) {
+        if (!it.contains("ability")) continue;
+        ++items;
+        const Json& c = it["cell"];
+        CHECK(mark_at(r.result["markRows"], c) == '+');
+        const int want = it["ability"] == "doubleJump" ? 777 : 778;
+        CHECK(tm->logic[std::size_t(cell_y(c)) * 48 + std::size_t(cell_x(c))] == want);
+    }
+    for (const Json& l : r.result["locks"]) {
+        if (!l.contains("ability")) continue;
+        ++gates;
+        CHECK(mark_at(r.result["markRows"], l["cell"]) == '=');
+        if (l["ability"] == "bombs") {
+            ++bombsLock;
+            CHECK(l["lock"] == "ability");
+            CHECK(l["value"] == 889);
+        }
+    }
+    CHECK(items == 2);
+    CHECK(gates == 2);
+    CHECK(bombsLock == 1);
+}
+
+TEST_CASE("level.generate_progression: a key id must be written plainly, and a duplicate names its key") {
+    Session s;
+    auto lead = s.call(args(R"({"keys":2,"marks":{"keys":{"01":150}}})"));
+    REQUIRE_FALSE(lead.ok);
+    CHECK(contains(error_text(lead), "/marks/keys/01"));
+    CHECK(contains(error_text(lead), "leading zeros"));
+    auto twice = s.call(args(R"({"keys":2,"marks":{"keys":{"1":150},"locks":{"001":250}}})"));
+    REQUIRE_FALSE(twice.ok);
+    CHECK(contains(error_text(twice), "/marks/locks/001"));
+}
+
+TEST_CASE("level.generate_progression: more than 26 keys get glyphs that no other mark or wall uses") {
+    Session s;
+    Json found;
+    std::string lastError;
+    for (int seed = 1; seed <= 6 && found.is_null(); ++seed) {
+        auto r = s.call(Json::object({{"seed", seed},
+                                      {"keys", 27},
+                                      {"width", 480},
+                                      {"height", 12},
+                                      {"rooms", Json::object({{"min", 40}, {"max", 200}})},
+                                      {"layout", Json::object({{"minRoomSize", 3}, {"maxRoomSize", 5}})},
+                                      {"maxAttempts", 40}}));
+        if (r.ok)
+            found = r.result;
+        else
+            lastError = error_text(r);
+    }
+    REQUIRE_MESSAGE(!found.is_null(), "no seed gave 27 keys in a 480 x 12 level: " << lastError);
+    std::set<char> seen;
+    for (const Json& it : found["items"]) {
+        const char g = mark_at(found["markRows"], it["cell"]);
+        CHECK(g != '#');
+        CHECK(g != '*');
+        CHECK(seen.insert(g).second);
+        const int k = it["key"].get<int>();
+        if (k > 26) CHECK(g == char('1' + k - 27));
+    }
+    for (const Json& l : found["locks"]) {
+        const char g = mark_at(found["markRows"], l["cell"]);
+        CHECK(g != '#');
+        CHECK(g != '*');
+        if (l["key"].get<int>() > 26) CHECK(g == "!@$%^&"[l["key"].get<int>() - 27]);
+    }
+    CHECK(seen.size() == 27);
+}
+
+TEST_CASE("level.generate_progression: glyphs that spawn objects are reported in the warnings") {
+    Session s;
+    s.write("prefabs/torch.prefab.json",
+            R"({"format":"factoria.prefab/1","entity":{"id":"torch","components":{"Transform":{}}}})");
+    auto r = s.call(args(R"({"seed":3,"keys":1,"into":"level",
+        "legend":{"wall":0,"floor":{"tile":1,"prefab":"prefabs/torch.prefab.json"}}})"));
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    REQUIRE(r.result["warnings"].size() == 1);
+    const std::string w = r.result["warnings"][0].get<std::string>();
+    CHECK(contains(w, "spawn objects"));
+    CHECK(contains(w, "scene.place_ascii"));
+    CHECK(contains(w, "`into` wrote only their tiles"));
+    auto plain = s.call(args(R"({"seed":3,"keys":1})"));
+    REQUIRE(plain.ok);
+    CHECK(plain.result["warnings"].size() == 0);
+}

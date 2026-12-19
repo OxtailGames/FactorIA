@@ -39,7 +39,7 @@ Error bad_move(const std::string& field, const std::string& value, const std::st
 
 // floor of a value in cells, rounded to 1e-6 first so a value like 2.9999999 (float noise) counts as 3.
 int floor_cells(double v) {
-    if (!(v == v)) return 0;               // NaN
+    if (std::isnan(v)) return 0;
     double c = std::clamp(v, 0.0, 1.0e6);  // clamped before narrowing
     return int(std::floor(std::round(c * 1.0e6) / 1.0e6));
 }
@@ -796,18 +796,35 @@ Result<ProgressReport> prove_progression(const ProgressGraph& g, const MovementM
     return rep;
 }
 
-Result<std::vector<int>> unneeded_items(const ProgressGraph& graph, const MovementModel& model,
-                                        std::span<const ProgressAbility> abilities, const ProveOptions& options) {
+namespace {
+// The items whose removal leaves the level solvable (`spare`) and those whose removal could not be decided because the proof
+// hit maxStates (`unproven`).
+Result<void> classify_items(const ProgressGraph& graph, const MovementModel& model,
+                            std::span<const ProgressAbility> abilities, const ProveOptions& options,
+                            std::vector<int>& spare, std::vector<int>& unproven) {
     if (auto v = validate_progress_graph(graph, abilities); !v.ok()) return v.error();
-    std::vector<int> out;
     for (std::size_t i = 0; i < graph.items.size(); ++i) {
         ProgressGraph cut = graph;
         cut.items.erase(cut.items.begin() + std::ptrdiff_t(i));
         auto r = prove_progression(cut, model, abilities, options);
         if (!r.ok()) return r.error();
-        if (r->solvable || !r->exhaustive) out.push_back(int(i));
+        if (r->solvable)
+            spare.push_back(int(i));
+        else if (!r->exhaustive)
+            unproven.push_back(int(i));
     }
-    return out;
+    return {};
+}
+}  // namespace
+
+Result<std::vector<int>> unneeded_items(const ProgressGraph& graph, const MovementModel& model,
+                                        std::span<const ProgressAbility> abilities, const ProveOptions& options) {
+    std::vector<int> spare, unproven;
+    if (auto r = classify_items(graph, model, abilities, options, spare, unproven); !r.ok()) return r.error();
+    // an item whose removal could not be decided counts as unneeded (the safe answer), in item order
+    spare.insert(spare.end(), unproven.begin(), unproven.end());
+    std::sort(spare.begin(), spare.end());
+    return spare;
 }
 
 // ==================================================================================================== the graph of a layout
@@ -1211,7 +1228,8 @@ struct AttemptStats {
     int noRaise = 0;   // a movement ability that raised nothing in its place in the order
     int disconnected = 0;
     int tooManyNodes = 0;
-    int biggestGraph = 0;
+    int biggestRooms = 0;
+    int biggestEdges = 0;
     int cellMismatch = 0;
     std::string firstRejection;
 };
@@ -1424,12 +1442,21 @@ Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rn
     // Every gate must need ITS item: a movement ability placed before an earlier gate, or one that out-reaches an
     // earlier gate's need, would open that gate without its own item.
     {
-        auto spare = unneeded_items(graph, o.movement, o.abilities, o.prove);
-        if (!spare.ok()) {
+        std::vector<int> spare, unproven;
+        if (auto cls = classify_items(graph, o.movement, o.abilities, o.prove, spare, unproven); !cls.ok()) {
             graph = original;
-            return spare.error();
+            return cls.error();
         }
-        if (!spare->empty()) {
+        if (spare.empty() && !unproven.empty()) {
+            // not a bypass: the proof ran out of states before it could tell
+            out.firstRejection = "the proof hit maxStates (" + str(o.prove.maxStates) +
+                                 ") while checking that every gate needs its item";
+            ProgressReport kept = std::move(out.report);
+            auto r = fail(GateOutcome::Rejected);
+            r.value().report = std::move(kept);
+            return r;
+        }
+        if (!spare.empty()) {
             ProgressReport kept = std::move(out.report);
             auto r = fail(GateOutcome::Bypassed);
             r.value().report = std::move(kept);
@@ -1474,7 +1501,8 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
         if (graph.rooms.size() > std::size_t(kMaxProgressRooms) ||
             graph.edges.size() > std::size_t(kMaxProgressEdges)) {
             ++st.tooManyNodes;
-            st.biggestGraph = std::max(st.biggestGraph, int(std::max(graph.rooms.size(), graph.edges.size())));
+            st.biggestRooms = std::max(st.biggestRooms, int(graph.rooms.size()));
+            st.biggestEdges = std::max(st.biggestEdges, int(graph.edges.size()));
             continue;
         }
         const int nNodes = int(graph.rooms.size());
@@ -1591,7 +1619,8 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
     } else if (st.disconnected + st.tooManyNodes + st.cellMismatch > 0 && st.rejected == 0 && st.notEnoughDoors == 0) {
         msg += ": the layouts were unusable (" + str(st.disconnected) + " not connected, " + str(st.tooManyNodes) +
                " with more than " + str(kMaxProgressRooms) + " rooms or " + str(kMaxProgressEdges) +
-               " edges including junctions, " + str(st.cellMismatch) + " whose cells disagree with the graph)";
+               " edges including junctions, the biggest had " + str(st.biggestRooms) + " rooms and " +
+               str(st.biggestEdges) + " edges, " + str(st.cellMismatch) + " whose cells disagree with the graph)";
         hint = "Use a smaller layout (width, height) or fewer rooms.";
     } else if (st.notEnoughDoors > 0 && st.rejected == 0) {
         msg += ": " + str(gates) + " gates need " + str(gates) +
@@ -1684,9 +1713,10 @@ Result<ProgressMarks> parse_progress_marks(const Json& marks, std::span<const Pr
                     bool digits = !t.empty() && t.size() <= 4 &&
                                   std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; });
                     if (digits) id = std::stoi(t);
-                    if (!digits || id < 1 || id > kMaxProgressionGates)
+                    if (!digits || id < 1 || id > kMaxProgressionGates || t != std::to_string(id))
                         return bad_marks(at2, "'" + t + "' is not a key id from 1 to " + str(kMaxProgressionGates),
-                                         "Key ids are the numbers 1.. of the keys the generator makes.");
+                                         "Key ids are the numbers 1.. of the keys the generator makes, written "
+                                         "without leading zeros (\"1\", not \"01\").");
                     (key == "keys" ? out.keys : out.locks)[id] = *v;
                     explicitAt[(key == "keys" ? "key " : "lock of key ") + t] = at2;
                 } else {

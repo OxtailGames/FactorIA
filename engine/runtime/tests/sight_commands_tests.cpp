@@ -37,23 +37,27 @@ const char* kScene = R"({
                    1,0,0,0,0,0,1,0,1,
                    1,1,1,1,1,1,1,1,1 ] } } },
     { "id": "big", "name": "Big", "components": { "Tilemap": { "tileSize": [16, 16], "width": 200, "height": 100, "tiles": [BIGTILES] } } },
-    { "id": "gate", "name": "Gate", "components": { "Tilemap": {
-        "tileSize": [16, 16], "width": 3, "height": 1, "tiles": [0, 1, 0], "solidTiles": [1, "x"] } } },
+    GATEENTITY
     { "id": "player", "name": "Player", "components": { "TileMemory": {} } },
     { "id": "plain", "name": "Plain", "components": { "Transform": { "position": [0, 0] } } }
   ]
 })";
 
+// A Tilemap with a wrong entry in solidTiles: only the tests that need it ask for it (it logs an ERROR when the scene loads).
+const char* kGateEntity = R"({ "id": "gate", "name": "Gate", "components": { "Tilemap": {
+        "tileSize": [16, 16], "width": 3, "height": 1, "tiles": [0, 1, 0], "solidTiles": [1, "x"] } } },)";
+
 struct Session {
     stdfs::path dir;
     Engine engine;
-    Session() {
+    explicit Session(bool withGate = false) {
         dir = fs::make_temp_dir("fa_sight_test").value();
         write("factoria.json", kProject);
         std::string scene = kScene;
         std::string tiles = "-1";  // 200 x 100 empty cells
         for (int i = 1; i < 200 * 100; ++i) tiles += ",-1";
         scene.replace(scene.find("BIGTILES"), 8, tiles);
+        scene.replace(scene.find("GATEENTITY"), 10, withGate ? kGateEntity : "");
         write("scenes/main.scene.json", scene);
         EngineConfig c;
         c.projectDir = dir.generic_string();
@@ -259,7 +263,7 @@ TEST_CASE("tilemap.fov: blocking accepts -1 (empty cells block) and names the en
 }
 
 TEST_CASE("tilemap.fov: a wrong entry of Tilemap.solidTiles is named by its own pointer") {
-    Session s;
+    Session s(true);
     auto bad = s.call("tilemap.fov", Json::parse(R"({"tilemap":"gate","from":[0,0]})"));
     REQUIRE_FALSE(bad.ok);
     const std::string t = error_text(bad);
@@ -272,7 +276,7 @@ TEST_CASE("tilemap.fov: a wrong entry of Tilemap.solidTiles is named by its own 
 }
 
 TEST_CASE("tilemap.line_of_sight: a long line finds the blocker; both directions agree") {
-    Session s;
+    Session s(true);
     auto fwd =
         s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"big","from":[0,0],"to":[199,99],"blocking":[-1]})"));
     REQUIRE_MESSAGE(fwd.ok, error_text(fwd));
