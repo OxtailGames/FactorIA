@@ -147,7 +147,7 @@ Lists, for every entity with Footprints (or only `entity`), the live marks that 
 
 ## `level.assemble` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Build a level from your own room, corridor and junction prefabs that join where their Connectors meet.
 
@@ -179,7 +179,7 @@ Measures each prefab once (a scratch copy at position 0 and rotation 0, scale ke
 
 ## `level.assemble_cancel` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Drop an assembly started with level.assemble_start.
 
@@ -193,7 +193,7 @@ Idempotent: an unknown job (finished, failed, already cancelled, or dropped by a
 
 ## `level.assemble_start` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step.
 
@@ -225,7 +225,7 @@ Any `work` or `budgetMs` of the steps gives the same level and the same stats.wo
 
 ## `level.assemble_step` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Advance an assembly started with level.assemble_start by a bounded amount of work.
 
@@ -244,7 +244,7 @@ Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, th
 
 ## `level.check_progression`
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks.
 
@@ -268,7 +268,7 @@ Returns {source, entity, width, height, solvable (some route reaches the goal), 
 
 ## `level.generate_progression` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks.
 
@@ -1005,7 +1005,7 @@ Sets cells of the Tilemap on entity `id` to `value` (at most 1,048,576 cells are
 
 ## `tilemap.fov` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Field of view on a Tilemap: which cells a viewer sees, with walls that block, and optional fog-of-war memory.
 
@@ -1161,7 +1161,7 @@ Three pieces are not cut and run to their end inside one step: the rebuild of th
 
 ## `tilemap.line_of_sight`
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Can one cell of a Tilemap see another? Returns visible, the cells on the line and the first cell in the way.
 
@@ -1214,7 +1214,7 @@ Recomputes the tile of every cell that belongs to a terrain of the Tilemap on en
 
 ## `tilemap.rewrite` (modifies state)
 
-Not released yet (on main after 0.70.0).
+Since 0.71.0.
 
 Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed).
 
