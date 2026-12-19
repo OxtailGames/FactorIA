@@ -196,6 +196,36 @@ TEST_CASE("sight_line: Bresenham, symmetric, both ends included") {
     }
 }
 
+TEST_CASE("sight_line_scan: the cut line and the first blocker are those of the whole line, in both directions") {
+    Rng rng(11);
+    for (int i = 0; i < 300; ++i) {
+        std::pair<int, int> a{rng.range_int(-15, 15), rng.range_int(-15, 15)},
+            b{rng.range_int(-15, 15), rng.range_int(-15, 15)};
+        const std::size_t cap = std::size_t(rng.range_int(0, 12));
+        const int salt = rng.range_int(0, 5);
+        const SightBlocks blocks = [salt](int c, int r) { return ((c * 7 + r * 13 + salt) % 6) == 0; };
+        const auto whole = sight_line(a, b);
+        const SightLine s = sight_line_scan(a, b, cap, &blocks);
+        std::vector<std::pair<int, int>> want = whole;
+        if (cap > 0 && want.size() > cap) want.resize(cap);
+        CHECK(s.cells == want);
+        CHECK(s.cells == sight_line(a, b, cap));
+        CHECK(s.truncated == (cap > 0 && whole.size() > cap));
+        bool found = false;
+        for (std::size_t k = 1; k < whole.size() && !found; ++k)
+            if (blocks(whole[k].first, whole[k].second)) {
+                found = true;
+                CHECK(s.blocker == whole[k]);
+            }
+        CHECK(s.hasBlocker == found);
+    }
+    // a very long line costs memory for the cap only
+    const SightLine big = sight_line_scan({16000000, 0}, {0, 0}, 4097, nullptr);
+    CHECK(big.cells.size() == 4097);
+    CHECK(big.truncated);
+    CHECK(big.cells.front() == std::make_pair(16000000, 0));
+}
+
 TEST_CASE("sight_fov: a big grid and a long line of sight finish") {
     Map m(1024, 1024);
     Rng rng(9);

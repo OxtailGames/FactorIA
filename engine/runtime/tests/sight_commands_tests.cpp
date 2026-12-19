@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -35,6 +36,9 @@ const char* kScene = R"({
                    1,0,0,1,0,0,1,0,1,
                    1,0,0,0,0,0,1,0,1,
                    1,1,1,1,1,1,1,1,1 ] } } },
+    { "id": "big", "name": "Big", "components": { "Tilemap": { "tileSize": [16, 16], "width": 200, "height": 100, "tiles": [BIGTILES] } } },
+    { "id": "gate", "name": "Gate", "components": { "Tilemap": {
+        "tileSize": [16, 16], "width": 3, "height": 1, "tiles": [0, 1, 0], "solidTiles": [1, "x"] } } },
     { "id": "player", "name": "Player", "components": { "TileMemory": {} } },
     { "id": "plain", "name": "Plain", "components": { "Transform": { "position": [0, 0] } } }
   ]
@@ -46,7 +50,11 @@ struct Session {
     Session() {
         dir = fs::make_temp_dir("fa_sight_test").value();
         write("factoria.json", kProject);
-        write("scenes/main.scene.json", kScene);
+        std::string scene = kScene;
+        std::string tiles = "-1";  // 200 x 100 empty cells
+        for (int i = 1; i < 200 * 100; ++i) tiles += ",-1";
+        scene.replace(scene.find("BIGTILES"), 8, tiles);
+        write("scenes/main.scene.json", scene);
         EngineConfig c;
         c.projectDir = dir.generic_string();
         c.headless = true;
@@ -187,4 +195,135 @@ TEST_CASE("tilemap.line_of_sight: visible, the cells and the first blocker") {
     auto bad = s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"ground","from":[1,1]})"));
     REQUIRE_FALSE(bad.ok);
     CHECK(contains(error_text(bad), "'to'"));
+}
+
+TEST_CASE("tilemap.fov: radius 0 sees only the viewer; chebyshev is a square, euclidean a disc") {
+    Session s;
+    auto zero = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":0})"));
+    REQUIRE_MESSAGE(zero.ok, error_text(zero));
+    CHECK(zero.result["count"] == 1);
+    CHECK(zero.result["window"]["width"] == 1);
+    auto sq = s.call("tilemap.fov",
+                     Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":2,"metric":"chebyshev","blocking":[]})"));
+    auto disc =
+        s.call("tilemap.fov",
+               Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":2,"metric":"euclidean","blocking":[]})"));
+    REQUIRE(sq.ok);
+    REQUIRE(disc.ok);
+    CHECK(sq.result["count"] == 16);    // cols 0..3 x rows 0..3
+    CHECK(disc.result["count"] == 11);  // the corners and the cells at (2,1) and (1,2) of the viewer are too far
+}
+
+TEST_CASE("tilemap.fov: rows are left out above 16384 cells and cells are cut at 4096") {
+    Session s;
+    auto r = s.call("tilemap.fov", Json::parse(R"({"tilemap":"big","from":[0,0],"cells":true})"));
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["rowsOmitted"] == true);
+    CHECK_FALSE(r.result.contains("rows"));
+    CHECK(r.result["count"] == 20000);
+    CHECK(r.result["cells"].size() == 4096);
+    CHECK(r.result["cellsTruncated"] == true);
+    auto small = s.call("tilemap.fov", Json::parse(R"({"tilemap":"big","from":[0,0],"radius":10,"cells":true})"));
+    REQUIRE(small.ok);
+    CHECK_FALSE(small.result.contains("rowsOmitted"));
+    CHECK(small.result["rows"].size() == 11);
+    CHECK_FALSE(small.result.contains("cellsTruncated"));
+}
+
+TEST_CASE("tilemap.fov: a memory of the right size but malformed starts over and is rewritten") {
+    Session s;
+    TileMemory* mem = s.engine.world().get<TileMemory>(s.engine.world().find("player"));
+    REQUIRE(mem);
+    const std::int32_t bad[] = {3, 3};  // adds up to 6, not 45
+    mem->width = 9;
+    mem->height = 5;
+    mem->runs.assign(bad, 2);
+    auto r = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":1,"memory":"player"})"));
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["memory"]["reset"] == true);
+    CHECK(r.result["memory"]["explored"] == r.result["count"]);
+    mem = s.engine.world().get<TileMemory>(s.engine.world().find("player"));
+    CHECK(tile_memory_fits(*mem, 9, 5));
+    CHECK(tile_memory_count(*mem, 9, 5) == r.result["count"].get<std::uint64_t>());
+}
+
+TEST_CASE("tilemap.fov: blocking accepts -1 (empty cells block) and names the entry that is wrong") {
+    Session s;
+    // no cell of `ground` is empty (-1), so nothing blocks: the closed room is in sight too
+    auto all = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"blocking":[-1]})"));
+    REQUIRE_MESSAGE(all.ok, error_text(all));
+    CHECK(all.result["count"] == 45);
+    auto bad = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"blocking":[1,-2]})"));
+    REQUIRE_FALSE(bad.ok);
+    CHECK(contains(error_text(bad), "/blocking/1"));
+}
+
+TEST_CASE("tilemap.fov: a wrong entry of Tilemap.solidTiles is named by its own pointer") {
+    Session s;
+    auto bad = s.call("tilemap.fov", Json::parse(R"({"tilemap":"gate","from":[0,0]})"));
+    REQUIRE_FALSE(bad.ok);
+    const std::string t = error_text(bad);
+    CHECK(contains(t, "/components/Tilemap/solidTiles/"));
+    CHECK_FALSE(contains(t, "/blocking/"));
+    auto ok =
+        s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"gate","from":[0,0],"to":[2,0],"blocking":[1]})"));
+    REQUIRE_MESSAGE(ok.ok, error_text(ok));
+    CHECK(ok.result["blocker"] == Json::array({1, 0}));
+}
+
+TEST_CASE("tilemap.line_of_sight: a line cut at 4096 cells still finds the blocker; both directions agree") {
+    Session s;
+    auto fwd =
+        s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"big","from":[0,0],"to":[199,99],"blocking":[-1]})"));
+    REQUIRE_MESSAGE(fwd.ok, error_text(fwd));
+    CHECK(fwd.result["blocker"] ==
+          Json::array({1, 0}));  // every cell is empty (-1) and blocks: the first cell after the start
+    auto a =
+        s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"gate","from":[0,0],"to":[2,0],"blocking":[1]})"));
+    auto b =
+        s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"gate","from":[2,0],"to":[0,0],"blocking":[1]})"));
+    REQUIRE(a.ok);
+    REQUIRE(b.ok);
+    CHECK(a.result["blocker"] == b.result["blocker"]);
+    CHECK(a.result["cells"].size() == 3);
+}
+
+TEST_CASE("tilemap.fov: a TileMemory saved with the scene comes back and keeps the explored cells") {
+    Session s;
+    auto a = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":3,"memory":"player"})"));
+    REQUIRE_MESSAGE(a.ok, error_text(a));
+    const int seen = a.result["memory"]["explored"].get<int>();
+    auto save = s.call("scene.save", Json::parse(R"({"path":"scenes/saved.scene.json"})"));
+    REQUIRE_MESSAGE(save.ok, error_text(save));
+    auto load = s.call("scene.load", Json::parse(R"({"path":"scenes/saved.scene.json"})"));
+    REQUIRE_MESSAGE(load.ok, error_text(load));
+    const TileMemory* mem = s.engine.world().get<TileMemory>(s.engine.world().find("player"));
+    REQUIRE(mem);
+    CHECK(mem->width == 9);
+    CHECK(tile_memory_count(*mem, 9, 5) == std::uint64_t(seen));
+    auto b = s.call("tilemap.fov", Json::parse(R"({"tilemap":"ground","from":[1,1],"radius":3,"memory":"player"})"));
+    REQUIRE_MESSAGE(b.ok, error_text(b));
+    CHECK(b.result["memory"]["reset"] == false);
+    CHECK(b.result["memory"]["newlyExplored"] == 0);
+    CHECK(b.result["memory"]["explored"] == seen);
+}
+
+TEST_CASE("tilemap.fov and tilemap.lineOfSight from a script: an Entity and {col,row} reach the real commands") {
+    Session s;
+    auto r = s.call("script.eval", Json::object({{"code", R"JS(
+      const r = tilemap.fov({ tilemap: world.find("ground"), from: { col: 1, row: 1 }, radius: 2, memory: world.find("player") });
+      const l = tilemap.lineOfSight({ tilemap: "ground", from: { col: 1, row: 2 }, to: [5, 2] });
+      let msg = "";
+      try { tilemap.fov({ tilemap: "ground", from: [20, 2] }); } catch (e) { msg = e.message; }
+      JSON.stringify({ count: r.count, newly: r.memory.newlyExplored, visible: l.visible, blocker: l.blocker, msg });
+    )JS"}}));
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    const Json v = Json::parse(r.result["value"].get<std::string>());
+    CHECK(v["count"].get<int>() > 1);
+    CHECK(v["newly"] == v["count"]);
+    CHECK(v["visible"] == false);
+    CHECK(v["blocker"] == Json::array({3, 2}));
+    CHECK(contains(v["msg"].get<std::string>(), "/from"));
+    const TileMemory* mem = s.engine.world().get<TileMemory>(s.engine.world().find("player"));
+    CHECK(tile_memory_count(*mem, 9, 5) == v["count"].get<std::uint64_t>());
 }

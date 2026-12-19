@@ -92,9 +92,11 @@ std::vector<int> blocking_tiles(const Json& a, const Tilemap& tm) {
     std::vector<int> out;
     const Json* list = &tm.solidTiles;
     const char* where = "Tilemap.solidTiles";
+    const char* pointer = "/components/Tilemap/solidTiles/";
     if (a.contains("blocking")) {
         list = &a["blocking"];
         where = "blocking";
+        pointer = "/blocking/";
     }
     if (!list->is_array()) {
         bad_arg(std::string("'") + where + "' must be an array of tile numbers, got " + describe_json_value(*list),
@@ -103,7 +105,7 @@ std::vector<int> blocking_tiles(const Json& a, const Tilemap& tm) {
     for (std::size_t i = 0; i < list->size(); ++i) {
         long long v = 0;
         if (!whole_number((*list)[i], v) || v < -1 || v > kTileIndexMask)
-            bad_arg("'/blocking/" + std::to_string(i) +
+            bad_arg("'" + std::string(pointer) + std::to_string(i) +
                         "' must be a tile number (a whole number, -1 for empty cells), got " +
                         describe_json_value((*list)[i]),
                     "A tile number is the index in the tileset; flip flags are not part of it.");
@@ -312,21 +314,13 @@ void register_sight_commands(Engine& engine, Engine::Impl& I) {
             out["to"] = cell_json(to.first, to.second);
             out["visible"] = visible;
             out["distance"] = std::max(std::abs(to.first - from.first), std::abs(to.second - from.second));
-            const std::vector<std::pair<int, int>> line = sight_line(from, to, kMaxListed + 1);
+            // One pass: the first kMaxListed cells and the first blocker of the whole line.
+            const SightLine line = sight_line_scan(from, to, kMaxListed, &blocks);
             Json cells = Json::array();
+            for (const auto& c : line.cells) cells.push_back(cell_json(c.first, c.second));
+            if (line.truncated) out["cellsTruncated"] = true;
             Json blocker = nullptr;
-            for (std::size_t i = 0; i < line.size() && i < kMaxListed; ++i) {
-                cells.push_back(cell_json(line[i].first, line[i].second));
-            }
-            if (line.size() > kMaxListed) out["cellsTruncated"] = true;
-            // The blocker is searched on the whole line, not only on the listed part.
-            for (const auto& c : sight_line(from, to)) {
-                if (c == from) continue;
-                if (blocks(c.first, c.second)) {
-                    blocker = cell_json(c.first, c.second);
-                    break;
-                }
-            }
+            if (line.hasBlocker) blocker = cell_json(line.blocker.first, line.blocker.second);
             out["cells"] = cells;
             out["blocker"] = blocker;
             return out;
