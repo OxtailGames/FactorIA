@@ -271,7 +271,7 @@ TEST_CASE("tilemap.fov: a wrong entry of Tilemap.solidTiles is named by its own 
     CHECK(ok.result["blocker"] == Json::array({1, 0}));
 }
 
-TEST_CASE("tilemap.line_of_sight: a line cut at 4096 cells still finds the blocker; both directions agree") {
+TEST_CASE("tilemap.line_of_sight: a long line finds the blocker; both directions agree") {
     Session s;
     auto fwd =
         s.call("tilemap.line_of_sight", Json::parse(R"({"tilemap":"big","from":[0,0],"to":[199,99],"blocking":[-1]})"));

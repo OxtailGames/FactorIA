@@ -43,7 +43,8 @@ const char* kScene = R"({
 // The first ```js block after the heading of the recipe.
 std::string recipe_script() {
     std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md", std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::erase(text, '\r');  // a Windows checkout has CRLF line ends
     const size_t h = text.find("#### 9.18.1 Fog of war");
     REQUIRE(h != std::string::npos);
     const size_t a = text.find("```js\n", h);
