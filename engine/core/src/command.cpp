@@ -252,8 +252,8 @@ void CommandRegistry::add(CommandInfo info, CommandHandler handler) {
     // Closed by default: an argument the schema does not declare is an error, not something silently ignored. What
     // describe() and MCP show is the normalised schema, so clients see exactly what call() enforces.
     info.inputSchema = close_object_schemas(std::move(info.inputSchema));
-    // Compiles the schema's `pattern`s now (the validator keeps them): a bad regex is reported when the command is added,
-    // not on every call.
+    // Checks the schema's `pattern`s now: a bad regex is reported when the command is added, not at its first call (where the
+    // schema is compiled, the validator keeping the compiled regexes).
     for (const SchemaError& e : check_schema_patterns(info.inputSchema))
         FA_ERROR("command", "{}: inputSchema{}: {} ({})", name, e.pointer, e.message, e.hint);
     // A command declares by setting capabilitiesDeclared (declare_capabilities does). A set that differs from the one readOnly
