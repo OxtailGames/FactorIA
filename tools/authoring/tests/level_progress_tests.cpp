@@ -89,6 +89,7 @@ struct TempProject {
         EngineConfig c;
         c.projectDir = dir.generic_string();
         c.headless = true;
+        c.graphics = false;  // the proof needs no renderer
         c.hotReload = false;
         std::string err;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);

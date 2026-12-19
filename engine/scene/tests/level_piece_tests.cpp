@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/mesh_geometry.h"
@@ -152,6 +153,7 @@ TEST_CASE("level piece: an empty piece has no bounds, a manual box replaces the 
 }
 
 TEST_CASE("level piece: piece_bounds of a 3D piece uses the mesh boxes, signs included") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     World w;
     Entity root = make(w, "root", {0, 0, 0}, {0, 90, 0});
     Entity floor = make(w, "floor", {4, 0, 0}, {0, 0, 0}, {6, 2, 2}, root);
@@ -169,6 +171,7 @@ TEST_CASE("level piece: piece_bounds of a 3D piece uses the mesh boxes, signs in
 }
 
 TEST_CASE("level piece: the root-space box does not depend on where the instance stands") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     World w;
     Entity a = make(w, "a", {0, 0, 0});
     Entity b = make(w, "b", {50, 7, -3}, {0, 90, 0});
@@ -226,6 +229,7 @@ TEST_CASE("level piece: 2D visuals (Shape2D, Tilemap) are measured and add no z"
 }
 
 TEST_CASE("level piece: glTF and procedural meshes are measured, unreadable ones are reported") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer
     TempProject project;
     World w;
     auto data = build_mesh_data(quad_mesh());
