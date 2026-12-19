@@ -145,6 +145,103 @@ Lists, for every entity with Footprints (or only `entity`), the live marks that 
 |---|---|---|---|
 | `entity` | string | no | Entity id or name; only its marks. Default: every entity with Footprints. |
 
+## `level.assemble` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Build a level from your own room, corridor and junction prefabs that join where their Connectors meet.
+
+Capabilities: read, state
+
+Grows a level from a start piece by joining prefab Connectors (type, size, facing), rejects overlaps with each LevelPiece box, optionally closes loops, caps open ends and places keys, locks and abilities, then creates the pieces in the scene. dryRun only returns the level. level.assemble_start does the same a little per frame.
+
+Measures each prefab once (a scratch copy at position 0 and rotation 0, scale kept), grows the level from the start piece by joining Connectors, and creates one instance per piece with its Transform position and rotation replaced by the placement. Nothing is left behind on an error: a prefab that does not load, has no Connector or cannot be measured names itself and creates nothing. Returns {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces:[{index, kind, entity, position, rotation, bounds, parent, cap}], connections:[{a:{piece,connector}, b, loop, position, facing, size, lock?}], open, items:[{piece, kind, key|ability, consumable}], mainPath, proof:{solvable, criticalPath, backtracking, optionalRooms, unreachable, traps, problems}, stats, warnings?}. position is the root's place; rotation is the Transform field (2d [0,0,z], 3d [0,y,0] in degrees); bounds is the piece's world box. A connection with `lock` is a door the game has to put (lock: {kind:"key", key, consumable}, {kind:"ability", ability} or {kind:"movement", needJumpHeight, needGap}); items say which piece holds the key or ability. The engine creates no door or key entity: the game does, from these. With keys or abilities in `gates` the level is proved solvable and trap free. Example: level.assemble {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true},{"prefab":"prefabs/hall.prefab.json","passage":true,"weight":3}],"count":{"min":6,"max":10},"seed":7}. A script calls it through the API; the level does not depend on the machine, only on the arguments and the seed.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `pieces` | array | yes | The kinds of piece the level is built from, one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). The prefab's own root position and rotation are replaced by the placement; its scale is kept and counted. |
+| `count` | any | no | How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256. |
+| `dimensions` | string ["2d","3d","auto"] | no | 2d turns pieces about Z (x right, y up; the result's rotation is [0,0,degrees]); 3d about Y (forward is -Z; rotation is [0,degrees,0]). auto: 3d when any piece has a 3D box. Default "auto". |
+| `rotations` | array | no | The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]. Use [0, 180] to keep pieces upright. |
+| `anyAngle` | boolean | no | Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Angles are rounded to a hundredth of a degree. Default false. |
+| `overlapMargin` | number | no | Two pieces may overlap by up to this much on every axis (world units, -1000..1000). Negative keeps a gap between them. Default 0.01. |
+| `match` | object | no | When two connectors join: the same type (or a compatible pair), equal size within a tolerance and facing each other. |
+| `loops` | object | no | Rings: two open connectors of two placed pieces that coincide and match can be joined. |
+| `capOpen` | boolean | no | Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false. |
+| `capTag` | string | no | The LevelPiece tag that marks a cap piece. Default "cap". |
+| `maxOpenConnectors` | integer | no | -1 = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried. Default -1. |
+| `maxAttempts` | integer | no | Levels tried (each with the next derived seed) before giving up with the reason. Default 16. |
+| `maxWork` | integer | no | A safety net on the candidates tested over all attempts. The default is far above normal use; it never depends on the speed of the machine. Default 4000000. |
+| `gates` | object | no | Put locks, keys and abilities on the level and prove it can be finished: keys + abilities > 0. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. |
+| `seed` | integer | no | Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Default 0. |
+| `parent` | string | no | Id of an entity to put the pieces under (their positions are then relative to it). Default: the scene root. |
+| `dryRun` | boolean | no | Compute and return the level but create no entity. Default false. |
+
+## `level.assemble_cancel` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Drop an assembly started with level.assemble_start.
+
+Capabilities: read, state
+
+Idempotent: an unknown job (finished, failed, already cancelled, or dropped by a scene load) answers {cancelled:false}. Nothing was created by a job that is cancelled. Example: level.assemble_cancel {"job":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `job` | integer | yes | The job level.assemble_start returned. |
+
+## `level.assemble_start` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step.
+
+Capabilities: read, state
+
+Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) and measures every prefab in this call (it loads them), so call it at a loading point. Returns {job, pieces, dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what level.assemble returns, and the entities are created at that moment, not before. The level does not depend on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 run at once. Scripts do not need this: the script API advances the job every frame.
+
+Any `work` or `budgetMs` of the steps gives the same level and the same stats.work. Example: level.assemble_start {"pieces":[{"prefab":"prefabs/room.prefab.json","start":true}],"count":{"max":8}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `pieces` | array | yes | The kinds of piece the level is built from, one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). The prefab's own root position and rotation are replaced by the placement; its scale is kept and counted. |
+| `count` | any | no | How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256. |
+| `dimensions` | string ["2d","3d","auto"] | no | 2d turns pieces about Z (x right, y up; the result's rotation is [0,0,degrees]); 3d about Y (forward is -Z; rotation is [0,degrees,0]). auto: 3d when any piece has a 3D box. Default "auto". |
+| `rotations` | array | no | The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]. Use [0, 180] to keep pieces upright. |
+| `anyAngle` | boolean | no | Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Angles are rounded to a hundredth of a degree. Default false. |
+| `overlapMargin` | number | no | Two pieces may overlap by up to this much on every axis (world units, -1000..1000). Negative keeps a gap between them. Default 0.01. |
+| `match` | object | no | When two connectors join: the same type (or a compatible pair), equal size within a tolerance and facing each other. |
+| `loops` | object | no | Rings: two open connectors of two placed pieces that coincide and match can be joined. |
+| `capOpen` | boolean | no | Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false. |
+| `capTag` | string | no | The LevelPiece tag that marks a cap piece. Default "cap". |
+| `maxOpenConnectors` | integer | no | -1 = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried. Default -1. |
+| `maxAttempts` | integer | no | Levels tried (each with the next derived seed) before giving up with the reason. Default 16. |
+| `maxWork` | integer | no | A safety net on the candidates tested over all attempts. The default is far above normal use; it never depends on the speed of the machine. Default 4000000. |
+| `gates` | object | no | Put locks, keys and abilities on the level and prove it can be finished: keys + abilities > 0. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. |
+| `seed` | integer | no | Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Default 0. |
+| `parent` | string | no | Id of an entity to put the pieces under (their positions are then relative to it). Default: the scene root. |
+| `dryRun` | boolean | no | Compute and return the level but create no entity. Default false. |
+
+## `level.assemble_step` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Advance an assembly started with level.assemble_start by a bounded amount of work.
+
+Capabilities: read, state
+
+Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, with `budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, progress, work, pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is what level.assemble returns, and the pieces are created in that call. With `preview` a step that is not done also returns `level`: {pieces, connections, open} as the assembler has them now (the attempt in progress; it can restart with fewer pieces), so a loading screen can draw it growing.
+
+Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone) end the job and create nothing. A job whose scene was unloaded no longer exists. Example: level.assemble_step {"job":1,"work":50000}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `job` | integer | yes | The job level.assemble_start returned. |
+| `work` | integer | no | Units of work to do in this call (stats.work counts the same units). Default 200000. |
+| `budgetMs` | number | no | Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
+| `preview` | boolean | no | A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces. Default false. |
+
 ## `level.generate_progression` (modifies state)
 
 Not released yet (on main after 0.70.0).
