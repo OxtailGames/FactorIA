@@ -1248,8 +1248,8 @@ Result<RewriteResult> RewriteRun::run_all(int maxFrames) {
                 std::to_string(grid_.height) + " grid would hold " + std::to_string((std::uint64_t(cap) + 1) * cells) +
                 " cells; the limit is " + std::to_string(kMaxRewriteFrameCells),
             fits >= 3
-                ? "Ask for at most " + std::to_string(fits - 1) + " frames, or use maxFrames 1 for the final grid only."
-                : "Use maxFrames 1 (the final grid only) or a smaller grid."};
+                ? "Ask for at most " + std::to_string(fits - 1) + " frames, or for no snapshots (the final grid only)."
+                : "Ask for no snapshots (the final grid only) or use a smaller grid."};
     }
     const std::uint64_t base = rewrites_;
     if (cap > 0) {

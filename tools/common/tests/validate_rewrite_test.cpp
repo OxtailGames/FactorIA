@@ -65,3 +65,41 @@ TEST_CASE("validate: a file that is not JSON is reported, and a rule that can ne
     REQUIRE(never);
     CHECK_FALSE(never->hint.empty());
 }
+
+TEST_CASE(
+    "validate: a rewrite document may use the names of a Tilemap's rules.values; a name known nowhere is an error") {
+    Project p;
+    p.file("scenes/map.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"map","components":{"Tilemap":{"tileSize":[16,16],"width":2,"height":2,"tiles":[0,0,0,0],
+            "rules":{"values":{"water":1,"rock":7}}}}}]})");
+    p.file("prefabs/pond.prefab.json", R"({"format":"factoria.prefab/1","entity":
+        {"id":"pond","components":{"Tilemap":{"tileSize":[16,16],"width":1,"height":1,"tiles":[0],
+            "rules":{"values":{"lava":9}}}}}})");
+    // Names only the Tilemaps give (scene and prefab): no error.
+    p.file("rules/names.rewrite.json", R"({"rules":{"grow":{"from":["water ."],"to":["water water"],"rotate":true},
+        "burn":{"from":["lava"],"to":["rock"]}}, "program":[{"apply":"grow","times":4},{"apply":"burn","times":1}]})");
+    // `watr` is no document value and no Tilemap value: still an error that suggests `water`.
+    p.file("rules/typo.rewrite.json", R"({"rules":{"grow":{"from":["watr ."],"to":["water water"]}},
+        "program":[{"apply":"grow","times":4}]})");
+    // Needs the value 7, which only a Tilemap of the project gives: a grid with it may match, so no warning.
+    p.file("rules/seven.rewrite.json", R"({"rules":{"pave":{"from":["7 ."],"to":["7 7"]}},
+        "program":[{"apply":"pave","times":2}]})");
+    // Needs 8, which nothing gives: the warning says what it assumed.
+    p.file("rules/eight.rewrite.json", R"({"rules":{"pave":{"from":["8 ."],"to":["8 8"]}},
+        "program":[{"apply":"pave","times":2}]})");
+    const ValidationReport r = validate_project(p.dir);
+    for (const auto& e : r.errors) {
+        CHECK_MESSAGE(e.file != "rules/names.rewrite.json", e.to_string());
+        CHECK_MESSAGE(e.file != "rules/seven.rewrite.json", e.to_string());
+    }
+    for (const auto& w : r.warnings) CHECK_MESSAGE(w.file != "rules/seven.rewrite.json", w.to_string());
+    const ValidationIssue* typo = nullptr;
+    for (const auto& e : r.errors)
+        if (e.file == "rules/typo.rewrite.json") typo = &e;
+    REQUIRE(typo);
+    CHECK(typo->message.find("watr") != std::string::npos);
+    CHECK(typo->hint.find("water") != std::string::npos);
+    const ValidationIssue* eight = find(r.warnings, "rules/eight.rewrite.json", "/program/0/apply");
+    REQUIRE(eight);
+    CHECK(eight->message.find("holds only 0") != std::string::npos);
+}

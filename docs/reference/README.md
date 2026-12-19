@@ -819,6 +819,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.generate_step`](commands/scene.md#tilemapgenerate_step-modifies-state): Advance a generation started with tilemap.generate_start by a bounded amount of work. _Since 0.17.0._
 - [`tilemap.paint_terrain`](commands/scene.md#tilemappaint_terrain-modifies-state): Paint (or erase) a terrain on a Tilemap's cells and re-tile the cells around them with its autotile rules. _Since 0.16.0._
 - [`tilemap.retile`](commands/scene.md#tilemapretile-modifies-state): Re-tile every terrain cell of a Tilemap from its neighbours. _Since 0.16.0._
+- [`tilemap.rewrite`](commands/scene.md#tilemaprewrite-modifies-state): Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed). _Not released yet._
 - [`tilemap.set_terrains`](commands/scene.md#tilemapset_terrains-modifies-state): Set a Tilemap's autotile rules from a list or a rules file (as image.tileset.build writes them). _Since 0.16.0._
 - [`tilemap.set_tile`](commands/scene.md#tilemapset_tile-modifies-state): Change one tile of a Tilemap in the running scene, in place. _Since 0.3.0._
 - [`tilemap.set_tiles`](commands/scene.md#tilemapset_tiles-modifies-state): Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values. _Since 0.56.0._

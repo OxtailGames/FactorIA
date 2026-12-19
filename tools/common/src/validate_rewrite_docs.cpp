@@ -1,8 +1,11 @@
 // project.validate for rewrite documents (`*.rewrite.json`, docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules"): every problem of
 // a file is an error with its JSON pointer and the fix; the parser's warnings and the rules that can never match are warnings. The
 // grid a document runs on is not known here, so a rule counts as able to match when its `from` needs only the empty cell, a named
-// value or a value that an earlier rule writes (tilemap.rewrite reports the same check against the real start grid).
+// value or a value that an earlier rule writes (tilemap.rewrite reports the same check against the real start grid). The names of the
+// rules.values of the project's Tilemaps (scenes and prefabs) are known names, as they are when the command runs on that Tilemap; a
+// value a script gives a Tilemap at run time is not seen, so write it as a number or name it in the document's "values".
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include "assets_internal.h"
@@ -39,7 +42,8 @@ std::vector<std::string> list_rewrite_documents(const std::string& projectDir) {
 }  // namespace
 
 void check_rewrite_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
-                             std::vector<ValidationIssue>& warnings) {
+                             std::vector<ValidationIssue>& warnings, const std::map<std::string, int>& projectValues,
+                             const std::set<int>& projectNumbers) {
     const std::vector<std::string> files = list_rewrite_documents(projectDir);
     for (const std::string& rel : files) {
         auto text = tooling_detail::read_file(project_file(projectDir, rel));
@@ -55,16 +59,23 @@ void check_rewrite_documents(const std::string& projectDir, std::vector<Validati
                                   : json.error().hint});
             continue;
         }
-        const std::string fallback =
-            "Fix the rewrite document (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite rules\", schemas/rewrite.schema.json).";
-        std::vector<TilemapIssue> issues = rewrite_issues(*json);
+        const std::string fallback = "Fix the rewrite document (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite "
+                                     "rules\", schemas/rewrite.schema.json).";
+        std::vector<TilemapIssue> issues = rewrite_issues(*json, projectValues);
         const bool failed = std::any_of(issues.begin(), issues.end(), [](const TilemapIssue& i) { return i.error; });
         if (!failed) {
-            auto program = parse_rewrite(*json);
+            auto program = parse_rewrite(*json, projectValues);
             if (program.ok()) {
-                std::vector<int> start{0};
-                for (const auto& kv : program->values) start.push_back(kv.second);
-                for (TilemapIssue& i : rewrite_never_match_issues(*program, start)) issues.push_back(std::move(i));
+                std::set<int> start{0};
+                for (const auto& kv : program->values) start.insert(kv.second);
+                start.insert(projectNumbers.begin(), projectNumbers.end());
+                const std::vector<int> cells(start.begin(), start.end());
+                for (TilemapIssue& i : rewrite_never_match_issues(*program, cells)) {
+                    i.message += " (checked against a grid that holds only 0, the document's values and the values of "
+                                 "the project's "
+                                 "Tilemaps; a grid with other values may match)";
+                    issues.push_back(std::move(i));
+                }
             }
         }
         for (const TilemapIssue& i : issues)

@@ -319,6 +319,9 @@ Json run_rewrite(Engine::Impl& I, const Json& a) {
     long long seedValue = 0;
     if (!whole_number(a["seed"], seedValue))
         bad_arg("'seed' must be a whole number, got " + describe_json_value(a["seed"]), "Example: \"seed\": 12345.");
+    // A seed from 2^63 up is a valid unsigned number: it is used as given and echoed as given, never as a negative one.
+    const bool seedUnsigned = a["seed"].is_number_unsigned();
+    const std::uint64_t seed = seedUnsigned ? a["seed"].get<std::uint64_t>() : std::uint64_t(seedValue);
 
     long long maxWork = static_cast<long long>(kDefaultRewriteWork);
     if (a.contains("maxWork")) {
@@ -381,13 +384,28 @@ Json run_rewrite(Engine::Impl& I, const Json& a) {
                     "entity as `into`, or a `grid` of the Tilemap's size.");
     }
 
+    // The snapshots are kept in memory: refuse a filmstrip that is too big here, on `frames`, before anything runs.
+    if (frames >= 2) {
+        const std::uint64_t cells = std::uint64_t(grid.width) * std::uint64_t(grid.height);
+        if ((std::uint64_t(frames) + 1) * cells > std::uint64_t(kMaxRewriteFrameCells)) {
+            const std::uint64_t fits = std::uint64_t(kMaxRewriteFrameCells) / cells;
+            bad_arg("'frames' " + std::to_string(frames) + " of a " + std::to_string(grid.width) + " x " +
+                        std::to_string(grid.height) + " grid would hold " +
+                        std::to_string((std::uint64_t(frames) + 1) * cells) + " cells; the limit is " +
+                        std::to_string(kMaxRewriteFrameCells),
+                    fits >= 3 ? "Ask for at most " + std::to_string(fits - 1) +
+                                    " frames, or omit `frames` for the final grid only."
+                              : "Omit `frames` (the final grid only) or use a smaller grid.");
+        }
+    }
+
     // Warnings: what the parser finds that is not an error, and the rules that cannot match the start grid.
     std::vector<TilemapIssue> found;
     for (TilemapIssue& i : rewrite_issues(doc.json, callerNames))
         if (!i.error) found.push_back(std::move(i));
     for (TilemapIssue& i : rewrite_never_match_issues(*program, grid.cells)) found.push_back(std::move(i));
 
-    RewriteRun run(*program, std::move(grid), std::uint64_t(seedValue), std::uint64_t(maxWork));
+    RewriteRun run(*program, std::move(grid), seed, std::uint64_t(maxWork));
     auto result = run.run_all(frames >= 2 ? frames : 1);
     if (!result.ok()) {
         const std::string message = located(doc, result.error().message);
@@ -398,7 +416,10 @@ Json run_rewrite(Engine::Impl& I, const Json& a) {
     Json out = Json::object();
     out["width"] = result->grid.width;
     out["height"] = result->grid.height;
-    out["seed"] = seedValue;
+    if (seedUnsigned)
+        out["seed"] = seed;
+    else
+        out["seed"] = seedValue;
     out["rewrites"] = result->rewrites;
     Json perRule = Json::object();
     for (std::size_t i = 0; i < program->rules.size() && i < result->ruleRewrites.size(); ++i)
@@ -503,8 +524,8 @@ void register_rewrite_commands(Engine&, Engine::Impl& I) {
          "program "
          "that does too much, as a budget_exceeded error naming the step and rule; it counts work, not time. The grid "
          "is "
-         "at most 1048576 cells. Returns {width, height, seed, rows?, legend: {glyph: value} (every glyph of the "
-         "rows), "
+         "at most 1048576 cells. Returns {width, height, seed, rows?, legend: {glyph: value} (the glyph of every "
+         "value the rows hold, and of the values of your `legend`: the first glyph you gave for each), "
          "counts: {glyph: cells}, values: {name: value}, rewrites, ruleRewrites: {rule: n}, work, finished, notes: "
          "[{pointer, message, times}] (a step that found nothing, an `until` that stopped at max), warnings?: "
          "[{pointer, message, hint}] (a rule that can never match the start grid, with the missing value), frames?: "

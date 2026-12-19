@@ -33,7 +33,8 @@ const char* kScene = R"({
 })";
 
 // A river that grows from a water cell in the four directions.
-const char* kRiver = R"({"values": {"water": 1}, "rules": {"grow": {"from": ["water ."], "to": ["water water"], "rotate": true}},
+const char* kRiver =
+    R"({"values": {"water": 1}, "rules": {"grow": {"from": ["water ."], "to": ["water water"], "rotate": true}},
   "program": [{"apply": "grow", "times": 8}]})";
 
 struct Session {
@@ -229,7 +230,7 @@ TEST_CASE("tilemap.rewrite: from and into use the logic layer of a Tilemap, rule
     REQUIRE(r.ok);
     CHECK(r.result["into"] == "map");
     CHECK_FALSE(r.result.contains("rows"));  // `into` without `rows`
-    CHECK(r.result["cellsChanged"] == 6);  // the start cell and five more
+    CHECK(r.result["cellsChanged"] == 6);    // the start cell and five more
     const Tilemap* tm = s.engine.world().get<Tilemap>(s.engine.world().find("map"));
     REQUIRE(tm != nullptr);
     const TilemapSize size = tilemap_size(*tm);
@@ -287,6 +288,37 @@ TEST_CASE("tilemap.rewrite: frames are a filmstrip and the work cap is a budget_
     CHECK(contains(error_text(r), "/rules/program/0/apply"));
     CHECK(contains(error_text(r), "rule 'grow'"));
     CHECK(contains(error_text(r), "100"));
+}
+
+TEST_CASE("tilemap.rewrite: a filmstrip too big is refused on `frames`; a seed from 2^63 up is echoed as given") {
+    Session s;
+    Json a = river_args(5);
+    Json rows = Json::array();
+    const std::string row(1024, '.');
+    for (int i = 0; i < 1024; ++i) rows.push_back(row);
+    a["grid"] = rows;
+    a["frames"] = 64;
+    CommandResult r = s.call(a);
+    REQUIRE_FALSE(r.ok);
+    const std::string text = error_text(r);
+    CHECK(r.error["code"] == "invalid_argument");
+    CHECK(contains(text, "'frames' 64"));
+    CHECK(contains(text, "at most 15 frames"));
+    CHECK(contains(text, "omit `frames`"));
+    CHECK_FALSE(contains(text, "maxFrames"));
+    CHECK_FALSE(contains(text, "/rules"));
+
+    a = river_args(5);
+    a["seed"] = Json::parse("18446744073709551615");
+    r = s.call(a);
+    INFO(error_text(r));
+    REQUIRE(r.ok);
+    CHECK(r.result["seed"].is_number_unsigned());
+    CHECK(r.result["seed"].get<std::uint64_t>() == 18446744073709551615ULL);
+    a["seed"] = -3;
+    r = s.call(a);
+    REQUIRE(r.ok);
+    CHECK(r.result["seed"] == -3);
 }
 
 TEST_CASE("tilemap.rewrite: a rule that can never match the start grid is a warning with its pointer") {

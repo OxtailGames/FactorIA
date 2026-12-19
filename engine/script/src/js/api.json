@@ -2722,7 +2722,7 @@
       },
       {
        "sig": "legend: { [glyph: string]: number }",
-       "doc": "Every glyph of the rows and its value (the ones you gave in `legend` first, then the first letter of a value's name, then a palette)."
+       "doc": "The glyph of every value the rows hold, and of the values of your `legend` (the first glyph you gave for each): yours first, then the first letter of a value's name, then a palette."
       },
       {
        "sig": "counts: { [glyph: string]: number }",
@@ -2793,7 +2793,7 @@
       },
       {
        "sig": "rewrite(options: TilemapRewriteOptions): TilemapRewriteResult",
-       "doc": "Rewrites a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed), now, in one call: the command tilemap.rewrite. A rule is a pattern `from` and what it becomes `to`; the `program` says in which order. Every choice comes from `seed`, so pass the game's generator (rng.int(0, 2147483647)) to replay a level. Arguments and the document are checked at once: a mistake throws an Error whose message names the JSON pointer and whose hint says how to fix it. The grid is ASCII rows (`grid` + `legend`) or the logic layer of an entity (`from`), and the result is returned as rows and/or written with `into`."
+       "doc": "Rewrites a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed), now, in one call: the command tilemap.rewrite. A rule is a pattern `from` and what it becomes `to`; the `program` says in which order. Every choice comes from `seed`, so pass the game's generator (rng.int(0, 2147483647)) to replay a level. Arguments and the document are checked at once: a mistake throws an Error whose message names the JSON pointer and whose hint says how to fix it. The grid is ASCII rows (`grid` + `legend`) or the logic layer of an entity (`from`), and the result is returned as rows and/or written with `into`. The call is synchronous on the game thread and runs the whole program before it returns: the default `maxWork` (2^29) can block for about a second on a large grid, so at play time pass a lower `maxWork` (an error says when it is not enough) or generate between levels."
       }
      ]
     },

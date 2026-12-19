@@ -583,6 +583,7 @@ TEST_CASE("rewrite: run_all refuses to keep more frame cells than the limit, bef
     CHECK(res.error().message.find("64 frames") != std::string::npos);
     CHECK(res.error().message.find(std::to_string(kMaxRewriteFrameCells)) != std::string::npos);
     CHECK(res.error().hint.find("at most 31 frames") != std::string::npos);
+    CHECK(res.error().hint.find("maxFrames") == std::string::npos);
     CHECK(r.rewrites() == 0);  // nothing ran
     RewriteRun ok(p, g, 1);
     auto fine = ok.run_all(8);  // 9 x 524288 cells: well inside
