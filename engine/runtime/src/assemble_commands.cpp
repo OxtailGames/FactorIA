@@ -34,7 +34,10 @@ namespace {
 
 constexpr std::size_t kMaxAssembleJobs = 8;
 constexpr std::int64_t kFrameWork = 200'000;  // default work of one level.assemble_step
-constexpr std::int64_t kChunkWork = 20'000;   // work per step() call of a one-shot call or a budgeted step
+constexpr std::int64_t kChunkWork = 20'000;   // work per step() call of a one-shot call
+// Work per step() call of a budgeted step: small, so a step with budgetMs overshoots its milliseconds by little (a whole
+// 256-piece level is about 15000 units).
+constexpr std::int64_t kBudgetChunkWork = 500;
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -1005,7 +1008,7 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
                 if (budgetMs > 0.0) {
                     const auto start = std::chrono::steady_clock::now();
                     do {
-                        done = job->run->step(kChunkWork);
+                        done = job->run->step(kBudgetChunkWork);
                     } while (
                         !done &&
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() <

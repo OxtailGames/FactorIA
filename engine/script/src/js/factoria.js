@@ -2497,7 +2497,7 @@
     assembleJobs.delete(h.$id);
     if (cancelNative) N.callCommand("level.assemble_cancel", { job: h.$id });
     N.generateActive(activeGenerations());
-    h.$done = true;
+    h.$done = true; h.$pieces = 0;
     h.$error = err.message || "unknown error"; h.$hint = err.hint || "";
     const e = new Error(`${h.$label} failed: ${h.$error}` + (h.$hint ? ` (hint: ${h.$hint})` : ""));
     e.code = err.code; e.hint = h.$hint;
