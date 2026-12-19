@@ -2350,6 +2350,9 @@
   // with a window. The level does not depend on how the work is cut. A generation belongs to the scene that started it: a scene
   // load rejects it, and a result is placed only while that scene is still the current one.
   const generateJobs = new Map();  // job id -> handle
+  // level.assemble (below) is stepped by the same generateTick: its jobs are another id space (level.assemble_start), kept apart.
+  const assembleJobs = new Map();  // job id -> LevelAssembly
+  const activeGenerations = () => generateJobs.size + assembleJobs.size;
   class TilemapGeneration {
     constructor(id, info, label, sceneGen, place) {
       this.$id = id; this.$label = label; this.$gen = sceneGen; this.$place = place;
@@ -2392,7 +2395,7 @@
   function generateFail(h, err, cancelNative) {
     generateJobs.delete(h.$id);
     if (cancelNative) N.callCommand("tilemap.generate_cancel", { job: h.$id });
-    N.generateActive(generateJobs.size);
+    N.generateActive(activeGenerations());
     h.$done = true;
     h.$error = err.message || "unknown error"; h.$hint = err.hint || "";
     const e = new Error(`${h.$label} failed: ${h.$error}` + (h.$hint ? ` (hint: ${h.$hint})` : ""));
@@ -2401,7 +2404,7 @@
   }
   function generateFinish(h, result) {
     generateJobs.delete(h.$id);
-    N.generateActive(generateJobs.size);
+    N.generateActive(activeGenerations());
     if (h.$place) {
       if (N.sceneGeneration() !== h.$gen) return generateFail(h, { message: "the scene that asked for this level is no longer the current one, so its objects were not placed", hint: "Start the generation again in the new scene." }, false);
       const args = Object.assign({}, h.$place, { rows: result.rows, legend: result.legend });
@@ -2421,7 +2424,8 @@
   const GENERATE_FRAME_WORK = 500000;
   function generateTick(budgetMs) {
     const live = Array.from(generateJobs);
-    const share = Math.max(1, live.length);
+    const liveAssemblies = Array.from(assembleJobs);
+    const share = Math.max(1, live.length + liveAssemblies.length);
     for (const [id, h] of live) {
       if (N.sceneGeneration() !== h.$gen) { generateFail(h, { message: "the scene was unloaded before the level was finished", hint: "Start the generation again in the new scene." }, true); continue; }
       const args = { job: id };
@@ -2434,10 +2438,104 @@
       if (st.rows) h.$preview = st.rows;
       if (st.done) generateFinish(h, st.result);
     }
+    for (const [id, h] of liveAssemblies) {
+      if (h.$done) continue;  // a handle that a script cancelled from a callback of this very tick is not stepped
+      if (N.sceneGeneration() !== h.$gen) { assembleFail(h, { message: "the scene was unloaded before the level was finished, so no piece was created", hint: "Start the assembly again in the new scene." }, true); continue; }
+      const args = { job: id };
+      if (budgetMs > 0) args.budgetMs = budgetMs / share;
+      else args.work = Math.max(1, Math.floor(ASSEMBLE_FRAME_WORK / share));
+      if (h.$wantPreview) args.preview = true;
+      const r = N.callCommand("level.assemble_step", args);
+      if (!r.ok) { assembleFail(h, r.error || {}, false); continue; }
+      const st = r.result;
+      h.$progress = Math.max(h.$progress, st.progress); h.$work = st.work;
+      if (st.done) { assembleFinish(h, st.result); continue; }
+      h.$pieces = st.pieces;
+      if (st.level) h.$preview = st.level;
+    }
   }
   function generateReset() {
     for (const h of Array.from(generateJobs.values())) generateFail(h, { message: "the scene was unloaded before the level was finished", hint: "Start the generation again in the new scene." }, true);
+    for (const h of Array.from(assembleJobs.values())) assembleFail(h, { message: "the scene was unloaded before the level was finished, so no piece was created", hint: "Start the assembly again in the new scene." }, true);
   }
+  // level.assemble: a level built from the developer's own prefabs (rooms, corridors, junctions) while the game runs. The command
+  // level.assemble_start checks the arguments and measures the prefabs at once, generateTick then advances the job every frame
+  // through level.assemble_step (a fixed number of work units per frame without a window, a few ms with one), and the last step
+  // creates the entities. Like a generation, an assembly belongs to the scene that started it.
+  const ASSEMBLE_FRAME_WORK = 20000;
+  class LevelAssembly {
+    constructor(id, info, label, sceneGen, wantPreview) {
+      this.$id = id; this.$label = label; this.$gen = sceneGen; this.$wantPreview = wantPreview;
+      this.$progress = 0; this.$done = false; this.$error = ""; this.$hint = ""; this.$result = null;
+      this.$work = 0; this.$pieces = 0; this.$preview = null; this.$info = info;
+      this.promise = new Promise((resolve, reject) => { this.$resolve = resolve; this.$reject = reject; });
+      this.promise.catch(() => {});  // a script that only polls `done` is not reported for a failure it can read in `error`
+    }
+    /** How far the assembler is, 0..1. Never goes down; 1 when `done` and it worked. */
+    get progress() { return this.$progress; }
+    /** True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`). */
+    get done() { return this.$done; }
+    /** Why it failed, or "". */
+    get error() { return this.$error; }
+    /** How to fix `error`, or "". */
+    get hint() { return this.$hint; }
+    /** What level.assemble returns (pieces with their entity ids, connections, open, items, mainPath, proof, stats...), or null until done. */
+    get result() { return this.$result; }
+    /** Units of work done so far (the same unit as stats.work, counted the same on every machine). */
+    get work() { return this.$work; }
+    /** Pieces placed so far in the attempt that is running (it can fall when an attempt restarts); 0 once done: read `result.pieces`. */
+    get pieces() { return this.$pieces; }
+    /** With `preview: true`: the level as the assembler has it now, {pieces, connections, open} (no entities yet), updated every frame until `done`; null before the first one. */
+    get preview() { return this.$preview; }
+    /** Stops an assembly that is still running; nothing is created and the Promise rejects. */
+    cancel() {
+      if (this.$done) return;
+      assembleFail(this, { message: "cancelled before it finished, so no piece was created", hint: "" }, true);
+    }
+  }
+  function assembleFail(h, err, cancelNative) {
+    assembleJobs.delete(h.$id);
+    if (cancelNative) N.callCommand("level.assemble_cancel", { job: h.$id });
+    N.generateActive(activeGenerations());
+    h.$done = true;
+    h.$error = err.message || "unknown error"; h.$hint = err.hint || "";
+    const e = new Error(`${h.$label} failed: ${h.$error}` + (h.$hint ? ` (hint: ${h.$hint})` : ""));
+    e.code = err.code; e.hint = h.$hint;
+    h.$reject(e);
+  }
+  function assembleFinish(h, result) {
+    assembleJobs.delete(h.$id);
+    N.generateActive(activeGenerations());
+    h.$done = true; h.$progress = 1; h.$pieces = 0; h.$result = result;
+    h.$resolve(result);
+  }
+  const levelApi = {
+    assemble(options) {
+      if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw new Error(`level.assemble(options) expects an object such as { pieces: [{ prefab: "prefabs/room.prefab.json", start: true }, { prefab: "prefabs/hall.prefab.json", passage: true }], count: { min: 6, max: 10 }, seed: 7 }, got ${inspect(options)}`);
+      }
+      const args = Object.assign({}, options);
+      let wantPreview = false;
+      if (args.preview !== undefined) {
+        if (typeof args.preview !== "boolean") throw new Error(`level.assemble: \`preview\` must be true or false, got ${inspect(args.preview)}`);
+        wantPreview = args.preview;
+        delete args.preview;
+      }
+      if (args.parent instanceof Entity) args.parent = args.parent.id;
+      const r = N.callCommand("level.assemble_start", plain(args));
+      if (!r.ok) {
+        const err = r.error || {};
+        const e = new Error(`level.assemble failed: ${err.message || "unknown error"}` + (err.hint ? ` (hint: ${err.hint})` : ""));
+        e.code = err.code; e.hint = err.hint;
+        throw e;
+      }
+      const info = r.result;
+      const h = new LevelAssembly(info.job, info, `level.assemble(${info.kinds} kinds of piece, seed ${info.seed})`, N.sceneGeneration(), wantPreview);
+      assembleJobs.set(info.job, h);
+      N.generateActive(activeGenerations());
+      return h;
+    },
+  };
   const tilemapApi = {
     generate(options) {
       if (options === null || typeof options !== "object" || Array.isArray(options)) {
@@ -2488,7 +2586,7 @@
       const info = r.result;
       const h = new TilemapGeneration(info.job, info, `tilemap.generate(${info.width} x ${info.height}, seed ${info.seed})`, N.sceneGeneration(), place);
       generateJobs.set(info.job, h);
-      N.generateActive(generateJobs.size);
+      N.generateActive(activeGenerations());
       return h;
     },
   };
@@ -5197,7 +5295,7 @@
   };
 
   const factoria = {
-    Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
+    Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, level: levelApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };

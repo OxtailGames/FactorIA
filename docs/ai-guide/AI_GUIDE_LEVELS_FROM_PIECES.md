@@ -79,6 +79,31 @@ for (const c of level.connections) {
 for (const it of level.items) { /* spawn the key or ability pickup in level.pieces[it.piece] */ }
 ```
 
-**Step by step.** For a big level or a loading bar: `level.assemble_start` (same arguments, returns `{job}`), then `level.assemble_step` `{job, work?, budgetMs?, preview?}` until `done` (`progress`, `work`; with `preview: true` the level so far), and `level.assemble_cancel` `{job}` (safe to repeat). The last step returns the same `result` as `level.assemble` and creates the entities. The cut into steps never changes the level. At most 8 jobs are open; a scene load drops them all.
+**From a script, over several frames.** `level.assemble(options)` in a script (the global `level`, or `import { level } from "factoria"`) takes the same arguments as the command, plus `preview` (and `parent` may be an Entity). It checks them and measures the prefabs at once (a mistake throws with its JSON pointer and hint, so call it at a loading point), then builds the level a little every frame and returns a handle: `promise` (resolves with what the command returns), `done`, `progress` (0..1), `pieces` (placed so far), `work`, `preview` (the level so far, `{pieces, connections, open}`, with `preview: true`), `result`, `error`, `hint` and `cancel()`. The entities are created in the frame that finishes it, none before. The same seed gives the same level and `stats.work` as the command, whatever the frame rate.
+
+```js
+const job = level.assemble({
+  pieces: [
+    {prefab: "prefabs/room.prefab.json", start: true, goal: true},
+    {prefab: "prefabs/hall.prefab.json", weight: 4, passage: true},
+    {prefab: "prefabs/corner.prefab.json", weight: 2, passage: true},
+    {prefab: "prefabs/tee.prefab.json", weight: 2, passage: true},
+    {prefab: "prefabs/cap.prefab.json", weight: 0}
+  ],
+  count: {min: 6, max: 10}, capOpen: true, gates: {keys: 1}, preview: true, seed: 7
+});
+// While it works (onUpdate): job.progress for a loading bar, job.preview to draw the level growing.
+job.promise.then((built) => {
+  for (const c of built.connections) {
+    if (!c.lock) continue;
+    fa.call("scene.spawn", { id: "door" + c.a.piece + "_" + c.b.piece, components: {
+      Transform: { position: [c.position[0], c.position[1]] } } });   // your own door prefab here
+  }
+}, (err) => console.error(err.message));   // cancelled, no level in maxAttempts, scene unloaded...
+```
+
+An assembly belongs to the scene that started it: a scene load rejects the handle ("the scene was unloaded...") and creates nothing, and a handle whose script context is replaced is dropped. `cancel()` is safe to repeat. At most 8 run at once and they share the per-frame work (20000 units of work a frame without a window, a few ms with one). The handles of `tilemap.generate` and `level.assemble` run side by side.
+
+**Step by step (the commands).** Without the script API (a tool, a loading screen of your own): `level.assemble_start` (same arguments, returns `{job, kinds, dimensions, seed}`: `kinds` is the number of piece kinds), then `level.assemble_step` `{job, work?, budgetMs?, preview?}` until `done` (`progress`, `work`, `pieces` placed so far; with `preview: true` the level so far), and `level.assemble_cancel` `{job}` (safe to repeat). Give `work` or `budgetMs`, never both. The last step returns the same `result` as `level.assemble` and creates the entities. The cut into steps never changes the level. The prefabs are measured by `level.assemble_start` and instantiated by the last step: a prefab file edited while a job is open is not measured again, so finish or cancel the job first. At most 8 jobs are open; a scene load drops them all.
 
 **Limits.** At most 128 kinds, 256 pieces, 256 attempts; a failed call creates nothing (a piece that fails to instantiate undoes the whole level). If `level.assemble` says growth stopped short, add pieces with openings that fit (more connectors of the same type and size), raise `count`, or loosen `match`.

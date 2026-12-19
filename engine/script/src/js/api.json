@@ -2710,6 +2710,143 @@
     },
     {
      "kind": "interface",
+     "name": "LevelAssembleOptions",
+     "doc": "The arguments of level.assemble: the same as the command level.assemble (docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md), plus `preview`; `parent` also takes an Entity. Arguments are checked when you call it, so a mistake throws at once with its JSON pointer and a hint; the assembly itself runs over the next frames.",
+     "members": [
+      {
+       "sig": "pieces: { prefab: string; name?: string; weight?: number; minCount?: number; maxCount?: number; unique?: boolean; required?: boolean; start?: boolean; goal?: boolean; passage?: boolean }[]",
+       "doc": "The kinds of piece the level is built from (1..128), one per prefab: rooms, corridors, corners, junctions, caps. Each prefab has a LevelPiece on its root (the box that rejects overlaps) and Connector children (its openings). `prefab` is the project path (\"prefabs/room.prefab.json\"); `name` (default the file name without .prefab.json, unique) is what the result calls the kind; `weight` (default 1, 0 = placed only to meet minCount or required) is the chance among the kinds that fit; `minCount`, `maxCount` (0 = no limit), `unique` and `required` bound how many; `start` marks the kind the level begins with (at least one piece must), `goal` the kind the goal can be, `passage` a corridor or junction (no key, ability or goal goes there)."
+      },
+      {
+       "sig": "count?: number | { min?: number; max?: number }",
+       "doc": "How many pieces to grow from the start (the start included, caps not counted): {min, max} (defaults 6 and 12) or one number for both. 1..256."
+      },
+      {
+       "sig": "dimensions?: \"2d\" | \"3d\" | \"auto\"",
+       "doc": "`2d` turns pieces about Z (x right, y up; the result's rotation is [0, 0, degrees]); `3d` about Y (forward is -Z; rotation [0, degrees, 0]). Default `auto`: 3d when any piece has a 3D box."
+      },
+      {
+       "sig": "rotations?: number[]",
+       "doc": "The turns a piece may take, in whole degrees. Default [0, 90, 180, 270]; [0, 180] keeps pieces upright."
+      },
+      {
+       "sig": "anyAngle?: boolean",
+       "doc": "Turn each piece by whatever aligns the two connectors' facings (diagonal corridors), ignoring `rotations`. Default false."
+      },
+      {
+       "sig": "overlapMargin?: number",
+       "doc": "Two pieces may overlap by up to this much on every axis (world units, default 0.01). Negative keeps a gap between them."
+      },
+      {
+       "sig": "match?: { sizeTolerance?: number; facingTolerance?: number; compatibleTypes?: string[][] }",
+       "doc": "When two connectors join: the same type (or a pair of `compatibleTypes`, e.g. [[\"door\", \"archway\"]]), equal size within `sizeTolerance` and facing each other within `facingTolerance` (dot(a, b) <= -(1 - tolerance))."
+      },
+      {
+       "sig": "loops?: { chance?: number; max?: number; tolerance?: number }",
+       "doc": "Rings: two open connectors of two placed pieces that coincide (closer than `tolerance`) and match can be joined, with this `chance` each, up to `max` loops (default 0.5 and 4; max 0 closes none)."
+      },
+      {
+       "sig": "capOpen?: boolean",
+       "doc": "Close every open connector a cap piece fits (a piece whose LevelPiece tags hold `capTag`, with one connector). A cap is a dead end: no key, ability or goal goes there. Default false."
+      },
+      {
+       "sig": "capTag?: string",
+       "doc": "The LevelPiece tag that marks a cap piece (default \"cap\")."
+      },
+      {
+       "sig": "maxOpenConnectors?: number",
+       "doc": "-1 (default) = any. Otherwise a level with more connectors left open (after caps) is thrown away and the next attempt tried."
+      },
+      {
+       "sig": "maxAttempts?: number",
+       "doc": "Levels tried, each with the next derived seed, before giving up with the reason (default 16, at most 256)."
+      },
+      {
+       "sig": "maxWork?: number",
+       "doc": "A safety net on the candidates tested over all attempts (default 4000000, far above normal use). A count of work, not a time: it never depends on the speed of the machine."
+      },
+      {
+       "sig": "gates?: Json",
+       "doc": "{keys?, consumableKeys?, movement?, abilities?, sideBranchChance?, maxStates?}: put locks, keys and abilities on the level and prove it can be finished. The result tells where (connections[].lock, items[]); the game places its own doors and pickups. See the command level.assemble."
+      },
+      {
+       "sig": "seed?: number",
+       "doc": "Picks the level: the same pieces, arguments and seed always give the same level, on every platform. Pass the game's generator (rng.int(0, 2147483647)) to replay a level. Default 0."
+      },
+      {
+       "sig": "parent?: Entity | string",
+       "doc": "An entity (or its id) to put the pieces under; their positions are then relative to it. Default: the scene root. A parent that does not exist throws with the pointer /parent."
+      },
+      {
+       "sig": "dryRun?: boolean",
+       "doc": "Compute the level and return it in `result`, create no entity. Default false."
+      },
+      {
+       "sig": "preview?: boolean",
+       "doc": "`LevelAssembly.preview` holds the level as the assembler has it now, updated every frame, so a loading screen can draw it growing. Costs a pass over the pieces per frame. Default false."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "LevelAssembly",
+     "doc": "A level being assembled by level.assemble. It works a little every frame (within a budget: 20000 units of work per frame in tests and headless runs, so the frames it takes never depend on the machine; about 4 ms per frame in a game with a window; up to 8 can run at once and, like tilemap.generate, they share the budget), so the game keeps running and drawing while it works. Values change between frames only, never in the middle of your code. The level it ends with does not depend on how the work was cut into frames. The pieces are created as entities by the frame that finishes it, none before. An assembly belongs to the scene that started it: when another scene is loaded it fails (error says so) and nothing is created. The prefabs are measured when you call level.assemble: a prefab file edited while the assembly runs is not measured again.",
+     "members": [
+      {
+       "sig": "readonly progress: number",
+       "doc": "How far the assembler is, 0..1. Never goes down; 1 when the level is built. It can stay put while an attempt that broke a requirement restarts."
+      },
+      {
+       "sig": "readonly done: boolean",
+       "doc": "True once the level is built (see `result`) or the assembly failed or was cancelled (see `error`)."
+      },
+      {
+       "sig": "readonly error: string",
+       "doc": "Why it failed (no level in maxAttempts, maxWork, a prefab that fails to instantiate, the parent gone, the scene changed, cancelled...), or an empty string."
+      },
+      {
+       "sig": "readonly hint: string",
+       "doc": "How to fix `error`, or an empty string."
+      },
+      {
+       "sig": "readonly result: Json | null",
+       "doc": "What the command level.assemble returns: {seed, attempt, attemptSeed (a string), dimensions, start, goal, pieces: [{index, kind, entity, position, rotation, bounds, parent, cap}], connections, open, items, mainPath, proof, stats, warnings?}; null until the level is built. `pieces[i].entity` is the id of the entity created for the piece (absent with `dryRun`)."
+      },
+      {
+       "sig": "readonly work: number",
+       "doc": "Units of work done so far, the unit of maxWork and stats.work (the same on every machine)."
+      },
+      {
+       "sig": "readonly pieces: number",
+       "doc": "Pieces placed so far in the attempt that is running (it can fall when an attempt restarts). 0 once `done`: read `result.pieces`."
+      },
+      {
+       "sig": "readonly preview: { pieces: Json[]; connections: Json[]; open: Json[] } | null",
+       "doc": "With `preview: true`: the level as the assembler has it now (the attempt in progress; the same shapes as `result`, without entities), updated every frame until `done`; null before the first one."
+      },
+      {
+       "sig": "readonly promise: Promise<Json>",
+       "doc": "Resolves with `result` once the level is built and its pieces exist as entities; rejects with an Error (message + hint) when the assembly fails, is cancelled, or its scene is unloaded."
+      },
+      {
+       "sig": "cancel(): void",
+       "doc": "Stops an assembly that is still running; nothing is created and the Promise rejects. Does nothing once `done`."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "LevelAPI",
+     "doc": "Levels built from the game's own prefabs while it runs (the global `level`).",
+     "members": [
+      {
+       "sig": "assemble(options: LevelAssembleOptions): LevelAssembly",
+       "doc": "Builds a level from your own room, corridor and junction prefabs that join where their Connectors meet, 2D or 3D: it starts from the piece marked `start`, hangs a piece on every free opening whose type, size and facing fit, turns it, rejects any placement that overlaps a piece already there, and optionally closes loops, caps open ends and places keys, locks and abilities (see `gates`). The arguments are checked and every prefab is measured by this call (it loads them: call it at a loading point); the work is then spread over the next frames, and the handle tells when the level is ready. It is the command level.assemble run in pieces: the same arguments and seed give the same level, pieces and stats.work as the command, on every platform, whatever the frame rate. The pieces become entities in the running scene in the frame the handle finishes. The engine makes no door, key or enemy: the game puts them from `result.connections[].lock` and `result.items`. An assembly belongs to the scene that started it (a load rejects it); at most 8 run at once. Example: const job = level.assemble({ pieces: [{ prefab: \"prefabs/room.prefab.json\", start: true, goal: true }, { prefab: \"prefabs/hall.prefab.json\", weight: 4, passage: true }, { prefab: \"prefabs/cap.prefab.json\", weight: 0 }], count: { min: 6, max: 10 }, capOpen: true, seed: rng.int(0, 2147483647) }); job.promise.then((r) => console.log(\"built\", r.pieces.length, \"pieces\")); or poll job.progress and job.done in onUpdate."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "TilemapRewriteOptions",
      "doc": "The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, \"Rewrite rules\"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.",
      "members": [
@@ -5847,6 +5984,12 @@
      "name": "tilemap",
      "type": "TilemapGeneratorAPI",
      "doc": "Level generation (tilemap.generate) and rewrite rules (tilemap.rewrite). Not the tilemap of an entity: that is entity.tilemap."
+    },
+    {
+     "kind": "const",
+     "name": "level",
+     "type": "LevelAPI",
+     "doc": "Levels built from your own prefabs while the game runs (level.assemble). Not an entity's level."
     },
     {
      "kind": "const",

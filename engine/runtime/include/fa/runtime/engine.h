@@ -383,6 +383,7 @@ public:
     std::string set_language(std::string_view language) override;
     double preload_time_budget_ms() const override;
     void drop_script_jobs(const std::vector<int>& jobs) override;
+    void drop_script_assemble_jobs(const std::vector<int>& jobs) override;
     // Drops the level.assemble_start jobs with these ids (the script API's own jobs; wfc generations have separate ids).
     void drop_assemble_jobs(const std::vector<int>& jobs);
     void drop_script_background_loads() override;

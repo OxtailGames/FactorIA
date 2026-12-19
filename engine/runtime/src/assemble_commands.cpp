@@ -490,6 +490,15 @@ void drop_stale_jobs(Engine::Impl& I) {
     }
 }
 
+std::vector<std::string> entity_names(World& w) {
+    std::vector<std::string> out;
+    for (Entity e : w.entities()) {
+        out.push_back(w.id_of(e));
+        if (!w.info(e).name.empty()) out.push_back(w.info(e).name);
+    }
+    return out;
+}
+
 // Reads and checks the arguments, measures every prefab once and creates the assembler (the first attempt's start piece is placed).
 std::shared_ptr<AssembleJob> prepare(Engine::Impl& I, const Json& a) {
     if (!a.is_object())
@@ -513,7 +522,15 @@ std::shared_ptr<AssembleJob> prepare(Engine::Impl& I, const Json& a) {
                 "Mark the piece the level begins with: {\"prefab\":\"prefabs/start_room.prefab.json\",\"start\":true}. "
                 "The first "
                 "piece marked start is used.");
-    if (!p.parent.empty()) (void)need_entity(I.world, a, "parent");
+    if (!p.parent.empty()) {
+        const Entity parent = I.world.find(p.parent);
+        if (!parent || !I.world.alive(parent))
+            throw CommandError("not_found",
+                               "/parent: no entity with id or name '" + p.parent + "'. " +
+                                   did_you_mean(p.parent, entity_names(I.world)),
+                               "Use scene.list_entities to see the valid ids, or leave `parent` out to put the pieces "
+                               "under the scene root.");
+    }
 
     auto job = std::make_shared<AssembleJob>();
     // measure each distinct prefab once
@@ -900,13 +917,16 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
          std::string(
              "Takes exactly the arguments of level.assemble and checks them at once (the same errors, nothing created) "
              "and "
-             "measures every prefab in this call (it loads them), so call it at a loading point. Returns {job, pieces, "
-             "dimensions, seed}. Then call level.assemble_step {job} until it answers done: its `result` is what "
+             "measures every prefab in this call (it loads them), so call it at a loading point: a prefab edited while "
+             "the job is open is not measured again, the last step instantiates the file as it is then. Returns {job, "
+             "kinds (the number of piece kinds), dimensions, seed}. Then call level.assemble_step {job} until it "
+             "answers done: its `result` is what "
              "level.assemble returns, and the entities are created at that moment, not before. The level does not "
              "depend "
              "on how the steps are cut. A job belongs to the scene that started it (a scene load drops it); at most 8 "
              "run "
-             "at once. Scripts do not need this: the script API advances the job every frame." FA_COMMAND_DETAILS) +
+             "at once. Scripts do not need this: level.assemble(options) in the script API starts a job and advances "
+             "it every frame." FA_COMMAND_DETAILS) +
              "Any `work` or `budgetMs` of the steps gives the same level and the same stats.work. Example: "
              "level.assemble_start "
              "{\"pieces\":[{\"prefab\":\"prefabs/room.prefab.json\",\"start\":true}],\"count\":{\"max\":8}}.",
@@ -921,7 +941,7 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
             const int id = I.nextAssembleJob++;
             I.assembleJobs[id] = job;
             return Json::object({{"job", id},
-                                 {"pieces", int(job->kinds.size())},
+                                 {"kinds", int(job->kinds.size())},
                                  {"dimensions", job->dimensions == 3 ? "3d" : "2d"},
                                  {"seed", job->seed}});
         });
@@ -929,8 +949,8 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"level.assemble_step", "Advance an assembly started with level.assemble_start by a bounded amount of work.",
          "Does at most `work` units (default 200000: candidates tested plus placements, the unit of stats.work) or, "
-         "with "
-         "`budgetMs`, steps until that many milliseconds have passed (at least one step). Returns {done:false, "
+         "instead (never both), "
+         "`budgetMs`: steps until that many milliseconds have passed (at least one step). Returns {done:false, "
          "progress, work, "
          "pieces} while it runs, and {done:true, progress:1, work, result} when the level is finished: `result` is "
          "what "
@@ -945,8 +965,8 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
          "{\"job\":1,\"work\":50000}.",
          parse_schema(R"json({"type":"object","required":["job"],"properties":{
                "job":{"type":"integer","minimum":1,"description":"The job level.assemble_start returned."},
-               "work":{"type":"integer","default":200000,"minimum":1,"maximum":100000000,"description":"Units of work to do in this call (stats.work counts the same units)."},
-               "budgetMs":{"type":"number","exclusiveMinimum":0,"maximum":1000,"description":"Instead of `work`: step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level."},
+               "work":{"type":"integer","minimum":1,"maximum":100000000,"description":"Units of work to do in this call (stats.work counts the same units; default 200000). Not together with `budgetMs`."},
+               "budgetMs":{"type":"number","exclusiveMinimum":0,"maximum":1000,"description":"Instead of `work` (giving both is an error): step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level."},
                "preview":{"type":"boolean","default":false,"description":"A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces."}}})json"),
          false, "scene"},
         [&I](const Json& a) {
@@ -963,6 +983,10 @@ void register_assemble_commands(Engine&, Engine::Impl& I) {
                     bad_arg("/" + k.key() + " is not an argument of level.assemble_step. " +
                                 did_you_mean(k.key(), keys),
                             "Arguments: job, work, budgetMs, preview.");
+            if (a.contains("work") && a.contains("budgetMs"))
+                bad_arg("/work and /budgetMs cannot be given together: one counts work units, the other milliseconds",
+                        "Give `work` for a count that is the same on every machine (the default 200000), or `budgetMs` "
+                        "to fill a time slice.");
             long long work = kFrameWork;
             if (a.contains("work"))
                 work = int_at(a["work"], "/work", 1, 100'000'000, "Units of work for this call. Default 200000.");
