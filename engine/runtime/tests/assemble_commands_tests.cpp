@@ -147,7 +147,8 @@ std::vector<std::string> doc_examples() {
     std::ifstream in(stdfs::path(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md", std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
-    const std::string text = ss.str();
+    std::string text = ss.str();
+    std::erase(text, '\r');  // a Windows checkout has CRLF line ends
     std::vector<std::string> out;
     std::size_t at = 0;
     while ((at = text.find("```json\n", at)) != std::string::npos) {
