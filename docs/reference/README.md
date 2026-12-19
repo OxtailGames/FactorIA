@@ -777,6 +777,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`level.assemble_cancel`](commands/scene.md#levelassemble_cancel-modifies-state): Drop an assembly started with level.assemble_start. _Not released yet._
 - [`level.assemble_start`](commands/scene.md#levelassemble_start-modifies-state): Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step. _Not released yet._
 - [`level.assemble_step`](commands/scene.md#levelassemble_step-modifies-state): Advance an assembly started with level.assemble_start by a bounded amount of work. _Not released yet._
+- [`level.check_progression`](commands/scene.md#levelcheck_progression): Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks. _Not released yet._
 - [`level.generate_progression`](commands/scene.md#levelgenerate_progression-modifies-state): Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks. _Not released yet._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._
 - [`load.status`](commands/scene.md#loadstatus): Show the background loads: progress, items, bytes, errors. _Since 0.19.0._
