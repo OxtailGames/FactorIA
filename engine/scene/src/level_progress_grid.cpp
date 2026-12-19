@@ -121,8 +121,8 @@ Result<std::vector<ProgressAbility>> parse_abilities_json(const Json& abilities,
                      "Example: \"abilities\": [{\"name\": \"doubleJump\", \"addAirJumps\": 1}, {\"name\": \"bombs\", "
                      "\"opensLocks\": true}]."};
     if (abilities.size() > std::size_t(kMaxProgressAbilities))
-        return Error{"'" + pointer + "' has " + str(static_cast<long long>(abilities.size())) + " entries but at most " +
-                         str(kMaxProgressAbilities) + " are allowed",
+        return Error{"'" + pointer + "' has " + str(static_cast<long long>(abilities.size())) +
+                         " entries but at most " + str(kMaxProgressAbilities) + " are allowed",
                      "Merge abilities that open the same things."};
     for (std::size_t i = 0; i < abilities.size(); ++i) {
         const std::string at = pointer + "/" + str(static_cast<long long>(i));
@@ -133,10 +133,12 @@ Result<std::vector<ProgressAbility>> parse_abilities_json(const Json& abilities,
             return Error{"'" + at + "/name' must be the name of the ability (a string)",
                          "Name it ('doubleJump', 'dash', 'bombs'): marks and locks refer to it by name."};
         ab.name = abilities[i]["name"].get<std::string>();
-        if (f.has("addAirJumps")) ab.addAirJumps = f.integer("addAirJumps", 0, "Extra air jumps the ability gives, 0..16.");
+        if (f.has("addAirJumps"))
+            ab.addAirJumps = f.integer("addAirJumps", 0, "Extra air jumps the ability gives, 0..16.");
         if (f.has("dashDistance"))
             ab.dashDistance = f.number("dashDistance", 0.0, "Distance of the dash it gives, in the units of the game.");
-        if (f.has("jumpSpeed")) ab.jumpSpeed = f.number("jumpSpeed", 0.0, "Upward speed of the stronger jump it gives.");
+        if (f.has("jumpSpeed"))
+            ab.jumpSpeed = f.number("jumpSpeed", 0.0, "Upward speed of the stronger jump it gives.");
         ab.opensLocks =
             f.boolean("opensLocks", false, "true: edges can be locked with this ability's name (bombs, a key card).");
         if (f.error) return *f.error;
@@ -185,7 +187,8 @@ struct Region {
     bool needed = false;
 };
 
-GridProblem make_problem(std::string kind, std::string message, std::string hint, const std::vector<ProgressCell>& cells) {
+GridProblem make_problem(std::string kind, std::string message, std::string hint,
+                         const std::vector<ProgressCell>& cells) {
     GridProblem p;
     p.kind = std::move(kind);
     p.message = std::move(message);
@@ -206,11 +209,12 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
                      "The Tilemap needs a width and a height (tiles)."};
     const std::size_t n = std::size_t(W) * std::size_t(H);
     if (grid.blocked.size() != n || grid.logic.size() != n)
-        return Error{"progress grid: " + str(W) + " x " + str(H) + " cells need " + str(static_cast<long long>(n)) +
-                         " entries but blocked has " + str(static_cast<long long>(grid.blocked.size())) +
-                         " and logic has " + str(static_cast<long long>(grid.logic.size())),
-                     "The Tilemap has no logic layer, or it is not the size of the tiles: the marks live in it (write "
-                     "it with level.generate_progression `into`, or set the Tilemap's `logic` with scene.set_component)."};
+        return Error{
+            "progress grid: " + str(W) + " x " + str(H) + " cells need " + str(static_cast<long long>(n)) +
+                " entries but blocked has " + str(static_cast<long long>(grid.blocked.size())) + " and logic has " +
+                str(static_cast<long long>(grid.logic.size())),
+            "The Tilemap has no logic layer, or it is not the size of the tiles: the marks live in it (write "
+            "it with level.generate_progression `into`, or set the Tilemap's `logic` with scene.set_component)."};
     auto cell_of = [&](std::size_t i) { return ProgressCell{int(i % std::size_t(W)), int(i / std::size_t(W))}; };
 
     // ---- the marks, in row-major order
@@ -242,7 +246,9 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
             case K::AbilityGate: isGate[i] = 1; break;
         }
     }
-    auto blocked_at = [&](ProgressCell c) { return grid.blocked[std::size_t(c.y) * std::size_t(W) + std::size_t(c.x)] != 0; };
+    auto blocked_at = [&](ProgressCell c) {
+        return grid.blocked[std::size_t(c.y) * std::size_t(W) + std::size_t(c.x)] != 0;
+    };
 
     // ---- marks on a wall
     {
@@ -268,19 +274,24 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
             if (++shown > 4) break;
             h += (h.empty() ? "" : ", ") + str(v);
         }
-        return h.empty() ? std::string()
-                         : " The logic layer holds the values " + h + " that no mark uses: if one is a typo, change it.";
+        return h.empty()
+                   ? std::string()
+                   : " The logic layer holds the values " + h + " that no mark uses: if one is a typo, change it.";
     };
     if (starts.empty())
         return Error{"The level has no start: no cell of the logic layer holds the start mark (value " +
                          str(marks.start) + ")",
-                     "Put " + str(marks.start) + " in the logic layer on the floor cell where the player starts, or "
-                     "pass `marks.start` with the value you use." + unknown_hint()};
+                     "Put " + str(marks.start) +
+                         " in the logic layer on the floor cell where the player starts, or "
+                         "pass `marks.start` with the value you use." +
+                         unknown_hint()};
     if (goals.empty())
         return Error{"The level has no goal: no cell of the logic layer holds the goal mark (value " + str(marks.goal) +
                          ")",
-                     "Put " + str(marks.goal) + " in the logic layer on the floor cell that ends the level, or pass "
-                     "`marks.goal` with the value you use." + unknown_hint()};
+                     "Put " + str(marks.goal) +
+                         " in the logic layer on the floor cell that ends the level, or pass "
+                         "`marks.goal` with the value you use." +
+                         unknown_hint()};
 
     // ---- rooms: the 4-connected walkable cells that are not gates
     std::vector<int> region(n, -1);
@@ -327,8 +338,8 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
                 for (const Found& g : list) cells.push_back(g.cell);
                 return Error{std::string("The level has ") + what + " marks in different rooms: " + cells_text(cells) +
                                  " (a gate or a wall lies between them)",
-                             std::string("Keep one ") + what + " mark (value " +
-                                 str(list.front().value) + "), or put them in the same room."};
+                             std::string("Keep one ") + what + " mark (value " + str(list.front().value) +
+                                 "), or put them in the same room."};
             }
         return first;
     };
@@ -344,7 +355,9 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
     struct Gate {
         int value = 0;
         std::vector<ProgressCell> cells;
-        std::set<int> sides;  // old region ids
+        std::set<int> sides;       // old region ids
+        bool touchesGate = false;  // a cell of another gate value lies next to it
+        ProgressCell touched;
     };
     std::vector<Gate> gates;
     {
@@ -368,6 +381,10 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
                     if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
                     const std::size_t j = std::size_t(ny) * std::size_t(W) + std::size_t(nx);
                     if (region[j] >= 0) g.sides.insert(region[j]);
+                    if (isGate[j] && grid.logic[j] != g.value && !g.touchesGate) {
+                        g.touchesGate = true;
+                        g.touched = cell_of(j);
+                    }
                     if (isGate[j] && !seen[j] && grid.logic[j] == g.value) {
                         seen[j] = 1;
                         queue.push_back(j);
@@ -402,13 +419,15 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
         out.roomCells.push_back(regions[r].count);
     }
     if (dropped > 0)
-        out.notes.push_back(str(dropped) + " walkable area(s) hold no start, goal, item or gate and touch no gate: they are "
+        out.notes.push_back(str(dropped) +
+                            " walkable area(s) hold no start, goal, item or gate and touch no gate: they are "
                             "left out of the check.");
     if (out.graph.rooms.size() > std::size_t(kMaxProgressRooms))
-        return Error{"The level has " + str(static_cast<long long>(out.graph.rooms.size())) +
-                         " separate areas that hold a mark or touch a gate, but at most " + str(kMaxProgressRooms) +
-                         " can be checked",
-                     "Join areas that only walls keep apart, take marks out of side areas, or check the level in parts."};
+        return Error{
+            "The level has " + str(static_cast<long long>(out.graph.rooms.size())) +
+                " separate areas that hold a mark or touch a gate, but at most " + str(kMaxProgressRooms) +
+                " can be checked",
+            "Join areas that only walls keep apart, take marks out of side areas, or check the level in parts."};
     if (items.size() > std::size_t(kMaxProgressItems))
         return Error{"The level has " + str(static_cast<long long>(items.size())) +
                          " key and ability marks, but at most " + str(kMaxProgressItems) + " can be checked",
@@ -443,41 +462,51 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
             "The start at (" + str(out.startCell.x) + "," + str(out.startCell.y) + ") and the goal at (" +
                 str(out.goalCell.x) + "," + str(out.goalCell.y) +
                 ") are in the same walkable area: the player walks to the goal without opening any door or gate",
-            "Close the way between them with a gate (mark every cell across the width of the corridor), or check that the "
+            "Close the way between them with a gate (mark every cell across the width of the corridor), or check that "
+            "the "
             "start and goal marks are where you meant.",
             {out.startCell, out.goalCell}));
     for (const Gate& g : gates) {
         const ProgressMarkRole& role = *role_of(g.value);
         const bool isKey = role.kind == ProgressMarkRole::Kind::KeyLock;
         const std::string what = describe_role(role);
+        const std::string neighbour =
+            g.touchesGate
+                ? ". It lies next to a gate of another value at (" + str(g.touched.x) + "," + str(g.touched.y) +
+                      "): two gates with no floor between them are not read as a passage between each other, so "
+                      "this one counts only the floor next to it"
+                : std::string();
         if (g.sides.size() < 2) {
             if (g.sides.empty())
                 out.problems.push_back(make_problem(
                     "gate_no_side",
                     what + " (value " + str(g.value) + ") at " + cells_text(g.cells) +
-                        " touches no walkable cell: it is surrounded by walls and locks nothing",
+                        " touches no walkable cell: it is surrounded by walls and locks nothing" + neighbour,
                     "Put it in a corridor between two rooms, or remove the mark.", g.cells));
             else
                 out.problems.push_back(make_problem(
                     "gate_one_side",
                     what + " (value " + str(g.value) + ") at " + cells_text(g.cells) +
-                        " touches only one area: either the cells on both sides of it are joined by a path that does not "
+                        " touches only one area: either the cells on both sides of it are joined by a path that does "
+                        "not "
                         "cross it (a corridor wider than the mark, so the lock can be walked around), or nothing lies "
-                        "behind it. It locks nothing",
-                    "Mark every cell across the width of the corridor with the same value (cells that touch are one gate), "
+                        "behind it. It locks nothing" +
+                        neighbour,
+                    "Mark every cell across the width of the corridor with the same value (cells that touch are one "
+                    "gate), "
                     "or close the way around it with walls.",
                     g.cells));
             continue;
         }
         if (g.sides.size() > 2)
-            out.problems.push_back(make_problem(
-                "gate_many_sides",
-                what + " (value " + str(g.value) + ") at " + cells_text(g.cells) + " touches " +
-                    str(static_cast<long long>(g.sides.size())) +
-                    " areas: it is checked as a door between every pair of them",
-                "If it should lock one passage, mark one corridor cell per door, with cells that touch only when they are "
-                "one door.",
-                g.cells));
+            out.problems.push_back(make_problem("gate_many_sides",
+                                                what + " (value " + str(g.value) + ") at " + cells_text(g.cells) +
+                                                    " touches " + str(static_cast<long long>(g.sides.size())) +
+                                                    " areas: it is checked as a door between every pair of them",
+                                                "If it should lock one passage, mark one corridor cell per door, with "
+                                                "cells that touch only when they are "
+                                                "one door.",
+                                                g.cells));
         const std::vector<int> sides(g.sides.begin(), g.sides.end());
         for (std::size_t a = 0; a < sides.size(); ++a)
             for (std::size_t b = a + 1; b < sides.size(); ++b) {
@@ -520,14 +549,16 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
                                     " more logic value(s) that no mark uses are not listed.");
                 break;
             }
-            out.problems.push_back(make_problem(
-                "unknown_mark",
-                "The logic value " + str(v) + " at " + cells_text(cells) + " (" + str(static_cast<long long>(cells.size())) +
-                    " cell(s)) is not a mark: it is ignored. " + did_you_mean(str(v), candidates),
-                "If it is a typo of a mark (start " + str(marks.start) + ", goal " + str(marks.goal) +
-                    ", the others are in `marks` of the result), fix the cell; if a Tilemap.rules layer uses it (ground, "
-                    "water...), ignore this.",
-                cells));
+            out.problems.push_back(
+                make_problem("unknown_mark",
+                             "The logic value " + str(v) + " at " + cells_text(cells) + " (" +
+                                 str(static_cast<long long>(cells.size())) +
+                                 " cell(s)) is not a mark: it is ignored. " + did_you_mean(str(v), candidates),
+                             "If it is a typo of a mark (start " + str(marks.start) + ", goal " + str(marks.goal) +
+                                 ", the others are in `marks` of the result), fix the cell; if a Tilemap.rules layer "
+                                 "uses it (ground, "
+                                 "water...), ignore this.",
+                             cells));
         }
     }
     return out;
@@ -535,7 +566,8 @@ Result<ExtractedProgression> extract_progress_graph(const ProgressGrid& grid, co
 
 // ==================================================================================================== the proof
 
-Result<ProgressReport> prove_extracted(const ExtractedProgression& ex, const MovementModel& model, const ProveOptions& options) {
+Result<ProgressReport> prove_extracted(const ExtractedProgression& ex, const MovementModel& model,
+                                       const ProveOptions& options) {
     if (ex.graph.start != ex.graph.goal) return prove_progression(ex.graph, model, ex.abilities, options);
     ProgressReport r;  // nothing stands between the start and the goal: there is no graph to search
     r.solvable = true;

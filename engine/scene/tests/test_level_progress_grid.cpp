@@ -97,8 +97,8 @@ const GridProblem* problem(const ExtractedProgression& ex, const char* kind) {
 }  // namespace
 
 TEST_CASE("level_progress_grid: a key and its door in a corridor make two rooms, one locked edge and a proven level") {
-    Checked c = check(grid_of({"###########",   //
-                               "#<.a.A..>.#",   //
+    Checked c = check(grid_of({"###########",  //
+                               "#<.a.A..>.#",  //
                                "###########"}));
     REQUIRE(c.ex.graph.rooms.size() == 2);
     REQUIRE(c.ex.graph.edges.size() == 1);
@@ -316,7 +316,8 @@ TEST_CASE("level_progress_grid: movement and abilities are read with the pointer
     REQUIRE_FALSE(notObject.ok());
     CHECK(has(notObject.error().message, "'/movement' must be an object"));
 
-    auto ab = parse_abilities_json(Json::parse(R"([{"name":"dash","dashDistance":120},{"name":"bombs","opensLocks":true}])"));
+    auto ab =
+        parse_abilities_json(Json::parse(R"([{"name":"dash","dashDistance":120},{"name":"bombs","opensLocks":true}])"));
     REQUIRE(ab.ok());
     REQUIRE(ab->size() == 2);
     CHECK((*ab)[0].dashDistance == 120.0);
@@ -354,13 +355,16 @@ TEST_CASE("level_progress_grid: only the key ids a level has reserve their defau
 namespace {
 
 // The cells of a generated level read back like level.generate_progression writes them: walls block, the marks go to `logic`.
-ProgressGrid grid_of_generated(const GeneratedProgression& gp, const ProgressPlacement& placed, const ProgressMarks& marks) {
+ProgressGrid grid_of_generated(const GeneratedProgression& gp, const ProgressPlacement& placed,
+                               const ProgressMarks& marks) {
     ProgressGrid g;
     g.width = gp.layout.width;
     g.height = gp.layout.height;
     for (LevelCell c : gp.layout.cells) g.blocked.push_back(c == LevelCell::Wall ? 1 : 0);
     g.logic.assign(gp.layout.cells.size(), 0);
-    auto put = [&](ProgressCell c, int value) { g.logic[std::size_t(c.y) * std::size_t(g.width) + std::size_t(c.x)] = value; };
+    auto put = [&](ProgressCell c, int value) {
+        g.logic[std::size_t(c.y) * std::size_t(g.width) + std::size_t(c.x)] = value;
+    };
     put(placed.start, marks.start);
     put(placed.goal, marks.goal);
     for (std::size_t i = 0; i < gp.graph.items.size(); ++i) {
@@ -377,7 +381,8 @@ ProgressGrid grid_of_generated(const GeneratedProgression& gp, const ProgressPla
 
 }  // namespace
 
-TEST_CASE("level_progress_grid: every level generate_progression makes checks as solvable and trap free with no problem") {
+TEST_CASE(
+    "level_progress_grid: every level generate_progression makes checks as solvable and trap free with no problem") {
     for (int set = 0; set < 4; ++set) {
         ProgressionOptions o;
         o.keys = 2;
@@ -424,4 +429,60 @@ TEST_CASE("level_progress_grid: every level generate_progression makes checks as
             CHECK(spare->empty());
         }
     }
+}
+
+TEST_CASE("level_progress_grid: two gates of different values with no floor between them say so in the message") {
+    // the door of key 1 touches only the door of key 2 on its right: it reads one area (the left) and names the neighbour
+    Checked c = check(grid_of({"###########",  //
+                               "#<.aAB.>..#",  //
+                               "###########"}));
+    const GridProblem* one = problem(c.ex, "gate_one_side");
+    REQUIRE(one != nullptr);
+    CHECK(one->cells == std::vector<ProgressCell>{ProgressCell{4, 1}});
+    CHECK(has(one->message, "next to a gate of another value at (5,1)"));
+}
+
+// Every level generate_progression makes, with corridors of one to three cells and with loops, reads back as the level it
+// proved: the locks close their passages in the cells (a lock cell where corridors cross, or one a path goes around, would be a
+// door that is walked around, a gate that touches three areas or an item that nothing needs).
+TEST_CASE(
+    "level_progress_grid: a sweep of seeds, corridor widths and loops: every generated level checks with no problem") {
+    int made = 0, tried = 0, wider = 0;
+    for (int corridorWidth : {1, 2, 3})
+        for (double loops : {0.0, 0.5})
+            for (std::uint64_t seed = 1; seed <= 25; ++seed) {
+                ProgressionOptions o;
+                o.keys = 3;
+                o.layout.corridorWidth = corridorWidth;
+                o.layout.loops = loops;
+                o.layout.doors = (seed % 2) == 0;
+                o.maxAttempts = 16;
+                INFO("corridorWidth " << corridorWidth << " loops " << loops << " seed " << seed);
+                ++tried;
+                auto gp = generate_progression(o, seed);
+                if (!gp.ok())
+                    continue;  // a level the options cannot make is reported by the generator, not by the check
+                ++made;
+                auto placed = place_progress_marks(*gp);
+                REQUIRE_MESSAGE(placed.ok(), (placed.ok() ? "" : placed.error().message));
+                for (const auto& cells : placed->lockCells) wider += cells.size() > 1;
+                auto marks = parse_progress_marks(Json(), {}, "/marks", o.keys);
+                REQUIRE(marks.ok());
+                const ProgressGrid grid = grid_of_generated(*gp, *placed, *marks);
+                auto ex = extract_progress_graph(grid, *marks, {}, {});
+                REQUIRE_MESSAGE(ex.ok(), (ex.ok() ? "" : ex.error().message));
+                for (const GridProblem& p : ex->problems) MESSAGE(p.kind << ": " << p.message);
+                CHECK(ex->problems.empty());
+                auto rp = prove_extracted(*ex, o.movement, o.prove);
+                REQUIRE(rp.ok());
+                CHECK(rp->solvable);
+                CHECK(rp->exhaustive);
+                CHECK(rp->traps.empty());
+                CHECK(rp->problems.empty());
+                auto spare = unneeded_extracted(*ex, o.movement, o.prove);
+                REQUIRE(spare.ok());
+                CHECK(spare->empty());
+            }
+    MESSAGE("sweep: " << made << " of " << tried << " levels made, " << wider << " gates of several cells");
+    CHECK(made >= tried / 2);
 }

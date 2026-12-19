@@ -50,7 +50,8 @@ Result<MovementModel> parse_movement_json(const Json& movement, const std::strin
 
 // `abilities`: an array of {name, addAirJumps?, dashDistance?, jumpSpeed?, opensLocks?}; null = none. The same pointers.
 // (validate_abilities checks the values.)
-Result<std::vector<ProgressAbility>> parse_abilities_json(const Json& abilities, const std::string& pointer = "/abilities");
+Result<std::vector<ProgressAbility>> parse_abilities_json(const Json& abilities,
+                                                          const std::string& pointer = "/abilities");
 
 // ---- the grid ----
 
@@ -58,8 +59,8 @@ Result<std::vector<ProgressAbility>> parse_abilities_json(const Json& abilities,
 struct ProgressGrid {
     int width = 0;
     int height = 0;
-    std::vector<std::uint8_t> blocked;   // 1 = the cell blocks movement (a wall)
-    std::vector<std::int32_t> logic;     // the logic layer: 0 = nothing, 1..65535 a mark
+    std::vector<std::uint8_t> blocked;  // 1 = the cell blocks movement (a wall)
+    std::vector<std::int32_t> logic;    // the logic layer: 0 = nothing, 1..65535 a mark
 };
 
 struct ExtractOptions {
@@ -67,7 +68,7 @@ struct ExtractOptions {
 };
 
 // Something wrong or doubtful in the level itself, found while reading the tiles. `kind`: "gate_one_side", "gate_no_side",
-// "gate_many_sides", "unknown_mark". `cells` are the cells it is about (at most kMaxProblemCells; `cellCount` is the full count).
+// "gate_many_sides", "unknown_mark", "goal_not_behind_a_gate" (the start and goal are in one area). `cells` are the cells it is about (at most kMaxProblemCells; `cellCount` is the full count).
 constexpr int kMaxProblemCells = 12;
 struct GridProblem {
     std::string kind;

@@ -139,13 +139,14 @@ Json progression_json(const Json& a, Engine::Impl& I) {
     if (a.contains("keys") && !a["keys"].is_null()) {
         if (!a["keys"].is_number_integer() || a["keys"].get<long long>() < 0 ||
             a["keys"].get<long long>() > levelgen::kMaxProgressionGates)
-            bad("'/keys' must be a whole number from 0 to " + std::to_string(levelgen::kMaxProgressionGates) + ", got " +
-                    describe_json_value(a["keys"]),
+            bad("'/keys' must be a whole number from 0 to " + std::to_string(levelgen::kMaxProgressionGates) +
+                    ", got " + describe_json_value(a["keys"]),
                 "It is how many key ids the level has: only their default mark values (100 + k, 200 + k) are reserved. "
                 "Lower it when your start or goal value equals the default of a key you do not use.");
         keyCount = int(a["keys"].get<long long>());
     }
-    auto marks = levelgen::parse_progress_marks(a.contains("marks") ? a["marks"] : Json(), *abilities, "/marks", keyCount);
+    auto marks =
+        levelgen::parse_progress_marks(a.contains("marks") ? a["marks"] : Json(), *abilities, "/marks", keyCount);
     if (!marks.ok()) bad(marks.error().message, marks.error().hint);
 
     levelgen::ExtractOptions extractOptions;
@@ -159,8 +160,8 @@ Json progression_json(const Json& a, Engine::Impl& I) {
     if (a.contains("maxStates") && !a["maxStates"].is_null()) {
         if (!a["maxStates"].is_number_integer() || a["maxStates"].get<long long>() < 1 ||
             a["maxStates"].get<long long>() > levelgen::kMaxProveStates)
-            bad("'/maxStates' must be a whole number from 1 to " + std::to_string(levelgen::kMaxProveStates) + ", got " +
-                    describe_json_value(a["maxStates"]),
+            bad("'/maxStates' must be a whole number from 1 to " + std::to_string(levelgen::kMaxProveStates) +
+                    ", got " + describe_json_value(a["maxStates"]),
                 "The proof stops after this many states (a work count, default 200000).");
         prove.maxStates = a["maxStates"].get<long long>();
     }
@@ -172,8 +173,10 @@ Json progression_json(const Json& a, Engine::Impl& I) {
                 "Example: \"blocking\": [0, 3] (-1 is an empty cell). Leave it out for the Tilemap's solidTiles.");
         std::vector<int> v;
         for (std::size_t i = 0; i < list.size(); ++i) {
-            if (!list[i].is_number_integer() || list[i].get<long long>() < -1 || list[i].get<long long>() > 1'000'000'000)
-                bad("'/blocking/" + std::to_string(i) + "' must be a tile index (a whole number, -1 for an empty cell), got " +
+            if (!list[i].is_number_integer() || list[i].get<long long>() < -1 ||
+                list[i].get<long long>() > 1'000'000'000)
+                bad("'/blocking/" + std::to_string(i) +
+                        "' must be a tile index (a whole number, -1 for an empty cell), got " +
                         describe_json_value(list[i]),
                     "Example: \"blocking\": [0, 3].");
             v.push_back(int(list[i].get<long long>()));
@@ -190,15 +193,17 @@ Json progression_json(const Json& a, Engine::Impl& I) {
     const std::string entityId = world.id_of(entity);
     const TilemapSize size = tilemap_size(tm);
     if (size.empty() || !tilemap_cells_ok(size))
-        throw CommandError("invalid_level", "Tilemap '" + entityId + "' has no tiles (width " + std::to_string(size.width) +
-                                                ", height " + std::to_string(size.height) + ")",
+        throw CommandError("invalid_level",
+                           "Tilemap '" + entityId + "' has no tiles (width " + std::to_string(size.width) +
+                               ", height " + std::to_string(size.height) + ")",
                            "Make the level first: level.generate_progression `into` writes tiles and marks.");
     if (tm.logic.empty())
-        throw CommandError("invalid_level",
-                           "Tilemap '" + entityId + "' has no logic layer, and the marks (start, goal, keys, doors...) live there",
-                           "Write them: level.generate_progression `into` the Tilemap does, or set `logic` with "
-                           "scene.set_component (integers, 0 = nothing; the defaults are start 1, goal 2, key k 100 + k, "
-                           "its door 200 + k).");
+        throw CommandError(
+            "invalid_level",
+            "Tilemap '" + entityId + "' has no logic layer, and the marks (start, goal, keys, doors...) live there",
+            "Write them: level.generate_progression `into` the Tilemap does, or set `logic` with "
+            "scene.set_component (integers, 0 = nothing; the defaults are start 1, goal 2, key k 100 + k, "
+            "its door 200 + k).");
     std::vector<int> blocking;
     if (blockingArg) {
         blocking = *blockingArg;
@@ -210,11 +215,13 @@ Json progression_json(const Json& a, Engine::Impl& I) {
     std::sort(blocking.begin(), blocking.end());
     blocking.erase(std::unique(blocking.begin(), blocking.end()), blocking.end());
     if (blocking.empty())
-        throw CommandError("invalid_level",
-                           "Nothing blocks movement in Tilemap '" + entityId + "': its solidTiles is empty, so the whole "
-                                                                              "level would be one room",
-                           "Pass `blocking` with the tile indices of the walls (for a level made by "
-                           "level.generate_progression with the default legend: [0]), or fill the Tilemap's solidTiles.");
+        throw CommandError(
+            "invalid_level",
+            "Nothing blocks movement in Tilemap '" + entityId +
+                "': its solidTiles is empty, so the whole "
+                "level would be one room",
+            "Pass `blocking` with the tile indices of the walls (for a level made by "
+            "level.generate_progression with the default legend: [0]), or fill the Tilemap's solidTiles.");
 
     levelgen::ProgressGrid grid;
     grid.width = size.width;
@@ -329,8 +336,8 @@ Json progression_json(const Json& a, Engine::Impl& I) {
     Json spare = Json::array();
     for (int idx : unneeded) {
         const levelgen::ProgressItem& it = g.items[std::size_t(idx)];
-        const std::string what = it.kind == levelgen::ItemKind::Key ? "key " + std::to_string(it.key)
-                                                                      : "ability '" + it.ability + "'";
+        const std::string what =
+            it.kind == levelgen::ItemKind::Key ? "key " + std::to_string(it.key) : "ability '" + it.ability + "'";
         spare.push_back(Json::object(
             {{"item", idx},
              {"cell", cell_json(ex.itemCells[std::size_t(idx)])},
@@ -354,37 +361,61 @@ void register_level_progress_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"level.check_progression",
          "Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks.",
-         "Reads a Tilemap (tiles that block movement + the progress marks in its `logic` layer: start, goal, keys, doors, "
+         "Reads a Tilemap (tiles that block movement + the progress marks in its `logic` layer: start, goal, keys, "
+         "doors, "
          "abilities) back into rooms, doors and items and PROVES it the way level.generate_progression proves its own "
-         "levels: an exhaustive search over where the player is, what it holds and which consumable keys it spent. Use it on a "
+         "levels: an exhaustive search over where the player is, what it holds and which consumable keys it spent. Use "
+         "it on a "
          "level you drew by hand, or edited after generating it. Reads only: nothing is changed. Example: "
          "level.check_progression {\"scene\":\"scenes/level1.scene.json\",\"entity\":\"level\"}" FA_COMMAND_DETAILS
-         "Returns {source, entity, width, height, solvable (some route reaches the goal), trapFree (the search ended and found "
-         "no point of no return: a softlock, a consumable key spent on the wrong door), marks (as applied), start {room, cell "
-         "[column,row], value}, goal, rooms [{id, x, y, w, h, cells, firstCell, tag?}], edges [{id, from, to, value, lock "
-         "{key}|{ability}, tag, cellCount, cells}] (one per door or gate between two rooms), items [{id, kind key|ability, "
-         "key|ability, consumable?, room, cell, value}], problems [{kind, severity, message, hint, cells, cellCount, room?, "
-         "edge?}], proof (the same object level.generate_progression returns: solvable, exhaustive, route, criticalPath, "
-         "pickups, backtracking, optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems, statesExplored), "
-         "unneededItems [{item, cell, message, hint}], notes}. `problems` has the proof's (severity error: blocked_door, trap, "
-         "unreachable_room, not_proven) and the ones found reading the tiles (severity warning: gate_one_side, gate_no_side, "
-         "gate_many_sides, unknown_mark), each with the cells it is about. "
-         "HOW THE TILES ARE READ. The walkable cells (not a blocking tile, not a door or gate mark) that touch each other "
-         "are one room; a run of touching cells with the same door mark is one door, an edge between the two rooms next to "
-         "it, locked with that key (marks.locks) or ability (marks.abilityGates). Rooms joined by walkable cells that no door "
+         "Returns {source, entity, width, height, solvable (some route reaches the goal), trapFree (the search ended "
+         "and found "
+         "no point of no return: a softlock, a consumable key spent on the wrong door), marks (as applied), start "
+         "{room, cell "
+         "[column,row], value}, goal, rooms [{id, x, y, w, h, cells, firstCell, tag?}], edges [{id, from, to, value, "
+         "lock "
+         "{key}|{ability}, tag, cellCount, cells}] (one per door or gate between two rooms), items [{id, kind "
+         "key|ability, "
+         "key|ability, consumable?, room, cell, value}], problems [{kind, severity, message, hint, cells, cellCount, "
+         "room?, "
+         "edge?}], proof (the same object level.generate_progression returns: solvable, exhaustive, route, "
+         "criticalPath, "
+         "pickups, backtracking, optionalRooms, optionalAreas, optionalItems, unreachable, traps, problems, "
+         "statesExplored), "
+         "unneededItems [{item, cell, message, hint}], notes}. `problems` has the proof's (severity error: "
+         "blocked_door, trap, "
+         "unreachable_room, not_proven) and the ones found reading the tiles (severity warning: gate_one_side, "
+         "gate_no_side, "
+         "gate_many_sides, unknown_mark, goal_not_behind_a_gate: the start and goal are in one area), each with the "
+         "cells it is about. "
+         "HOW THE TILES ARE READ. The walkable cells (not a blocking tile, not a door or gate mark) that touch each "
+         "other "
+         "are one room; a run of touching cells with the same door mark is one door, an edge between the two rooms "
+         "next to "
+         "it, locked with that key (marks.locks) or ability (marks.abilityGates). Rooms joined by walkable cells that "
+         "no door "
          "crosses are ONE room: a lock in a corridor wider than its mark can be walked around, so it is reported "
-         "(gate_one_side) and its key shows in unneededItems. Mark every cell across the width of a corridor. Items lie in "
-         "the room of their cell; the start and goal marks need one room each. A walled-off area with no mark and no door "
+         "(gate_one_side) and its key shows in unneededItems. Mark every cell across the width of a corridor. Items "
+         "lie in "
+         "the room of their cell; the start and goal marks need one room each. A walled-off area with no mark and no "
+         "door "
          "is left out (a note says so). "
-         "WHAT IT CANNOT SEE. Ledge heights and gap widths are not in the tiles, so an ability gate is passable as soon as the "
-         "ability is held, whatever it does (give the ability opensLocks or not: both open its gate here); one-way drops are "
-         "not marked, every passage is two-way; a door on a solid tile is still a door. The numbers of `movement` therefore "
-         "change nothing in the proof of a tile level, and are accepted so the same arguments as level.generate_progression "
+         "WHAT IT CANNOT SEE. Ledge heights and gap widths are not in the tiles, so an ability gate is passable as "
+         "soon as the "
+         "ability is held, whatever it does (give the ability opensLocks or not: both open its gate here); one-way "
+         "drops are "
+         "not marked, every passage is two-way; a door on a solid tile is still a door. The numbers of `movement` "
+         "therefore "
+         "change nothing in the proof of a tile level, and are accepted so the same arguments as "
+         "level.generate_progression "
          "work. A mark value no role uses is ignored and listed as unknown_mark (a Tilemap.rules layer may use it). "
-         "Cells are [column, row] from the top-left. Errors name the argument with its JSON pointer; a level that cannot be "
-         "read (no start, no goal, a mark on a wall, more than 256 rooms, 64 items or 1024 doors) is `invalid_level` and says "
+         "Cells are [column, row] from the top-left. Errors name the argument with its JSON pointer; a level that "
+         "cannot be "
+         "read (no start, no goal, a mark on a wall, more than 256 rooms, 64 items or 1024 doors) is `invalid_level` "
+         "and says "
          "which cells and what to change. The search stops after maxStates states (a work count, never a clock): "
-         "exhaustive false and trapFree false then say the level was not proven. Docs: docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "
+         "exhaustive false and trapFree false then say the level was not proven. Docs: "
+         "docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "
          "\"Keys, locks and abilities\".",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "scene":{"type":"string","x-fa-path":"read","description":"Project scene file with the level, e.g. \"scenes/level1.scene.json\". Default: the open world."},

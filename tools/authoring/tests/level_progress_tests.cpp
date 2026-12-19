@@ -5,17 +5,35 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/tilemap.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
 
 namespace {
+
+// The first ```json block after `heading` in docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, as written there (a Windows checkout
+// has CRLF line ends).
+Json guide_example(const std::string& heading) {
+    std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md",
+                     std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::erase(text, '\r');
+    const std::size_t h = text.find(heading);
+    REQUIRE_MESSAGE(h != std::string::npos, "heading not found in the guide: " << heading);
+    const std::size_t open = text.find("```json\n", h);
+    REQUIRE(open != std::string::npos);
+    const std::size_t from = open + 8, close = text.find("```", from);
+    REQUIRE(close != std::string::npos);
+    return Json::parse(text.substr(from, close - from));
+}
 
 const char* kProject = R"({
   "format": "factoria.project/1", "name": "Check Progression Test", "id": "com.example.checkprogression",
@@ -51,9 +69,9 @@ Json tilemap_scene(const std::vector<std::string>& rows, bool withLogic = true, 
                             {"solidTiles", Json::parse(solid)}});
     if (withLogic) tm["logic"] = logic;
     Json scene = Json::object({{"format", "factoria.scene/1"}, {"entities", Json::array()}});
-    scene["entities"].push_back(Json::object({{"id", "cam"}, {"components", Json::object({{"Camera", Json::object()}})}}));
     scene["entities"].push_back(
-        Json::object({{"id", "level"}, {"components", Json::object({{"Tilemap", tm}})}}));
+        Json::object({{"id", "cam"}, {"components", Json::object({{"Camera", Json::object()}})}}));
+    scene["entities"].push_back(Json::object({{"id", "level"}, {"components", Json::object({{"Tilemap", tm}})}}));
     return scene;
 }
 
@@ -164,7 +182,8 @@ TEST_CASE("level.check_progression: a scene file is read without opening it, and
     CHECK(picked.result["entity"] == "level");
 }
 
-TEST_CASE("level.check_progression: a corridor wider than its door is reported with the cells, and the key is unneeded") {
+TEST_CASE(
+    "level.check_progression: a corridor wider than its door is reported with the cells, and the key is unneeded") {
     TempProject p(tilemap_scene({"###########",  //
                                  "#<.a.A..>.#",  //
                                  "#.........#",  //
@@ -181,7 +200,8 @@ TEST_CASE("level.check_progression: a corridor wider than its door is reported w
     CHECK(r.result["unneededItems"][0]["cell"] == Json::parse("[3,1]"));
 }
 
-TEST_CASE("level.check_progression: a door the key cannot reach is a blocked_door with its cells, a consumable key can be a trap") {
+TEST_CASE("level.check_progression: a door the key cannot reach is a blocked_door with its cells, a consumable key can "
+          "be a trap") {
     TempProject p(tilemap_scene({"###########", "#<..A.a.>.#", "###########"}));
     auto r = p.check(Json::object());
     REQUIRE_MESSAGE(r.ok, error_text(r));
@@ -273,7 +293,8 @@ TEST_CASE("level.check_progression: errors name the argument with its JSON point
     CHECK(contains(error_text(r), "no goal"));
 }
 
-TEST_CASE("level.check_progression: every level level.generate_progression writes into a Tilemap checks as solvable with no problem") {
+TEST_CASE("level.check_progression: every level level.generate_progression writes into a Tilemap checks as solvable "
+          "with no problem") {
     struct Set {
         const char* generate;
         const char* check;
@@ -308,15 +329,11 @@ TEST_CASE("level.check_progression: every level level.generate_progression write
 
 // The two examples of docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Keys, locks and abilities", as written there: generate, then check.
 TEST_CASE("level.check_progression: the documented example checks the level the documented generate example makes") {
-    const char* generate = R"({ "seed": 7, "rooms": { "min": 8, "max": 14 }, "width": 48, "height": 32, "keys": 2,
-  "movement": { "tileSize": 16, "gravity": 1500, "runSpeed": 300, "jumpSpeed": 620 },
-  "abilities": [ { "name": "doubleJump", "addAirJumps": 1 } ],
-  "legend": { "wall": 0, "floor": 1 }, "into": "level" })";
-    const char* check = R"({ "entity": "level", "keys": 2, "abilities": [ { "name": "doubleJump", "addAirJumps": 1 } ] })";
     TempProject p;
-    auto made = p.engine.commands().call("level.generate_progression", Json::parse(generate));
+    auto made = p.engine.commands().call("level.generate_progression",
+                                         guide_example("#### Keys, locks and abilities (level.generate_progression)"));
     REQUIRE_MESSAGE(made.ok, error_text(made));
-    auto r = p.check(Json::parse(check));
+    auto r = p.check(guide_example("**Check a level you made by hand (level.check_progression).**"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["solvable"] == true);
     CHECK(r.result["trapFree"] == true);

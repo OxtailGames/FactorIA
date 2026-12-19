@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -11,6 +12,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/tilemap.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -33,11 +35,21 @@ const char* kScene = R"({
   ]
 })";
 
-// The example of docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Keys, locks and abilities", as written there.
-const char* kDocExample = R"({ "seed": 7, "rooms": { "min": 8, "max": 14 }, "width": 48, "height": 32, "keys": 2,
-  "movement": { "tileSize": 16, "gravity": 1500, "runSpeed": 300, "jumpSpeed": 620 },
-  "abilities": [ { "name": "doubleJump", "addAirJumps": 1 } ],
-  "legend": { "wall": 0, "floor": 1 }, "into": "level" })";
+// The first ```json block after `heading` in docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, as written there (a Windows checkout
+// has CRLF line ends).
+Json guide_example(const std::string& heading) {
+    std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT) / "docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md",
+                     std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::erase(text, '\r');
+    const std::size_t h = text.find(heading);
+    REQUIRE_MESSAGE(h != std::string::npos, "heading not found in the guide: " << heading);
+    const std::size_t open = text.find("```json\n", h);
+    REQUIRE(open != std::string::npos);
+    const std::size_t from = open + 8, close = text.find("```", from);
+    REQUIRE(close != std::string::npos);
+    return Json::parse(text.substr(from, close - from));
+}
 
 struct Session {
     stdfs::path dir;
@@ -299,7 +311,7 @@ TEST_CASE("level.generate_progression: marks and errors name the field with its 
 
 TEST_CASE("level.generate_progression: the documented example runs as written") {
     Session s;
-    auto r = s.call(Json::parse(kDocExample));
+    auto r = s.call(guide_example("#### Keys, locks and abilities (level.generate_progression)"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["proof"]["solvable"] == true);
     CHECK(r.result["width"] == 48);

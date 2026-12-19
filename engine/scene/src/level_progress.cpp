@@ -1009,6 +1009,196 @@ std::size_t room_cell(const LevelLayout& L, int room) {
     return std::size_t(r.y) * std::size_t(L.width) + std::size_t(r.x);
 }
 
+// ---- the cells of the locks
+//
+// A lock must close its passage in the cells: with its cells blocked (and those of the locks before it) the open cells around
+// it fall into exactly two separate areas, the two sides of its edge. Candidates, in this order: one cell of the edge; a run of
+// the edge's cells across the corridor (two corridors side by side are one edge of the graph); every cell of the edge. A cell
+// where corridors cross (three areas) or that a path goes around closes nothing and is never chosen. choose_lock_cells() is
+// used both by generate_progression (an attempt whose gates cannot be closed is dropped, like one the proof rejects) and by
+// place_progress_marks (which writes them), so the two always agree: the same attempt seed gives the same cells.
+
+// How many separate areas the cells in `around` fall into with the cells of `lockCell` blocked: 1 when a path joins them all.
+// Searches from every cell of `around` at once, one step each, and stops when the areas that are still growing are one: the work
+// is about the size of the smaller sides, not of the level.
+int areas_around(const LevelLayout& L, const std::vector<std::uint8_t>& lockCell, const std::vector<int>& around,
+                 std::vector<std::uint32_t>& stamp, std::vector<int>& owner, std::uint32_t& generation) {
+    const int k = int(around.size());
+    if (k < 2) return k;
+    ++generation;
+    std::vector<int> parent(static_cast<std::size_t>(k));
+    for (int i = 0; i < k; ++i) parent[std::size_t(i)] = i;
+    auto find = [&](int a) {
+        while (parent[std::size_t(a)] != a) a = parent[std::size_t(a)] = parent[std::size_t(parent[std::size_t(a)])];
+        return a;
+    };
+    std::vector<std::vector<int>> queue(static_cast<std::size_t>(k));
+    std::vector<std::size_t> head(static_cast<std::size_t>(k), 0);
+    std::vector<char> active(static_cast<std::size_t>(k), 1);
+    for (int i = 0; i < k; ++i) {
+        const std::size_t c = std::size_t(around[std::size_t(i)]);
+        stamp[c] = generation;
+        owner[c] = i;
+        queue[std::size_t(i)].push_back(int(c));
+    }
+    int areas = k;
+    static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+    while (areas > 1) {
+        // one step of every frontier that is not finished; stop when one area is left growing
+        int growing = -1;
+        bool several = false;
+        for (int i = 0; i < k; ++i) {
+            const std::size_t si = std::size_t(i);
+            if (!active[si]) continue;
+            if (head[si] == queue[si].size()) {
+                active[si] = 0;
+                continue;
+            }
+            const int cell = queue[si][head[si]++];
+            const int cx = cell % L.width, cy = cell / L.width;
+            for (int d = 0; d < 4; ++d) {
+                const int nx = cx + dx[d], ny = cy + dy[d];
+                if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+                const std::size_t n = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
+                if (lockCell[n] || L.cells[n] == LevelCell::Wall) continue;
+                if (stamp[n] == generation) {
+                    const int a = find(i), b = find(owner[n]);
+                    if (a != b) {
+                        parent[std::size_t(a)] = b;
+                        --areas;
+                    }
+                    continue;
+                }
+                stamp[n] = generation;
+                owner[n] = i;
+                queue[si].push_back(int(n));
+            }
+        }
+        for (int i = 0; i < k; ++i) {
+            if (!active[std::size_t(i)]) continue;
+            const int r = find(i);
+            if (growing < 0)
+                growing = r;
+            else if (r != growing)
+                several = true;
+        }
+        if (!several) break;  // every other area ran out of cells: it is closed
+    }
+    return areas;
+}
+
+// The cells (indices y * width + x) of the lock of each gate (`gateEdges[i]` is an index into `edgeCells`), or false and the index
+// of the first gate that no cell, run or whole edge closes. Deterministic from `attemptSeed`.
+bool choose_lock_cells(const LevelLayout& L, const std::vector<std::vector<int>>& edgeCells,
+                       const std::vector<int>& gateEdges, std::uint64_t attemptSeed, std::vector<std::vector<int>>& out,
+                       int& failed) {
+    out.clear();
+    failed = -1;
+    Rng rng(wfc::derive_attempt_seed(attemptSeed, 0x4C4B));
+    const std::size_t cellCount = L.cells.size();
+    std::vector<std::uint8_t> lockCell(cellCount, 0);
+    std::vector<std::uint32_t> stamp(cellCount, 0);
+    std::vector<int> owner(cellCount, 0);
+    std::uint32_t generation = 0;
+    static const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+    // `set` is blocked in lockCell. A checker reads every group of touching cells of a gate as a gate of its own, so each group
+    // must have exactly two areas next to it.
+    auto groups_close = [&](const std::vector<int>& set) {
+        std::vector<int> sorted = set;
+        std::sort(sorted.begin(), sorted.end());
+        std::vector<char> done(sorted.size(), 0);
+        for (std::size_t s0 = 0; s0 < sorted.size(); ++s0) {
+            if (done[s0]) continue;
+            std::vector<int> group{sorted[s0]};
+            done[s0] = 1;
+            for (std::size_t i = 0; i < group.size(); ++i)
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = group[i] % L.width + dx4[d], ny = group[i] / L.width + dy4[d];
+                    if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+                    const auto it = std::lower_bound(sorted.begin(), sorted.end(), ny * L.width + nx);
+                    if (it == sorted.end() || *it != ny * L.width + nx) continue;
+                    const std::size_t at = std::size_t(it - sorted.begin());
+                    if (!done[at]) {
+                        done[at] = 1;
+                        group.push_back(*it);
+                    }
+                }
+            std::vector<int> around;
+            for (int c : group)
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = c % L.width + dx4[d], ny = c / L.width + dy4[d];
+                    if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+                    const std::size_t n = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
+                    if (!lockCell[n] && L.cells[n] != LevelCell::Wall) around.push_back(int(n));
+                }
+            std::sort(around.begin(), around.end());
+            around.erase(std::unique(around.begin(), around.end()), around.end());
+            if (areas_around(L, lockCell, around, stamp, owner, generation) != 2) return false;
+        }
+        return true;
+    };
+    auto closes = [&](const std::vector<int>& set) {
+        for (int c : set) lockCell[std::size_t(c)] = 1;
+        const bool ok = groups_close(set);
+        for (int c : set) lockCell[std::size_t(c)] = 0;
+        return ok;
+    };
+    for (std::size_t g = 0; g < gateEdges.size(); ++g) {
+        const int edge = gateEdges[g];
+        std::vector<int> doors, corridor, free;
+        if (edge >= 0 && std::size_t(edge) < edgeCells.size())
+            for (int c : edgeCells[std::size_t(edge)]) {
+                if (lockCell[std::size_t(c)]) continue;
+                free.push_back(c);
+                (L.cells[std::size_t(c)] == LevelCell::Door ? doors : corridor).push_back(c);
+            }
+        const std::vector<int>& from = doors.empty() ? corridor : doors;
+        std::vector<int> chosen;
+        if (!from.empty()) {
+            std::sort(free.begin(), free.end());
+            const int first = rng.range_int(0, int(from.size()) - 1);
+            for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
+                const int c = from[(std::size_t(first) + k) % from.size()];
+                if (closes({c})) chosen = {c};
+            }
+            // a run of the edge's cells across the corridor, along a row or a column
+            for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
+                const int c = from[(std::size_t(first) + k) % from.size()];
+                for (int axis = 0; axis < 2 && chosen.empty(); ++axis) {
+                    std::vector<int> run{c};
+                    for (int dir = 0; dir < 2; ++dir) {
+                        const int sx = axis == 0 ? (dir == 0 ? 1 : -1) : 0, sy = axis == 1 ? (dir == 0 ? 1 : -1) : 0;
+                        int x = c % L.width + sx, y = c / L.width + sy;
+                        while (x >= 0 && y >= 0 && x < L.width && y < L.height &&
+                               std::binary_search(free.begin(), free.end(), y * L.width + x)) {
+                            run.push_back(y * L.width + x);
+                            x += sx;
+                            y += sy;
+                        }
+                    }
+                    std::sort(run.begin(), run.end());
+                    if (run.size() > 1 && closes(run)) chosen = run;
+                }
+            }
+            if (chosen.empty() && free.size() > 1 && closes(free)) chosen = free;
+        }
+        if (chosen.empty()) {
+            failed = int(g);
+            return false;
+        }
+        for (int c : chosen) lockCell[std::size_t(c)] = 1;
+        out.push_back(std::move(chosen));
+    }
+    // With every lock in place, each one must still have exactly two areas next to it: a later lock can take away the only floor
+    // one side of an earlier lock touched (two gates with no floor between them), and a checker then reads it as one-sided.
+    for (std::size_t g = 0; g < out.size(); ++g)
+        if (!groups_close(out[g])) {
+            failed = int(g);
+            return false;
+        }
+    return true;
+}
+
 struct AttemptStats {
     int layoutsTooFew = 0;
     int layoutsTooMany = 0;
@@ -1310,19 +1500,30 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
         graph.start = u;
         graph.goal = v;
 
-        // the cells say the same: with the cells of the gates i.. blocked the start room cannot reach the goal room, and the item's room is reachable
+        // the cells say the same: every lock can be closed (choose_lock_cells), each one alone cuts the start room from the goal
+        // room, and with the locks i.. blocked the item's room is still reachable
         auto cellsAgree = [&](const ProgressGraph& g, const std::vector<ProgressGate>& gateList) {
-            bool ok = true;
+            std::vector<int> gateEdges;
+            for (const ProgressGate& gt : gateList) gateEdges.push_back(gt.edge);
+            std::vector<std::vector<int>> locks;
+            int failed = -1;
+            if (!choose_lock_cells(layout, lg.edgeCells, gateEdges, aseed, locks, failed)) return false;
+            const std::size_t startCell = room_cell(layout, g.start), goalCell = room_cell(layout, g.goal);
             std::vector<char> blocked(layout.cells.size(), 0);
-            for (const ProgressGate& gt : gateList)
-                for (int c : lg.edgeCells[std::size_t(gt.edge)]) blocked[std::size_t(c)] = 1;
-            for (int i = 0; i < gates && ok; ++i) {
-                std::vector<char> seen = flood_cells(layout, room_cell(layout, g.start), blocked);
-                ok = !seen[room_cell(layout, g.goal)] &&
-                     seen[room_cell(layout, g.items[std::size_t(gateList[std::size_t(i)].item)].room)];
-                for (int c : lg.edgeCells[std::size_t(gateList[std::size_t(i)].edge)]) blocked[std::size_t(c)] = 0;
+            for (const std::vector<int>& cells : locks)
+                for (int c : cells) blocked[std::size_t(c)] = 1;
+            for (std::size_t i = 0; i < locks.size(); ++i) {
+                // gate i alone
+                std::vector<char> alone(layout.cells.size(), 0);
+                for (int c : locks[i]) alone[std::size_t(c)] = 1;
+                if (flood_cells(layout, startCell, alone)[goalCell]) return false;
+                // gates i.. blocked: the item that opens gate i is on this side
+                std::vector<char> seen = flood_cells(layout, startCell, blocked);
+                if (seen[goalCell] || !seen[room_cell(layout, g.items[std::size_t(gateList[i].item)].room)])
+                    return false;
+                for (int c : locks[i]) blocked[std::size_t(c)] = 0;
             }
-            return ok;
+            return true;
         };
 
         GateOptions go;
@@ -1636,96 +1837,26 @@ Result<ProgressPlacement> place_progress_marks(const GeneratedProgression& g) {
         if (!c.ok()) return c.error();
         out.items.push_back(*c);
     }
-    // A lock must close its passage in the cells: with its cells blocked (and those of the locks before it) the cells around it
-    // fall into two or more separate areas. One cell does it in a corridor one cell wide; two corridors side by side (they are one
-    // edge of the graph) need a run of cells across both, and the whole edge is the last resort.
-    const std::size_t cellCount = L.cells.size();
-    std::vector<std::uint8_t> lockCell(cellCount, 0);
-    std::vector<std::uint32_t> visited(cellCount, 0);
-    std::uint32_t stamp = 0;
-    const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
-    auto open_cell = [&](int x, int y) {
-        return x >= 0 && y >= 0 && x < L.width && y < L.height && at(x, y) != LevelCell::Wall &&
-               !lockCell[std::size_t(y) * std::size_t(L.width) + std::size_t(x)];
-    };
-    auto closes = [&](const std::vector<int>& set) {
-        for (int c : set) lockCell[std::size_t(c)] = 1;
-        std::vector<int> around;
-        for (int c : set)
-            for (int d = 0; d < 4; ++d) {
-                const int nx = c % L.width + dx4[d], ny = c / L.width + dy4[d];
-                if (open_cell(nx, ny)) around.push_back(ny * L.width + nx);
-            }
-        std::sort(around.begin(), around.end());
-        around.erase(std::unique(around.begin(), around.end()), around.end());
-        bool cut = false;
-        if (around.size() >= 2) {
-            ++stamp;
-            std::vector<int> queue{around.front()};
-            visited[std::size_t(around.front())] = stamp;
-            for (std::size_t head = 0; head < queue.size(); ++head)
-                for (int d = 0; d < 4; ++d) {
-                    const int nx = queue[head] % L.width + dx4[d], ny = queue[head] / L.width + dy4[d];
-                    if (!open_cell(nx, ny)) continue;
-                    const std::size_t j = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
-                    if (visited[j] == stamp) continue;
-                    visited[j] = stamp;
-                    queue.push_back(int(j));
-                }
-            for (int a : around)
-                if (visited[std::size_t(a)] != stamp) cut = true;
-        }
-        for (int c : set) lockCell[std::size_t(c)] = 0;
-        return cut;
-    };
+    std::vector<int> gateEdges;
     for (const ProgressGate& gate : g.gates) {
         if (gate.edge < 0 || std::size_t(gate.edge) >= g.edgeCells.size() ||
             g.edgeCells[std::size_t(gate.edge)].empty())
             return Error{"place progress marks: gate edge " + str(gate.edge) + " has no cells",
                          "Pass the result of generate_progression."};
-        std::vector<int> doors, corridor, free;
-        for (int c : g.edgeCells[std::size_t(gate.edge)]) {
-            if (used.count({c % L.width, c / L.width})) continue;
-            free.push_back(c);
-            (L.cells[std::size_t(c)] == LevelCell::Door ? doors : corridor).push_back(c);
-        }
-        const std::vector<int>& from = doors.empty() ? corridor : doors;
-        if (from.empty())
-            return Error{"place progress marks: gate edge " + str(gate.edge) + " has no free cell",
-                         "Pass the result of generate_progression."};
-        std::sort(free.begin(), free.end());
-        const int first = rng.range_int(0, int(from.size()) - 1);
-        std::vector<int> chosen;
-        for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
-            const int c = from[(std::size_t(first) + k) % from.size()];
-            if (closes({c})) chosen = {c};
-        }
-        // a run of the edge's cells across the corridor, along a row or a column
-        for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
-            const int c = from[(std::size_t(first) + k) % from.size()];
-            for (int axis = 0; axis < 2 && chosen.empty(); ++axis) {
-                std::vector<int> run{c};
-                for (int dir = 0; dir < 2; ++dir) {
-                    const int sx = axis == 0 ? (dir == 0 ? 1 : -1) : 0, sy = axis == 1 ? (dir == 0 ? 1 : -1) : 0;
-                    int x = c % L.width + sx, y = c / L.width + sy;
-                    while (x >= 0 && y >= 0 && x < L.width && y < L.height &&
-                           std::binary_search(free.begin(), free.end(), y * L.width + x)) {
-                        run.push_back(y * L.width + x);
-                        x += sx;
-                        y += sy;
-                    }
-                }
-                std::sort(run.begin(), run.end());
-                if (run.size() > 1 && closes(run)) chosen = run;
-            }
-        }
-        if (chosen.empty()) chosen = free;
+        gateEdges.push_back(gate.edge);
+    }
+    std::vector<std::vector<int>> lockCells;
+    int failed = -1;
+    if (!choose_lock_cells(L, g.edgeCells, gateEdges, g.attemptSeed, lockCells, failed))
+        return Error{"place progress marks: no cell or run of cells closes the passage of gate " + str(failed) +
+                         " (edge " + str(gateEdges[std::size_t(failed)]) + ")",
+                     "Pass the result of generate_progression: it only returns levels whose gates can be closed."};
+    for (const std::vector<int>& chosen : lockCells) {
+        std::vector<ProgressCell> cells;
         for (int c : chosen) {
             used.insert({c % L.width, c / L.width});
-            lockCell[std::size_t(c)] = 1;
+            cells.push_back({c % L.width, c / L.width});
         }
-        std::vector<ProgressCell> cells;
-        for (int c : chosen) cells.push_back({c % L.width, c / L.width});
         out.locks.push_back(cells.front());
         out.lockCells.push_back(std::move(cells));
     }
