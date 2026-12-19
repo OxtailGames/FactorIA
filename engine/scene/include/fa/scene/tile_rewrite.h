@@ -2,8 +2,11 @@
 // that block instead" and a PROGRAM that says how to apply them (a number of times, until nothing matches, to every match once,
 // in sequences, loops and weighted choices). A river that grows, a road that branches, rooms that split: each is a few rules
 // and a program. This header is the PURE part: the parser, the checks and the engine. It reads no World, no clock and no
-// global random state; the same document, grid and seed give the same grid on every machine. The command that reads a Tilemap,
-// writes the result and records the filmstrip is M103.2b's.
+// global random state; the same document, grid and seed give the same grid on every machine. The command tilemap.rewrite
+// (engine/runtime/src/rewrite_commands.cpp) reads a Tilemap, writes the result and records the filmstrip.
+//
+// A step is `apply` with `times`, OR `apply` with `until` and `max`; `times` never goes with `until` or `max` (the parser and
+// schemas/rewrite.schema.json say the same).
 //
 // THE GRID is the logic layer of a Tilemap (fa/scene/components.h, Tilemap::logic): width * height integers, row-major, row 0
 // the TOP row, 0 = empty, 1..65535 = a meaning. A token in a pattern is a value NAME (the `values` of the document, plus the
@@ -51,22 +54,25 @@
 namespace fa {
 
 // Caps the parser checks BEFORE it reads the entries (a user can reach every one; tests stay far below them).
-constexpr int kMaxRewriteRules = 256;          // rules in one document
-constexpr int kMaxRewritePatternSize = 16;     // width and height of a pattern, in cells
-constexpr int kMaxRewriteSteps = 4096;         // steps in one program, counting the nested ones
-constexpr int kMaxRewriteDepth = 16;           // nesting of sequence / loop / choice
-constexpr int kMaxRewriteRepeat = 1000000;     // `times` and `max`
-constexpr int kMaxRewriteWeight = 100000;      // `weight`
-constexpr int kMaxRewriteList = 64;            // rules of one `apply` list, entries of one `choice`
-constexpr int kMaxRewriteRowChars = 1024;      // characters of one pattern row
-constexpr int kMaxRewriteValueNames = 4096;    // names in `values`
-constexpr int kMaxRewriteIssues = 20;          // errors, and as many warnings, one *_issues call lists
-constexpr int kMaxRewriteGridCells = 1 << 20;  // cells of the grid a run takes
-constexpr int kMaxRewriteFrames = 256;         // snapshots run_all() may keep
-constexpr int kMaxRewriteNotes = 100;          // notes a run keeps
-// Match tests a run may do by default (one test = one rule variant at one position; every step entered counts one too). A
-// deterministic work count, never a time: the same input stops at the same place on every machine.
-constexpr std::uint64_t kDefaultRewriteWork = std::uint64_t(1) << 26;
+constexpr int kMaxRewriteRules = 256;           // rules in one document
+constexpr int kMaxRewritePatternSize = 16;      // width and height of a pattern, in cells
+constexpr int kMaxRewriteSteps = 4096;          // steps in one program, counting the nested ones
+constexpr int kMaxRewriteDepth = 16;            // nesting of sequence / loop / choice
+constexpr int kMaxRewriteRepeat = 1000000;      // `times` and `max`
+constexpr int kMaxRewriteWeight = 100000;       // `weight`
+constexpr int kMaxRewriteList = 64;             // rules of one `apply` list, entries of one `choice`
+constexpr int kMaxRewriteRowChars = 1024;       // characters of one pattern row
+constexpr int kMaxRewriteValueNames = 4096;     // names in `values`
+constexpr int kMaxRewriteIssues = 20;           // errors, and as many warnings, one *_issues call lists
+constexpr int kMaxRewriteGridCells = 1 << 20;   // cells of the grid a run takes
+constexpr int kMaxRewriteFrames = 256;          // snapshots run_all() may keep
+constexpr int kMaxRewriteFrameCells = 1 << 24;  // cells of all the snapshots together (run_all() refuses more: memory)
+constexpr int kMaxRewriteNotes = 100;           // notes a run keeps
+// Work a run may do by default. One unit = one cell of a pattern tested against one cell of the grid (a scan of a rule over the whole
+// grid costs positions x pattern cells, for each variant; an upper bound, since a test stops at its first cell that does not
+// fit), and every step entered counts one. A deterministic work count, never a time: the same input stops at the same place on
+// every machine. About a second of CPU in a release build.
+constexpr std::uint64_t kDefaultRewriteWork = std::uint64_t(1) << 29;
 
 // The grid a program rewrites: the layout of Tilemap::logic.
 struct RewriteGrid {
@@ -169,7 +175,7 @@ struct RewriteResult {
 // `applyAll`, one list of the grid's cells.
 class RewriteRun {
 public:
-    // `maxWork` is the cap of match tests (kDefaultRewriteWork); a grid that is not width * height cells, is empty or over
+    // `maxWork` is the cap of work units (kDefaultRewriteWork); a grid that is not width * height cells, is empty or over
     // kMaxRewriteGridCells is an error() at once, and so is a value outside 0..65535.
     RewriteRun(const RewriteProgram& program, RewriteGrid grid, std::uint64_t seed,
                std::uint64_t maxWork = kDefaultRewriteWork);
@@ -180,7 +186,9 @@ public:
     // Runs the rest of the program. Keeps up to `maxFrames` (1..kMaxRewriteFrames; clamped) snapshots, evenly spaced in the
     // number of rewrites: with 2 or more, the first is the grid as the call found it and the last is the final grid; with 1
     // only the final one. When more rewrites happen than frames fit the spacing doubles (so which rewrites are kept does not
-    // depend on a time). On an error it returns that Error (message starts with the step's JSON pointer).
+    // depend on a time). The snapshots are held in memory: (maxFrames + 1) x cells above kMaxRewriteFrameCells is an Error at
+    // once, before anything runs, that says how many frames fit. On a run error it returns that Error (message starts with the
+    // step's JSON pointer: ".../apply" or ".../applyAll" of the step that was running).
     Result<RewriteResult> run_all(int maxFrames);
 
     const RewriteGrid& grid() const { return grid_; }
@@ -202,7 +210,10 @@ private:
         std::vector<std::uint32_t> order;  // ApplyAll: the cells in a seeded random order
         std::vector<std::uint8_t> used;    // ApplyAll: cells already inside a rewritten block
     };
-    bool fail_work(const std::string& pointer);
+    static std::string
+    step_pointer(const RewriteNode& node);  // ".../apply" for an apply step, ".../applyAll", else the step's own
+    bool fail_work(const RewriteNode& node,
+                   int rule);  // the step being run (and its rule, -1 = none): always the same pointer
     void note(const std::string& pointer, const std::string& message);
     bool matches_at(const RewriteVariant& v, int x, int y) const;
     template <class F>

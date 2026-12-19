@@ -11005,8 +11005,8 @@ Capabilities: read
 
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
@@ -13926,6 +13926,31 @@ Recomputes the tile of every cell that belongs to a terrain of the Tilemap on en
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+
+### `tilemap.rewrite` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed).
+
+Capabilities: read, state
+
+Runs a factoria.rewrite/1 document (`rules` inline, or `file`, a *.rewrite.json of the project) over a grid and returns the result. A rule is a pattern `from` and what it becomes `to` (both written as rows of space-separated tokens: a value name or number, "." empty, "*" any, "!x" not x; in `to`, "*" keeps the cell); a rule may rotate or mirror. The `program` says in which order: `apply` (times, or until no match with a max), `applyAll` (every match once), `sequence`, `loop`, `choice`. Every choice comes from `seed`, never the clock, so the same rules, grid and seed give the same result on every machine. The GRID is `grid` (ASCII rows + `legend` {glyph: value or value name}; '.' and ' ' are 0) or `from` (the id of an entity: its Tilemap logic layer, whose rules.values name values for the document). With `into` the result is written into the logic layer of that Tilemap in the RUNNING world (same size as the grid; the tiles are re-dressed by tilemap.apply_rules or its `auto`); without it the rows come back. Docs: docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules".
+
+Example: tilemap.rewrite {"rules": {"rules": {"grow": {"from": ["water ."], "to": ["water water"], "rotate": true}}, "program": [{"apply": "grow", "times": 10}]}, "grid": ["......", "..~...", "......"], "legend": {"~": 1}, "seed": 7}. Errors name the JSON pointer: into the arguments for inline `rules` ("/rules/program/0/max"), into the file otherwise, with a did-you-mean for a misspelled key or name. `frames` (2 to 64) also returns a filmstrip. `maxWork` (default 536870912 units, one unit tests one pattern cell against one grid cell) is the cap that stops a program that does too much, as a budget_exceeded error naming the step and rule; it counts work, not time. The grid is at most 1048576 cells. Returns {width, height, seed, rows?, legend: {glyph: value} (the glyph of every value the rows hold, and of the values of your `legend`: the first glyph you gave for each), counts: {glyph: cells}, values: {name: value}, rewrites, ruleRewrites: {rule: n}, work, finished, notes: [{pointer, message, times}] (a step that found nothing, an `until` that stopped at max), warnings?: [{pointer, message, hint}] (a rule that can never match the start grid, with the missing value), frames?: [{rewrite, rows}], into?, cellsChanged?}. The stepped form of tilemap.generate has no counterpart here: a rewrite runs in one call (use `maxWork` to bound it). An argument name that is not listed is refused with the valid ones.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rules` | object | no | The rewrite document itself (format factoria.rewrite/1): {values?, rules: {name: {from, to, weight?, rotate?, mirror?}}, program: [steps]}. Give `rules` OR `file`. |
+| `file` | string | no | Project path of a *.rewrite.json file holding the document. Give `file` OR `rules`. |
+| `seed` | integer | no | Required. Picks every random choice: the same rules, grid and seed give the same result on every machine. From a script pass the game's random generator. |
+| `grid` | any | no | The grid to rewrite as ASCII rows (an array of strings or one string with line breaks, every row the same length), glyphs named by `legend`. Give `grid` OR `from`. |
+| `legend` | object | no | Glyph (one character) -> a value 0..65535 or the name of a value of the document. '.' and ' ' are 0 unless defined. With `from` it only chooses the glyphs of the answer. |
+| `from` | string | no | Id of an entity with a Tilemap: its logic layer is the grid to rewrite (its rules.values name values for the document). Give `from` OR `grid`. |
+| `into` | string | no | Id of an entity with a Tilemap to write the result into: its logic layer (same size as the grid), RUNNING world only. The tiles are not touched: run tilemap.apply_rules afterwards, or let `auto` do it. |
+| `rows` | boolean | no | Return the result as ASCII `rows`. Default: true without `into`, false with it. |
+| `frames` | integer | no | 2 to 64: also return `frames`, that many snapshots of the run as rows (the first is the start, the last the result, the others evenly spaced in rewrites), a filmstrip. 0: none. Their cells together are capped, the error says how many frames fit. Default 0. |
+| `maxWork` | integer | no | Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. Default 536870912. |
 
 ### `tilemap.set_terrains` (modifies state)
 
@@ -18708,6 +18733,147 @@ declare module "factoria" {
   }
 
   /**
+   * The arguments of tilemap.rewrite: the same as the command tilemap.rewrite (docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules"). Give `rules` or `file`, and `grid` or `from`; `seed` is required.
+   * @since unreleased
+   */
+  export interface TilemapRewriteOptions {
+    /**
+     * The rewrite document itself (format factoria.rewrite/1): { values?, rules: { name: { from, to, weight?, rotate?, mirror? } }, program: [steps] }. Give `rules` or `file`, never both.
+     * @since unreleased
+     */
+    rules?: Json;
+    /**
+     * Project path of a *.rewrite.json file holding the document. Give `file` or `rules`.
+     * @since unreleased
+     */
+    file?: string;
+    /**
+     * Picks every random choice: the same rules, grid and seed give the same result on every machine. Pass the game's generator, e.g. rng.int(0, 2147483647), so a run can be replayed.
+     * @since unreleased
+     */
+    seed: number;
+    /**
+     * The grid to rewrite as ASCII rows (an array of strings, or one string with line breaks), every row the same length; glyphs are named by `legend` ('.' and ' ' are 0). Give `grid` or `from`.
+     * @since unreleased
+     */
+    grid?: string[] | string;
+    /**
+     * Glyph (one character) -> a value 0..65535 or the name of a value of the document. With `from` it only chooses the glyphs of the answer.
+     * @since unreleased
+     */
+    legend?: { [glyph: string]: number | string };
+    /**
+     * An entity with a Tilemap: its logic layer is the grid to rewrite, and its rules.values name values for the document. Give `from` or `grid`.
+     * @since unreleased
+     */
+    from?: string | Entity;
+    /**
+     * An entity with a Tilemap (the same size as the grid) whose logic layer receives the result; the tiles are re-dressed by its rules (tilemap.apply_rules, or `auto`). The rows are then not returned unless `rows` is true.
+     * @since unreleased
+     */
+    into?: string | Entity;
+    /**
+     * Return the result as ASCII rows. Default: true without `into`, false with it.
+     * @since unreleased
+     */
+    rows?: boolean;
+    /**
+     * 2 to 64: also return `frames`, that many snapshots of the run (the first is the start, the last the result, evenly spaced in rewrites): a filmstrip. 0 (default): none.
+     * @since unreleased
+     */
+    frames?: number;
+    /**
+     * Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. A program that needs more throws a budget_exceeded error naming the step and the rule. Default 536870912.
+     * @since unreleased
+     */
+    maxWork?: number;
+  }
+
+  /**
+   * What tilemap.rewrite returns: the rewritten grid and what the run did.
+   * @since unreleased
+   */
+  export interface TilemapRewriteResult {
+    /**
+     * The result as ASCII rows, row 0 on top; the glyphs are those of `legend`.
+     * @since unreleased
+     */
+    rows?: string[];
+    /**
+     * The glyph of every value the rows hold, and of the values of your `legend` (the first glyph you gave for each): yours first, then the first letter of a value's name, then a palette.
+     * @since unreleased
+     */
+    legend: { [glyph: string]: number };
+    /**
+     * How many cells of the result hold each glyph.
+     * @since unreleased
+     */
+    counts: { [glyph: string]: number };
+    /**
+     * The value names of the document (merged with the Tilemap's rules.values).
+     * @since unreleased
+     */
+    values: { [name: string]: number };
+    /**
+     * @since unreleased
+     */
+    width: number;
+    /**
+     * @since unreleased
+     */
+    height: number;
+    /**
+     * @since unreleased
+     */
+    seed: number;
+    /**
+     * How many rewrites the program did.
+     * @since unreleased
+     */
+    rewrites: number;
+    /**
+     * Rewrites per rule.
+     * @since unreleased
+     */
+    ruleRewrites: { [rule: string]: number };
+    /**
+     * Work units spent (counted the same on every machine).
+     * @since unreleased
+     */
+    work: number;
+    /**
+     * Always true: a program that does not finish throws.
+     * @since unreleased
+     */
+    finished: boolean;
+    /**
+     * Things the run noticed that are not errors: a step that found no match, an `until` that stopped at its max with matches left.
+     * @since unreleased
+     */
+    notes: { pointer: string; message: string; times: number }[];
+    /**
+     * Rules that can never match the start grid, with the value they need, and the document's other warnings.
+     * @since unreleased
+     */
+    warnings?: { pointer: string; file: Json; message: string; hint: string }[];
+    /**
+     * With `frames`: the snapshots as rows, with how many rewrites had been done at each.
+     * @since unreleased
+     */
+    frames?: { rewrite: number; rows: string[] }[];
+    /**
+     * The id of the entity that was written.
+     * @since unreleased
+     */
+    into?: string;
+    /**
+     * With `into`: how many logic cells changed.
+     * @since unreleased
+     */
+    cellsChanged?: number;
+  }
+
+  /**
    * Level generation from an example while the game runs (the global `tilemap`).
    * @since 0.17.0
    */
@@ -22137,7 +22303,7 @@ declare module "factoria" {
   export const scene: SceneAPI;
 
   /**
-   * Level generation (tilemap.generate). Not the tilemap of an entity: that is entity.tilemap.
+   * Level generation (tilemap.generate) and rewrite rules (tilemap.rewrite). Not the tilemap of an entity: that is entity.tilemap.
    * @since 0.17.0
    */
   export const tilemap: TilemapGeneratorAPI;

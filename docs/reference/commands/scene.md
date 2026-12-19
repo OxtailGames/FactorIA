@@ -1091,6 +1091,31 @@ Recomputes the tile of every cell that belongs to a terrain of the Tilemap on en
 |---|---|---|---|
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
 
+## `tilemap.rewrite` (modifies state)
+
+Not released yet (on main after 0.70.0).
+
+Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed).
+
+Capabilities: read, state
+
+Runs a factoria.rewrite/1 document (`rules` inline, or `file`, a *.rewrite.json of the project) over a grid and returns the result. A rule is a pattern `from` and what it becomes `to` (both written as rows of space-separated tokens: a value name or number, "." empty, "*" any, "!x" not x; in `to`, "*" keeps the cell); a rule may rotate or mirror. The `program` says in which order: `apply` (times, or until no match with a max), `applyAll` (every match once), `sequence`, `loop`, `choice`. Every choice comes from `seed`, never the clock, so the same rules, grid and seed give the same result on every machine. The GRID is `grid` (ASCII rows + `legend` {glyph: value or value name}; '.' and ' ' are 0) or `from` (the id of an entity: its Tilemap logic layer, whose rules.values name values for the document). With `into` the result is written into the logic layer of that Tilemap in the RUNNING world (same size as the grid; the tiles are re-dressed by tilemap.apply_rules or its `auto`); without it the rows come back. Docs: docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md, "Rewrite rules".
+
+Example: tilemap.rewrite {"rules": {"rules": {"grow": {"from": ["water ."], "to": ["water water"], "rotate": true}}, "program": [{"apply": "grow", "times": 10}]}, "grid": ["......", "..~...", "......"], "legend": {"~": 1}, "seed": 7}. Errors name the JSON pointer: into the arguments for inline `rules` ("/rules/program/0/max"), into the file otherwise, with a did-you-mean for a misspelled key or name. `frames` (2 to 64) also returns a filmstrip. `maxWork` (default 536870912 units, one unit tests one pattern cell against one grid cell) is the cap that stops a program that does too much, as a budget_exceeded error naming the step and rule; it counts work, not time. The grid is at most 1048576 cells. Returns {width, height, seed, rows?, legend: {glyph: value} (the glyph of every value the rows hold, and of the values of your `legend`: the first glyph you gave for each), counts: {glyph: cells}, values: {name: value}, rewrites, ruleRewrites: {rule: n}, work, finished, notes: [{pointer, message, times}] (a step that found nothing, an `until` that stopped at max), warnings?: [{pointer, message, hint}] (a rule that can never match the start grid, with the missing value), frames?: [{rewrite, rows}], into?, cellsChanged?}. The stepped form of tilemap.generate has no counterpart here: a rewrite runs in one call (use `maxWork` to bound it). An argument name that is not listed is refused with the valid ones.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rules` | object | no | The rewrite document itself (format factoria.rewrite/1): {values?, rules: {name: {from, to, weight?, rotate?, mirror?}}, program: [steps]}. Give `rules` OR `file`. |
+| `file` | string | no | Project path of a *.rewrite.json file holding the document. Give `file` OR `rules`. |
+| `seed` | integer | no | Required. Picks every random choice: the same rules, grid and seed give the same result on every machine. From a script pass the game's random generator. |
+| `grid` | any | no | The grid to rewrite as ASCII rows (an array of strings or one string with line breaks, every row the same length), glyphs named by `legend`. Give `grid` OR `from`. |
+| `legend` | object | no | Glyph (one character) -> a value 0..65535 or the name of a value of the document. '.' and ' ' are 0 unless defined. With `from` it only chooses the glyphs of the answer. |
+| `from` | string | no | Id of an entity with a Tilemap: its logic layer is the grid to rewrite (its rules.values name values for the document). Give `from` OR `grid`. |
+| `into` | string | no | Id of an entity with a Tilemap to write the result into: its logic layer (same size as the grid), RUNNING world only. The tiles are not touched: run tilemap.apply_rules afterwards, or let `auto` do it. |
+| `rows` | boolean | no | Return the result as ASCII `rows`. Default: true without `into`, false with it. |
+| `frames` | integer | no | 2 to 64: also return `frames`, that many snapshots of the run as rows (the first is the start, the last the result, the others evenly spaced in rewrites), a filmstrip. 0: none. Their cells together are capped, the error says how many frames fit. Default 0. |
+| `maxWork` | integer | no | Cap of work units (one unit tests one pattern cell against one grid cell, so it bounds the time); the same input stops at the same place on every machine. Default 536870912. |
+
 ## `tilemap.set_terrains` (modifies state)
 
 Since 0.16.0.

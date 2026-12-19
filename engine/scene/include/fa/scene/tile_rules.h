@@ -104,6 +104,13 @@ struct TileRules {
     bool empty() const { return rules.empty(); }
 };
 
+// One token of a pattern row, the ONE parser of them (tile rules and rewrite rules read the same tokens): "*" any cell, "!x" any
+// cell but x, "." an empty cell (0), "!." a non-empty cell, x a value name of `values` or a number 0..65535. Returns "" when the token
+// is fine (`out` is set), else what is wrong, with the fix in `hint` (a did-you-mean for a name that is not in `values`).
+// `valuesHome` is where the hint tells to define value names ("rules.values" for a Tilemap, the document's "values" for others).
+std::string parse_pattern_token(const std::string& text, const std::map<std::string, int>& values, PatternToken& out,
+                                std::string& hint, const char* valuesHome = "rules.values");
+
 // Parses Tilemap.rules. A null or empty object is "no rules". On a problem the Error message starts with the JSON pointer of
 // the first one, relative to the component ("/rules/rules/3/pattern/1: ...") and says how many more there are.
 Result<TileRules> parse_tile_rules(const Json& rules);

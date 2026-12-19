@@ -94,7 +94,10 @@ struct Ctx {
     std::vector<std::string> exportExclude;  // "export.exclude" of factoria.json: what the export leaves out
     RichTextStyle richStyle;                 // the "text" section of factoria.json, for the markup checks
     std::set<std::string> boldSuggested;     // fonts already told to get a bold face (one warning per font)
-    std::set<std::string> entityTags;  // every tag a scene or prefab entity carries, for Camera.showTags / hideTags
+    std::map<std::string, int>
+        tilemapValues;  // Tilemap.rules.values of every scene and prefab (first one wins): names for rewrite documents
+    std::set<int> tilemapValueNumbers;  // every number those values give, for the "can never match" check
+    std::set<std::string> entityTags;   // every tag a scene or prefab entity carries, for Camera.showTags / hideTags
     struct CameraTags {
         std::string file, pointer;
         std::vector<std::string> show, hide;
@@ -477,6 +480,20 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
                                              });
 }
 
+// Tilemap.rules.values of the project (scenes and prefabs): the names a rewrite document may use when it runs on that Tilemap.
+void collect_tilemap_values(Ctx& c, const Json& tilemap) {
+    if (!tilemap.is_object() || !tilemap.contains("rules") || !tilemap["rules"].is_object()) return;
+    const Json& rules = tilemap["rules"];
+    if (!rules.contains("values") || !rules["values"].is_object()) return;
+    for (auto it = rules["values"].begin(); it != rules["values"].end(); ++it) {
+        if (!it.value().is_number_integer()) continue;
+        const long long v = it.value().get<long long>();
+        if (v < 1 || v > 65535) continue;
+        c.tilemapValues.emplace(it.key(), int(v));
+        c.tilemapValueNumbers.insert(int(v));
+    }
+}
+
 // The structure of Tilemap data (tiles vs width*height, rows, solidTiles) is checked by the scene loader; here the tile
 // indices are compared with the tileset image, which needs the file. `fields` is the Tilemap object as written.
 void check_tilemap_tileset(Ctx& c, const std::string& file, const std::string& pointer, const Json& fields) {
@@ -786,7 +803,10 @@ void check_entity_assets(Ctx& c, const std::string& file, const std::string& poi
             if (it.key() == "Camera") collect_camera_tags(c, file, pointer + "/components/Camera", it.value());
             if (it.key() == "MeshRenderer")
                 check_material_colors(c, file, pointer + "/components/MeshRenderer", it.value());
-            if (it.key() == "Tilemap") check_tilemap_tileset(c, file, pointer + "/components/Tilemap", it.value());
+            if (it.key() == "Tilemap") {
+                check_tilemap_tileset(c, file, pointer + "/components/Tilemap", it.value());
+                collect_tilemap_values(c, it.value());
+            }
             if (it.key() == "Script" && it.value().is_object() && it.value().contains("path") &&
                 it.value()["path"].is_string()) {
                 scripts.insert(it.value()["path"].get<std::string>());
@@ -1748,6 +1768,8 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_face_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_world_map_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_dialogue_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_rewrite_documents(c.dir, c.report.errors, c.report.warnings, c.tilemapValues,
+                                           c.tilemapValueNumbers);
     assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings,
                                          c.projectFileRead && c.localization.ok() ? &c.localization.settings : nullptr);
 
