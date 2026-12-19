@@ -2106,6 +2106,7 @@
     "kit.compose": "0.63.0",
     "kit.random": "0.63.0",
     "kit.restore": "0.63.0",
+    "level.generate_progression": "unreleased",
     "lightmap.bake": "0.33.0",
     "lightmap.bake_cancel": "0.33.0",
     "lightmap.bake_plan_start": "0.39.0",

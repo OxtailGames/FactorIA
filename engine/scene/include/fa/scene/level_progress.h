@@ -47,15 +47,21 @@
 // puts the start and the goal far apart, locks edges of the main path with keys and abilities, puts each item in a room the player
 // can reach before the lock it opens, proves the result and tries the next derived seed until it is solvable and trap free.
 // Everything is deterministic: only fa::Rng seeded from `seed`, integer decisions.
+//
+// PROGRESS MARKS (ProgressMarks, place_progress_marks). A level made of tiles says where its start, goal, keys, locks and
+// abilities are with integers in the Tilemap's `logic` layer (0 = nothing). ProgressMarks is the scheme that maps those integers to
+// roles; generate_progression's command writes it, and the check of a hand-made level reads the same one.
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/level_gen.h"
@@ -362,5 +368,67 @@ using GateAccept = std::function<bool(const ProgressGraph&, const std::vector<Pr
 // input (options or graph), never for an outcome that another seed may fix. generate_progression() uses this function.
 Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& options, Rng& rng,
                                   const GateAccept& accept = {});
+// ---- progress marks ----
+
+constexpr int kMaxMarkValue = 65535;  // the largest value of the Tilemap `logic` layer
+
+// The logic value of each role. Every value is 1..65535 and no two roles share one (parse_progress_marks checks it).
+// Defaults (default_progress_marks): start 1, goal 2, the cell that holds key k 100 + k, the cell of its door 200 + k (k = 1..32),
+// the cell that holds the ability at index i of the abilities list 300 + i, the cell of the gate that ability opens 400 + i.
+// A "gate" is the corridor cell of the edge an ability opens (a locked door, a ledge or a gap).
+struct ProgressMarks {
+    int start = 1;
+    int goal = 2;
+    std::map<int, int> keys;                  // key id -> value of the cell that holds the key
+    std::map<int, int> locks;                 // key id -> value of the cell of the door it opens
+    std::map<std::string, int> abilityItems;  // ability name -> value of the cell that holds it
+    std::map<std::string, int> abilityGates;  // ability name -> value of the cell of the gate it opens
+};
+
+// The defaults above: keys and locks for ids 1..kMaxProgressionGates, an item and a gate for each ability in order.
+ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities);
+
+// Reads `marks` (null or missing = the defaults): {"start":1,"goal":2,"keys":{"1":101},"locks":{"1":201},"abilityItems":{"dash":301},
+// "abilityGates":{"dash":401}}; each entry replaces its default. An Error whose message starts with the JSON pointer of the field
+// (`pointer` is the pointer of `marks` itself, e.g. "/marks"): an unknown field or ability (with "did you mean"), a value outside
+// 1..65535, a key id outside 1..kMaxProgressionGates, and two roles with the same value.
+Result<ProgressMarks> parse_progress_marks(const Json& marks, std::span<const ProgressAbility> abilities,
+                                           const std::string& pointer = "/marks");
+// The marks as JSON, in the form parse_progress_marks reads.
+Json progress_marks_to_json(const ProgressMarks& marks);
+
+// What a logic value means.
+struct ProgressMarkRole {
+    enum class Kind : std::uint8_t { Start, Goal, KeyItem, KeyLock, AbilityItem, AbilityGate };
+    Kind kind = Kind::Start;
+    int key = 0;          // KeyItem, KeyLock: the key id
+    std::string ability;  // AbilityItem, AbilityGate: the ability name
+};
+// The role of `value` in `marks`, or nothing (0 and values no role uses).
+std::optional<ProgressMarkRole> progress_mark_role(const ProgressMarks& marks, int value);
+
+// ---- the cells of a generated level ----
+
+struct ProgressCell {
+    int x = 0;
+    int y = 0;
+    friend bool operator==(ProgressCell a, ProgressCell b) { return a.x == b.x && a.y == b.y; }
+};
+
+// Where the marks of a generated level go.
+struct ProgressPlacement {
+    ProgressCell start;
+    ProgressCell goal;
+    std::vector<ProgressCell> items;  // per ProgressGraph::items entry
+    std::vector<ProgressCell>
+        locks;  // per GeneratedProgression::gates entry: a cell of the gate's edge (see edgeCells)
+};
+
+// Chooses a cell for the start, the goal and each item inside its room, and the cell of each gate on its edge. Rooms: Floor cells of
+// the layout inside the room's rectangle that are not next to a corridor or door cell (the doorways), and only when the room has
+// none left, any free Floor cell; lock cells: the Door cells of the edge, else its corridor cells. All distinct. Deterministic: fa::Rng
+// seeded from `generated.attemptSeed`, integer decisions, so the same level always gets the same cells. An Error only when a room
+// has no free floor cell for what it must hold.
+Result<ProgressPlacement> place_progress_marks(const GeneratedProgression& generated);
 
 }  // namespace fa::levelgen

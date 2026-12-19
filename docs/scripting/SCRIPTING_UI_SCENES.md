@@ -186,6 +186,7 @@ job.promise.then((r) => { if (scene.generation === gen) console.log("ready", r.p
 - A generation belongs to the scene that started it: a scene load (a reload too) ends it with an error, places nothing
   and frees its memory. A script that awaits `promise` checks `scene.generation` before it uses the result.
 - **Classic methods** (`method: "rooms" | "caves" | "walk" | "maze"`, no `sample`): the handle gets `rooms`, `doors`, `links`, `deadEnds`, `preview`; see docs/AI_GUIDE.md section 9.8, "Classic methods".
+- **Keys, locks and abilities:** `fa.call("level.generate_progression", { seed, keys, abilities })` is synchronous (no handle) and returns the level, its marks and the proof; see docs/ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md.
 
 ### Background loading: `scene.load(path, props, { async: true })`, `scene.preload(path)`, `assets.preload(paths)`
 `scene.load` reads the scene and everything it uses before the frame goes on, so a big level freezes the game for a

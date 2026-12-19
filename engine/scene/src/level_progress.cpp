@@ -1399,4 +1399,262 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
     return Error{msg, hint};
 }
 
+// ==================================================================================================== progress marks
+
+ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities) {
+    ProgressMarks m;
+    for (int k = 1; k <= kMaxProgressionGates; ++k) {
+        m.keys[k] = 100 + k;
+        m.locks[k] = 200 + k;
+    }
+    for (std::size_t i = 0; i < abilities.size(); ++i) {
+        m.abilityItems[abilities[i].name] = 300 + int(i);
+        m.abilityGates[abilities[i].name] = 400 + int(i);
+    }
+    return m;
+}
+
+namespace {
+
+Error bad_marks(const std::string& pointer, const std::string& what, const std::string& hint) {
+    return Error{"progress marks " + pointer + ": " + what, hint};
+}
+
+// A logic value: a whole number 1..65535.
+Result<int> mark_value(const Json& v, const std::string& pointer) {
+    const std::string hint = "Use a whole number from 1 to " + str(kMaxMarkValue) +
+                             " (the Tilemap's logic layer holds integers 0 to 65535; 0 means no mark).";
+    if (!v.is_number_integer())
+        return bad_marks(pointer, "must be a whole number, got " + describe_json_value(v), hint);
+    long long n = v.get<long long>();
+    if (n < 1 || n > kMaxMarkValue)
+        return bad_marks(pointer, std::to_string(n) + " is not in 1 to " + str(kMaxMarkValue), hint);
+    return int(n);
+}
+
+}  // namespace
+
+Result<ProgressMarks> parse_progress_marks(const Json& marks, std::span<const ProgressAbility> abilities,
+                                           const std::string& pointer) {
+    ProgressMarks out = default_progress_marks(abilities);
+    // which roles the caller set (their pointers, for the duplicate message)
+    std::map<std::string, std::string> explicitAt;  // role label -> pointer
+    std::vector<std::string> names;
+    for (const ProgressAbility& a : abilities) names.push_back(a.name);
+    if (!marks.is_null()) {
+        if (!marks.is_object())
+            return bad_marks(
+                pointer, "must be an object, got " + describe_json_value(marks),
+                "Example: {\"start\": 1, \"goal\": 2, \"keys\": {\"1\": 101}, \"locks\": {\"1\": 201}}. Leave it out "
+                "for the defaults (start 1, goal 2, key k 100 + k, its door 200 + k, ability i 300 + i, its gate 400 + "
+                "i).");
+        const std::vector<std::string> known{"start", "goal", "keys", "locks", "abilityItems", "abilityGates"};
+        for (auto it = marks.begin(); it != marks.end(); ++it) {
+            const std::string key = it.key();
+            const std::string at = pointer + "/" + key;
+            if (std::find(known.begin(), known.end(), key) == known.end())
+                return bad_marks(at, "unknown field '" + key + "'. " + did_you_mean(key, known),
+                                 "The fields are start, goal, keys, locks, abilityItems and abilityGates.");
+            if (key == "start" || key == "goal") {
+                auto v = mark_value(it.value(), at);
+                if (!v.ok()) return v.error();
+                (key == "start" ? out.start : out.goal) = *v;
+                explicitAt[key] = at;
+                continue;
+            }
+            if (!it.value().is_object())
+                return bad_marks(at, "must be an object, got " + describe_json_value(it.value()),
+                                 key == "keys" || key == "locks"
+                                     ? "Map a key id to its value: {\"1\": 101, \"2\": 102}."
+                                     : "Map an ability name to its value: {\"dash\": 301}.");
+            for (auto e = it.value().begin(); e != it.value().end(); ++e) {
+                const std::string at2 = at + "/" + e.key();
+                auto v = mark_value(e.value(), at2);
+                if (!v.ok()) return v.error();
+                if (key == "keys" || key == "locks") {
+                    int id = 0;
+                    const std::string& t = e.key();
+                    bool digits = !t.empty() && t.size() <= 4 &&
+                                  std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; });
+                    if (digits) id = std::stoi(t);
+                    if (!digits || id < 1 || id > kMaxProgressionGates)
+                        return bad_marks(at2, "'" + t + "' is not a key id from 1 to " + str(kMaxProgressionGates),
+                                         "Key ids are the numbers 1.. of the keys the generator makes.");
+                    (key == "keys" ? out.keys : out.locks)[id] = *v;
+                    explicitAt[(key == "keys" ? "key " : "lock of key ") + t] = at2;
+                } else {
+                    if (std::find(names.begin(), names.end(), e.key()) == names.end())
+                        return bad_marks(at2, "unknown ability '" + e.key() + "'. " + did_you_mean(e.key(), names),
+                                         names.empty() ? "The level has no abilities: give them in `abilities` first."
+                                                       : "Use the names given in `abilities`.");
+                    (key == "abilityItems" ? out.abilityItems : out.abilityGates)[e.key()] = *v;
+                    explicitAt[std::string(key == "abilityItems" ? "ability '" : "gate of ability '") + e.key() + "'"] =
+                        at2;
+                }
+            }
+        }
+    }
+    // no two roles share a value
+    struct Entry {
+        int value;
+        std::string label;
+    };
+    std::vector<Entry> all;
+    all.push_back({out.start, "start"});
+    all.push_back({out.goal, "goal"});
+    for (auto& [k, v] : out.keys) all.push_back({v, "key " + str(k)});
+    for (auto& [k, v] : out.locks) all.push_back({v, "lock of key " + str(k)});
+    for (auto& [n, v] : out.abilityItems) all.push_back({v, "ability '" + n + "'"});
+    for (auto& [n, v] : out.abilityGates) all.push_back({v, "gate of ability '" + n + "'"});
+    std::map<int, std::size_t> seen;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        auto [it, fresh] = seen.emplace(all[i].value, i);
+        if (fresh) continue;
+        const Entry& a = all[it->second];
+        const Entry& b = all[i];
+        auto ex = explicitAt.find(b.label);
+        const bool bSet = ex != explicitAt.end();
+        auto ea = explicitAt.find(a.label);
+        const std::string where = bSet ? ex->second : (ea != explicitAt.end() ? ea->second : pointer);
+        const Entry& mine = bSet ? b : a;
+        const Entry& other = bSet ? a : b;
+        return bad_marks(
+            where, "the value " + str(mine.value) + " of " + mine.label + " is also the value of " + other.label,
+            "Every role needs its own value, or a cell would mean two things. Change one of them, or set both "
+            "(the defaults are start 1, goal 2, key k 100 + k, its door 200 + k, ability i 300 + i, its gate 400 + "
+            "i).");
+    }
+    return out;
+}
+
+Json progress_marks_to_json(const ProgressMarks& m) {
+    Json keys = Json::object(), locks = Json::object(), items = Json::object(), gates = Json::object();
+    for (auto& [k, v] : m.keys) keys[str(k)] = v;
+    for (auto& [k, v] : m.locks) locks[str(k)] = v;
+    for (auto& [n, v] : m.abilityItems) items[n] = v;
+    for (auto& [n, v] : m.abilityGates) gates[n] = v;
+    return Json::object({{"start", m.start},
+                         {"goal", m.goal},
+                         {"keys", keys},
+                         {"locks", locks},
+                         {"abilityItems", items},
+                         {"abilityGates", gates}});
+}
+
+std::optional<ProgressMarkRole> progress_mark_role(const ProgressMarks& m, int value) {
+    ProgressMarkRole r;
+    if (value < 1) return std::nullopt;
+    if (value == m.start) {
+        r.kind = ProgressMarkRole::Kind::Start;
+        return r;
+    }
+    if (value == m.goal) {
+        r.kind = ProgressMarkRole::Kind::Goal;
+        return r;
+    }
+    for (auto& [k, v] : m.keys)
+        if (v == value) {
+            r.kind = ProgressMarkRole::Kind::KeyItem;
+            r.key = k;
+            return r;
+        }
+    for (auto& [k, v] : m.locks)
+        if (v == value) {
+            r.kind = ProgressMarkRole::Kind::KeyLock;
+            r.key = k;
+            return r;
+        }
+    for (auto& [n, v] : m.abilityItems)
+        if (v == value) {
+            r.kind = ProgressMarkRole::Kind::AbilityItem;
+            r.ability = n;
+            return r;
+        }
+    for (auto& [n, v] : m.abilityGates)
+        if (v == value) {
+            r.kind = ProgressMarkRole::Kind::AbilityGate;
+            r.ability = n;
+            return r;
+        }
+    return std::nullopt;
+}
+
+// ==================================================================================================== the cells of the marks
+
+Result<ProgressPlacement> place_progress_marks(const GeneratedProgression& g) {
+    const LevelLayout& L = g.layout;
+    if (L.cells.size() != std::size_t(L.width) * std::size_t(L.height))
+        return Error{"place progress marks: the layout has " + std::to_string(L.cells.size()) +
+                         " cells, not width * height",
+                     "Pass the result of generate_progression."};
+    auto at = [&](int x, int y) { return L.cells[std::size_t(y) * std::size_t(L.width) + std::size_t(x)]; };
+    // a Floor cell with a Corridor or Door cell next to it is a doorway of its room
+    auto doorway = [&](int x, int y) {
+        static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; ++d) {
+            int nx = x + dx[d], ny = y + dy[d];
+            if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height) continue;
+            LevelCell c = at(nx, ny);
+            if (c == LevelCell::Corridor || c == LevelCell::Door) return true;
+        }
+        return false;
+    };
+    Rng rng(wfc::derive_attempt_seed(g.attemptSeed, 0x6D4B));
+    std::set<std::pair<int, int>> used;
+    auto pick_in_room = [&](int room, const std::string& what) -> Result<ProgressCell> {
+        if (room < 0 || room >= int(L.rooms.size()))
+            return Error{"place progress marks: " + what + " is in room " + str(room) +
+                             ", which is not a room of the layout",
+                         "Pass the result of generate_progression."};
+        const LevelRoom& r = L.rooms[std::size_t(room)];
+        std::vector<ProgressCell> inner, any;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x) {
+                if (at(x, y) != LevelCell::Floor || used.count({x, y})) continue;
+                (doorway(x, y) ? any : inner).push_back({x, y});
+            }
+        if (inner.empty()) inner = any;
+        if (inner.empty())
+            return Error{"place progress marks: room " + str(room) + " (" + str(r.w) + " x " + str(r.h) +
+                             " cells) has no free floor cell for " + what,
+                         "Use bigger rooms (layout.minRoomSize) or fewer keys and abilities."};
+        ProgressCell c = inner[std::size_t(rng.range_int(0, int(inner.size()) - 1))];
+        used.insert({c.x, c.y});
+        return c;
+    };
+    ProgressPlacement out;
+    {
+        auto c = pick_in_room(g.graph.start, "the start");
+        if (!c.ok()) return c.error();
+        out.start = *c;
+        c = pick_in_room(g.graph.goal, "the goal");
+        if (!c.ok()) return c.error();
+        out.goal = *c;
+    }
+    for (std::size_t i = 0; i < g.graph.items.size(); ++i) {
+        auto c = pick_in_room(g.graph.items[i].room, "item " + str(int(i)) + " (" + item_name(g.graph.items[i]) + ")");
+        if (!c.ok()) return c.error();
+        out.items.push_back(*c);
+    }
+    for (const ProgressGate& gate : g.gates) {
+        if (gate.edge < 0 || std::size_t(gate.edge) >= g.edgeCells.size() ||
+            g.edgeCells[std::size_t(gate.edge)].empty())
+            return Error{"place progress marks: gate edge " + str(gate.edge) + " has no cells",
+                         "Pass the result of generate_progression."};
+        std::vector<int> doors, corridor;
+        for (int c : g.edgeCells[std::size_t(gate.edge)]) {
+            if (used.count({c % L.width, c / L.width})) continue;
+            (L.cells[std::size_t(c)] == LevelCell::Door ? doors : corridor).push_back(c);
+        }
+        const std::vector<int>& from = doors.empty() ? corridor : doors;
+        if (from.empty())
+            return Error{"place progress marks: gate edge " + str(gate.edge) + " has no free cell",
+                         "Pass the result of generate_progression."};
+        int c = from[std::size_t(rng.range_int(0, int(from.size()) - 1))];
+        used.insert({c % L.width, c / L.width});
+        out.locks.push_back({c % L.width, c / L.width});
+    }
+    return out;
+}
+
 }  // namespace fa::levelgen

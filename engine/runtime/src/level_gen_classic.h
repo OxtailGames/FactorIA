@@ -34,6 +34,11 @@ struct ClassicCommon {
     std::uint64_t heldBytes = 0;  // memory the other running generations hold
 };
 
+// The glyphs of the four kinds of cell (LevelCell order: wall, floor, corridor, door) from `a["legend"]`, with the errors of a classic
+// method ('/legend/wall' is missing, a glyph that is not defined...): `sample` gets the glyphs (symbol i = sample.glyphs.glyphs[i]) and
+// symbolOf[kind] the symbol of each kind. Used by level.generate_progression too. Throws CommandError("invalid_argument").
+void classic_glyphs(Engine::Impl& I, const Json& a, SampleData& sample, int symbolOf[4]);
+
 class ClassicRun {
 public:
     ClassicRun(const ClassicRun&) = delete;

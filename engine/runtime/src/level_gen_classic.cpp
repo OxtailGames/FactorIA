@@ -330,6 +330,10 @@ void build_glyphs(Engine::Impl& I, const Json& a, SampleData& sample, int symbol
 
 }  // namespace
 
+void classic_glyphs(Engine::Impl& I, const Json& a, SampleData& sample, int symbolOf[4]) {
+    build_glyphs(I, a, sample, symbolOf);
+}
+
 std::string method_arg(const Json& a) {
     const std::string hint = "\"wfc\" (the default) learns a sample; \"rooms\", \"caves\", \"walk\" and \"maze\" are "
                              "the classic generators.";

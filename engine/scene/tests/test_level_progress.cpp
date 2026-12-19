@@ -744,3 +744,135 @@ TEST_CASE("level_progress: generate_progression teaches when the options cannot 
     o.width = 3;
     CHECK_FALSE(generate_progression(o, 1).ok());
 }
+
+// ==================================================================================================== progress marks
+
+TEST_CASE("level_progress: the default marks do not collide and name every role") {
+    std::vector<ProgressAbility> abilities{ability("doubleJump", 1, 0, false), ability("bombs", 0, 0, true)};
+    ProgressMarks m = default_progress_marks(abilities);
+    CHECK(m.start == 1);
+    CHECK(m.goal == 2);
+    CHECK(m.keys.at(1) == 101);
+    CHECK(m.locks.at(1) == 201);
+    CHECK(m.keys.at(kMaxProgressionGates) == 100 + kMaxProgressionGates);
+    CHECK(m.abilityItems.at("doubleJump") == 300);
+    CHECK(m.abilityGates.at("bombs") == 401);
+    std::set<int> values{m.start, m.goal};
+    std::size_t count = 2;
+    for (auto& [k, v] : m.keys) values.insert(v), ++count;
+    for (auto& [k, v] : m.locks) values.insert(v), ++count;
+    for (auto& [k, v] : m.abilityItems) values.insert(v), ++count;
+    for (auto& [k, v] : m.abilityGates) values.insert(v), ++count;
+    CHECK(values.size() == count);
+    // parsing nothing gives the same
+    auto p = parse_progress_marks(Json(), abilities);
+    REQUIRE(p.ok());
+    CHECK(progress_marks_to_json(*p) == progress_marks_to_json(m));
+}
+
+TEST_CASE("level_progress: parse_progress_marks overrides one role and finds each role of a value") {
+    std::vector<ProgressAbility> abilities{ability("dash", 0, 80, false)};
+    auto p = parse_progress_marks(Json::parse(R"({"start":10,"keys":{"2":502},"abilityGates":{"dash":900}})"),
+                                  abilities, "/marks");
+    REQUIRE_MESSAGE(p.ok(), (p.ok() ? "" : p.error().to_string()));
+    CHECK(p->start == 10);
+    CHECK(p->keys.at(2) == 502);
+    CHECK(p->keys.at(1) == 101);
+    auto role = progress_mark_role(*p, 502);
+    REQUIRE(role.has_value());
+    CHECK(role->kind == ProgressMarkRole::Kind::KeyItem);
+    CHECK(role->key == 2);
+    role = progress_mark_role(*p, 900);
+    REQUIRE(role.has_value());
+    CHECK(role->kind == ProgressMarkRole::Kind::AbilityGate);
+    CHECK(role->ability == "dash");
+    role = progress_mark_role(*p, 2);
+    REQUIRE(role.has_value());
+    CHECK(role->kind == ProgressMarkRole::Kind::Goal);
+    CHECK_FALSE(progress_mark_role(*p, 0).has_value());
+    CHECK_FALSE(progress_mark_role(*p, 7).has_value());
+    // the JSON form reads back as itself
+    auto again = parse_progress_marks(progress_marks_to_json(*p), abilities);
+    REQUIRE(again.ok());
+    CHECK(progress_marks_to_json(*again) == progress_marks_to_json(*p));
+}
+
+TEST_CASE("level_progress: parse_progress_marks teaches, with the JSON pointer of the field") {
+    std::vector<ProgressAbility> abilities{ability("doubleJump", 1, 0, false)};
+    auto fails = [&](const char* json, const char* pointer, const char* word) {
+        auto r = parse_progress_marks(Json::parse(json), abilities, "/marks");
+        INFO(json);
+        REQUIRE_FALSE(r.ok());
+        CHECK_MESSAGE(r.error().message.find(pointer) != std::string::npos, r.error().message);
+        CHECK_MESSAGE(r.error().message.find(word) != std::string::npos, r.error().message);
+        CHECK_FALSE(r.error().hint.empty());
+    };
+    fails(R"({"start":0})", "/marks/start", "1 to 65535");
+    fails(R"({"goal":65536})", "/marks/goal", "65536");
+    fails(R"({"start":"a"})", "/marks/start", "whole number");
+    fails(R"({"keys":{"1":2}})", "/marks/keys/1", "goal");  // the goal's default value
+    fails(R"({"start":101})", "/marks/start", "key 1");
+    fails(R"({"keys":{"1":7},"locks":{"1":7}})", "/marks/locks/1", "key 1");
+    fails(R"({"keys":{"33":7}})", "/marks/keys/33", "key id");
+    fails(R"({"keys":{"x":7}})", "/marks/keys/x", "key id");
+    fails(R"({"abilityItems":{"doublejump":7}})", "/marks/abilityItems/doublejump", "doubleJump");  // did you mean
+    fails(R"({"strt":7})", "/marks/strt", "start");
+    fails(R"({"keys":5})", "/marks/keys", "object");
+    auto notObject = parse_progress_marks(Json::parse("5"), abilities, "/marks");
+    REQUIRE_FALSE(notObject.ok());
+    CHECK(notObject.error().message.find("/marks") != std::string::npos);
+}
+
+TEST_CASE(
+    "level_progress: place_progress_marks puts every mark on a floor or door cell of its room or edge, all distinct") {
+    for (int setIndex = 0; setIndex < 2; ++setIndex) {
+        ProgressionOptions o = standard_options();
+        if (setIndex == 1) {
+            o.keys = 1;
+            o.abilities = {ability("doubleJump", 1, 0, false), ability("bombs", 0, 0, true)};
+            o.layout.doors = true;
+        }
+        for (std::uint64_t seed : {1ull, 2ull, 3ull, 9ull}) {
+            INFO("set " << setIndex << " seed " << seed);
+            auto gp = generate_progression(o, seed);
+            REQUIRE_MESSAGE(gp.ok(), (gp.ok() ? "" : gp.error().to_string()));
+            auto pl = place_progress_marks(*gp);
+            REQUIRE_MESSAGE(pl.ok(), (pl.ok() ? "" : pl.error().to_string()));
+            const LevelLayout& L = gp->layout;
+            CHECK(pl->items.size() == gp->graph.items.size());
+            CHECK(pl->locks.size() == gp->gates.size());
+            std::set<std::pair<int, int>> seen;
+            auto in_room = [&](ProgressCell c, int room) {
+                const LevelRoom& r = L.rooms[std::size_t(room)];
+                return c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h;
+            };
+            auto note = [&](ProgressCell c) { CHECK(seen.insert({c.x, c.y}).second); };
+            CHECK(in_room(pl->start, gp->graph.start));
+            CHECK(L.at(pl->start.x, pl->start.y) == LevelCell::Floor);
+            note(pl->start);
+            CHECK(in_room(pl->goal, gp->graph.goal));
+            CHECK(L.at(pl->goal.x, pl->goal.y) == LevelCell::Floor);
+            note(pl->goal);
+            for (std::size_t i = 0; i < pl->items.size(); ++i) {
+                CHECK(in_room(pl->items[i], gp->graph.items[i].room));
+                CHECK(L.at(pl->items[i].x, pl->items[i].y) == LevelCell::Floor);
+                note(pl->items[i]);
+            }
+            for (std::size_t i = 0; i < pl->locks.size(); ++i) {
+                const ProgressCell c = pl->locks[i];
+                const auto& cells = gp->edgeCells[std::size_t(gp->gates[i].edge)];
+                CHECK(std::find(cells.begin(), cells.end(), c.y * L.width + c.x) != cells.end());
+                CHECK(is_walkable(L.at(c.x, c.y)));
+                CHECK(L.at(c.x, c.y) != LevelCell::Floor);
+                note(c);
+            }
+            // the same level gets the same cells
+            auto again = place_progress_marks(*gp);
+            REQUIRE(again.ok());
+            CHECK(again->start == pl->start);
+            CHECK(again->goal == pl->goal);
+            CHECK(again->items == pl->items);
+            CHECK(again->locks == pl->locks);
+        }
+    }
+}
