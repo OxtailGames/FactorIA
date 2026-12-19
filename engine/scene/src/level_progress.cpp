@@ -1436,7 +1436,8 @@ Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rn
         if (!out.report.problems.empty())
             out.firstRejection = out.report.problems.front().message;
         else if (!out.report.exhaustive)
-            out.firstRejection = "the proof hit maxStates (" + std::to_string(o.prove.maxStates) + ") before it could tell";
+            out.firstRejection =
+                "the proof hit maxStates (" + std::to_string(o.prove.maxStates) + ") before it could tell";
         ProgressReport kept = std::move(out.report);
         auto r = fail(GateOutcome::Rejected);
         r.value().report = std::move(kept);
