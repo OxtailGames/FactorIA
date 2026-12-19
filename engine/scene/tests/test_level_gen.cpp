@@ -1,6 +1,7 @@
 // Classic level generators (fa/scene/level_gen.h): determinism, the guarantees of every method, the options' errors and stepping.
 #include <doctest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <set>
 #include <string>
