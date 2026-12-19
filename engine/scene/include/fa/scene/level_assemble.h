@@ -143,7 +143,7 @@ struct AssembledLevel {
     std::vector<AssembledPiece> pieces;  // piece 0 is the start
     std::vector<AssembledConnection> connections;
     std::vector<OpenConnector> open;  // connectors that join nothing
-    // The pieces as rooms (tag = kind name, x, y, w, h = the box in whole cells, junction = passage) and the connections as edges.
+    // The pieces as rooms (tag = kind name, x, y, w, h = the box in whole cells, junction = passage or cap: a dead end holds no key, ability or goal) and the connections as edges.
     // Present when the level is finished (partial(): empty). start = 0; goal = the farthest goal-capable piece.
     ProgressGraph graph;
     std::vector<ProgressGate> gates;  // keys + abilities > 0: the gates, in order along the main path

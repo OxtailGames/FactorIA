@@ -364,8 +364,9 @@ using GateAccept = std::function<bool(const ProgressGraph&, const std::vector<Pr
 // abilities, puts each item in a room the player reaches before the lock it opens, then proves the result and checks that every
 // gate needs its own item (unneeded_items). `graph` needs a start, a goal and edges (items are added; ProgressRoom::junction rooms
 // never hold an item). `rng` makes every decision (integer ones), so the same (graph, options, rng state) gives the same gates.
-// On Placed the graph carries the locks, needs and items; on any other outcome it is exactly as given. An Error only for a bad
-// input (options or graph), never for an outcome that another seed may fix. generate_progression() uses this function.
+// On Placed the graph carries the locks, needs and items; on any other outcome, and on an Error, it is exactly as given.
+// An Error only for a bad input (options or graph, or a proof that refuses the graph), never for an outcome that another seed
+// may fix. generate_progression() uses this function.
 Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& options, Rng& rng,
                                   const GateAccept& accept = {});
 // ---- progress marks ----

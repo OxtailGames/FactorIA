@@ -1,6 +1,6 @@
 # AI guide: tilemap levels
 
-Part of [AI guide](../AI_GUIDE.md): recipe 9.8, tilemap levels, objects and tile collision. Generating levels (`tilemap.generate`) is on [generating tile levels](AI_GUIDE_TILEMAPS_GENERATE.md).
+Part of [AI guide](../AI_GUIDE.md): recipe 9.8, tilemap levels, objects and tile collision. Generating levels (`tilemap.generate`) is on [generating tile levels](AI_GUIDE_TILEMAPS_GENERATE.md). A level built from your own room and corridor prefabs (not tiles) is on [levels from your own pieces](AI_GUIDE_LEVELS_FROM_PIECES.md).
 
 ### 9.8 Tilemap levels, objects and tile collision
 

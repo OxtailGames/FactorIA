@@ -1219,7 +1219,10 @@ Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rn
     if (accept && !accept(graph, gateList)) return fail(GateOutcome::Declined);
 
     auto report = prove_progression(graph, o.movement, o.abilities, o.prove);
-    if (!report.ok()) return report.error();
+    if (!report.ok()) {
+        graph = original;  // an Error leaves the graph as given too
+        return report.error();
+    }
     out.report = std::move(report.value());
     if (!out.report.solvable || !out.report.traps.empty() || !out.report.exhaustive) {
         if (!out.report.problems.empty()) out.firstRejection = out.report.problems.front().message;
@@ -1232,7 +1235,10 @@ Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rn
     // earlier gate's need, would open that gate without its own item.
     {
         auto spare = unneeded_items(graph, o.movement, o.abilities, o.prove);
-        if (!spare.ok()) return spare.error();
+        if (!spare.ok()) {
+            graph = original;
+            return spare.error();
+        }
         if (!spare->empty()) {
             ProgressReport kept = std::move(out.report);
             auto r = fail(GateOutcome::Bypassed);
