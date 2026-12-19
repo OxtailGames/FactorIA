@@ -441,6 +441,32 @@ TEST_CASE("command: the compiled schema gives call() defaults, _meta handling an
     CHECK(reg.call("test.meta", Json::parse(R"({"_meta":{"a":1}})")).result["_meta"]["a"] == 1);
 }
 
+TEST_CASE("command: the schema is compiled on the first call, also when several threads make it at once") {
+    CommandRegistry reg;
+    for (int c = 0; c < 4; ++c) {
+        CommandInfo info;
+        info.name = "test.lazy" + std::to_string(c);
+        info.summary = "Takes a default and a bounded integer.";
+        info.category = "test";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "count":{"type":"integer","default":3},"n":{"type":"integer","maximum":10}}})");
+        reg.add(info, [](const Json& args) { return args; });
+    }
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t)
+        threads.emplace_back([&] {
+            for (int c = 0; c < 4; ++c) {
+                const std::string name = "test.lazy" + std::to_string(c);
+                auto ok = reg.call(name, Json::parse(R"({"n":5})"));
+                if (!ok.ok || ok.result["count"] != 3) ++failures;
+                if (reg.call(name, Json::parse(R"({"n":50})")).ok) ++failures;
+            }
+        });
+    for (std::thread& t : threads) t.join();
+    CHECK(failures.load() == 0);
+}
+
 TEST_CASE("close_object_schemas: properties get closed, $defs too, objects without properties are left alone") {
     Json s = close_object_schemas(Json::parse(R"({"type":"object","properties":{
         "a":{"oneOf":[{"type":"object","properties":{"x":{"type":"number"}}},{"type":"string"}]},
