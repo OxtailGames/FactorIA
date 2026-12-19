@@ -307,6 +307,11 @@ TEST_CASE("level.generate_progression: marks and errors name the field with its 
     auto tiny = s.call(args(R"({"width":12,"height":12,"rooms":{"min":12,"max":14},"maxAttempts":3})"));
     REQUIRE_FALSE(tiny.ok);
     CHECK(tiny.result.is_null());
+    // a proof that runs out of states did not show the level unsolvable: the error says so and names maxStates
+    auto capped = s.call(args(R"({"maxStates":1,"maxAttempts":2})"));
+    REQUIRE_FALSE(capped.ok);
+    CHECK_MESSAGE(contains(error_text(capped), "maxStates"), error_text(capped));
+    CHECK_MESSAGE(!contains(error_text(capped), "were not solvable"), error_text(capped));
 }
 
 TEST_CASE("level.generate_progression: the documented example runs as written") {

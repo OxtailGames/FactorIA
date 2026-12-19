@@ -1433,7 +1433,10 @@ Result<GatePlacement> place_gates(ProgressGraph& graph, const GateOptions& o, Rn
     }
     out.report = std::move(report.value());
     if (!out.report.solvable || !out.report.traps.empty() || !out.report.exhaustive) {
-        if (!out.report.problems.empty()) out.firstRejection = out.report.problems.front().message;
+        if (!out.report.problems.empty())
+            out.firstRejection = out.report.problems.front().message;
+        else if (!out.report.exhaustive)
+            out.firstRejection = "the proof hit maxStates (" + str(o.prove.maxStates) + ") before it could tell";
         ProgressReport kept = std::move(out.report);
         auto r = fail(GateOutcome::Rejected);
         r.value().report = std::move(kept);
@@ -1628,9 +1631,12 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
                str(st.bestDoors);
         hint = "Use fewer keys or abilities, more rooms, or loops = 0 in the layout (loops give routes around a door).";
     } else {
-        msg += ": the levels were not solvable and trap free" +
-               (st.firstRejection.empty() ? std::string() : " (first reason: " + st.firstRejection + ")");
-        hint = "Raise maxAttempts, use fewer gates or check the movement numbers.";
+        const bool capped = st.firstRejection.find("maxStates") != std::string::npos;
+        msg += capped ? ": no level was proved solvable and trap free" : ": the levels were not solvable and trap free";
+        msg += st.firstRejection.empty() ? std::string() : " (first reason: " + st.firstRejection + ")";
+        hint = capped ? "Raise maxStates (the proof ran out of states before it could tell), use fewer gates or a "
+                        "smaller level."
+                      : "Raise maxAttempts, use fewer gates or check the movement numbers.";
     }
     return Error{msg, hint};
 }
