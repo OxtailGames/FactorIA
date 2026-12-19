@@ -54,6 +54,7 @@ void register_authoring_commands(Engine& engine) {
     // levels
     register_ascii_level_commands(engine, impl);
     register_map_import_commands(engine, impl);
+    register_level_progress_commands(engine, impl);  // level.check_progression
 }
 
 }  // namespace

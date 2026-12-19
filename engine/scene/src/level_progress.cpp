@@ -1401,9 +1401,9 @@ Result<GeneratedProgression> generate_progression(const ProgressionOptions& o, s
 
 // ==================================================================================================== progress marks
 
-ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities) {
+ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities, int keyCount) {
     ProgressMarks m;
-    for (int k = 1; k <= kMaxProgressionGates; ++k) {
+    for (int k = 1; k <= std::min(keyCount, kMaxProgressionGates); ++k) {
         m.keys[k] = 100 + k;
         m.locks[k] = 200 + k;
     }
@@ -1435,8 +1435,8 @@ Result<int> mark_value(const Json& v, const std::string& pointer) {
 }  // namespace
 
 Result<ProgressMarks> parse_progress_marks(const Json& marks, std::span<const ProgressAbility> abilities,
-                                           const std::string& pointer) {
-    ProgressMarks out = default_progress_marks(abilities);
+                                           const std::string& pointer, int keyCount) {
+    ProgressMarks out = default_progress_marks(abilities, keyCount);
     // which roles the caller set (their pointers, for the duplicate message)
     std::map<std::string, std::string> explicitAt;  // role label -> pointer
     std::vector<std::string> names;
@@ -1636,23 +1636,98 @@ Result<ProgressPlacement> place_progress_marks(const GeneratedProgression& g) {
         if (!c.ok()) return c.error();
         out.items.push_back(*c);
     }
+    // A lock must close its passage in the cells: with its cells blocked (and those of the locks before it) the cells around it
+    // fall into two or more separate areas. One cell does it in a corridor one cell wide; two corridors side by side (they are one
+    // edge of the graph) need a run of cells across both, and the whole edge is the last resort.
+    const std::size_t cellCount = L.cells.size();
+    std::vector<std::uint8_t> lockCell(cellCount, 0);
+    std::vector<std::uint32_t> visited(cellCount, 0);
+    std::uint32_t stamp = 0;
+    const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+    auto open_cell = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < L.width && y < L.height && at(x, y) != LevelCell::Wall &&
+               !lockCell[std::size_t(y) * std::size_t(L.width) + std::size_t(x)];
+    };
+    auto closes = [&](const std::vector<int>& set) {
+        for (int c : set) lockCell[std::size_t(c)] = 1;
+        std::vector<int> around;
+        for (int c : set)
+            for (int d = 0; d < 4; ++d) {
+                const int nx = c % L.width + dx4[d], ny = c / L.width + dy4[d];
+                if (open_cell(nx, ny)) around.push_back(ny * L.width + nx);
+            }
+        std::sort(around.begin(), around.end());
+        around.erase(std::unique(around.begin(), around.end()), around.end());
+        bool cut = false;
+        if (around.size() >= 2) {
+            ++stamp;
+            std::vector<int> queue{around.front()};
+            visited[std::size_t(around.front())] = stamp;
+            for (std::size_t head = 0; head < queue.size(); ++head)
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = queue[head] % L.width + dx4[d], ny = queue[head] / L.width + dy4[d];
+                    if (!open_cell(nx, ny)) continue;
+                    const std::size_t j = std::size_t(ny) * std::size_t(L.width) + std::size_t(nx);
+                    if (visited[j] == stamp) continue;
+                    visited[j] = stamp;
+                    queue.push_back(int(j));
+                }
+            for (int a : around)
+                if (visited[std::size_t(a)] != stamp) cut = true;
+        }
+        for (int c : set) lockCell[std::size_t(c)] = 0;
+        return cut;
+    };
     for (const ProgressGate& gate : g.gates) {
         if (gate.edge < 0 || std::size_t(gate.edge) >= g.edgeCells.size() ||
             g.edgeCells[std::size_t(gate.edge)].empty())
             return Error{"place progress marks: gate edge " + str(gate.edge) + " has no cells",
                          "Pass the result of generate_progression."};
-        std::vector<int> doors, corridor;
+        std::vector<int> doors, corridor, free;
         for (int c : g.edgeCells[std::size_t(gate.edge)]) {
             if (used.count({c % L.width, c / L.width})) continue;
+            free.push_back(c);
             (L.cells[std::size_t(c)] == LevelCell::Door ? doors : corridor).push_back(c);
         }
         const std::vector<int>& from = doors.empty() ? corridor : doors;
         if (from.empty())
             return Error{"place progress marks: gate edge " + str(gate.edge) + " has no free cell",
                          "Pass the result of generate_progression."};
-        int c = from[std::size_t(rng.range_int(0, int(from.size()) - 1))];
-        used.insert({c % L.width, c / L.width});
-        out.locks.push_back({c % L.width, c / L.width});
+        std::sort(free.begin(), free.end());
+        const int first = rng.range_int(0, int(from.size()) - 1);
+        std::vector<int> chosen;
+        for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
+            const int c = from[(std::size_t(first) + k) % from.size()];
+            if (closes({c})) chosen = {c};
+        }
+        // a run of the edge's cells across the corridor, along a row or a column
+        for (std::size_t k = 0; k < from.size() && chosen.empty(); ++k) {
+            const int c = from[(std::size_t(first) + k) % from.size()];
+            for (int axis = 0; axis < 2 && chosen.empty(); ++axis) {
+                std::vector<int> run{c};
+                for (int dir = 0; dir < 2; ++dir) {
+                    const int sx = axis == 0 ? (dir == 0 ? 1 : -1) : 0, sy = axis == 1 ? (dir == 0 ? 1 : -1) : 0;
+                    int x = c % L.width + sx, y = c / L.width + sy;
+                    while (x >= 0 && y >= 0 && x < L.width && y < L.height &&
+                           std::binary_search(free.begin(), free.end(), y * L.width + x)) {
+                        run.push_back(y * L.width + x);
+                        x += sx;
+                        y += sy;
+                    }
+                }
+                std::sort(run.begin(), run.end());
+                if (run.size() > 1 && closes(run)) chosen = run;
+            }
+        }
+        if (chosen.empty()) chosen = free;
+        for (int c : chosen) {
+            used.insert({c % L.width, c / L.width});
+            lockCell[std::size_t(c)] = 1;
+        }
+        std::vector<ProgressCell> cells;
+        for (int c : chosen) cells.push_back({c % L.width, c / L.width});
+        out.locks.push_back(cells.front());
+        out.lockCells.push_back(std::move(cells));
     }
     return out;
 }

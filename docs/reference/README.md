@@ -773,6 +773,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`crowd.spawn`](commands/scene.md#crowdspawn-modifies-state): Add agents to a Crowd, inside its spawn area or a box you give. _Since 0.70.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
+- [`level.check_progression`](commands/scene.md#levelcheck_progression): Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks. _Not released yet._
 - [`level.generate_progression`](commands/scene.md#levelgenerate_progression-modifies-state): Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks. _Not released yet._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._
 - [`load.status`](commands/scene.md#loadstatus): Show the background loads: progress, items, bytes, errors. _Since 0.19.0._

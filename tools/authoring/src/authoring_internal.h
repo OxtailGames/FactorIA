@@ -46,6 +46,8 @@ void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_comm
 void register_vfx_review_commands(Engine& engine,
                                   Engine::Impl& impl);  // vfx_review_commands.cpp: vfx.check, vfx.budget, vfx.filmstrip
 void register_crowd_budget_commands(Engine& engine, Engine::Impl& impl);  // crowd_budget_commands.cpp: crowd.budget
+void register_level_progress_commands(Engine& engine,
+                                      Engine::Impl& impl);  // level_progress_commands.cpp: level.check_progression
 void register_mesh_commands(
     Engine& engine,
     Engine::Impl& impl);  // mesh_commands.cpp: mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info

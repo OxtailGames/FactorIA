@@ -385,15 +385,17 @@ struct ProgressMarks {
     std::map<std::string, int> abilityGates;  // ability name -> value of the cell of the gate it opens
 };
 
-// The defaults above: keys and locks for ids 1..kMaxProgressionGates, an item and a gate for each ability in order.
-ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities);
+// The defaults above: keys and locks for ids 1..keyCount (at most kMaxProgressionGates: only the ids a level has reserve their
+// values, so a start or goal value that equals the default of a key above `keys` is free), an item and a gate for each ability in order.
+ProgressMarks default_progress_marks(std::span<const ProgressAbility> abilities, int keyCount = kMaxProgressionGates);
 
 // Reads `marks` (null or missing = the defaults): {"start":1,"goal":2,"keys":{"1":101},"locks":{"1":201},"abilityItems":{"dash":301},
 // "abilityGates":{"dash":401}}; each entry replaces its default. An Error whose message starts with the JSON pointer of the field
 // (`pointer` is the pointer of `marks` itself, e.g. "/marks"): an unknown field or ability (with "did you mean"), a value outside
-// 1..65535, a key id outside 1..kMaxProgressionGates, and two roles with the same value.
+// 1..65535, a key id outside 1..kMaxProgressionGates, and two roles with the same value. `keyCount`: how many key ids the level has
+// (default_progress_marks); an entry of `marks.keys` or `marks.locks` for another id up to kMaxProgressionGates is still read.
 Result<ProgressMarks> parse_progress_marks(const Json& marks, std::span<const ProgressAbility> abilities,
-                                           const std::string& pointer = "/marks");
+                                           const std::string& pointer = "/marks", int keyCount = kMaxProgressionGates);
 // The marks as JSON, in the form parse_progress_marks reads.
 Json progress_marks_to_json(const ProgressMarks& marks);
 
@@ -421,12 +423,16 @@ struct ProgressPlacement {
     ProgressCell goal;
     std::vector<ProgressCell> items;  // per ProgressGraph::items entry
     std::vector<ProgressCell>
-        locks;  // per GeneratedProgression::gates entry: a cell of the gate's edge (see edgeCells)
+        locks;  // per GeneratedProgression::gates entry: the first cell of the gate (see lockCells)
+    // per gate: every cell of the gate, all of them marked. One cell when it closes its passage; two corridors side by side (one
+    // edge of the graph) need a run across both, and when no run does, every cell of the edge. With the cells of a gate (and of
+    // the gates before it) blocked, the cells around it fall into separate areas.
+    std::vector<std::vector<ProgressCell>> lockCells;
 };
 
-// Chooses a cell for the start, the goal and each item inside its room, and the cell of each gate on its edge. Rooms: Floor cells of
+// Chooses a cell for the start, the goal and each item inside its room, and the cells of each gate on its edge. Rooms: Floor cells of
 // the layout inside the room's rectangle that are not next to a corridor or door cell (the doorways), and only when the room has
-// none left, any free Floor cell; lock cells: the Door cells of the edge, else its corridor cells. All distinct. Deterministic: fa::Rng
+// none left, any free Floor cell; lock cells: the Door cells of the edge, else its corridor cells, as few as close the passage. All distinct. Deterministic: fa::Rng
 // seeded from `generated.attemptSeed`, integer decisions, so the same level always gets the same cells. An Error only when a room
 // has no free floor cell for what it must hold.
 Result<ProgressPlacement> place_progress_marks(const GeneratedProgression& generated);

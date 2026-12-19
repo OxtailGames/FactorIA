@@ -522,7 +522,7 @@ void register_sight_commands(Engine& engine,
                              Engine::Impl& impl);  // sight_commands.cpp: tilemap.fov, tilemap.line_of_sight (M103.4)
 void register_progression_commands(
     Engine& engine,
-    Engine::Impl& impl);  // progression_commands.cpp: level.generate_progression, level.check_progression (M103.3b)
+    Engine::Impl& impl);  // progression_commands.cpp: level.generate_progression (M103.3b)
 void register_assemble_commands(Engine& engine, Engine::Impl& impl);  // assemble_commands.cpp: level.assemble (M103.5b)
 void register_play_session_commands(Engine& engine,
                                     Engine::Impl& impl);  // play_sessions.cpp: play.sessions, play.report

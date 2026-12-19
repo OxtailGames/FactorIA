@@ -70,9 +70,7 @@ struct Session {
         REQUIRE(r.ok);
         return r.result["value"];
     }
-    Tilemap* tilemap(const char* id) {
-        return engine.world().get<Tilemap>(engine.world().find(id));
-    }
+    Tilemap* tilemap(const char* id) { return engine.world().get<Tilemap>(engine.world().find(id)); }
 };
 
 std::string error_text(const CommandResult& r) {
@@ -126,7 +124,8 @@ TEST_CASE("level.generate_progression: the same seed gives the same level, anoth
     CHECK(a.result["rows"] != c.result["rows"]);
 }
 
-TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the tileset and solidTiles, clears old logic") {
+TEST_CASE(
+    "level.generate_progression: into writes tiles and marks, keeps the tileset and solidTiles, clears old logic") {
     Session s;
     auto r = s.call(args(R"({"seed":3,"keys":1,"into":"level","legend":{"wall":4,"floor":5}})"));
     REQUIRE_MESSAGE(r.ok, error_text(r));
@@ -149,8 +148,10 @@ TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the ti
         ++marked;
         CHECK(tm->logic[i] != 7);  // the old logic is gone
     }
-    // start, goal, one key, one door
-    CHECK(marked == 4);
+    // start, goal, one key and the cells of one door (one cell, or a run across two corridors side by side)
+    int doorCells = 0;
+    for (const Json& l : r.result["locks"]) doorCells += l.contains("cells") ? int(l["cells"].size()) : 1;
+    CHECK(marked == 3 + doorCells);
     const Json& st = r.result["start"]["cell"];
     CHECK(tm->logic[std::size_t(cell_y(st)) * 48 + std::size_t(cell_x(st))] == 1);
     const Json& goal = r.result["goal"]["cell"];
@@ -162,6 +163,9 @@ TEST_CASE("level.generate_progression: into writes tiles and marks, keeps the ti
     for (const Json& l : r.result["locks"]) {
         const Json& c = l["cell"];
         CHECK(tm->logic[std::size_t(cell_y(c)) * 48 + std::size_t(cell_x(c))] == 201);
+        if (l.contains("cells"))
+            for (const Json& other : l["cells"])
+                CHECK(tm->logic[std::size_t(cell_y(other)) * 48 + std::size_t(cell_x(other))] == 201);
     }
     CHECK(rooms.size() >= 8);
     // `rows: true` returns the rows with `into` as well
@@ -194,7 +198,8 @@ TEST_CASE("level.generate_progression: the rows form, with the marks as written 
     CHECK(r.result["legend"].is_object());
 }
 
-TEST_CASE("level.generate_progression: one gate per key, locks on the cells of their edge, items on floor cells of their room") {
+TEST_CASE("level.generate_progression: one gate per key, locks on the cells of their edge, items on floor cells of "
+          "their room") {
     Session s;
     for (int seed : {1, 2, 3, 4}) {
         auto r = s.call(Json::object({{"seed", seed},
@@ -226,6 +231,9 @@ TEST_CASE("level.generate_progression: one gate per key, locks on the cells of t
             for (const Json& c : edge["cells"]) found = found || cell_key(c) == cell_key(l["cell"]);
             CHECK(found);
             CHECK(all.insert(cell_key(l["cell"])).second);
+            if (l.contains("cells"))
+                for (const Json& c : l["cells"])
+                    if (cell_key(c) != cell_key(l["cell"])) CHECK(all.insert(cell_key(c)).second);
         }
         // every item cell is a floor cell inside its room
         const std::string wall = out["rows"][0].get<std::string>().substr(0, 1);
@@ -308,7 +316,21 @@ TEST_CASE("level.generate_progression: the documented example runs as written") 
         found400 += tm->logic[i] == 400;
     }
     CHECK(found300 == 1);
-    CHECK(found400 == 1);
+    CHECK(found400 >= 1);  // one cell, or a run across two corridors side by side
+}
+
+TEST_CASE(
+    "level.generate_progression: a start or goal value that is the default of a key the level does not have is free") {
+    Session s;
+    // keys 1..2 exist: 105 is the default of key 5, which does not
+    auto ok = s.call(args(R"({"seed":2,"keys":2,"marks":{"start":105,"goal":207}})"));
+    REQUIRE_MESSAGE(ok.ok, error_text(ok));
+    CHECK(ok.result["marks"]["start"] == 105);
+    CHECK(ok.result["start"]["value"] == 105);
+    // 102 is the default of key 2, which does exist
+    auto clash = s.call(args(R"({"seed":2,"keys":2,"marks":{"start":102}})"));
+    REQUIRE_FALSE(clash.ok);
+    CHECK(contains(error_text(clash), "/marks"));
 }
 
 TEST_CASE("level.generate_progression (script): fa.call with the game's seed gives the level of the command") {
@@ -318,13 +340,12 @@ TEST_CASE("level.generate_progression (script): fa.call with the game's seed giv
     CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).attemptSeed") ==
           ref.result["attemptSeed"]);
     CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).proof.solvable") == true);
-    CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).rows.join('|')") ==
-          [&] {
-              std::string joined;
-              for (std::size_t i = 0; i < ref.result["rows"].size(); ++i)
-                  joined += (i ? "|" : "") + ref.result["rows"][i].get<std::string>();
-              return joined;
-          }());
+    CHECK(s.eval("fa.call('level.generate_progression', { seed: 21, keys: 2 }).rows.join('|')") == [&] {
+        std::string joined;
+        for (std::size_t i = 0; i < ref.result["rows"].size(); ++i)
+            joined += (i ? "|" : "") + ref.result["rows"][i].get<std::string>();
+        return joined;
+    }());
     // a refused argument throws in the script with the pointer
     CHECK(s.eval("(() => { try { fa.call('level.generate_progression', { rooms: { min: 9, max: 3 } }); return ''; } "
                  "catch (e) { return e.message; } })()")
