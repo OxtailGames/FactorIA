@@ -694,6 +694,42 @@ TEST_CASE("place_gates: keys and abilities on a hand-made graph, same rules as t
     CHECK(bad.error().message.find("/keys") != std::string::npos);
 }
 
+TEST_CASE("place_gates: a proof that hits maxStates is a rejection, never a bypassed gate") {
+    auto chain = [](int n) {
+        ProgressGraph g;
+        for (int i = 0; i < n; ++i) {
+            ProgressRoom r;
+            r.id = i;
+            g.rooms.push_back(r);
+        }
+        for (int i = 0; i + 1 < n; ++i) {
+            ProgressEdge e;
+            e.roomA = i;
+            e.roomB = i + 1;
+            g.edges.push_back(e);
+        }
+        g.start = 0;
+        g.goal = n - 1;
+        return g;
+    };
+    int rejected = 0, placed = 0;
+    for (std::int64_t cap : {1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 100000}) {
+        GateOptions go;
+        go.keys = 2;
+        go.prove.maxStates = cap;
+        ProgressGraph g = chain(8);
+        Rng rng(3);
+        auto r = place_gates(g, go, rng);
+        REQUIRE(r.ok());
+        INFO("maxStates " << cap);
+        CHECK(r->outcome != GateOutcome::Bypassed);  // two keys on a chain: no gate can be passed without its item
+        rejected += r->outcome == GateOutcome::Rejected;
+        placed += r->outcome == GateOutcome::Placed;
+    }
+    CHECK(rejected > 0);
+    CHECK(placed > 0);
+}
+
 TEST_CASE("assemble: keys and abilities on an assembled level are solvable with no unneeded item") {
     const std::vector<PieceKind> kinds = grid_kit();
     int ok = 0;

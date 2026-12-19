@@ -320,6 +320,9 @@ struct GeneratedProgression {
 };
 
 // Same (options, seed): same result on every platform.
+// Cost: an attempt that reaches the proof runs one proof of the whole level, and an accepted attempt then one more per gate
+// (every gate must need its item), so N gates cost N+1 proofs (each bounded by ProveOptions::maxStates), per attempt that gets
+// that far. A failed attempt stops at its first failing step.
 Result<GeneratedProgression> generate_progression(const ProgressionOptions& options, std::uint64_t seed);
 
 // ---- gates on any graph ----

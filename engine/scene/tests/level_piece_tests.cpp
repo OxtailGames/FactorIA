@@ -257,13 +257,35 @@ TEST_CASE("level piece: glTF and procedural meshes are measured, unreadable ones
     bad.add<MeshRenderer>(m1).mesh = "assets/models/nope.glb";
     Entity m2 = make(bad, "ghost", {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, r2);
     bad.add<MeshRenderer>(m2).mesh = "mesh:999";
+    Entity m3 = make(bad, "typo", {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, r2);
+    bad.add<MeshRenderer>(m3).mesh = "cubee";
     std::vector<std::string> bp;
     CHECK(!piece_bounds(bad, r2, &bp).has_value());
-    CHECK(bp.size() == 2);
+    CHECK(bp.size() == 3);
+    CHECK(any_mentions(bp, "'typo'", "cubee"));
     CHECK(any_mentions(bp, "'missing'", "nope.glb"));
     CHECK(any_mentions(bp, "'ghost'", "mesh:999"));
     CHECK(any_mentions(bp, "autoBounds"));
     CHECK(!piece_bounds(bad, r2).has_value());  // no problems list: still fine
+}
+
+TEST_CASE("level piece: a root with a zero scale reports a problem instead of local garbage") {
+    World w;
+    Entity root = make(w, "flat", {5, 0, 0}, {0, 0, 0}, {1, 0, 1});
+    LevelPiece& lp = w.add<LevelPiece>(root);
+    lp.autoBounds = false;
+    lp.boundsMin = {0, 0, 0};
+    lp.boundsMax = {1, 1, 0};
+    Entity door = make(w, "door", {1, 0, 0}, {0, 0, 0}, {1, 1, 1}, root);
+    Connector& c = w.add<Connector>(door);
+    c.type = "gate";
+    std::vector<std::string> problems;
+    CHECK(!piece_bounds_local(w, root, &problems).has_value());
+    CHECK(any_mentions(problems, "'flat'", "non-zero"));
+    std::vector<std::string> cp;
+    CHECK(collect_connectors_local(w, root, &cp).empty());
+    CHECK(any_mentions(cp, "'flat'", "scale"));
+    CHECK(!piece_bounds_local(w, root).has_value());  // no problems list: still fine
 }
 
 TEST_CASE("level piece: a manual box on a rotated root is carried through its matrix") {

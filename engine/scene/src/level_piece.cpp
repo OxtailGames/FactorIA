@@ -174,6 +174,24 @@ std::vector<PieceConnector> gather(const World& world, Entity root, const Mat4& 
     return out;
 }
 
+// The root-space measures divide by the root's matrix: a root whose scale has a zero component has no inverse.
+bool root_invertible(const World& world, Entity root, std::vector<std::string>* problems) {
+    const Mat4 m = world.world_matrix(root);
+    const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const char* names[3] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        const float len = length(m.transform_dir(axes[i]));
+        if (!(len > 1e-6f) || !std::isfinite(len)) {
+            if (problems)
+                problems->push_back(who(world, root) + ": the piece root's scale is zero on " + names[i] +
+                                    " (or not finite), so its local bounds and connectors cannot be measured. Set "
+                                    "Transform.scale to a non-zero value on every axis (for example [1, 1, 1]).");
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 std::optional<PieceBounds> piece_bounds(const World& world, Entity root, std::vector<std::string>* problems) {
@@ -182,6 +200,7 @@ std::optional<PieceBounds> piece_bounds(const World& world, Entity root, std::ve
 
 std::optional<PieceBounds> piece_bounds_local(const World& world, Entity root, std::vector<std::string>* problems) {
     if (!world.alive(root)) return std::nullopt;
+    if (!root_invertible(world, root, problems)) return std::nullopt;
     return measure(world, root, world.world_matrix(root).inverse(), problems);
 }
 
@@ -211,6 +230,7 @@ std::vector<PieceConnector> collect_connectors(const World& world, Entity root, 
 std::vector<PieceConnector> collect_connectors_local(const World& world, Entity root,
                                                      std::vector<std::string>* problems) {
     if (!world.alive(root)) return {};
+    if (!root_invertible(world, root, problems)) return {};
     return gather(world, root, world.world_matrix(root).inverse(), problems);
 }
 

@@ -8875,7 +8875,7 @@ Returns {width, height, seed, attempt (layouts tried, the accepted one included)
 | `legend` | object | no | Which tile each kind of cell becomes, as in the classic methods of tilemap.generate: {wall, floor, corridor?, door?} with a tile number, an entry like {tile, prefab} or the name of another glyph of the legend; corridor and door default to floor. Default {"wall":0,"floor":1}. |
 | `marks` | object | no | The Tilemap `logic` values that mark the start, goal, keys, locks and abilities (with `into`; always listed in the result). {start, goal, keys:{"1":101}, locks:{"1":201}, abilityItems:{"dash":300}, abilityGates:{"dash":400}}, each value 1..65535 and all different; what is left out keeps its default: start 1, goal 2, key k 100+k, its door 200+k, the ability at index i of `abilities` 300+i, its gate 400+i. |
 | `into` | string | no | The id of an entity with a Tilemap: the tiles are written into it (its tileset, tileSize and solidTiles are kept, its size becomes the level's) and the marks into its `logic` layer, which starts empty. Without it the rows come back. |
-| `rows` | boolean | no | Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id, A-Z its door, + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it. |
+| `rows` | boolean | no | Also return `rows` (the level as glyphs, one string per row) and `markRows` (the marks alone: < start, > goal, a-z the key of that id (keys 27..32: 1-6), A-Z its door (27..32: ! @ $ % ^ &), + an ability, = the gate of an ability, . nothing). Default: true without `into`, false with it. |
 
 ## assets
 
