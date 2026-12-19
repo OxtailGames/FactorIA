@@ -744,3 +744,66 @@ TEST_CASE("level_progress: generate_progression teaches when the options cannot 
     o.width = 3;
     CHECK_FALSE(generate_progression(o, 1).ok());
 }
+
+TEST_CASE("level_progress: fixed hashes of generate_progression for two seeds (cross-platform determinism)") {
+    // Computed once with this code; CI checks that every platform builds the same graphs.
+    auto hash_of = [](const GeneratedProgression& gp) {
+        std::uint64_t h = 1469598103934665603ull;
+        auto add = [&](std::int64_t v) {
+            for (int i = 0; i < 8; ++i) {
+                h ^= std::uint64_t(v >> (8 * i)) & 0xffu;
+                h *= 1099511628211ull;
+            }
+        };
+        auto add_text = [&](const std::string& s) {
+            for (unsigned char c : s) {
+                h ^= c;
+                h *= 1099511628211ull;
+            }
+            add(std::int64_t(s.size()));
+        };
+        for (const ProgressRoom& r : gp.graph.rooms) {
+            add(r.x);
+            add(r.y);
+            add(r.w);
+            add(r.h);
+            add(r.junction ? 1 : 0);
+        }
+        for (const ProgressEdge& e : gp.graph.edges) {
+            add(e.roomA);
+            add(e.roomB);
+            add(e.oneWay ? 1 : 0);
+            add(int(e.lock.kind));
+            add(e.lock.key);
+            add_text(e.lock.ability);
+            add(e.needJumpHeight);
+            add(e.needGap);
+        }
+        for (const ProgressItem& it : gp.graph.items) {
+            add(it.room);
+            add(int(it.kind));
+            add(it.key);
+            add_text(it.ability);
+            add(it.consumable ? 1 : 0);
+        }
+        for (const ProgressGate& g : gp.gates) {
+            add(g.edge);
+            add(g.item);
+            add(g.order);
+        }
+        for (int r : gp.mainPath) add(r);
+        for (int r : gp.report.route) add(r);
+        add(gp.graph.start);
+        add(gp.graph.goal);
+        add(std::int64_t(gp.attemptSeed));
+        return h;
+    };
+    ProgressionOptions o = standard_options();
+    o.abilities = {ability("doubleJump", 1, 0, false)};
+    auto a = generate_progression(o, 1);
+    auto b = generate_progression(o, 2);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(hash_of(*a) == 0x756d8f5758825df2ull);
+    CHECK(hash_of(*b) == 0xb725bb7e3f0e5b26ull);
+}

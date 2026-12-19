@@ -772,6 +772,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`crowd.spawn`](commands/scene.md#crowdspawn-modifies-state): Add agents to a Crowd, inside its spawn area or a box you give. _Since 0.70.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
+- [`level.assemble`](commands/scene.md#levelassemble-modifies-state): Build a level from your own room, corridor and junction prefabs that join where their Connectors meet. _Not released yet._
+- [`level.assemble_cancel`](commands/scene.md#levelassemble_cancel-modifies-state): Drop an assembly started with level.assemble_start. _Not released yet._
+- [`level.assemble_start`](commands/scene.md#levelassemble_start-modifies-state): Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step. _Not released yet._
+- [`level.assemble_step`](commands/scene.md#levelassemble_step-modifies-state): Advance an assembly started with level.assemble_start by a bounded amount of work. _Not released yet._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._
 - [`load.status`](commands/scene.md#loadstatus): Show the background loads: progress, items, bytes, errors. _Since 0.19.0._
 - [`postprocess.apply_preset`](commands/scene.md#postprocessapply_preset-modifies-state): Apply a named look (cinematic, retro, noir...) to the PostProcess of an entity. _Since 0.31.0._

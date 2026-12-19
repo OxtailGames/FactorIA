@@ -639,9 +639,9 @@ struct PieceAssembler::Impl {
                            "sizeTolerance and that the facings can be opposite with the allowed rotations (rotations, "
                            "anyAngle).";
                 else if (overlapRejected * 2 > matched)
-                    hint = "Most matching candidates overlapped a piece: lower overlapMargin, lower minPieces, or add "
-                           "pieces "
-                           "that branch (T junctions, rooms with several connectors) and caps to close the ends.";
+                    hint = "Most matching candidates overlapped a piece: raise overlapMargin (pieces may overlap by up "
+                           "to it), lower minPieces, or add pieces that branch (T junctions, rooms with several "
+                           "connectors) and caps to close the ends.";
                 else
                     hint = "Add kinds with more connectors (T pieces, rooms), lower minPieces, allow more rotations or "
                            "connector types (compatibleTypes), or raise maxAttempts.";
@@ -717,15 +717,23 @@ struct PieceAssembler::Impl {
             end_growth();
             return;
         }
+        const int remaining = (grown < target ? target : opt.maxPieces) - grown;
+        bool restricted = need && unmet_total() >= remaining;
+        // A slot no weighted kind fits is blocked for the free growth, but a required kind of weight 0 may still fit it: the
+        // restricted growth (only the kinds the level still needs) looks at every open slot. So does the free growth when
+        // every slot is blocked and a requirement is still missing.
         std::vector<std::size_t> frontier;
         for (std::size_t i = 0; i < slots.size(); ++i)
-            if (!slots[i].used && !slots[i].blocked) frontier.push_back(i);
+            if (!slots[i].used && (restricted || !slots[i].blocked)) frontier.push_back(i);
+        if (frontier.empty() && need && !restricted) {
+            restricted = true;
+            for (std::size_t i = 0; i < slots.size(); ++i)
+                if (!slots[i].used) frontier.push_back(i);
+        }
         if (frontier.empty()) {
             end_growth();
             return;
         }
-        const int remaining = (grown < target ? target : opt.maxPieces) - grown;
-        const bool restricted = need && unmet_total() >= remaining;
         std::vector<int> allowed, weights;
         for (std::size_t i = 0; i < kinds.size(); ++i) {
             const KindInfo& K = kinds[i];
@@ -743,6 +751,12 @@ struct PieceAssembler::Impl {
         }
         const std::size_t first = std::size_t(rng.range_int(0, int(frontier.size()) - 1));
         for (std::size_t k = 0; k < frontier.size(); ++k) {
+            // A unit may try every slot of a big frontier: the cap is checked between slots too (a deterministic count, so
+            // any chunking of step() still ends in the same level or the same error).
+            if (work >= opt.maxWork) {
+                finish_work_cap();
+                return;
+            }
             const std::size_t s = frontier[(first + k) % frontier.size()];
             if (place_on(s, allowed, weights, false)) return;
             if (!restricted) slots[s].blocked = true;
@@ -876,7 +890,7 @@ struct PieceAssembler::Impl {
             r.y = clamp_int(std::floor(depthMin));
             r.w = std::max(1, clamp_int(std::floor(double(p.bounds.max.x) - double(p.bounds.min.x) + 0.5)));
             r.h = std::max(1, clamp_int(std::floor(depthMax - depthMin + 0.5)));
-            r.junction = kinds[std::size_t(p.kind)].k.passage;
+            r.junction = kinds[std::size_t(p.kind)].k.passage || p.cap;  // a cap is a dead end: no key or goal there
             g.rooms.push_back(std::move(r));
         }
         for (const AssembledConnection& c : cur.connections) {

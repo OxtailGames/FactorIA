@@ -134,7 +134,7 @@ void check_level(const AssembledLevel& lv, const std::vector<PieceKind>& kinds, 
     for (std::size_t i = 0; i < lv.pieces.size(); ++i) {
         CHECK(lv.graph.rooms[i].id == int(i));
         CHECK(lv.graph.rooms[i].tag == lv.pieces[i].kindName);
-        CHECK(lv.graph.rooms[i].junction == kinds[std::size_t(lv.pieces[i].kind)].passage);
+        CHECK(lv.graph.rooms[i].junction == (kinds[std::size_t(lv.pieces[i].kind)].passage || lv.pieces[i].cap));
     }
     CHECK(lv.graph.start == 0);
 }
@@ -733,4 +733,326 @@ TEST_CASE("assemble: keys and abilities on an assembled level are solvable with 
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("gates") != std::string::npos);
     CHECK_FALSE(r.error().hint.empty());
+}
+
+// ================================================================================================= M103.5c fold-in
+
+namespace {
+
+ProgressGraph chain_graph(int n) {
+    ProgressGraph g;
+    for (int i = 0; i < n; ++i) {
+        ProgressRoom r;
+        r.id = i;
+        g.rooms.push_back(r);
+    }
+    for (int i = 0; i + 1 < n; ++i) {
+        ProgressEdge e;
+        e.roomA = i;
+        e.roomB = i + 1;
+        e.tag = "edge " + std::to_string(i);
+        g.edges.push_back(e);
+    }
+    g.start = 0;
+    g.goal = n - 1;
+    return g;
+}
+
+bool same_graph(const ProgressGraph& a, const ProgressGraph& b) {
+    if (a.start != b.start || a.goal != b.goal || a.rooms.size() != b.rooms.size() ||
+        a.edges.size() != b.edges.size() || a.items.size() != b.items.size())
+        return false;
+    for (std::size_t i = 0; i < a.rooms.size(); ++i)
+        if (a.rooms[i].id != b.rooms[i].id || a.rooms[i].tag != b.rooms[i].tag ||
+            a.rooms[i].junction != b.rooms[i].junction || a.rooms[i].x != b.rooms[i].x ||
+            a.rooms[i].y != b.rooms[i].y || a.rooms[i].w != b.rooms[i].w || a.rooms[i].h != b.rooms[i].h)
+            return false;
+    for (std::size_t i = 0; i < a.edges.size(); ++i) {
+        const ProgressEdge &x = a.edges[i], &y = b.edges[i];
+        if (x.roomA != y.roomA || x.roomB != y.roomB || x.oneWay != y.oneWay || x.lock.kind != y.lock.kind ||
+            x.lock.key != y.lock.key || x.lock.ability != y.lock.ability || x.needJumpHeight != y.needJumpHeight ||
+            x.needJumpHeightBack != y.needJumpHeightBack || x.needGap != y.needGap || x.tag != y.tag)
+            return false;
+    }
+    return true;
+}
+
+// FNV-1a over integers only: the same on every platform when the level is.
+struct Fnv {
+    std::uint64_t h = 1469598103934665603ull;
+    void add(std::int64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            h ^= std::uint64_t(v >> (8 * i)) & 0xffu;
+            h *= 1099511628211ull;
+        }
+    }
+    void add(const std::string& s) {
+        for (unsigned char c : s) {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        add(std::int64_t(s.size()));
+    }
+};
+
+std::uint64_t level_signature_hash(const AssembledLevel& lv) {
+    Fnv f;
+    for (const AssembledPiece& p : lv.pieces) {
+        f.add(p.kindName);
+        f.add(std::llround(double(p.position.x) * 1000.0));
+        f.add(std::llround(double(p.position.y) * 1000.0));
+        f.add(std::llround(double(p.position.z) * 1000.0));
+        f.add(std::llround(double(p.rotationDegrees) * 100.0));
+        f.add(p.parent);
+        f.add(p.cap ? 1 : 0);
+    }
+    for (const AssembledConnection& c : lv.connections) {
+        f.add(c.pieceA);
+        f.add(c.connectorA);
+        f.add(c.pieceB);
+        f.add(c.connectorB);
+        f.add(c.loop ? 1 : 0);
+    }
+    for (const ProgressItem& it : lv.graph.items) {
+        f.add(it.room);
+        f.add(int(it.kind));
+        f.add(it.key);
+        f.add(it.ability);
+        f.add(it.consumable ? 1 : 0);
+    }
+    for (const ProgressGate& g : lv.gates) {
+        f.add(g.edge);
+        f.add(g.item);
+        f.add(g.order);
+    }
+    for (int r : lv.mainPath) f.add(r);
+    f.add(lv.graph.goal);
+    f.add(std::int64_t(lv.attemptSeed));
+    f.add(lv.stats.work);
+    return f.h;
+}
+
+}  // namespace
+
+TEST_CASE("place_gates: every outcome but Placed leaves the graph as given") {
+    GateOptions two;
+    two.keys = 2;
+    GateOptions abil;
+    // jumpSpeed replaces the model's when larger, so an ability placed after a stronger one adds no reach (NoRaise)
+    abil.abilities = {ProgressAbility{"weak", std::nullopt, std::nullopt, 800.0, false},
+                      ProgressAbility{"strong", std::nullopt, std::nullopt, 1000.0, false},
+                      ProgressAbility{"stronger", std::nullopt, std::nullopt, 1200.0, false}};
+    std::set<GateOutcome> seen;
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        // Declined: the callback says no
+        {
+            ProgressGraph g = chain_graph(8);
+            const ProgressGraph before = g;
+            Rng rng(seed);
+            auto r =
+                place_gates(g, two, rng, [](const ProgressGraph&, const std::vector<ProgressGate>&) { return false; });
+            REQUIRE(r.ok());
+            CHECK(r->outcome == GateOutcome::Declined);
+            CHECK(same_graph(g, before));
+            seen.insert(r->outcome);
+        }
+        // Rejected: a proof cut off by a state cap is no proof
+        {
+            ProgressGraph g = chain_graph(8);
+            const ProgressGraph before = g;
+            GateOptions capped = two;
+            capped.prove.maxStates = 1;
+            Rng rng(seed);
+            auto r = place_gates(g, capped, rng);
+            REQUIRE(r.ok());
+            CHECK(r->outcome == GateOutcome::Rejected);
+            CHECK(same_graph(g, before));
+            CHECK(r->gates.empty());
+            CHECK(r->mainPath.empty());
+            seen.insert(r->outcome);
+        }
+        // NoRaise and Bypassed depend on the order the two abilities get
+        {
+            ProgressGraph g = chain_graph(8);
+            const ProgressGraph before = g;
+            Rng rng(seed);
+            auto r = place_gates(g, abil, rng);
+            REQUIRE(r.ok());
+            seen.insert(r->outcome);
+            INFO("seed " << seed << " outcome " << int(r->outcome));
+            if (r->outcome != GateOutcome::Placed) {
+                CHECK(same_graph(g, before));
+                CHECK(r->gates.empty());
+            } else {
+                CHECK(g.items.size() == 3);
+            }
+        }
+    }
+    // Bypassed: the only rooms behind the first gate are a junction (no item there), so the stronger ability's item lies in front
+    // of it and opens it too
+    GateOptions two_abilities;
+    two_abilities.abilities = {ProgressAbility{"weak", std::nullopt, std::nullopt, 800.0, false},
+                               ProgressAbility{"strong", std::nullopt, std::nullopt, 1000.0, false}};
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        ProgressGraph g = chain_graph(5);
+        g.rooms[2].junction = true;
+        const ProgressGraph before = g;
+        Rng rng(seed);
+        auto r = place_gates(g, two_abilities, rng);
+        REQUIRE(r.ok());
+        seen.insert(r->outcome);
+        if (r->outcome != GateOutcome::Placed) CHECK(same_graph(g, before));
+    }
+    CHECK(seen.count(GateOutcome::Declined) == 1);
+    CHECK(seen.count(GateOutcome::Rejected) == 1);
+    CHECK(seen.count(GateOutcome::NoRaise) == 1);
+    CHECK(seen.count(GateOutcome::Bypassed) == 1);
+    CHECK(seen.count(GateOutcome::Placed) == 1);
+}
+
+TEST_CASE("assemble: fixed signatures of an assembled 2D and 3D kit (cross-platform determinism)") {
+    // Computed once with this code; CI checks that every platform builds the same levels. A change that moves one of these
+    // numbers changes every level a game has generated: bump them on purpose and say so in the CHANGELOG.
+    {
+        auto r = assemble(kit2d(), opts(6, 12), 7);
+        REQUIRE(r.ok());
+        CHECK(level_signature_hash(*r) == 0x32ea1cfd263abd8full);
+    }
+    {
+        auto r = assemble(kit3d(), opts(6, 12), 7);
+        REQUIRE(r.ok());
+        CHECK(level_signature_hash(*r) == 0xf5a03641bc89121dull);
+    }
+    {
+        AssembleOptions o = opts(8, 14);
+        o.maxLoops = 0;
+        o.maxAttempts = 32;
+        o.gates.keys = 2;
+        o.gates.abilities = {ProgressAbility{"double", 1, std::nullopt, std::nullopt, false}};
+        auto r = assemble(grid_kit(), o, 3);
+        REQUIRE(r.ok());
+        CHECK(level_signature_hash(*r) == 0xe0ef904e07f0ce4aull);
+    }
+}
+
+TEST_CASE("assemble: a cap is a dead end of the graph and never receives an item") {
+    std::vector<PieceKind> kinds = grid_kit();
+    kinds.push_back(make_kind("cap", {0, -1, 0}, {1, 1, 0}, {conn({0, 0, 0}, kW)}));
+    kinds.back().tags = {"cap"};
+    int ok = 0, withCaps = 0;
+    for (std::uint64_t seed = 1; seed <= 12; ++seed) {
+        AssembleOptions o = opts(8, 14);
+        o.capOpen = true;
+        o.maxLoops = 0;
+        o.maxAttempts = 32;
+        o.gates.keys = 2;
+        auto r = assemble(kinds, o, seed);
+        if (!r.ok()) continue;
+        ++ok;
+        check_level(*r, kinds, o, false);
+        bool anyCap = false;
+        for (std::size_t i = 0; i < r->pieces.size(); ++i)
+            if (r->pieces[i].cap) {
+                anyCap = true;
+                CHECK(r->graph.rooms[i].junction);
+                CHECK(int(i) != r->graph.goal);
+            }
+        withCaps += anyCap ? 1 : 0;
+        CHECK(r->graph.items.size() == 2);
+        for (const ProgressItem& it : r->graph.items) {
+            CHECK_FALSE(r->pieces[std::size_t(it.room)].cap);
+            CHECK_FALSE(r->graph.rooms[std::size_t(it.room)].junction);
+        }
+    }
+    CHECK(ok >= 6);
+    CHECK(withCaps >= 3);
+}
+
+TEST_CASE("assemble: the work cap stops every chunking at the same work and the same error") {
+    const std::vector<PieceKind> kinds = grid_kit();
+    AssembleOptions o = opts(8, 14);
+    o.maxWork = 60;
+    auto whole = assemble(kinds, o, 2);
+    REQUIRE_FALSE(whole.ok());
+    CHECK(whole.error().message.find("/maxWork") != std::string::npos);
+    for (std::int64_t chunk : {std::int64_t(1), std::int64_t(5), std::int64_t(1000)}) {
+        auto a = PieceAssembler::create(kinds, o, 2);
+        REQUIRE(a.ok());
+        while (!(*a)->step(chunk)) {
+        }
+        auto r = (*a)->result();
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message == whole.error().message);
+    }
+    // a frontier of many slots does not run far past the cap inside one unit: the overshoot is a slot's candidates
+    auto a = PieceAssembler::create(kinds, o, 2);
+    REQUIRE(a.ok());
+    while (!(*a)->step(1000)) {
+    }
+    CHECK((*a)->work() < o.maxWork + 100);
+}
+
+TEST_CASE("assemble: a slot no weighted kind fits is tried again for a required kind of weight 0") {
+    std::vector<PieceKind> kinds;
+    kinds.push_back(make_kind("hub", {0, -4, 0}, {8, 4, 0}, {conn({8, 0, 0}, kE), conn({4, 4, 0}, kN, "secret")}));
+    kinds.push_back(make_kind("corridor", {0, -1, 0}, {4, 1, 0}, {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE)}));
+    kinds.push_back(make_kind("vault", {0, 0, 0}, {4, 4, 0}, {conn({2, 0, 0}, kS, "secret")}));
+    kinds[0].start = true;
+    kinds[0].unique = true;  // else a hub turned half a circle would fit its own east door
+    kinds[2].weight = 0;
+    kinds[2].required = true;
+    int vaults = 0;
+    for (std::uint64_t seed = 1; seed <= 24; ++seed) {
+        AssembleOptions o = opts(3, 3);
+        o.maxAttempts = 1;  // no second chance: the first level has to hold the vault
+        o.loopChance = 0.0;
+        auto r = assemble(kinds, o, seed);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(count_kind(*r, "vault") == 1);
+        vaults += count_kind(*r, "vault");
+    }
+    CHECK(vaults == 24);
+}
+
+TEST_CASE("assemble 3D: anyAngle turns a piece about Y by whatever aligns the connectors") {
+    std::vector<PieceKind> kinds;
+    const float h = 0.70710678f;
+    kinds.push_back(make_kind("diag", {0, 0, -1}, {2, 3, 1}, {conn({0, 0, 0}, kW), conn({2, 0, 0}, {h, 0, -h})}, true));
+    kinds.push_back(make_kind("straight", {0, 0, -1}, {4, 3, 1}, {conn({0, 0, 0}, kW), conn({4, 0, 0}, kE)}, true));
+    kinds[0].start = true;
+    kinds[0].unique = true;
+    AssembleOptions o = opts(3, 3);
+    o.anyAngle = true;
+    o.overlapMargin = 50.0f;  // the boxes around turned pieces are conservative: ignore them in this test
+    o.maxAttempts = 8;
+    bool turned = false;
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        auto r = assemble(kinds, o, seed);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        REQUIRE(r->pieces.size() == 3);
+        for (const AssembledConnection& c : r->connections) {
+            const AssembledPiece& pa = r->pieces[std::size_t(c.pieceA)];
+            const AssembledPiece& pb = r->pieces[std::size_t(c.pieceB)];
+            const PieceConnector wa =
+                transform_connector(kinds[std::size_t(pa.kind)].connectors[std::size_t(c.connectorA)], pa.matrix);
+            const PieceConnector wb =
+                transform_connector(kinds[std::size_t(pb.kind)].connectors[std::size_t(c.connectorB)], pb.matrix);
+            CHECK(length(wa.position - wb.position) < 0.01f);
+            CHECK(connectors_match(wa, wb, o.match));
+        }
+        for (const AssembledPiece& p : r->pieces) {
+            CHECK(p.position.y == 0.0f);
+            const Mat4 rot = Mat4::rotate_y_deg(p.rotationDegrees);
+            for (int c = 0; c < 3; ++c)
+                for (int rr = 0; rr < 3; ++rr) CHECK(std::fabs(rot.at(c, rr) - p.matrix.at(c, rr)) < 1e-5f);
+            const float m = std::fmod(p.rotationDegrees, 90.0f);
+            if (m > 0.02f && m < 89.98f) turned = true;
+        }
+    }
+    CHECK(turned);
+    auto a = assemble(kinds, o, 3);
+    auto b = assemble(kinds, o, 3);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(signature(*a) == signature(*b));
 }

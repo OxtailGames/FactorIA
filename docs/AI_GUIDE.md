@@ -8,15 +8,16 @@ Every name here is part of this build's contracts. Check a name before you use i
 
 Pages of this guide (the page name for `docs_read` is `ai-guide-<name>`; a heading is found on its page by itself):
 
-- [tools](ai-guide/AI_GUIDE_TOOLS.md): sections 4 to 7. Tools, skills, scene files.
-- [scripts](ai-guide/AI_GUIDE_SCRIPTS.md): sections 8, 9.1 to 9.7. JavaScript API, platformer, HUD, camera.
-- [tilemaps](ai-guide/AI_GUIDE_TILEMAPS.md): section 9.8. Tilemap levels and collision.
+- [tools](ai-guide/AI_GUIDE_TOOLS.md): 4 to 7. Tools, skills, scene files.
+- [scripts](ai-guide/AI_GUIDE_SCRIPTS.md): 8, 9.1 to 9.7. JavaScript API, platformer, HUD, camera.
+- [tilemaps](ai-guide/AI_GUIDE_TILEMAPS.md): 9.8. Tilemap levels and collision.
 - [tilemaps-generate](ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md): 9.8, generating levels.
-- [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): sections 9.9 to 9.18. 3D, saves, levels, particles.
-- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): sections 9.19 to 9.21.2. Raycasts, glow, terrain.
-- [recipes-ui-assets](ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md): sections 9.22 to 9.25. Menus, art, sound.
-- [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): sections 9.26 to 9.32. 2D production, AI.
-- [checks](ai-guide/AI_GUIDE_CHECKS.md): sections 10 to 14. Tests, debugging, speed.
+- [levels-from-pieces](ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md): `level.assemble`
+- [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): 9.9 to 9.18. 3D, saves, levels, particles.
+- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.2. Raycasts, glow, terrain.
+- [recipes-ui-assets](ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md): 9.22 to 9.25. Menus, art, sound.
+- [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): 9.26 to 9.32. 2D production, AI.
+- [checks](ai-guide/AI_GUIDE_CHECKS.md): 10 to 14. Tests, debugging, speed.
 
 Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `factoria docs read ai-guide --heading "<title>"`): a part of the title is enough ("9.4", "Split screen"). Entries are `title -- what it holds`; a bracket names the page that holds it; none means this page.
 
