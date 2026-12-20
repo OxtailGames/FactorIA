@@ -107,6 +107,25 @@ TEST_CASE("voxel render: a volume is drawn, and a dig shows in the next picture"
     CHECK(differing(g.render(w), empty) == 0);
 }
 
+TEST_CASE("voxel render: a volume the simulation has updated once (a load and one step) is drawn in the first frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image empty = render_empty(g);
+    World w;
+    add_camera(w);
+    add_sun(w);
+    Entity ground = add_ground(w, {40, 12, 40});
+    VoxelVolume& v = *w.get<VoxelVolume>(ground);
+    // The fixed step's call: it only starts the jobs of a new volume, the next step adopts them.
+    voxel_volume_update(v);
+    REQUIRE(meshed_chunks(v) == 0);
+    CHECK(differing(g.render(w), empty) > 2000);
+    CHECK(meshed_chunks(v) > 0);
+    w.destroy(ground);  // frees the chunks the renderer holds, for the tests after this one
+    w.flush();
+    g.render(w);
+}
+
 TEST_CASE(
     "voxel render: an edit uploads again only the chunks whose mesh changed, and a destroyed volume frees its chunks") {
     Gfx& g = gfx();

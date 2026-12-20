@@ -4379,6 +4379,75 @@ declare module "factoria" {
   }
 
   /**
+   * What voxel.raycast found: the first filled cell the ray entered.
+   * @since unreleased
+   */
+  export interface VoxelHit {
+    /**
+     * The filled cell (x, y, z; y up).
+     * @since unreleased
+     */
+    cell: [number, number, number];
+    /**
+     * The cell the ray was in before it: where a block would be added.
+     * @since unreleased
+     */
+    before: [number, number, number];
+    /**
+     * The palette index of the filled cell (1..255).
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * World distance from the ray's origin to the face it hit.
+     * @since unreleased
+     */
+    distance: number;
+    /**
+     * World position of the hit point.
+     * @since unreleased
+     */
+    point: [number, number, number];
+    /**
+     * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
+     * @since unreleased
+     */
+    normal: [number, number, number];
+  }
+
+  /**
+   * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
+   * @since unreleased
+   */
+  export interface VoxelAPI {
+    /**
+     * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
+     * @since unreleased
+     */
+    getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
+    /**
+     * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
+     * @since unreleased
+     */
+    setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
+    /**
+     * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
+     * @since unreleased
+     */
+    dig(entity: Entity | string, point: Vec3Like, radius: number): number;
+    /**
+     * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
+     * @since unreleased
+     */
+    fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
+    /**
+     * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
+     * @since unreleased
+     */
+    raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -6522,6 +6591,12 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
+   * @since unreleased
+   */
+  export const voxel: VoxelAPI;
 
   /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.

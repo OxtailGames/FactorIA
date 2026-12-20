@@ -19,8 +19,10 @@
 // nothing (whatever the result of those calls); once it has been called kVoxelDrivenGraceReads times with no update between (the
 // fixed step stopped: a paused game, the editor's edit mode where a command edits a volume and nothing steps) the volume is built
 // like one nobody drives, so an edit still shows: ensure_built meshes up to kVoxelVolumeChunksPerUpdate dirty chunks and adopts them
-// at once (a bigger volume appears over the next frames, the same chunks every time). A caller of voxel_volume_update that wants a
-// volume to stay its own for good just keeps calling it. Passive users only READ voxel_volume_chunks().
+// at once (a bigger volume appears over the next frames, the same chunks every time). One exception: a driven volume none of whose
+// chunks was adopted yet (the first update after a load only starts the jobs, the next adopts them) is built by ensure_built too,
+// so the first frame after a load shows it. A caller of voxel_volume_update that wants a volume to stay its own for good just keeps
+// calling it. Passive users only READ voxel_volume_chunks().
 // THE ADOPT HITCH. voxel_volume_update adopts the results of the jobs of the update before with jobs::wait_all, on the calling
 // thread. After an edit that dirties many chunks at once (a flood fill, voxel.from_model, a whole new grid) the next update waits
 // for those meshing jobs: that frame stalls for the time of the slowest job. Keep big edits to a few chunks per frame

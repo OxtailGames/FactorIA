@@ -226,6 +226,10 @@ struct VoxelRuntime {
     // kVoxelDrivenGraceReads of them nobody is driving (the fixed step stopped: a paused game, the editor's edit mode) and the passive
     // users build the volume again.
     std::uint32_t idleReads = 0;
+    // The epoch whose first chunk results were adopted (0 = none yet). The first update after a load only STARTS the jobs and the
+    // next one adopts them, so until this equals `epoch` the passive users build the volume even when it is driven: the first
+    // frame after a load (or a single capture frame) shows it.
+    std::uint32_t builtEpoch = 0;
 
     std::size_t chunk_count() const { return meshes.size(); }
     // The cells a chunk's meshes read around it. The coarser levels read one of their own cells (2^level of ours) around the chunk
@@ -455,6 +459,7 @@ int adopt(VoxelRuntime& rt) {
         ++m.version;
         ++adopted;
     }
+    if (adopted > 0) rt.builtEpoch = rt.epoch;
     return adopted;
 }
 
@@ -584,7 +589,7 @@ VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOpti
 
 bool voxel_volume_ensure_built(VoxelVolume& volume) {
     VoxelRuntime& rt = runtime_of(volume);
-    if (rt.driven) {
+    if (rt.driven && rt.builtEpoch == rt.epoch) {
         if (rt.idleReads < kVoxelDrivenGraceReads) {
             ++rt.idleReads;
             return false;
@@ -847,13 +852,19 @@ Result<int> voxel_volume_sphere(VoxelVolume& volume, VoxelCoord centre, int radi
     VoxelRuntime& rt = *r.value();
     Writer w{volume, rt, changes};
     const std::int64_t r2 = std::int64_t(radius) * radius;
-    const int lo[3] = {std::max(0, centre.x - radius), std::max(0, centre.y - radius), std::max(0, centre.z - radius)};
-    const int hi[3] = {std::min(rt.size.x - 1, centre.x + radius), std::min(rt.size.y - 1, centre.y + radius),
-                       std::min(rt.size.z - 1, centre.z + radius)};
+    // int64 so a centre near INT_MAX / INT_MIN (a script can pass any number) cannot overflow; the box is clipped to the grid.
+    const std::int64_t c3[3] = {centre.x, centre.y, centre.z};
+    const int sz3[3] = {rt.size.x, rt.size.y, rt.size.z};
+    int lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+        lo[i] = int(std::max<std::int64_t>(0, c3[i] - radius));
+        hi[i] = int(std::min<std::int64_t>(sz3[i] - 1, c3[i] + radius));
+    }
     for (int y = lo[1]; y <= hi[1]; ++y) {
         for (int z = lo[2]; z <= hi[2]; ++z) {
             for (int x = lo[0]; x <= hi[0]; ++x) {
-                const std::int64_t dx = x - centre.x, dy = y - centre.y, dz = z - centre.z;
+                const std::int64_t dx = std::int64_t(x) - centre.x, dy = std::int64_t(y) - centre.y,
+                                   dz = std::int64_t(z) - centre.z;
                 if (dx * dx + dy * dy + dz * dz <= r2) w.write(x, y, z, value);
             }
         }
@@ -869,7 +880,7 @@ Result<int> voxel_volume_sphere_world(VoxelVolume& volume, const VoxelSpace& spa
                      "Give the entity a non-zero scale."};
     }
     const double cells = double(worldRadius) / double(space.cellWorldSize);
-    if (!std::isfinite(cells) || cells < 0.0 || cells > double(kVoxelVolumeMaxRadius) + 0.5) {
+    if (!std::isfinite(cells) || cells < 0.0 || cells > double(kVoxelVolumeMaxRadius)) {
         return Error{"the sphere radius " + std::to_string(worldRadius) + " is " + std::to_string(cells) +
                          " cells of this volume, it must be 0.." + std::to_string(kVoxelVolumeMaxRadius),
                      "One cell is " + std::to_string(space.cellWorldSize) +
@@ -921,8 +932,21 @@ std::vector<WorldProblem> voxel_volume_problems(const VoxelVolume& v) {
         out.push_back(WorldProblem{true, std::move(pointer), std::move(message), std::move(hint)});
     };
     const double sx = std::max(0, v.sizeX), sy = std::max(0, v.sizeY), sz = std::max(0, v.sizeZ);
+    const std::int32_t sides[3] = {v.sizeX, v.sizeY, v.sizeZ};
+    const char* const sideNames[3] = {"sizeX", "sizeY", "sizeZ"};
+    bool sideBad = false;
+    for (int i = 0; i < 3; ++i) {
+        if (sides[i] >= 0 && sides[i] <= kVoxelMaxSide) continue;
+        sideBad = true;
+        problem(std::string("/") + sideNames[i],
+                std::string("VoxelVolume.") + sideNames[i] + " is " + std::to_string(sides[i]) + ", not a size of 0.." +
+                    std::to_string(kVoxelMaxSide) + " cells",
+                "A side is at most 1024 cells; split a larger volume into several VoxelVolume entities.");
+    }
     const double product = sx * sy * sz;
-    if (product > double(kVoxelMaxCells)) {
+    if (sideBad) {
+        // the sides are reported above; the product and the length of `voxels` say nothing more
+    } else if (product > double(kVoxelMaxCells)) {
         problem(
             "/sizeX",
             "VoxelVolume.sizeX * sizeY * sizeZ = " + std::to_string(v.sizeX) + " * " + std::to_string(v.sizeY) + " * " +

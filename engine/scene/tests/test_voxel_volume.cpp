@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -795,4 +796,64 @@ TEST_CASE("voxel volume: the cell view reads the cells the chunks were made for"
     CHECK_FALSE(view.solid(70, 0, 0));
     CHECK_FALSE(view.solid(0, 40, 0));
     CHECK_FALSE(view.solid(0, 0, 36));
+}
+
+TEST_CASE("voxel volume: a sphere centred near the end of the int range changes nothing and does not overflow") {
+    VoxelVolume v = own_volume(false);
+    const int big = std::numeric_limits<int>::max();
+    for (const VoxelCoord c :
+         {VoxelCoord{big, big, big}, VoxelCoord{-big - 1, 0, 0}, VoxelCoord{0, big - 3, 0}, VoxelCoord{0, 0, -big}}) {
+        const Result<int> r = voxel_volume_sphere(v, c, 100, 0);
+        REQUIRE(r.ok());
+        CHECK(r.value() == 0);
+    }
+    // A centre just outside still reaches in by its radius.
+    const Result<int> edge = voxel_volume_sphere(v, {-1, 5, 5}, 2, 0);
+    REQUIRE(edge.ok());
+    CHECK(edge.value() > 0);
+}
+
+TEST_CASE("voxel volume: a world radius over 127 cells is refused by the range check, not by the rounded cell count") {
+    VoxelVolume v = own_volume(false);
+    const VoxelSpace space = voxel_volume_space(v, Mat4::identity());
+    const float oneCell = space.cellWorldSize;
+    const auto half = voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.5f * oneCell, 0);
+    REQUIRE_FALSE(half.ok());
+    CHECK(half.error().message.find("it must be 0..127") != std::string::npos);
+    CHECK(half.error().message.find("128 cells") == std::string::npos);
+    CHECK(voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.0f * oneCell, 0).ok());
+}
+
+TEST_CASE("voxel volume: a side outside 0..1024 is a problem with its own pointer") {
+    VoxelVolume v;
+    v.sizeX = 2000;
+    v.sizeY = -3;
+    const auto ps = voxel_volume_problems(v);
+    std::set<std::string> pointers;
+    for (const WorldProblem& p : ps) pointers.insert(p.pointer);
+    CHECK(pointers.count("/sizeX") == 1);
+    CHECK(pointers.count("/sizeY") == 1);
+    CHECK(pointers.count("/sizeZ") == 0);
+}
+
+TEST_CASE("voxel volume: after a load and ONE update of the simulation, the passive users still get the chunks built") {
+    VoxelVolume v = own_volume(false);
+    // The engine's fixed step calls voxel_volume_update with the default options: it only STARTS the jobs of a new volume.
+    const VoxelUpdateResult first = voxel_volume_update(v);
+    CHECK(first.submitted > 0);
+    CHECK(first.adopted == 0);
+    for (const VoxelChunkMesh& c : voxel_volume_chunks(v)) CHECK(c.version == 0);
+    // The frame drawn before the second step (or the only one, a capture) builds it, although the volume is driven.
+    CHECK(voxel_volume_ensure_built(v));
+    int built = 0;
+    for (const VoxelChunkMesh& c : voxel_volume_chunks(v)) built += c.version > 0 ? 1 : 0;
+    CHECK(built > 0);
+    // From then on the owner is left alone again: an edit waits for its next update.
+    const std::vector<std::uint32_t> before = versions(v);
+    REQUIRE(voxel_volume_set(v, {5, 5, 5}, 0).value() == 1);
+    CHECK_FALSE(voxel_volume_ensure_built(v));
+    CHECK(versions(v) == before);
+    voxel_volume_update(v);
+    voxel_volume_update(v);
+    CHECK(versions(v) != before);
 }

@@ -166,6 +166,8 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
   [Components, VoxelVolume](../COMPONENTS.md#voxelvolume) (repository only, not in the binary; `docs.components` serves it).
 - **`SpriteStack`**: a sheet of slices drawn as a stack of sprites that looks solid when it turns. Its fields:
   [Components, SpriteStack](../COMPONENTS.md#spritestack) (repository only, not in the binary; `docs.components` serves it).
+  `assets.bake_stack` is the way from a voxel document (or a model) to its sheet: [Assets: a voxel model as a sprite
+  stack](../assets/ASSETS_BAKE_STACK.md).
 
 ## Determinism
 

@@ -191,7 +191,9 @@ backend-specific in it.
   dig scripts gets). A volume nobody calls it for is built by the renderer (and by the physics) with `voxel_volume_ensure_built`, which does
   nothing while `voxel_volume_update` keeps being called for that volume, so a picture and a collider do not depend on the frame rate.
   When the calls stop (a paused game, the editor's edit mode, where a command edits the volume and nothing steps) the renderer builds the
-  edit itself after `kVoxelDrivenGraceReads` frames, and the volume is the simulation's again at its next `voxel_volume_update`. The first frame of a
+  edit itself after `kVoxelDrivenGraceReads` frames, and the volume is the simulation's again at its next `voxel_volume_update`.
+  A driven volume none of whose chunks was adopted yet is built by the renderer too: the first update after a load only starts the
+  jobs and the next adopts them, so the first frame after a load (or a single capture frame) draws the volume instead of an empty one. The first frame of a
   big volume builds up to `kVoxelVolumeChunksPerUpdate` chunks and waits for them; the rest appear over the next frames. After a big edit
   `voxel_volume_update` waits for the jobs of the previous update on the main thread (docs in `voxel_volume.h`, "The adopt hitch").
 
