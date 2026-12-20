@@ -757,29 +757,20 @@ TEST_CASE("voxel volume: the default palette is the same everywhere and has no r
     CHECK(p[16] == VoxelColor{255, 0, 0, 255});  // the first hue at full saturation and value
 }
 
-TEST_CASE("voxel volume: a driven volume is built by the passive users again once nobody updates it") {
-    VoxelVolume v = own_volume(false);
-    auto toggle = [&](VoxelCoord c) {
-        const std::uint8_t now = voxel_volume_get(v, c);
-        REQUIRE(voxel_volume_set(v, c, now == 0 ? 3 : 0).value() == 1);
-    };
-    CHECK(voxel_volume_ensure_built(v));                                // nobody drives it: meshed at once
-    const VoxelUpdateResult first = voxel_volume_update(v, {true, 0});  // the simulation takes over
-    CHECK_FALSE(first.changed);
-    toggle({5, 5, 5});
-    const std::vector<std::uint32_t> before = versions(v);
-    for (std::uint32_t i = 0; i < kVoxelDrivenGraceReads; ++i)
-        CHECK_FALSE(voxel_volume_ensure_built(v));  // the owner's frames
-    CHECK(versions(v) == before);
-    CHECK(voxel_volume_ensure_built(v));  // the owner stopped: the passive user builds the edit
-    CHECK(versions(v) != before);
-    // an update from the owner gives the volume back to it
-    toggle({6, 6, 6});
-    voxel_volume_update(v, {true, 0});
-    const std::vector<std::uint32_t> after = versions(v);
-    toggle({7, 7, 7});
-    CHECK_FALSE(voxel_volume_ensure_built(v));
-    CHECK(versions(v) == after);
+TEST_CASE("voxel volume: a driven volume stays the owner's, however many passive reads come between two updates") {
+    for (const int reads : {0, 3, 500}) {
+        CAPTURE(reads);
+        VoxelVolume v = own_volume(false);
+        CHECK(voxel_volume_ensure_built(v));  // nobody drives it: meshed at once
+        voxel_volume_update(v, {true, 0});    // the Engine takes over
+        REQUIRE(voxel_volume_set(v, {5, 5, 5}, 0).value() == 1);
+        const std::vector<std::uint32_t> before = versions(v);
+        for (int i = 0; i < reads; ++i) CHECK_FALSE(voxel_volume_ensure_built(v));  // frames drawn since the last step
+        CHECK(versions(v) == before);  // the edit waits for the owner's update, at any frame rate
+        voxel_volume_update(v);
+        voxel_volume_update(v);
+        CHECK(versions(v) != before);
+    }
 }
 
 TEST_CASE("voxel volume: the cell view reads the cells the chunks were made for") {

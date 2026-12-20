@@ -119,6 +119,7 @@ std::shared_ptr<const ShapeData> Physics3D::voxel_shape(Entity e, VoxelVolume& v
         bounds->bmax = (Vec3{float(info.size.x), float(info.size.y), float(info.size.z)} - info.pivot) * info.voxelSize;
         entry.whole = std::make_shared<ShapeData>();
         entry.whole->geometry = std::move(bounds);
+        entry.whole->revision = ++voxelRevision_;
         edit.lo = entry.whole->geometry->bmin;
         edit.hi = entry.whole->geometry->bmax;
         edit.changed = true;
@@ -147,6 +148,7 @@ std::shared_ptr<const ShapeData> Physics3D::voxel_shape(Entity e, VoxelVolume& v
     }
     if (changed) {
         entry.whole->parts.clear();
+        entry.whole->revision = ++voxelRevision_;  // the pointer stays: the navigation grid reads this to see the dig
         for (const VoxelChunkTris& t : entry.chunks)
             if (t.part) entry.whole->parts.push_back(t.part);
         entry.data = entry.whole->parts.empty() ? nullptr : entry.whole;

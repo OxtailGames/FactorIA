@@ -178,3 +178,64 @@ TEST_CASE(
     CHECK(shape_field(s.physics, s.world, "partBuilds") == before + 2);
     CHECK(shape_field(s.physics, s.world, "parts") == 16);
 }
+
+TEST_CASE("voxel collider: a dig makes a NavMesh3D stale, and with autoBake it is baked again") {
+    for (const bool autoBake : {false, true}) {
+        CAPTURE(autoBake);
+        Sim s;
+        add_slab(s.world);  // top face at y = 2, x and z from 0 to 10
+        Entity nav = s.world.create("navmesh", "navmesh");
+        s.world.get<Transform>(nav)->position = {5, 3, 5};
+        NavMesh3D& n = s.world.add<NavMesh3D>(nav);
+        n.size = {10, 6, 10};
+        n.autoBake = true;  // the first bake
+        s.physics.sync(s.world);
+        s.run(2);
+        const Json info0 = s.physics.nav_info(s.world);
+        REQUIRE(info0.size() == 1);
+        REQUIRE(info0[0]["baked"].get<bool>());
+        const int cells0 = info0[0]["stats"]["walkableCells"].get<int>();
+        REQUIRE(cells0 > 0);
+        CHECK_FALSE(info0[0]["staleSinceBake"].get<bool>());
+        s.world.get<NavMesh3D>(nav)->autoBake = autoBake;
+        // a 3 x 3 m hole through the slab, in one chunk
+        VoxelVolume& v = *s.world.get<VoxelVolume>(s.world.find_by_id("ground"));
+        REQUIRE(voxel_volume_box(v, {8, 0, 8}, {19, 7, 19}, 0).value() > 0);
+        s.run(3);
+        const Json info1 = s.physics.nav_info(s.world);
+        if (autoBake) {
+            CHECK_FALSE(info1[0]["staleSinceBake"].get<bool>());
+            CHECK(info1[0]["stats"]["walkableCells"].get<int>() < cells0);  // the floor of the hole is gone
+        } else {
+            CHECK(info1[0]["staleSinceBake"].get<bool>());
+        }
+    }
+}
+
+TEST_CASE("voxel collider: the render rate does not change when a driven volume's collider is made") {
+    // The Engine updates the volume every fixed step and the renderer asks voxel_volume_ensure_built once per frame, however many
+    // frames are drawn between two steps: that must not make the collider earlier.
+    int parts[2] = {0, 0};
+    for (int reads = 0; reads <= 1; ++reads) {
+        Sim s;
+        Entity ground = add_slab(s.world);
+        VoxelVolume& v = *s.world.get<VoxelVolume>(ground);
+        auto step = [&] {
+            voxel_volume_update(v);                                             // the Engine's call, after the scripts
+            for (int i = 0; i < reads * 40; ++i) voxel_volume_ensure_built(v);  // frames drawn since the last step
+            s.run(1);
+        };
+        for (int i = 0; i < 3; ++i) step();
+        const int built = shape_field(s.physics, s.world, "partBuilds");
+        REQUIRE(voxel_volume_set(v, {11, 7, 11}, 0).value() == 1);
+        for (int i = 0; i < 5; ++i) voxel_volume_ensure_built(v);
+        s.run(1);  // the step's own physics, before its update
+        const int sameStep = shape_field(s.physics, s.world, "partBuilds") - built;
+        CHECK(sameStep == 0);  // a frame between two steps did not build the edit
+        step();
+        step();
+        parts[reads] = shape_field(s.physics, s.world, "partBuilds") - built;
+    }
+    CHECK(parts[0] == 1);
+    CHECK(parts[1] == parts[0]);
+}

@@ -220,12 +220,9 @@ struct VoxelRuntime {
     std::uint32_t epoch = 1;
     std::shared_ptr<Batch> batch;
     std::string sourceError;
-    bool driven =
-        false;  // voxel_volume_update was called (the simulation owns the updates, voxel_volume_ensure_built stays out)...
-    // ...for as long as it keeps calling: the calls of voxel_volume_ensure_built since the last voxel_volume_update. Past
-    // kVoxelDrivenGraceReads of them nobody is driving (the fixed step stopped: a paused game, the editor's edit mode) and the passive
-    // users build the volume again.
-    std::uint32_t idleReads = 0;
+    // voxel_volume_update was called: the Engine owns this volume's updates for good (every fixed step, and every frame it does not
+    // step) and voxel_volume_ensure_built stays out, so what the volume shows and collides with never depends on the frame rate.
+    bool driven = false;
     // The epoch whose first chunk results were adopted (0 = none yet). The first update after a load only STARTS the jobs and the
     // next one adopts them, so until this equals `epoch` the passive users build the volume even when it is driven: the first
     // frame after a load (or a single capture frame) shows it.
@@ -583,18 +580,12 @@ VoxelUpdateResult update_volume(VoxelVolume& volume, const VoxelUpdateOptions& o
 VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options) {
     VoxelRuntime& rt = runtime_of(volume);
     rt.driven = true;
-    rt.idleReads = 0;
     return update_volume(volume, options);
 }
 
 bool voxel_volume_ensure_built(VoxelVolume& volume) {
     VoxelRuntime& rt = runtime_of(volume);
-    if (rt.driven && rt.builtEpoch == rt.epoch) {
-        if (rt.idleReads < kVoxelDrivenGraceReads) {
-            ++rt.idleReads;
-            return false;
-        }
-    }
+    if (rt.driven && rt.builtEpoch == rt.epoch) return false;
     VoxelUpdateOptions o;
     o.wait = true;
     update_volume(volume, o);

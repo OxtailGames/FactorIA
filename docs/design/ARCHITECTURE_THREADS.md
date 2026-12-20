@@ -256,10 +256,13 @@ run every engine on the main thread. A second `Engine::init` of the same engine 
     parts of the chunks whose version changed again and nothing else, so the cost of a dig is the boxes of those chunks and not of the
     volume. The `ShapeData` of the body is one object for the life of the entry (the body's bounds are those of the whole volume), so a
     dig does not change the body's signature and wakes nothing by itself: `wake_near_voxel_edit` wakes the sleeping bodies whose bounds meet
-    the box of the changed chunks, like `wake_near_edit` does for a heightfield. Not bounded: the number of chunks (a first build costs
+    the box of the changed chunks, like `wake_near_edit` does for a heightfield. `ShapeData::revision` (a new number at each change of
+    the parts) is what `nav_obstacle_signature` reads, like a heightfield's `revision`: a dig makes a `NavMesh3D` stale and, with
+    `autoBake`, bakes it again. Not bounded: the number of chunks (a first build costs
     all of them, once); `kVoxelBoxCoverMaxBoxes` caps the boxes of one chunk. Measured (debug build `-O1`, Apple M-series): a radius-6 dig into a 256 x 64 x 256 volume of 128 chunks (0.25 m cells) costs 4 to 15 ms of step for the 1 to 4 chunks it touches (meshing and parts together; the edit itself 0.01 ms), the first step of the whole volume 217 ms, a step without an edit 0.00 ms.
-    `Physics3D::sync` calls `voxel_volume_ensure_built` first, which meshes the dirty chunks itself unless the simulation keeps calling
-    `voxel_volume_update` (one owner, `voxel_volume.h`). A non-static `RigidBody3D` on the entity is refused with a message.
+    `Physics3D::sync` calls `voxel_volume_ensure_built` first, which meshes the dirty chunks itself only for a volume the Engine never
+    updated (a world with no Engine, a build without Mesh3D); the Engine calls `voxel_volume_update` every fixed step and every frame it is paused
+    (one owner, never the render rate, `voxel_volume.h`). A non-static `RigidBody3D` on the entity is refused with a message.
   - *3D heightfield* (`heightfield3d.h`, `physics3d_heightfield.cpp`, M94.4f): `Collider3D.shape = heightfield` with a
     `Heightfield3D` on the same entity (rows x columns samples, `cellSize`, `heightScale`/`heightOffset`, `heights` and
     optional `holes` as typed arrays, `fa/core/typed_array.h`; plain arrays in scene files) is one static body of kind

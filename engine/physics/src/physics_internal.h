@@ -857,7 +857,9 @@ private:
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated
     // ---- VoxelVolume colliders (voxel_collider.cpp): one static mesh body per volume whose shape is made of one piece per chunk
     std::unordered_map<std::uint64_t, VoxelShape> voxelShapes_;  // entity bits -> shape
-    std::unordered_set<std::uint64_t> voxelTerrainWarned_;  // entities warned about a Terrain3D that takes the collider
+    // Entities warned about a Terrain3D that takes the collider -> the sync that last found both components (dropped when they go).
+    std::unordered_map<std::uint64_t, std::uint64_t> voxelTerrainWarned_;
+    std::uint64_t voxelRevision_ = 0;  // the last ShapeData::revision handed to a volume's shape
     // The shape of the volume on `e` (null when it has no solid cell or a problem: `problem` says why). `edit` says what was made again.
     std::shared_ptr<const ShapeData> voxel_shape(Entity e, VoxelVolume& volume, std::uint64_t stamp,
                                                  std::string& problem, VoxelEdit& edit);

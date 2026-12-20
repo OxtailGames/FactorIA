@@ -12,17 +12,16 @@
 // pivot in cells, (0, 0, 0) without a document) sits at the entity's origin: the volume's own (local) position of a cell point p
 // is (p - pivot) * voxelSize, and the entity's matrix moves, turns and scales that. VoxelSpace holds the matrices.
 //
-// WHO CALLS voxel_volume_update (M107.3e). One owner moves a volume's meshes on: the simulation, which calls voxel_volume_update every
-// fixed step (so what the volume shows and collides with is a function of the steps, never of the frame rate). A volume that
-// nobody drives (a scene opened in the editor, a world a test draws without running the engine) is built by its passive users, the
-// renderer and the physics, which call voxel_volume_ensure_built from their hooks. While the owner calls voxel_volume_update it does
-// nothing (whatever the result of those calls); once it has been called kVoxelDrivenGraceReads times with no update between (the
-// fixed step stopped: a paused game, the editor's edit mode where a command edits a volume and nothing steps) the volume is built
-// like one nobody drives, so an edit still shows: ensure_built meshes up to kVoxelVolumeChunksPerUpdate dirty chunks and adopts them
-// at once (a bigger volume appears over the next frames, the same chunks every time). One exception: a driven volume none of whose
-// chunks was adopted yet (the first update after a load only starts the jobs, the next adopts them) is built by ensure_built too,
-// so the first frame after a load shows it. A caller of voxel_volume_update that wants a volume to stay its own for good just keeps
-// calling it. Passive users only READ voxel_volume_chunks().
+// WHO CALLS voxel_volume_update (M107.3e). One owner moves a volume's meshes on: the Engine. It calls voxel_volume_update for every
+// volume in each fixed step (so what the volume shows and collides with is a function of the steps, never of the frame rate) and, in
+// a frame that runs no fixed step because the Engine is paused (the editor's edit mode, where a command can edit a volume and nothing
+// steps), once per frame, since that is not simulation. A volume the Engine never updated (a world a test draws or steps without an
+// Engine, a build without the Mesh3D feature) is built by its passive users, the renderer and the physics, which call
+// voxel_volume_ensure_built from their hooks. Once voxel_volume_update has been called for a volume, ensure_built does nothing to it for
+// good, however many frames are drawn between two steps. One exception, which builds what the step would adopt anyway: a volume none of
+// whose chunks was adopted yet (the first update after a load only starts the jobs, the next adopts them) is built by ensure_built too,
+// up to kVoxelVolumeChunksPerUpdate chunks at once (a bigger volume appears over the next steps, the same chunks every time), so the
+// first frame after a load shows it. Passive users only READ voxel_volume_chunks().
 // THE ADOPT HITCH. voxel_volume_update adopts the results of the jobs of the update before with jobs::wait_all, on the calling
 // thread. After an edit that dirties many chunks at once (a flood fill, voxel.from_model, a whole new grid) the next update waits
 // for those meshing jobs: that frame stalls for the time of the slowest job. Keep big edits to a few chunks per frame
@@ -62,9 +61,6 @@ namespace fa {
 inline constexpr int kVoxelVolumeSmoothing = 1;
 // The widest sphere radius of voxel_volume_sphere, in cells: the box (2 r + 1)^3 stays within kVoxelMaxCells, as in voxel_sphere.
 inline constexpr int kVoxelVolumeMaxRadius = 127;
-// How many calls of voxel_volume_ensure_built a driven volume tolerates between two voxel_volume_update calls before the passive users
-// build it again. Each frame's render and each physics sync is one call; a 144 Hz picture over a 60 Hz fixed step is 3 to 4.
-inline constexpr std::uint32_t kVoxelDrivenGraceReads = 6;
 // Chunks a voxel_volume_update submits at most when VoxelUpdateOptions::maxChunks is not given: a cap in chunks, never in time.
 inline constexpr int kVoxelVolumeChunksPerUpdate = 64;
 // Most lodDistances of a VoxelVolume.
@@ -130,8 +126,8 @@ struct VoxelVolumeInfo {
 };
 
 // Reads the volume and starts and adopts mesh jobs (see the header comment). Safe to call every frame: with nothing changed it
-// compares a few numbers. Creates the runtime state on the first call, and a call makes the volume simulation-driven
-// (voxel_volume_ensure_built then leaves it alone while the calls go on, see "WHO CALLS voxel_volume_update").
+// compares a few numbers. Creates the runtime state on the first call, and a call makes the volume driven for good
+// (voxel_volume_ensure_built then leaves it alone, see "WHO CALLS voxel_volume_update").
 VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options = {});
 
 // For the passive users (the renderer, the physics; see "WHO CALLS voxel_volume_update"): builds what a volume nobody drives needs,

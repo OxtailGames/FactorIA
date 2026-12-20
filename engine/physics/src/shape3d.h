@@ -38,6 +38,9 @@ struct ShapeData {
     // A mesh made of pieces, each with a BVH of its own (a VoxelVolume's chunks, voxel_collider.cpp): `geometry` then holds only the bounds
     // of the whole and `nodes` is empty. An edit of one piece builds that piece's shape again and nothing else.
     std::vector<std::shared_ptr<const ShapeData>> parts;
+    // A mesh of parts is one object for as long as its body lives, so its pointer does not tell that a part was made again: this does
+    // (a number no other shape of the world has had; the navigation signature reads it, like a heightfield's `revision`). 0 = unused.
+    std::uint64_t revision = 0;
     // Calls fn(piece) for every BVH of the mesh: the parts, or the mesh itself.
     template <class Fn>
     void for_each_part(Fn&& fn) const {

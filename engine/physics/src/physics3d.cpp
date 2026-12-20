@@ -725,15 +725,17 @@ void Physics3D::sync(World& world) {
             nullptr;  // M107.3e: a VoxelVolume with `collision` on is its own static mesh collider (voxel_collider.cpp)
         if (!ownCollider) {
             if (const Terrain3D* t = std::as_const(world).get<Terrain3D>(e); t && t->collision) {
-                if (const VoxelVolume* v = std::as_const(world).get<VoxelVolume>(e);
-                    v && v->collision && voxelTerrainWarned_.insert(e.bits()).second)
-                    FA_WARN("physics",
+                if (const VoxelVolume* v = std::as_const(world).get<VoxelVolume>(e); v && v->collision) {
+                    const auto [warned, first] = voxelTerrainWarned_.try_emplace(e.bits(), stamp);
+                    warned->second = stamp;  // still both components: the sweep below keeps the entry
+                    if (first)
+                        FA_WARN(
+                            "physics",
                             "entity '{}' has a Terrain3D with collision on and a VoxelVolume with collision on. An "
-                            "entity has one "
-                            "automatic collider and the terrain's is used: the voxel volume does not collide. Put the "
-                            "VoxelVolume "
-                            "on its own entity, or turn collision off on one of them.",
+                            "entity has one automatic collider and the terrain's is used: the voxel volume does not "
+                            "collide. Put the VoxelVolume on its own entity, or turn collision off on one of them.",
                             world.id_of(e));
+                }
                 terrain = t;
                 terrainCollider.emplace();
                 terrainCollider->shape = ColliderShape3D::Heightfield;
@@ -1055,6 +1057,8 @@ void Physics3D::sync(World& world) {
     for (auto it = voxelShapes_.begin();
          it != voxelShapes_.end();)  // volumes that left the world or turned collision off
         it = it->second.seen == stamp ? std::next(it) : voxelShapes_.erase(it);
+    for (auto it = voxelTerrainWarned_.begin(); it != voxelTerrainWarned_.end();)  // the entity lost one of the two
+        it = it->second == stamp ? std::next(it) : voxelTerrainWarned_.erase(it);
     // Sweep destroyed entities / removed components, keeping creation order. What rested on them is woken first.
     bool any = false;
     for (Body& b : bodies_)
