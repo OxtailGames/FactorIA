@@ -247,6 +247,14 @@ run every engine on the main thread. A second `Engine::init` of the same engine 
     read the tree and the bodies, like before (they are called from the thread that steps the world, never during a step).
     Measured (Release, macOS, 15 runs): `physics.raycast3d_1000` (10 000 rays in a settled pile of 1000 bodies)
     318 ms before, 13.4 ms after; `physics.overlap3d_1000` (2000 spheres) 21.8 ms before, 3.9 ms after.
+  - *Voxel volume* (`voxel_collider.cpp`, M107.3e): an entity with a `VoxelVolume` (`collision` on), no `Collider3D` of its own and no
+    `Terrain3D` is one static body of kind `Mesh`. Its triangles are the box cover of each chunk (`VoxelChunkMesh::boxes`, 12 triangles
+    a box, in the volume's local space `(cell - pivot) * voxelSize`), kept per chunk with the `version` they were made from: only the
+    chunks whose version changed are written again, but the BVH of `make_shape_data` has no partial update, so ANY changed chunk builds
+    the whole volume's BVH again (the cost of a dig is the triangles of the volume, once per edit, not per step). `Physics3D::sync`
+    calls `voxel_volume_ensure_built` first, which meshes the dirty chunks itself unless the simulation calls `voxel_volume_update`
+    (one owner, `voxel_volume.h`). A non-static `RigidBody3D` on the entity is refused with a message. Faces shared by two boxes of the
+    cover stay in the mesh (a body sliding over a seam can touch an inner edge).
   - *3D heightfield* (`heightfield3d.h`, `physics3d_heightfield.cpp`, M94.4f): `Collider3D.shape = heightfield` with a
     `Heightfield3D` on the same entity (rows x columns samples, `cellSize`, `heightScale`/`heightOffset`, `heights` and
     optional `holes` as typed arrays, `fa/core/typed_array.h`; plain arrays in scene files) is one static body of kind

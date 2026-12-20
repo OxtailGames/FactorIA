@@ -455,13 +455,14 @@ Result<ModelMesh> voxel_mesh_smooth_chunk(const VoxelGrid& grid, int cx, int cy,
                          options.fullSize.y > 0 ? options.fullSize.y : grid.sy,
                          options.fullSize.z > 0 ? options.fullSize.z : grid.sz};
     const int chunk[3] = {cx, cy, cz};
+    const int cc = options.chunkCells > 0 ? options.chunkCells : kVoxelChunk;
     std::array<int, 3> lo{}, hi{}, o3{};
     for (int i = 0; i < 3; ++i) {
-        const int count = (full[i] + kVoxelChunk - 1) / kVoxelChunk;
+        const int count = (full[i] + cc - 1) / cc;
         if (chunk[i] < 0 || chunk[i] >= count) return ModelMesh{};
         // In the coordinates of the full grid, then of the window.
-        const int l = chunk[i] == 0 ? -pad : chunk[i] * kVoxelChunk;
-        const int h = chunk[i] == count - 1 ? full[i] + pad - 1 : (chunk[i] + 1) * kVoxelChunk;
+        const int l = chunk[i] == 0 ? -pad : chunk[i] * cc;
+        const int h = chunk[i] == count - 1 ? full[i] + pad - 1 : (chunk[i] + 1) * cc;
         lo[std::size_t(i)] = l - off[i];
         hi[std::size_t(i)] = h - off[i];
         o3[std::size_t(i)] = off[i];

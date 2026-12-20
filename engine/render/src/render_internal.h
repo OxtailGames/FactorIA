@@ -30,6 +30,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/sprite_cut.h"
+#include "fa/scene/voxel_doc.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/world.h"
 #include "gpu/device.h"
@@ -1591,6 +1592,24 @@ public:
     // placeholder cube and a failure that teaches (once per id).
     void set_mesh_store(const MeshStore* store);
     std::size_t procedural_mesh_count() const { return procedural_.size(); }
+    // ---- The chunks of VoxelVolumes (M107.3e, renderer_voxel.cpp). RenderScene::add_voxel_volumes puts what a volume's chunk entries
+    // hold here, and the meshes are looked up by name ("voxel:<volume>:<chunk>:<level>:<o|t>", voxel_name): level 0 is the chunk, level n
+    // the n-th coarser one, `t` the blended triangles. A mesh is uploaded when mesh() first asks for it and again when its data was
+    // replaced (a coarse level nobody looks at costs no GPU memory). The volume's palette textures are made here too.
+    static bool is_voxel_name(const std::string& n) { return n.size() > 6 && n.compare(0, 6, "voxel:") == 0; }
+    static std::string voxel_name(std::uint64_t volume, std::uint32_t chunk, int level, bool blended);
+    // A new whole-world build starts: the volumes it does not touch (voxel_touch) are freed by voxel_sweep.
+    void voxel_begin_build() { ++voxelStamp_; }
+    void voxel_sweep();
+    void voxel_touch(std::uint64_t volume);
+    // The palette and the materials of a volume as its textures are made from (made again only when they changed).
+    void voxel_look(std::uint64_t volume, const VoxelPalette& palette, const std::array<VoxelMaterial, 256>& materials);
+    // Replaces (null: removes) one mesh of a volume; the GPU copy is made when the mesh is first drawn.
+    void voxel_put(std::uint64_t volume, std::uint32_t chunk, int level, bool blended,
+                   std::shared_ptr<const MeshData> data);
+    void voxel_release(std::uint64_t volume);                      // every mesh and texture of the volume
+    std::uint64_t voxel_uploads() const { return voxelUploads_; }  // chunk meshes uploaded since the renderer was made
+    std::size_t voxel_mesh_count() const;                          // chunk meshes alive (with or without a GPU copy)
     // A custom material (a *.material.json), built on first use; never null. A material that failed to build has ok == false
     // (the failure is in report() and logged once) and is drawn with the error material.
     MaterialAsset* material(const std::string& path);
@@ -1775,7 +1794,25 @@ private:
             partTextures;  // base color texture of each part ("" = none), resolved again on every use
     };
     MeshAsset* procedural_mesh(const std::string& id);
-    void upload_procedural(ProceduralMesh& pm, const MeshStore::Entry& e);
+    void upload_procedural(ProceduralMesh& pm, const MeshData& d);
+    struct VoxelMeshEntry {
+        ProceduralMesh pm;
+        std::shared_ptr<const MeshData> data;      // what the mesh is
+        std::shared_ptr<const MeshData> uploaded;  // what the GPU copy was made from
+        bool blended = false;
+    };
+    struct VoxelSet {
+        VoxelPalette palette{};
+        std::array<VoxelMaterial, 256> materials{};
+        std::unique_ptr<TextureAsset> palTex, mrTex,
+            emTex;  // base colour (alpha = opacity), g = roughness b = metalness, emission
+        std::unordered_map<std::uint64_t, VoxelMeshEntry> meshes;  // chunk << 8 | level << 1 | blended
+        std::uint64_t seen = 0;
+    };
+    MeshAsset* voxel_mesh(const std::string& name);
+    void destroy_voxel_set(VoxelSet& set);
+    std::unordered_map<std::uint64_t, VoxelSet> voxelSets_;
+    std::uint64_t voxelStamp_ = 0, voxelUploads_ = 0;
     void destroy_procedural(ProceduralMesh& pm);
     void build_material(MaterialAsset& m);
     Result<void> build_material_checked(MaterialAsset& m);

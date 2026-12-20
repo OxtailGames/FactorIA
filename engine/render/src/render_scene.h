@@ -15,6 +15,7 @@
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
+#include "renderer_voxel.h"
 
 namespace fa::render {
 
@@ -247,6 +248,10 @@ private:
     std::deque<MeshRenderer>
         hlodRenderers_;  // the MeshRenderers of the proxy meshes (SceneMesh::mr points here); pointers stay good
     std::deque<MeshRenderer> billboardRenderers_;  // the same for the sprites of the Billboards (SceneMesh::billboard)
+    // The chunks of the VoxelVolumes (M107.3e): entity bits -> the MeshRenderers its chunks are drawn with (SceneMesh::mr points into them),
+    // kept between frames; an entity no whole-world build found is dropped (voxelBuild_ counts those builds).
+    std::unordered_map<std::uint64_t, VoxelEntityCache> voxelCache_;
+    std::uint64_t voxelBuild_ = 0;
     bool anyLods_ = false;
     std::unordered_set<std::string>
         hlodChecked_;  // the .glb/.gltf proxy paths looked for on disk since the last asset reload
@@ -254,6 +259,7 @@ private:
     std::uint64_t hlodChecks_ = 0;
     void add_hlod_proxies(World& world, Assets& assets, Entity scopeRoot);
     void add_billboards(World& world, Assets& assets, Entity scopeRoot);
+    void add_voxel_volumes(World& world, Assets& assets, Entity scopeRoot);
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
     bool built_ = false;

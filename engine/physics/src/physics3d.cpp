@@ -720,13 +720,21 @@ void Physics3D::sync(World& world) {
         // terrain, not for every entity of the sync.
         std::optional<Collider3D> terrainCollider;
         const Terrain3D* terrain = nullptr;
-        if (!ownCollider)
+        VoxelVolume* voxels =
+            nullptr;  // M107.3e: a VoxelVolume with `collision` on is its own static mesh collider (voxel_collider.cpp)
+        if (!ownCollider) {
             if (const Terrain3D* t = std::as_const(world).get<Terrain3D>(e); t && t->collision) {
                 terrain = t;
                 terrainCollider.emplace();
                 terrainCollider->shape = ColliderShape3D::Heightfield;
                 col = &*terrainCollider;
+            } else if (VoxelVolume* v = world.get<VoxelVolume>(e); v && v->collision) {
+                voxels = v;
+                terrainCollider.emplace();
+                terrainCollider->shape = ColliderShape3D::Mesh;
+                col = &*terrainCollider;
             }
+        }
         CharacterController3D* cc = world.get<CharacterController3D>(e);
         Joint3D* jt = world.get<Joint3D>(e);
         if ((!rb && !col && !cc) || world.pending_destroy(e)) continue;  // pending destroy: never seen -> swept below
@@ -780,7 +788,17 @@ void Physics3D::sync(World& world) {
         std::shared_ptr<const ShapeData> shapeData;
         if (col && !cc) {
             const bool isStatic = !rb || rb->type == BodyType::Static;
-            if (col->shape == ColliderShape3D::Mesh && !isStatic)
+            if (voxels && !isStatic)
+                problem = std::format(
+                    "entity '{}' has a VoxelVolume with collision on and a {} RigidBody3D. A voxel volume is static "
+                    "geometry (its collider is a triangle mesh, which a moving body cannot be). Set the RigidBody3D "
+                    "type to static, or remove the RigidBody3D.",
+                    world.id_of(e), rb->type == BodyType::Dynamic ? "dynamic" : "kinematic");
+            else if (voxels) {
+                shapeData = voxel_shape(e, *voxels, stamp, problem);
+                if (!shapeData && problem.empty())
+                    col = nullptr;  // nothing solid (yet): no collider, and no body of its own
+            } else if (col->shape == ColliderShape3D::Mesh && !isStatic)
                 problem = std::format(
                     "entity '{}' has a Collider3D with shape \"mesh\" on a {} RigidBody3D. Triangle meshes are only "
                     "for "
@@ -1022,6 +1040,9 @@ void Physics3D::sync(World& world) {
             wake(b);
         }
     }
+    for (auto it = voxelShapes_.begin();
+         it != voxelShapes_.end();)  // volumes that left the world or turned collision off
+        it = it->second.seen == stamp ? std::next(it) : voxelShapes_.erase(it);
     // Sweep destroyed entities / removed components, keeping creation order. What rested on them is woken first.
     bool any = false;
     for (Body& b : bodies_)

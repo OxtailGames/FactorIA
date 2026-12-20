@@ -12,6 +12,17 @@
 // pivot in cells, (0, 0, 0) without a document) sits at the entity's origin: the volume's own (local) position of a cell point p
 // is (p - pivot) * voxelSize, and the entity's matrix moves, turns and scales that. VoxelSpace holds the matrices.
 //
+// WHO CALLS voxel_volume_update (M107.3e). One owner moves a volume's meshes on: the simulation, which calls voxel_volume_update every
+// fixed step (so what the volume shows and collides with is a function of the steps, never of the frame rate). A volume that
+// nobody drives (a scene opened in the editor, a world a test draws without running the engine) is built by its passive users, the
+// renderer and the physics, which call voxel_volume_ensure_built from their hooks: it does nothing once a volume was ever passed
+// to voxel_volume_update (the owner took over, whatever the result of its calls), and otherwise meshes up to
+// kVoxelVolumeChunksPerUpdate dirty chunks and adopts them at once (a bigger volume appears over the next frames, the same
+// chunks every time). Passive users only READ voxel_volume_chunks().
+// THE ADOPT HITCH. voxel_volume_update adopts the results of the jobs of the update before with jobs::wait_all, on the calling
+// thread. After an edit that dirties many chunks at once (a flood fill, voxel.from_model, a whole new grid) the next update waits
+// for those meshing jobs: that frame stalls for the time of the slowest job. Keep big edits to a few chunks per frame
+// (VoxelUpdateOptions::maxChunks limits the jobs started per call; the rest stay dirty) or make them while a loading screen shows.
 // MESHES. voxel_volume_update() keeps one mesh per 32 x 32 x 32 chunk (kVoxelChunk): a chunk that changed is meshed again by a job
 // ("scene.voxel_mesh", jobs::submit) from a copy of its cells and a margin of the neighbours (made on the main thread), so the
 // result never depends on what the game does next. A chunk edited once is meshed again once, however many cells of it changed, and
@@ -54,14 +65,27 @@ inline constexpr std::size_t kVoxelVolumeMaxLods = 4;
 
 // What the volume draws and collides with in one chunk.
 struct VoxelChunkMesh {
-    VoxelCoord chunk;           // chunk numbers (cell / kVoxelChunk) of this entry
-    std::uint32_t version = 0;  // 0 = not built yet; +1 each time the mesh or the boxes were replaced (also by an empty result)
+    VoxelCoord chunk;  // chunk numbers (cell / kVoxelChunk) of this entry
+    std::uint32_t version =
+        0;  // 0 = not built yet; +1 each time the mesh or the boxes were replaced (also by an empty result)
     // The triangles of the chunk, in the volume's local space; null when the chunk has nothing to draw. One submesh, white
     // material: the colour is the palette texture (voxel_palette_uv) the renderer makes from voxel_volume_palette().
     std::shared_ptr<const MeshData> mesh;
     // VoxelVolume::collision only: boxes (cell coordinates of the volume, both corners inclusive, voxel_box_cover) that cover
     // the chunk's solid cells exactly; null when the volume has no collision or the chunk holds no cell.
     std::shared_ptr<const std::vector<VoxelBox>> boxes;
+    // The triangles drawn with a palette entry that is not opaque (voxel_volume_transparent: the material's transparency above 0 or
+    // a colour alpha below 255), taken OUT of `mesh`, so the renderer can blend them as a mesh of their own. Null when the palette has
+    // no such entry or the chunk holds none of them.
+    std::shared_ptr<const MeshData> transparent;
+    // The chunk at coarser levels (VoxelVolume::lodDistances): lods[n-1] is level n, made from the cells with every 2^n side
+    // downsampled (voxel_downsample), at voxelSize * 2^n, in the same local space. One entry per distance (at most
+    // kVoxelVolumeMaxLods); empty when the volume has no lodDistances. A level that has no triangles has null meshes.
+    struct Lod {
+        std::shared_ptr<const MeshData> mesh;
+        std::shared_ptr<const MeshData> transparent;
+    };
+    std::vector<Lod> lods;
 };
 
 struct VoxelUpdateOptions {
@@ -73,10 +97,10 @@ struct VoxelUpdateOptions {
 };
 
 struct VoxelUpdateResult {
-    int adopted = 0;    // chunk results taken over by this call (VoxelChunkMesh::version went up)
-    int submitted = 0;  // chunk jobs started by this call
-    int pending = 0;    // chunk jobs started and not adopted yet (adopted by the next call)
-    int dirty = 0;      // chunks that still need a job (above maxChunks, or edited since)
+    int adopted = 0;       // chunk results taken over by this call (VoxelChunkMesh::version went up)
+    int submitted = 0;     // chunk jobs started by this call
+    int pending = 0;       // chunk jobs started and not adopted yet (adopted by the next call)
+    int dirty = 0;         // chunks that still need a job (above maxChunks, or edited since)
     bool changed = false;  // adopted > 0 or the chunk grid itself changed (VoxelVolumeInfo::epoch)
     // The first problem (document that cannot be loaded, `voxels` of the wrong length, a chunk over the vertex cap): "" = none.
     std::string error;
@@ -87,17 +111,29 @@ struct VoxelVolumeInfo {
     bool valid = false;         // there are cells to show (a document, or `voxels` with a valid size)
     bool fromDocument = false;  // the cells are the document's frame (`voxels` is empty)
     VoxelCoord size;            // cells
-    VoxelCoord chunks;          // chunks per axis (ceil(size / kVoxelChunk)); chunk (cx, cy, cz) is at cx + chunks.x * (cz + chunks.z * cy)
+    VoxelCoord
+        chunks;  // chunks per axis (ceil(size / kVoxelChunk)); chunk (cx, cy, cz) is at cx + chunks.x * (cz + chunks.z * cy)
     float voxelSize = kVoxelDefaultSize;  // world units per cell side: the component's, else the document's, else 0.1
     Vec3 pivot{0, 0, 0};                  // cells: the document's, (0, 0, 0) without one
-    std::uint64_t id = 0;     // which runtime state this is (it changes when the component is copied or the state is dropped)
-    std::uint32_t epoch = 0;  // changes when the chunk grid or the meshing settings change: every chunk entry starts again
-    std::string error;        // as VoxelUpdateResult::error
+    std::uint64_t id =
+        0;  // which runtime state this is (it changes when the component is copied or the state is dropped)
+    std::uint32_t epoch =
+        0;              // changes when the chunk grid or the meshing settings change: every chunk entry starts again
+    std::string error;  // as VoxelUpdateResult::error
 };
 
 // Reads the volume and starts and adopts mesh jobs (see the header comment). Safe to call every frame: with nothing changed it
-// compares a few numbers. Creates the runtime state on the first call.
+// compares a few numbers. Creates the runtime state on the first call, and the first call makes the volume simulation-driven
+// (voxel_volume_ensure_built then leaves it alone).
 VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options = {});
+
+// For the passive users (the renderer, the physics; see "WHO CALLS voxel_volume_update"): builds what a volume nobody drives needs,
+// and does nothing to a volume that was ever passed to voxel_volume_update. Returns true when it ran an update.
+bool voxel_volume_ensure_built(VoxelVolume& volume);
+
+// Whether palette entry `index` of the volume's palette is drawn blended (its material's transparency above 0 or its colour's alpha
+// below 255), the entries whose triangles go to VoxelChunkMesh::transparent. Valid until the next update or edit.
+bool voxel_volume_transparent(const VoxelVolume& volume, std::uint8_t index);
 
 // Meshes every dirty chunk and adopts the results now (voxel_volume_update in a loop with wait = true and no cap).
 VoxelUpdateResult voxel_volume_build_all(VoxelVolume& volume);
@@ -172,12 +208,14 @@ Result<int> voxel_volume_sphere_world(VoxelVolume& volume, const VoxelSpace& spa
 // What a ray found in a volume.
 struct VoxelVolumeHit {
     bool hit = false;
-    VoxelCoord cell;           // the filled cell
-    VoxelCoord before;         // the cell the ray was in before it: where a block would be added
-    std::uint8_t value = 0;    // its palette index
-    float distance = 0;        // world distance from the ray's origin to the face
-    Vec3 point{0, 0, 0};       // world position of the hit point
-    Vec3 normal{0, 0, 0};      // world direction of the face hit (unit; zero when the ray started inside the cell). Exact for a uniform scale
+    VoxelCoord cell;         // the filled cell
+    VoxelCoord before;       // the cell the ray was in before it: where a block would be added
+    std::uint8_t value = 0;  // its palette index
+    float distance = 0;      // world distance from the ray's origin to the face
+    Vec3 point{0, 0, 0};     // world position of the hit point
+    Vec3 normal{
+        0, 0,
+        0};  // world direction of the face hit (unit; zero when the ray started inside the cell). Exact for a uniform scale
 };
 // A ray in the world (`direction` need not be unit length) against the volume's cells, up to `maxDistance` world units. A volume
 // without cells, a space that is not valid or a direction that is zero is a miss.

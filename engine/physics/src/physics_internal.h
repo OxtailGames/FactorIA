@@ -304,6 +304,23 @@ struct UnionFind {
 
 struct Physics3DTestAccess;  // the manifold tests call collide() on hand-made bodies
 
+// The triangles of a VoxelVolume's box cover, per chunk, and the shape made from them (voxel_collider.cpp).
+struct VoxelChunkTris {
+    std::uint32_t version = 0;  // VoxelChunkMesh::version these triangles were made from
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;  // local to `positions`
+};
+struct VoxelShape {
+    std::uint64_t volumeId = 0;  // VoxelVolumeInfo::id and epoch: another one starts every chunk again
+    std::uint32_t epoch = 0;
+    std::uint64_t seen = 0;  // the sync that last found the entity
+    std::vector<VoxelChunkTris> chunks;
+    std::shared_ptr<const ShapeData> data;  // null: nothing solid
+    std::string problem;
+    std::uint64_t rebuilds = 0;  // chunks whose triangles were made again, over the life of the entry
+    std::uint64_t bvhBuilds = 0;
+};
+
 class Physics3D {
     friend struct Physics3DTestAccess;
 
@@ -829,6 +846,11 @@ private:
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, std::string& problem);
     void prune_procedural_shapes(
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated
+    // ---- VoxelVolume colliders (voxel_collider.cpp): one static triangle mesh per volume, made of the box cover of its chunks
+    std::unordered_map<std::uint64_t, VoxelShape> voxelShapes_;  // entity bits -> shape
+    // The shape of the volume on `e` (null when it has no solid cell or a problem: `problem` says why).
+    std::shared_ptr<const ShapeData> voxel_shape(Entity e, VoxelVolume& volume, std::uint64_t stamp,
+                                                 std::string& problem);
     // ---- navigation
     struct NavState {
         Entity e;

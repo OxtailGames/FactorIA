@@ -158,8 +158,8 @@ Result<ModelMesh> voxel_mesh_greedy(const VoxelGrid& grid, const VoxelMeshOption
 Result<ModelMesh> voxel_mesh_chunk(const VoxelGrid& grid, int cx, int cy, int cz, const VoxelMeshOptions& options) {
     if (auto bad = check_options(options)) return *bad;
     if (grid.sx <= 0 || grid.sy <= 0 || grid.sz <= 0 || cx < 0 || cy < 0 || cz < 0) return ModelMesh{};
-    const std::int64_t lo[3] = {std::int64_t(cx) * kVoxelChunk, std::int64_t(cy) * kVoxelChunk,
-                                std::int64_t(cz) * kVoxelChunk};
+    const std::int64_t cc = options.chunkCells > 0 ? options.chunkCells : kVoxelChunk;
+    const std::int64_t lo[3] = {std::int64_t(cx) * cc, std::int64_t(cy) * cc, std::int64_t(cz) * cc};
     const int off[3] = {options.cellOffset.x, options.cellOffset.y, options.cellOffset.z};
     const int full[3] = {options.fullSize.x > 0 ? options.fullSize.x : grid.sx,
                          options.fullSize.y > 0 ? options.fullSize.y : grid.sy,
@@ -168,7 +168,7 @@ Result<ModelMesh> voxel_mesh_chunk(const VoxelGrid& grid, int cx, int cy, int cz
     for (int i = 0; i < 3; ++i) {
         if (lo[i] >= full[i]) return ModelMesh{};
         l[i] = int(lo[i] - off[i]);  // window coordinates
-        h[i] = int(std::min<std::int64_t>(lo[i] + kVoxelChunk, full[i]) - off[i]);
+        h[i] = int(std::min<std::int64_t>(lo[i] + cc, full[i]) - off[i]);
         o3[i] = off[i];
     }
     return mesh_box(grid, l, h, options, o3);
