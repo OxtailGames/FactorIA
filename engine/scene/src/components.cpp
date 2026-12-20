@@ -2727,19 +2727,26 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "smooth", &VoxelVolume::smooth,
             "true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false "
             "(default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.")
-        .field(
-            "collision", &VoxelVolume::collision,
-            "true: the volume gets static box colliders, a few large boxes per 32-cell chunk that cover its solid "
-            "cells; "
-            "a chunk that changes gets its boxes again. false (default): the volume has no collider of its own. Needs "
-            "the Physics3D feature.")
+        .field("collision", &VoxelVolume::collision,
+               "true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and "
+               "together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has "
+               "its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the "
+               "volume then does not collide and a warning says so, put it on its own entity). Only the box faces "
+               "that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, "
+               "and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is "
+               "refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.")
         .field("castShadows", &VoxelVolume::castShadows,
                "true (default) = the volume shadows the scene. Needs a light that casts shadows.")
         .field(
             "lodDistances", &VoxelVolume::lodDistances,
             "Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first "
-            "distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. [] (default) = always "
-            "full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120].")
+            "distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is "
+            "from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one "
+            "level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 "
+            "distances. A flat array of "
+            "numbers, e.g. [40, 120]. The more distances, the more chunks an edit "
+            "near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the "
+            "number of distances).")
         .field(
             "sizeX", &VoxelVolume::sizeX,
             "Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with "

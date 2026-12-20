@@ -87,6 +87,9 @@ struct VoxelMeshOptions {
     // Both fields are ignored by the functions meshing a whole grid.
     VoxelCoord cellOffset{0, 0, 0};
     VoxelCoord fullSize{0, 0, 0};
+    // Cells per chunk side for voxel_mesh_chunk and voxel_mesh_smooth_chunk: 0 = kVoxelChunk (32). The chunks of a grid made by
+    // voxel_downsample(grid, f) that cover the same space as the 32-cell chunks of the original are 32 / f cells wide.
+    int chunkCells = 0;
 };
 
 // The whole grid as a blocky mesh. An empty or all-air grid gives an empty mesh. Errors: voxelSize not above 0 (finite), or

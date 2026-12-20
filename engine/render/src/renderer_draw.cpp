@@ -1669,7 +1669,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.probe = sm.probe;
         mi.probeKey = sm.probeKey;
         mi.refl = sm.refl;
-        mi.dist = length(mi.model.translation() - fr.cam.position);
+        mi.dist = sm.voxelDist ? length(mi.model.transform_point(sm.voxelCentre) - fr.cam.position)
+                               : length(mi.model.translation() - fr.cam.position);
         meshBlended.push_back(sm.blended ? 1 : 0);
     }
     // Levels of detail (M75.1). Each job picks with its own camera (a split-screen camera, a render target, a CameraView); a probe or GI
@@ -1771,7 +1772,10 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         if (!sm->hasLods) continue;
         float screenSize = 0.0f;
-        const float lodDist = qualityOn ? mi.dist * std::max(quality.lodDistanceScale, 1.0f) : mi.dist;
+        // A volume's chunks all pick the level of the whole volume: by the distance to its box, so a camera inside it sees the fine one.
+        const float lodBase =
+            sm->voxelDist ? voxel_box_distance(mi.model, sm->voxelMin, sm->voxelMax, fr.cam.position) : mi.dist;
+        const float lodDist = qualityOn ? lodBase * std::max(quality.lodDistanceScale, 1.0f) : lodBase;
         if (mr.lodMode ==
             LodMode::ScreenSize) {  // the box of the nearest level, so the size does not change with the level
             const float scale = std::max({length(Vec3{mi.model.at(0, 0), mi.model.at(0, 1), mi.model.at(0, 2)}),

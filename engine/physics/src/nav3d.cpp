@@ -342,7 +342,8 @@ std::uint64_t Physics3D::nav_obstacle_signature(const Body& b) {
     h.v3(b.lcenter);
     h.v3(b.gscale);
     h.u64(std::uint64_t(reinterpret_cast<std::uintptr_t>(b.data.get())));
-    h.u64(b.hf ? b.hf->revision : 0);  // (a heightfield's samples: every edit changes it)
+    h.u64(b.hf ? b.hf->revision : 0);      // (a heightfield's samples: every edit changes it)
+    h.u64(b.data ? b.data->revision : 0);  // (a VoxelVolume's mesh: every dig changes it)
     return h.h;
 }
 

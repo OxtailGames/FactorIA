@@ -133,8 +133,10 @@ std::shared_ptr<ShapeData> make_shape_data(std::shared_ptr<const MeshGeometry> g
     return d;
 }
 
-bool ray_triangles(const ShapeData& data, Vec3 origin, Vec3 dir, float maxT, float& tOut, std::uint32_t& triOut,
-                   Vec3& normal) {
+namespace {
+
+bool ray_triangles_of_one(const ShapeData& data, Vec3 origin, Vec3 dir, float maxT, float& tOut, std::uint32_t& triOut,
+                          Vec3& normal) {
     if (data.nodes.empty()) return false;
     const Vec3 inv{std::fabs(dir.x) > 1e-12f ? 1.0f / dir.x : 1e30f, std::fabs(dir.y) > 1e-12f ? 1.0f / dir.y : 1e30f,
                    std::fabs(dir.z) > 1e-12f ? 1.0f / dir.z : 1e30f};
@@ -180,6 +182,28 @@ bool ray_triangles(const ShapeData& data, Vec3 origin, Vec3 dir, float maxT, flo
             normal = dot(nn, dir) > 0.0f ? -nn : nn;
             found = true;
         }
+    }
+    return found;
+}
+
+}  // namespace
+
+bool ray_triangles(const ShapeData& data, Vec3 origin, Vec3 dir, float maxT, float& tOut, std::uint32_t& triOut,
+                   Vec3& normal) {
+    if (data.parts.empty()) return ray_triangles_of_one(data, origin, dir, maxT, tOut, triOut, normal);
+    bool found = false;
+    float best = maxT;
+    for (const std::shared_ptr<const ShapeData>& part :
+         data.parts) {  // the nearest hit of the parts, the first part on a tie
+        float t = 0.0f;
+        std::uint32_t tri = 0;
+        Vec3 n;
+        if (!ray_triangles_of_one(*part, origin, dir, best, t, tri, n) || (found && !(t < best))) continue;
+        best = t;
+        tOut = t;
+        triOut = tri;
+        normal = n;
+        found = true;
     }
     return found;
 }
