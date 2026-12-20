@@ -236,6 +236,50 @@ struct Billboard {
     float pixelsPerUnit = 100;   // world size of a sprite whose Sprite.size is 0: its region in pixels divided by this
 };
 
+// M107: a 2D object built from slices, like the pages of a book seen from above: the slice sheet is cut into `slices` equal
+// cells (cell 0, the bottom slice, first) and the renderer draws each cell as one quad, every slice `spacing` world units
+// above the one below along the screen's up axis (the world's +Y, before the entity's rotation), so a turning stack looks
+// like a solid. One draw item, sorted by the position of its base like a Sprite. Fields named like those of Sprite mean the
+// same. The system that draws it is 107.1a; this struct only declares the data.
+struct SpriteStack {
+    std::string texture;       // asset path of the slice sheet; "" draws solid slices of `color`
+    std::string normalMap;     // optional sheet with the same layout as `texture`; needs lit
+    std::int32_t slices = 8;   // 1..256: how many cells the sheet holds, bottom slice first
+    std::int32_t columns = 0;  // cells per row of the sheet; 0 = every slice in one row
+    float spacing = 0.0f;      // world units each slice sits above the one below; 0 = one texel at the sheet's pixels
+    Vec2 size{0, 0};           // world size of one slice; 0 = the cell's size in pixels
+    Vec2 pivot{0.5f, 0.0f};    // anchor inside a slice: 0,0 = bottom-left, 1,1 = top-right; of the BOTTOM slice
+    Color color{1, 1, 1, 1};   // tint multiplied with the texture
+    bool flipX = false;
+    bool flipY = false;
+    std::int32_t layer =
+        0;  // draw order: higher layers draw on top; ties sort by position.y (lower y on top) then creation
+    bool pixelArt = true;          // nearest-neighbour filtering when true, linear otherwise
+    bool lit = false;              // shaded by Light2D entities and SceneSettings.ambientLight
+    std::int32_t lightLayers = 1;  // bit mask of the Light2D.lightLayers that light this stack (bit 0 = 1)
+};
+
+// M107: a grid of cubes (a voxel model) drawn in 3D, which a game can dig into. It shows the `*.voxel.json` named by
+// `document` (the format and the commands that edit it: fa/scene/voxel_doc.h). Its own cells live in `voxels`: empty = the
+// volume shows its document and the scene file stores only the path; the first edit by the game copies the document's frame
+// into `voxels` and `size*`, and from then on those cells are saved with the scene. The meshing, drawing, collision and the
+// scripts are 107.3d and 107.3e; this struct only declares the data.
+struct VoxelVolume {
+    std::string document;    // project path of a *.voxel.json
+    std::int32_t frame = 0;  // which frame of the document shows (0-based; out of range = the last)
+    float voxelSize = 0.0f;  // world units per cell side; 0 = the document's
+    bool smooth = false;     // true: marching cubes round the surface instead of showing blocks
+    bool collision = false;  // true: static box colliders (a greedy cover of the solid cells) per chunk
+    bool castShadows = true;
+    ArrayF32
+        lodDistances;  // camera distances (metres, ascending) from which the volume is drawn at half, a quarter... of the detail
+    std::int32_t sizeX = 0;  // cells along x of `voxels`; 0 with `voxels` empty
+    std::int32_t sizeY = 0;
+    std::int32_t sizeZ = 0;
+    ArrayU8
+        voxels;  // sizeX * sizeY * sizeZ palette indices (0 = empty) in the ORDER of voxel_grid.h: x + sizeX * (z + sizeZ * y)
+};
+
 // Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
 // entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
 // effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a

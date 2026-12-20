@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/voxel.schema.json",
+  "title": "FactorIA voxel model (*.voxel.json)",
+  "description": "A model made of cubes of one palette colour: a size in cells, a palette of up to 255 colours, layers, and frames of cells stored per layer in 32 x 32 x 32 chunks (run-length pairs, base64). Edited by the voxel.* commands and the editor's Voxel panel; drawn by a VoxelVolume, baked to a .glb by voxel.bake and cut into a sprite stack by assets.bake_stack. Errors name the file and the JSON pointer. See fa/scene/voxel_doc.h for the cell order and the run-length format.",
+  "type": "object",
+  "required": [
+    "format",
+    "size"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.voxel/1",
+      "description": "File format identifier. Always \"factoria.voxel/1\"."
+    },
+    "size": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1024
+      },
+      "description": "Cells along x, y and z (+X right, +Y up, +Z towards the viewer). Each 1 to 1024, and the three multiplied at most 16777216."
+    },
+    "voxelSize": {
+      "type": "number",
+      "minimum": 0.0001,
+      "maximum": 1000,
+      "default": 0.1,
+      "description": "World units of one cell side. A VoxelVolume can override it."
+    },
+    "pivot": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      },
+      "description": "Where the model's origin sits, in cells [x, y, z]. [0, 0, 0] (default) = the corner with the lowest x, y and z."
+    },
+    "palette": {
+      "type": "array",
+      "maxItems": 255,
+      "items": {
+        "type": "string",
+        "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+      },
+      "description": "The colours of the palette indices 1, 2, 3...: \"#rrggbb\" or \"#rrggbbaa\". Index 0 is the empty cell and has no entry."
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/material"
+      },
+      "description": "Properties beyond the colour, keyed by the palette index as text (\"3\"). Only indices that differ from the defaults are written."
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/layer"
+      },
+      "description": "The layers, drawn in order (a later layer wins where it is not empty). At most 64, with unique names. Default: one layer \"Layer 1\"."
+    },
+    "frames": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/frame"
+      },
+      "description": "The animation frames, each with the cells of every layer. At most 256, and frames x layers x cells at most 67108864. Default: one empty frame of 0.1 s."
+    }
+  },
+  "$defs": {
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a palette index looks like beyond its colour.",
+      "properties": {
+        "emissive": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0,
+          "description": "0..1: how much of its colour the cell gives out as light."
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.8,
+          "description": "0..1: 0 = a mirror, 1 = fully rough."
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0,
+          "description": "0..1."
+        },
+        "transparency": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0,
+          "description": "0..1: 0 = opaque, 1 = invisible."
+        }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique in the document."
+        },
+        "visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "A hidden layer is kept in the file but left out of the model."
+        }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "default": 0.1,
+          "description": "Seconds this frame shows in an animation."
+        },
+        "chunks": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/chunk"
+            }
+          },
+          "description": "One list of chunks per layer, in the order of `layers`; a shorter list leaves the last layers empty. Only chunks with a non-empty cell are written."
+        }
+      }
+    },
+    "chunk": {
+      "type": "object",
+      "required": [
+        "at",
+        "cells"
+      ],
+      "additionalProperties": false,
+      "description": "The 32 x 32 x 32 cells at chunk coordinates `at` (a chunk on the model's edge is smaller).",
+      "properties": {
+        "at": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "description": "Chunk coordinates [cx, cy, cz]: the first cell is [cx * 32, cy * 32, cz * 32]."
+        },
+        "cells": {
+          "type": "string",
+          "maxLength": 87384,
+          "description": "Base64 (standard, padded) of byte pairs (n, v): the next n + 1 cells (in the order x, then z, then y, inside the chunk) hold palette index v. The pairs cover exactly the chunk's cells."
+        }
+      }
+    }
+  }
+}
