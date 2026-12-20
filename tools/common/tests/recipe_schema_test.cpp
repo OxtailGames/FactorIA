@@ -12,6 +12,7 @@
 #include "asset_test_helpers.h"
 #include "rig2d_internal.h"
 #include "audio_test_wav.h"
+#include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
@@ -263,6 +264,15 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     }
     run(p, "sprite.generate", {{"kind", "creature_parts"}, {"seed", 1}, {"out", "assets/creatures/beetle"}});
 
+    {  // a voxel document baked with its palette picture and one LOD
+        VoxelDoc doc = *make_voxel_doc({4, 4, 4});
+        doc.palette[1] = {200, 100, 50, 255};
+        for (int x = 0; x < 4; ++x)
+            for (int z = 0; z < 4; ++z)
+                if ((x + z) % 2 == 0) doc.grid(0, 0).set(x, 0, z, 1);
+        write_all(p.file("assets/voxels/pad.voxel.json"), dump_json(voxel_doc_to_json(doc)));
+        run(p, "voxel.bake", {{"path", "assets/voxels/pad.voxel.json"}, {"lods", 1}});
+    }
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;
     const Json manifest = p.manifest();

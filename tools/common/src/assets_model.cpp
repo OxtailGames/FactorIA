@@ -1617,6 +1617,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_building_commands(registry, projectDir);
     register_spline_bake_commands(registry, projectDir);
     register_rock_commands(registry, projectDir);
+    register_voxel_bake_commands(registry, projectDir);
     register_cliff_commands(registry, projectDir);
     // Capabilities (capability.h): the documents and the .glb files they bake to are project files; info and select only look.
     using namespace capability_sets;
@@ -1624,6 +1625,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                  {{"model.info", reads()},
                                   {"model.select", reads()},
                                   {"model.bake", writes_project()},
+                                  {"voxel.bake", writes_project()},
                                   {"model.create", writes_project()},
                                   {"model.edit", writes_project()},
                                   {"model.game_ready", writes_project()},

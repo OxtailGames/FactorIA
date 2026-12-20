@@ -2487,6 +2487,7 @@
     "video.check": "0.52.0",
     "voxel.add_frame": "unreleased",
     "voxel.add_layer": "unreleased",
+    "voxel.bake": "unreleased",
     "voxel.boolean": "unreleased",
     "voxel.box": "unreleased",
     "voxel.check": "unreleased",
