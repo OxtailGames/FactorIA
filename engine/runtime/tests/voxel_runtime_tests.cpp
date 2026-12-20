@@ -274,11 +274,13 @@ TEST_CASE("voxel volume: the engine meshes a volume in the fixed step, and a dig
     CHECK(bumped == std::set<int>{0, 1});
 }
 
-TEST_CASE("voxel volume: a paused engine (the editor's edit mode) meshes an edit made by a command, once per frame") {
+TEST_CASE("voxel volume: the editor's edit mode meshes an edit made by a command, once per frame") {
     TempProject p;
     Engine e;
     std::string err;
-    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    EngineConfig c = cfg(p);
+    c.editorMode = true;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
     Entity wall = make_wall(e);
     e.step(3);
     const std::vector<std::uint32_t> built = versions(e, wall);
@@ -290,6 +292,27 @@ TEST_CASE("voxel volume: a paused engine (the editor's edit mode) meshes an edit
     for (std::size_t i = 0; i < after.size(); ++i)
         if (after[i] != built[i]) bumped.insert(int(i));
     CHECK(bumped == std::set<int>{0});
+}
+
+TEST_CASE(
+    "voxel volume: a game paused with game.pause meshes an edit at the next step, however many frames are drawn") {
+    // The chunk versions after the step that follows a dig made while paused: the same with no frame drawn and with ten.
+    auto run = [](int frames) {
+        TempProject p;
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+        Entity wall = make_wall(e);
+        e.step(3);
+        const std::vector<std::uint32_t> built = versions(e, wall);
+        call_ok(e, "game.pause", Json::object());
+        call_ok(e, "voxel.set_at", Json::parse(R"({"entity":"wall","cell":[5,5,5],"value":0})"));
+        for (int i = 0; i < frames; ++i) e.frame(1.0 / 60.0);
+        CHECK(versions(e, wall) == built);  // the frames of a paused game mesh nothing
+        e.step(1);
+        return versions(e, wall);
+    };
+    CHECK(run(0) == run(10));
 }
 
 TEST_CASE("voxel volume: a scene saved after a dig and loaded again keeps the hole") {

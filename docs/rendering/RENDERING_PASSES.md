@@ -190,9 +190,10 @@ backend-specific in it.
 - **Who updates the volume.** One owner meshes a volume: `voxel_volume_update` called by the simulation's fixed step (what a game with
   dig scripts gets). A volume nobody calls it for is built by the renderer (and by the physics) with `voxel_volume_ensure_built`, which does
   nothing while `voxel_volume_update` keeps being called for that volume, so a picture and a collider do not depend on the frame rate.
-  The Engine also calls it once per frame when it is paused and runs no fixed step (the editor's edit mode, where a command edits the
-  volume and nothing steps), so that an edit shows there; that is not simulation, and a volume the Engine updated is never built by the
-  renderer again, however many frames are drawn between two steps.
+  The Engine also calls it once per frame in the editor's edit mode (paused, no fixed step, where a command edits the volume), so that
+  an edit shows there; that is not simulation. A game paused with `game.pause` is not that case: an edit made while it is paused shows
+  from the next step on, whatever number of frames is drawn meanwhile. A volume the Engine updated is never built by the renderer
+  again, however many frames are drawn between two steps.
   A driven volume none of whose chunks was adopted yet is built by the renderer too: the first update after a load only starts the
   jobs and the next adopts them, so the first frame after a load (or a single capture frame) draws the volume instead of an empty one. That build takes up to
   `kVoxelVolumeChunksPerUpdate` chunks of a big volume and waits for them; the rest appear over the next steps (or frames, while paused). After a big edit

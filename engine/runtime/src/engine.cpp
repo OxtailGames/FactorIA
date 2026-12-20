@@ -2051,9 +2051,10 @@ void Engine::frame(double dt) {
         jobs::run_main_thread_tasks();
         I.audio.service();  // the sounds a paused game (or the editor) still plays keep their streams decoded
         I.world.interp().clear_poses();  // a paused game (and the editor's pause / step) shows the real pose
-        // No fixed step runs, so nothing else meshes a VoxelVolume the editor's commands just edited: once per frame, like a step would.
-        // Not simulation, so the frame rate cannot change what a running game shows (fa/scene/voxel_volume.h, "WHO CALLS").
-        if (feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
+        // The editor's edit mode runs no fixed step, so nothing else meshes a VoxelVolume its commands just edited: once per frame.
+        // Only there: a game paused with game.pause keeps its volumes to the steps, so the frames drawn while it is paused cannot
+        // change which step a dig's collider shows in (fa/scene/voxel_volume.h, "WHO CALLS").
+        if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
         I.render(0.0);

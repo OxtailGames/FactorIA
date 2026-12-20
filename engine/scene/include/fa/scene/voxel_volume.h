@@ -14,8 +14,9 @@
 //
 // WHO CALLS voxel_volume_update (M107.3e). One owner moves a volume's meshes on: the Engine. It calls voxel_volume_update for every
 // volume in each fixed step (so what the volume shows and collides with is a function of the steps, never of the frame rate) and, in
-// a frame that runs no fixed step because the Engine is paused (the editor's edit mode, where a command can edit a volume and nothing
-// steps), once per frame, since that is not simulation. A volume the Engine never updated (a world a test draws or steps without an
+// a frame of the editor's edit mode (a paused editor Engine: a command can edit a volume and nothing steps), once per frame, since
+// that is not simulation. A game paused with game.pause is not that case: its volumes wait for the next step, so the frames drawn
+// while it is paused cannot change which step an edit shows in. A volume the Engine never updated (a world a test draws or steps without an
 // Engine, a build without the Mesh3D feature) is built by its passive users, the renderer and the physics, which call
 // voxel_volume_ensure_built from their hooks. Once voxel_volume_update has been called for a volume, ensure_built does nothing to it for
 // good, however many frames are drawn between two steps. One exception, which builds what the step would adopt anyway: a volume none of
