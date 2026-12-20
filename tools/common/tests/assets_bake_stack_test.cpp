@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -39,9 +40,7 @@ std::string message(const CommandResult& r) {
 
 const char* kSheet = "assets/sprites/crate.stack.png";
 
-Json crate_args() {
-    return Json{{"voxel", "assets/voxels/crate.voxel.json"}, {"out", kSheet}};
-}
+Json crate_args() { return Json{{"voxel", "assets/voxels/crate.voxel.json"}, {"out", kSheet}}; }
 
 std::string cube_gltf() {
     std::vector<std::uint8_t> bytes(96 + 72);
@@ -99,7 +98,8 @@ TEST_CASE("assets.bake_stack: a 2x3x2 document is a 3-cell sheet with the exact 
     CHECK_FALSE(p.exists("assets/sprites/crate.stack_n.png"));
 }
 
-TEST_CASE("assets.bake_stack: columns and cellSize lay the cells out left to right, top to bottom, scaled by nearest neighbour") {
+TEST_CASE("assets.bake_stack: columns and cellSize lay the cells out left to right, top to bottom, scaled by nearest "
+          "neighbour") {
     AssetsProject p;
     put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
     Json a = crate_args();
@@ -189,7 +189,8 @@ TEST_CASE("assets.bake_stack: the prefab sets spacing, size and a collider from 
     CHECK(c["Collider2D"]["size"][0].get<double>() == doctest::Approx(2.0));
     CHECK(c["Collider2D"]["size"][1].get<double>() == doctest::Approx(1.0));
     CHECK(c["Collider2D"]["offset"][0].get<double>() == doctest::Approx(0.0));
-    CHECK(c["Collider2D"]["offset"][1].get<double>() == doctest::Approx(0.5));  // the box is the whole cell: its centre is 2 px up
+    CHECK(c["Collider2D"]["offset"][1].get<double>() ==
+          doctest::Approx(0.5));  // the box is the whole cell: its centre is 2 px up
 
     // A footprint that does not fill its box (corners cut) is round: auto picks a circle.
     VoxelDoc disc = make_voxel_doc({4, 1, 4}).value();
@@ -221,7 +222,8 @@ TEST_CASE("assets.bake_stack: dryRun writes nothing") {
     CHECK_FALSE(p.exists("assets.json"));
 }
 
-TEST_CASE("assets.bake_stack: the same input gives the same bytes; an existing sheet needs overwrite; regenerate follows the document") {
+TEST_CASE("assets.bake_stack: the same input gives the same bytes; an existing sheet needs overwrite; regenerate "
+          "follows the document") {
     AssetsProject p;
     put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
     p.ok("assets.bake_stack", crate_args());
@@ -246,7 +248,8 @@ TEST_CASE("assets.bake_stack: the same input gives the same bytes; an existing s
 TEST_CASE("assets.bake_stack: both or neither of voxel and model, and a wrong slices, say what to do") {
     AssetsProject p;
     put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
-    CommandResult r = p.call("assets.bake_stack", Json{{"voxel", "assets/voxels/crate.voxel.json"}, {"model", "assets/models/a.glb"}});
+    CommandResult r = p.call("assets.bake_stack",
+                             Json{{"voxel", "assets/voxels/crate.voxel.json"}, {"model", "assets/models/a.glb"}});
     REQUIRE_FALSE(r.ok);
     CHECK(message(r).find("/model") != std::string::npos);
     CHECK(message(r).find("both") != std::string::npos);
@@ -268,4 +271,62 @@ TEST_CASE("assets.bake_stack: both or neither of voxel and model, and a wrong sl
     REQUIRE_FALSE(r.ok);
     CHECK(message(r).find("cellSize") != std::string::npos);
     CHECK_FALSE(p.exists(kSheet));
+}
+
+TEST_CASE(
+    "assets.bake_stack: the sheet limits, a frame out of range and a bad model are errors that name the argument") {
+    AssetsProject p;
+    // 32 x 256 x 32 voxels at 16 pixels: cells of 512 x 512, 256 slices.
+    VoxelDoc big = make_voxel_doc({32, 256, 32}).value();
+    big.palette[1] = VoxelColor{255, 0, 0, 255};
+    big.grid(0, 0).set(0, 0, 0, 1);
+    put_doc(p, "assets/voxels/big.voxel.json", big);
+    Json a = Json{{"voxel", "assets/voxels/big.voxel.json"}, {"cellSize", 16}, {"columns", 32}};
+    CommandResult r = p.call("assets.bake_stack", a);  // 16384 x 4096 = 64 million pixels
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/cellSize") != std::string::npos);
+    CHECK(message(r).find("million pixels") != std::string::npos);
+    a["columns"] = 256;  // 131072 pixels wide
+    r = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/cellSize") != std::string::npos);
+    CHECK(message(r).find("16384") != std::string::npos);
+
+    put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
+    a = crate_args();
+    a["frame"] = 3;
+    r = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/frame") != std::string::npos);
+    CHECK(message(r).find("frame(s)") != std::string::npos);
+
+    REQUIRE(fs::write_text(p.dir + "/assets/models/bad.glb", "not a model").ok());
+    r = p.call("assets.bake_stack", Json{{"model", "assets/models/bad.glb"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/model") != std::string::npos);
+}
+
+TEST_CASE("assets.bake_stack: arguments with no effect and a columns beyond the slices warn; an existing prefab hint "
+          "says overwrite replaces it all") {
+    AssetsProject p;
+    REQUIRE(fs::write_text(p.dir + "/assets/models/cube.gltf", cube_gltf()).ok());
+    Json r = p.ok("assets.bake_stack", Json{{"model", "assets/models/cube.gltf"},
+                                            {"slices", 4},
+                                            {"frame", 2},
+                                            {"pixelsPerUnit", 8},
+                                            {"columns", 9},
+                                            {"dryRun", true}});
+    std::string all = r["warnings"].dump();
+    CHECK(all.find("`frame` 2 is ignored") != std::string::npos);
+    CHECK(all.find("`pixelsPerUnit` is ignored without `prefab`") != std::string::npos);
+    CHECK(all.find("`columns` 9 is more than the 4 slices") != std::string::npos);
+
+    put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
+    Json a = crate_args();
+    a["prefab"] = true;
+    p.ok("assets.bake_stack", a);
+    std::filesystem::remove(std::filesystem::path(fs::path_from_utf8(p.dir)) / kSheet);  // the prefab stays
+    const CommandResult again = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(again.ok);
+    CHECK(message(again).find("including what was changed in it by hand") != std::string::npos);
 }
