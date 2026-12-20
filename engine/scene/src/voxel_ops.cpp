@@ -488,15 +488,19 @@ Result<Changes> voxel_replace_color(VoxelGrid& grid, std::uint8_t from, std::uin
     return w.finish();
 }
 
-VoxelRayHit voxel_raycast(const VoxelGrid& grid, Vec3 origin, Vec3 dirIn, float maxDistance) {
+namespace {
+
+// The walk of voxel_raycast over any cells: `cell_at(x, y, z)` gives the palette index of a cell inside the grid.
+template <class CellAt>
+VoxelRayHit ray_walk(int sx, int sy, int sz, const CellAt& cell_at, Vec3 origin, Vec3 dirIn, float maxDistance) {
     VoxelRayHit miss;
-    if (!grid_ok(grid) || !(maxDistance > 0.0f)) return miss;
+    if (!(maxDistance > 0.0f)) return miss;
     double o[3] = {origin.x, origin.y, origin.z};
     double d[3] = {dirIn.x, dirIn.y, dirIn.z};
     const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (!std::isfinite(len) || len <= 0.0 || !std::isfinite(o[0] + o[1] + o[2])) return miss;
     for (double& v : d) v /= len;
-    const int size[3] = {grid.sx, grid.sy, grid.sz};
+    const int size[3] = {sx, sy, sz};
     const double maxT = maxDistance;
 
     int cell[3];
@@ -540,7 +544,7 @@ VoxelRayHit voxel_raycast(const VoxelGrid& grid, Vec3 origin, Vec3 dirIn, float 
         h.distance = float(t);
         return h;
     };
-    if (grid.get(cell[0], cell[1], cell[2]) != 0) return hit_at(t0);
+    if (cell_at(cell[0], cell[1], cell[2]) != 0) return hit_at(t0);
 
     int step[3];
     double tMax[3], tDelta[3];
@@ -564,9 +568,29 @@ VoxelRayHit voxel_raycast(const VoxelGrid& grid, Vec3 origin, Vec3 dirIn, float 
         if (cell[a] < 0 || cell[a] >= size[a]) return miss;
         normal[0] = normal[1] = normal[2] = 0;
         normal[a] = -step[a];
-        if (grid.cells[grid.index(cell[0], cell[1], cell[2])] != 0) return hit_at(t);
+        if (cell_at(cell[0], cell[1], cell[2]) != 0) return hit_at(t);
         tMax[a] += tDelta[a];
     }
+}
+
+}  // namespace
+
+VoxelRayHit voxel_raycast(const VoxelGrid& grid, Vec3 origin, Vec3 dir, float maxDistance) {
+    if (!grid_ok(grid)) return {};
+    return ray_walk(
+        grid.sx, grid.sy, grid.sz, [&](int x, int y, int z) { return grid.cells[grid.index(x, y, z)]; }, origin, dir,
+        maxDistance);
+}
+
+VoxelRayHit voxel_raycast_cells(const std::uint8_t* cells, VoxelCoord size, Vec3 origin, Vec3 dir, float maxDistance) {
+    if (cells == nullptr || !voxel_grid_size_ok(size.x, size.y, size.z)) return {};
+    return ray_walk(
+        size.x, size.y, size.z,
+        [&](int x, int y, int z) {
+            return cells[std::size_t(x) +
+                         std::size_t(size.x) * (std::size_t(z) + std::size_t(size.z) * std::size_t(y))];
+        },
+        origin, dir, maxDistance);
 }
 
 }  // namespace fa

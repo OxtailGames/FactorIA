@@ -119,5 +119,8 @@ struct VoxelRayHit {
 // The first FILLED cell within maxDistance wins; when the ray crosses two cell boundaries at the same distance (an edge), the
 // lower axis (x, then y, then z) is crossed first. An origin inside a filled cell hits it at distance 0.
 VoxelRayHit voxel_raycast(const VoxelGrid& grid, Vec3 origin, Vec3 dir, float maxDistance);
+// The same walk over cells held elsewhere (a volume's own array), `size.x * size.y * size.z` palette indices in the ORDER of
+// voxel_grid.h. A null pointer or a size voxel_grid_size_ok refuses is a miss.
+VoxelRayHit voxel_raycast_cells(const std::uint8_t* cells, VoxelCoord size, Vec3 origin, Vec3 dir, float maxDistance);
 
 }  // namespace fa

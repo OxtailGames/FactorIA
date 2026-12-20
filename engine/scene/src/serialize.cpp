@@ -24,6 +24,7 @@
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/water.h"
 #include "fa/scene/tilemap.h"
+#include "fa/scene/voxel_volume.h"
 #include "serialize_internal.h"
 
 namespace fa {
@@ -799,6 +800,9 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             if (const Water* wa = world_.get<Water>(e)) world_problems("Water", water_problems(*wa));
         if (feature_on(player_features(), Feature::Mesh3D))
             if (const Shells* sh = world_.get<Shells>(e)) world_problems("Shells", shells_problems(*sh));
+        if (feature_on(player_features(), Feature::Mesh3D))
+            if (const VoxelVolume* vv = world_.get<VoxelVolume>(e))
+                world_problems("VoxelVolume", voxel_volume_problems(*vv));
         if (feature_on(player_features(), Feature::Physics3D))
             if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
