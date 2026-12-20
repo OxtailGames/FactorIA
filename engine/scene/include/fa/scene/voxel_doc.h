@@ -45,7 +45,7 @@
 //   107.1b, planned).
 // The import of MagicaVoxel `.vox` files into this document (tools/common/src/assets_vox.cpp, 107.2e, planned).
 // Components: `SpriteStack` and `VoxelVolume` (components.h, declared and reflected by 107.0); SpriteStack is drawn by
-//   engine/render/src/scene2d.cpp (107.1a, planned); VoxelVolume is run by engine/scene/src/voxel_volume.cpp (107.3d, planned)
+//   engine/render/src/scene2d.cpp (107.1a, planned); VoxelVolume is run by engine/scene/src/voxel_volume.cpp (107.3d1, done)
 //   and drawn and collided by engine/render/src/renderer_voxel.cpp and engine/physics/src/voxel_collider.cpp (107.3e, planned).
 // The editor's Voxel panel and viewport tools (tools/editor, 107.4a and 107.4b, planned), the project hooks of the kind
 //   (validate, project graph, docs page; tools/common, 107.2d, planned).

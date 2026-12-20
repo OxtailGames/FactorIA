@@ -79,6 +79,14 @@ struct VoxelMeshOptions {
     std::array<std::uint8_t, 256> partOf{};
     // Smooth mesh only: passes of the 3 x 3 x 3 box average over the occupancy, 0..2 (clamped).
     int smoothing = 0;
+    // A window of a larger grid. voxel_mesh_chunk and voxel_mesh_smooth_chunk take `grid` as the cells [cellOffset, cellOffset +
+    // grid size) of a grid `fullSize` cells wide (a zero or negative fullSize component means the passed grid's own size), and
+    // cx, cy, cz stay the chunk numbers of the full grid. The result is bit for bit the one meshing the full grid gives, as long
+    // as the window holds every cell the chunk reads: the chunk's cells plus 1 on every side for the blocky mesh, plus
+    // smoothing + 2 on every side for the smooth one (cells outside the full grid are air and need not be in the window).
+    // Both fields are ignored by the functions meshing a whole grid.
+    VoxelCoord cellOffset{0, 0, 0};
+    VoxelCoord fullSize{0, 0, 0};
 };
 
 // The whole grid as a blocky mesh. An empty or all-air grid gives an empty mesh. Errors: voxelSize not above 0 (finite), or
