@@ -6,6 +6,7 @@
 
 #include "fa/scene/bounds.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/sprite_stack.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/world.h"
 
@@ -441,4 +442,62 @@ TEST_CASE("Sprite.vertexOffsets / vertexColors and SpriteSkin.bindPose are float
     CHECK(mut->vertexOffsets.version() == v0);
     mut->vertexOffsets[0] = 1.0f;
     CHECK(mut->vertexOffsets.version() != v0);
+}
+
+TEST_CASE("sprite stack layout: cells, columns, size and the one-texel spacing") {
+    SpriteStack st;
+    st.texture = "assets/crate.png";
+    st.slices = 8;
+    SpriteStackLayout l = sprite_stack_layout(st, 64, 8);  // one row of 8 cells of 8 x 8
+    CHECK(l.columns == 8);
+    CHECK(l.rows == 1);
+    CHECK(l.cellW == 8.0f);
+    CHECK(l.cellH == 8.0f);
+    CHECK(l.size.x == 8.0f);
+    CHECK(l.spacing == 1.0f);  // one texel of the sheet at 1 pixel per unit
+    const Rect c3 = l.cell(3);
+    CHECK(c3.x == 24.0f);
+    CHECK(c3.y == 0.0f);
+    st.columns = 4;  // 4 x 2: cells 0-3 on the top row, 4-7 on the bottom one
+    l = sprite_stack_layout(st, 32, 16);
+    CHECK(l.rows == 2);
+    CHECK(l.cellW == 8.0f);
+    CHECK(l.cellH == 8.0f);
+    CHECK(l.cell(5).x == 8.0f);
+    CHECK(l.cell(5).y == 8.0f);
+    st.size = {16, 16};  // the slices drawn twice as big: a texel is two units tall
+    l = sprite_stack_layout(st, 32, 16);
+    CHECK(l.spacing == 2.0f);
+    st.spacing = -3.0f;
+    CHECK(sprite_stack_layout(st, 32, 16).spacing == -3.0f);
+    st.spacing = std::numeric_limits<float>::quiet_NaN();
+    CHECK(sprite_stack_layout(st, 32, 16).spacing == 2.0f);
+    st.texture.clear();  // solid slices: 32 x 32 cells
+    st.size = {0, 0};
+    st.spacing = 0;
+    l = sprite_stack_layout(st, 0, 0);
+    CHECK(l.size.x == 32.0f);
+    CHECK(l.spacing == 1.0f);
+    st.slices = 1000;  // clamped to 256
+    CHECK(sprite_stack_layout(st, 0, 0).slices == 256);
+}
+
+TEST_CASE("bounds: a SpriteStack is its base slice plus the height of the stack, placed by the pivot") {
+    Fixture fx;
+    VisualMeasure measure;
+    measure.textureSize = [](const std::string&) { return Vec2{64, 8}; };  // 8 cells of 8 x 8
+    Entity e = fx.make("crate", {10, 20, 0});
+    SpriteStack& st = fx.w.add<SpriteStack>(e);
+    st.texture = "assets/crate.png";
+    st.slices = 8;
+    st.spacing = 2.0f;  // the top slice is 14 above the base
+    const auto parts = visual_footprints(fx.w, e, measure);
+    REQUIRE(parts.size() == 1);
+    CHECK(std::string(parts[0].component) == "SpriteStack");
+    check_rect(entity_world_rect(fx.w, e, measure), 6, 20, 8, 8 + 14);  // pivot [0.5, 0]: 4 each side, base at y 20
+    fx.w.get<Transform>(e)->rotation = {0, 0, 90};
+    // Turned a quarter: each slice is a box 8 x 8 about the base, still lifted 14 along +Y.
+    check_rect(entity_world_rect(fx.w, e, measure), 10 - 8, 20 - 4, 8, 8 + 14);
+    st.spacing = -2.0f;  // stacks downwards
+    check_rect(entity_world_rect(fx.w, e, measure), 10 - 8, 20 - 4 - 14, 8, 8 + 14);
 }

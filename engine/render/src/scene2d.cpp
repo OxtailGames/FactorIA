@@ -9,6 +9,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/sprite_cut.h"
+#include "fa/scene/sprite_stack.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
@@ -1464,6 +1465,99 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
     f.stats->sprites += int(steps.size());
 }
 
+namespace {
+
+// M107: draws the SpriteStack `s` of entity `e` into `list` as ONE item of `lay.slices` quads, the bottom slice first. Slice k is the
+// k-th cell of the sheet, drawn with the entity's matrix lifted by k * spacing along the world's +Y (the screen's up axis before the
+// entity's rotation: the lift is a translation applied after the matrix, so a turning stack turns its slices and keeps the lift
+// upright). Every slice has the sort key of the BASE (the entity's position), so the stack sorts as one and batches with its
+// neighbours of the same sheet. `normal` is the normal sheet of a lit stack (null = flat). Writes the base position to `*pos`.
+void emit_stack(const World& world, const Frame& f, Entity e, const SpriteStack& s, TextureAsset* tex,
+                TextureAsset* normal, const QuadFx& fx, const Color& color, QuadList& list, Vec3* pos) {
+    const SpriteStackLayout lay = sprite_stack_layout(s, tex->width, tex->height);
+    const Mat4 m = draw_matrix(world, e, false);
+    *pos = m.translation();
+    list.begin_item(s.layer, secondary_key(f, m, true), tex, s.pixelArt ? SamplerKind::Nearest : SamplerKind::Linear,
+                    BlendMode::Alpha, Rect{});
+    list.set_motion_source(e.bits(), m);
+    if (s.lit) list.set_lit(normal);
+    list.set_fx(fx);
+    if (const auto flash = inherited_flash(world, f, e)) list.set_flash(pack_color(*flash));
+    const float x0 = -s.pivot.x * lay.size.x, x1 = x0 + lay.size.x, y0 = -s.pivot.y * lay.size.y, y1 = y0 + lay.size.y;
+    const std::uint32_t packed = pack_color(color);
+    for (int k = 0; k < lay.slices; ++k) {
+        const Mat4 mm = Mat4::translate(Vec3{0.0f, float(k) * lay.spacing, 0.0f}) * m;
+        QuadEmitter em{list, mm, false, packed, kModeTextured, 0};
+        if (s.lit) set_light_frame(em, mm, {s.flipX ? -1.0f : 1.0f, 0.0f}, {0.0f, s.flipY ? -1.0f : 1.0f});
+        float u0 = 0, u1 = 1, v0 = 0, v1 = 1;
+        if (!s.texture.empty()) {
+            const Rect c = lay.cell(k);
+            const Vec2 lo = tex->uv(c.x, c.y), hi = tex->uv(c.x + c.w, c.y + c.h);  // inside the atlas when packed
+            u0 = lo.x;
+            u1 = hi.x;
+            v0 = lo.y;
+            v1 = hi.y;
+        }
+        if (s.flipX) std::swap(u0, u1);
+        if (s.flipY) std::swap(v0, v1);
+        em.rect(x0, y0, x1, y1, u0, v0, u1, v1);
+    }
+    list.end_item();
+}
+
+}  // namespace
+
+void Scene2D::gather_stacks(World& world, Frame& f) {
+    if (!f.wantWorld || !world.any<SpriteStack>()) return;
+    Assets& assets = *f.assets;
+    using State = Slot::State;
+    const Json noParams = Json::object();
+    int drawn = 0;
+    world.each<SpriteStack>([&](Entity e, SpriteStack& s) {
+        Slot& sl = slot_of(stacks_, world, e);
+        if (sl.state == State::Skip) return;
+        if (sl.state == State::Todo && (!entity_active(world, f, e) || s.color.a <= 0.0f)) {
+            sl.state = State::Skip;
+            return;
+        }
+        if (!f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
+        QuadList& list = f.world;
+        if (sl.state == State::Share && sl.donor != &list) {
+            const float key = sort_key(sl, f);
+            list.append_items(*sl.donor, sl.first, sl.count, &key);
+            ++work_.stacksCopied;
+            ++drawn;
+            return;
+        }
+        const Color color = s.color * inherited_tint(world, f, e, true);
+        if (color.a <= 0.0f) {
+            sl.state = State::Skip;  // the Tint of the ancestors hides it from every camera
+            return;
+        }
+        TextureAsset* tex = assets.texture(s.texture);  // may load it: here, on the thread that gathers
+        TextureAsset* normal = nullptr;
+        if (s.lit && !s.normalMap.empty()) normal = assets.texture(s.normalMap);
+        const QuadFx fx = item_fx(f, assets, Color{0, 0, 0, 1}, 0.0f, std::string(), s.lit, s.lightLayers);
+        const std::size_t first = list.items.size();
+        Vec3 pos{};
+        emit_stack(world, f, e, s, tex, normal, fx, color, list, &pos);
+        ++work_.stacksBuilt;
+        ++drawn;
+        if (camera_independent(world, e, false, s.texture, s.lit ? s.normalMap : std::string(), noParams)) {
+            sl.state = State::Share;
+            sl.donor = &list;
+            sl.first = std::uint32_t(first);
+            sl.count = std::uint32_t(list.items.size() - first);
+            sl.pos = pos;
+            sl.ySort = true;
+            sl.counted = true;
+        } else {
+            sl.state = State::Direct;
+        }
+    });
+    f.stats->sprites += drawn;
+}
+
 void Scene2D::gather_shapes(World& world, Frame& f) {
     using State = Slot::State;
     world.each<Shape2D>([&](Entity e, Shape2D& s) {
@@ -1521,6 +1615,7 @@ void Scene2D::gather(World& world, Frame& f) {
     begun_ = true;
 
     gather_sprites(world, f);
+    gather_stacks(world, f);
     gather_shapes(world, f);
     gather_tilemaps_and_text(world, f);
     gather_water_fx(world, f);

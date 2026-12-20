@@ -124,3 +124,35 @@ above 256 is a load error).
 - **Seeing the saving.** The `overdraw` view counts only the polygon's fragments (`render.debug_view`, above): take it with `cutBudget` 0
   and again with a budget, and compare the counts. A polygon has more triangles than the quad's two, so a budget above what the shape
   needs only adds vertices: 8 to 32 covers most pictures.
+
+## Sprite stacks
+
+A `SpriteStack` (M107) draws a sheet of slices as a pseudo-3D object, like the pages of a book seen from above: a crate, a tree or a car in a
+top-down or three-quarter game that turns with its entity and still looks solid. It needs no `Sprite` on the entity.
+
+```json
+{ "Transform": {"position": [40, 10, 0], "rotation": [0, 0, 35]},
+  "SpriteStack": {"texture": "assets/crate.stack.png", "slices": 8, "columns": 4, "spacing": 1, "lit": true,
+                  "normalMap": "assets/crate.stack_n.png"} }
+```
+
+- **The sheet.** `texture` holds `slices` equal cells, `columns` per row (0 = one row), and `ceil(slices / columns)` rows; a cell is the picture's
+  width divided by the columns and its height divided by the rows (use whole pixels: a fractional cell filters into its neighbour). Cell 0 is the
+  BOTTOM slice, then the cells run left to right and top to bottom. With no `texture` every slice is a solid quad of `color` (32 x 32 unless `size`
+  says). A `normalMap` has the same layout and makes a lit stack shade slice by slice.
+- **The lift.** Slice `k` is drawn with the entity's own matrix, lifted by `k * spacing` world units along the world's +Y (the screen's up axis for an
+  upright camera), AFTER the entity's rotation and scale: a turning stack turns every slice about the base and keeps the lift upright, which is what
+  gives the solid look. `spacing` 0 is one texel of the sheet in world units (`size.y` divided by the cell's height in pixels); a negative one
+  stacks downwards. `pivot` places the bottom slice at the entity's position (default `[0.5, 0]`: bottom centre); `size` is one slice's world size
+  (0 = the cell's pixels at one per unit). `flipX` and `flipY` mirror each slice and leave the stack where it is.
+- **One item.** All the slices of a stack are the quads of ONE draw item, bottom first, so a slice above covers the one below, and the whole stack
+  sorts as one: by `layer`, then by the position.y of its BASE (lower y on top), like a `Sprite`. Stacks that use the same sheet batch with each
+  other and with the sprites of that picture. A perspective 2D camera sorts by the distance of the base.
+- **Light.** A `lit` stack is shaded by the `Light2D` entities and `SceneSettings.ambientLight`, each slice with the normals of its own cell, turned
+  with the entity (`lightLayers` picks the lights, as for a `Sprite`). It has no emission, rim light or material: those are `Sprite` fields.
+- **Camera and tags.** A stack is the same for every camera that sees it, so it is built once per frame and the other cameras copy it (as a
+  `Sprite`), except a stack whose sheet is a render target's picture, which is built for each camera. A `Tint` on a parent tints it.
+  `Camera.showTags` and `hideTags` apply.
+- **Cost and counts.** A stack of N slices is N quads (at most 256); `stats.sprites` counts the stack once. The slices are built on the
+  thread that gathers, not as jobs. Its `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
+  entity's turned space (a box that turns with it, a little larger than the stack's outline when it turns).
