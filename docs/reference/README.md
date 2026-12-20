@@ -839,6 +839,24 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.stamp`](commands/scene.md#tilemapstamp-modifies-state): Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated. _Since 0.56.0._
 - [`tilemap.terrains`](commands/scene.md#tilemapterrains): The autotile rules of a Tilemap: its terrains, their slots and how many cells belong to each. _Since 0.16.0._
 - [`timeofday.evaluate`](commands/scene.md#timeofdayevaluate): What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars. _Since 0.64.0._
+- [`voxel.add_frame`](commands/scene.md#voxeladd_frame-modifies-state): Add an animation frame to a voxel document: empty, or a copy of another frame. _Not released yet._
+- [`voxel.add_layer`](commands/scene.md#voxeladd_layer-modifies-state): Add an empty layer to a voxel document (in every frame). _Not released yet._
+- [`voxel.boolean`](commands/scene.md#voxelboolean-modifies-state): Combine another voxel document into a layer: union, subtract or intersect. _Not released yet._
+- [`voxel.box`](commands/scene.md#voxelbox-modifies-state): Fill the box between two cells (both inclusive) with a colour. _Not released yet._
+- [`voxel.check`](commands/scene.md#voxelcheck): Check a voxel document and list its problems with the fix. _Not released yet._
+- [`voxel.create`](commands/scene.md#voxelcreate-modifies-state): Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame. _Not released yet._
+- [`voxel.extrude_face`](commands/scene.md#voxelextrude_face-modifies-state): Push out or cut in the connected face of a filled cell (the face tool). _Not released yet._
+- [`voxel.fill`](commands/scene.md#voxelfill-modifies-state): Flood fill: recolour the connected cells that hold the same value as the start cell. _Not released yet._
+- [`voxel.from_heightmap`](commands/scene.md#voxelfrom_heightmap-modifies-state): Raise columns from a picture: brighter pixels make taller columns. _Not released yet._
+- [`voxel.from_model`](commands/scene.md#voxelfrom_model-modifies-state): Voxelise a glTF model into a new voxel document, with its colours. _Not released yet._
+- [`voxel.info`](commands/scene.md#voxelinfo): Read a voxel document: size, palette, layers, frames and how many cells use each colour. _Not released yet._
+- [`voxel.mirror`](commands/scene.md#voxelmirror-modifies-state): Mirror a layer along an axis: copy one half onto the other, or flip it. _Not released yet._
+- [`voxel.paint`](commands/scene.md#voxelpaint-modifies-state): Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells. _Not released yet._
+- [`voxel.replace_color`](commands/scene.md#voxelreplace_color-modifies-state): Change every cell of one palette index to another index (0 removes them). _Not released yet._
+- [`voxel.restore`](commands/scene.md#voxelrestore-modifies-state): Put back a voxel document edit: run the `restore` another voxel command returned. _Not released yet._
+- [`voxel.set`](commands/scene.md#voxelset-modifies-state): Write a list of cells of a voxel document. _Not released yet._
+- [`voxel.set_palette`](commands/scene.md#voxelset_palette-modifies-state): Set palette colours and colour properties (emissive, roughness, metalness, transparency). _Not released yet._
+- [`voxel.sphere`](commands/scene.md#voxelsphere-modifies-state): Fill the cells within a radius of a centre cell with a colour. _Not released yet._
 - [`water.add_lake`](commands/scene.md#wateradd_lake-modifies-state): Make a lake or pond: a rectangle of water at a height. _Since 0.66.0._
 - [`water.add_ocean`](commands/scene.md#wateradd_ocean-modifies-state): Make the ocean: one infinite sea per scene, driven by the wind. _Since 0.66.0._
 - [`water.add_river`](commands/scene.md#wateradd_river-modifies-state): Make a river along a Spline: a Water bound to it and, on a Terrain, a carved bed. _Since 0.66.0._

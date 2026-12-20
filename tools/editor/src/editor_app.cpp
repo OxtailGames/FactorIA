@@ -1463,6 +1463,8 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // dialogue files only (create, set_node, add_node, remove_node, rename_node, fix_ids, restore, check...): the Dialogue panel keeps its own undo steps
     if (name.rfind("image.", 0) == 0)
         return false;  // image documents are files; the Image panel keeps its own undo steps
+    if (name.rfind("voxel.", 0) == 0)
+        return false;  // voxel documents are files (the runtime voxel.* commands of a VoxelVolume are not registered by the editor build yet)
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
     if (name.rfind("feel.", 0) == 0)
         return false;  // game feel effects are a moment of the running game, not part of the scene

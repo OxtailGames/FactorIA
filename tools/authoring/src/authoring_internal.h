@@ -29,6 +29,8 @@ void register_anim_commands(Engine& engine,
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
+void register_voxel_commands(Engine& engine,
+                             Engine::Impl& impl);  // voxel_commands.cpp: voxel.create, voxel.set, voxel.box, ...
 void register_world_map_doc_commands(Engine& engine,
                                      Engine::Impl& impl);  // world_map_doc_commands.cpp: biomes.create, worldmap.create
 void register_daycycle_authoring_commands(Engine& engine,
