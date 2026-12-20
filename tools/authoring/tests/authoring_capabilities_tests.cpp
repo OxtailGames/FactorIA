@@ -161,11 +161,9 @@ TEST_CASE("capabilities: the vfx and mesh tools are what they were when the runt
     // ...and outside it: mesh.save writes a .glb at the caller's path.
     CHECK_FALSE(capability_sets::game_player().has_all(caps("mesh.save")));
     CHECK(caps("mesh.save").has(Capability::WriteProject));
-    // The voxel document commands write project files.
-    for (const char* n : {"voxel.create", "voxel.set", "voxel.box", "voxel.from_model", "voxel.restore"}) {
-        CHECK_FALSE_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
-        CHECK_MESSAGE(caps(n).has(Capability::WriteProject), n);
-    }
+    // The voxel document commands are declared for a dry run (read + state); a real edit asks for writeProject itself (voxel_commands_tests.cpp).
+    for (const char* n : {"voxel.create", "voxel.set", "voxel.from_model", "voxel.restore"})
+        CHECK_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
     e.shutdown();
 }
 

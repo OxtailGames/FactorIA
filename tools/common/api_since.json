@@ -2498,6 +2498,7 @@
     "voxel.info": "unreleased",
     "voxel.mirror": "unreleased",
     "voxel.paint": "unreleased",
+    "voxel.replace_color": "unreleased",
     "voxel.restore": "unreleased",
     "voxel.set": "unreleased",
     "voxel.set_palette": "unreleased",

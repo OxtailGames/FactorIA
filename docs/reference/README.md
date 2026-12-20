@@ -852,6 +852,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`voxel.info`](commands/scene.md#voxelinfo): Read a voxel document: size, palette, layers, frames and how many cells use each colour. _Not released yet._
 - [`voxel.mirror`](commands/scene.md#voxelmirror-modifies-state): Mirror a layer along an axis: copy one half onto the other, or flip it. _Not released yet._
 - [`voxel.paint`](commands/scene.md#voxelpaint-modifies-state): Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells. _Not released yet._
+- [`voxel.replace_color`](commands/scene.md#voxelreplace_color-modifies-state): Change every cell of one palette index to another index (0 removes them). _Not released yet._
 - [`voxel.restore`](commands/scene.md#voxelrestore-modifies-state): Put back a voxel document edit: run the `restore` another voxel command returned. _Not released yet._
 - [`voxel.set`](commands/scene.md#voxelset-modifies-state): Write a list of cells of a voxel document. _Not released yet._
 - [`voxel.set_palette`](commands/scene.md#voxelset_palette-modifies-state): Set palette colours and colour properties (emissive, roughness, metalness, transparency). _Not released yet._
