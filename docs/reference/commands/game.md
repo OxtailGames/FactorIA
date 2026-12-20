@@ -1189,7 +1189,7 @@ Capabilities: read, state
 
 ## `voxel.dig` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Dig a round hole in a VoxelVolume at a world point.
 
@@ -1205,7 +1205,7 @@ Empties every cell of the VoxelVolume of `entity` within `radius` world units of
 
 ## `voxel.fill_sphere` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Fill a ball of a VoxelVolume with one palette colour at a world point.
 
@@ -1222,7 +1222,7 @@ Sets every cell of the VoxelVolume of `entity` within `radius` world units of `p
 
 ## `voxel.get_at`
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Read the palette index of one cell of a VoxelVolume in the scene (0 = empty). For a *.voxel.json file use voxel.info.
 
@@ -1238,7 +1238,7 @@ Reads the cell of the VoxelVolume of `entity` that holds the world point `positi
 
 ## `voxel.raycast`
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Shoot a ray at a VoxelVolume and report the first filled cell it enters.
 
@@ -1255,7 +1255,7 @@ Casts a ray in the world from `origin` along `direction` (any length) up to `max
 
 ## `voxel.set_at` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Set one cell of a VoxelVolume to a palette index (0 digs it).
 

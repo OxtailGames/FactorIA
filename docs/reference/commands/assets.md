@@ -128,7 +128,7 @@ SpriteAnimator, Tint, tweens, ParticleEmitter, Shape2D, Sprite and the entity's 
 
 ## `assets.bake_stack` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab.
 
@@ -5472,7 +5472,7 @@ Edits `*.vfx.json` the way a hand edit would, but checked: the document is parse
 
 ## `voxel.bake` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.
 

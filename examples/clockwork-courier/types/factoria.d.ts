@@ -4380,69 +4380,69 @@ declare module "factoria" {
 
   /**
    * What voxel.raycast found: the first filled cell the ray entered.
-   * @since unreleased
+   * @since 0.72.0
    */
   export interface VoxelHit {
     /**
      * The filled cell (x, y, z; y up).
-     * @since unreleased
+     * @since 0.72.0
      */
     cell: [number, number, number];
     /**
      * The cell the ray was in before it: where a block would be added.
-     * @since unreleased
+     * @since 0.72.0
      */
     before: [number, number, number];
     /**
      * The palette index of the filled cell (1..255).
-     * @since unreleased
+     * @since 0.72.0
      */
     value: number;
     /**
      * World distance from the ray's origin to the face it hit.
-     * @since unreleased
+     * @since 0.72.0
      */
     distance: number;
     /**
      * World position of the hit point.
-     * @since unreleased
+     * @since 0.72.0
      */
     point: [number, number, number];
     /**
      * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
-     * @since unreleased
+     * @since 0.72.0
      */
     normal: [number, number, number];
   }
 
   /**
    * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
-   * @since unreleased
+   * @since 0.72.0
    */
   export interface VoxelAPI {
     /**
      * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
-     * @since unreleased
+     * @since 0.72.0
      */
     getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
     /**
      * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
-     * @since unreleased
+     * @since 0.72.0
      */
     setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
     /**
      * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
-     * @since unreleased
+     * @since 0.72.0
      */
     dig(entity: Entity | string, point: Vec3Like, radius: number): number;
     /**
      * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
-     * @since unreleased
+     * @since 0.72.0
      */
     fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
     /**
      * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
-     * @since unreleased
+     * @since 0.72.0
      */
     raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
   }
@@ -6594,7 +6594,7 @@ declare module "factoria" {
 
   /**
    * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
-   * @since unreleased
+   * @since 0.72.0
    */
   export const voxel: VoxelAPI;
 
@@ -8012,80 +8012,80 @@ declare module "factoria" {
    * A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
    * 
    * Category: 2D
-   * @since unreleased
+   * @since 0.72.0
    */
   export interface SpriteStackComponent {
     /**
      * Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. (asset path: texture)
-     * @since unreleased
+     * @since 0.72.0
      */
     texture: string;
     /**
      * Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. (asset path: texture)
-     * @since unreleased
+     * @since 0.72.0
      */
     normalMap: string;
     /**
      * 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells.
-     * @since unreleased
+     * @since 0.72.0
      */
     slices: number;
     /**
      * Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one.
-     * @since unreleased
+     * @since 0.72.0
      */
     columns: number;
     /**
      * World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards.
-     * @since unreleased
+     * @since 0.72.0
      */
     spacing: number;
     /**
      * World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit.
-     * @since unreleased
+     * @since 0.72.0
      */
     get size(): Vec2;
     set size(value: Vec2Like);
     /**
      * Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there.
-     * @since unreleased
+     * @since 0.72.0
      */
     get pivot(): Vec2;
     set pivot(value: Vec2Like);
     /**
      * Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name.
-     * @since unreleased
+     * @since 0.72.0
      */
     get color(): Color;
     set color(value: ColorLike);
     /**
      * Mirror every slice horizontally (left to right); the stack keeps its place.
-     * @since unreleased
+     * @since 0.72.0
      */
     flipX: boolean;
     /**
      * Mirror every slice vertically (top to bottom); the stack keeps its place.
-     * @since unreleased
+     * @since 0.72.0
      */
     flipY: boolean;
     /**
      * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite.
-     * @since unreleased
+     * @since 0.72.0
      */
     layer: number;
     /**
      * true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.
-     * @since unreleased
+     * @since 0.72.0
      */
     pixelArt: boolean;
     /**
      * true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist.
-     * @since unreleased
+     * @since 0.72.0
      */
     lit: boolean;
     /**
      * Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI.
-     * @since unreleased
+     * @since 0.72.0
      */
     lightLayers: number;
   }
@@ -9787,63 +9787,63 @@ declare module "factoria" {
    * A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.72.0
    */
   export interface VoxelVolumeComponent {
     /**
      * Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). (asset path: any)
-     * @since unreleased
+     * @since 0.72.0
      */
     document: string;
     /**
      * Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it.
-     * @since unreleased
+     * @since 0.72.0
      */
     frame: number;
     /**
      * World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000.
-     * @since unreleased
+     * @since 0.72.0
      */
     voxelSize: number;
     /**
      * true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.
-     * @since unreleased
+     * @since 0.72.0
      */
     smooth: boolean;
     /**
      * true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the volume then does not collide and a warning says so, put it on its own entity). Only the box faces that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.
-     * @since unreleased
+     * @since 0.72.0
      */
     collision: boolean;
     /**
      * true (default) = the volume shadows the scene. Needs a light that casts shadows.
-     * @since unreleased
+     * @since 0.72.0
      */
     castShadows: boolean;
     /**
      * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
-     * @since unreleased
+     * @since 0.72.0
      */
     get lodDistances(): Float32Array;
     set lodDistances(value: Float32Array | readonly number[]);
     /**
      * Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself.
-     * @since unreleased
+     * @since 0.72.0
      */
     sizeX: number;
     /**
      * Cells along y of `voxels` (up). 0 while `voxels` is empty.
-     * @since unreleased
+     * @since 0.72.0
      */
     sizeY: number;
     /**
      * Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty.
-     * @since unreleased
+     * @since 0.72.0
      */
     sizeZ: number;
     /**
      * The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
-     * @since unreleased
+     * @since 0.72.0
      */
     get voxels(): Uint8Array;
     set voxels(value: Uint8Array | readonly number[]);

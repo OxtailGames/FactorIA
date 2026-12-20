@@ -1339,7 +1339,7 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 
 ## `voxel.add_frame` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Add an animation frame to a voxel document: empty, or a copy of another frame.
 
@@ -1357,7 +1357,7 @@ Capabilities: read, state
 
 ## `voxel.add_layer` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Add an empty layer to a voxel document (in every frame).
 
@@ -1375,7 +1375,7 @@ Capabilities: read, state
 
 ## `voxel.boolean` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Combine another voxel document into a layer: union, subtract or intersect.
 
@@ -1396,7 +1396,7 @@ The other document's frame (its visible layers flattened) is placed with its cel
 
 ## `voxel.box` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Fill the box between two cells (both inclusive) with a colour.
 
@@ -1416,7 +1416,7 @@ Corners in any order; the part outside the grid is skipped. Color 0 erases the b
 
 ## `voxel.check`
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Check a voxel document and list its problems with the fix.
 
@@ -1430,7 +1430,7 @@ Result: {ok, path, errors: [{pointer, message, fix}], warnings}. Errors are what
 
 ## `voxel.create` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame.
 
@@ -1450,7 +1450,7 @@ Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md
 
 ## `voxel.extrude_face` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Push out or cut in the connected face of a filled cell (the face tool).
 
@@ -1471,7 +1471,7 @@ Capabilities: read, state
 
 ## `voxel.fill` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Flood fill: recolour the connected cells that hold the same value as the start cell.
 
@@ -1490,7 +1490,7 @@ The region is the cells 6-connected to `at` with the same value (empty cells cou
 
 ## `voxel.from_heightmap` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Raise columns from a picture: brighter pixels make taller columns.
 
@@ -1510,7 +1510,7 @@ Pixel (x, y) is the column x, z = y (the top row of the picture is z = 0). Heigh
 
 ## `voxel.from_model` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Voxelise a glTF model into a new voxel document, with its colours.
 
@@ -1531,7 +1531,7 @@ Reads a .glb or .gltf (vertex colours, material colours and base textures), fill
 
 ## `voxel.info`
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Read a voxel document: size, palette, layers, frames and how many cells use each colour.
 
@@ -1545,7 +1545,7 @@ Result: {path, size, voxelSize, pivot, palette, layers: [{index, name, visible, 
 
 ## `voxel.mirror` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Mirror a layer along an axis: copy one half onto the other, or flip it.
 
@@ -1564,7 +1564,7 @@ Capabilities: read, state
 
 ## `voxel.paint` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells.
 
@@ -1589,7 +1589,7 @@ Capabilities: read, state
 
 ## `voxel.remove_frame` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Remove an animation frame (with its cells in every layer) from a voxel document.
 
@@ -1605,7 +1605,7 @@ Capabilities: read, state
 
 ## `voxel.remove_layer` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Remove a layer (with its cells in every frame) from a voxel document.
 
@@ -1621,7 +1621,7 @@ Capabilities: read, state
 
 ## `voxel.replace_color` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Change every cell of one palette index to another index (0 removes them).
 
@@ -1640,7 +1640,7 @@ Every cell of the layer and frame holding `from` gets `to`. Result: {path, layer
 
 ## `voxel.resize` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.
 
@@ -1657,7 +1657,7 @@ Capabilities: read, state
 
 ## `voxel.restore` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Put back a voxel document edit: run the `restore` another voxel command returned.
 
@@ -1681,7 +1681,7 @@ Pass exactly one of: `doc` (the whole document to write; null deletes the file),
 
 ## `voxel.set` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Write a list of cells of a voxel document.
 
@@ -1699,7 +1699,7 @@ Each cell is [x, y, z, color]: color 1 to 255 sets the palette index, 0 removes 
 
 ## `voxel.set_frame` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Change the duration of an animation frame of a voxel document.
 
@@ -1716,7 +1716,7 @@ Capabilities: read, state
 
 ## `voxel.set_info` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Change the voxel size or the pivot of a voxel document.
 
@@ -1733,7 +1733,7 @@ Capabilities: read, state
 
 ## `voxel.set_layer` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Rename a layer of a voxel document or show or hide it.
 
@@ -1751,7 +1751,7 @@ Capabilities: read, state
 
 ## `voxel.set_palette` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Set palette colours and colour properties (emissive, roughness, metalness, transparency).
 
@@ -1768,7 +1768,7 @@ Capabilities: read, state
 
 ## `voxel.sphere` (modifies state)
 
-Not released yet (on main after 0.71.0).
+Since 0.72.0.
 
 Fill the cells within a radius of a centre cell with a colour.
 
