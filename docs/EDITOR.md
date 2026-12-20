@@ -214,7 +214,7 @@ the panel and the viewport tools are read only.
 
 ### Viewport tools
 
-The **Viewport tool** section of the panel (or the keys 1 to 5 with the mouse over the viewport) picks what the left button does in the
+The **Viewport tool** section of the panel (or the keys 1 to 5 while the viewport is hovered or focused) picks what the left button does in the
 3D viewport while the panel has a document open. **Off** (the default) leaves the viewport as it is: it selects entities. The other
 modes swallow the left click over the viewport and never select or move an entity:
 
@@ -226,7 +226,7 @@ modes swallow the left click over the viewport and never select or move an entit
 | **Box** (4) | press on one cell, release on another: fills the box between them (`voxel.box`, a "W x H x D" label shows its size) | carves it (colour 0) |
 | **Extrude** (5) | click a face: pushes it out one layer (`voxel.extrude_face`) | pushes it in one layer |
 
-The keys work with the mouse over the viewport, also while the mode is Off. The tool works only while the Voxel window is visible (not
+The keys work while the viewport is hovered or focused, also while the mode is Off. The tool works only while the Voxel window is visible (not
 in a background tab), the game is not running and no bake runs (it reads the file). On a hidden selected layer it does nothing and says so.
 
 Alt+click picks the colour of the voxel under the mouse (it becomes the palette index the tools write), `[` and `]` step that index,

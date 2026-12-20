@@ -1363,6 +1363,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "is "
          "not reset each frame, it only grows). "
          "For the time of each pass see render.frame_graph. " FA_COMMAND_DETAILS
+         "sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities "
+         "drawn and stackSlices their slices (quads), all summed over the cameras. "
          "lights and lightsDropped count the 3D lights of the main "
          "pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the "
          "local "

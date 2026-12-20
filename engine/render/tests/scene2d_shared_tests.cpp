@@ -182,6 +182,8 @@ void compare(World& w, Rig& rig, const std::vector<Cam>& cams, Run& shared) {
         CHECK(oracle.frames[i].shadowKey == shared.frames[i].shadowKey);
     }
     CHECK(oracle.stats.sprites == shared.stats.sprites);
+    CHECK(oracle.stats.stacks == shared.stats.stacks);
+    CHECK(oracle.stats.stackSlices == shared.stats.stackSlices);
     CHECK(oracle.stats.shapes == shared.stats.shapes);
     CHECK(oracle.stats.textGlyphs == shared.stats.textGlyphs);
     CHECK(oracle.stats.particles == shared.stats.particles);

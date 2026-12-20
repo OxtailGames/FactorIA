@@ -618,8 +618,11 @@ static void register_core_and_2d(TypeRegistry& r) {
             "Tint multiplied with the texture. Alpha makes it translucent. Accepts [r,g,b,a], \"#rrggbb\" or a name.")
         .field("flipX", &Sprite::flipX, "Mirror horizontally.")
         .field("flipY", &Sprite::flipY, "Mirror vertically.")
-        .field("layer", &Sprite::layer,
-               "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers.")
+        .field(
+            "layer", &Sprite::layer,
+            "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. At the same layer "
+            "and y, sprites draw before sprite stacks and stacks before shapes (so a stack is above a Sprite), then "
+            "creation order within a kind.")
         .enum_field("space", &Sprite::space, {"world", "screen"},
                     "world: positioned in the game world and affected by cameras. screen: UI/HUD in design-resolution "
                     "pixels with (0,0) at the TOP-LEFT and +Y DOWN; drawn after the world.")
