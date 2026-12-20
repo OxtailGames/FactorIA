@@ -96,6 +96,29 @@ Draws a textured (or solid color) quad. Use `region` to pick a frame from a spri
 | `reactive` | float | `-1.0` | -1..1: how much the temporal antialiasing and the temporal upscaler (PostProcess.temporalAAEnabled, render.upscaler "temporal") trust this sprite over their history, for a sprite that changes faster than its motion shows: a glowing or fading overlay, a world-space HUD element, a flash. Above 0 the sprite writes this value, times its alpha, into the reactive mask (PostProcess.temporalAAReactiveScale scales it) instead of its motion vector, so the resolve uses the current frame there. 0 = never reactive, an Additive sprite too (it then writes neither the mask nor a vector: it is resolved like the rest of the picture and may leave a trail). Any negative value (the default, -1) leaves it to the blend mode: an Additive sprite counts as 1 (a glow has no velocity and would leave a trail), any other writes its motion vector. A sprite with a material of its own is marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. Nothing changes without a temporal effect. Range -1.0..1.0. (since 0.36.0) |
 | `cutBudget` | int | `0` | 0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up to N vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or two-pixel margin for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle sprite: less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits most sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's file (a .ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first frame that draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, a `material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no texture or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent pixel to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds and picking still use the quad. Range 0..256. (since 0.67.0) |
 
+### SpriteStack
+
+Not released yet (on main after 0.71.0).
+
+A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `texture` | asset (texture) | `""` | Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. |
+| `normalMap` | asset (texture) | `""` | Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. |
+| `slices` | int | `8` | 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. More slices than the sheet holds cells are drawn empty. Range 1..256. |
+| `columns` | int | `0` | Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one. Range 0..256. |
+| `spacing` | float | `0.0` | World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards. |
+| `size` | vec2 | `[0.0,0.0]` | World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit. |
+| `pivot` | vec2 | `[0.5,0.0]` | Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there. |
+| `color` | color | `[1.0,1.0,1.0,1.0]` | Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name. |
+| `flipX` | bool | `false` | Mirror every slice horizontally (left to right); the stack keeps its place. |
+| `flipY` | bool | `false` | Mirror every slice vertically (top to bottom); the stack keeps its place. |
+| `layer` | int | `0` | Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order. |
+| `pixelArt` | bool | `true` | true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering. |
+| `lit` | bool | `false` | true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist. |
+| `lightLayers` | int | `1` | Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI. |
+
 ### SpriteFx
 
 Since 0.60.0.
@@ -580,6 +603,26 @@ Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Ligh
 | `receiveShadows` | bool | `true` | true (default) = the shadows of the scene darken the sprite. |
 | `unlit` | bool | `false` | true = the lights do not shade the sprite: it shows its texture colour (and emissive) as it is. Default false. |
 | `pixelsPerUnit` | float | `100.0` | When the Sprite's `size` is [0, 0], the sprite measures its region (or its whole texture) in pixels divided by this, in world units: 100 (default) makes a 64x128 image 0.64 x 1.28 units. 0.001..100000. Ignored when `size` is set. Range 0.001..100000.0. |
+
+### VoxelVolume
+
+Not released yet (on main after 0.71.0).
+
+A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `document` | asset (any) | `""` | Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). |
+| `frame` | int | `0` | Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it. Range 0..255. |
+| `voxelSize` | float | `0.0` | World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000. Range 0.0..1000.0. |
+| `smooth` | bool | `false` | true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh. |
+| `collision` | bool | `false` | true: the volume gets static box colliders, a few large boxes per 32-cell chunk that cover its solid cells; a chunk that changes gets its boxes again. false (default): the volume has no collider of its own. Needs the Physics3D feature. |
+| `castShadows` | bool | `true` | true (default) = the volume shadows the scene. Needs a light that casts shadows. |
+| `lodDistances` | arrayF32 | `[]` | Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. |
+| `sizeX` | int | `0` | Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself. Range 0..1024. |
+| `sizeY` | int | `0` | Cells along y of `voxels` (up). 0 while `voxels` is empty. Range 0..1024. |
+| `sizeZ` | int | `0` | Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty. Range 0..1024. |
+| `voxels` | arrayU8 | `[]` | The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. |
 
 ### MeshRenderer
 
@@ -24100,6 +24143,87 @@ declare module "factoria" {
     cutBudget: number;
   }
   /**
+   * A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface SpriteStackComponent {
+    /**
+     * Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. (asset path: texture)
+     * @since unreleased
+     */
+    texture: string;
+    /**
+     * Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. (asset path: texture)
+     * @since unreleased
+     */
+    normalMap: string;
+    /**
+     * 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. More slices than the sheet holds cells are drawn empty.
+     * @since unreleased
+     */
+    slices: number;
+    /**
+     * Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one.
+     * @since unreleased
+     */
+    columns: number;
+    /**
+     * World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards.
+     * @since unreleased
+     */
+    spacing: number;
+    /**
+     * World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit.
+     * @since unreleased
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there.
+     * @since unreleased
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since unreleased
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Mirror every slice horizontally (left to right); the stack keeps its place.
+     * @since unreleased
+     */
+    flipX: boolean;
+    /**
+     * Mirror every slice vertically (top to bottom); the stack keeps its place.
+     * @since unreleased
+     */
+    flipY: boolean;
+    /**
+     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order.
+     * @since unreleased
+     */
+    layer: number;
+    /**
+     * true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.
+     * @since unreleased
+     */
+    pixelArt: boolean;
+    /**
+     * true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist.
+     * @since unreleased
+     */
+    lit: boolean;
+    /**
+     * Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI.
+     * @since unreleased
+     */
+    lightLayers: number;
+  }
+  /**
    * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
    * 
    * Category: 2D
@@ -25792,6 +25916,71 @@ declare module "factoria" {
      * @since 0.64.0
      */
     pixelsPerUnit: number;
+  }
+  /**
+   * A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface VoxelVolumeComponent {
+    /**
+     * Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). (asset path: any)
+     * @since unreleased
+     */
+    document: string;
+    /**
+     * Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it.
+     * @since unreleased
+     */
+    frame: number;
+    /**
+     * World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000.
+     * @since unreleased
+     */
+    voxelSize: number;
+    /**
+     * true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.
+     * @since unreleased
+     */
+    smooth: boolean;
+    /**
+     * true: the volume gets static box colliders, a few large boxes per 32-cell chunk that cover its solid cells; a chunk that changes gets its boxes again. false (default): the volume has no collider of its own. Needs the Physics3D feature.
+     * @since unreleased
+     */
+    collision: boolean;
+    /**
+     * true (default) = the volume shadows the scene. Needs a light that casts shadows.
+     * @since unreleased
+     */
+    castShadows: boolean;
+    /**
+     * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get lodDistances(): Float32Array;
+    set lodDistances(value: Float32Array | readonly number[]);
+    /**
+     * Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself.
+     * @since unreleased
+     */
+    sizeX: number;
+    /**
+     * Cells along y of `voxels` (up). 0 while `voxels` is empty.
+     * @since unreleased
+     */
+    sizeY: number;
+    /**
+     * Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty.
+     * @since unreleased
+     */
+    sizeZ: number;
+    /**
+     * The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get voxels(): Uint8Array;
+    set voxels(value: Uint8Array | readonly number[]);
   }
   /**
    * Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF materials are read). Needs a perspective Camera and (unless unlit) a Light to be visible.
@@ -33109,6 +33298,7 @@ declare module "factoria" {
     Transform: TransformComponent;
     Camera: CameraComponent;
     Sprite: SpriteComponent;
+    SpriteStack: SpriteStackComponent;
     SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
@@ -33129,6 +33319,7 @@ declare module "factoria" {
     Tilemap: TilemapComponent;
     ParticleEmitter: ParticleEmitterComponent;
     Billboard: BillboardComponent;
+    VoxelVolume: VoxelVolumeComponent;
     MeshRenderer: MeshRendererComponent;
     Light: LightComponent;
     Decal: DecalComponent;
@@ -33209,6 +33400,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number; cutBudget?: number };
+    SpriteStack: { texture?: string; normalMap?: string; slices?: number; columns?: number; spacing?: number; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; pixelArt?: boolean; lit?: boolean; lightLayers?: number };
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
@@ -33229,6 +33421,7 @@ declare module "factoria" {
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
+    VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
