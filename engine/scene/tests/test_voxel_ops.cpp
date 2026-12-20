@@ -1,5 +1,8 @@
 #include <doctest.h>
 
+#include <cmath>
+#include <limits>
+
 #include "fa/scene/voxel_ops.h"
 
 using namespace fa;
@@ -394,4 +397,132 @@ TEST_CASE("voxel_ops: raycast") {
     CHECK(down.distance == doctest::Approx(9.0f));
     // Ray that leaves the grid without a hit.
     CHECK_FALSE(voxel_raycast(col, Vec3(0.5f, 10, 0.5f), Vec3(0, -1, 0), 100).hit);
+}
+
+TEST_CASE("voxel_ops: extreme coordinates do not overflow") {
+    constexpr int kMax = std::numeric_limits<int>::max();
+    constexpr int kMin = std::numeric_limits<int>::min();
+    VoxelGrid a(3, 1, 1);
+    voxel_box(a, C(0, 0, 0), C(2, 0, 0), 1).value();
+    VoxelGrid b(2, 1, 1);
+    voxel_box(b, C(0, 0, 0), C(1, 0, 0), 2).value();
+    auto r = voxel_boolean(a, b, C(kMin, 0, 0), VoxelBoolean::Intersect);
+    REQUIRE(r.ok());
+    CHECK(r.value().size() == 3);  // nothing of b is over a: everything is emptied
+    CHECK(a.filled() == 0);
+    VoxelGrid g(4, 4, 4);
+    CHECK(voxel_sphere(g, C(kMax, 0, 0), 5, 1).value().empty());
+    CHECK(voxel_sphere(g, C(kMin, kMin, kMin), 5, 1).value().empty());
+    voxel_box(g, C(0, 0, 0), C(3, 3, 3), 1).value();
+    CHECK(voxel_paint_sphere(g, C(kMin, 0, 0), 5, 2).value().empty());
+    CHECK(voxel_paint_sphere(g, C(kMax, kMax, kMax), 5, 2).value().empty());
+}
+
+TEST_CASE("voxel_ops: edge cases the header promises") {
+    // Tie-break: the diagonal ray (1,1,0) from (0.5,0.5,0.5) crosses the edge x=1,y=1 exactly: x is crossed first.
+    VoxelGrid g(3, 3, 1);
+    g.set(1, 0, 0, 1);
+    g.set(0, 1, 0, 1);
+    g.set(1, 1, 0, 1);
+    auto h = voxel_raycast(g, Vec3(0.5f, 0.5f, 0.5f), Vec3(1, 1, 0), 10);
+    REQUIRE(h.hit);
+    CHECK(h.cell == C(1, 0, 0));
+    CHECK(h.normal == C(-1, 0, 0));
+    VoxelGrid g2(3, 3, 1);
+    g2.set(1, 1, 0, 1);
+    auto h2 = voxel_raycast(g2, Vec3(0.5f, 0.5f, 0.5f), Vec3(1, 1, 0), 10);
+    REQUIRE(h2.hit);
+    CHECK(h2.cell == C(1, 1, 0));
+    CHECK(h2.normal == C(0, -1, 0));  // the y step came last
+    // maxDistance infinite hits, NaN misses; a NaN direction misses.
+    CHECK(voxel_raycast(g, Vec3(0.5f, 0.5f, 0.5f), Vec3(1, 1, 0), std::numeric_limits<float>::infinity()).hit);
+    CHECK_FALSE(voxel_raycast(g, Vec3(0.5f, 0.5f, 0.5f), Vec3(1, 1, 0), std::nanf("")).hit);
+    CHECK_FALSE(voxel_raycast(g, Vec3(0.5f, 0.5f, 0.5f), Vec3(std::nanf(""), 0, 0), 10).hit);
+
+    // Negative extrude at the grid edge removes whole columns (clamped to the grid).
+    VoxelGrid e(3, 3, 1);
+    voxel_box(e, C(0, 0, 0), C(2, 2, 0), 5).value();
+    auto ne = checked(e, [](VoxelGrid& x) { return voxel_extrude(x, C(1, 2, 0), VoxelFace::PosY, -50, true); });
+    CHECK(ne.size() == 9);
+    // A covered face is an error also with any colour.
+    VoxelGrid c(2, 2, 1);
+    voxel_box(c, C(0, 0, 0), C(1, 1, 0), 1).value();
+    CHECK_FALSE(voxel_extrude(c, C(0, 0, 0), VoxelFace::PosY, 1, false).ok());
+
+    // Boolean with a negative offset and a larger b.
+    VoxelGrid a(2, 1, 1);
+    voxel_box(a, C(0, 0, 0), C(1, 0, 0), 1).value();
+    VoxelGrid b(4, 1, 1);
+    b.set(1, 0, 0, 7);
+    b.set(2, 0, 0, 8);
+    b.set(3, 0, 0, 9);
+    VoxelGrid u = a;
+    checked(u, [&](VoxelGrid& x) { return voxel_boolean(x, b, C(-1, 0, 0), VoxelBoolean::Union); });
+    CHECK(u.get(0, 0, 0) == 7);
+    CHECK(u.get(1, 0, 0) == 8);
+    VoxelGrid i = a;
+    CHECK(checked(i, [&](VoxelGrid& x) { return voxel_boolean(x, b, C(-1, 0, 0), VoxelBoolean::Intersect); }).empty());
+    VoxelGrid s = a;
+    checked(s, [&](VoxelGrid& x) { return voxel_boolean(x, b, C(-1, 0, 0), VoxelBoolean::Subtract); });
+    CHECK(s.filled() == 0);
+    CHECK_FALSE(voxel_boolean(a, a, C(0, 0, 0), VoxelBoolean::Union).ok());
+
+    // Fill with 0 removes a region; replace_color from == to changes nothing.
+    VoxelGrid f(3, 1, 1);
+    voxel_box(f, C(0, 0, 0), C(1, 0, 0), 3).value();
+    CHECK(checked(f, [](VoxelGrid& x) { return voxel_fill(x, C(0, 0, 0), 0); }).size() == 2);
+    CHECK(voxel_replace_color(f, 3, 3).value().empty());
+
+    // apply_changes skips cells outside the grid and takes a repeated cell.
+    VoxelGrid ap(2, 1, 1);
+    std::vector<VoxelChange> list = {{C(0, 0, 0), 0, 5}, {C(9, 9, 9), 0, 1}, {C(0, 0, 0), 5, 6}};
+    CHECK(voxel_apply_changes(ap, list, false) == 2);
+    CHECK(ap.get(0, 0, 0) == 6);
+    CHECK(voxel_apply_changes(ap, list, true) == 2);
+    CHECK(ap.get(0, 0, 0) == 0);
+
+    // A heightmap smaller than the grid keeps the columns it does not cover.
+    Image img;
+    img.width = 2;
+    img.height = 2;
+    img.rgba.assign(16, 255);
+    VoxelGrid hg(4, 2, 4);
+    hg.set(3, 0, 3, 4);
+    CHECK(voxel_from_heightmap(hg, img, 2, 6, nullptr).ok());
+    CHECK(hg.get(3, 0, 3) == 4);
+    CHECK(hg.get(1, 1, 1) == 6);
+    // Truncated pixels and a palette with no used colour are errors.
+    Image cut = img;
+    cut.rgba.resize(10);
+    CHECK_FALSE(voxel_from_heightmap(hg, cut, 2, 6, nullptr).ok());
+    VoxelPalette dead{};
+    dead.fill(VoxelColor{0, 0, 0, 0});
+    auto bad = voxel_from_heightmap(hg, img, 2, 0, &dead);
+    REQUIRE_FALSE(bad.ok());
+    CHECK_FALSE(bad.error().hint.empty());
+}
+
+TEST_CASE("voxel_ops: an empty 0x0x0 grid is refused everywhere") {
+    VoxelGrid z;
+    VoxelGrid one(1, 1, 1);
+    Image img;
+    img.width = img.height = 1;
+    img.rgba.assign(4, 255);
+    std::vector<VoxelCell> cells = {{C(0, 0, 0), 1}};
+    std::vector<VoxelCoord> coords = {C(0, 0, 0)};
+    CHECK_FALSE(voxel_set(z, cells).ok());
+    CHECK_FALSE(voxel_box(z, C(0, 0, 0), C(1, 1, 1), 1).ok());
+    CHECK_FALSE(voxel_sphere(z, C(0, 0, 0), 1, 1).ok());
+    CHECK_FALSE(voxel_fill(z, C(0, 0, 0), 1).ok());
+    CHECK_FALSE(voxel_extrude(z, C(0, 0, 0), VoxelFace::PosY, 1, false).ok());
+    CHECK_FALSE(voxel_mirror(z, VoxelAxis::X, VoxelMirrorMode::Flip).ok());
+    CHECK_FALSE(voxel_paint_box(z, C(0, 0, 0), C(1, 1, 1), 1).ok());
+    CHECK_FALSE(voxel_paint_sphere(z, C(0, 0, 0), 1, 1).ok());
+    CHECK_FALSE(voxel_paint_cells(z, coords, 1).ok());
+    CHECK_FALSE(voxel_boolean(z, one, C(0, 0, 0), VoxelBoolean::Union).ok());
+    CHECK_FALSE(voxel_boolean(one, z, C(0, 0, 0), VoxelBoolean::Union).ok());
+    CHECK_FALSE(voxel_from_heightmap(z, img, 1, 1, nullptr).ok());
+    CHECK_FALSE(voxel_replace_color(z, 1, 2).ok());
+    CHECK(voxel_apply_changes(z, std::vector<VoxelChange>{{C(0, 0, 0), 0, 1}}, false) == 0);
+    CHECK_FALSE(voxel_raycast(z, Vec3(0, 0, 0), Vec3(1, 0, 0), 10).hit);
 }

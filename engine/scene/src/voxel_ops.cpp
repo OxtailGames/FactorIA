@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
-#include <unordered_map>
+#include <utility>
 
 namespace fa {
 
@@ -46,7 +47,8 @@ uint64_t volume_capped(int64_t dx, int64_t dy, int64_t dz) {
     return n;
 }
 
-// Collects the writes of one call. `dedup` is for the operations that may write a cell twice.
+// Collects the writes of one call. `dedup` is for the operations that may write a cell twice: they log every effective
+// write and finish() folds the log (first `before`, last `after`, first-write order) with a sort, no hash map.
 class Writer {
 public:
     Writer(VoxelGrid& g, bool dedup) : g_(g), dedup_(dedup) {}
@@ -54,38 +56,48 @@ public:
     void write(int x, int y, int z, std::uint8_t v) {
         if (!g_.in_bounds(x, y, z)) return;
         std::uint8_t& c = g_.cells[g_.index(x, y, z)];
-        if (!dedup_) {
-            if (c == v) return;
-            out_.push_back({{x, y, z}, c, v});
-            c = v;
-            return;
-        }
-        const std::size_t i = g_.index(x, y, z);
-        auto it = seen_.find(i);
-        if (it == seen_.end()) {
-            if (c == v) return;
-            seen_.emplace(i, out_.size());
-            out_.push_back({{x, y, z}, c, v});
-        } else {
-            out_[it->second].after = v;
-        }
+        if (c == v) return;
+        out_.push_back({{x, y, z}, c, v});
         c = v;
     }
 
     Changes finish() {
-        if (dedup_) {
-            out_.erase(
-                std::remove_if(out_.begin(), out_.end(), [](const VoxelChange& c) { return c.before == c.after; }),
-                out_.end());
+        if (!dedup_ || out_.size() < 2) {
+            if (dedup_)
+                out_.erase(
+                    std::remove_if(out_.begin(), out_.end(), [](const VoxelChange& c) { return c.before == c.after; }),
+                    out_.end());
+            return std::move(out_);
         }
-        return std::move(out_);
+        // (cell index, sequence) sorted: a group is one cell, its first entry holds the original value.
+        std::vector<std::pair<std::size_t, std::size_t>> order(out_.size());
+        for (std::size_t i = 0; i < out_.size(); ++i) {
+            order[i] = {g_.index(out_[i].at.x, out_[i].at.y, out_[i].at.z), i};
+        }
+        std::sort(order.begin(), order.end());
+        std::vector<std::size_t> keep;  // sequence of the first write of every cell that really changed
+        Changes merged = out_;
+        for (std::size_t i = 0; i < order.size();) {
+            std::size_t j = i;
+            while (j + 1 < order.size() && order[j + 1].first == order[i].first) ++j;
+            const std::size_t first = order[i].second, last = order[j].second;
+            if (out_[first].before != out_[last].after) {
+                merged[first].after = out_[last].after;
+                keep.push_back(first);
+            }
+            i = j + 1;
+        }
+        std::sort(keep.begin(), keep.end());
+        Changes result;
+        result.reserve(keep.size());
+        for (std::size_t k : keep) result.push_back(merged[k]);
+        return result;
     }
 
 private:
     VoxelGrid& g_;
     bool dedup_;
     Changes out_;
-    std::unordered_map<std::size_t, std::size_t> seen_;
 };
 
 // Calls f(x, y, z) for every cell of the box [lo, hi] clipped to the grid, in ORDER.
@@ -115,8 +127,12 @@ Result<void> check_sphere(VoxelCoord c, int radius, VoxelCoord& lo, VoxelCoord& 
     const int64_t side = 2 * int64_t(radius) + 1;
     const uint64_t n = volume_capped(side, side, side);
     if (n > kVoxelMaxCells) return too_many_error("the box of the sphere", n);
-    lo = {c.x - radius, c.y - radius, c.z - radius};
-    hi = {c.x + radius, c.y + radius, c.z + radius};
+    // 64-bit sums clamped to int: the walk clips to the grid anyway, and a centre near INT_MAX must not overflow.
+    auto lim = [](int64_t v) {
+        return int(std::clamp<int64_t>(v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    };
+    lo = {lim(int64_t(c.x) - radius), lim(int64_t(c.y) - radius), lim(int64_t(c.z) - radius)};
+    hi = {lim(int64_t(c.x) + radius), lim(int64_t(c.y) + radius), lim(int64_t(c.z) + radius)};
     return {};
 }
 
@@ -277,7 +293,7 @@ Result<Changes> voxel_extrude(VoxelGrid& grid, VoxelCoord cell, VoxelFace face, 
     std::vector<std::uint8_t> values;
     values.reserve(region.size());
     for (const VoxelCoord& c : region) values.push_back(grid.cells[grid.index(c.x, c.y, c.z)]);
-    Writer w(grid, true);
+    Writer w(grid, false);  // every (layer, region cell) is a distinct cell
     for (int k = 1; k <= count; ++k) {
         for (std::size_t i = 0; i < region.size(); ++i) {
             VoxelCoord c = region[i];
@@ -367,13 +383,19 @@ Result<Changes> voxel_paint_cells(VoxelGrid& grid, std::span<const VoxelCoord> c
 Result<Changes> voxel_boolean(VoxelGrid& a, const VoxelGrid& b, VoxelCoord offset, VoxelBoolean mode) {
     if (!grid_ok(a)) return grid_error(a);
     if (!grid_ok(b)) return grid_error(b);
+    if (&a == &b) {
+        return Error{"voxel_boolean was given the same grid as target and operand",
+                     "Copy the operand first: VoxelGrid copy = grid."};
+    }
     Writer w(a, false);
     if (mode == VoxelBoolean::Intersect) {
         for (int y = 0; y < a.sy; ++y)
             for (int z = 0; z < a.sz; ++z)
                 for (int x = 0; x < a.sx; ++x) {
                     if (a.cells[a.index(x, y, z)] == 0) continue;
-                    if (b.get(x - offset.x, y - offset.y, z - offset.z) == 0) w.write(x, y, z, 0);
+                    const int64_t bx = int64_t(x) - offset.x, by = int64_t(y) - offset.y, bz = int64_t(z) - offset.z;
+                    const bool in = bx >= 0 && by >= 0 && bz >= 0 && bx < b.sx && by < b.sy && bz < b.sz;
+                    if (!in || b.cells[b.index(int(bx), int(by), int(bz))] == 0) w.write(x, y, z, 0);
                 }
     } else {
         for (int y = 0; y < b.sy; ++y)
@@ -421,6 +443,14 @@ Result<Changes> voxel_from_heightmap(VoxelGrid& grid, const Image& image, int ma
     if (colorIndex == 0 && palette == nullptr) {
         return Error{"the heightmap has no colour: colorIndex is 0 and no palette was given",
                      "Give a palette index 1..255, or a palette to take the nearest colour of every pixel."};
+    }
+    if (colorIndex == 0) {
+        bool used = false;
+        for (int i = 1; i < 256; ++i) used = used || (*palette)[std::size_t(i)].a != 0;
+        if (!used) {
+            return Error{"the palette has no used colour (every entry 1..255 has alpha 0)",
+                         "Give the palette at least one colour with alpha above 0, or a colorIndex 1..255."};
+        }
     }
     const int w = std::min(image.width, grid.sx), d = std::min(image.height, grid.sz);
     Writer wr(grid, false);

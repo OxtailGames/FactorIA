@@ -58,7 +58,8 @@ Result<std::vector<VoxelChange>> voxel_box(VoxelGrid& grid, VoxelCoord a, VoxelC
 Result<std::vector<VoxelChange>> voxel_sphere(VoxelGrid& grid, VoxelCoord centre, int radius, std::uint8_t value);
 
 // Flood fill: the cells 6-connected to `from` that hold the same value as `from` (empty included, bounded by the grid) get `value`.
-// An error when `from` is outside the grid. Nothing changes when `value` is already the value of `from`. Written in breadth-first
+// An error when `from` is outside the grid. Nothing changes when `value` is already the value of `from`. Peak memory on a large region: one flag byte per cell plus a 12-byte queue entry per region cell (about 210 MB at
+// kVoxelMaxCells). Written in breadth-first
 // order, neighbours -x +x -y +y -z +z.
 Result<std::vector<VoxelChange>> voxel_fill(VoxelGrid& grid, VoxelCoord from, std::uint8_t value);
 
@@ -83,14 +84,14 @@ Result<std::vector<VoxelChange>> voxel_paint_cells(VoxelGrid& grid, std::span<co
                                                    std::uint8_t color, std::uint8_t onlyIndex = 0);
 
 // Puts grid `b` into `a`, its cell (0,0,0) at `offset` in `a`. Union: where b is filled, a gets b's colour. Subtract: where b is filled,
-// a is emptied. Intersect: a keeps its cell only where b is filled (every other cell of a, also outside b's box, is emptied).
+// a is emptied. Intersect: a keeps its cell only where b is filled (every other cell of a, also outside b's box, is emptied). `b` must not be `a` itself (an error).
 Result<std::vector<VoxelChange>> voxel_boolean(VoxelGrid& a, const VoxelGrid& b, VoxelCoord offset, VoxelBoolean mode);
 
 // Raises columns from a picture. Pixel (px, py) is the column x = px, z = py: image x -> +X and image row 0 (the TOP row) -> z = 0, the
 // -Z end, so the bottom of the picture is the end towards the viewer (+Z). Its luminance (Rec. 709 weights in integers, alpha
 // ignored) gives the height h = round(luminance / 255 * maxHeight) cells (0..maxHeight, at most the grid's height): the column is
 // filled for y < h and emptied above, so the covered columns are replaced. Colour: `colorIndex` 1..255 for every cell, or 0 = the
-// palette entry nearest to the pixel (voxel_palette_nearest; `palette` is then required). The part of the picture outside the grid
+// palette entry nearest to the pixel (voxel_palette_nearest; `palette` is then required and needs a colour with alpha above 0). The part of the picture outside the grid
 // is clipped. maxHeight is 1..kVoxelMaxSide.
 Result<std::vector<VoxelChange>> voxel_from_heightmap(VoxelGrid& grid, const Image& image, int maxHeight,
                                                       std::uint8_t colorIndex, const VoxelPalette* palette);
