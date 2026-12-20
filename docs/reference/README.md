@@ -636,6 +636,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`vfx.play`](commands/game.md#vfxplay-modifies-state): Play an effect document (*.vfx.json) at a position, or on an entity. _Since 0.17.0._
 - [`vfx.review`](commands/game.md#vfxreview-modifies-state): A cheap one-shot vision review of an effect: its filmstrip graded for readability, timing, palette and overdraw, with vfx.edit fixes. _Since 0.17.0._
 - [`vfx.stop`](commands/game.md#vfxstop-modifies-state): End an effect started by vfx.play (or a Vfx entity). _Since 0.17.0._
+- [`voxel.dig`](commands/game.md#voxeldig-modifies-state): Dig a round hole in a VoxelVolume at a world point. _Not released yet._
+- [`voxel.fill_sphere`](commands/game.md#voxelfill_sphere-modifies-state): Fill a ball of a VoxelVolume with one palette colour at a world point. _Not released yet._
+- [`voxel.get_at`](commands/game.md#voxelget_at): Read the palette index of one cell of a VoxelVolume (0 = empty). _Not released yet._
+- [`voxel.raycast`](commands/game.md#voxelraycast): Shoot a ray at a VoxelVolume and report the first filled cell it enters. _Not released yet._
+- [`voxel.set_at`](commands/game.md#voxelset_at-modifies-state): Set one cell of a VoxelVolume to a palette index (0 digs it). _Not released yet._
 
 ### [i18n](commands/i18n.md)
 

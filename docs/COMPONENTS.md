@@ -15988,6 +15988,26 @@ Creates the model file the voxel commands edit (docs/MODELING_VOXELS.md): `size`
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 | `dryRun` | boolean | no | Only report what would be written. Default false. |
 
+## game
+
+### `voxel.dig` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Dig a round hole in a VoxelVolume at a world point.
+
+Capabilities: read, state
+
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`). The chunks it touches are meshed again in the next fixed step (and their colliders rebuilt). Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the hole. |
+| `radius` | number | yes | Radius of the hole in world units (metres); at most 127 cells of the volume. |
+
+## scene
+
 ### `voxel.extrude_face` (modifies state)
 
 Not released yet (on main after 0.71.0).
@@ -16027,6 +16047,27 @@ The region is the cells 6-connected to `at` with the same value (empty cells cou
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.fill_sphere` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Fill a ball of a VoxelVolume with one palette colour at a world point.
+
+Capabilities: read, state
+
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (at most 127); cells outside the volume are ignored. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the ball. |
+| `radius` | number | yes | Radius of the ball in world units (metres); at most 127 cells of the volume. |
+| `value` | integer | yes | Palette index of the cells (1..255). To remove cells use voxel.dig. |
+
+## scene
 
 ### `voxel.from_heightmap` (modifies state)
 
@@ -16068,6 +16109,26 @@ Reads a .glb or .gltf (vertex colours, material colours and base textures), fill
 | `maxColors` | integer | no | At most this many palette colours. Default 255. |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 | `dryRun` | boolean | no | Voxelise and report; write nothing. Default false. |
+
+## game
+
+### `voxel.get_at`
+
+Not released yet (on main after 0.71.0).
+
+Read the palette index of one cell of a VoxelVolume (0 = empty).
+
+Capabilities: read
+
+Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document. Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres; the cell that contains it. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+
+## scene
 
 ### `voxel.info`
 
@@ -16126,6 +16187,27 @@ Capabilities: read, state
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.raycast`
+
+Not released yet (on main after 0.71.0).
+
+Shoot a ray at a VoxelVolume and report the first filled cell it enters.
+
+Capabilities: read
+
+Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `origin` | array | yes | World point [x, y, z] the ray starts at. |
+| `direction` | array | yes | World direction [x, y, z]; any length but not [0, 0, 0]. |
+| `maxDistance` | number | no | Longest ray in world units. Default 100. |
+
+## scene
 
 ### `voxel.replace_color` (modifies state)
 
@@ -16187,6 +16269,27 @@ Each cell is [x, y, z, color]: color 1 to 255 sets the palette index, 0 removes 
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.set_at` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Set one cell of a VoxelVolume to a palette index (0 digs it).
+
+Capabilities: read, state
+
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change. A cell outside the volume changes nothing. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+| `value` | integer | yes | Palette index to write: 0 = empty, 1..255 = a colour of the palette. |
+
+## scene
 
 ### `voxel.set_palette` (modifies state)
 
@@ -20937,6 +21040,75 @@ declare module "factoria" {
   }
 
   /**
+   * What voxel.raycast found: the first filled cell the ray entered.
+   * @since unreleased
+   */
+  export interface VoxelHit {
+    /**
+     * The filled cell (x, y, z; y up).
+     * @since unreleased
+     */
+    cell: [number, number, number];
+    /**
+     * The cell the ray was in before it: where a block would be added.
+     * @since unreleased
+     */
+    before: [number, number, number];
+    /**
+     * The palette index of the filled cell (1..255).
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * World distance from the ray's origin to the face it hit.
+     * @since unreleased
+     */
+    distance: number;
+    /**
+     * World position of the hit point.
+     * @since unreleased
+     */
+    point: [number, number, number];
+    /**
+     * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
+     * @since unreleased
+     */
+    normal: [number, number, number];
+  }
+
+  /**
+   * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
+   * @since unreleased
+   */
+  export interface VoxelAPI {
+    /**
+     * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
+     * @since unreleased
+     */
+    getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
+    /**
+     * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
+     * @since unreleased
+     */
+    setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
+    /**
+     * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
+     * @since unreleased
+     */
+    dig(entity: Entity | string, point: Vec3Like, radius: number): number;
+    /**
+     * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
+     * @since unreleased
+     */
+    fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
+    /**
+     * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
+     * @since unreleased
+     */
+    raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -23080,6 +23252,12 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
+   * @since unreleased
+   */
+  export const voxel: VoxelAPI;
 
   /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.

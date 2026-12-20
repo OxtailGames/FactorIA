@@ -4230,6 +4230,64 @@
      ]
     },
     {
+     "kind": "interface",
+     "name": "VoxelHit",
+     "doc": "What voxel.raycast found: the first filled cell the ray entered.",
+     "members": [
+      {
+       "sig": "cell: [number, number, number]",
+       "doc": "The filled cell (x, y, z; y up)."
+      },
+      {
+       "sig": "before: [number, number, number]",
+       "doc": "The cell the ray was in before it: where a block would be added."
+      },
+      {
+       "sig": "value: number",
+       "doc": "The palette index of the filled cell (1..255)."
+      },
+      {
+       "sig": "distance: number",
+       "doc": "World distance from the ray's origin to the face it hit."
+      },
+      {
+       "sig": "point: [number, number, number]",
+       "doc": "World position of the hit point."
+      },
+      {
+       "sig": "normal: [number, number, number]",
+       "doc": "World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "VoxelAPI",
+     "doc": "The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, \"Voxel volumes\"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.",
+     "members": [
+      {
+       "sig": "getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number",
+       "doc": "The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume)."
+      },
+      {
+       "sig": "setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number",
+       "doc": "Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume)."
+      },
+      {
+       "sig": "dig(entity: Entity | string, point: Vec3Like, radius: number): number",
+       "doc": "Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells."
+      },
+      {
+       "sig": "fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number",
+       "doc": "Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed."
+      },
+      {
+       "sig": "raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null",
+       "doc": "The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit."
+      }
+     ]
+    },
+    {
      "kind": "alias",
      "name": "DataRow",
      "type": "{ [column: string]: any }",
@@ -6080,6 +6138,12 @@
      "name": "timeline",
      "type": "TimelineAPI",
      "doc": "Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call."
+    },
+    {
+     "kind": "const",
+     "name": "voxel",
+     "type": "VoxelAPI",
+     "doc": "The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units."
     },
     {
      "kind": "const",
