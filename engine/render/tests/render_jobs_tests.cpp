@@ -104,6 +104,17 @@ void build_2d(World& w) {
         for (int i = 0; i < 400 * 200; ++i) flat.push_back(i % 11 == 0 ? -1 : (i / 3 + i / 400) % 16);
         set_tilemap_tiles(tm, flat);
     }
+    for (int i = 0; i < 40; ++i) {  // sprite stacks (M107) among the sprites: plain, turned, lit
+        Entity e = make(w, "stack", {frac(i, 80) * 340 - 170, frac(i, 81) * 200 - 100, 0});
+        w.get<Transform>(e)->rotation.z = frac(i, 82) * 360;
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = checker;
+        st.slices = 4 + i % 5;
+        st.columns = 4;
+        st.spacing = 1.0f + frac(i, 83) * 2;
+        st.layer = i % 7 - 3;
+        st.lit = i % 3 == 0;
+    }
     for (int i = 0; i < 3000; ++i) {
         Entity e = make(w, "s", {frac(i, 1) * 340 - 170, frac(i, 2) * 200 - 100, 0});
         w.get<Transform>(e)->rotation.z = frac(i, 3) * 360;

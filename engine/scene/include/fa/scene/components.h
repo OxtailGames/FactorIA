@@ -259,11 +259,26 @@ struct SpriteStack {
     std::int32_t lightLayers = 1;  // bit mask of the Light2D.lightLayers that light this stack (bit 0 = 1)
 };
 
+// The runtime state of one VoxelVolume (fa/scene/voxel_volume.h: the loaded document, the dirty chunks, the chunk meshes and the
+// meshing jobs in flight). Not reflected, not saved, not part of the state hash. Like TileEditLog, a copy (construction or
+// assignment) starts EMPTY, because the state describes one entity's cells and the copy is a new volume, and a move keeps it,
+// because the scene pool relocates components by moving them.
+struct VoxelRuntime;
+struct VoxelRuntimeSlot {
+    std::unique_ptr<VoxelRuntime> state;
+    VoxelRuntimeSlot();
+    ~VoxelRuntimeSlot();
+    VoxelRuntimeSlot(const VoxelRuntimeSlot&);
+    VoxelRuntimeSlot& operator=(const VoxelRuntimeSlot&);
+    VoxelRuntimeSlot(VoxelRuntimeSlot&&) noexcept;
+    VoxelRuntimeSlot& operator=(VoxelRuntimeSlot&&) noexcept;
+};
+
 // M107: a grid of cubes (a voxel model) drawn in 3D, which a game can dig into. It shows the `*.voxel.json` named by
 // `document` (the format and the commands that edit it: fa/scene/voxel_doc.h). Its own cells live in `voxels`: empty = the
 // volume shows its document and the scene file stores only the path; the first edit by the game copies the document's frame
 // into `voxels` and `size*`, and from then on those cells are saved with the scene. The meshing, drawing, collision and the
-// scripts are 107.3d and 107.3e; this struct only declares the data.
+// scripts are 107.3d and 107.3e; this struct holds the data and the runtime slot of voxel_volume.h.
 struct VoxelVolume {
     std::string document;    // project path of a *.voxel.json
     std::int32_t frame = 0;  // which frame of the document shows (0-based; out of range = the last)
@@ -278,6 +293,8 @@ struct VoxelVolume {
     std::int32_t sizeZ = 0;
     ArrayU8
         voxels;  // sizeX * sizeY * sizeZ palette indices (0 = empty) in the ORDER of voxel_grid.h: x + sizeX * (z + sizeZ * y)
+    // Runtime, not reflected: voxel_volume_update() (fa/scene/voxel_volume.h) keeps its document, dirty chunks and meshes here.
+    VoxelRuntimeSlot runtime;
 };
 
 // Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same

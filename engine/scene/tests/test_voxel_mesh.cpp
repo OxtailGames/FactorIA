@@ -626,3 +626,109 @@ TEST_CASE("voxel mesh: the same input gives the same bits") {
     const VoxelGrid s = sphere_grid(14, 5);
     CHECK(same_bits(must(voxel_mesh_smooth(s, o)), must(voxel_mesh_smooth(s, o))));
 }
+
+// ---- the faster smooth mesher keeps its output -------------------------------------------------------------------------------------
+
+namespace {
+
+// FNV-1a over what the mesh holds, in a fixed order, positions and normals on a fine grid (float sums may differ in the last digit
+// between compilers and CPUs).
+std::uint64_t mesh_hash(const ModelMesh& m) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto feed = [&](const void* p, std::size_t n) {
+        const auto* b = static_cast<const unsigned char*>(p);
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    auto quantised = [&](const Vec3& v, float scale) {
+        const std::int32_t q[3] = {std::int32_t(std::lround(v.x * scale)), std::int32_t(std::lround(v.y * scale)),
+                                   std::int32_t(std::lround(v.z * scale))};
+        feed(q, sizeof q);
+    };
+    for (const Vec3& p : m.positions) quantised(p, 4096);
+    // The normals come from float sums a compiler may fuse (arm64 against x86 differ in the last digit): a coarse grid.
+    for (const Vec3& n : m.normals) quantised(n, 16);
+    feed(m.uvs.data(), m.uvs.size() * sizeof(Vec2));
+    feed(m.colors.data(), m.colors.size() * sizeof(Vec4));
+    feed(m.indices.data(), m.indices.size() * sizeof(std::uint32_t));
+    feed(m.triParts.data(), m.triParts.size() * sizeof(std::uint32_t));
+    return h;
+}
+
+}  // namespace
+
+TEST_CASE("voxel smooth: the output of the separable density mesher is the one of the first version, bit for bit") {
+    // The hashes were taken from the mesher before its density became separable and cached: per smoothing 0, 1, 2, the blob, the
+    // ball, the wide grid whole, and two chunks of the wide one.
+    const std::vector<std::uint64_t> golden = {
+        13524970763092383557ull, 10827617336159706315ull, 3876656856564748543ull,  701708984814205440ull,
+        16558242482215200634ull, 3260622765209195272ull,  4209430524651563590ull,  10747213358960406461ull,
+        3441607088151242266ull,  12147308292968228293ull, 10477720202806259320ull, 8876372448133965998ull,
+        9784223635870768457ull,  15459536485292894915ull, 3418431820183299555ull};
+    const VoxelGrid blob = random_grid(20, 7, 0.55f, 3);
+    const VoxelGrid ball = sphere_grid(16, 3);
+    VoxelGrid wide = random_grid(40, 11, 0.4f, 4);
+    for (int y = 0; y < 40; ++y)
+        for (int z = 0; z < 40; ++z)
+            for (int x = 0; x < 40; ++x)
+                if (x + y + z < 12) wide.set(x, y, z, 2);
+    std::vector<std::uint64_t> got;
+    for (int passes = 0; passes <= 2; ++passes) {
+        VoxelMeshOptions o;
+        o.smoothing = passes;
+        o.voxelSize = 0.25f;
+        o.origin = {3, 1, 2};
+        got.push_back(mesh_hash(must(voxel_mesh_smooth(blob, o))));
+        got.push_back(mesh_hash(must(voxel_mesh_smooth(ball, o))));
+        got.push_back(mesh_hash(must(voxel_mesh_smooth(wide, o))));
+        got.push_back(mesh_hash(must(voxel_mesh_smooth_chunk(wide, 1, 0, 1, o))));
+        got.push_back(mesh_hash(must(voxel_mesh_smooth_chunk(wide, 0, 0, 0, o))));
+    }
+    REQUIRE(got.size() == golden.size());
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        INFO("case " << i);
+        CHECK(got[i] == golden[i]);
+    }
+}
+
+TEST_CASE("voxel mesh: a chunk meshed from a window of the grid is the same bits as from the whole grid") {
+    VoxelGrid g(70, 40, 36);
+    Rng rng(5);
+    for (int y = 0; y < g.sy; ++y)
+        for (int z = 0; z < g.sz; ++z)
+            for (int x = 0; x < g.sx; ++x)
+                if (((x / 5 + y / 3 + z / 4) % 2 == 0 || rng.chance(0.1f)) && rng.chance(0.8f))
+                    g.set(x, y, z, std::uint8_t(1 + (x + y + z) % 4));
+    for (int smoothing = -1; smoothing <= 2; ++smoothing) {  // -1: the blocky mesh
+        VoxelMeshOptions o;
+        o.voxelSize = 0.3f;
+        o.origin = {11, 2, 7};
+        o.smoothing = std::max(smoothing, 0);
+        const int border = smoothing < 0 ? 1 : smoothing + 2;
+        INFO("smoothing " << smoothing);
+        std::size_t tris = 0;
+        for (int cy = 0; cy < 2; ++cy) {
+            for (int cz = 0; cz < 2; ++cz) {
+                for (int cx = 0; cx < 3; ++cx) {
+                    const int lo[3] = {cx * kVoxelChunk - border, cy * kVoxelChunk - border, cz * kVoxelChunk - border};
+                    const int hi[3] = {std::min((cx + 1) * kVoxelChunk, g.sx) + border,
+                                       std::min((cy + 1) * kVoxelChunk, g.sy) + border,
+                                       std::min((cz + 1) * kVoxelChunk, g.sz) + border};
+                    VoxelGrid w(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+                    for (int y = 0; y < w.sy; ++y)
+                        for (int z = 0; z < w.sz; ++z)
+                            for (int x = 0; x < w.sx; ++x) w.set(x, y, z, g.get(lo[0] + x, lo[1] + y, lo[2] + z));
+                    VoxelMeshOptions ow = o;
+                    ow.cellOffset = {lo[0], lo[1], lo[2]};
+                    ow.fullSize = {g.sx, g.sy, g.sz};
+                    const ModelMesh a = smoothing < 0 ? must(voxel_mesh_chunk(g, cx, cy, cz, o))
+                                                      : must(voxel_mesh_smooth_chunk(g, cx, cy, cz, o));
+                    const ModelMesh b = smoothing < 0 ? must(voxel_mesh_chunk(w, cx, cy, cz, ow))
+                                                      : must(voxel_mesh_smooth_chunk(w, cx, cy, cz, ow));
+                    CHECK(same_bits(a, b));
+                    tris += a.triangle_count();
+                }
+            }
+        }
+        CHECK(tris > 200);
+    }
+}

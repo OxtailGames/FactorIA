@@ -125,7 +125,7 @@ TEST_CASE("voxel.create writes a document that loads; overwrite and dryRun behav
     for (const char* n :
          {"voxel.create", "voxel.set", "voxel.box", "voxel.sphere", "voxel.fill", "voxel.extrude_face", "voxel.mirror",
           "voxel.paint", "voxel.boolean", "voxel.from_heightmap", "voxel.from_model", "voxel.set_palette",
-          "voxel.add_layer", "voxel.add_frame", "voxel.restore", "voxel.info", "voxel.check"}) {
+          "voxel.add_layer", "voxel.add_frame", "voxel.restore", "voxel.info", "voxel.check", "voxel.resize"}) {
         const CommandInfo* info = f.e.commands().info(n);
         REQUIRE_MESSAGE(info != nullptr, n);
         CHECK_MESSAGE(info->description.find("Example") != std::string::npos, n);
@@ -319,6 +319,99 @@ TEST_CASE("voxel.from_model voxelises a glTF cube into a document") {
               .find("/model") != std::string::npos);
     f.undo(r.result["restore"]);
     CHECK_FALSE(f.p.has(out));
+}
+
+TEST_CASE("voxel.from_model warns about a texture that does not load, naming it") {
+    Fixture f;
+    std::string g = cube_gltf();
+    const std::string mat = R"("pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]})";
+    g.replace(g.find(mat), mat.size(),
+              R"("pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"baseColorTexture":{"index":0}})");
+    g.insert(g.rfind('}'), R"(,"textures":[{"source":0}],"images":[{"uri":"gone.png"}])");
+    f.p.write("assets/models/tex.gltf", g);
+    auto r =
+        f.call("voxel.from_model",
+               Json{{"path", "assets/voxels/tex.voxel.json"}, {"model", "assets/models/tex.gltf"}, {"resolution", 4}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result.contains("warnings"));
+    CHECK(r.result["warnings"][0].get<std::string>().find("gone.png") != std::string::npos);
+    // a model without textures has no warnings key
+    f.p.write("assets/models/cube.gltf", cube_gltf());
+    CHECK_FALSE(
+        f.ok("voxel.from_model",
+             Json{{"path", "assets/voxels/c.voxel.json"}, {"model", "assets/models/cube.gltf"}, {"resolution", 4}})
+            .result.contains("warnings"));
+}
+
+TEST_CASE("voxel.resize: anchor, pivot shift, every layer and frame, restore, limits and errors") {
+    Fixture f;
+    f.ok("voxel.create", Json{{"path", kDoc},
+                              {"size", Json::array({4, 4, 4})},
+                              {"pivot", Json::array({2, 0, 2})},
+                              {"palette", Json::array({"#ff0000"})}});
+    f.ok("voxel.add_layer", Json{{"path", kDoc}, {"name", "top"}});
+    f.ok("voxel.add_frame", Json{{"path", kDoc}, {"copyFrom", 0}});
+    f.ok("voxel.set", Json{{"path", kDoc}, {"cells", Json::array({Json::array({3, 3, 3, 1})})}});
+    f.ok("voxel.set",
+         Json{{"path", kDoc}, {"layer", "top"}, {"frame", 1}, {"cells", Json::array({Json::array({0, 0, 0, 1})})}});
+    const std::string before = f.p.text(kDoc);
+    const std::string abs = (f.p.dir / kDoc).generic_string();
+
+    // dryRun: nothing written, no restore, but the same report
+    auto dry = f.ok("voxel.resize",
+                    Json{{"path", kDoc}, {"size", Json::array({6, 4, 4})}, {"anchor", "max"}, {"dryRun", true}});
+    CHECK(f.p.text(kDoc) == before);
+    CHECK(dry.result["restore"].is_null());
+    CHECK(dry.result["shift"] == Json::array({2, 0, 0}));
+
+    // grow with max on x: cells and pivot move by 2
+    auto r =
+        f.ok("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({6, 4, 4})}, {"anchor", Json{{"x", "max"}}}});
+    CHECK(r.result["droppedCells"] == 0);
+    auto doc = load_voxel_doc(abs);
+    REQUIRE(doc.ok());
+    CHECK((*doc)->size == VoxelCoord{6, 4, 4});
+    CHECK((*doc)->pivot.x == 4.0f);
+    CHECK((*doc)->grid(0, 0).get(5, 3, 3) == 1);
+    CHECK((*doc)->grid(1, 1).get(2, 0, 0) == 1);
+    f.undo(r.result["restore"]);
+    CHECK(f.p.text(kDoc) == before);
+
+    // shrink with center: the cell at 3 is dropped on y when the middle two rows stay
+    auto s =
+        f.ok("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({4, 2, 4})}, {"anchor", Json{{"y", "center"}}}});
+    CHECK(s.result["shift"] == Json::array({0, -1, 0}));
+    CHECK(s.result["droppedCells"] == 2);  // (3,3,3) and (0,0,0) are outside y 1..2
+    doc = load_voxel_doc(abs);
+    REQUIRE(doc.ok());
+    CHECK((*doc)->pivot.y == -1.0f);
+    CHECK((*doc)->layers.size() == 2);
+    CHECK((*doc)->frames.size() == 2);
+    f.undo(s.result["restore"]);
+    CHECK(f.p.text(kDoc) == before);
+
+    // the same size changes nothing
+    auto same = f.ok("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({4, 4, 4})}});
+    CHECK(same.result["changed"] == 0);
+    CHECK(same.result["written"] == false);
+
+    // errors with pointers and did-you-mean
+    CHECK(f.err("voxel.resize", Json{{"path", kDoc}}).find("size") != std::string::npos);
+    CHECK(f.err("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({0, 4, 4})}}).find("/size") !=
+          std::string::npos);
+    CHECK(f.err("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({1024, 1024, 1024})}}).find("/size") !=
+          std::string::npos);
+    CHECK(f.err("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({4, 4, 4})}, {"anchor", "midle"}})
+              .find("/anchor") != std::string::npos);
+    const std::string bad =
+        f.err("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({4, 4, 4})}, {"anchor", Json{{"w", "min"}}}});
+    CHECK(bad.find("/anchor/w") != std::string::npos);
+    // the whole document is limited, not only one grid: 3 layers x 2 frames x 1024 x 128 x 128 cells is over 64 Mi
+    f.ok("voxel.add_layer", Json{{"path", kDoc}});
+    const std::string three = f.p.text(kDoc);
+    CHECK(f.err("voxel.resize", Json{{"path", kDoc}, {"size", Json::array({1024, 128, 128})}}).find("limits") !=
+          std::string::npos);
+    CHECK(f.p.text(kDoc) == three);
 }
 
 TEST_CASE("voxel commands: reads and dry runs need no writeProject, a real edit does") {

@@ -27,8 +27,9 @@ float ao_factor(int ao, float strength) {
 }
 
 // Meshes the faces of the filled cells in [lo, hi) (cell coordinates, hi exclusive; inside the grid).
+// `off` is added to the cell coordinates of the positions (the window of a larger grid, VoxelMeshOptions::cellOffset).
 Result<ModelMesh> mesh_box(const VoxelGrid& g, const std::array<int, 3>& lo, const std::array<int, 3>& hi,
-                           const VoxelMeshOptions& o) {
+                           const VoxelMeshOptions& o, const std::array<int, 3>& off = {0, 0, 0}) {
     ModelMesh mesh;
     const float strength = std::clamp(o.aoStrength, 0.0f, 1.0f);
     std::vector<std::uint32_t> mask;
@@ -110,9 +111,9 @@ Result<ModelMesh> mesh_box(const VoxelGrid& g, const std::array<int, 3>& lo, con
                     const std::uint32_t base = std::uint32_t(mesh.positions.size());
                     for (int k = 0; k < 4; ++k) {
                         std::array<float, 3> p{};
-                        p[a] = float(plane);
-                        p[ua] = float(cu[k]);
-                        p[va] = float(cv[k]);
+                        p[a] = float(plane + off[a]);
+                        p[ua] = float(cu[k] + off[ua]);
+                        p[va] = float(cv[k] + off[va]);
                         mesh.positions.push_back(world_pos(o, p[0], p[1], p[2]));
                         mesh.normals.push_back(normal);
                         mesh.uvs.push_back(uv);
@@ -159,14 +160,18 @@ Result<ModelMesh> voxel_mesh_chunk(const VoxelGrid& grid, int cx, int cy, int cz
     if (grid.sx <= 0 || grid.sy <= 0 || grid.sz <= 0 || cx < 0 || cy < 0 || cz < 0) return ModelMesh{};
     const std::int64_t lo[3] = {std::int64_t(cx) * kVoxelChunk, std::int64_t(cy) * kVoxelChunk,
                                 std::int64_t(cz) * kVoxelChunk};
-    const int size[3] = {grid.sx, grid.sy, grid.sz};
-    std::array<int, 3> l{}, h{};
+    const int off[3] = {options.cellOffset.x, options.cellOffset.y, options.cellOffset.z};
+    const int full[3] = {options.fullSize.x > 0 ? options.fullSize.x : grid.sx,
+                         options.fullSize.y > 0 ? options.fullSize.y : grid.sy,
+                         options.fullSize.z > 0 ? options.fullSize.z : grid.sz};
+    std::array<int, 3> l{}, h{}, o3{};
     for (int i = 0; i < 3; ++i) {
-        if (lo[i] >= size[i]) return ModelMesh{};
-        l[i] = int(lo[i]);
-        h[i] = int(std::min<std::int64_t>(lo[i] + kVoxelChunk, size[i]));
+        if (lo[i] >= full[i]) return ModelMesh{};
+        l[i] = int(lo[i] - off[i]);  // window coordinates
+        h[i] = int(std::min<std::int64_t>(lo[i] + kVoxelChunk, full[i]) - off[i]);
+        o3[i] = off[i];
     }
-    return mesh_box(grid, l, h, options);
+    return mesh_box(grid, l, h, options, o3);
 }
 
 Result<VoxelGrid> voxel_downsample(const VoxelGrid& grid, int factor) {

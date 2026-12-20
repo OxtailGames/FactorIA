@@ -1,6 +1,6 @@
-// The voxel document commands (M107, docs/MODELING_VOXELS.md): voxel.create, voxel.info, voxel.check, voxel.set, voxel.box, voxel.sphere,
+// The voxel document commands (M107, docs/modeling/MODELING_VOXELS.md): voxel.create, voxel.info, voxel.check, voxel.set, voxel.box, voxel.sphere,
 // voxel.fill, voxel.extrude_face, voxel.mirror, voxel.paint, voxel.boolean, voxel.from_heightmap, voxel.from_model, voxel.set_palette,
-// voxel.add_layer, voxel.add_frame and voxel.restore. They edit a `*.voxel.json` file (engine/scene/include/fa/scene/voxel_doc.h) with
+// voxel.add_layer, voxel.add_frame, voxel.resize and voxel.restore. They edit a `*.voxel.json` file (engine/scene/include/fa/scene/voxel_doc.h) with
 // the edit kernel of voxel_ops.h and write it back in the canonical form of voxel_doc_to_json. Each one takes the document `path`, an
 // optional `layer` (index or name) and `frame` (default 0: a write to a layer or frame that does not exist is an error), `dryRun` (compute
 // and report, write nothing) and returns {path, changed, restore}: `restore` is a {command, args} call of voxel.restore that puts the
@@ -664,15 +664,26 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
                 "Fix the texture path in the model (re-export it with its textures next to it, inside the project).");
     }
     std::map<std::string, std::shared_ptr<const Image>> textures;
+    Json warnings = Json::array();  // textures that did not load: their cells take the material colour instead
     for (const std::string& t : voxelize_texture_paths(mesh)) {
         auto img = load_image(t, I.world.import_limits());
-        if (img.ok()) textures[t] = std::make_shared<const Image>(std::move(img.value()));
+        if (img.ok())
+            textures[t] = std::make_shared<const Image>(std::move(img.value()));
+        else
+            warnings.push_back(
+                "The texture '" + t + "' was not loaded (" + img.error().message +
+                "); the cells that use it take the material's base colour. " +
+                (img.error().hint.empty() ? "Put the texture in the project next to the model." : img.error().hint));
     }
     // A texture inside the file: decode it and give its materials a private key.
     for (std::size_t e = 0; e < gltf->embedded.size(); ++e) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
         auto img = decode_image(emb.bytes.data(), emb.bytes.size(), I.world.import_limits());
-        if (!img.ok()) continue;
+        if (!img.ok()) {
+            warnings.push_back("The texture embedded in the model (image " + std::to_string(e) + ") was not decoded (" +
+                               img.error().message + "); the cells that use it take the material's base colour.");
+            continue;
+        }
         const std::string key = "embedded:" + std::to_string(e);
         textures[key] = std::make_shared<const Image>(std::move(img.value()));
         for (std::size_t s = 0; s < mesh.submeshes.size() && s < gltf->submeshMaterial.size(); ++s)
@@ -704,6 +715,7 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
                              {"written", !dryRun},
                              {"dryRun", dryRun}});
     out["restore"] = restoreCall;
+    if (!warnings.empty()) out["warnings"] = warnings;
     for (auto it = notes.begin(); it != notes.end(); ++it) out[it.key()] = it.value();
     return out;
 }
@@ -885,6 +897,93 @@ Json cmd_add_frame(const Json& a) {
     return out;
 }
 
+// voxel.resize: new sizeX/Y/Z for the document; every grid of every layer and frame is cut or padded, the cells kept on the side `anchor` names.
+Json cmd_resize(const Json& a) {
+    static const std::vector<std::string> sides{"min", "center", "max"};
+    static const std::vector<std::string> axes{"x", "y", "z"};
+    const std::string path = doc_path(a, "voxel.resize");
+    const bool dryRun = flag(a, "dryRun");
+    if (!present(a, "size"))
+        bad("/size", "is missing.", "Pass the new size in cells [x, y, z], e.g. [24, 32, 24]. " + side_hint());
+    const VoxelCoord size = coord_value(a["size"], "/size");
+    if (!voxel_grid_size_ok(size.x, size.y, size.z))
+        bad("/size",
+            "[" + std::to_string(size.x) + ", " + std::to_string(size.y) + ", " + std::to_string(size.z) +
+                "] is not an allowed grid size.",
+            side_hint());
+    std::string anchor[3] = {"min", "min", "min"};
+    if (present(a, "anchor")) {
+        const Json& an = a["anchor"];
+        auto side = [&](const Json& v, const std::string& ptr) {
+            if (!v.is_string() || std::find(sides.begin(), sides.end(), v.get<std::string>()) == sides.end())
+                bad(ptr, "must be \"min\", \"center\" or \"max\", got " + describe_json_value(v) + ".",
+                    v.is_string() ? did_you_mean(v.get<std::string>(), sides)
+                                  : "Write the side whose cells stay where they are: min, center or max.");
+            return v.get<std::string>();
+        };
+        if (an.is_string()) {
+            for (std::string& s : anchor) s = side(an, "/anchor");
+        } else if (an.is_object()) {
+            for (auto it = an.begin(); it != an.end(); ++it) {
+                const auto axis = std::find(axes.begin(), axes.end(), it.key());
+                if (axis == axes.end())
+                    bad("/anchor/" + it.key(), "is not an axis.",
+                        did_you_mean(it.key(), axes) + " The axes are x, y, z.");
+                anchor[axis - axes.begin()] = side(it.value(), "/anchor/" + it.key());
+            }
+        } else {
+            bad("/anchor",
+                "must be \"min\", \"center\", \"max\" or {\"x\": ..., \"y\": ..., \"z\": ...}, got " +
+                    describe_json_value(an) + ".",
+                "Write \"min\" to keep the cells at the low end of each axis, or an object to choose per axis.");
+        }
+    }
+    VoxelDoc doc = load_doc(path);
+    const int oldSize[3] = {doc.size.x, doc.size.y, doc.size.z}, newSize[3] = {size.x, size.y, size.z};
+    doc.size = size;  // the limits are checked for the new size (a throw drops the document unwritten)
+    check_doc_cells(doc, doc.frames.size(), doc.layers.size(), "/size");
+    doc.size = {oldSize[0], oldSize[1], oldSize[2]};
+    int shift[3];
+    for (int i = 0; i < 3; ++i) {
+        const int d = newSize[i] - oldSize[i];
+        const int floorHalf = d >= 0 ? d / 2 : -((-d + 1) / 2);
+        shift[i] = anchor[i] == "min" ? 0 : anchor[i] == "max" ? d : floorHalf;
+    }
+    Json out = Json::object({{"path", path},
+                             {"oldSize", Json::array({oldSize[0], oldSize[1], oldSize[2]})},
+                             {"size", Json::array({size.x, size.y, size.z})},
+                             {"shift", Json::array({shift[0], shift[1], shift[2]})},
+                             {"dryRun", dryRun}});
+    if (size == doc.size) {
+        out["changed"] = 0;
+        out["droppedCells"] = 0;
+        out["written"] = false;
+        out["restore"] = nullptr;
+        return out;
+    }
+    const Json before = voxel_doc_to_json(doc);
+    std::size_t dropped = 0;
+    for (VoxelGrid& g : doc.grids) {
+        VoxelGrid next(size.x, size.y, size.z);
+        for (int y = 0; y < g.sy; ++y)
+            for (int z = 0; z < g.sz; ++z)
+                for (int x = 0; x < g.sx; ++x) {
+                    const std::uint8_t v = g.get(x, y, z);
+                    if (!v) continue;
+                    if (!next.set(x + shift[0], y + shift[1], z + shift[2], v)) ++dropped;
+                }
+        g = std::move(next);
+    }
+    doc.size = size;
+    doc.pivot = Vec3{doc.pivot.x + float(shift[0]), doc.pivot.y + float(shift[1]), doc.pivot.z + float(shift[2])};
+    if (!dryRun) save_doc(path, doc);
+    out["changed"] = 1;
+    out["droppedCells"] = dropped;
+    out["written"] = !dryRun;
+    out["restore"] = dryRun ? Json(nullptr) : restore_call(Json::object({{"path", path}, {"doc", before}}));
+    return out;
+}
+
 // voxel.restore: exactly one of `doc` (replace the file; null deletes it), `text` (the raw bytes of the file), `cells`, `colors`/`materials`,
 // `removeLayer`, `removeFrame`.
 Json cmd_restore(const Json& a) {
@@ -1010,7 +1109,8 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         "of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact).";
 
     add("voxel.create", "Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame.",
-        "Creates the model file the voxel commands edit (docs/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to "
+        "Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md): `size` cells x, y, z (each "
+        "1 to "
         "1024, at most 16777216 "
         "in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of "
         "the base) and an "
@@ -1203,6 +1303,22 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
             R"("copyFrom":{"type":"integer","minimum":0,"description":"A frame to copy. Omit for an empty frame."},"at":{"type":"integer","minimum":0,"description":"Position of the new frame. Default last."},"duration":{"type":"number","default":0.1,"description":"Seconds the frame shows, 0.001 to 3600."})",
             false),
         false, cmd_add_frame);
+    add("voxel.resize",
+        "Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.",
+        "`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most "
+        "67108864 cells). `anchor` says which side keeps its cells: \"min\" (default; the cells stay at the low end, "
+        "the new space is added or cut at the high end), \"center\" or \"max\", for all three axes or per axis "
+        "{\"y\":\"max\"}. A cell that falls outside the new grid is dropped (counted in droppedCells). The pivot "
+        "moves by the same shift as the cells, so the model keeps its place around its origin. Applies to every layer "
+        "and frame. Result: {path, oldSize, size, shift, changed (1, or 0 when the size is the same), droppedCells, "
+        "written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.resize "
+        "{\"path\":\"assets/voxels/tree.voxel.json\",\"size\":[16,32,16],\"anchor\":{\"y\":\"min\",\"x\":\"center\","
+        "\"z\":\"center\"}}",
+        schema_text(
+            "\"path\",\"size\"",
+            R"("size":{"type":"array","items":{"type":"integer","minimum":1,"maximum":1024},"minItems":3,"maxItems":3,"description":"The new size in cells [x, y, z]. Each 1 to 1024 and at most 16777216 cells in all."},"anchor":{"description":"Which side keeps its cells: \"min\" (default), \"center\" or \"max\", for all axes, or an object {\"x\":..., \"y\":..., \"z\":...} with the axes to change from min."})",
+            false),
+        false, cmd_resize);
     add("voxel.restore", "Put back a voxel document edit: run the `restore` another voxel command returned.",
         "Pass exactly one of: `doc` (the whole document to write; null deletes the file), `text` (the raw bytes of the "
         "file, kept when an overwrite replaced a file that did not parse), `cells` ([[x, y, z, color], ...] with "
@@ -1235,6 +1351,7 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
                                               {"voxel.set_palette", capability_sets::changes_state()},
                                               {"voxel.add_layer", capability_sets::changes_state()},
                                               {"voxel.add_frame", capability_sets::changes_state()},
+                                              {"voxel.resize", capability_sets::changes_state()},
                                               {"voxel.restore", capability_sets::changes_state()}});
 }
 

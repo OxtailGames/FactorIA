@@ -33,6 +33,7 @@ returns the same catalog this page describes, with every field, range and defaul
 - [Modeling: editing, UVs and texturing](modeling/MODELING_EDITING.md): Selections and edits, UVs, parts, materials and texturing.
 - [Modeling: game-ready models and tools](modeling/MODELING_GAME.md): Game-ready models, preview and check, the Model panel and cleaning an imported mesh.
 - [Modeling: meshes along a spline](modeling/MODELING_SPLINES.md): Roads, rails, walls, fences, pipes, repeated models and cables that follow a `Spline`, with colliders, made again when the spline is edited.
+- [Modeling: voxel documents](modeling/MODELING_VOXELS.md): Models made of cubes (`*.voxel.json`): the format, the `voxel.*` commands with their undo, voxelising a glTF model, and the `VoxelVolume` and `SpriteStack` components.
 
 ## The document
 
