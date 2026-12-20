@@ -88,7 +88,7 @@ TEST_CASE("voxel grid: cells are in ORDER x + sx * (z + sz * y), outside reads 0
     REQUIRE(g.cells.size() == 24);
     CHECK(g.index(0, 0, 0) == 0);
     CHECK(g.index(2, 0, 0) == 2);
-    CHECK(g.index(0, 0, 1) == 3);  // z steps over a row of sx cells
+    CHECK(g.index(0, 0, 1) == 3);   // z steps over a row of sx cells
     CHECK(g.index(0, 1, 0) == 12);  // y steps over a slice of sx * sz cells
     CHECK(g.index(2, 1, 3) == 23);
     CHECK(g.set(2, 1, 3, 7));
@@ -151,6 +151,53 @@ TEST_CASE("voxel doc: defaults, the palette and materials are written only as fa
     CHECK(j["materials"]["3"].size() == 1);
     CHECK(j["materials"]["3"]["transparency"] == 0.5);
     CHECK(*parse_voxel_doc(j, "t") == d);
+}
+
+TEST_CASE("voxel doc: every float comes back bit for bit, through the Json and through the text of the file") {
+    const float values[] = {1.0f / 30.0f, 0.12345f, 0.00015f, 1.23456f};
+    for (float v : values) {
+        CAPTURE(v);
+        VoxelDoc doc = *make_voxel_doc(VoxelCoord{2, 2, 2});
+        doc.voxelSize = v;
+        doc.pivot = Vec3{v, 2.0f * v, 1000.0f * v};
+        const float unit = v <= 1.0f ? v : v - 1.0f;  // material values are in 0..1
+        doc.materials[1].emissive = unit;
+        doc.materials[1].roughness = v * 0.5f;
+        doc.materials[1].metalness = v * 0.25f;
+        doc.materials[1].transparency = v * 0.125f;
+        doc.palette[1] = VoxelColor{1, 2, 3, 255};
+        doc.frames[0].duration = v;
+        const Json json = voxel_doc_to_json(doc);
+        auto direct = parse_voxel_doc(json, "t.voxel.json");
+        REQUIRE(direct.ok());
+        CHECK(*direct == doc);
+        for (int indent : {-1, 2}) {
+            auto reread = parse_json(json.dump(indent), "t");
+            REQUIRE(reread.ok());
+            auto back = parse_voxel_doc(*reread, "t.voxel.json");
+            REQUIRE(back.ok());
+            CHECK(*back == doc);
+            CHECK(back->voxelSize == v);
+            CHECK(back->frames[0].duration == v);
+            CHECK(back->pivot.y == 2.0f * v);
+            CHECK(back->materials[1].emissive == unit);
+        }
+    }
+}
+
+TEST_CASE("voxel doc: voxel_doc_clamp_frame gives the last frame past the end and 0 below") {
+    VoxelDoc doc = *make_voxel_doc(VoxelCoord{2, 2, 2});
+    CHECK(voxel_doc_clamp_frame(doc, 0) == 0);
+    CHECK(voxel_doc_clamp_frame(doc, 5) == 0);
+    CHECK(voxel_doc_clamp_frame(doc, -3) == 0);
+    doc.frames.assign(4, VoxelFrame{});
+    CHECK(voxel_doc_clamp_frame(doc, 2) == 2);
+    CHECK(voxel_doc_clamp_frame(doc, 3) == 3);
+    CHECK(voxel_doc_clamp_frame(doc, 4) == 3);
+    CHECK(voxel_doc_clamp_frame(doc, 2147483647) == 3);
+    CHECK(voxel_doc_clamp_frame(doc, -1) == 0);
+    doc.frames.clear();
+    CHECK(voxel_doc_clamp_frame(doc, 7) == 0);
 }
 
 // ------------------------------------------------------------------------------------------------------------- RLE --
@@ -283,7 +330,8 @@ TEST_CASE("voxel doc: every error names the file, the JSON pointer and a fix") {
          "/frames/0/chunks/0/0/at/0"},
         {"chunk at negative", R"({"frames": [{"chunks": [[{"at": [0, -1, 0], "cells": ""}]]}]})",
          "/frames/0/chunks/0/0/at/1"},
-        {"chunk twice", R"({"frames": [{"chunks": [[{"at": [0, 0, 0], "cells": "Pwc="}, {"at": [0, 0, 0], "cells": "Pwc="}]]}]})",
+        {"chunk twice",
+         R"({"frames": [{"chunks": [[{"at": [0, 0, 0], "cells": "Pwc="}, {"at": [0, 0, 0], "cells": "Pwc="}]]}]})",
          "/frames/0/chunks/0/1/at"},
         {"chunk cells missing", R"({"frames": [{"chunks": [[{"at": [0, 0, 0]}]]}]})", "/frames/0/chunks/0/0/cells"},
     };
@@ -291,8 +339,7 @@ TEST_CASE("voxel doc: every error names the file, the JSON pointer and a fix") {
         CAPTURE(c.what);
         Json j = minimal();
         j.update(Json::parse(c.edit), true);
-        for (auto it = j.begin(); it != j.end();)
-            it = it.value().is_null() ? j.erase(it) : std::next(it);
+        for (auto it = j.begin(); it != j.end();) it = it.value().is_null() ? j.erase(it) : std::next(it);
         const std::string text = parse_error(j);
         CHECK_MESSAGE(text.find("t.voxel.json: " + std::string(c.pointer)) != std::string::npos, text);
         CHECK_MESSAGE(text.find(" | ") + 3 < text.size(), text);  // a hint follows
@@ -433,7 +480,8 @@ TEST_CASE("voxel schema: schemas/voxel.schema.json is the schema the code builds
     namespace stdfs = std::filesystem;
     const stdfs::path file = stdfs::path(FA_REPO_ROOT) / "schemas" / "voxel.schema.json";
     const Json built = voxel_schema();
-    if (const char* regenerate = std::getenv("FA_REGENERATE_VOXEL_SCHEMA"); regenerate && std::string(regenerate) == "1") {
+    if (const char* regenerate = std::getenv("FA_REGENERATE_VOXEL_SCHEMA");
+        regenerate && std::string(regenerate) == "1") {
         std::ofstream out(file, std::ios::binary);
         out << built.dump(2) << "\n";
     }
@@ -441,8 +489,9 @@ TEST_CASE("voxel schema: schemas/voxel.schema.json is the schema the code builds
     REQUIRE(text.ok());
     auto schema = parse_json(*text, "voxel.schema.json");
     REQUIRE(schema.ok());
-    CHECK_MESSAGE(*schema == built,
-                  "schemas/voxel.schema.json is out of date: run the tests with FA_REGENERATE_VOXEL_SCHEMA=1 to write it again");
+    CHECK_MESSAGE(
+        *schema == built,
+        "schemas/voxel.schema.json is out of date: run the tests with FA_REGENERATE_VOXEL_SCHEMA=1 to write it again");
     CHECK(check_schema_patterns(*schema).empty());
     for (const char* k : {"format", "size", "voxelSize", "pivot", "palette", "materials", "layers", "frames"})
         CHECK_MESSAGE((*schema)["properties"].contains(k), k);
@@ -550,7 +599,8 @@ TEST_CASE("voxel components: the defaults are stored as nothing, and a scene kee
     // a value outside a byte is refused, naming the field
     World bad;
     const LoadReport badReport = load_scene(bad, Json::parse(R"({"format":"factoria.scene/1","entities":[
-      {"id":"v","components":{"VoxelVolume":{"voxels":[0,256]}}}]})"), "bad.scene.json");
+      {"id":"v","components":{"VoxelVolume":{"voxels":[0,256]}}}]})"),
+                                            "bad.scene.json");
     CHECK_FALSE(badReport.ok());
     // the defaults of the structs match the documented ones
     const SpriteStack d;
