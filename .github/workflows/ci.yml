@@ -103,7 +103,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 130  # a build with half the cache cold took 70 min in M108 (headers of render and scene changed) and the suite ~35: cancelled twice at 90
+    timeout-minutes: 160  # a cold build took 100 min in M103 (fa/core/command.h changed) and the suite ~30: cancelled at 130 with 180 of 187 tests run
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (gh cache delete)

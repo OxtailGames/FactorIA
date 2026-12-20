@@ -373,3 +373,55 @@ export default class Walker extends Behaviour {
   ```
 
   Rules: put both ends just past the edges of the slabs (0.05 m or more): a plank that starts inside a static collider is reported (a warning in the log on the first step, naming both entities, the depth and the fix, and by `factoria validate` for scenes) and the chain buckles. The courier walking on it weighs on the planks (`CharacterController3D.applyWeight`) and never shoves them. For a limp rope or a heavier bridge add `damping` (try 2 to 10) to the planks' joints; do not raise the bodies' `linearDamping`, which also slows the fall. There is no `physics.make_chain3d` command: the recipe is about 25 lines and the engine settles the chain itself, so a command would only hide this code.
+
+#### 9.18.1 Fog of war
+
+A roguelike or tactics game needs three things: the cells in sight from the player's cell (`tilemap.fov`), the cells seen earlier (a `TileMemory` component), and a dark layer drawn over what is not in sight. Sight is symmetric shadowcasting with exact integer slopes, so it is the same on every machine and two open cells within the radius see each other or neither does. A wall that is reached is seen too, so rooms show their outline. The viewer sees its own cell even when it stands in a wall niche.
+
+Setup: the `Tilemap` is the level (`solidTiles` are the walls), a second entity `fog` holds `TileMemory` (`{ "TileMemory": {} }`; it saves with the scene as run lengths and starts over by itself when the map's size changes), and a second Tilemap `shade` of the same size, drawn above the level (layer higher than the level's), uses one tile index (say 0) as a black, half-transparent square. Each cell of `shade` is then dark (tile 0), dim (explored but out of sight, tile 1: a darker copy of the level's look) or empty (-1, in sight).
+
+```js
+import { Behaviour, tilemap, world } from "factoria";
+
+// On the `fog` entity (the one with TileMemory). It redraws the shade when the entity `player` enters another cell.
+export default class Fog extends Behaviour {
+  onStart() {
+    this.level = world.find("level");
+    this.shade = world.find("shade");
+    this.player = world.find("player");
+    this.last = null;
+  }
+  onUpdate() {
+    const cell = this.level.tilemap.cellAt(this.player.position);   // { col, row }, or null outside the map
+    if (!cell || (this.last && cell.col === this.last.col && cell.row === this.last.row)) return;
+    this.last = cell;
+    this.refresh(cell);
+  }
+  // Redraws the shade for a viewer in `p` ({ col, row }). Call it once per move, not every frame.
+  refresh(p) {
+    const r = tilemap.fov({ tilemap: this.level, from: p, radius: 9, memory: this.entity });
+    if (r.rowsOmitted) throw new Error("radius 9 never makes a window that big");
+    const mem = this.entity.get("TileMemory");                   // runs: unseen, seen, unseen, ...
+    const w = this.level.tilemap.width, h = this.level.tilemap.height;
+    let at = 0, seen = false;
+    const explored = new Uint8Array(w * h);                      // decode the run lengths once
+    for (const n of mem.runs) { if (seen) explored.fill(1, at, at + n); at += n; seen = !seen; }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const inView = x >= r.window.col && y >= r.window.row && x < r.window.col + r.window.width && y < r.window.row + r.window.height
+        && r.rows[y - r.window.row][x - r.window.col] === "#";
+      this.shade.tilemap.setTile(x, y, inView ? -1 : explored[y * w + x] ? 1 : 0);
+    }
+  }
+}
+```
+
+Only the shade changes, `setTile` counts each write and the renderer redraws just those cells. For a big map (hundreds of cells a side) redraw only the window around the player, and the cells that just left it: `r.memory.newlyExplored` says how many cells were seen for the first time, and the window of the previous call is the part that may have gone dark.
+
+Things to know:
+- `blocking` (tile numbers) overrides what blocks sight; left out, the Tilemap's `solidTiles` block. Pass `blocking: [-1]` to make empty cells block, or a door tile number that closes while the door is shut.
+- `metric` shapes the radius: `euclidean` (default) a disc, `chebyshev` a square (the usual tile-game look), `manhattan` a diamond. `radius` is in cells; left out there is no limit.
+- Ask one question about two cells with `tilemap.lineOfSight({ tilemap, from, to, radius })`: `visible` is the answer (it agrees with `tilemap.fov` cell for cell), `cells` is the straight line and `blocker` the first wall on it, for drawing "the arrow stops here". An enemy that notices the player is `tilemap.lineOfSight({ tilemap: level, from: enemyCell, to: playerCell, radius: 8 }).visible` (cells as `[col, row]` or `{ col, row }`, entities as the entity or its id); because sight is symmetric, the player sees that enemy exactly then.
+- A memory stores no picture of what was seen: if the level changes (a door opens), the explored cells stay explored. A memory written for another map size reads as empty, and the next `tilemap.fov` with `memory` starts it over (`memory.reset` in the result).
+- Writing the memory decodes and encodes the whole map (width * height cells): one call per move is fine, one per frame on a 1000 x 1000 map is not.
+- Lit games: `Tilemap.occludesLight` makes the `solidTiles` stop `Light2D` with `castShadows`, so the light and the fog use the same walls. Light shows what is lit; sight decides what the player may know: use `tilemap.fov` for rules (what the AI and the fog know) and the lights for the look.
+- The cells are a square grid also on an isometric Tilemap (`projection: "isometric"`): the same `col`/`row` you use for `tilemap.cellAt`.

@@ -146,7 +146,7 @@ std::vector<std::string> value_names(const std::map<std::string, int>& values) {
 
 // One token of a pattern row. Returns an empty string when it is fine, else what is wrong (the hint in `hint`).
 std::string parse_token(const std::string& text, const std::map<std::string, int>& values, PatternToken& out,
-                        std::string& hint) {
+                        std::string& hint, const char* valuesHome = "rules.values") {
     if (text == "*") {
         out = {PatternTokenKind::Any, 0};
         return {};
@@ -176,9 +176,9 @@ std::string parse_token(const std::string& text, const std::map<std::string, int
         value = it->second;
     } else {
         const std::vector<std::string> names = value_names(values);
-        hint = values.empty() ? "Name the logic values in rules.values, e.g. \"values\": {\"wall\": 2}, or write the "
-                                "number. Tokens: a value name or number, \"*\" any, \"!x\" not x, \".\" empty, \"!.\" "
-                                "not empty."
+        hint = values.empty() ? std::string("Name the logic values in ") + valuesHome +
+                                    ", e.g. \"values\": {\"wall\": 2}, or write the number. Tokens: a value name or "
+                                    "number, \"*\" any, \"!x\" not x, \".\" empty, \"!.\" not empty."
                               : did_you_mean(body, names);
         return "unknown logic value '" + body + "'";
     }
@@ -899,6 +899,11 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
 }
 
 }  // namespace
+
+std::string parse_pattern_token(const std::string& text, const std::map<std::string, int>& values, PatternToken& out,
+                                std::string& hint, const char* valuesHome) {
+    return parse_token(text, values, out, hint, valuesHome);
+}
 
 Result<TileRules> parse_tile_rules(const Json& rules) {
     Sink sink;

@@ -252,8 +252,8 @@ void CommandRegistry::add(CommandInfo info, CommandHandler handler) {
     // Closed by default: an argument the schema does not declare is an error, not something silently ignored. What
     // describe() and MCP show is the normalised schema, so clients see exactly what call() enforces.
     info.inputSchema = close_object_schemas(std::move(info.inputSchema));
-    // Compiles the schema's `pattern`s now (the validator keeps them): a bad regex is reported when the command is added,
-    // not on every call.
+    // Checks the schema's `pattern`s now: a bad regex is reported when the command is added, not at its first call (where the
+    // schema is compiled, the validator keeping the compiled regexes).
     for (const SchemaError& e : check_schema_patterns(info.inputSchema))
         FA_ERROR("command", "{}: inputSchema{}: {} ({})", name, e.pointer, e.message, e.hint);
     // A command declares by setting capabilitiesDeclared (declare_capabilities does). A set that differs from the one readOnly
@@ -265,13 +265,13 @@ void CommandRegistry::add(CommandInfo info, CommandHandler handler) {
     if (!info.capabilitiesDeclared && !info.capabilities.empty() && info.capabilities != derived)
         info.capabilitiesDeclared = true;
     if (!info.capabilitiesDeclared) info.capabilities = derived;
-    // Compiled once here: call() validates against it instead of walking the Json on every call. An invalid pattern was
-    // reported above; the compiled schema keeps it and reports it again when a string is checked against it, as before.
-    CompiledSchema compiled(info.inputSchema);
+    // Compiled on the first call (call_inner): call() validates against it instead of walking the Json on every call. An
+    // invalid pattern was reported above; the compiled schema keeps it and reports it again when a string is checked
+    // against it, as before.
     const bool acceptsMeta =
         info.inputSchema.contains("properties") && info.inputSchema["properties"].contains("_meta");
     if (commands_.find(name) != commands_.end()) replaced_.push_back(name);
-    commands_[name] = Entry{std::move(info), std::move(handler), std::move(compiled), acceptsMeta};
+    commands_[name] = Entry{std::move(info), std::move(handler), std::make_shared<LazySchema>(), acceptsMeta};
 }
 
 bool CommandRegistry::declare_capabilities(std::string_view name, CapabilitySet capabilities) {
@@ -458,19 +458,23 @@ CommandResult CommandRegistry::call_inner(std::string_view name, const Json& arg
     // (`_meta`, which is not an argument), and the schema may have defaults to fill in. Otherwise the handler gets the
     // caller's Json as it is.
     static const Json kNoArgs = Json::object();
+    // Compiled by the first call of this command, from the inputSchema the entry keeps (nothing changes it after add()).
+    LazySchema& lazy = *entry.schema;
+    std::call_once(lazy.once, [&] { lazy.compiled = CompiledSchema(entry.info.inputSchema); });
+    const CompiledSchema& compiledSchema = lazy.compiled;
     const Json* argsPtr = argsIn.is_null() ? &kNoArgs : &argsIn;
     Json changed;
     if (argsPtr->is_object()) {
         const bool strip = !entry.acceptsMeta && argsPtr->contains("_meta");
-        if (strip || entry.schema.has_defaults()) {
+        if (strip || compiledSchema.has_defaults()) {
             changed = *argsPtr;
             if (strip) changed.erase("_meta");
-            apply_schema_defaults(entry.schema, changed);
+            apply_schema_defaults(compiledSchema, changed);
             argsPtr = &changed;
         }
     }
     const Json& args = *argsPtr;
-    std::vector<SchemaError> errors = validate_json(entry.schema, args);
+    std::vector<SchemaError> errors = validate_json(compiledSchema, args);
     if (!errors.empty()) {
         std::string message = "Invalid arguments for '" + entry.info.name + "': ";
         for (std::size_t i = 0; i < errors.size() && i < 5; ++i) {

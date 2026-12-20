@@ -11,9 +11,11 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Animator](components/2d.md#animator): Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the same entity, or `model`), or, when there is no glTF model, the keyframed 2D clips of `clips` (*.anim.json files that animate fields of this entity and its children: position, rotation.z, color.a, Sprite.region...). _Since 0.2.0._
 - [Bone2D](components/2d.md#bone2d): A bone of a 2D skeleton, on a plain entity of the hierarchy (docs/ANIMATION.md, "Bones and IK"). _Since 0.7.0._
 - [CharacterAppearance](components/2d.md#characterappearance): Dresses this entity from a character kit (a *.kit.json: slots such as body, hair, top and hat, and the items that fill them). _Since 0.63.0._
+- [Connector](components/2d.md#connector): An opening of a level piece (a door, a gap, the end of a corridor) that level.assemble joins to the opening of another piece. _Since 0.71.0._
 - [DistortionZone2D](components/2d.md#distortionzone2d): A rectangle that bends what is drawn behind it (heat haze, a shockwave, a force field, a lens): the picture under the area is displaced by a ripple, or by the pattern of a sprite material. _Since 0.34.0._
 - [GlobalIllumination2D](components/2d.md#globalillumination2d): Scene-wide 2D global illumination with radiance cascades: light bounces off coloured sprites, shapes and tiles, and emissive visuals (Sprite.emissive, Tilemap.emissive, Light2D discs) light the scene around them, with no baking. _Since 0.34.0._
 - [IK2D](components/2d.md#ik2d): Inverse kinematics for a chain of Bone2D entities: put it on the LAST bone (the hand, the foot) and name a `target`; every fixed step, after the animators have posed the bones and before the frame is drawn, the bones from this one up through its parents are turned so the tip of this bone reaches the target entity's position, within each bone's minAngle / maxAngle. _Since 0.7.0._
+- [LevelPiece](components/2d.md#levelpiece): Marks the root of a level piece prefab (a room, corridor or junction) and gives the box level.assemble rejects overlaps with. _Since 0.71.0._
 - [Light2D](components/2d.md#light2d): A light for lit 2D visuals: sprites, shapes and tilemaps with `lit` true. _Since 0.2.0._
 - [Parallax](components/2d.md#parallax): Shifts the drawing of this entity's world-space visuals (Sprite, Shape2D, Text, Tilemap) with the camera so far layers slide slower than near ones. _Since 0.2.0._
 - [ParticleEmitter](components/2d.md#particleemitter): Emits short-lived particles (smoke, sparks, explosions, fire, trails).
@@ -26,6 +28,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [SpriteFx](components/2d.md#spritefx): Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). _Since 0.60.0._
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
 - [Text](components/2d.md#text): Draws a string with a TrueType font (or the built-in font).
+- [TileMemory](components/2d.md#tilememory): The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. _Since 0.71.0._
 - [Tilemap](components/2d.md#tilemap): A grid of tiles drawn from a tileset texture; tile index -1 is empty.
 - [Timeline](components/2d.md#timeline): A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. _Since 0.52.0._
 - [Tint](components/2d.md#tint): Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. _Since 0.4.0._
@@ -770,6 +773,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`crowd.spawn`](commands/scene.md#crowdspawn-modifies-state): Add agents to a Crowd, inside its spawn area or a box you give. _Since 0.70.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
+- [`level.assemble`](commands/scene.md#levelassemble-modifies-state): Build a level from your own room, corridor and junction prefabs that join where their Connectors meet. _Since 0.71.0._
+- [`level.assemble_cancel`](commands/scene.md#levelassemble_cancel-modifies-state): Drop an assembly started with level.assemble_start. _Since 0.71.0._
+- [`level.assemble_start`](commands/scene.md#levelassemble_start-modifies-state): Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step. _Since 0.71.0._
+- [`level.assemble_step`](commands/scene.md#levelassemble_step-modifies-state): Advance an assembly started with level.assemble_start by a bounded amount of work. _Since 0.71.0._
+- [`level.check_progression`](commands/scene.md#levelcheck_progression): Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks. _Since 0.71.0._
+- [`level.generate_progression`](commands/scene.md#levelgenerate_progression-modifies-state): Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks. _Since 0.71.0._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._
 - [`load.status`](commands/scene.md#loadstatus): Show the background loads: progress, items, bytes, errors. _Since 0.19.0._
 - [`postprocess.apply_preset`](commands/scene.md#postprocessapply_preset-modifies-state): Apply a named look (cinematic, retro, noir...) to the PostProcess of an entity. _Since 0.31.0._
@@ -812,13 +821,16 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.check_rules`](commands/scene.md#tilemapcheck_rules): Check the rules of a Tilemap: what is wrong in them and what they never do. _Since 0.56.0._
 - [`tilemap.copy`](commands/scene.md#tilemapcopy): Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere. _Since 0.56.0._
 - [`tilemap.fill`](commands/scene.md#tilemapfill-modifies-state): Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value. _Since 0.56.0._
+- [`tilemap.fov`](commands/scene.md#tilemapfov-modifies-state): Field of view on a Tilemap: which cells a viewer sees, with walls that block, and optional fog-of-war memory. _Since 0.71.0._
 - [`tilemap.from_map`](commands/scene.md#tilemapfrom_map-modifies-state): Fill a Tilemap with a 2D overworld made from a painted map: a biome per cell, painted as autotile terrains. _Since 0.68.0._
 - [`tilemap.generate`](commands/scene.md#tilemapgenerate-modifies-state): Generate a level from an example with Wave Function Collapse: a grid that only contains the patterns of the sample. _Since 0.17.0._
 - [`tilemap.generate_cancel`](commands/scene.md#tilemapgenerate_cancel-modifies-state): Drop a generation started with tilemap.generate_start and free its memory. _Since 0.17.0._
 - [`tilemap.generate_start`](commands/scene.md#tilemapgenerate_start-modifies-state): Check the arguments of tilemap.generate and start a generation that you advance yourself with tilemap.generate_step. _Since 0.17.0._
 - [`tilemap.generate_step`](commands/scene.md#tilemapgenerate_step-modifies-state): Advance a generation started with tilemap.generate_start by a bounded amount of work. _Since 0.17.0._
+- [`tilemap.line_of_sight`](commands/scene.md#tilemapline_of_sight): Can one cell of a Tilemap see another? Returns visible, the cells on the line and the first cell in the way. _Since 0.71.0._
 - [`tilemap.paint_terrain`](commands/scene.md#tilemappaint_terrain-modifies-state): Paint (or erase) a terrain on a Tilemap's cells and re-tile the cells around them with its autotile rules. _Since 0.16.0._
 - [`tilemap.retile`](commands/scene.md#tilemapretile-modifies-state): Re-tile every terrain cell of a Tilemap from its neighbours. _Since 0.16.0._
+- [`tilemap.rewrite`](commands/scene.md#tilemaprewrite-modifies-state): Rewrite a grid of logic values with the rules of a rewrite document (a cave smoothed, a river grown, a dungeon dressed). _Since 0.71.0._
 - [`tilemap.set_terrains`](commands/scene.md#tilemapset_terrains-modifies-state): Set a Tilemap's autotile rules from a list or a rules file (as image.tileset.build writes them). _Since 0.16.0._
 - [`tilemap.set_tile`](commands/scene.md#tilemapset_tile-modifies-state): Change one tile of a Tilemap in the running scene, in place. _Since 0.3.0._
 - [`tilemap.set_tiles`](commands/scene.md#tilemapset_tiles-modifies-state): Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values. _Since 0.56.0._

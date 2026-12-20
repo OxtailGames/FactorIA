@@ -450,3 +450,26 @@ TEST_CASE("project.graph: a row column names its table by the `name` field, not 
     REQUIRE(r.ok);
     CHECK(has_path(r.result["uses"], "assets/data/l.table.json", "table"));
 }
+
+TEST_CASE("project.graph: a rewrite document is named by a script and unused when nothing names it") {
+    testing::TempDir tmp;
+    make_project(tmp);
+    put(tmp, "rules/cave.rewrite.json",
+        R"({"rules":{"r":{"from":["."],"to":["."]}},"program":[{"apply":"r","times":1}]})");
+    put(tmp, "rules/spare.rewrite.json",
+        R"({"rules":{"r":{"from":["."],"to":["."]}},"program":[{"apply":"r","times":1}]})");
+    put(tmp, "scripts/gen.js",
+        "import { tilemap } from \"factoria\";\ntilemap.rewrite({ file: \"rules/cave.rewrite.json\", seed: 1 });\n");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    auto r = call(registry, R"({"path":"rules/cave.rewrite.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "scripts/gen.js"));
+    r = call(registry, R"({"path":"scripts/gen.js"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "rules/cave.rewrite.json", "literal"));
+    r = call(registry, R"({"unused":true})");
+    REQUIRE(r.ok);
+    CHECK(has(r.result["unused"], "rules/spare.rewrite.json"));  // a candidate nothing names
+    CHECK_FALSE(has(r.result["unused"], "rules/cave.rewrite.json"));
+}

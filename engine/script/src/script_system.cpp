@@ -1228,8 +1228,10 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     host = &h;
     host->drop_script_jobs(
         wfcJobIds);  // jobs of an earlier context: their handles are gone and nothing would step them
+    host->drop_script_assemble_jobs(assembleJobIds);
     host->drop_script_background_loads();  // and its background loads: no update may reach a handle that is gone
     wfcJobIds.clear();
+    assembleJobIds.clear();
     ensure_builtin_components();
     rt = JS_NewRuntime();
     if (!rt) {
@@ -1410,11 +1412,14 @@ void ScriptSystem::Impl::shutdown() {
     if (!initialized && !rt) return;
     storage_drain();  // a setAsync write still running finishes before the process can end
     unregister_tools();
-    if (host)
+    if (host) {
         host->drop_script_jobs(
             wfcJobIds);  // the JS handles that would cancel the tilemap.generate jobs die with the context
+        host->drop_script_assemble_jobs(assembleJobIds);  // and those of the level.assemble jobs
+    }
     if (host) host->drop_script_background_loads();  // so do the handles of its background loads
     wfcJobIds.clear();
+    assembleJobIds.clear();
     websockets.clear();  // the connections end with the context that held their handlers
     if (host) host->commands().set_before_call({});
     if (host && observerId >= 0) host->world().remove_observer(observerId);
@@ -1644,7 +1649,7 @@ void ScriptSystem::dispatch_platform() {
         .pump();  // storage.setAsync without a worker thread (the web, memory storage): its writes run here, between frames
     const Impl::FrameScope frameScope(I);  // the answers and loads below are script time of this frame
     I.deliver_storage_done();
-    if (I.generateJobs > 0) {  // tilemap.generate: this frame's share of the work
+    if (I.generateJobs > 0) {  // tilemap.generate and level.assemble: this frame's share of the work
         JSValue budget = JS_NewFloat64(I.ctx, I.host->preload_time_budget_ms());
         JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "generateTick");
         JSValue r = I.call("tilemap.generate", "", fn, I.hooks.get(), {budget});

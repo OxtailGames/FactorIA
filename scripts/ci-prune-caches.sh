@@ -85,7 +85,10 @@ keep_under_budget() {
     while read -r id size ref key; do
         (( total - freed > budget )) || break
         [[ -n "$id" && "$size" =~ ^[0-9]+$ && "$ref" != "$keep_ref" ]] || continue
-        [[ "$ref" == "$GITHUB_REF" && "$key" == "$current" ]] && continue
+        # Never a cache of this round: every job of the run saves its own right after its build, and deleting another job's
+        # (least recently used, since it was saved earlier) left that job a cold build when its failed run was rerun (M103:
+        # the Linux job's cache, saved a minute before Coverage's, was gone when it was rerun after its timeout).
+        [[ "$ref" == "$GITHUB_REF" && "$key" == *-"$GITHUB_RUN_ID" ]] && continue
         if gh cache delete "$id" > /dev/null 2>&1; then
             echo "Over the budget: deleted $key of $ref ($size bytes, used least recently)."
             freed=$((freed + size))
@@ -96,7 +99,7 @@ keep_under_budget() {
         fi
     done <<< "$list"
     echo "Deleted $deleted cache(s), $freed bytes; $((total - freed)) left."
-    (( total - freed <= budget )) || warn "still over the budget with every other ref's cache deleted: $((total - freed)) bytes"
+    (( total - freed <= budget )) || warn "still over the budget with every other ref's cache deleted (main's and this round's are kept): $((total - freed)) bytes"
 }
 
 if [[ -n "$current" ]]; then

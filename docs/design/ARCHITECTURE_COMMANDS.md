@@ -43,8 +43,10 @@ listed). The one key the registry removes before validating is `_meta`, the MCP 
 declares a property of that name. Defaults are applied first, then the check. When you add a command, declare every key
 the handler reads, with a `description`; the same rule applies to `project.<name>` tools (their `input`).
 
-**The schema is compiled once, at registration.** `CommandRegistry::add` builds a `fa::CompiledSchema` (core/json_schema.h)
-from the closed `inputSchema` and keeps it in the command's entry; `call` validates and fills defaults against it instead
+**The schema is compiled once, at the command's first call.** `CommandRegistry::call` builds a `fa::CompiledSchema`
+(core/json_schema.h) from the closed `inputSchema` the first time that command runs (`std::call_once`, so threads may race
+for it) and keeps it in the command's entry; compiling every command at registration cost several MB of every process, and
+a game calls a handful of the hundreds of commands. `call` validates and fills defaults against it instead
 of walking the Json: `$ref`s are already resolved (a recursive one too), the keywords are read out, the defaults are
 collected and each `pattern` is a compiled regex. It reports exactly what `validate_json(const Json&, ...)` reports (same
 message, JSON pointer and hint, an invalid `pattern` at the same point, when a string is checked against it), and the

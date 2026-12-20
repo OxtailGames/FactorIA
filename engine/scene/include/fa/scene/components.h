@@ -639,6 +639,23 @@ struct Parallax {
     Vec2 offset{0, 0};        // runtime: the shift applied to the drawing this frame (written by the renderer)
 };
 
+// An opening of a level piece (a door, a gap, a corridor end) that level.assemble joins to the opening of another piece. Put it on a
+// CHILD entity of the piece prefab's root: the entity's Transform is the opening's position and `facing` points out of the piece.
+struct Connector {
+    std::string type = "door";  // two connectors join only when their types match (or the rules call them compatible)
+    float size = 1.0f;     // opening width in world units (> 0); joined connectors need equal sizes within a tolerance
+    Vec3 facing{1, 0, 0};  // outward direction in the entity's local space (2D uses x, y); opposite world facings join
+};
+
+// Marks the root of a level piece prefab and gives the box level.assemble rejects overlaps with (fa/scene/level_piece.h).
+struct LevelPiece {
+    Vec3 boundsMin{0, 0, 0};  // local box corner, used when autoBounds is false
+    Vec3 boundsMax{0, 0, 0};  // local box corner, used when autoBounds is false
+    bool autoBounds = true;   // true: measured from the piece's sprites, shapes, tilemaps and meshes
+    Json tags =
+        Json::array();  // free labels of the piece ("start", "boss"), strings; level.assemble rules can select by them
+};
+
 // Render interpolation of one entity (fa/scene/interpolation.h): whether it is DRAWN at the pose between the last two fixed steps
 // (smooth on a display faster than the simulation) instead of the pose the last step left. Inherit follows factoria.json
 // render.interpolation. Only the drawing changes: Transform, physics and scripts always see the real pose.
@@ -2568,6 +2585,17 @@ struct SceneSettings {
     SceneFilter retro3dFilter = SceneFilter::Linear;  // sampler of the base texture of meshes
     std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
+};
+
+// M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with
+// a script that draws the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). The helpers that
+// decode and update it are in fa/scene/tile_memory.h.
+struct TileMemory {
+    std::int32_t width = 0;   // columns of the map this memory was written for (0 = nothing remembered yet)
+    std::int32_t height = 0;  // rows of that map
+    // Run lengths over the cells in row-major order (row 0 = TOP), starting with a run of UNSEEN cells (it may be 0), then
+    // alternating seen, unseen, seen...; the runs add up to width * height. Empty = nothing seen.
+    ArrayI32 runs;
 };
 
 // Registers every component above (plus SceneSettings as a reflected type)
